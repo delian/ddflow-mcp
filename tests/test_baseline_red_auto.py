@@ -295,6 +295,7 @@ def test_a_lint_failure_beside_red_tests_is_split_and_named_as_the_blocker() -> 
     }
     assert BL.check_split(["unit tests"], 3) == {}  # only tests failed: nothing to split
     assert BL.check_split([], 3) == {}
+    assert BL.check_split(["pytest", "py.test", "unit-tests"], 3) == {}  # common test hook ids
     assert BL.check_split(["attest"], 0)["blocking"] == ["attest"]  # "test" inside a word
 
 
