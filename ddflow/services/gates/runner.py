@@ -19,7 +19,7 @@ from ...infra import worktree as W
 from .. import cmdrunner
 from .. import suitelock as SL
 from .. import workers as WK
-from ..ci_marker import parse_marker, parse_wait
+from ..ci_marker import failed_checks, parse_marker, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env
 from .defs import DEFAULT_GATES, GateDef, command_provenance
@@ -203,6 +203,8 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
+        if _runs_ddflow_ci(gdef.command):  # its queue wait is inside this timer: budget it apart
+            timeout_s += WK.queue_budget_s(gdef.command, cfg)
         ticking = on_tick is not None and tick_s > 0
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
@@ -310,6 +312,7 @@ def run_command_gate(
         **output_evidence(out),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
+        **({"checks_failed": ck} if gdef.id == "ci" and (ck := failed_checks(out)) else {}),
         # How much of elapsed_s was queueing for the host suite lock or an admission slot,
         # not running (B1d51fb9da1); absent when the run waited for nothing it can name.
         **_wait_evidence(gdef, p, out, lock_wait),

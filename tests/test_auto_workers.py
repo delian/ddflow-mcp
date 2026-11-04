@@ -181,3 +181,38 @@ def test_the_scaling_is_bounded_by_max_run_timeout_s_not_unbounded():
     c.gates.max_run_timeout_s = 10800
     cut = _run_cut(cfg(hi=48))
     assert cut.n < 48 and WK.timeout_for(3600, cut, c) == 10800
+
+
+def test_a_ci_run_gets_a_queue_budget_on_top_of_its_run_timeout():
+    """B2efda94671: `ddflow ci run --timeout N` queues up to N for the suite lock inside the
+    gate's own timer; the queue wait must not eat the run's N seconds."""
+    from ddflow.config import Config
+
+    c = Config()
+    c.ci.suite_wait_s = 1800
+    assert WK.queue_budget_s("ddflow ci run --timeout 3600", c) == 3600
+    assert WK.queue_budget_s("uv run ddflow ci run --timeout=900 --full", c) == 900
+    assert WK.queue_budget_s("ddflow ci run", c) == 1800  # no override: the knob decides
+
+
+def test_the_gate_runner_adds_the_queue_budget_to_a_ddflow_ci_command(monkeypatch, tmp_path):
+    from ddflow.config import Config
+    from ddflow.services import cmdrunner
+    from ddflow.services.gates import runner as R
+    from ddflow.services.gates.defs import GateDef
+
+    seen: dict = {}
+
+    def fake_run(self, declared, **kw):
+        seen[declared.line] = kw["timeout_s"]
+        return NS(ran=False, reason="stub", kind="", output="", code=None, elapsed_s=0,
+                  waited_s=0)  # fmt: skip
+
+    monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
+    c = Config()
+    ci = GateDef(id="ci", command="ddflow ci run --timeout 3600", timeout_s=3600)
+    pt = GateDef(id="unit_tests", command="pytest -q tests/test_x.py", timeout_s=3600)
+    for g in (ci, pt):
+        R._run_holding_the_suite_lock(g, tmp_path, c, {}, None, 0)
+    assert seen["ddflow ci run --timeout 3600"] == 7200  # run 3600 + queue 3600
+    assert seen["pytest -q tests/test_x.py"] == 3600  # not a ci run: unchanged

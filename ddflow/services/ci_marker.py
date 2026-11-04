@@ -39,3 +39,12 @@ def parse_marker(output: str) -> dict:
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+_HOOK_FAILED = re.compile(r"^(?P<name>.+?)\.{3,}.*?Failed\s*$")
+
+
+def failed_checks(output: str) -> list[str]:
+    """Names of the hooks pre-commit's report says Failed ("ruff check ..... Failed")."""
+    found = (_HOOK_FAILED.match(line.strip()) for line in (output or "").splitlines())
+    return [m["name"].strip() for m in found if m]

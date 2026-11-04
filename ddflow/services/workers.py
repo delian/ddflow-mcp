@@ -152,6 +152,18 @@ def timeout_for(declared_s: int, workers: Workers | None, cfg: Any) -> int:
     return declared_s
 
 
+_CI_TIMEOUT = re.compile(r"(?<![\w-])--timeout(?:=|\s+)[\"']?(\d+)")
+
+
+def queue_budget_s(command: str, cfg: Any) -> int:
+    """Seconds a `ddflow ci run` command may queue for the host suite lock INSIDE the gate's own
+    timer (B2efda94671): its `--timeout N` override (the inner wait limit, `ci.runner._lock_wait`),
+    else `[ci].suite_wait_s`. The gate adds it to the run's timeout, so queueing never eats the
+    run's own budget."""
+    m = _CI_TIMEOUT.search(command)
+    return int(m.group(1)) if m else int(cfg.ci.suite_wait_s)
+
+
 def localize_auto(text: str, cfg: Any, *, source: Any = None, cores: int | None = None,
                   holding_suite: bool = False,
                   files: int | None = None) -> tuple[str, Workers | None]:  # fmt: skip

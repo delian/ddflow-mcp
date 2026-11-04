@@ -123,6 +123,23 @@ def only_tests_failed(checks) -> bool:
     return all(c.ok or c.id == "command" or "test" in c.id.lower() for c in checks)
 
 
+def check_split(failed: list[str], tests: int) -> dict[str, Any]:
+    """The split of a red ci run whose failed checks are not all the tests (B51e4b4df46): the
+    non-test checks that BLOCK, the test checks judged apart (baseline-red), and a note. {} when
+    only tests failed (or nothing did): there is nothing to split."""
+    test_checks = [c for c in failed if "test" in c.lower()]
+    blocking = [c for c in failed if c not in test_checks]
+    if not blocking:
+        return {}
+    return {
+        "blocking": blocking,
+        "test_checks": test_checks,
+        "failing_tests": tests,
+        "note": f"blocked by non-test check(s): {', '.join(blocking)}; {tests} failing test(s) "
+        f"are judged apart (baseline-red) and do not clear it",
+    }
+
+
 def test_files_of(ids: list[str]) -> list[str]:
     """The test files of ``ids`` ("tests/test_a.py::T::t" -> "tests/test_a.py")."""
     return sorted({i.split("::", 1)[0] for i in ids})

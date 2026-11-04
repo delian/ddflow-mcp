@@ -39,6 +39,7 @@ from .baseline import (  # noqa: F401
     auto_decision,
     cache_load,
     cache_store,
+    check_split,
     only_tests_failed,
     read_full,
     test_files_of,
