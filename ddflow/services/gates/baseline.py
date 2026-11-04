@@ -16,6 +16,7 @@ adds what makes it cheap and decides what follows from it:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +128,7 @@ def check_split(failed: list[str], tests: int) -> dict[str, Any]:
     """The split of a red ci run whose failed checks are not all the tests (B51e4b4df46): the
     non-test checks that BLOCK, the test checks judged apart (baseline-red), and a note. {} when
     only tests failed (or nothing did): there is nothing to split."""
-    test_checks = [c for c in failed if "test" in c.lower()]
+    test_checks = [c for c in failed if re.search(r"\btests?\b", c, re.I)]
     blocking = [c for c in failed if c not in test_checks]
     if not blocking:
         return {}

@@ -41,7 +41,7 @@ def parse_marker(output: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-_HOOK_FAILED = re.compile(r"^(?P<name>.+?)\.{3,}.*?Failed\s*$")
+_HOOK_FAILED = re.compile(r"^(?P<name>.+?)\.{3,}.*?Failed(?:\x1b\[[0-9;]*m)*\s*$")
 
 
 def failed_checks(output: str) -> list[str]:

@@ -193,6 +193,8 @@ def test_a_ci_run_gets_a_queue_budget_on_top_of_its_run_timeout():
     assert WK.queue_budget_s("ddflow ci run --timeout 3600", c) == 3600
     assert WK.queue_budget_s("uv run ddflow ci run --timeout=900 --full", c) == 900
     assert WK.queue_budget_s("ddflow ci run", c) == 1800  # no override: the knob decides
+    # a `--timeout` after the bare `--` belongs to the command it wraps, not to ci
+    assert WK.queue_budget_s("ddflow ci run -- pytest --timeout 120", c) == 1800
 
 
 def test_the_gate_runner_adds_the_queue_budget_to_a_ddflow_ci_command(monkeypatch, tmp_path):

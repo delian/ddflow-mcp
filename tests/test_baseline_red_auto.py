@@ -281,6 +281,7 @@ def test_failed_checks_are_read_from_the_hook_report() -> None:
     )
     assert failed_checks(out) == ["ruff check", "unit tests + end-to-end scenarios"]
     assert failed_checks("") == []
+    assert failed_checks("ruff check......\x1b[31mFailed\x1b[0m") == ["ruff check"]  # coloured
 
 
 def test_a_lint_failure_beside_red_tests_is_split_and_named_as_the_blocker() -> None:
@@ -294,6 +295,7 @@ def test_a_lint_failure_beside_red_tests_is_split_and_named_as_the_blocker() -> 
     }
     assert BL.check_split(["unit tests"], 3) == {}  # only tests failed: nothing to split
     assert BL.check_split([], 3) == {}
+    assert BL.check_split(["attest"], 0)["blocking"] == ["attest"]  # "test" inside a word
 
 
 def test_gate_baseline_apply_records_the_split_and_stays_failed(monkeypatch, tmp_path) -> None:
