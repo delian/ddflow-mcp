@@ -113,7 +113,9 @@ def _names(text: str, test_id: str) -> bool:
     return re.search(left + re.escape(test_id) + right, text) is not None
 
 
-def _probe_and_ids(gate, gdef, repo, cfg, ev: dict[str, Any], ids: list[str]) -> tuple[Any, list[str]]:
+def _probe_and_ids(
+    gate, gdef, repo, cfg, ev: dict[str, Any], ids: list[str]
+) -> tuple[Any, list[str]]:
     """``(probe, ids)``: the gate whose command runs the failing ids on the base, and the whole
     failing list to try there. `ddflow ci run` is no pytest (its whole list is kept aside, run
     with the unit_tests command); a full-suite unit_tests failure caps its list the same way and
