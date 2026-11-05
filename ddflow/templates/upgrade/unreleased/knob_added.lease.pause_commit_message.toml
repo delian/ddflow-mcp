@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "lease.pause_commit_message"
-new = "wip {item}"
+new = '"wip {item}"'
 why = "The message of the commit `ddflow pause` and `ddflow stop` make on the item's branch."
 impact = "additive"

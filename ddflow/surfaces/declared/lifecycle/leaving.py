@@ -32,6 +32,7 @@ COMMANDS: tuple[Command, ...] = (
             "wake",
         ),
         render=L.pause_text,
+        wire_shape=(["pause", "x", "--note", "n"], {"id": "x", "note": "n"}),
         cli=CliPolicy(shown=(OK, NOTHING)),
         wants_called_from=True,
         params=(
@@ -65,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         payload=("actions", "completed", "parked", "paused", "left"),
         render=L.stop_text,
+        wire_shape=(["stop"], {}),
         cli=CliPolicy(shown=(OK, NOTHING)),
         wants_called_from=True,
         params=(

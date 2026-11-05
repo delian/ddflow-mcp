@@ -384,6 +384,11 @@ def claim_via_bug(repo, a: dict, agent: str, called_from=None):
     return out
 
 
+def _paused_note(paused: dict | None) -> str:
+    """What the agent that paused the item left for the claimant, "" when it paused nothing."""
+    return f"\n\n  paused by {paused['by']}, who left: {paused['note']}" if paused else ""
+
+
 def claim_text(out, a, ctx) -> str:
     # a claim of a bug's fix task starts from how the bug was seen (DX-bug-repro-bundle)
     item = out.data["item"]  # `claim <bug id>` claims the bug's fix task
@@ -447,9 +452,7 @@ def claim_text(out, a, ctx) -> str:
         msg += f"\n  {d['port_advice']}"
     if d.get("guidance"):
         msg += "\n\n" + d["guidance"].rstrip()
-    if d.get("paused"):
-        msg += f"\n\n  paused by {d['paused']['by']}, who left: {d['paused']['note']}"
-    return msg
+    return msg + _paused_note(d.get("paused"))
 
 
 # -- complete --------------------------------------------------------------------------

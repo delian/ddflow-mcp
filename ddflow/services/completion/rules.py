@@ -285,12 +285,9 @@ def verdict(
     excused, v.chore, why_not = CO.judge(state, cfg, it, changed_paths(repo, it))
     v.warnings += why_not
 
-    missing = [
-        g
-        for g in _unsettled(cfg, it, excused, s, required, state)
-        if not landing or g != MERGE_GATE
-    ]
-    silent = [g for g in s.silent if not landing or g != MERGE_GATE]
+    skip = {MERGE_GATE} if landing else set()
+    missing = [g for g in _unsettled(cfg, it, excused, s, required, state) if g not in skip]
+    silent = [g for g in s.silent if g not in skip]
     v.unmet_gates = missing
     v.warnings += _accepted_warnings(state, it, s, required, missing, cfg)
     if missing:
