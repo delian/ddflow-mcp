@@ -252,21 +252,27 @@ def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
     return v.blockers[0] if v.blockers else ""
 
 
-def _lost_row(repo: Path, ctx: Leaving, log, it) -> dict[str, Any] | None:
-    """The row of an item another agent holds by now, None while it is ours to act on: asked
-    from a fresh fold right before each act, because judging gates and landing the item
-    before this one take minutes and a lease that lapsed meanwhile is someone else's. An
-    item with no lease is nobody else's (a landing gives the lease back itself). No lock
-    spans the act: what is left is a claim landing in the instant between this and the event."""
-    if it.lease is None or _mine(repo, it, log.agent_id, _tree_of(ctx.called_from or repo)):
+def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dict[str, Any] | None:
+    """The row of an item that is no longer ours, None while it is ours to act on: asked from
+    a fresh fold right before each act, because judging gates and landing the item before
+    this one take minutes and a lease that lapsed meanwhile is someone else's. No lease also
+    means lost, as someone gave it back for us, unless ``landed``: then it was our own landing.
+    No lock spans the act: what is left is a claim landing between this and the event, and
+    an act already under way, which nothing can undo (`_give_back` still spares that claim)."""
+    if (landed and it.lease is None) or _mine(
+        repo, it, log.agent_id, _tree_of(ctx.called_from or repo)
+    ):
         return None
-    return {"item": it.id, "did": "lost", "why": f"no longer held here: {it.lease.holder}'s now"}
+    holder = it.lease.holder if it.lease else "nobody"
+    return {"item": it.id, "did": "lost", "why": f"no longer held here: now {holder}'s"}
 
 
-def _paused_row(repo: Path, ctx: Leaving, item: str, why: str) -> dict[str, Any]:
+def _paused_row(
+    repo: Path, ctx: Leaving, item: str, why: str, *, landed: bool = False
+) -> dict[str, Any]:
     """Pause ``item`` on the way out; `why` it was not finished goes in the note."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
-    if (lost := _lost_row(repo, ctx, log, st.items[item])) is not None:
+    if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
         return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
     done = _record(repo, log, cfg, st.items[item], note)
@@ -295,21 +301,23 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     if (lost := _lost_row(repo, ctx, log, it)) is not None:
         return lost
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
-    if it.worktree and not it.merged_sha:
-        landed = merge(
+    landed = bool(it.merged_sha)
+    if it.worktree and not landed:
+        merged = merge(
             repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
         )
-        if landed.exit != O.OK:
-            return _paused_row(repo, ctx, item, f"merge refused: {landed.reason}")
-        if landed.data.get("pr"):  # a person lands it; `pr sync` completes it
-            return {"item": item, "did": "parked", "why": f"in review: {landed.data['pr']}"}
+        if merged.exit != O.OK:
+            return _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
+        if merged.data.get("pr"):  # a person lands it; `pr sync` completes it
+            return {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
+        landed = True
     log, cfg, st = _load_fresh(repo, ctx.agent)
     why = _not_done(repo, log, cfg, st, st.items[item], ctx.model)
     if why:
-        return _paused_row(repo, ctx, item, why)
+        return _paused_row(repo, ctx, item, why, landed=landed)
     done = complete(repo, item, model=ctx.model, agent=ctx.agent, **where)
     if done.exit != O.OK:
-        return _paused_row(repo, ctx, item, f"complete refused: {done.reason}")
+        return _paused_row(repo, ctx, item, f"complete refused: {done.reason}", landed=landed)
     return {"item": item, "did": "completed", "why": ""}
 
 

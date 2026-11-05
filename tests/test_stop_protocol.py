@@ -7,12 +7,15 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import pass_pipeline, run_cli
 
 from ddflow.api import lifecycle as A
 from ddflow.api.lifecycle import leaving as P
+from ddflow.api.lifecycle.brief import _paused_block
+from ddflow.config import Config
 from ddflow.core import outcome as O
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -331,6 +334,24 @@ def test_a_long_note_and_a_long_commit_refusal_still_leave_the_row(repo):
     assert head.count("<ddflow-record") == head.count("</ddflow-record>") == 1
 
 
+def test_no_field_can_push_a_row_out_of_the_block():
+    """The cut works in whole lines, so a row over its share would vanish, note and all."""
+    paused = {
+        "note": "THE-NOTE",
+        "by": AGENT,
+        "at": "2026-11-05T10:00:00Z",
+        "sha": "a" * 40,
+        "branch": "b",
+        "worktree": "/" * 30000,
+        "uncommitted": 1,
+        "not_committed": "x",
+    }
+    item = SimpleNamespace(paused=paused, removed=False, terminal=False, lease=None)
+    text = _paused_block(SimpleNamespace(items={"T1": item}), Config.load(), "", OTHER)
+    assert "THE-NOTE" in text
+    assert text.count("<ddflow-record") == text.count("</ddflow-record>") == 1
+
+
 def test_the_note_is_redacted_like_any_logged_text(repo):
     _claimed(repo)
     secret = "AIza" + "S" * 35
@@ -478,6 +499,19 @@ def test_an_item_lost_while_its_gates_are_judged_is_left_too(repo, monkeypatch, 
     assert it.lease.holder == OTHER and not it.paused and not it.merged_sha and tree.is_dir()
 
 
+def test_an_item_released_while_stopping_is_not_landed(repo, monkeypatch):
+    """No lease means someone gave it back for us: that is theirs to explain, not ours to land.
+    Only a landing of our own gives the lease back and still leaves the item ours to pause."""
+    tree = _ready_to_land(repo)
+    assert _as(repo, AGENT, "release", "T1")[0] == 0
+    monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
+    out = A.stop(repo, agent=AGENT)
+    assert out.exit == O.OK and out.data["lost"] == ["T1"]
+    it = _item(repo)
+    assert it.state == "open" and not it.merged_sha and tree.is_dir()
+    assert not (repo / "a.py").exists()
+
+
 def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
     """A hook can make the commit take minutes: the release names the claim that was paused,
     so the fold leaves a newer claim alone."""
@@ -499,7 +533,8 @@ def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):
     (tree / ".git").write_text("gitdir: /nowhere\n")
     code, body, err = _stop(repo)
     assert code == 0, (body, err)
-    assert "could not read" in body["actions"][0]["why"]
+    why = body["actions"][0]["why"]
+    assert "could not read" in why and "uncommitted" not in why
 
 
 def test_a_contested_item_is_left_for_resolve_and_said(repo, monkeypatch):
