@@ -48,7 +48,8 @@ so no item stays RUNNING. `ddflow_pause` does that for one item: uncommitted wor
 on its branch, your `note` is shown first to the next agent, the tree and branch are kept
 and the lease is released. If a hook refuses the commit, or the tree is mid-conflict or off
 its branch, the files stay in the tree and the answer says so (`not_committed`). Nothing is
-pushed. `auto` (from a harness hook) pauses everything and lands nothing.
+pushed. `auto` (from a harness hook) pauses what you hold and lands nothing. A contested
+item stays held, named under `left`, until `ddflow_resolve` settles it.
 
 How THIS project works — branching model, release lines, how fixes reach older lines — is
 `ddflow_flow_show`. A choice nobody has made is listed in `ddflow_brief`: ask the operator,

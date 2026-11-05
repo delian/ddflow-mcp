@@ -57,7 +57,8 @@ COMMANDS: tuple[Command, ...] = (
         description="Run before ending for ANY reason: tokens running out, compaction, end of "
         "turn, a person's stop. For every item you hold: finished work (every gate settled, "
         "no blocker) is merged and completed, everything else is paused with its work "
-        "committed. Nothing is forced and nothing is pushed. Exit 2: you hold nothing.",
+        "committed. Nothing is forced and nothing is pushed. A contested item stays as it is, "
+        "named under `left` (exit 3: `ddflow resolve` it). Exit 2: you hold nothing.",
         call=lambda repo, a, agent, called_from=None, shell_cwd=None, on_progress=None: (
             _api().lifecycle.stop(
                 repo,
@@ -70,7 +71,7 @@ COMMANDS: tuple[Command, ...] = (
                 on_progress=on_progress,
             )
         ),
-        payload=("actions", "completed", "parked", "paused", "left"),
+        payload=("actions", "completed", "parked", "paused", "left", "lost"),
         render=L.stop_text,
         # As `merge`: a landing can take minutes, and must not delete the caller's own tree.
         cli=CliPolicy(shown=(OK, NOTHING), call_kwargs=L.merge_progress_kwargs),
@@ -86,8 +87,8 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "auto",
                 type="boolean",
-                help="Unattended, from a harness hook: pause everything, land nothing.",
-                cli_help="unattended, from a harness hook: pause everything, land nothing",
+                help="Unattended, from a harness hook: pause what you hold, land nothing.",
+                cli_help="unattended, from a harness hook: pause what you hold, land nothing",
             ),
         ),
     ),

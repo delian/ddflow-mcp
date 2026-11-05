@@ -236,6 +236,7 @@ def test_the_next_agent_is_told_first_and_gets_the_same_tree(repo):
 
     _code, out, _ = _as(repo, OTHER, "brief")
     assert out.index(NOTE) < out.index("ddflow brief")  # before everything else
+    assert out.count(NOTE) == 1 and out.count("## Paused") == 1  # once
     assert "T1" in out and branch in out
 
     assert "T1" in _as(repo, OTHER, "next")[1]
@@ -427,6 +428,28 @@ def test_stop_from_inside_the_tree_does_not_delete_the_callers_directory(repo):
     assert p.returncode == 0, p.stdout + p.stderr
     assert json.loads(p.stdout)["completed"] == ["T1"]
     assert tree.is_dir()
+
+
+def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch):
+    """`stop` works down a list taken at the start, and landing one item can take minutes: a
+    lease that lapsed meanwhile may be someone else's by the time its turn comes."""
+    tree = _claimed(repo, "T1", agent=OTHER)
+    (tree / "a.py").write_text("x = 2\n")
+    monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
+    out = A.stop(repo, agent=AGENT)
+    assert out.exit == O.OK and out.data["paused"] == [] and out.data["lost"] == ["T1"]
+    it = _item(repo)
+    assert it.lease.holder == OTHER and it.state == "running" and not it.paused
+    assert "a.py" in _git(tree, "status", "--porcelain")  # their tree, untouched
+
+
+def test_a_contested_item_is_left_for_resolve_and_said(repo, monkeypatch):
+    _claimed(repo)
+    refusal = O.refused("item.paused", "T1 is CONTESTED", id="T1")
+    monkeypatch.setattr(P.L, "contest_refusal", lambda *_a: refusal)
+    out = A.stop(repo, auto=True, agent=AGENT)
+    assert out.exit == O.REFUSED and out.data["left"] == ["T1"]
+    assert "resolve" in out.reason and _item(repo).lease is not None
 
 
 def test_a_phase_is_not_closed_by_stop(repo):

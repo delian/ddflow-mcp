@@ -339,11 +339,13 @@ and paste what it printed.
 **Before ending for any reason** -- tokens running out, compaction, end of turn, a person's
 stop -- run `ddflow stop` [ddflow_stop]. For every item you hold it merges and completes what
 is finished (every gate settled, no blocker), and pauses the rest: work committed on the
-item's branch, never discarded, your `--note` shown first to the next agent, tree and branch
-kept, lease released. No item is left RUNNING, nothing is forced and nothing is pushed. To
-step away from one item and keep working, `ddflow pause <id> --note "<where I stopped, next
-step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it pauses everything and
-lands nothing, because nobody is there to look at the gates.
+item's branch and never discarded (if a hook refuses the commit, or the tree is mid-conflict
+or off its branch, the files stay in the tree and the answer and the next brief say so), your
+`--note` shown first to the next agent, tree and branch kept, lease released. Nothing is
+forced and nothing is pushed, and only a contested item stays held, named until `ddflow
+resolve` settles it. To step away from one item and keep working, `ddflow pause <id> --note
+"<where I stopped, next step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it
+pauses what you hold and lands nothing, because nobody is there to look at the gates.
 
 ```sh
 ddflow stop --note "<where I stopped, next step>"

@@ -19,8 +19,9 @@ Three rules the code below keeps:
 * **Nothing is pushed.** Everything here is local; a pull request flow parks the item as
   `merge` always does.
 
-`stop --auto` is the call a harness hook makes with nobody there: it pauses everything and
-lands nothing, so an unattended exit can never ship work.
+`stop --auto` is the call a harness hook makes with nobody there: it pauses what the agent
+holds and lands nothing, so an unattended exit can never ship work. A contested item stays
+as it is in both forms, named under `left`: `resolve` settles it, and a pause must not.
 
 Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."""
 
@@ -208,16 +209,19 @@ def pause(
     )
 
 
-def _held(repo: Path, st, me: str, here: Path | None) -> list[str]:
-    """The items ``me`` holds, or whose tree this is (identity is the tree's, see `heartbeat`)."""
-    return sorted(
-        iid
-        for iid, it in st.items.items()
-        if it.lease
+def _mine(repo: Path, it, me: str, here: Path | None) -> bool:
+    """Does ``me`` hold ``it``, or is this its tree (identity is the tree's, see `heartbeat`)?"""
+    return bool(
+        it.lease
         and not it.removed
         and not it.terminal
         and (it.lease.holder == me or _in_leased_tree(repo, it.lease.worktree, here))
     )
+
+
+def _held(repo: Path, st, me: str, here: Path | None) -> list[str]:
+    """The items ``me`` holds."""
+    return sorted(iid for iid, it in st.items.items() if _mine(repo, it, me, here))
 
 
 def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
@@ -252,6 +256,11 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     """Finish ``item`` if the gates allow, else pause it; the row says which."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
     it = st.items[item]
+    # Asked again on its turn: landing the item before this one can take minutes, and a lease
+    # that lapsed meanwhile may be someone else's. Their item is not ours to pause or land.
+    if not _mine(repo, it, log.agent_id, _tree_of(ctx.called_from or repo)):
+        holder = it.lease.holder if it.lease else "nobody"
+        return {"item": item, "did": "lost", "why": f"no longer held here: now {holder}'s"}
     if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
     why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
@@ -299,6 +308,7 @@ def stop(
             parked=[],
             paused=[],
             left=[],
+            lost=[],
         )
     ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress)
     rows = [_leave(repo, ctx, item) for item in held]
@@ -312,6 +322,7 @@ def stop(
         "parked": did("parked"),
         "paused": did("paused"),
         "left": did("left"),
+        "lost": did("lost"),
         **_commit_events(log, cfg, "stop", "stop"),
     }
     if body["left"]:
