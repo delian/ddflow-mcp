@@ -478,6 +478,30 @@ def test_an_item_lost_while_its_gates_are_judged_is_left_too(repo, monkeypatch, 
     assert it.lease.holder == OTHER and not it.paused and not it.merged_sha and tree.is_dir()
 
 
+def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
+    """A hook can make the commit take minutes: the release names the claim that was paused,
+    so the fold leaves a newer claim alone."""
+    _claimed(repo)
+
+    def taken_meanwhile(*_a):
+        assert _as(repo, AGENT, "release", "T1")[0] == 0
+        assert _as(repo, OTHER, "claim", "T1")[0] == 0
+        return P.Saved()
+
+    monkeypatch.setattr(P, "_save", taken_meanwhile)
+    assert A.pause(repo, "T1", note=NOTE, agent=AGENT).exit == O.OK
+    it = _item(repo)
+    assert it.lease is not None and it.lease.holder == OTHER and it.state == "running"
+
+
+def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):
+    tree = _ready_to_land(repo)
+    (tree / ".git").write_text("gitdir: /nowhere\n")
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert "could not read" in body["actions"][0]["why"]
+
+
 def test_a_contested_item_is_left_for_resolve_and_said(repo, monkeypatch):
     _claimed(repo)
     refusal = O.refused("item.paused", "T1 is CONTESTED", id="T1")

@@ -123,6 +123,18 @@ def _save(repo: Path, cfg, it) -> Saved:
     return Saved(head=W.head_sha(wt.path), committed=tuple(paths))
 
 
+def _give_back(log, cfg, it) -> None:
+    """End the claim that was paused, by name: the commit can take minutes behind a hook, and
+    the fold leaves alone a newer claim the release does not name. None: already given back
+    (a landing does that itself)."""
+    lease = it.lease
+    if lease is None:
+        return
+    with log.transaction():
+        L.release_claim(log, it.id, holder=lease.holder, event=lease.event, note="paused")
+    L.settle_remote(log, cfg, it.id, dropped=[lease.holder])
+
+
 def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
     """Save the work, record the pause and give the lease back: the item is OPEN after this.
 
@@ -144,7 +156,7 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
             "not_committed": saved.why,
         },
     )
-    L.release(log, it.id, note="paused")
+    _give_back(log, cfg, it)
     return {
         "id": it.id,
         "paused": True,
@@ -230,7 +242,9 @@ def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
         return f"a {it.kind} with work beneath it is closed by `ddflow complete {it.id}`"
     wt = _tree(repo, it)
     changes = _changes(wt) if wt else []
-    if changes is None or changes:
+    if changes is None:
+        return f"git could not read {wt.path}"
+    if changes:
         return "the tree holds uncommitted work"
     author, _source = _author_model(st, log.agent_id, model, cfg)
     landing = wt is not None and not it.merged_sha
