@@ -285,36 +285,49 @@ def _paused_row(
     }
 
 
+def _lost_now(repo: Path, ctx: Leaving, item: str, *, landed: bool = False) -> dict | None:
+    """`_lost_row` from a fresh fold: the question before every act."""
+    log, _cfg, st = _load_fresh(repo, ctx.agent)
+    return _lost_row(repo, ctx, log, st.items[item], landed=landed)
+
+
+def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict | None]:
+    """(landed by this call, the row when that is as far as this item goes)."""
+    merged = merge(
+        repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
+    )
+    if merged.exit != O.OK:
+        return False, _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
+    if merged.data.get("pr"):  # a person lands it; `pr sync` completes it
+        return True, {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
+    return True, None
+
+
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     """Finish ``item`` if the gates allow, else pause it; the row says which."""
+    if (lost := _lost_now(repo, ctx, item)) is not None:
+        return lost
     log, cfg, st = _load_fresh(repo, ctx.agent)
     it = st.items[item]
-    if (lost := _lost_row(repo, ctx, log, it)) is not None:
-        return lost
     if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
     why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
     if why:
         return _paused_row(repo, ctx, item, why)
-    log, cfg, st = _load_fresh(repo, ctx.agent)
-    it = st.items[item]
-    if (lost := _lost_row(repo, ctx, log, it)) is not None:
+    if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
-    landed = bool(it.merged_sha)
-    if it.worktree and not landed:
-        merged = merge(
-            repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
-        )
-        if merged.exit != O.OK:
-            return _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
-        if merged.data.get("pr"):  # a person lands it; `pr sync` completes it
-            return {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
-        landed = True
+    landed = False  # by THIS call: only that excuses a missing lease (`_lost_row`)
+    if it.worktree and not it.merged_sha:
+        landed, row = _land(repo, ctx, item, where)
+        if row is not None:
+            return row
     log, cfg, st = _load_fresh(repo, ctx.agent)
     why = _not_done(repo, log, cfg, st, st.items[item], ctx.model)
     if why:
         return _paused_row(repo, ctx, item, why, landed=landed)
+    if (lost := _lost_now(repo, ctx, item, landed=landed)) is not None:
+        return lost
     done = complete(repo, item, model=ctx.model, agent=ctx.agent, **where)
     if done.exit != O.OK:
         return _paused_row(repo, ctx, item, f"complete refused: {done.reason}", landed=landed)

@@ -14,7 +14,7 @@ from conftest import pass_pipeline, run_cli
 
 from ddflow.api import lifecycle as A
 from ddflow.api.lifecycle import leaving as P
-from ddflow.api.lifecycle.brief import _paused_block
+from ddflow.api.lifecycle.brief import _paused_block, _shortened
 from ddflow.config import Config
 from ddflow.core import outcome as O
 from ddflow.core.model import fold
@@ -352,6 +352,13 @@ def test_no_field_can_push_a_row_out_of_the_block():
     assert text.count("<ddflow-record") == text.count("</ddflow-record>") == 1
 
 
+def test_a_share_smaller_than_the_row_s_own_text_still_cuts():
+    """`text[:negative]` keeps nearly all of it: the opposite of a cap."""
+    assert len(_shortened("x" * 1000, -5)) <= len(" ...")
+    assert len(_shortened("x" * 1000, 10)) <= 10
+    assert _shortened("short", 10) == "short"
+
+
 def test_the_note_is_redacted_like_any_logged_text(repo):
     _claimed(repo)
     secret = "AIza" + "S" * 35
@@ -510,6 +517,57 @@ def test_an_item_released_while_stopping_is_not_landed(repo, monkeypatch):
     it = _item(repo)
     assert it.state == "open" and not it.merged_sha and tree.is_dir()
     assert not (repo / "a.py").exists()
+
+
+def _on_the_second_look(act, answer=""):
+    """A `_not_done` that lets ``act`` happen the second time it is asked."""
+    judged = []
+
+    def judge(*_a):
+        judged.append(1)
+        if len(judged) == 2:
+            act()
+            return answer
+        return ""
+
+    return judge
+
+
+def test_an_item_taken_before_its_completion_is_not_completed(repo, monkeypatch):
+    """The last act has the same question. A claim without a worktree is the case nothing else
+    catches: there is no landing to rework, so `complete` would go straight through."""
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")[0] == 0
+    assert _as(repo, AGENT, "claim", "T1", "--no-worktree")[0] == 0
+    pass_pipeline(repo, "T1")
+
+    def taken():
+        assert _as(repo, AGENT, "release", "T1")[0] == 0
+        assert _as(repo, OTHER, "claim", "T1", "--no-worktree")[0] == 0
+
+    monkeypatch.setattr(P, "_not_done", _on_the_second_look(taken))
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
+    assert out.exit == O.OK and out.data["lost"] == ["T1"] and out.data["completed"] == []
+    assert _item(repo).lease.holder == OTHER and "item.completed" not in _kinds(repo)
+
+
+def test_only_a_landing_of_this_stop_excuses_a_missing_lease(repo, monkeypatch):
+    """An item landed earlier and still leased ([lease].release_at_merge off) is like any
+    other: its lease going while we judge it means someone gave it back."""
+    assert run_cli(repo, "init")[0] == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt")
+    assert run_cli(repo, "config", "--set", "lease.release_at_merge", "false")[0] == 0
+    _ready_to_land(repo)
+    assert _as(repo, AGENT, "merge", "T1")[0] == 0
+    assert _item(repo).lease is not None
+
+    def released():
+        assert _as(repo, OTHER, "release", "T1")[0] == 0
+
+    monkeypatch.setattr(P, "_not_done", _on_the_second_look(released, "a gate is open"))
+    out = A.stop(repo, agent=AGENT)
+    assert out.data["lost"] == ["T1"] and not _item(repo).paused
 
 
 def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):

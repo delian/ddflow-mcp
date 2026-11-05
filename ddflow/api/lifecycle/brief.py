@@ -68,8 +68,10 @@ def _queue_block(repo: Path, st, cfg) -> str:
 
 
 def _shortened(text: str, room: int) -> str:
-    """``text`` within ``room`` characters, said to be cut."""
-    return text if len(text) <= room else text[:room].rstrip() + " ..."
+    """``text`` within ``room`` characters, said to be cut. Clamped: a share smaller than the
+    row's own text makes ``room`` negative, and `text[:-n]` would keep nearly all of it."""
+    cut = " ..."
+    return text if len(text) <= room else text[: max(0, room - len(cut))].rstrip() + cut
 
 
 def _paused_line(iid: str, p: dict, share: int) -> str:
