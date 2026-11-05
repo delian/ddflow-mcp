@@ -570,6 +570,23 @@ def test_only_a_landing_of_this_stop_excuses_a_missing_lease(repo, monkeypatch):
     assert out.data["lost"] == ["T1"] and not _item(repo).paused
 
 
+def test_a_landing_that_kept_the_lease_excuses_nothing(repo, monkeypatch):
+    """With [lease].release_at_merge off the merge keeps the lease, so its going afterwards is
+    not our landing's doing."""
+    assert run_cli(repo, "init")[0] == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt")
+    assert run_cli(repo, "config", "--set", "lease.release_at_merge", "false")[0] == 0
+    _ready_to_land(repo)
+
+    def released():
+        assert _as(repo, OTHER, "release", "T1")[0] == 0
+
+    monkeypatch.setattr(P, "_not_done", _on_the_second_look(released))
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
+    assert out.data["lost"] == ["T1"] and "item.completed" not in _kinds(repo)
+
+
 def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
     """A hook can make the commit take minutes: the release names the claim that was paused,
     so the fold leaves a newer claim alone."""

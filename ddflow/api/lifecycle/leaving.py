@@ -292,15 +292,15 @@ def _lost_now(repo: Path, ctx: Leaving, item: str, *, landed: bool = False) -> d
 
 
 def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict | None]:
-    """(landed by this call, the row when that is as far as this item goes)."""
+    """(this landing gave the lease back, the row when that is as far as this item goes)."""
     merged = merge(
         repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
     )
     if merged.exit != O.OK:
         return False, _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
     if merged.data.get("pr"):  # a person lands it; `pr sync` completes it
-        return True, {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
-    return True, None
+        return False, {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
+    return bool(merged.data.get("lease_released")), None
 
 
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
@@ -317,7 +317,7 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
-    landed = False  # by THIS call: only that excuses a missing lease (`_lost_row`)
+    landed = False  # a lease given back by THIS call's merge: the one excuse (`_lost_row`)
     if it.worktree and not it.merged_sha:
         landed, row = _land(repo, ctx, item, where)
         if row is not None:
