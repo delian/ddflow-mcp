@@ -461,6 +461,23 @@ def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch
     assert _git(tree, "status", "--porcelain") == "?? a.py"
 
 
+@pytest.mark.parametrize("why", ["a gate is open", ""], ids=["pausing", "landing"])
+def test_an_item_lost_while_its_gates_are_judged_is_left_too(repo, monkeypatch, why):
+    """Judging the gates can take minutes, so the answer is asked again before acting on it."""
+    tree = _ready_to_land(repo)
+
+    def taken_meanwhile(*_a):
+        assert _as(repo, AGENT, "release", "T1")[0] == 0
+        assert _as(repo, OTHER, "claim", "T1")[0] == 0
+        return why
+
+    monkeypatch.setattr(P, "_not_done", taken_meanwhile)
+    out = A.stop(repo, agent=AGENT)
+    assert out.exit == O.OK and out.data["lost"] == ["T1"]
+    it = _item(repo)
+    assert it.lease.holder == OTHER and not it.paused and not it.merged_sha and tree.is_dir()
+
+
 def test_a_contested_item_is_left_for_resolve_and_said(repo, monkeypatch):
     _claimed(repo)
     refusal = O.refused("item.paused", "T1 is CONTESTED", id="T1")

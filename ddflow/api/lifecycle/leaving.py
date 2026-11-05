@@ -238,9 +238,22 @@ def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
     return v.blockers[0] if v.blockers else ""
 
 
+def _lost_row(repo: Path, ctx: Leaving, log, it) -> dict[str, Any] | None:
+    """The row of an item another agent holds by now, None while it is ours to act on: asked
+    from a fresh fold right before each act, because judging gates and landing the item
+    before this one take minutes and a lease that lapsed meanwhile is someone else's. An
+    item with no lease is nobody else's (a landing gives the lease back itself). No lock
+    spans the act: what is left is a claim landing in the instant between this and the event."""
+    if it.lease is None or _mine(repo, it, log.agent_id, _tree_of(ctx.called_from or repo)):
+        return None
+    return {"item": it.id, "did": "lost", "why": f"no longer held here: {it.lease.holder}'s now"}
+
+
 def _paused_row(repo: Path, ctx: Leaving, item: str, why: str) -> dict[str, Any]:
     """Pause ``item`` on the way out; `why` it was not finished goes in the note."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
+    if (lost := _lost_row(repo, ctx, log, st.items[item])) is not None:
+        return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
     done = _record(repo, log, cfg, st.items[item], note)
     return {
@@ -256,16 +269,17 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     """Finish ``item`` if the gates allow, else pause it; the row says which."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
     it = st.items[item]
-    # Asked again on its turn: landing the item before this one can take minutes, and a lease
-    # that lapsed meanwhile may be someone else's. Their item is not ours to pause or land.
-    if not _mine(repo, it, log.agent_id, _tree_of(ctx.called_from or repo)):
-        holder = it.lease.holder if it.lease else "nobody"
-        return {"item": item, "did": "lost", "why": f"no longer held here: now {holder}'s"}
+    if (lost := _lost_row(repo, ctx, log, it)) is not None:
+        return lost
     if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
     why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
     if why:
         return _paused_row(repo, ctx, item, why)
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    it = st.items[item]
+    if (lost := _lost_row(repo, ctx, log, it)) is not None:
+        return lost
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
     if it.worktree and not it.merged_sha:
         landed = merge(

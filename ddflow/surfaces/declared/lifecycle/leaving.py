@@ -56,8 +56,9 @@ COMMANDS: tuple[Command, ...] = (
         action="stop",
         description="Run before ending for ANY reason: tokens running out, compaction, end of "
         "turn, a person's stop. For every item you hold: finished work (every gate settled, "
-        "no blocker) is merged and completed, everything else is paused with its work "
-        "committed. Nothing is forced and nothing is pushed. A contested item stays as it is, "
+        "no blocker) is merged and completed, everything else is paused, its work committed "
+        "or, if the commit was refused, left in the tree and said so. Nothing is forced and "
+        "nothing is pushed. A contested item stays as it is, "
         "named under `left` (exit 3: `ddflow resolve` it). Exit 2: you hold nothing.",
         call=lambda repo, a, agent, called_from=None, shell_cwd=None, on_progress=None: (
             _api().lifecycle.stop(
