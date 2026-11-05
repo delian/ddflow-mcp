@@ -21,6 +21,7 @@ COMMANDS: tuple[Command, ...] = (
             repo, a["id"], note=a.get("note", "") or "", agent=agent, called_from=called_from
         ),
         payload=(
+            "id",
             "paused",
             "sha",
             "branch",
@@ -32,7 +33,6 @@ COMMANDS: tuple[Command, ...] = (
             "wake",
         ),
         render=L.pause_text,
-        wire_shape=(["pause", "x", "--note", "n"], {"id": "x", "note": "n"}),
         cli=CliPolicy(shown=(OK, NOTHING)),
         wants_called_from=True,
         params=(
@@ -56,19 +56,24 @@ COMMANDS: tuple[Command, ...] = (
         "turn, a person's stop. For every item you hold: finished work (every gate settled, "
         "no blocker) is merged and completed, everything else is paused with its work "
         "committed. Nothing is forced and nothing is pushed. Exit 2: you hold nothing.",
-        call=lambda repo, a, agent, called_from=None: _api().lifecycle.stop(
-            repo,
-            note=a.get("note", "") or "",
-            model=a.get("model", "") or "",
-            auto=bool(a.get("auto")),
-            agent=agent,
-            called_from=called_from,
+        call=lambda repo, a, agent, called_from=None, shell_cwd=None, on_progress=None: (
+            _api().lifecycle.stop(
+                repo,
+                note=a.get("note", "") or "",
+                model=a.get("model", "") or "",
+                auto=bool(a.get("auto")),
+                agent=agent,
+                called_from=called_from,
+                shell_cwd=shell_cwd,
+                on_progress=on_progress,
+            )
         ),
         payload=("actions", "completed", "parked", "paused", "left"),
         render=L.stop_text,
-        wire_shape=(["stop"], {}),
-        cli=CliPolicy(shown=(OK, NOTHING)),
+        # As `merge`: a landing can take minutes, and must not delete the caller's own tree.
+        cli=CliPolicy(shown=(OK, NOTHING), call_kwargs=L.merge_progress_kwargs),
         wants_called_from=True,
+        wants_progress=True,
         params=(
             Param(
                 "note",

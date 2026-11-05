@@ -26,6 +26,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,7 @@ class Leaving:
     auto: bool
     called_from: Path | None
     shell_cwd: Path | None
+    on_progress: Callable[[str], None] | None
 
 
 def _tree(repo: Path, it) -> W.Worktree | None:
@@ -249,7 +251,9 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
         return _paused_row(repo, ctx, item, why)
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
     if it.worktree and not it.merged_sha:
-        landed = merge(repo, item, model=ctx.model, agent=ctx.agent, **where)
+        landed = merge(
+            repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
+        )
         if landed.exit != O.OK:
             return _paused_row(repo, ctx, item, f"merge refused: {landed.reason}")
         if landed.data.get("pr"):  # a person lands it; `pr sync` completes it
@@ -273,6 +277,7 @@ def stop(
     auto: bool = False,
     called_from: Path | None = None,
     shell_cwd: Path | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> O.Outcome:
     """Leave: everything held is finished (gates allowing) or paused. Pushes nothing."""
     log, cfg, st = _load_fresh(repo, agent)
@@ -287,7 +292,7 @@ def stop(
             paused=[],
             left=[],
         )
-    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd)
+    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress)
     rows = [_leave(repo, ctx, item) for item in held]
 
     def did(what: str) -> list[str]:

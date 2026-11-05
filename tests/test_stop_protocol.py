@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -353,6 +355,18 @@ def test_a_completion_refused_after_the_landing_is_still_a_note_not_a_running_it
     assert out.exit == O.OK and out.data["paused"] == ["T1"]
     it = _item(repo)
     assert it.merged_sha and it.lease is None and "no reviewer" in it.paused["note"]
+
+
+def test_stop_from_inside_the_tree_does_not_delete_the_callers_directory(repo):
+    """As `merge` (B1172da8c35): a shell left in a deleted directory fails its next `pwd`."""
+    tree = _ready_to_land(repo)
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    argv = [sys.executable, "-m", "ddflow", "--agent", AGENT, "--json"]
+    argv += ["stop", "--model", "claude-opus-5"]
+    p = subprocess.run(argv, cwd=tree, env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert json.loads(p.stdout)["completed"] == ["T1"]
+    assert tree.is_dir()
 
 
 def test_a_phase_is_not_closed_by_stop(repo):
