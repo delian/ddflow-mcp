@@ -28,6 +28,8 @@ COMMANDS: tuple[Command, ...] = (
             "worktree",
             "committed",
             "uncommitted",
+            "committed_count",
+            "uncommitted_count",
             "not_committed",
             "woke",
             "wake",

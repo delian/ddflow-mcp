@@ -172,6 +172,7 @@ def _h_reopened(st: State, ev: Event) -> None:
     st.imported_done.discard(ev.subject)
     it.lease = None
     it.gates = {}
+    it.paused = {}
     it.reopened.append(
         {
             "at": ev.ts,

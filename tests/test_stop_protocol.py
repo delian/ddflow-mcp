@@ -16,6 +16,7 @@ from ddflow.api.lifecycle import leaving as P
 from ddflow.core import outcome as O
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENT, OTHER = "lane-a", "lane-b"
@@ -177,6 +178,29 @@ def test_a_detached_tree_commits_nothing_off_the_branch(repo):
     assert json.loads(out)["uncommitted"] == ["b.py"]
 
 
+def test_the_listing_cap_never_changes_what_is_reported_as_done(repo):
+    """`pause_listed_files` bounds the names in the answer, not the truth about them."""
+    tree = _claimed(repo)
+    (tree / "a.py").write_text("x = 2\n")
+    (tree / "b.py").write_text("y = 2\n")
+    assert run_cli(repo, "config", "--set", "lease.pause_listed_files", "0")[0] == 0
+    code, out, err = _as(repo, AGENT, "pause", "T1", "--note", NOTE)
+    assert code == 0, out + err
+    assert "2 file(s) committed" in out and "nothing to commit" not in out
+
+
+def test_a_tree_git_cannot_read_is_said_not_read_as_clean(repo):
+    tree = _claimed(repo)
+    (tree / "a.py").write_text("x = 2\n")
+    (tree / ".git").write_text("gitdir: /nowhere\n")
+    code, out, err = _as(repo, AGENT, "--json", "pause", "T1", "--note", NOTE)
+    assert code == 0, out + err
+    assert "could not read" in json.loads(out)["not_committed"]
+    assert (tree / "a.py").read_text() == "x = 2\n"
+    brief = _as(repo, OTHER, "brief")[1]
+    assert "could not read" in brief
+
+
 def test_caches_are_not_committed_as_work(repo):
     tree = _claimed(repo)
     (tree / "__pycache__").mkdir()
@@ -238,6 +262,16 @@ def test_a_landed_or_finished_item_is_not_announced_as_paused(repo):
     assert _as(repo, OTHER, "merge", "T1")[0] == 0
     assert not _item(repo).paused
     assert NOTE not in _as(repo, OTHER, "brief")[1]
+
+
+def test_a_reopened_item_does_not_repeat_an_old_note(repo):
+    _claimed(repo)
+    assert _as(repo, AGENT, "pause", "T1", "--note", NOTE)[0] == 0
+    assert run_cli(repo, "complete", "T1", "--force")[0] == 0
+    assert _item(repo).state == "done"
+    EventLog(repo).append("item.reopened", "T1", {"reason": "verification failed", "claims": []})
+    it = _item(repo)
+    assert it.state == "open" and not it.paused
 
 
 def test_the_brief_bounds_what_it_lists(repo):
@@ -436,6 +470,37 @@ def test_stop_commits_the_event_log(repo):
     (tree / "a.py").write_text("x = 2\n")
     assert _stop(repo)[0] == 0
     assert _git(repo, "status", "--porcelain", "--", ".ddflow/events") == ""
+
+
+# -- over MCP --------------------------------------------------------------------------
+
+
+def _tool(repo, name, **arguments) -> dict:
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {"as_agent": AGENT, **arguments}},
+        }
+    )
+    return json.loads(reply["result"]["content"][0]["text"])
+
+
+def test_pause_works_over_mcp(repo):
+    tree = _claimed(repo)
+    (tree / "a.py").write_text("x = 2\n")
+    body = _tool(repo, "ddflow_pause", id="T1", note=NOTE)
+    assert body["paused"] is True and body["committed"] == ["a.py"]
+    assert _item(repo).state == "open"
+
+
+def test_stop_is_reached_through_its_family_and_by_its_own_name(repo):
+    tree = _claimed(repo, "T1")
+    (tree / "a.py").write_text("x = 2\n")
+    _claimed(repo, "T2", globs="b.py")
+    assert _tool(repo, "ddflow_lease", action="stop", auto=True)["paused"] == ["T1", "T2"]
+    assert _tool(repo, "ddflow_stop")["actions"] == []  # nothing held any more
 
 
 # -- the rule --------------------------------------------------------------------------

@@ -150,8 +150,11 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "sha": saved.head,
         "branch": it.branch,
         "worktree": it.worktree,
+        # The names are capped, the counts are not: a cap must never read as "fewer".
         "committed": list(saved.committed[: cfg.lease.pause_listed_files]),
         "uncommitted": list(saved.left[: cfg.lease.pause_listed_files]),
+        "committed_count": len(saved.committed),
+        "uncommitted_count": len(saved.left),
         "not_committed": saved.why,
         "woke": waiting,
     }
@@ -161,7 +164,14 @@ def pause(
     repo: Path, item: str, *, note: str, agent: str = "", called_from: Path | None = None
 ) -> O.Outcome:
     """Step away from an item you hold: WIP committed, note recorded, lease released."""
-    empty = {"id": item, "paused": False, "committed": [], "uncommitted": []}
+    empty = {
+        "id": item,
+        "paused": False,
+        "committed": [],
+        "uncommitted": [],
+        "committed_count": 0,
+        "uncommitted_count": 0,
+    }
     if not note.strip():
         return O.refused(
             EVENT,
@@ -233,7 +243,7 @@ def _paused_row(repo: Path, ctx: Leaving, item: str, why: str) -> dict[str, Any]
         "item": item,
         "did": "paused",
         "why": why,
-        "committed": len(done["committed"]),
+        "committed": done["committed_count"],
         "not_committed": done["not_committed"],
     }
 

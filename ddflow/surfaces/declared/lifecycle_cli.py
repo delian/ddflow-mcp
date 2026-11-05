@@ -90,10 +90,10 @@ def pause_text(out, a) -> str:
     d = out.data
     if not d["paused"]:
         return out.reason
-    n = len(d["committed"])
+    n = d["committed_count"]
     saved = f"{n} file(s) committed on {d['branch']}" if n else "nothing to commit"
     left = (
-        f"\n  NOT committed, still in {d['worktree']}: "
+        f"\n  NOT committed ({d['uncommitted_count']} file(s)), still in {d['worktree']}: "
         f"{', '.join(d['uncommitted'][:MAX_LISTED_FILES])}\n  why: {d['not_committed']}"
         if d["not_committed"]
         else ""

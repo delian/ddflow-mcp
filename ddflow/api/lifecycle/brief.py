@@ -82,7 +82,7 @@ def _paused_line(iid: str, p: dict, room: int) -> str:
     left = (
         f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
         f"{_shortened(p['not_committed'], room)}."
-        if p["uncommitted"]
+        if p["not_committed"]  # with no count too: an unreadable tree is not a clean one
         else ""
     )
     said = f"{_shortened(p['note'], room)} [{where}.{left}]"
