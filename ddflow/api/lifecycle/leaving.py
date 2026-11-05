@@ -1,0 +1,308 @@
+"""`pause` and `stop`: how an agent leaves, with its work saved and no item left RUNNING.
+
+Nothing used to run when an agent stopped -- tokens out, a compaction, a person's stop -- so
+its items stayed RUNNING under a lease that lapsed, and the next agent met a crash that was
+never one (R63d0066ef7). `pause` is the one way to step away from an item and `stop` is
+that for everything an agent holds, finishing what the gates already allow.
+
+Three rules the code below keeps:
+
+* **Nothing is discarded, and nothing is forced.** The WIP goes on the item's own branch
+  through git's usual hooks. When the commit cannot or must not happen (a hook refuses it,
+  the tree is mid-conflict or off its branch) the files stay in the tree, which is kept,
+  and the caller is told: a pause that keeps the work beats a RUNNING item whose lease
+  lapses. Conflict markers are never committed, because `git add` would call them resolved.
+* **`stop` finishes only what is finished.** It lands an item whose every other gate has
+  passed, and completes it only on a verdict with no blocker at all: a plain `complete`
+  over `unavailable` or `partial` gates can be answered by a standing approval rule, and
+  nobody may be watching when an agent leaves.
+* **Nothing is pushed.** Everything here is local; a pull request flow parks the item as
+  `merge` always does.
+
+`stop --auto` is the call a harness hook makes with nobody there: it pauses everything and
+lands nothing, so an unattended exit can never ship work.
+
+Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ...core import outcome as O
+from ...infra import git as G
+from ...infra import worktree as W
+from ...services import completion as CM
+from ...services import leases as L
+from .._base import _load_fresh
+from ._common import _require
+from .author import _author_model
+from .claim import _in_leased_tree, _tree_of
+from .complete import complete
+from .complete.checks import _umbrella_children
+from .heartbeat import _commit_events, _inbox, _waiters
+from .merge import merge
+
+EVENT = "item.paused"
+#: Why `stop --auto` paused an item: it reads nothing, so this is all it can say.
+AUTO_NOTE = "paused unattended by `ddflow stop --auto`: read the branch and its gates"
+#: The status columns of a path a merge left unresolved (`git status` short format).
+_UNMERGED = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
+
+
+@dataclass(frozen=True)
+class Saved:
+    """What `_save` did with an item's tree."""
+
+    head: str = ""
+    committed: tuple[str, ...] = ()
+    left: tuple[str, ...] = ()
+    #: Why ``left`` was not committed; "" when nothing was left.
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class Leaving:
+    """What `stop` passes down for each item: who is leaving and from where."""
+
+    note: str
+    model: str
+    agent: str
+    auto: bool
+    called_from: Path | None
+    shell_cwd: Path | None
+
+
+def _tree(repo: Path, it) -> W.Worktree | None:
+    """The item's tree when it is still on disk, else None."""
+    if not it.worktree:
+        return None
+    path = W.load_path(repo, it.worktree)
+    if not path.is_dir():
+        return None
+    return W.Worktree(item=it.id, path=path, branch=it.branch, base=it.base)
+
+
+def _changes(wt: W.Worktree) -> list[G.StatusEntry] | None:
+    """The tree's uncommitted work, caches left out; None when git could not read it."""
+    entries = G.parse_status(G.status_run(wt.path, untracked="all"))
+    return None if entries is None else [e for e in entries if not W.is_cache(e.path)]
+
+
+def _not_committable(wt: W.Worktree, entries: list[G.StatusEntry]) -> str:
+    """Why a commit here would be wrong, "" when it would not."""
+    if any(e.xy in _UNMERGED for e in entries):
+        return "the tree has unresolved conflicts: committing would land the markers"
+    on = W.git(wt.path, "branch", "--show-current").out.strip()
+    if on != wt.branch:
+        return f"the tree is on {on or 'a detached HEAD'}, not on {wt.branch}"
+    return ""
+
+
+def _save(repo: Path, cfg, it) -> Saved:
+    """Commit the item's uncommitted work on its branch, or say why it stays in the tree."""
+    wt = _tree(repo, it)
+    if wt is None:
+        return Saved()
+    head = W.head_sha(wt.path)
+    entries = _changes(wt)
+    if entries is None:
+        return Saved(head=head, why=f"git could not read {wt.path}")
+    paths = [p for e in entries for p in (e.path, e.orig) if p]
+    if not paths:
+        return Saved(head=head)
+    why = _not_committable(wt, entries)
+    if why:
+        return Saved(head=head, left=tuple(paths), why=why)
+    made = W.commit(wt, cfg.lease.pause_commit_message.replace("{item}", it.id), paths)
+    if not made.ok:
+        said = (made.err or made.out).strip().splitlines() or [f"exit {made.code}"]
+        return Saved(head=head, left=tuple(paths), why=f"git refused the commit: {said[0]}")
+    return Saved(head=W.head_sha(wt.path), committed=tuple(paths))
+
+
+def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
+    """Save the work, record the pause and give the lease back: the item is OPEN after this.
+
+    The pause comes before the release, so a crash between them leaves a held item a retry
+    finishes, never a note-less OPEN one."""
+    saved = _save(repo, cfg, it)
+    waiting = _waiters(repo, it.id)  # before the release: see `release`
+    log.append(
+        EVENT,
+        it.id,
+        {
+            "note": note,
+            "holder": it.lease.holder if it.lease else log.agent_id,
+            "sha": saved.head,
+            "branch": it.branch,
+            "worktree": it.worktree,
+            "committed": len(saved.committed),
+            "uncommitted": len(saved.left),
+            "not_committed": saved.why,
+        },
+    )
+    L.release(log, it.id, note="paused")
+    return {
+        "id": it.id,
+        "paused": True,
+        "sha": saved.head,
+        "branch": it.branch,
+        "worktree": it.worktree,
+        "committed": list(saved.committed[: cfg.lease.pause_listed_files]),
+        "uncommitted": list(saved.left[: cfg.lease.pause_listed_files]),
+        "not_committed": saved.why,
+        "woke": waiting,
+    }
+
+
+def pause(
+    repo: Path, item: str, *, note: str, agent: str = "", called_from: Path | None = None
+) -> O.Outcome:
+    """Step away from an item you hold: WIP committed, note recorded, lease released."""
+    empty = {"id": item, "paused": False, "committed": [], "uncommitted": []}
+    if not note.strip():
+        return O.refused(
+            EVENT,
+            f"`pause {item}` needs --note '<where I stopped, next step>': the note is what "
+            f"the next agent starts from. Nothing was changed.",
+            **empty,
+        )
+    log, cfg, st = _load_fresh(repo, agent)
+    it = _require(st, item, EVENT, cfg.lease.grace_s, log.clone_id(create=False))
+    if isinstance(it, O.Outcome):
+        return it
+    lease = it.lease
+    if lease is None:
+        return O.nothing(EVENT, f"no lease on {item}: nothing to pause", **empty)
+    if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
+        return contested
+    refusal, _forced = L.foreign_guard(log, cfg, item, force=False, reason="", what="pausing it")
+    if refusal:
+        return O.refused(EVENT, refusal, **empty)
+    here = _tree_of(called_from or repo)
+    if lease.holder != log.agent_id and not _in_leased_tree(repo, lease.worktree, here):
+        return O.refused(
+            EVENT,
+            f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
+            f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
+            **empty,
+        )
+    done = _record(repo, log, cfg, it, note.strip())
+    return O.ok(
+        EVENT,
+        **done,
+        **_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False),
+        **_commit_events(log, cfg, f"pause {item}", "release"),
+    )
+
+
+def _held(repo: Path, st, me: str, here: Path | None) -> list[str]:
+    """The items ``me`` holds, or whose tree this is (identity is the tree's, see `heartbeat`)."""
+    return sorted(
+        iid
+        for iid, it in st.items.items()
+        if it.lease
+        and not it.removed
+        and not it.terminal
+        and (it.lease.holder == me or _in_leased_tree(repo, it.lease.worktree, here))
+    )
+
+
+def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
+    """Why ``it`` is not finished work, "" when landing and completing it needs no one."""
+    if it.kind == "phase" or _umbrella_children(st, it):
+        return f"a {it.kind} with work beneath it is closed by `ddflow complete {it.id}`"
+    wt = _tree(repo, it)
+    changes = _changes(wt) if wt else []
+    if changes is None or changes:
+        return "the tree holds uncommitted work"
+    author, _source = _author_model(st, log.agent_id, model, cfg)
+    landing = wt is not None and not it.merged_sha
+    v = CM.verdict(st, cfg, it.id, repo=repo, model=author, landing=landing)
+    return v.blockers[0] if v.blockers else ""
+
+
+def _paused_row(repo: Path, ctx: Leaving, item: str, why: str) -> dict[str, Any]:
+    """Pause ``item`` on the way out; `why` it was not finished goes in the note."""
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    note = " -- ".join(filter(None, [ctx.note, why]))
+    done = _record(repo, log, cfg, st.items[item], note)
+    return {
+        "item": item,
+        "did": "paused",
+        "why": why,
+        "committed": len(done["committed"]),
+        "not_committed": done["not_committed"],
+    }
+
+
+def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
+    """Finish ``item`` if the gates allow, else pause it; the row says which."""
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    it = st.items[item]
+    if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
+        return {"item": item, "did": "left", "why": contested.reason}
+    why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
+    if why:
+        return _paused_row(repo, ctx, item, why)
+    where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
+    if it.worktree and not it.merged_sha:
+        landed = merge(repo, item, model=ctx.model, agent=ctx.agent, **where)
+        if landed.exit != O.OK:
+            return _paused_row(repo, ctx, item, f"merge refused: {landed.reason}")
+        if landed.data.get("pr"):  # a person lands it; `pr sync` completes it
+            return {"item": item, "did": "parked", "why": f"in review: {landed.data['pr']}"}
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    why = _not_done(repo, log, cfg, st, st.items[item], ctx.model)
+    if why:
+        return _paused_row(repo, ctx, item, why)
+    done = complete(repo, item, model=ctx.model, agent=ctx.agent, **where)
+    if done.exit != O.OK:
+        return _paused_row(repo, ctx, item, f"complete refused: {done.reason}")
+    return {"item": item, "did": "completed", "why": ""}
+
+
+def stop(
+    repo: Path,
+    *,
+    note: str = "",
+    model: str = "",
+    agent: str = "",
+    auto: bool = False,
+    called_from: Path | None = None,
+    shell_cwd: Path | None = None,
+) -> O.Outcome:
+    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing."""
+    log, cfg, st = _load_fresh(repo, agent)
+    held = _held(repo, st, log.agent_id, _tree_of(called_from or repo))
+    if not held:
+        return O.nothing(
+            "stop",
+            f"{log.agent_id} holds nothing",
+            actions=[],
+            completed=[],
+            parked=[],
+            paused=[],
+            left=[],
+        )
+    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd)
+    rows = [_leave(repo, ctx, item) for item in held]
+
+    def did(what: str) -> list[str]:
+        return [r["item"] for r in rows if r["did"] == what]
+
+    body = {
+        "actions": rows,
+        "completed": did("completed"),
+        "parked": did("parked"),
+        "paused": did("paused"),
+        "left": did("left"),
+        **_commit_events(log, cfg, "stop", "stop"),
+    }
+    if body["left"]:
+        return O.refused(
+            "stop", f"still held, `ddflow resolve` first: {', '.join(body['left'])}", **body
+        )
+    return O.ok("stop", **body)

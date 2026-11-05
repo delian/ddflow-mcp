@@ -67,6 +67,49 @@ def _queue_block(repo: Path, st, cfg) -> str:
     return f"\n\n## Merge queue\n\n{warn}" if warn else ""
 
 
+def _paused_line(iid: str, p: dict) -> str:
+    """One paused item: the note first, fenced, because another agent wrote it."""
+    note = PV.fence("note", iid, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    where = f"branch {p['branch']}" if p["branch"] else "no branch"
+    if p["sha"]:
+        where += f" at {p['sha'][:12]}"
+    left = (
+        f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
+        f"{p['not_committed']}."
+        if p["uncommitted"]
+        else ""
+    )
+    return f"- {iid}, paused by {p['by']} ({p['at'][:16]}): {note}\n  {where}.{left}"
+
+
+def _paused_block(st, cfg, item: str, me: str) -> str:
+    """Where agents stopped (`pause`, `stop`), "" when no item waits to be resumed.
+
+    Leads the brief: the note is the first thing the next agent should read. An item
+    someone else now holds is theirs to carry on; the focused item comes first, then the
+    latest. Capped in rows and, like the reports block, at half of the budget."""
+    rows = sorted(
+        (
+            (iid == item, it.paused["at"], iid)
+            for iid, it in st.items.items()
+            if it.paused
+            and not it.removed
+            and not it.terminal
+            and (it.lease is None or it.lease.holder == me)
+        ),
+        reverse=True,
+    )
+    shown = rows[: cfg.lease.pause_brief_items]
+    if not shown:
+        return ""
+    lines = [_paused_line(iid, st.items[iid].paused) for _, _, iid in shown]
+    if len(rows) > len(shown):
+        lines.append(f"- {len(rows) - len(shown)} more paused: `ddflow history --kind item.paused`")
+    text = "## Paused: resume here\n\n" + "\n".join(lines) + "\n\n"
+    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+    return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0] + "\n\n"
+
+
 def _waits_block(st, cfg) -> str:
     """The standing `lease.waiting` records (who waits for whom), "" when none."""
     waits = WG.rows(st, cfg, time.time())
@@ -325,7 +368,8 @@ def brief(
     # took the room the lessons were meant to have.
     undecided = CHO.brief_block(cfg)
     contest_text = _contest_block(repo, cfg, log, st)
-    prepended = reports_block + (undecided + "\n" if undecided else "") + contest_text
+    paused_text = _paused_block(st, cfg, item, log.agent_id)
+    prepended = paused_text + reports_block + (undecided + "\n" if undecided else "") + contest_text
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
     charter = CH.block(st, cfg, reserve=render_md._approx_tokens(prepended) if prepended else 0)
     decisions, rules = _governing(cfg, st, item, rules, charter=charter)
@@ -379,6 +423,7 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
         "brief",
         brief=text,

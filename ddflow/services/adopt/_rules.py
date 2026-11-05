@@ -38,20 +38,22 @@ LEGACY_END = "<!-- DDFLOW:END -->"
 # the full driver, which is where the long form lives.
 _SECTION = """## Work queue — ddflow
 
-Work in this project is a queue of **phases** containing **tasks**, with declared
+Work here is a queue of **phases** containing **tasks**, with declared
 dependencies and declared file globs. It is managed by ddflow. The event log in
 `.ddflow/events/` is the source of truth and is committed; everything else is derived.
 
 **Start every session with `ddflow_brief`** (MCP) or `ddflow brief` (shell). It
 returns any work left over from a crash, what is ready now, why everything else is
 blocked, and the past lessons relevant to the task — and it replaces reading this
-project's lesson and rule files.
+project's lessons and rules.
 
 **Claim before you edit.** `ddflow_claim` leases the item and gives you an isolated
 git worktree. An unclaimed edit can be destroyed by a parallel agent.
 
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
 and satisfy each gate → `ddflow_merge` → `ddflow_complete`.
+
+**Before you end, for any reason, run `ddflow stop`:** no item stays RUNNING.
 
 **Four rules are enforced, not requested:**
 
@@ -63,8 +65,7 @@ and satisfy each gate → `ddflow_merge` → `ddflow_complete`.
 
 **Record as you go:** the operator's words verbatim (`ddflow session prompt`), a
 decision when it is settled (`ddflow decision add --globs ...`), a bug when you find it
-and before you fix it, a lesson after any surprise. `ddflow replay` rebuilds this
-project from those; a summary rebuilds the summary.
+and before you fix it, a lesson after any surprise.
 
 **Before anything non-trivial:** `ddflow recall "<what you are about to do>"`.
 

@@ -28,6 +28,7 @@ from pathlib import Path
 from ...config import Config
 from ...core import ids as IDS
 from ...core.admission import is_shared
+from ...core.flowsignals import MERGE_GATE
 from ...core.model import Item, State
 from ...infra import worktree as W
 from .. import chore as CO
@@ -256,8 +257,13 @@ def _independence(
     return why, []
 
 
-def verdict(state: State, cfg: Config, item_id: str, *, repo: Path, model: str = "") -> Verdict:
-    """Why this item may or may not complete. Reads only; writes nothing."""
+def verdict(
+    state: State, cfg: Config, item_id: str, *, repo: Path, model: str = "", landing: bool = False
+) -> Verdict:
+    """Why this item may or may not complete. Reads only; writes nothing.
+
+    ``landing`` asks the question `stop` has before a merge: what stands in the way APART from
+    the landing itself, so the merge gate and the unmerged branch are not counted."""
     it = state.items.get(item_id)
     if it is None or it.removed:
         return Verdict(item=item_id, blockers=[f"no such item {item_id!r}"])
@@ -279,7 +285,12 @@ def verdict(state: State, cfg: Config, item_id: str, *, repo: Path, model: str =
     excused, v.chore, why_not = CO.judge(state, cfg, it, changed_paths(repo, it))
     v.warnings += why_not
 
-    missing = _unsettled(cfg, it, excused, s, required, state)
+    missing = [
+        g
+        for g in _unsettled(cfg, it, excused, s, required, state)
+        if not landing or g != MERGE_GATE
+    ]
+    silent = [g for g in s.silent if not landing or g != MERGE_GATE]
     v.unmet_gates = missing
     v.warnings += _accepted_warnings(state, it, s, required, missing, cfg)
     if missing:
@@ -306,9 +317,9 @@ def verdict(state: State, cfg: Config, item_id: str, *, repo: Path, model: str =
     # critic, the standards pass, the bug hunt or the dedupe check — six of ten steps
     # omitted with no trace. An explicit `gate skip --reason` is still an outcome, so
     # the escape hatch is the auditable one rather than the invisible one.
-    if cfg.gates.require_outcome and s.silent:
-        human = [g for g in s.silent if g in gdefs and gdefs[g].is_human_gate]
-        other = [g for g in s.silent if g not in human]
+    if cfg.gates.require_outcome and silent:
+        human = [g for g in silent if g in gdefs and gdefs[g].is_human_gate]
+        other = [g for g in silent if g not in human]
         if other:
             v.blockers.append(
                 f"gate(s) never run and never skipped: {', '.join(other)}. "
@@ -344,7 +355,7 @@ def verdict(state: State, cfg: Config, item_id: str, *, repo: Path, model: str =
         # not in `api.complete`, so the PR-merge settle path enforces it too.
 
         v.blockers += phase_overdue(state, cfg)
-    else:
+    elif not landing:
         v.blockers += _own_branch_unmerged(state, cfg, it, repo)
 
     inert = G.inert_requirements(cfg)

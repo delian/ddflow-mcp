@@ -34,3 +34,6 @@ extensions:
 
 Note `cmd`, not `command` — Goose's key differs from every JSON-based agent's, so this
 block is not interchangeable with the others.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

@@ -13,6 +13,10 @@ name = "item.completed"
 doc = "An item was completed."
 
 [[kind]]
+name = "item.paused"
+doc = "An agent stepped away from an item, with its work saved and a note for the next agent."
+
+[[kind]]
 name = "item.reopened"
 doc = "A completed item was reopened."
 

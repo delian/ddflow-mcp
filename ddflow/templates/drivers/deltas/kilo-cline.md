@@ -39,3 +39,6 @@ MCP registration in `.kilo/kilo.json`:
 The key is `mcp`, not `mcpServers`: Kilo silently ignores an `mcpServers` block. `command`
 is ONE array including the arguments. `timeout`, if you add one, is in MILLISECONDS
 (default 10000). Source: https://kilo.ai/docs/automate/mcp/using-in-cli
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

@@ -13,6 +13,7 @@ HISTORY_VERBS: dict[str, str] = {
     "task.updated": "updated",
     "task.removed": "removed from the queue",
     "phase.removed": "removed from the queue",
+    "item.paused": "paused",
     "item.blocked": "blocked",
     "item.unblocked": "unblocked",
     "item.abandoned": "abandoned",

@@ -86,6 +86,34 @@ def release_text(out, a) -> str:
     )
 
 
+def pause_text(out, a) -> str:
+    d = out.data
+    if not d["paused"]:
+        return out.reason
+    n = len(d["committed"])
+    saved = f"{n} file(s) committed on {d['branch']}" if n else "nothing to commit"
+    left = (
+        f"\n  NOT committed, still in {d['worktree']}: "
+        f"{', '.join(d['uncommitted'][:MAX_LISTED_FILES])}\n  why: {d['not_committed']}"
+        if d["not_committed"]
+        else ""
+    )
+    return (
+        f"paused {a['id']}: {saved}; the tree and branch are kept and the item is open{left}"
+        + waiting(d.get("woke", []), "woke:")
+        + wake_text(d.get("wake"))
+    )
+
+
+def stop_text(out, a) -> str:
+    d = out.data
+    if not d["actions"]:
+        return out.reason
+    return "\n".join(
+        f"{r['did']} {r['item']}" + (f": {r['why']}" if r["why"] else "") for r in d["actions"]
+    )
+
+
 def heartbeat_call(repo, a, agent, called_from=None, start=None):
     """`heartbeat`: renew from where the caller ACTUALLY stands, not from the primary its
     shell was redirected to because the tree is another identity's (`Ctx.called_from`). The
@@ -305,7 +333,9 @@ CLAIM_BODY = (
 def claim_body(out, a) -> Any:
     # `guidance` only when something governs the item: the body is what it was otherwise.
     extra = tuple(
-        k for k in ("guidance", "glob_warnings", "globs_from_bug", "bug") if out.data.get(k)
+        k
+        for k in ("guidance", "glob_warnings", "globs_from_bug", "bug", "paused")
+        if out.data.get(k)
     )
     return out.body(CLAIM_BODY + extra)
 
@@ -417,6 +447,8 @@ def claim_text(out, a, ctx) -> str:
         msg += f"\n  {d['port_advice']}"
     if d.get("guidance"):
         msg += "\n\n" + d["guidance"].rstrip()
+    if d.get("paused"):
+        msg += f"\n\n  paused by {d['paused']['by']}, who left: {d['paused']['note']}"
     return msg
 
 
