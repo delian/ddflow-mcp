@@ -48,8 +48,6 @@ from .merge import merge
 EVENT = "item.paused"
 #: Why `stop --auto` paused an item: it reads nothing, so this is all it can say.
 AUTO_NOTE = "paused unattended by `ddflow stop --auto`: read the branch and its gates"
-#: The status columns of a path a merge left unresolved (`git status` short format).
-_UNMERGED = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
 
 
 @dataclass(frozen=True)
@@ -94,7 +92,7 @@ def _changes(wt: W.Worktree) -> list[G.StatusEntry] | None:
 
 def _not_committable(wt: W.Worktree, entries: list[G.StatusEntry]) -> str:
     """Why a commit here would be wrong, "" when it would not."""
-    if any(e.xy in _UNMERGED for e in entries):
+    if any(e.unmerged for e in entries):
         return "the tree has unresolved conflicts: committing would land the markers"
     on = W.git(wt.path, "branch", "--show-current").out.strip()
     if on != wt.branch:
@@ -111,7 +109,7 @@ def _save(repo: Path, cfg, it) -> Saved:
     entries = _changes(wt)
     if entries is None:
         return Saved(head=head, why=f"git could not read {wt.path}")
-    paths = [p for e in entries for p in (e.path, e.orig) if p]
+    paths = [p for e in entries for p in e.paths]
     if not paths:
         return Saved(head=head)
     why = _not_committable(wt, entries)
