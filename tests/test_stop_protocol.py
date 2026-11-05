@@ -314,6 +314,23 @@ def test_a_note_longer_than_the_budget_is_shortened_not_lost(repo):
     assert head.count("<ddflow-record") == head.count("</ddflow-record>")
 
 
+def test_a_long_note_and_a_long_commit_refusal_still_leave_the_row(repo):
+    """Both fields shortened to their share must fit together, or the block cut drops the row."""
+    tree = _claimed(repo)
+    (tree / "a.py").write_text("x = 2\n")
+    hooks = repo / "hooks-refuse"
+    hooks.mkdir()
+    (hooks / "pre-commit").write_text(f"#!/bin/sh\necho '{'n' * 20000}' >&2\nexit 1\n")
+    (hooks / "pre-commit").chmod(0o755)
+    _git(tree, "config", "core.hooksPath", str(hooks))
+    start = "START-OF-THE-NOTE "
+    assert _as(repo, AGENT, "pause", "T1", "--note", start + "x " * 20000)[0] == 0
+    out = _as(repo, OTHER, "brief")[1]
+    assert start.strip() in out and "NOT committed" in out
+    head = out.split("# ddflow brief")[0]
+    assert head.count("<ddflow-record") == head.count("</ddflow-record>") == 1
+
+
 def test_the_note_is_redacted_like_any_logged_text(repo):
     _claimed(repo)
     secret = "AIza" + "S" * 35
@@ -440,7 +457,8 @@ def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch
     assert out.exit == O.OK and out.data["paused"] == [] and out.data["lost"] == ["T1"]
     it = _item(repo)
     assert it.lease.holder == OTHER and it.state == "running" and not it.paused
-    assert "a.py" in _git(tree, "status", "--porcelain")  # their tree, untouched
+    assert (tree / "a.py").read_text() == "x = 2\n"  # their tree, untouched
+    assert _git(tree, "status", "--porcelain") == "?? a.py"
 
 
 def test_a_contested_item_is_left_for_resolve_and_said(repo, monkeypatch):

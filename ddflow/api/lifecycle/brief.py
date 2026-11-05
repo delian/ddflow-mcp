@@ -81,7 +81,7 @@ def _paused_line(iid: str, p: dict, room: int) -> str:
         where += f" at {p['sha'][:12]}"
     left = (
         f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
-        f"{_shortened(p['not_committed'], room)}."
+        f"{_shortened(p['not_committed'], room // 2)}."
         if p["not_committed"]  # with no count too: an unreadable tree is not a clean one
         else ""
     )
@@ -112,7 +112,10 @@ def _paused_block(st, cfg, item: str, me: str) -> str:
     if not shown:
         return ""
     cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
-    room = cap // len(shown) // 2  # the other half of each row's share is its own text
+    # A row's share in thirds: the note, then half of that for why a commit failed, and the
+    # rest for the row's own text, so the longest row still fits and the cut below never
+    # takes one whole.
+    room = cap // len(shown) // 3
     lines = [_paused_line(iid, st.items[iid].paused, room) for _, _, iid in shown]
     if len(rows) > len(shown):
         lines.append(f"- {len(rows) - len(shown)} more paused: `ddflow history --kind item.paused`")
