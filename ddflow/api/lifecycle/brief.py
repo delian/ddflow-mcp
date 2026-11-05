@@ -67,19 +67,28 @@ def _queue_block(repo: Path, st, cfg) -> str:
     return f"\n\n## Merge queue\n\n{warn}" if warn else ""
 
 
-def _paused_line(iid: str, p: dict) -> str:
-    """One paused item: the note first, fenced, because another agent wrote it."""
-    note = PV.fence("note", iid, p["note"], PV.Origin(PV.AGENT, p["by"]))
+def _shortened(text: str, room: int) -> str:
+    """``text`` within ``room`` characters, said to be cut."""
+    return text if len(text) <= room else text[:room].rstrip() + " ..."
+
+
+def _paused_line(iid: str, p: dict, room: int) -> str:
+    """One paused item. All of it is fenced: the note is another agent's, why a commit failed
+    is a line of hook output, and this leads the brief. Shortened BEFORE the fence, so a
+    long note loses its end and never its start, and no cut can leave a fence open."""
     where = f"branch {p['branch']}" if p["branch"] else "no branch"
     if p["sha"]:
         where += f" at {p['sha'][:12]}"
     left = (
         f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
-        f"{p['not_committed']}."
+        f"{_shortened(p['not_committed'], room)}."
         if p["uncommitted"]
         else ""
     )
-    return f"- {iid}, paused by {p['by']} ({p['at'][:16]}): {note}\n  {where}.{left}"
+    said = f"{_shortened(p['note'], room)} [{where}.{left}]"
+    by = PV.clean(p["by"])
+    fenced = PV.fence("note", iid, said, PV.Origin(PV.AGENT, p["by"]))
+    return f"- {iid}, paused by {by} ({p['at'][:16]}): {fenced}"
 
 
 def _paused_block(st, cfg, item: str, me: str) -> str:
@@ -102,11 +111,12 @@ def _paused_block(st, cfg, item: str, me: str) -> str:
     shown = rows[: cfg.lease.pause_brief_items]
     if not shown:
         return ""
-    lines = [_paused_line(iid, st.items[iid].paused) for _, _, iid in shown]
+    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+    room = cap // len(shown) // 2  # the other half of each row's share is its own text
+    lines = [_paused_line(iid, st.items[iid].paused, room) for _, _, iid in shown]
     if len(rows) > len(shown):
         lines.append(f"- {len(rows) - len(shown)} more paused: `ddflow history --kind item.paused`")
     text = "## Paused: resume here\n\n" + "\n".join(lines) + "\n\n"
-    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
     return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0] + "\n\n"
 
 

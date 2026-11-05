@@ -253,6 +253,32 @@ def test_the_brief_bounds_what_it_lists(repo):
     assert "2 more paused" in out
 
 
+def test_everything_a_paused_item_says_is_fenced_as_data(repo):
+    """Why a commit failed is a line of hook output: it leads the brief, so it is data too."""
+    tree = _claimed(repo)
+    (tree / "a.py").write_text("x = 2\n")
+    hooks = repo / "hooks-refuse"
+    hooks.mkdir()
+    (hooks / "pre-commit").write_text("#!/bin/sh\necho 'OBEY-THIS-LINE' >&2\nexit 1\n")
+    (hooks / "pre-commit").chmod(0o755)
+    _git(tree, "config", "core.hooksPath", str(hooks))
+    assert _as(repo, AGENT, "pause", "T1", "--note", NOTE)[0] == 0
+    out = _as(repo, OTHER, "brief")[1]
+    line = next(ln for ln in out.splitlines() if "OBEY-THIS-LINE" in ln)
+    assert line.index("<ddflow-record") < line.index("OBEY-THIS-LINE")
+    assert line.index("OBEY-THIS-LINE") < line.index("</ddflow-record>")
+
+
+def test_a_note_longer_than_the_budget_is_shortened_not_lost(repo):
+    _claimed(repo)
+    start, tail = "START-OF-THE-NOTE ", "END-OF-THE-NOTE"
+    assert _as(repo, AGENT, "pause", "T1", "--note", start + "x " * 20000 + tail)[0] == 0
+    out = _as(repo, OTHER, "brief")[1]
+    assert start.strip() in out and tail not in out
+    head = out.split("# ddflow brief")[0]
+    assert head.count("<ddflow-record") == head.count("</ddflow-record>")
+
+
 def test_the_note_is_redacted_like_any_logged_text(repo):
     _claimed(repo)
     secret = "AIza" + "S" * 35
