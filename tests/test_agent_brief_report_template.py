@@ -9,6 +9,7 @@ same way the lead reads one.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from conftest import run_cli
@@ -37,9 +38,9 @@ def lint(report: str) -> list[str]:
         problems.append("more than 6 lines")
     if any(ln.startswith("|") for ln in report.splitlines()):
         problems.append("contains a table")
-    text = " ".join(lines)
+    text = "\n".join(lines)
     for token in ("verdict", "item", "gate", "blocker", "pointer"):
-        if token not in text:
+        if not re.search(rf"\b{token}\b", text):
             problems.append(f"missing {token}")
     return problems
 
@@ -60,12 +61,12 @@ def test_a_fixture_report_missing_a_field_is_flagged():
     assert "missing item" in lint(report)
 
 
-def test_a_fixture_report_following_the_template_is_clean():
+def test_a_fixture_report_following_the_template_lints_cleanly():
     report = (
         "verdict: landed\n"
         "item T1\n"
         "gate research passed\n"
-        "blockers: none\n"
+        "blocker: none\n"
         "pointer: tests/test.py"
     )
     assert lint(report) == []
