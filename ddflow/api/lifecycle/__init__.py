@@ -30,6 +30,7 @@ and cost something:
 from __future__ import annotations
 
 from .brief import brief
+from .checkpoint import checkpoint
 from .claim import callers_tree, claim
 from .complete import abandon, block, complete, fold, remove, unblock  # noqa: F401
 from .heartbeat import heartbeat, release
@@ -51,6 +52,7 @@ __all__ = [
     "block",
     "brief",
     "callers_tree",
+    "checkpoint",
     "claim",
     "complete",
     "heartbeat",
