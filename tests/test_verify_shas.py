@@ -1,0 +1,80 @@
+"""`verify shas`: a recorded sha that history rewriting orphaned is reported with its
+patch-id equivalent; a missing sha for a merged item is reported; a doc-only completion
+with no sha stays fine."""
+
+from __future__ import annotations
+
+from helpers import git as _git
+
+from ddflow.services import verify_shas as VS
+
+
+def _commit(repo, name, text, msg):
+    p = repo / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _repo_with_rewrite(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    _git(repo, "checkout", "-qb", "side")
+    old = _commit(repo, "feat.py", "x = 1\n", "add feature file")
+    _git(repo, "checkout", "-q", branch)
+    _commit(repo, "other.txt", "o\n", "unrelated work")
+    _git(repo, "cherry-pick", old)
+    twin = _git(repo, "rev-parse", "HEAD")
+    assert twin != old
+    return old, twin
+
+
+def test_a_rewritten_sha_is_reported_with_its_patch_id_equivalent(repo):
+    old, twin = _repo_with_rewrite(repo)
+    row = VS.check_item(repo, {"sha": old, "done": {"files": ["feat.py"]}}, item="T1")
+    assert row.status == VS.REWRITTEN
+    assert row.equivalent == twin
+    assert row.how == "patch-id"
+    assert "rewritten, equivalent" in row.line()
+
+
+def test_a_sha_on_main_is_ok(repo):
+    _, twin = _repo_with_rewrite(repo)
+    assert VS.check_item(repo, {"sha": twin, "done": {}}, item="T1").status == VS.OK
+
+
+def test_a_sha_with_no_equivalent_is_missing(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    row = VS.check_item(repo, {"sha": "1" * 40, "done": {"files": ["nope.py"]}}, item="T1")
+    assert row.status == VS.MISSING
+
+
+def test_no_sha_for_a_merged_item_is_missing_but_doc_only_is_fine(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    merged = VS.check_item(repo, {"sha": "", "done": {}}, item="T1", merged_sha="a" * 40)
+    assert merged.status == VS.MISSING
+    assert VS.check_item(repo, {"sha": "", "done": {}}, item="T2").status == VS.NONE
+
+
+def test_equivalence_note_names_the_twin_of_a_rewritten_sha(repo):
+    old, twin = _repo_with_rewrite(repo)
+    assert twin[:10] in VS.equivalence_note(repo, old)
+    assert VS.equivalence_note(repo, twin) == ""
+
+
+def test_verify_shas_cli_names_the_equivalent_and_fails_on_missing(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    old, twin = _repo_with_rewrite(repo)
+    run_cli(repo, "task", "add", "T-RW", "--title", "T-RW fixture", "--globs", "feat.py")
+    run_cli(repo, "complete", "T-RW", "--sha", old, "--force")
+    code, out, err = run_cli(repo, "verify", "--shas", "T-RW")
+    assert code == 0, out + err
+    assert "rewritten, equivalent " + twin[:10] in out
+    run_cli(repo, "task", "add", "T-GONE", "--title", "T-GONE fixture", "--globs", "gone.py")
+    run_cli(repo, "complete", "T-GONE", "--sha", "1" * 40, "--force")
+    code, out, err = run_cli(repo, "verify", "--shas", "T-GONE")
+    assert code == 1 and "missing" in out + err

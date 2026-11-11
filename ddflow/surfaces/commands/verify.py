@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-from ...api.verify import judge, pack, verify, verify_sweep
+from ...api.verify import judge, pack, verify, verify_shas, verify_sweep
 from ..context import FAIL, NOTHING, REFUSED, Ctx
 from ..render import emit_json
 
@@ -114,7 +114,25 @@ def _refusal(a) -> str:
     return "verify what? give a task id, or --all / --phase P for a sweep"
 
 
+def _shas(a, c: Ctx) -> int:
+    target = a.id or a.phase
+    if not target:
+        print("verify --shas needs a task id or --phase P", file=sys.stderr)
+        return FAIL
+    out = verify_shas(c.repo, target)
+    if c.json:
+        emit_json(out.body(""))
+        return out.exit
+    for line in out.data.get("lines", []):
+        print(line)
+    if out.exit != 0:
+        print(out.reason, file=sys.stderr)
+    return out.exit
+
+
 def cmd_verify(a, c: Ctx) -> int:
+    if getattr(a, "shas", False):
+        return _shas(a, c)
     if problem := _refusal(a):
         print(problem, file=sys.stderr)
         return FAIL

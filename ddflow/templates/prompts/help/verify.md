@@ -25,6 +25,16 @@ not hold (`FAIL`) and which it cannot tell (`??`):
 Exit 1 when a claim does not hold, 2 when the task is not done, 0 otherwise. "Cannot tell"
 is never reported as ok.
 
+## Recorded shas
+
+    ddflow verify --shas <id>        (or --phase P for every done task under a phase)
+
+Checks that each completed task's recorded sha exists and is on main. A sha that history
+rewriting orphaned is reported as `rewritten, equivalent <sha>` (matched by patch-id, else
+by the paths the completion recorded); a sha with no equivalent, or an empty one for a task
+that merged, is `missing` (exit 1). A completion with no sha and nothing merged (docs only,
+abandoned) is fine. `complete --sha` warns with the equivalent when the sha is not on main.
+
 ## The ledger and old completions
 
 `complete` writes a ledger onto the completion: the requirement digest, the files and tests

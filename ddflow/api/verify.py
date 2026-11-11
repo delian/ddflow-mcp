@@ -9,6 +9,7 @@ from ..core import outcome as O
 from ..services import backfill as BF
 from ..services import ledger as LG
 from ..services import verify as V
+from ..services import verify_shas as VS
 from ..services import verifypack as VP
 from ._base import _load
 from .knowledge import bug_found
@@ -204,6 +205,41 @@ def judge(repo: Path, item: str, *, agent: str = "", on_progress=None) -> O.Outc
     )
 
 
+def verify_shas(repo: Path, target: str, *, agent: str = "") -> O.Outcome:
+    """`verify --shas <phase|item>`: is each completed task's recorded sha real, on main,
+    or rewritten (and what is its equivalent)? Exit 1 when one is missing."""
+    log, _cfg, st = _load(repo, agent)
+    it = st.items.get(target)
+    if it is None or it.removed:
+        return O.failed("verify.shas", f"no such phase or item {target!r}", id=target)
+    scope = st.descendants(target) if it.kind == "phase" else {target}
+    events = log.read_all()
+    rows = []
+    for i in st.items.values():
+        if i.id in scope and i.is_work and i.state == "done" and not i.removed:
+            rows.append(
+                VS.check_item(
+                    repo, LG.build(events, i.id), item=i.id, merged_sha=i.merged_sha or ""
+                )
+            )
+    data = {
+        "target": target,
+        "rows": [r.as_data() for r in rows],
+        "lines": [r.line() for r in rows],
+    }
+    if not rows:
+        return O.nothing("verify.shas", f"no completed tasks under {target} to check", **data)
+    bad = [r for r in rows if r.status == VS.MISSING]
+    if bad:
+        return O.Outcome(
+            kind="verify.shas",
+            exit=O.FAIL,
+            reason=f"{len(bad)} of {len(rows)} recorded sha(s) are missing",
+            data=data,
+        )
+    return O.ok("verify.shas", **data)
+
+
 def _tool_mode_refusal(
     one: bool,
     phase: str,
@@ -239,11 +275,17 @@ def verify_tool(  # noqa: PLR0913 -- the tool's own argument list
     force: bool = False,
     pack_: bool = False,
     judge_: bool = False,
+    shas: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """The `ddflow_verify` tool: one task (check, reopen, pack, judge) or a sweep. Arguments
     that belong to the other mode are refused, never dropped (the CLI refuses the same
     combinations)."""
+    if shas:
+        target = id or phase
+        if not target:
+            return refuse_sweep_args("shas needs a task or phase id")
+        return verify_shas(repo, target, agent=agent)
     one = bool(id)
     if (
         refusal := _tool_mode_refusal(
