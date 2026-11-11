@@ -20,20 +20,16 @@ def _remotes(repo: Path) -> list[str]:
     return [ln.strip() for ln in r.out.splitlines() if ln.strip()] if r.ok else []
 
 
-def _own_commits(repo: Path, branch: str, base: str) -> int:
-    r = W.git(repo, "rev-list", "--count", f"{base}..{branch}")
+def _unshared_commits(repo: Path, branch: str, base: str) -> int:
+    """Commits of ``branch`` that no remote-tracking ref and not ``base`` reaches: the item's own
+    work a clone could not get. Asked as `branch --not --remotes base`, so a commit already on
+    any remote branch (the branch's own, or the default branch after a merge) is not counted,
+    nor is the base's own unpushed history. An unresolvable base is not listed ("none"), so the
+    default branch stands in for it."""
+    if not W.git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").ok:
+        base = W.default_branch(repo)
+    r = W.git(repo, "rev-list", "--count", branch, "--not", "--remotes", base)
     return int(r.out.strip()) if r.ok and r.out.strip().isdigit() else 0
-
-
-def _on_a_remote(repo: Path, branch: str, remotes: list[str]) -> bool:
-    """True when some remote-tracking ref already holds every commit of ``branch``."""
-    for remote in remotes:
-        ref = f"refs/remotes/{remote}/{branch}"
-        if W.git(repo, "rev-parse", "--verify", "--quiet", ref).ok and W.git(
-            repo, "merge-base", "--is-ancestor", branch, ref
-        ).ok:
-            return True
-    return False
 
 
 def unpushed(repo: Path, st, cfg) -> list[tuple[str, str, int]]:
@@ -49,9 +45,8 @@ def unpushed(repo: Path, st, cfg) -> list[tuple[str, str, int]]:
         branch = FL.branch_name(it, cfg)
         if not W.branch_exists(repo, branch):
             continue
-        base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
-        own = _own_commits(repo, branch, base)
-        if own and not _on_a_remote(repo, branch, remotes):
+        own = _unshared_commits(repo, branch, it.base or cfg.worktree.base_ref)
+        if own:
             found.append((iid, branch, own))
     return found
 

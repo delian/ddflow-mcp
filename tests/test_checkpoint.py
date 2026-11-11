@@ -128,3 +128,27 @@ def test_brief_is_silent_without_a_remote_or_commits(repo):
     _project(repo)
     assert run_cli(repo, "claim", "T1")[0] == 0
     assert "Unpushed work" not in run_cli(repo, "brief")[1]
+
+
+def test_brief_is_silent_for_work_already_on_a_remote_branch_under_another_name(repo, tmp_path):
+    _project(repo)
+    bare = _remote(repo, tmp_path)
+    assert run_cli(repo, "claim", "T1")[0] == 0
+    wt = repo / ".ddflow" / "worktrees" / "T1"
+    (wt / "a.py").write_text("x = 1\n")
+    _git(wt, "add", "a.py")
+    _git(wt, "commit", "-qm", "work")
+    # the same commit reaches the remote as main, not as ddflow/T1
+    _git(wt, "push", "-q", "origin", "HEAD:main")
+    _git(repo, "fetch", "-q", "origin")
+    assert "Unpushed work" not in run_cli(repo, "brief")[1], bare
+
+
+def test_unpushed_history_of_the_base_is_not_the_items(repo, tmp_path):
+    _project(repo)
+    _remote(repo, tmp_path)
+    (repo / "later.txt").write_text("main moved on, unpushed\n")
+    _git(repo, "add", "later.txt")
+    _git(repo, "commit", "-qm", "main only")
+    assert run_cli(repo, "claim", "T1")[0] == 0
+    assert "Unpushed work" not in run_cli(repo, "brief")[1]
