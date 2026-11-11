@@ -263,6 +263,20 @@ def _tool_mode_refusal(
     return None
 
 
+def _shas_mode(  # noqa: PLR0913 -- the tool's own argument list
+    repo, id, phase, limit, file_bugs, reopen, reason, force, pack_, judge_, *, agent
+) -> O.Outcome:
+    """`shas` takes one task or phase and nothing else: the rest is refused, never dropped."""
+    target = id or phase
+    if not target:
+        return refuse_sweep_args("shas needs a task or phase id")
+    if (id and phase) or limit is not None or file_bugs or reopen or reason or force:
+        return refuse_sweep_args("shas takes one task or phase id and no other argument")
+    if pack_ or judge_:
+        return refuse_sweep_args("shas cannot be combined with pack or judge")
+    return verify_shas(repo, target, agent=agent)
+
+
 def verify_tool(  # noqa: PLR0913 -- the tool's own argument list
     repo: Path,
     *,
@@ -282,14 +296,9 @@ def verify_tool(  # noqa: PLR0913 -- the tool's own argument list
     that belong to the other mode are refused, never dropped (the CLI refuses the same
     combinations)."""
     if shas:
-        target = id or phase
-        if not target:
-            return refuse_sweep_args("shas needs a task or phase id")
-        if (id and phase) or limit is not None or file_bugs or reopen or reason or force:
-            return refuse_sweep_args("shas takes one task or phase id and no other argument")
-        if pack_ or judge_:
-            return refuse_sweep_args("shas cannot be combined with pack or judge")
-        return verify_shas(repo, target, agent=agent)
+        return _shas_mode(
+            repo, id, phase, limit, file_bugs, reopen, reason, force, pack_, judge_, agent=agent
+        )
     one = bool(id)
     if (
         refusal := _tool_mode_refusal(

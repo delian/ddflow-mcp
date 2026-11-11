@@ -13,6 +13,7 @@ Pure over a ledger (`services/ledger.build`) and git; no events are written.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -88,7 +89,11 @@ def _paths_of(repo: Path, sha: str) -> list[str]:
 
 def _mentions(repo: Path, commit: str, item: str) -> bool:
     msg = git(repo, "log", "-1", "--format=%B", commit, timeout=60)
-    return bool(item) and msg.ok and item in msg.out
+    return (
+        bool(item)
+        and msg.ok
+        and re.search(rf"(?<![\w-]){re.escape(item)}(?![\w-])", msg.out) is not None
+    )
 
 
 def _equivalent(
@@ -102,11 +107,13 @@ def _equivalent(
     paths = landed or (_paths_of(repo, sha) if _commit_exists(repo, sha) else [])
     cands = _candidates(repo, branch, paths)
     if _commit_exists(repo, sha):
+        # The recorded commit can be diffed, so only an equal patch-id is its twin: a
+        # different diff on the same paths is other work.
         want = _patch_id(repo, sha)
-        if want:
-            for c in cands:
-                if c != sha and _patch_id(repo, c) == want:
-                    return c, "patch-id"
+        for c in cands if want else ():
+            if c != sha and _patch_id(repo, c) == want:
+                return c, "patch-id"
+        return "", ""
     if landed:
         need = set(landed)
         for c in cands:

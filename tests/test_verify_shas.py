@@ -94,3 +94,18 @@ def test_verify_tool_refuses_shas_with_another_mode(repo):
     assert out.exit != 0
     out = verify_tool(repo, id="T1", phase="P", shas=True)
     assert out.exit != 0
+
+
+def test_item_id_in_a_longer_id_is_not_a_match_and_a_different_diff_is_not_a_twin(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    _git(repo, "checkout", "-qb", "side")
+    old = _commit(repo, "pkg/a.py", "x = 1\n", "T1 add a")
+    _git(repo, "checkout", "-q", "-")
+    _commit(repo, "pkg/a.py", "x = 2\n", "T1 typo in a")
+    assert (
+        VS.check_item(repo, {"sha": old, "done": {"files": ["pkg/a.py"]}}, item="T1").status
+        == VS.MISSING
+    )
+    gone = {"sha": "1" * 40, "done": {"files": ["pkg/b.py"]}}
+    _commit(repo, "pkg/b.py", "y = 1\n", "Merge T10")
+    assert VS.check_item(repo, gone, item="T1").status == VS.MISSING
