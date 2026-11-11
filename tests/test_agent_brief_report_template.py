@@ -32,10 +32,15 @@ def _report_lines(report: str) -> list[str]:
 def lint(report: str) -> list[str]:
     """Why a fixture report breaks the template, or [] when it follows it."""
     problems = []
-    if len(_report_lines(report)) > 6:
+    lines = _report_lines(report)
+    if len(lines) > 6:
         problems.append("more than 6 lines")
     if any(ln.startswith("|") for ln in report.splitlines()):
         problems.append("contains a table")
+    text = " ".join(lines)
+    for token in ("verdict", "item", "gate", "blocker", "pointer"):
+        if token not in text:
+            problems.append(f"missing {token}")
     return problems
 
 
@@ -50,6 +55,17 @@ def test_a_fixture_report_over_the_cap_is_flagged():
     assert "more than 6 lines" in lint(report)
 
 
-def test_a_fixture_report_following_the_template_is_clean():
+def test_a_fixture_report_missing_a_field_is_flagged():
     report = "landed abc123\ngates all passed\nno blockers\nevidence: tests/test.py"
+    assert "missing item" in lint(report)
+
+
+def test_a_fixture_report_following_the_template_is_clean():
+    report = (
+        "verdict: landed\n"
+        "item T1\n"
+        "gate research passed\n"
+        "blockers: none\n"
+        "pointer: tests/test.py"
+    )
     assert lint(report) == []

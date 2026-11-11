@@ -60,4 +60,4 @@ Every ddflow defect or gap you notice becomes a bug (`ddflow bug found`) or a ta
 <!-- section: report -->
 ## Report
 
-File any caveat as a task or bug FIRST. Then end your run with a report of at most 6 lines, no tables — the verdict; the item ids; one outcome per gate; the blockers; one pointer to the evidence/file — and nothing else. `ddflow report {{ item }} --agent {{ agent }} --brief` prints that report (MCP: `ddflow_show` with `report=true` and `brief=true`): end your run with that output, nothing before or after it, and do not paste the full report. On a wake-up, report only what changed since the last one.
+File any caveat as a task or bug FIRST. Then end your run with the report in this fixed form — at most 6 lines, no tables: verdict, item ids, gate outcomes, blockers, and one pointer to the evidence, each once — and nothing else. `ddflow report {{ item }} --agent {{ agent }} --brief` prints the concise report (MCP: `ddflow_show` with `report=true` and `brief=true`): end your run with that output, nothing before or after it, and do not paste the full report. On a wake-up, report only what changed since the last one.
