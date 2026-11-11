@@ -52,7 +52,6 @@ __all__ = [
     "block",
     "brief",
     "callers_tree",
-    "checkpoint",
     "claim",
     "complete",
     "heartbeat",
