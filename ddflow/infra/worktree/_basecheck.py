@@ -11,11 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import worktree as _W
+from . import _state
 
 
 def _count(root: Path, spec: str) -> int | None:
-    r = _W.git(root, "rev-list", "--count", spec)
-    return int(r.out) if r.ok and r.out.strip().isdigit() else None
+    n = _state._count(root, spec)  # the one commit counter; -1 is its "could not tell"
+    return None if n < 0 else n
 
 
 def unrelated(root: Path, branch: str, base: str) -> str:
