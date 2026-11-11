@@ -97,8 +97,12 @@ def _mentions(repo: Path, commit: str, item: str) -> bool:
 
 
 def _mentions_landing(repo: Path, commit: str, item: str) -> bool:
-    subj = git(repo, "log", "-1", "--format=%s", commit, timeout=60)
-    return not subj.out.lower().startswith("revert") and _mentions(repo, commit, item)
+    """The commit names the item and is not a revert (a "revert" word anywhere in the
+    subject, or git's own "This reverts commit" line in the body)."""
+    msg = git(repo, "log", "-1", "--format=%B", commit, timeout=60)
+    subject = msg.out.splitlines()[0].lower() if msg.out else ""
+    undone = "revert" in subject or "this reverts commit" in msg.out.lower()
+    return not undone and _mentions(repo, commit, item)
 
 
 def _equivalent(

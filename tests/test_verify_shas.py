@@ -130,3 +130,10 @@ def test_verify_cli_refuses_shas_with_a_second_target_or_pack(repo):
     assert code != 0
     code, *_ = run_cli(repo, "verify", "--shas", "T1", "--pack")
     assert code != 0
+
+
+def test_a_commit_that_says_it_reverts_the_item_is_not_its_landing(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    _commit(repo, "pkg/d.py", "w = 1\n", "fix: revert T1 parser change")
+    led = {"sha": "1" * 40, "done": {"files": ["pkg/d.py"]}}
+    assert VS.check_item(repo, led, item="T1").status == VS.MISSING
