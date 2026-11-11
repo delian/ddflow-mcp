@@ -28,7 +28,7 @@ def _unshared_commits(repo: Path, branch: str, base: str) -> int:
     default branch stands in for it."""
     if not W.git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").ok:
         base = W.default_branch(repo)
-    r = W.git(repo, "rev-list", "--count", branch, "--not", "--remotes", base)
+    r = W.git(repo, "rev-list", "--count", branch, "--not", "--remotes", base, "--")
     return int(r.out.strip()) if r.ok and r.out.strip().isdigit() else 0
 
 
