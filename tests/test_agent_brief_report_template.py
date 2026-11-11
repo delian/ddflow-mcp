@@ -39,7 +39,7 @@ def lint(report: str) -> list[str]:
     if any(ln.startswith("|") for ln in report.splitlines()):
         problems.append("contains a table")
     text = "\n".join(lines)
-    for token in ("verdict", "item", "gate", "blocker", "pointer"):
+    for token in ("verdict", "item", "gate", "blockers?", "pointer"):
         if not re.search(rf"\b{token}\b", text):
             problems.append(f"missing {token}")
     return problems
@@ -66,7 +66,7 @@ def test_a_fixture_report_following_the_template_lints_cleanly():
         "verdict: landed\n"
         "item T1\n"
         "gate research passed\n"
-        "blocker: none\n"
+        "blockers: none\n"
         "pointer: tests/test.py"
     )
     assert lint(report) == []
