@@ -85,13 +85,13 @@ def test_claim_command_refuses_an_unrelated_branch_with_the_remedy(repo):
 
 
 def test_an_unresolvable_base_is_not_reported_as_unrelated_history(repo):
+    from ddflow.infra.worktree import _basecheck as B
+
     _ready(repo)
     _behind_branch(repo, behind=0, ahead=1)
 
-    try:
-        W.create(repo, C.Config.load(repo), "T1", base="no-such-ref", branch="ddflow/T1")
-    except G.GitError as e:
-        assert "no history in common" not in str(e)
+    assert B.unrelated(repo, "ddflow/T1", "no-such-ref") == ""
+    assert "could not count" in B.behind_note(repo, "ddflow/T1", "no-such-ref")
 
 
 def test_a_branch_behind_base_with_work_of_its_own_says_how_far(repo):
