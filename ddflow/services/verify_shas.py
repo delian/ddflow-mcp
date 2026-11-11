@@ -101,7 +101,10 @@ def _mentions_landing(repo: Path, commit: str, item: str) -> bool:
     subject, or git's own "This reverts commit" line in the body)."""
     msg = git(repo, "log", "-1", "--format=%B", commit, timeout=60)
     subject = msg.out.splitlines()[0].lower() if msg.out else ""
-    undone = "revert" in subject or "this reverts commit" in msg.out.lower()
+    undone = (
+        re.search(r"\brevert(s|ed|ing)?\b", subject) is not None
+        or "this reverts commit" in msg.out.lower()
+    )
     return not undone and _mentions(repo, commit, item)
 
 

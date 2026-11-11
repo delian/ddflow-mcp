@@ -137,3 +137,10 @@ def test_a_commit_that_says_it_reverts_the_item_is_not_its_landing(repo):
     _commit(repo, "pkg/d.py", "w = 1\n", "fix: revert T1 parser change")
     led = {"sha": "1" * 40, "done": {"files": ["pkg/d.py"]}}
     assert VS.check_item(repo, led, item="T1").status == VS.MISSING
+
+
+def test_a_subject_with_reversible_is_still_a_landing(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    only = _commit(repo, "pkg/e.py", "v = 1\n", "T1: make the parser change reversible")
+    led = {"sha": "1" * 40, "done": {"files": ["pkg/e.py"]}}
+    assert VS.check_item(repo, led, item="T1").equivalent == only
