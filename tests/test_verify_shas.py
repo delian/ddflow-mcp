@@ -58,12 +58,6 @@ def test_no_sha_for_a_merged_item_is_missing_but_doc_only_is_fine(repo):
     assert VS.check_item(repo, {"sha": "", "done": {}}, item="T2").status == VS.NONE
 
 
-def test_equivalence_note_names_the_twin_of_a_rewritten_sha(repo):
-    old, twin = _repo_with_rewrite(repo)
-    assert twin[:10] in VS.equivalence_note(repo, old)
-    assert VS.equivalence_note(repo, twin) == ""
-
-
 def test_verify_shas_cli_names_the_equivalent_and_fails_on_missing(repo):
     from conftest import run_cli
 

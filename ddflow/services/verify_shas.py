@@ -164,19 +164,3 @@ def check_item(
     return ShaRow(
         item, MISSING, sha, how=f"{sha[:10]} is {why} {branch} with no equivalent commit found"
     )
-
-
-def equivalence_note(repo: Path, sha: str) -> str:
-    """For `complete --sha`: "" when `sha` is on the default branch, else what to know."""
-    if not sha:
-        return ""
-    branch = default_branch(repo)
-    if _commit_exists(repo, sha) and _is_ancestor(repo, sha, branch):
-        return ""
-    twin, how = _equivalent(repo, branch, sha, [])
-    if twin:
-        return (
-            f"sha {sha[:10]} is not an ancestor of {branch}; an equivalent commit is "
-            f"{twin[:10]} (matched by {how}). Prefer --sha {twin[:10]}."
-        )
-    return f"sha {sha[:10]} is not an ancestor of {branch} and no equivalent commit was found."
