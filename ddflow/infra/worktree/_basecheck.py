@@ -20,7 +20,9 @@ def _count(root: Path, spec: str) -> int | None:
 
 def unrelated(root: Path, branch: str, base: str) -> str:
     """The refusal text when ``branch`` and ``base`` share no commit, else ''."""
-    if _W.git(root, "merge-base", branch, base).ok:
+    # Exit 1 is git's "no common ancestor"; any other failure (a bad ref, a missing object)
+    # says nothing about the history, so it is not a reason to rename the branch.
+    if _W.git(root, "merge-base", branch, base).code != 1:
         return ""
     return (
         f"branch {branch} has no history in common with {base} (a history rewrite, or a branch "

@@ -81,6 +81,17 @@ def test_claim_command_refuses_an_unrelated_branch_with_the_remedy(repo):
 
     assert code != 0
     assert "no history in common" in (out + err)
+    assert "git branch -m" in (out + err) and "cherry-pick" in (out + err)
+
+
+def test_an_unresolvable_base_is_not_reported_as_unrelated_history(repo):
+    _ready(repo)
+    _behind_branch(repo, behind=0, ahead=1)
+
+    try:
+        W.create(repo, C.Config.load(repo), "T1", base="no-such-ref", branch="ddflow/T1")
+    except G.GitError as e:
+        assert "no history in common" not in str(e)
 
 
 def test_a_branch_behind_base_with_work_of_its_own_says_how_far(repo):
