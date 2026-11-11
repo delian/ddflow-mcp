@@ -121,10 +121,14 @@ def _equivalent(
         return "", ""
     if landed:
         need = set(landed)
-        # Oldest first: the landing precedes a follow-up or a revert that names the item.
-        for c in reversed(cands):
-            if need == set(_paths_of(repo, c)) and _mentions_landing(repo, c, item):
-                return c, "landed paths"
+        # Only an UNAMBIGUOUS match is a twin: when several commits touch exactly these
+        # paths and name the item (a WIP, the landing, a follow-up), which one landed is
+        # not knowable from paths, so none is claimed.
+        hits = [
+            c for c in cands if need == set(_paths_of(repo, c)) and _mentions_landing(repo, c, item)
+        ]
+        if len(hits) == 1:
+            return hits[0], "landed paths"
     return "", ""
 
 

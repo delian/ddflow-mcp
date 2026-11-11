@@ -111,9 +111,22 @@ def test_item_id_in_a_longer_id_is_not_a_match_and_a_different_diff_is_not_a_twi
     assert VS.check_item(repo, gone, item="T1").status == VS.MISSING
 
 
-def test_a_revert_naming_the_item_is_not_its_landing_and_the_oldest_match_wins(repo):
+def test_a_landed_path_match_must_be_unambiguous_and_a_revert_is_not_a_landing(repo):
     _commit(repo, "seed.txt", "s\n", "seed commit")
-    first = _commit(repo, "pkg/c.py", "z = 1\n", "T1 add c")
+    only = _commit(repo, "pkg/c.py", "z = 1\n", "T1 add c")
     _commit(repo, "pkg/c.py", "z = 0\n", "Revert T1 add c")
-    row = VS.check_item(repo, {"sha": "1" * 40, "done": {"files": ["pkg/c.py"]}}, item="T1")
-    assert row.status == VS.REWRITTEN and row.equivalent == first
+    led = {"sha": "1" * 40, "done": {"files": ["pkg/c.py"]}}
+    row = VS.check_item(repo, led, item="T1")
+    assert row.status == VS.REWRITTEN and row.equivalent == only
+    _commit(repo, "pkg/c.py", "z = 2\n", "Land T1 for real")
+    assert VS.check_item(repo, led, item="T1").status == VS.MISSING
+
+
+def test_verify_cli_refuses_shas_with_a_second_target_or_pack(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    code, *_ = run_cli(repo, "verify", "--shas", "T1", "--phase", "P")
+    assert code != 0
+    code, *_ = run_cli(repo, "verify", "--shas", "T1", "--pack")
+    assert code != 0

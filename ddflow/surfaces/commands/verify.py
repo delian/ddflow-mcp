@@ -119,6 +119,11 @@ def _shas(a, c: Ctx) -> int:
     if not target:
         print("verify --shas needs a task id or --phase P", file=sys.stderr)
         return FAIL
+    if (a.id and a.phase) or any(
+        (a.all, a.file_bugs, a.reopen, a.reason, a.force, a.pack, a.judge, a.limit is not None)
+    ):
+        print("verify --shas takes one task id or --phase P and no other option", file=sys.stderr)
+        return FAIL
     out = verify_shas(c.repo, target)
     if c.json:
         emit_json(out.body(""))
