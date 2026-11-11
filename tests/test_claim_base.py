@@ -109,3 +109,11 @@ def test_a_fresh_branch_carries_no_base_note(repo):
     wt = W.create(repo, C.Config.load(repo), "T1", base="main", branch="ddflow/T1")
 
     assert wt.sync_note == ""
+
+
+def test_a_failed_count_is_said_not_reported_as_not_behind(repo, monkeypatch):
+    from ddflow.infra.worktree import _basecheck as B
+
+    monkeypatch.setattr(B, "_count", lambda root, spec: None)
+
+    assert "could not count" in B.behind_note(repo, "ddflow/T1", "main")

@@ -36,6 +36,8 @@ def behind_note(root: Path, branch: str, base: str) -> str:
     """How far an existing branch with work of its own is behind ``base``, else ''."""
     behind = _count(root, f"{branch}..{base}")
     ahead = _count(root, f"{base}..{branch}")
+    if behind is None or ahead is None:
+        return f"{branch} against {base}: git could not count the commits behind and ahead"
     if not behind or not ahead:
         return ""
     return f"{branch} was {behind} commit(s) behind {base} and carries {ahead} of its own"
