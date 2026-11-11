@@ -96,6 +96,11 @@ def _mentions(repo: Path, commit: str, item: str) -> bool:
     )
 
 
+def _mentions_landing(repo: Path, commit: str, item: str) -> bool:
+    subj = git(repo, "log", "-1", "--format=%s", commit, timeout=60)
+    return not subj.out.lower().startswith("revert") and _mentions(repo, commit, item)
+
+
 def _equivalent(
     repo: Path, branch: str, sha: str, landed: list[str], item: str = ""
 ) -> tuple[str, str]:
@@ -116,8 +121,9 @@ def _equivalent(
         return "", ""
     if landed:
         need = set(landed)
-        for c in cands:
-            if need == set(_paths_of(repo, c)) and _mentions(repo, c, item):
+        # Oldest first: the landing precedes a follow-up or a revert that names the item.
+        for c in reversed(cands):
+            if need == set(_paths_of(repo, c)) and _mentions_landing(repo, c, item):
                 return c, "landed paths"
     return "", ""
 
