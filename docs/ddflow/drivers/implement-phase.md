@@ -262,6 +262,13 @@ makes `complete` refuse and `off` silences it.
 Never `git add -A` — a parallel agent's unrelated file staged into your commit is very
 hard to notice and very hard to undo.
 
+**Lead habits (the coordinator, not the subagent).** A lead that re-prints tables, re-lists
+items it already listed, or nudges a waiting subagent it will hear from anyway is paying to
+grow its own context. The habits: do not repeat a table you printed once; do not re-list the
+todo; bound each command to what it must return; and replace a nudge with a wait or a wake-up.
+`ddflow wait` and the report template above are how a lead stays bounded without losing the
+conversation.
+
 **Check a completion you doubt** (yours, or one you inherit): `ddflow verify <id>` re-derives
 what `complete` claimed from the log and git; `ddflow verify --all` ranks every completion by
 suspicion. A completion that FAILS goes back with `ddflow verify <id> --reopen`; a task that is
