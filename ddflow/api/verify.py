@@ -285,6 +285,10 @@ def verify_tool(  # noqa: PLR0913 -- the tool's own argument list
         target = id or phase
         if not target:
             return refuse_sweep_args("shas needs a task or phase id")
+        if (id and phase) or limit is not None or file_bugs or reopen or reason or force:
+            return refuse_sweep_args("shas takes one task or phase id and no other argument")
+        if pack_ or judge_:
+            return refuse_sweep_args("shas cannot be combined with pack or judge")
         return verify_shas(repo, target, agent=agent)
     one = bool(id)
     if (

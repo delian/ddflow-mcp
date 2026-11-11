@@ -86,8 +86,19 @@ def _paths_of(repo: Path, sha: str) -> list[str]:
     return [p for p in r.out.splitlines() if p.strip()] if r.ok else []
 
 
-def _equivalent(repo: Path, branch: str, sha: str, landed: list[str]) -> tuple[str, str]:
-    """``(commit, how)`` of a commit on `branch` equal to `sha`, or ``("", "")``."""
+def _mentions(repo: Path, commit: str, item: str) -> bool:
+    msg = git(repo, "log", "-1", "--format=%B", commit, timeout=60)
+    return bool(item) and msg.ok and item in msg.out
+
+
+def _equivalent(
+    repo: Path, branch: str, sha: str, landed: list[str], item: str = ""
+) -> tuple[str, str]:
+    """``(commit, how)`` of a commit on `branch` equal to `sha`, or ``("", "")``.
+
+    The patch-id is the identity. The landed-paths fallback (the recorded commit is gone)
+    is weaker, so it takes a commit touching EXACTLY the recorded paths whose message names
+    the item: a later commit that merely touches the same file is not the landing."""
     paths = landed or (_paths_of(repo, sha) if _commit_exists(repo, sha) else [])
     cands = _candidates(repo, branch, paths)
     if _commit_exists(repo, sha):
@@ -99,7 +110,7 @@ def _equivalent(repo: Path, branch: str, sha: str, landed: list[str]) -> tuple[s
     if landed:
         need = set(landed)
         for c in cands:
-            if need <= set(_paths_of(repo, c)):
+            if need == set(_paths_of(repo, c)) and _mentions(repo, c, item):
                 return c, "landed paths"
     return "", ""
 
@@ -122,7 +133,7 @@ def check_item(
     if _commit_exists(repo, sha) and _is_ancestor(repo, sha, branch):
         return ShaRow(item, OK, sha)
     landed = list(((led or {}).get("done") or {}).get("files") or [])
-    twin, how = _equivalent(repo, branch, sha, landed)
+    twin, how = _equivalent(repo, branch, sha, landed, item)
     if twin:
         return ShaRow(item, REWRITTEN, sha, twin, how)
     why = "not an ancestor of" if _commit_exists(repo, sha) else "not in this repository, and"

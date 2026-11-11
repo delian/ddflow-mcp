@@ -78,3 +78,19 @@ def test_verify_shas_cli_names_the_equivalent_and_fails_on_missing(repo):
     run_cli(repo, "complete", "T-GONE", "--sha", "1" * 40, "--force")
     code, out, err = run_cli(repo, "verify", "--shas", "T-GONE")
     assert code == 1 and "missing" in out + err
+
+
+def test_a_later_commit_touching_the_same_file_is_not_the_rewritten_landing(repo):
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    _commit(repo, "pkg/a.py", "x = 1\n", "later typo fix in a")
+    row = VS.check_item(repo, {"sha": "1" * 40, "done": {"files": ["pkg/a.py"]}}, item="T1")
+    assert row.status == VS.MISSING
+
+
+def test_verify_tool_refuses_shas_with_another_mode(repo):
+    from ddflow.api.verify import verify_tool
+
+    out = verify_tool(repo, id="T1", shas=True, pack_=True)
+    assert out.exit != 0
+    out = verify_tool(repo, id="T1", phase="P", shas=True)
+    assert out.exit != 0
