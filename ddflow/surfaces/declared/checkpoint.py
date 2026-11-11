@@ -24,7 +24,6 @@ COMMANDS: tuple[Command, ...] = (
             "item. push=true also pushes, only when the operator turned on [log] checkpoint_push "
             "(never to the default branch without checkpoint_push_main); otherwise it says it did not."
         ),
-        wire_shape=(["checkpoint"], {}),
         call=_call,
         payload=("committed", "note", "pushed", "text"),
         render=lambda out, a: out.data.get("text") or out.reason,

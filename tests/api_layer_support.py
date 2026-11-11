@@ -220,6 +220,9 @@ TEXT_BODIED = {
 }
 
 WRITES_NOT_COMPARABLE = {
+    # Commits the shards: a second call finds nothing uncommitted and exits 2. Pinned by
+    # tests/test_checkpoint.py.
+    "ddflow_checkpoint",
     # Many edits / a fold in one transaction: a second call finds nothing to do. Pinned by
     # tests/test_batch_fold.py.
     "ddflow_batch",
