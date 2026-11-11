@@ -25,9 +25,7 @@ def _push(repo: Path, cfg) -> str:
     if not branch or branch == "HEAD":
         return "not pushed: HEAD is not on a branch"
     if branch in {W.default_branch(repo), cfg.worktree.base_ref} and not log.checkpoint_push_main:
-        return (
-            f"not pushed: {branch} is the default branch and `[log] checkpoint_push_main` is off"
-        )
+        return f"not pushed: {branch} is the default branch and `[log] checkpoint_push_main` is off"
     done = W.push(repo, log.checkpoint_remote, branch)
     if not done.ok:
         return f"not pushed: {(done.err or done.out).strip()[-300:]}"

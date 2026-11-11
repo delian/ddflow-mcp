@@ -93,7 +93,7 @@ def test_push_never_targets_main_without_its_own_knob(repo, tmp_path):
     assert run_cli(repo, "config", "log.checkpoint_push", "true")[0] == 0
     _git(repo, "commit", "-qam", "config")
     run_cli(repo, "claim", "T1", "--no-worktree")
-    code, out, err = run_cli(repo, "checkpoint", "--push")
+    _code, out, err = run_cli(repo, "checkpoint", "--push")
     assert "not pushed" in out + err and "checkpoint_push_main" in out + err
     assert _remote_head(bare) == before
 
