@@ -586,6 +586,7 @@ def test_message_bodies_never_reach_the_log(tmp_path, conn, capfd):
     c.close()
     err = capfd.readouterr().err
     assert "SECRET-TOKEN-123" not in err
+    assert "SECRET-TOKEN-123" not in c.log.read_text(), "the worker's own log is methods only"
 
 
 # ---- finding the project ----------------------------------------------------------------------------------
@@ -703,7 +704,8 @@ def test_odd_params_are_forwarded_for_the_worker_to_judge_not_a_crash(tmp_path, 
     c = conn()
     for method in ("x/y", "initialize", "tools/list"):
         c.send({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-        assert c.recv()["id"] == 1
+        r = c.recv()
+        assert r["id"] == 1 and r["result"]["echo"]["method"] == method
     c.close()
 
 
@@ -760,6 +762,10 @@ def test_a_cancelled_call_gets_no_late_answer(tmp_path, conn):
     time.sleep(1.0)
     assert c.call("ping", 6)["id"] == 6, "the next reply is the ping's: nothing came for 5"
     c.close()
+    rest = []
+    while (item := c.replies.get(timeout=5)) is not None:
+        rest.append(item)
+    assert rest == [], "no late answer for the cancelled call, before or after"
 
 
 def test_a_shim_bug_answers_the_call_with_an_internal_error(tmp_path, conn, monkeypatch):
@@ -825,7 +831,8 @@ def test_a_bug_in_frame_handling_never_kills_the_reader_or_loses_the_call(
     monkeypatch.setattr(SH.Shim, "on_frame", flaky)
     c = conn()
     c.rpc("progress", 1)  # a note (which blows up) and then the answer
-    assert c.recv()["id"] == 1
+    r = c.recv()
+    assert r["id"] == 1 and r["result"]["echo"]["method"] == "progress"
     assert c.call("x/y", 2)["id"] == 2
     c.close()
     assert "note" in calls
@@ -848,3 +855,57 @@ def test_reaping_a_worker_closes_its_stdin_even_after_a_stalled_write(tmp_path):
     w.kill()
     w.reap()
     assert w.proc.stdin.closed and w.proc.poll() is not None and time.monotonic() - t0 < 10
+
+
+def test_a_huge_integer_limit_is_cut_to_its_ceiling_not_a_crash(tmp_path):
+    put_snapshot(tmp_path, limits={"max_line_bytes": 10**400, "restart_max": 10**400})
+    got = SH.limits_for(tmp_path)
+    assert got["max_line_bytes"] == SH.CEILINGS["max_line_bytes"]
+    assert got["restart_max"] == SH.CEILINGS["restart_max"]
+
+
+@pytest.mark.parametrize("method", ["notifications/initialized", "notifications/cancelled"])
+def test_a_notification_name_sent_as_a_request_is_still_answered(tmp_path, conn, method):
+    c = conn()
+    r = c.call(method, 7)
+    assert r["id"] == 7 and ("result" in r or "error" in r)
+    c.close()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"jsonrpc":"2.0","id":NaN,"method":"ping"}',
+        '{"id":1,"method":"ping","params":{"a":Infinity}}',
+    ],
+)
+def test_non_json_constants_are_a_parse_error(tmp_path, conn, line):
+    c = conn()
+    c.send(line)
+    assert c.recv()["error"]["code"] == -32700
+    assert c.call("ping", 2)["result"] == {}
+    c.close()
+
+
+def test_a_reply_that_cannot_be_said_in_json_becomes_a_typed_error(tmp_path):
+    sh = SH.Shim(tmp_path, [sys.executable, FAKE])
+    sh.out = io.StringIO()
+    sh.write({"jsonrpc": "2.0", "id": 3, "result": {"x": float("nan")}})
+    got = json.loads(sh.out.getvalue())
+    assert got["id"] == 3 and got["error"]["data"]["ddflow"]["code"] == "unencodable"
+    assert not sh.gone
+
+
+def test_cancel_matches_ids_by_json_number_equality(tmp_path, conn):
+    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "0.6"})
+    c.rpc("x/slow", 1.0)
+    time.sleep(0.2)
+    c.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+    time.sleep(1.0)
+    assert c.call("ping", 2)["id"] == 2
+    c.close()
+
+
+def test_repo_without_a_path_is_a_usage_error(capsys):
+    assert SH.main(["--repo"]) == 2
+    assert "--repo needs a path" in capsys.readouterr().err

@@ -67,18 +67,28 @@ class Worker:
     def send(self, frame: dict[str, Any]) -> bool:
         """Write one frame. A worker that stops reading for `hello_timeout_s` is killed, which
         breaks the pipe and fails the write: a wedged worker never wedges the shim."""
+        line = WP.encode(frame)  # encoding is not part of the stall
+        guard, finished = threading.Lock(), []
+
+        def stalled() -> None:
+            with guard:
+                if not finished:
+                    self.kill()
+
         with self.wlock:
-            stall = threading.Timer(self.shim.lim["hello_timeout_s"], self.kill)
-            stall.daemon = True
-            stall.start()
+            timer = threading.Timer(self.shim.lim["hello_timeout_s"], stalled)
+            timer.daemon = True
+            timer.start()
             try:
-                self.proc.stdin.write(WP.encode(frame))
+                self.proc.stdin.write(line)
                 self.proc.stdin.flush()
                 return True
             except (OSError, ValueError):
                 return False
             finally:
-                stall.cancel()
+                with guard:
+                    finished.append(True)
+                timer.cancel()
 
     def kill(self) -> None:
         try:
@@ -97,6 +107,8 @@ class Worker:
                 pass
             finally:
                 self.wlock.release()
+        if threading.current_thread() is not self.reader:
+            self.reader.join(5)  # it ends at EOF once the child is gone: never close under a read
         try:
             self.proc.stdout.close()
         except (OSError, ValueError):

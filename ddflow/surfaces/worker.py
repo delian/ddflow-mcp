@@ -52,8 +52,11 @@ def server_handler(repo: Path) -> Handler:
         srv.notify = notify
         reply = srv.handle(msg)
         if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
-            _snapfast.write_after(srv, srv.snapshot_due)
-            srv.snapshot_due = None
+            due, srv.snapshot_due = srv.snapshot_due, None
+            try:
+                _snapfast.write_after(srv, due)
+            except Exception:  # a cache that cannot be written never costs the answer
+                pass
         return reply
 
     return handle

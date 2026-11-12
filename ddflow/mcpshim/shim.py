@@ -52,6 +52,10 @@ FALLBACK_ENV = "DDFLOW_MCP_SHIM"  # "0": run the previous entry (`ddflow.surface
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 
 
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
 class Shim:
     def __init__(
         self,
@@ -87,7 +91,13 @@ class Shim:
             if self.gone:
                 return
             try:
-                self.out.write(json.dumps(obj, separators=(",", ":")) + "\n")
+                try:
+                    text = json.dumps(obj, separators=(",", ":"), allow_nan=False)
+                except ValueError:  # NaN or Infinity cannot be said in JSON: say that instead
+                    text = json.dumps(
+                        fail(obj.get("id"), -32603, "unencodable reply", "unencodable")
+                    )
+                self.out.write(text + "\n")
                 self.out.flush()
             except (OSError, ValueError):
                 self.gone = True
@@ -114,7 +124,7 @@ class Shim:
     def decode(self, line: str) -> dict[str, Any] | None:
         """The request or notification in `line`, or None (a refusal was written if one is owed)."""
         try:
-            msg = json.loads(line)
+            msg = json.loads(line, parse_constant=_no_constant)
         except (ValueError, RecursionError):
             self.write(fail(None, -32700, "parse error", "parse_error"))
             return None
@@ -141,10 +151,8 @@ class Shim:
         method, has_id, cid, params = msg["method"], "id" in msg, msg.get("id"), msg.get("params")
         meta = params.get("_meta") if isinstance(params, dict) else None
         modern = isinstance(meta, dict) and META_VERSION in meta
-        if method == "notifications/cancelled":
-            return self.cancel(params)
-        if method == "notifications/initialized":
-            return
+        if method in ("notifications/cancelled", "notifications/initialized") and not has_id:
+            return self.cancel(params) if method.endswith("cancelled") else None
         if method == "ping" and has_id:
             return self.write({"jsonrpc": "2.0", "id": cid, "result": {}})
         if method == "initialize" and has_id and isinstance(params, dict) and not modern:
@@ -159,7 +167,7 @@ class Shim:
         want = params.get("requestId") if isinstance(params, dict) else None
         with self.lock:
             for rid, (cid, has_id, _m, _w) in list(self.pending.items()):
-                if has_id and cid == want and type(cid) is type(want):
+                if has_id and cid == want and not isinstance(want, bool):
                     self.pending[rid] = (cid, False, _m, _w)  # answered by nobody
 
     def initialize(self, msg: dict[str, Any], params: dict[str, Any]) -> None:
@@ -359,7 +367,10 @@ def main(argv: list[str] | None = None) -> int:
     if "--version" in args:
         print(__version__)
         return 0
-    repo_arg = args[args.index("--repo") + 1] if "--repo" in args[:-1] else ""
+    if "--repo" in args and args.index("--repo") == len(args) - 1:
+        print("ddflow-mcp: --repo needs a path", file=sys.stderr)
+        return 2
+    repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
     for stream in (sys.stdin, sys.stdout):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")

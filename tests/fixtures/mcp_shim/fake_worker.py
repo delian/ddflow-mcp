@@ -25,7 +25,7 @@ lock = threading.Lock()
 def log(text):
     if LOG:
         with open(LOG, "a") as f:
-            f.write(text + "\n")
+            f.write(text.replace("\n", " ").replace("\r", " ") + "\n")
 
 
 def send(frame):
@@ -109,7 +109,7 @@ def main():
                 hello["worker_proto"] = 99
             send(hello)
             if "deaf" in MODES:
-                time.sleep(120)
+                time.sleep(3600)
         elif frame["t"] == "req":
             threading.Thread(target=serve, args=(frame,), daemon=True).start()
         elif frame["t"] == "drain":

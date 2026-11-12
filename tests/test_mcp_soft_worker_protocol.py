@@ -651,3 +651,25 @@ def test_the_worker_handler_writes_the_snapshot_after_a_live_initialize(tmp_path
     snap = S.read(tmp_path)
     assert snap is not None and snap["client"] == "wc"
     assert reply["result"]["instructions"].startswith(snap["instructions"])
+
+
+def test_a_snapshot_that_cannot_be_written_never_costs_the_workers_answer(tmp_path, monkeypatch):
+    import subprocess
+
+    from ddflow.surfaces import worker
+    from ddflow.surfaces.mcp import _snapfast
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    def boom(srv, text):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(_snapfast, "write_after", boom)
+    handle = worker.server_handler(tmp_path)
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": "wc"}},
+    }
+    assert handle({"client_info": {"name": "wc"}}, init, lambda f: None)["result"]["instructions"]
