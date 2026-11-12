@@ -23,6 +23,7 @@ from ..services import adopt as AD
 from ..services import claudehooks as CH
 from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
+from ..services import permissions as PERM
 from ..services import planefacts as PF
 from ..services.harness import mcp_registered
 from ..services.harnessreg import Harness
@@ -218,6 +219,15 @@ def _finding(hid: str, area: str, what: str, remedy: str) -> dict[str, str]:
     return {"harness": hid, "area": area, "what": what, "remedy": remedy}
 
 
+def _permission_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
+    """A declared unattended profile that would still stall; an agent whose [autonomy] is
+    not verified says nothing here (not verified is not broken)."""
+    v = PERM.verify(repo, h)
+    if v.state not in ("incomplete", "stalls"):
+        return []
+    return [_finding(h.id, "permissions", v.detail, "")]
+
+
 def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     registered = mcp_registered(repo, h) if h.mcp.path else True
@@ -237,7 +247,7 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
             out.append(
                 _finding(h.id, "commands", f"{rel} is missing", f"ddflow adopt --agents {h.id}")
             )
-    return out + _hook_findings(repo, h)
+    return out + _hook_findings(repo, h) + _permission_findings(repo, h)
 
 
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
