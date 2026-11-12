@@ -153,7 +153,10 @@ def _bound(events, leases, alias: str) -> str:
     for e, d in notes:
         item = d.get("item")
         lease = leases.get(item) if isinstance(item, str) else None
-        if d.get("revoked") or (d.get("nonce") and (e.agent, d["nonce"]) in revoked):
+        nonce = d.get("nonce")
+        if d.get("revoked") or not isinstance(nonce, str) or not nonce:
+            continue  # fail closed: a declaration without a nonce cannot be revoked, so is never honoured
+        if (e.agent, nonce) in revoked:
             continue
         if (
             lease

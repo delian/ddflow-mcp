@@ -279,7 +279,8 @@ def test_two_racing_declarations_resolve_to_the_earliest(two_lanes):
             "session.note",
             item,
             {"item": item, "source": AL.SOURCE, "alias": "bot",
-             "lease_event": st.items[item].lease.event, "text": "race"},
+             "lease_event": st.items[item].lease.event, "text": "race",
+             "nonce": f"n-{item}"},
         )  # fmt: skip
     d = AL.alias_dir(two_lanes)
     d.mkdir(parents=True, exist_ok=True)
@@ -331,7 +332,8 @@ def test_a_declaration_that_loses_a_race_is_refused_and_leaves_nothing_latent(
                 "session.note",
                 "T1",
                 {"item": "T1", "source": AL.SOURCE, "alias": "bot",
-                 "lease_event": st.items["T1"].lease.event, "text": "alice first"},
+                 "lease_event": st.items["T1"].lease.event, "text": "alice first",
+                 "nonce": "n-alice"},
             )  # fmt: skip
         return real(events, leases, alias)
 
@@ -365,3 +367,17 @@ def test_a_revocation_revokes_only_the_declaration_that_lost(two_lanes):
     ok, msg = _declare(two_lanes, "T1", "bot", by="lane-a")
     assert ok, msg
     assert _who(two_lanes, "bot").id == "lane-a"
+
+
+def test_a_declaration_without_a_nonce_is_never_honoured(two_lanes):
+    st = fold(EventLog(two_lanes, "r").read_all())
+    EventLog(two_lanes, "lane-a").append(
+        "session.note",
+        "T1",
+        {"item": "T1", "source": AL.SOURCE, "alias": "evil",
+         "lease_event": st.items["T1"].lease.event, "text": "no nonce"},
+    )  # fmt: skip
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "evil.json").write_text("{}")
+    assert _who(two_lanes, "evil").id == "evil"
