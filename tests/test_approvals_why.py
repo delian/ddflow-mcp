@@ -204,11 +204,19 @@ def test_a_policy_rule_that_is_not_registered_is_an_anomaly(log):
 
 def test_audit_rows_carry_the_class_and_mark_automatic(log):
     cfg = Config()
-    ask = _policy(log, cfg, "complete_unavailable")
-    row = next(r for r in AU.rows(_state(log), cfg) if r["id"] == ask)
-    assert row["class"] == "window" and row["automatic"] is True
-    line = AU.line(row)
-    assert "automatic" in line and "operator" not in line
+    win = _policy(log, cfg, "complete_unavailable", _canon(item="T1"))
+    pol = _policy(log, cfg, "baseline_red_auto", _canon(item="T2"), notify=1)
+    ret = _policy(log, cfg, PO.RETRY_RULE_ID, _canon(item="T3"), notify=3)
+    op = _file(log, cfg, _canon(item="T4"))
+    E.answer(log, cfg, op.id, "approved", actor=A.resolve_actor(cfg, "me"), digest=op.digest)
+    rows = {r["id"]: r for r in AU.rows(_state(log), cfg)}
+    want = {win: "window", pol: "policy", ret: "retry"}
+    for ask, cls in want.items():
+        assert rows[ask]["class"] == cls and rows[ask]["automatic"] is True
+        line = AU.line(rows[ask])
+        assert f"[{cls} automatic]" in line and "operator" not in line
+    assert rows[op.id]["class"] == "operator" and rows[op.id]["automatic"] is False
+    assert "[operator]" in AU.line(rows[op.id]) and "automatic" not in AU.line(rows[op.id])
 
 
 def test_the_why_command(repo):
