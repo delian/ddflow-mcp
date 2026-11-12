@@ -122,11 +122,11 @@ def verify(repo: Path, h: Any) -> Verdict:
         )
     if aut.none:
         return Verdict(h.id, "stalls", f"documented: no unattended mode; {STALL}", {})
+    if len(_json_files(h)) < len(aut.files):
+        return Verdict(
+            h.id, "unverified", "an [autonomy].files entry is in a format ddflow does not read", {}
+        )
     if not _json_files(h):
-        if aut.files:
-            return Verdict(
-                h.id, "unverified", "its [autonomy].files are in no format ddflow reads", {}
-            )
         if not aut.profiles:
             return Verdict(h.id, "stalls", f"[autonomy] declares no profile or file; {STALL}", {})
         flags = ", ".join(f"{k} ({v})" for k, v in aut.profiles.items())
