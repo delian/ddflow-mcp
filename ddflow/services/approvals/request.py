@@ -45,7 +45,7 @@ def render(
     ask_id: str = "",
     evidence: Sequence[str] = (),
 ) -> str:
-    """The text the person answers, built from the canonical record only."""
+    """The text the person answers: the canonical record, ddflow's own evidence lines, and the agent's quoted reason."""
     s = canon.site
     lines = [
         f"Approve gated command '{canon.verb}' for agent {canon.agent}?"
