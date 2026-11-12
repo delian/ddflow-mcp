@@ -5,6 +5,8 @@ pre-gate. A broken import and a bandit finding fail it fast; a tool that is miss
 from __future__ import annotations
 
 import importlib
+import pkgutil
+import sys
 import time
 from pathlib import Path
 
@@ -79,7 +81,7 @@ def test_a_missing_bandit_is_unavailable_and_the_other_checks_still_run(tmp_path
     report = S.run(
         root,
         ["ddflow/ok.py"],
-        _cfg(bandit_command="no-such-bandit-binary -q", ruff_command=str(ROOT / ".venv/bin/ruff")),
+        _cfg(bandit_command="no-such-bandit-binary -q", ruff_command=f"{sys.executable} -m ruff"),
     )
     checks = _by(report)
     assert checks["bandit"].outcome == S.UNAVAILABLE
@@ -118,7 +120,7 @@ def test_ruff_finding_fails(tmp_path):
     report = S.run(
         root,
         ["ddflow/bad.py"],
-        _cfg(probe=False, ruff_command=str(ROOT / ".venv/bin/ruff"), bandit_command="true"),
+        _cfg(probe=False, ruff_command=f"{sys.executable} -m ruff", bandit_command="true"),
     )
     assert _by(report)["ruff"].outcome == S.FAILED and report.refused
 
@@ -132,8 +134,8 @@ def test_changed_test_files_run_and_a_failing_one_fails(tmp_path):
         ["tests/test_x.py"],
         _cfg(
             probe=False,
-            ruff_command=str(ROOT / ".venv/bin/ruff"),
-            test_command=f"{ROOT}/.venv/bin/python -m pytest -q -x -p no:cacheprovider",
+            ruff_command=f"{sys.executable} -m ruff",
+            test_command=f"{sys.executable} -m pytest -q -x -p no:cacheprovider",
         ),
     )
     assert _by(report)["tests"].outcome == S.FAILED
@@ -161,9 +163,21 @@ def test_the_probe_list_equals_the_registry_list():
     sections = {m for m in mods if m.startswith("ddflow.config_sections.")}
     registered = {c.__module__ for c in SECTION_CLASSES.values()}
     assert registered <= sections  # every declared section's module is probed
+    package = importlib.import_module("ddflow.config_sections")
+    assert sections == {
+        f"ddflow.config_sections.{i.name}"
+        for i in pkgutil.iter_modules(package.__path__)
+        if not i.name.startswith("__")
+    }
     for pkg in ("core.handlers", "surfaces.tools"):
         found = {m for m in mods if m.startswith(f"ddflow.{pkg}.")}
-        assert found, pkg
+        package = importlib.import_module(f"ddflow.{pkg}")
+        on_disk = {
+            f"ddflow.{pkg}.{i.name}"
+            for i in pkgutil.iter_modules(package.__path__)
+            if not i.name.startswith("__")
+        }
+        assert found == on_disk, pkg  # every module of the package, none invented
         for m in found:
             importlib.import_module(m)  # each listed name is a real module
 
