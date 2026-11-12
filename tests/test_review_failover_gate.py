@@ -78,7 +78,7 @@ def test_whole_chain_down_gate_gets_unavailable(tmp_path):
 
 
 def test_rerun_never_fails_over(tmp_path):
-    a, b = rev("a", 1), rev("b", 2)
+    a = rev("a", 1)
     calls = []
 
     def one(r):
