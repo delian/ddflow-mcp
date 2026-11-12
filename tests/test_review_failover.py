@@ -39,8 +39,13 @@ def run(chain, script, tmp_path, clock=None, **kw):
 
     knobs = RP.Knobs(cooldown_s=kw.pop("cooldown_s", 300), max_retries=kw.pop("max_retries", 1))
     out = RP.run_chain(
-        chain, call, knobs=knobs, store=RP.CoolDowns(tmp_path / "cd.json"),
-        now=clock.now, sleep=clock.sleep, say=lambda s: None,
+        chain,
+        call,
+        knobs=knobs,
+        store=RP.CoolDowns(tmp_path / "cd.json"),
+        now=clock.now,
+        sleep=clock.sleep,
+        say=lambda s: None,
     )
     return out, calls, clock
 
@@ -95,8 +100,16 @@ def test_reviewed_with_findings_is_never_failed_over(tmp_path):
 def test_all_down_retries_after_cooldown_then_unavailable(tmp_path):
     a, b = rev("a"), rev("b")
     down = lambda r: res(r, RV.UNAVAILABLE, "unreachable: refused")  # noqa: E731
-    out, calls, clock = run([a, b], {"a": down, "b": down}, tmp_path, max_retries=1)
+    clock = Clock()
+    times = []
+
+    def timed(r):
+        times.append(clock.now())
+        return down(r)
+
+    out, calls, clock = run([a, b], {"a": timed, "b": timed}, tmp_path, clock=clock, max_retries=1)
     assert calls == ["a", "b", "a", "b"] and clock.t >= 1300
+    assert times[2] - times[0] >= 300 and times[3] - times[1] >= 300  # retried after the cool-down
     assert out.answer.status == RV.UNAVAILABLE
     assert any(t.get("retry") for t in out.evidence["attempts"])
 
@@ -157,4 +170,4 @@ def test_ordering_default_gate_and_field():
 
 
 def test_parse_gate_order():
-    assert RP.parse_gate_order(["critic=a, b", "bad", "x=" ]) == {"critic": ["a", "b"]}
+    assert RP.parse_gate_order(["critic=a, b", "bad", "x="]) == {"critic": ["a", "b"]}

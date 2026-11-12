@@ -70,15 +70,17 @@ def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
 
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     a, b = rev("a", 1), rev("b", 2)
-    pairs, ev = _run(
-        [a, b],
-        "critic",
-        cfg(),
-        tmp_path,
-        lambda r: res(r, RV.UNAVAILABLE, "timeout"),
-        lambda s: None,
-    )
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.UNAVAILABLE, "timeout")
+
+    pairs, ev = _run([a, b], "critic", cfg(), tmp_path, one, lambda s: None)
+    assert calls == ["a", "b"]
     assert [x.status for _, x in pairs] == [RV.UNAVAILABLE]
+    assert [t.get("reviewer") for t in ev["failover"]["attempts"]] == ["a", "b"]
+    assert ev["failover"]["attempts"][0]["reason"] == "timeout"
     assert ev["failover"]["answered_by"] == ""
 
 
