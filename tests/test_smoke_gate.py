@@ -39,7 +39,9 @@ def _by(report: S.Report) -> dict[str, S.Check]:
 
 
 def test_a_family_module_that_fails_to_import_fails_smoke_within_the_budget(tmp_path):
-    root = _tree(tmp_path, good="COMMANDS = ()\n", boom='COMMANDS = ()\nraise ImportError("boom")\n')
+    root = _tree(
+        tmp_path, good="COMMANDS = ()\n", boom='COMMANDS = ()\nraise ImportError("boom")\n'
+    )
     t0 = time.monotonic()
     report = S.run(root, [], _cfg(budget_s=30))
     assert time.monotonic() - t0 < 30
@@ -172,3 +174,25 @@ def test_the_probe_on_this_repo_is_inside_the_budget():
     took = time.monotonic() - t0
     assert _by(report)["probe"].outcome == S.PASSED, report.summary()
     assert took < Config().smoke.budget_s
+
+
+def test_run_configured_reads_every_knob_from_the_config_and_names_the_changed_files(tmp_path):
+    """The one entry a merge or ci calls: `run_configured(root, base, cfg)`, which reads
+    `[smoke]` off the whole config and asks git for the changed paths itself."""
+    import subprocess
+
+    root = _tree(tmp_path)
+    (root / "ddflow/ok.py").write_text("X = 1\n")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=n"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], cwd=root, check=True)
+    (root / "ddflow/bad.py").write_text("import os\n")  # F401, new since base
+    cfg = Config()
+    cfg.smoke.probe = False
+    cfg.smoke.bandit_command = "no-such-bandit-binary"
+    cfg.smoke.test_command = "no-such-pytest-binary"
+    report = S.run_configured(root, "main", cfg)
+    got = _by(report)
+    assert got["ruff"].outcome == S.FAILED and "bad.py" in got["ruff"].detail
+    assert got["bandit"].outcome == S.UNAVAILABLE
+    assert S.changed_files(root, "main") == ["ddflow/bad.py"]

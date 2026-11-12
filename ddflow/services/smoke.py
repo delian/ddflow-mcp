@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..infra import proc as P
 
@@ -39,6 +40,12 @@ _HAS_COMMANDS = re.compile(r"^COMMANDS\s*[:=]", re.MULTILINE)
 #: (`@declare`), event handlers and the MCP tool modules.
 _REGISTERING_DIRS = ("ddflow/config_sections", "ddflow/core/handlers", "ddflow/surfaces/tools")
 _DECLARED = "ddflow/surfaces/declared"
+
+#: pytest's exit code when nothing was collected.
+_PYTEST_NO_TESTS = 5
+
+#: Seconds a `git` call that names the changed files may take.
+_GIT_TIMEOUT_S = 15
 
 _PROBE_SCRIPT = """
 import importlib, json, sys
@@ -185,7 +192,7 @@ def _ruff(root: Path, files: list[str], command: str, budget: _Budget) -> Check:
         if why:
             return Check("ruff", UNAVAILABLE, why)
         if done.returncode == 1:
-            return Check("ruff", FAILED, f"ruff {args[0]}: " + _tail(done.stdout + done.stderr))
+            return Check("ruff", FAILED, f"ruff {args[0]}: " + _head(done.stdout + done.stderr))
         if done.returncode != 0:
             return Check("ruff", UNAVAILABLE, f"ruff {args[0]} exited {done.returncode}")
     return Check("ruff", PASSED, f"{len(files)} file(s)")
@@ -218,9 +225,14 @@ def _tests(root: Path, changed: list[str], command: str, budget: _Budget) -> Che
         return Check("tests", PASSED, f"{len(files)} file(s)")
     if done.returncode in (1, 2):
         return Check("tests", FAILED, _tail(done.stdout + done.stderr))
-    if done.returncode == 5:
+    if done.returncode == _PYTEST_NO_TESTS:
         return Check("tests", SKIPPED, "no test collected")
     return Check("tests", UNAVAILABLE, f"pytest exited {done.returncode}")
+
+
+def _head(text: str, lines: int = 6) -> str:
+    """The first lines: a linter names the rule and the file before its summary."""
+    return " | ".join(ln.strip() for ln in text.strip().splitlines()[:lines])[:600]
 
 
 def _tail(text: str, lines: int = 6) -> str:
@@ -249,3 +261,40 @@ def run(
     report.checks.append(_bandit(root, files, smoke.bandit_command, budget))
     report.checks.append(_tests(root, changed, smoke.test_command, budget))
     return report
+
+
+def changed_files(root: Path, base: str) -> list[str]:
+    """Paths changed in ``root`` since ``base``: committed, staged, modified and untracked.
+
+    Empty when git cannot say (the checks that need files then skip; the probe still runs)."""
+    names: set[str] = set()
+    for argv in (
+        ["git", "diff", "--name-only", "--diff-filter=d", base],
+        ["git", "ls-files", "--others", "--exclude-standard"],
+    ):
+        done = P.capture(argv, timeout=_GIT_TIMEOUT_S, cwd=root)
+        if done.ran and done.returncode == 0:
+            names.update(ln.strip() for ln in done.stdout.splitlines() if ln.strip())
+    return sorted(names)
+
+
+def run_configured(
+    root: Path,
+    base: str,
+    cfg,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> Report:
+    """The entry a merge or ci calls: smoke on ``root`` for what changed since ``base``,
+    every knob read from ``cfg.smoke`` (the whole `Config`)."""
+    s = cfg.smoke
+    knobs = SimpleNamespace(
+        enabled=s.enabled,
+        budget_s=s.budget_s,
+        on_unavailable=s.on_unavailable,
+        probe=s.probe,
+        ruff_command=s.ruff_command,
+        bandit_command=s.bandit_command,
+        test_command=s.test_command,
+    )
+    return run(root, changed_files(root, base), knobs, clock=clock)
