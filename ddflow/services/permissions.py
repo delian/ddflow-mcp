@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..infra.fsio import Unreadable, read_json
+from ..infra.fsio import Unreadable, atomic_write, read_json
 
 STALL = "this agent will prompt for every tool call and stall an unattended pipeline"
 #: The narrowest set ddflow's own pipeline needs: its MCP tools, git, the ddflow CLI and the
@@ -174,5 +174,5 @@ def apply(repo: Path, h: Any, consent: bool = False) -> list[str]:
     for rel, (_, new) in changes.items():
         path = Path(repo) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(new, encoding="utf-8")
+        atomic_write(path, new)
     return sorted(changes)
