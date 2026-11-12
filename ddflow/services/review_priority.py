@@ -90,7 +90,7 @@ class CoolDowns:
         try:
             data = json.loads(self.path.read_text())
             return {str(k): float(v) for k, v in data.items()}
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             return {}
 
     def _save(self, data: dict[str, float]) -> None:
@@ -127,6 +127,14 @@ def run_chain(
     attempts: list[dict[str, Any]] = []
     results: list[ReviewResult] = []
     last: ReviewResult | None = None
+    if not chain:
+        return Outcome(
+            ReviewResult(
+                reviewer="", model="", family="", reason="no reviewer of the gate is in the chain",
+            ),
+            results,
+            {"attempts": [{"reviewer": "", "reason": "the chain is empty"}], "answered_by": ""},
+        )
     for rnd in range(knobs.max_retries + 1):
         if rnd:
             say(f"→ every reviewer of the chain failed; retrying in {knobs.cooldown_s}s")
@@ -142,10 +150,15 @@ def run_chain(
             res = call(rev)
             results.append(res)
             last = res
-            if not failed_over(res):
+            if res.status != UNAVAILABLE:
                 store.clear(rev.name)
                 attempts.append({"reviewer": rev.name, "status": res.label, "family": res.family})
                 return Outcome(res, results, _evidence(attempts, res))
+            if res.reason.startswith(NOT_THE_REVIEWERS):
+                # The caller's reason, not the reviewer's: no other reviewer can help, so
+                # stop here WITHOUT recording an answerer (an empty diff reviewed nobody).
+                attempts.append({"reviewer": rev.name, "status": res.label})
+                return Outcome(res, results, _evidence(attempts, None))
             store.mark(rev.name, now() + knobs.cooldown_s)
             attempts.append({"reviewer": rev.name, "status": res.label, "reason": res.reason[:300]})
             say(f"→ {rev.name} unavailable ({res.reason[:120]}); trying the next reviewer")

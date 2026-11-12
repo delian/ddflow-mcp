@@ -2,23 +2,28 @@
 
 A gate's reviewers can be an ORDERED chain: the first that answers is the review.
 
-A reviewer joins the chain when it has a `priority` field (lower first; the machine-local
-`.ddflow/local/reviewers.toml` layer is the place), is named in `[review].priority_default`,
-or is named in `[review].gate_order` for that gate (`critic=kimi,qwen,deepseek`; replaces the
-default for that gate). A reviewer with none of these runs as before, in addition to the chain.
+For a gate the chain is decided once, and it is the whole try order:
+
+- if `[review].gate_order` has an entry for that gate (`critic=kimi,qwen,deepseek`), that entry
+  IS the chain for that gate — it replaces `[review].priority_default` for it, and only the named
+  reviewers form the chain;
+- otherwise a reviewer joins the chain when it has a `priority` field (lower first) or, after
+  those, is named in `[review].priority_default`.
+
+A reviewer in none of these is NOT in the try order for that gate. The machine-local
+`.ddflow/local/reviewers.toml` layer is the place for `priority`.
 
 Unavailable means: transport error, HTTP 401/403/429/5xx, quota exhausted, "API key reported
 as leaked", a missing key, a timeout. That reviewer is skipped for `[review].failover_cooldown_s`
 (also remembered in `.ddflow/local/reviewer-cooldown.json`, so the next gate run skips it too),
-and the next one is tried. If the whole chain failed, it is retried once after the cool-down
+and the next one is tried. If the whole chain failed, it is retried after the cool-down
 (`failover_retries`). A reviewer that answered REVIEWED, with findings or not, is never failed over.
 
-This chain cool-down is the resolver's own try-the-next wait. It is separate from
+The resolver's cool-down file is its OWN memory of an unavailable reviewer. It is separate from
 `[review].degraded_cooldown_s` (bug B066719c493), which sheds a reviewer whose endpoint hit a
 quota/exhaustion wall from the gate's pool at the gate call site: the resolver never reads the
-degraded mark, only its own cool-down file, so the two do not fight -- one waits inside a
-single selection, the other prunes the pool across runs. An operator tuning one is not tuning
-the other.
+degraded mark, the pool stage never reads the resolver's file. Each is one knob for its own
+caller; an operator tuning one is not tuning the other.
 
 Evidence (`failover` on the gate record) lists every reviewer tried, each skip's reason, the
 retry, and `answered_by` / `answered_family`. Independence is judged on the recorded answerer:

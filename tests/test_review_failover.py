@@ -122,8 +122,23 @@ def test_only_authors_family_answers_keeps_family_on_answerer(tmp_path):
 def test_empty_diff_is_not_failed_over(tmp_path):
     a, b = rev("a"), rev("b")
     script = {"a": [res(a, RV.UNAVAILABLE, "the diff is empty — nothing was reviewed")], "b": []}
-    _, calls, _ = run([a, b], script, tmp_path)
+    out, calls, _ = run([a, b], script, tmp_path)
     assert calls == ["a"]
+    assert out.evidence["answered_by"] == ""  # an empty diff reviewed nobody
+
+
+def test_empty_chain_is_not_a_crash(tmp_path):
+    out, calls, _ = run([], {}, tmp_path)
+    assert calls == [] and out.evidence["answered_by"] == ""
+    assert out.answer.status == RV.UNAVAILABLE
+
+
+def test_malformed_cooldown_value_is_no_memory(tmp_path):
+    store = RP.CoolDowns(tmp_path / "cd.json")
+    store.mark("a", 999.0)
+    (tmp_path / "cd.json").write_text('{"a": [300], "b": null}')
+    # malformed -> no memory, no error: the mark is forgotten, treated as not cooling down
+    assert store.left("a", 0.0) == 0.0
 
 
 def test_ordering_default_gate_and_field():
