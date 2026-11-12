@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.priority_default"
+new = "[]"
+why = "The project's ordered reviewer priority for failover (DX-reviewer-failover): first named is tried first; an unavailable reviewer fails over to the next."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.failover_cooldown_s"
+new = "300"
+why = "Seconds an unavailable reviewer is skipped before it returns to its place in the priority order (DX-reviewer-failover)."
+impact = "additive"

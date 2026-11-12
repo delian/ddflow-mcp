@@ -86,6 +86,9 @@ class Reviewer:
     api_key_file: str = ""
     gates: list[str] = field(default_factory=lambda: ["critic"])
     enabled: bool = True
+    #: Failover order (`review_priority`): lower is tried first, 0 = unset (a name in
+    #: `[review].priority_default` or a per-gate order places it instead).
+    priority: int = 0
     #: Unset (the default) sends NO temperature, so the server applies the model's own
     #: recommended sampling (vLLM reads it from the model's generation_config; an API
     #: uses its default). ddflow used to send 0.3, and a reasoning model sampled that

@@ -1,0 +1,165 @@
+"""Ordered reviewer priority and failover (DX-reviewer-failover).
+
+Reviewers of a gate that carry a priority (a `priority` field, a name in
+`[review].priority_default`, or a per-gate order in `[review].gate_order`) form a CHAIN:
+they are tried in order and the first that ANSWERS is the review. A reviewer that is
+unavailable (transport error, HTTP 401/403/429/5xx, quota, a key reported as leaked, a
+missing key, a timeout) is put on a cool-down and the next one is tried; once every
+reviewer of the chain has failed the chain is tried again after the cool-down. A reviewer
+that answered REVIEWED -- findings or not -- is never failed over. Reviewers with no
+priority run as before (all of them). One engine: a lane's model fallback calls
+`run_chain` with its own `call`.
+
+Pure apart from the cool-down file, which lives in the machine-local layer."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .review import Reviewer, ReviewResult, UNAVAILABLE
+
+
+#: Reasons that are the caller's, not the reviewer's: another reviewer cannot help.
+NOT_THE_REVIEWERS = ("the diff is empty",)
+
+
+@dataclass(frozen=True)
+class Knobs:
+    """`[review].failover_cooldown_s` / `failover_retries`."""
+
+    cooldown_s: int = 300
+    max_retries: int = 1
+
+
+@dataclass
+class Outcome:
+    """``answer`` is the result of the reviewer that answered (or the last failure);
+    ``evidence`` records every reviewer tried, each skip's reason, the retries and who
+    answered."""
+
+    answer: ReviewResult
+    results: list[ReviewResult]
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+
+def parse_gate_order(entries: list[str] | None) -> dict[str, list[str]]:
+    """``["critic=kimi,gemini"]`` -> ``{"critic": ["kimi", "gemini"]}``; malformed entries are skipped."""
+    out: dict[str, list[str]] = {}
+    for e in entries or []:
+        gate, sep, names = str(e).partition("=")
+        listed = [n.strip() for n in names.split(",") if n.strip()]
+        if sep and gate.strip() and listed:
+            out[gate.strip()] = listed
+    return out
+
+
+def order(
+    revs: list[Reviewer], gate: str, *, default: list[str], gate_order: dict[str, list[str]]
+) -> tuple[list[Reviewer], list[Reviewer]]:
+    """(chain in try order, the rest). The gate's own list wins; else a reviewer's
+    `priority` field (lower first), then its place in the project default."""
+    explicit = gate_order.get(gate)
+    if explicit:
+        chain = [r for n in explicit for r in revs if r.name == n]
+    else:
+        pos = {n: i for i, n in enumerate(default)}
+        mine = [r for r in revs if r.priority > 0 or r.name in pos]
+        chain = sorted(mine, key=lambda r: (0, r.priority) if r.priority > 0 else (1, pos[r.name]))
+    names = {r.name for r in chain}
+    return chain, [r for r in revs if r.name not in names]
+
+
+def failed_over(res: ReviewResult) -> bool:
+    """Did the reviewer fail to answer? Only UNAVAILABLE, never a verdict (REVIEWED/ERROR/PARTIAL)."""
+    return res.status == UNAVAILABLE and not res.reason.startswith(NOT_THE_REVIEWERS)
+
+
+class CoolDowns:
+    """Reviewer name -> epoch seconds until which it is skipped; a file, so a later gate run
+    skips a reviewer a former run found down. Unreadable or unwritable = no memory, no error."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def _load(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.path.read_text())
+            return {str(k): float(v) for k, v in data.items()}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _save(self, data: dict[str, float]) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(data))
+        except OSError:
+            pass
+
+    def left(self, name: str, now: float) -> float:
+        return max(0.0, self._load().get(name, 0.0) - now)
+
+    def mark(self, name: str, until: float) -> None:
+        data = self._load()
+        data[name] = until
+        self._save(data)
+
+    def clear(self, name: str) -> None:
+        data = self._load()
+        if data.pop(name, None) is not None:
+            self._save(data)
+
+
+def run_chain(
+    chain: list[Reviewer],
+    call: Callable[[Reviewer], ReviewResult],
+    *,
+    knobs: Knobs,
+    store: CoolDowns,
+    now: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+    say: Callable[[str], None] = lambda s: None,
+) -> Outcome:
+    attempts: list[dict[str, Any]] = []
+    results: list[ReviewResult] = []
+    last: ReviewResult | None = None
+    for rnd in range(knobs.max_retries + 1):
+        if rnd:
+            say(f"→ every reviewer of the chain failed; retrying in {knobs.cooldown_s}s")
+            attempts.append({"retry": rnd, "after_s": knobs.cooldown_s})
+            sleep(knobs.cooldown_s)
+        for rev in chain:
+            wait = store.left(rev.name, now())
+            if wait > 0:
+                attempts.append(
+                    {"reviewer": rev.name, "skipped": f"cooling down {wait:.0f}s more"}
+                )
+                continue
+            res = call(rev)
+            results.append(res)
+            last = res
+            if not failed_over(res):
+                store.clear(rev.name)
+                attempts.append({"reviewer": rev.name, "status": res.label, "family": res.family})
+                return Outcome(res, results, _evidence(attempts, res))
+            store.mark(rev.name, now() + knobs.cooldown_s)
+            attempts.append({"reviewer": rev.name, "status": res.label, "reason": res.reason[:300]})
+            say(f"→ {rev.name} unavailable ({res.reason[:120]}); trying the next reviewer")
+    if last is None:
+        first = chain[0]
+        last = ReviewResult(
+            reviewer=first.name, model=first.model, family=first.resolved_family(),
+            reason="every reviewer of the chain is cooling down",
+        )
+    return Outcome(last, results, _evidence(attempts, None))
+
+
+def _evidence(attempts: list[dict[str, Any]], answer: ReviewResult | None) -> dict[str, Any]:
+    ev: dict[str, Any] = {"attempts": attempts, "answered_by": answer.reviewer if answer else ""}
+    if answer:
+        ev["answered_family"] = answer.family
+    return ev
