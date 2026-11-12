@@ -6,9 +6,10 @@ to answer. Each descriptor's ``[autonomy]`` section says how that agent is told 
 reads that section and answers three questions, without ever guessing:
 
 * ``verify``: will this agent prompt? ``ok``, ``incomplete`` (the allowlist lacks entries),
-  ``stalls`` (the descriptor documents no unattended mode, or declares none that ddflow can
-  check), ``unreadable`` (a settings file cannot be read, so it was left alone) or
-  ``unverified`` (the descriptor says nothing: not the same as no).
+  ``stalls`` (the descriptor documents no unattended mode, or declares none), ``unreadable``
+  (a settings file cannot be read or is not shaped as the descriptor says, so it was left
+  alone) or ``unverified`` (the descriptor says nothing, or says something ddflow cannot
+  check: an unknown file format or a family with no allow syntax; never the same as no).
 * ``generate``: the file text that would make it ``ok``, shown as a diff, written by nobody.
 * ``apply``: writes that text. Only an operator widens what an agent may do, so nothing
   here calls it; a caller must pass ``consent=True`` from a recorded operator answer.
@@ -46,7 +47,7 @@ JSON_PREFIX = "json:"
 @dataclass(frozen=True)
 class Verdict:
     harness: str
-    state: str  #: ok | incomplete | stalls | unreadable | unverified
+    state: str  #: ok | incomplete | stalls | unreadable (also: wrongly shaped) | unverified
     detail: str
     missing: dict[str, tuple[str, ...]]  #: settings file -> entries it lacks
 

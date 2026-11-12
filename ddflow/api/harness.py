@@ -220,8 +220,9 @@ def _finding(hid: str, area: str, what: str, remedy: str) -> dict[str, str]:
 
 
 def _permission_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
-    """A declared unattended profile that would still stall; an agent whose [autonomy] is
-    not verified says nothing here (not verified is not broken)."""
+    """A declared unattended profile that would still stall. An agent whose [autonomy] is not
+    verified is no finding (nearly every shipped descriptor is that, so doctor would always
+    fail) but `harness_doctor` lists it apart, so not verified never reads as fine."""
     v = PERM.verify(repo, h)
     if v.state not in ("incomplete", "stalls", "unreadable"):
         return []
@@ -262,16 +263,23 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
         adopted = set(AD.adopted_agents(repo))
         targets = [x for x in merged.values() if x.id in adopted]
     found = [f for h in targets for f in _findings(repo, h)]
+    unchecked = [h.id for h in targets if PERM.verify(repo, h).state == "unverified"]
     if not found:
         msg = f"{len(targets)} harness(es) checked: nothing is broken"
-        return O.ok("harness_doctor", findings=[], message=msg)
+        if unchecked:
+            msg += f"; unattended permissions NOT VERIFIED for: {', '.join(unchecked)}"
+        return O.ok("harness_doctor", findings=[], message=msg, permissions_unverified=unchecked)
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
         for f in found
     ]
     return O.Outcome(
         kind="harness_doctor",
-        data={"findings": found, "message": "\n".join(lines)},
+        data={
+            "findings": found,
+            "message": "\n".join(lines),
+            "permissions_unverified": unchecked,
+        },
         exit=O.FAIL,
         reason=f"{len(found)} finding(s)",
     )

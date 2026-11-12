@@ -49,3 +49,11 @@ def test_an_unreadable_allowlist_is_a_finding(repo):
     (repo / ".acmex/s.json").write_text("{not json")
     found = _doctor(repo, '[autonomy]\nfiles = { ".acmex/s.json" = "json:permissions.allow" }\n')
     assert len(found) == 1 and "left alone" in found[0]["what"]
+
+
+def test_not_verified_is_listed_apart_never_as_fine(repo):
+    (repo / LOCAL).mkdir(parents=True, exist_ok=True)
+    (repo / LOCAL / "acmex.toml").write_text(DESC, encoding="utf-8")
+    out = harness_view(repo, what="doctor", id="acmex")
+    assert "acmex" in out.data["permissions_unverified"]
+    assert "NOT VERIFIED" in out.data["message"] or out.data["findings"]
