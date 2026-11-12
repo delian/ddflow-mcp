@@ -145,3 +145,11 @@ def test_a_json_file_beside_one_in_an_unknown_format_is_not_called_ok(tmp_path):
     (tmp_path / ".acme/settings.json").write_text(json.dumps({"permissions": {"allow": allow}}))
     mixed = '[autonomy]\nfiles = { ".acme/settings.json" = "json:permissions.allow", "x.toml" = "toml:a" }\n'
     assert P.verify(tmp_path, h(mixed)).state == "unverified"
+
+
+def test_an_explicit_null_allowlist_is_an_empty_one(tmp_path):
+    (tmp_path / ".acme").mkdir()
+    (tmp_path / ".acme/settings.json").write_text(json.dumps({"permissions": {"allow": None}}))
+    assert P.verify(tmp_path, h(FILES)).state == "incomplete"
+    new = P.generate(tmp_path, h(FILES))[".acme/settings.json"][1]
+    assert json.loads(new)["permissions"]["allow"] == list(P.wanted(h(FILES)))
