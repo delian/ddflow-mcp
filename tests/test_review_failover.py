@@ -8,7 +8,7 @@ from ddflow.services import review as RV
 from ddflow.services import review_priority as RP
 
 
-def rev(name, family="x", priority=0, gates=("critic",)):
+def rev(name, family="x", priority=None, gates=("critic",)):
     return RV.Reviewer(name=name, family=family, priority=priority, gates=list(gates))
 
 
@@ -151,6 +151,9 @@ def test_ordering_default_gate_and_field():
     assert {r.name for r in rest} == {"gem", "kimi"}
     chain, rest = RP.order([rev("p"), rev("q")], "critic", default=[], gate_order={})
     assert chain == [] and len(rest) == 2  # nothing prioritised: run-all as before
+    z, o = rev("z", priority=0), rev("o", priority=1)  # 0 is a REAL lower-first value, None = unset
+    chain, _ = RP.order([o, z], "critic", default=[], gate_order={})
+    assert [r.name for r in chain] == ["z", "o"]
 
 
 def test_parse_gate_order():

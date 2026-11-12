@@ -68,8 +68,10 @@ def order(
         chain = [r for n in explicit for r in revs if r.name == n]
     else:
         pos = {n: i for i, n in enumerate(default)}
-        mine = [r for r in revs if r.priority > 0 or r.name in pos]
-        chain = sorted(mine, key=lambda r: (0, r.priority) if r.priority > 0 else (1, pos[r.name]))
+        mine = [r for r in revs if r.priority is not None or r.name in pos]
+        chain = sorted(
+            mine, key=lambda r: (0, r.priority) if r.priority is not None else (1, pos[r.name])
+        )
     names = {r.name for r in chain}
     return chain, [r for r in revs if r.name not in names]
 
