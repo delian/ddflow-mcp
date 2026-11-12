@@ -36,7 +36,7 @@ def _baseline(ev: dict[str, Any]) -> str:
     old = base.get("still_failing") or []
     return (
         f"baseline {_flat(str(base.get('base_sha', '')))[:8] or '-'}: {len(new)} new, "
-        f"{len(old)} still failing, red={base.get('red')}"
+        f"{len(old)} still failing, red={_flat(base.get('red'))}"
     )
 
 
@@ -44,14 +44,14 @@ def _gate_lines(gate: str, rec: Any) -> list[str]:
     ev = rec.evidence or {}
     gate, by, outcome = _flat(gate), _flat(rec.by), _flat(rec.outcome)
     out = []
-    if rec.outcome != SETTLED:
+    if outcome != SETTLED:
         reason = _flat(rec.reason)
         why = f" ({reason})" if reason else ""
         out.append(f"    {gate}: {outcome or 'no outcome'}{why}")
     who, family = _flat(ev.get("reviewer") or ""), _flat(ev.get("family") or "")
     if who or family:
         out.append(f"    {gate} reviewed by {who or by} family {family or 'not recorded'}")
-    elif rec.outcome == SETTLED and gate in ("rubber_duck", "critic"):
+    elif outcome == SETTLED and gate in ("rubber_duck", "critic"):
         out.append(f"    {gate} passed by {by or '-'}, no reviewer family recorded")
     if line := _baseline(ev):
         out.append(f"    {gate} {line}")

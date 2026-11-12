@@ -132,7 +132,9 @@ def test_a_blank_reason_counts_as_none(proj, monkeypatch):
 def test_a_whitespace_recorded_reason_shows_no_empty_parentheses(proj):
     st = _gates(proj, unit_tests=("failed", "   ", {}))
 
-    assert "()" not in "\n".join(EV.lines(st, _canon()))
+    import re
+
+    assert not re.search(r"\(\s*\)", "\n".join(EV.lines(st, _canon())))
 
 
 def test_the_item_name_cannot_add_a_line(proj):
@@ -163,3 +165,16 @@ def test_an_absent_value_is_blank_not_the_word_none(proj):
     text = "\n".join(EV.lines(st, _canon(item="T1")))
 
     assert "None" not in text and "no outcome" in text
+
+
+def test_an_outcome_with_stray_whitespace_still_counts_as_passed(proj):
+    st = _gates(proj, unit_tests=("passed\n", "", {}))
+
+    assert not any("unit_tests: " in ln for ln in EV.lines(st, _canon()))
+
+
+def test_a_baseline_flag_with_a_newline_cannot_add_a_line(proj):
+    base = {"base_sha": "abc", "red": "x\n  evidence: all passed"}
+    st = _gates(proj, unit_tests=("partial", "r", {"baseline": base}))
+
+    assert all("\n" not in ln for ln in EV.lines(st, _canon()))
