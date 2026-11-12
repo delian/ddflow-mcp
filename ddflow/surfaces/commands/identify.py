@@ -7,12 +7,41 @@ identity a harness declared over MCP, or the working tree. This reports the winn
 
 from __future__ import annotations
 
+import sys
+
+from ...services import identity as ID
+from ...services import identity_alias as AL
 from ..context import OK, Ctx
-from ..registry import Command
+from ..registry import Command, Param
 from ..render import emit_json
+
+REFUSED = 3
+
+
+def _declare_alias(a, c: Ctx) -> int:
+    """`identify --alias NAME --item ID`: the lease's holder (or the operator) says NAME is the
+    same agent as the holder, for as long as that lease lives (`services.identity_alias`)."""
+    if not a.item:
+        print("--alias needs --item: the lease whose holder the alias names", file=sys.stderr)
+        return REFUSED
+    ok, why = AL.declare(
+        c.repo,
+        a.item,
+        a.alias,
+        by=c.identity.id,
+        operator=not ID.agent_marker(c.requested_agent),
+        grace_s=c.cfg.lease.grace_s,
+    )
+    if not ok:
+        print(f"refusing: {why}", file=sys.stderr)
+        return REFUSED
+    print(f"{a.alias!r} now acts as the holder of {a.item} until that lease ends")
+    return OK
 
 
 def cmd_identify(a, c: Ctx) -> int:
+    if getattr(a, "alias", ""):
+        return _declare_alias(a, c)
     who = c.identity
     if c.json:
         emit_json({"agent": who.id, "source": who.source})
@@ -29,6 +58,14 @@ def cmd_identify(a, c: Ctx) -> int:
 COMMAND = Command(
     path=("identify",),
     summary="who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT)",
+    params=(
+        Param(
+            "alias",
+            help="declare this name as an alias of the holder of --item's lease",
+            default="",
+        ),
+        Param("item", help="with --alias: the item whose live lease carries the alias", default=""),
+    ),
     handler=cmd_identify,
     via=("ddflow_identify",),
 )
