@@ -92,7 +92,7 @@ class CoolDowns:
         try:
             data = json.loads(self.path.read_text())
             return {str(k): float(v) for k, v in data.items()}
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, OverflowError, AttributeError):
             return {}
 
     def _save(self, data: dict[str, float]) -> None:
