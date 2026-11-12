@@ -95,9 +95,9 @@ class Shim:
                 try:
                     text = json.dumps(obj, separators=(",", ":"), allow_nan=False)
                 except ValueError:  # NaN or Infinity cannot be said in JSON: say that instead
-                    text = json.dumps(
-                        fail(obj.get("id"), -32603, "unencodable reply", "unencodable")
-                    )
+                    rid = obj.get("id")
+                    rid = None if isinstance(rid, float) and not math.isfinite(rid) else rid
+                    text = json.dumps(fail(rid, -32603, "unencodable reply", "unencodable"))
                 self.out.write(text + "\n")
                 self.out.flush()
             except (OSError, ValueError):

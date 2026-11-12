@@ -927,3 +927,14 @@ def test_the_ddflow_mcp_console_script_is_the_shim_and_the_fallback_is_documente
     assert SH.FALLBACK_ENV in text and "ddflow.surfaces.mcp" in text
     doc = (ROOT / "docs/ddflow/mcp-soft-upgrade.md").read_text()
     assert f"{SH.FALLBACK_ENV}=0" in doc
+
+
+@pytest.mark.parametrize("rid", [float("nan"), float("inf"), float("-inf")])
+def test_a_reply_with_a_non_finite_id_is_said_with_a_null_id_never_as_invalid_json(tmp_path, rid):
+    sh = SH.Shim(tmp_path, [sys.executable, FAKE])
+    sh.out = io.StringIO()
+    sh.write({"jsonrpc": "2.0", "id": rid, "result": {}})
+    line = sh.out.getvalue()
+    assert "NaN" not in line and "Infinity" not in line
+    got = json.loads(line)
+    assert got["id"] is None and got["error"]["data"]["ddflow"]["code"] == "unencodable"
