@@ -61,13 +61,20 @@ class Worker:
         self.shim.on_exit(self)
 
     def send(self, frame: dict[str, Any]) -> bool:
+        """Write one frame. A worker that stops reading for `hello_timeout_s` is killed, which
+        breaks the pipe and fails the write: a wedged worker never wedges the shim."""
         with self.wlock:
+            stall = threading.Timer(self.shim.lim["hello_timeout_s"], self.kill)
+            stall.daemon = True
+            stall.start()
             try:
                 self.proc.stdin.write(WP.encode(frame))
                 self.proc.stdin.flush()
                 return True
             except (OSError, ValueError):
                 return False
+            finally:
+                stall.cancel()
 
     def kill(self) -> None:
         try:
@@ -76,12 +83,22 @@ class Worker:
             pass
 
     def reap(self) -> None:
-        for pipe in (self.proc.stdin, self.proc.stdout):
+        """Close the pipes and collect the child (call it once the child is dead or killed)."""
+        if self.wlock.acquire(timeout=2):  # not under a send in progress
             try:
-                pipe.close()
+                self.proc.stdin.close()
             except (OSError, ValueError):
                 pass
+            finally:
+                self.wlock.release()
         try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.kill()
+            self.proc.stdout.close()
+        except (OSError, ValueError):
+            pass
+        for _ in range(2):  # a child that ignores the pipe closing is killed, then collected
+            try:
+                self.proc.wait(timeout=5)
+                return
+            except subprocess.TimeoutExpired:
+                self.kill()
+        log("a worker did not exit after it was killed")

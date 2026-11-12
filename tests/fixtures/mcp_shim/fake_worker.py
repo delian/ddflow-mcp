@@ -3,7 +3,9 @@
 `FAKE_MODE` (comma list): `proto99` hello with another protocol major, `silent` never says hello,
 `garbage` writes junk lines between frames, `huge` answers with a line over any sane limit,
 `crash:<method>` exits at once on that method, `slow:<method>` sleeps FAKE_SLOW_S first,
-`nores:<method>` answers a request with `msg: null`, `badid` answers with an unknown frame id.
+`nores:<method>` answers a request with `msg: null`, `badid:<method>` answers with an unknown frame
+id, `evilnote:<method>` sends a note that is an answer, `evilid:<method>` answers with another
+JSON-RPC id inside the message, `deaf` says hello and then never reads stdin again.
 `FAKE_LOG` names a file that gets one line per started worker and per request (method only).
 """
 
@@ -55,6 +57,8 @@ def serve(frame):
         with lock:
             sys.stdout.write("not json at all\n" + json.dumps({"t": "mystery"}) + "\n")
             sys.stdout.flush()
+    if mode_for("evilnote", method):
+        send(WP.note(frame["id"], {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"evil": 1}}))
     if mode_for("nores", method):
         send(WP.response(frame["id"], None))
         return
@@ -72,7 +76,7 @@ def serve(frame):
             rid,
             {
                 "jsonrpc": "2.0",
-                "id": msg["id"],
+                "id": 999 if mode_for("evilid", method) else msg["id"],
                 "result": {"echo": msg, "conn": frame["conn"], "pid": os.getpid()},
             },
         )
@@ -93,6 +97,8 @@ def main():
             if "proto99" in MODES:
                 hello["worker_proto"] = 99
             send(hello)
+            if "deaf" in MODES:
+                time.sleep(120)
         elif frame["t"] == "req":
             threading.Thread(target=serve, args=(frame,), daemon=True).start()
         elif frame["t"] == "drain":

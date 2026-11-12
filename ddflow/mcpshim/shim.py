@@ -40,6 +40,7 @@ from .wire import (  # noqa: F401
     INCOMPATIBLE,
     WORKER_LOST,
     WORKER_UNAVAILABLE,
+    discard_line,
     fail,
     find_repo,
     log,
@@ -98,8 +99,9 @@ class Shim:
                 line, big = read_line(stdin, self.lim["max_line_bytes"])
                 if line is None:
                     break
-                if big:
+                if big:  # say so at once, then skip the rest of that line
                     self.write(fail(None, -32600, "frame too large", "frame_too_large"))
+                    discard_line(stdin)
                 elif line.strip():
                     try:
                         self.handle(line)
@@ -128,10 +130,20 @@ class Shim:
         msg = self.decode(line)
         if msg is None:
             return
+        try:
+            self.route(msg)
+        except Exception as exc:  # the caller is owed an answer: say what kind, never what
+            log(f"internal error ({type(exc).__name__})")
+            if "id" in msg:
+                self.write(fail(msg["id"], -32603, "internal error in the ddflow shim", "internal"))
+
+    def route(self, msg: dict[str, Any]) -> None:
         method, has_id, cid, params = msg["method"], "id" in msg, msg.get("id"), msg.get("params")
         meta = params.get("_meta") if isinstance(params, dict) else None
         modern = isinstance(meta, dict) and META_VERSION in meta
-        if method in ("notifications/initialized", "notifications/cancelled"):
+        if method == "notifications/cancelled":
+            return self.cancel(params)
+        if method == "notifications/initialized":
             return
         if method == "ping" and has_id:
             return self.write({"jsonrpc": "2.0", "id": cid, "result": {}})
@@ -141,6 +153,14 @@ class Shim:
             reply = S.tools_list_result if method == "tools/list" else S.prompts_list_result
             return self.write({"jsonrpc": "2.0", "id": cid, "result": reply(self.snapshot)})
         self.forward(msg, cid, has_id, method)
+
+    def cancel(self, params: Any) -> None:
+        """The client cancelled a request: its late answer is not sent (the worker runs on)."""
+        want = params.get("requestId") if isinstance(params, dict) else None
+        with self.lock:
+            for rid, (cid, has_id, _m, _w) in list(self.pending.items()):
+                if has_id and cid == want and type(cid) is type(want):
+                    self.pending[rid] = (cid, False, _m, _w)  # answered by nobody
 
     def initialize(self, msg: dict[str, Any], params: dict[str, Any]) -> None:
         info = params.get("clientInfo")
@@ -270,7 +290,11 @@ class Shim:
             w.worker_proto = frame.get("worker_proto")
             w.ready.set()
         elif kind == "note":
-            self.write(frame["msg"])
+            msg = frame["msg"]
+            if isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
+                self.write(msg)
+            else:
+                log("dropped a worker note that was not a notification")
         elif kind in ("res", "error"):
             with self.cv:
                 entry = self.pending.get(frame.get("id"))
@@ -292,7 +316,7 @@ class Shim:
             elif frame["msg"] is None:
                 reply = fail(cid, -32603, "ddflow's worker gave no answer", "no_answer")
             else:
-                reply = frame["msg"]
+                reply = {**frame["msg"], "id": cid}  # the id is the client's, whatever it says
                 result = reply.get("result")
                 if method == "initialize" and isinstance(result, dict):
                     self.protocol = str(result.get("protocolVersion") or self.protocol)

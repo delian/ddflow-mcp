@@ -32,7 +32,14 @@ CEILINGS = {
     "max_line_bytes": 64 * 1024 * 1024,
     "init_max_age_s": 7 * 86400.0,
 }
-_FLOORS = {"restart_max": 0, "max_line_bytes": 1024, "init_max_age_s": 0}  # the rest: above 0
+_FLOORS = {  # a smaller value would defeat the limit it sets (a window no start can fall in)
+    "restart_max": 0,
+    "restart_window_s": 1.0,
+    "hello_timeout_s": 0.1,
+    "drain_timeout_s": 0.1,
+    "max_line_bytes": 1024,
+    "init_max_age_s": 0,
+}
 
 
 def clamp(raw: Any) -> dict[str, Any]:
@@ -41,11 +48,7 @@ def clamp(raw: Any) -> dict[str, Any]:
     for key, value in (raw if isinstance(raw, dict) else {}).items():
         if key not in DEFAULTS or isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        if (
-            not math.isfinite(value)
-            or value < _FLOORS.get(key, 0)
-            or (value == 0 and key not in _FLOORS)
-        ):
+        if not math.isfinite(value) or value < _FLOORS[key]:
             continue
         capped = min(value, CEILINGS[key])
         out[key] = int(capped) if isinstance(DEFAULTS[key], int) else float(capped)

@@ -499,7 +499,9 @@ def test_an_answer_for_an_unknown_request_id_is_dropped_and_the_call_is_not_lost
     c = conn("badid:x/bad", limits={"drain_timeout_s": 1.0})
     c.rpc("x/bad", 1)
     assert c.call("ping", 2)["id"] == 2
-    c.close()
+    c.stdin.close()  # the worker never answered id 1 under its own id: it is lost at the drain
+    r = c.recv()
+    assert r["id"] == 1 and r["error"]["data"]["ddflow"]["code"] == "worker_lost"
 
 
 def test_an_oversize_worker_line_kills_that_worker_and_answers_the_call(tmp_path, conn):
@@ -703,3 +705,84 @@ def test_odd_params_are_forwarded_for_the_worker_to_judge_not_a_crash(tmp_path, 
         c.send({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
         assert c.recv()["id"] == 1
     c.close()
+
+
+# ---- review findings: a wedged worker, hostile frames, cancel, limits ---------------------------------------
+
+
+def test_a_worker_that_stops_reading_is_killed_not_waited_on_forever(tmp_path, conn):
+    c = conn("deaf", limits={"hello_timeout_s": 0.5})
+    r = c.call("x/y", 1, blob="A" * 300000)  # far more than a pipe holds
+    assert r["error"]["data"]["ddflow"]["code"] in ("worker_lost", "worker_unavailable")
+    assert c.call("ping", 2)["result"] == {}
+    c.close()
+
+
+def test_an_oversize_line_is_refused_before_its_newline_arrives(tmp_path, conn):
+    c = conn(limits={"max_line_bytes": 1024})
+    c.stdin.write("A" * 4000)  # no newline yet
+    c.stdin.flush()
+    assert c.recv(5)["error"]["code"] == -32600
+    c.stdin.write("\n")
+    c.stdin.flush()
+    assert c.call("ping", 2)["result"] == {}
+    c.close()
+
+
+def test_a_worker_note_that_is_an_answer_is_dropped_not_sent_as_one(tmp_path, conn):
+    c = conn("evilnote:x/n")
+    c.rpc("x/n", 7)
+    r = c.recv()
+    assert r["id"] == 7 and "echo" in r["result"], "only the real answer, once"
+    assert c.call("ping", 8)["id"] == 8
+    c.close()
+
+
+def test_the_answer_carries_the_clients_id_whatever_the_worker_put_in_it(tmp_path, conn):
+    c = conn("evilid:x/e")
+    r = c.call("x/e", 41)
+    assert r["id"] == 41
+    c.close()
+
+
+def test_a_cancelled_call_gets_no_late_answer(tmp_path, conn):
+    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "0.6"})
+    c.rpc("x/slow", 5)
+    time.sleep(0.2)
+    c.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}})
+    time.sleep(1.0)
+    assert c.call("ping", 6)["id"] == 6, "the next reply is the ping's: nothing came for 5"
+    c.close()
+
+
+def test_a_shim_bug_answers_the_call_with_an_internal_error(tmp_path, conn, monkeypatch):
+    def boom(self, want):
+        raise KeyError("x")
+
+    monkeypatch.setattr(SH.Shim, "servable", boom)
+    c = conn()
+    r = c.call("initialize", 3, **INIT)
+    assert r["id"] == 3 and r["error"]["code"] == -32603
+    assert c.call("ping", 4)["result"] == {}
+    c.close()
+
+
+@pytest.mark.parametrize("key", ["restart_window_s", "hello_timeout_s", "drain_timeout_s"])
+def test_a_limit_too_small_to_mean_anything_falls_back_to_its_default(tmp_path, key):
+    put_snapshot(tmp_path, limits={key: 5e-324})
+    assert SH.limits_for(tmp_path)[key] == SH.DEFAULTS[key]
+    put_snapshot(tmp_path, limits={key: 1e-9})
+    assert SH.limits_for(tmp_path)[key] == SH.DEFAULTS[key]
+
+
+def test_git_never_reads_the_clients_stream_and_bad_bytes_do_not_crash(tmp_path, monkeypatch):
+    seen = {}
+    real = subprocess.run
+
+    def spy(*a, **k):
+        seen.update(k)
+        return real(*a, **k)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    SH.find_repo(tmp_path, {})
+    assert seen["stdin"] is subprocess.DEVNULL and seen["errors"] == "replace"

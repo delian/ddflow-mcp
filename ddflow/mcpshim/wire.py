@@ -30,29 +30,37 @@ def find_repo(start: Path, env: Mapping[str, str]) -> Path:
         r = subprocess.run(
             ["git", "-C", str(where), "rev-parse", "--git-common-dir"],
             capture_output=True,
+            stdin=subprocess.DEVNULL,  # never the client's stream
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
         if r.returncode == 0 and r.stdout.strip():
             common = Path(r.stdout.strip())
             return (common if common.is_absolute() else where / common).resolve().parent
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return where.resolve()
 
 
 def read_line(stream: Any, limit: int) -> tuple[str | None, bool]:
-    """`(line, False)`, `(None, False)` at EOF, or `("", True)` for a line over `limit`."""
+    """`(line, False)`, `(None, False)` at EOF, or `("", True)` for a line over `limit` (its rest is
+    still unread: `discard_line` skips it, after the caller has said so)."""
     line = stream.readline(limit + 1)
     if not line:
         return None, False
     if len(line) > limit and not line.endswith("\n"):
-        while True:  # an oversize line is dropped whole, to its newline
-            rest = stream.readline(65536)
-            if not rest or rest.endswith("\n"):
-                break
         return "", True
     return line, False
+
+
+def discard_line(stream: Any) -> None:
+    """Skip to the end of the current line, in chunks (memory stays bounded)."""
+    while True:
+        rest = stream.readline(65536)
+        if not rest or rest.endswith("\n"):
+            return
 
 
 def fail(rid: Any, code: int, message: str, ddflow: str, **extra: Any) -> dict[str, Any]:
