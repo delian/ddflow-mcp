@@ -196,3 +196,23 @@ def test_run_configured_reads_every_knob_from_the_config_and_names_the_changed_f
     assert got["ruff"].outcome == S.FAILED and "bad.py" in got["ruff"].detail
     assert got["bandit"].outcome == S.UNAVAILABLE
     assert S.changed_files(root, "main") == ["ddflow/bad.py"]
+
+
+def test_changed_files_lists_a_committed_change_and_leaves_out_a_deleted_one(tmp_path):
+    import subprocess
+
+    root = _tree(tmp_path)
+    (root / "ddflow/gone.py").write_text("X = 1\n")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=n"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], cwd=root, check=True)
+    (root / "ddflow/gone.py").unlink()
+    (root / "ddflow/new.py").write_text("Y = 2\n")
+    for args in (["add", "-A"], ["commit", "-qm", "change"]):
+        subprocess.run([*git, *args], cwd=root, check=True)
+    assert S.changed_files(root, "main~1") == ["ddflow/new.py"]
+
+
+def test_a_root_with_no_registering_module_is_unavailable_not_passed(tmp_path):
+    report = S.run(tmp_path, [], _cfg())
+    assert _by(report)["probe"].outcome == S.UNAVAILABLE

@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+from ..adapters import git as G
+from ..config import Config
 from ..infra import proc as P
 
 PASSED, FAILED, UNAVAILABLE, SKIPPED = "passed", "failed", "unavailable", "skipped"
@@ -169,6 +171,8 @@ def _run(argv: list[str], root: Path, budget: _Budget) -> tuple[P.Captured, str]
 
 def _probe(root: Path, budget: _Budget) -> Check:
     mods = probe_modules(root)
+    if not mods:
+        return Check("probe", UNAVAILABLE, "no registering module found under the root")
     done, why = _run([sys.executable, "-I", "-c", _PROBE_SCRIPT, str(root), *mods], root, budget)
     if why:
         return Check("probe", UNAVAILABLE, why)
@@ -267,15 +271,9 @@ def changed_files(root: Path, base: str) -> list[str]:
     """Paths changed in ``root`` since ``base``: committed, staged, modified and untracked.
 
     Empty when git cannot say (the checks that need files then skip; the probe still runs)."""
-    names: set[str] = set()
-    for argv in (
-        ["git", "diff", "--name-only", "--diff-filter=d", base],
-        ["git", "ls-files", "--others", "--exclude-standard"],
-    ):
-        done = P.capture(argv, timeout=_GIT_TIMEOUT_S, cwd=root)
-        if done.ran and done.returncode == 0:
-            names.update(ln.strip() for ln in done.stdout.splitlines() if ln.strip())
-    return sorted(names)
+    tracked = G.paths(root, "diff", "--name-only", "--diff-filter=d", base, timeout=_GIT_TIMEOUT_S)
+    untracked = G.files(root, "untracked", timeout=_GIT_TIMEOUT_S)
+    return sorted({*(tracked or []), *(untracked or [])})
 
 
 def run_configured(
@@ -298,3 +296,17 @@ def run_configured(
         test_command=s.test_command,
     )
     return run(root, changed_files(root, base), knobs, clock=clock)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m ddflow.services.smoke [BASE]``: smoke the current directory against
+    ``BASE`` (default ``main``). Exit 0 passed, 1 failed, 2 unavailable."""
+    args = sys.argv[1:] if argv is None else argv
+    root = Path.cwd()
+    report = run_configured(root, args[0] if args else "main", Config.load(root))
+    print(report.summary())
+    return {PASSED: 0, FAILED: 1}.get(report.outcome, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
