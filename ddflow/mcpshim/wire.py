@@ -5,6 +5,7 @@ Stdlib only. Nothing here ever writes a message body anywhere.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -29,16 +30,16 @@ def find_repo(start: Path, env: Mapping[str, str]) -> Path:
     try:
         r = subprocess.run(
             ["git", "-C", str(where), "rev-parse", "--git-common-dir"],
-            capture_output=True,
+            capture_output=True,  # bytes: a path is the filesystem's, decoded as the filesystem does
             stdin=subprocess.DEVNULL,  # never the client's stream
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=10,
         )
-        if r.returncode == 0 and r.stdout.strip():
-            common = Path(r.stdout.strip())
-            return (common if common.is_absolute() else where / common).resolve().parent
+        text = os.fsdecode(r.stdout).strip()
+        if r.returncode == 0 and text:
+            common = Path(text)
+            found = (common if common.is_absolute() else where / common).resolve().parent
+            if found.is_dir():
+                return found
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return where.resolve()

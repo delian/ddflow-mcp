@@ -718,11 +718,18 @@ def test_a_worker_that_stops_reading_is_killed_not_waited_on_forever(tmp_path, c
     c.close()
 
 
-def test_an_oversize_line_is_refused_before_its_newline_arrives(tmp_path, conn):
-    c = conn(limits={"max_line_bytes": 1024})
-    c.stdin.write("A" * 4000)  # no newline yet
+def test_an_oversize_unterminated_line_is_refused_at_once_and_never_blocks_the_answers(
+    tmp_path, conn
+):
+    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "0.6"}, limits={"max_line_bytes": 1024})
+    c.rpc("x/slow", 1)
+    c.stdin.write("A" * 4000)  # no newline, and none is coming yet
     c.stdin.flush()
-    assert c.recv(5)["error"]["code"] == -32600
+    got = {}
+    for _ in range(2):  # the refusal and the slow call's answer, both before any newline
+        r = c.recv(10)
+        got[r["id"]] = r
+    assert got[None]["error"]["code"] == -32600 and "result" in got[1]
     c.stdin.write("\n")
     c.stdin.flush()
     assert c.call("ping", 2)["result"] == {}
@@ -785,4 +792,11 @@ def test_git_never_reads_the_clients_stream_and_bad_bytes_do_not_crash(tmp_path,
 
     monkeypatch.setattr(subprocess, "run", spy)
     SH.find_repo(tmp_path, {})
-    assert seen["stdin"] is subprocess.DEVNULL and seen["errors"] == "replace"
+    assert seen["stdin"] is subprocess.DEVNULL and "text" not in seen  # bytes, fsdecoded
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="byte paths")
+def test_a_repository_path_that_is_not_utf8_is_found_not_mangled(tmp_path):
+    odd = tmp_path / os.fsdecode(b"proj-\xff")
+    _git(odd)
+    assert SH.find_repo(odd, {}) == odd.resolve()
