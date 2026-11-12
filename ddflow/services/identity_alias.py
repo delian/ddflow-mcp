@@ -147,11 +147,13 @@ def _bound(events, leases, alias: str) -> str:
     if any(e.agent == alias and e.kind == "lease.acquired" for e in events):
         return ""
     notes = list(_alias_notes(events, alias))
-    revoked = {(e.agent, d.get("revokes")) for e, d in notes if d.get("revoked")}
+    revoked = {
+        (e.agent, d.get("revokes")) for e, d in notes if d.get("revoked") and d.get("revokes")
+    }
     for e, d in notes:
         item = d.get("item")
         lease = leases.get(item) if isinstance(item, str) else None
-        if d.get("revoked") or (e.agent, d.get("nonce")) in revoked:
+        if d.get("revoked") or (d.get("nonce") and (e.agent, d["nonce"]) in revoked):
             continue
         if (
             lease
