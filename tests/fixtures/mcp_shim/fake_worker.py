@@ -5,7 +5,7 @@
 `crash:<method>` exits at once on that method, `slow:<method>` sleeps FAKE_SLOW_S first,
 `nores:<method>` answers a request with `msg: null`, `badid:<method>` answers with an unknown frame
 id, `evilnote:<method>` sends a note that is an answer, `evilid:<method>` answers with another
-JSON-RPC id inside the message, `deaf` says hello and then never reads stdin again.
+JSON-RPC id inside the message, `shapes` writes frames of the right kind and the wrong shape before every answer, `deaf` says hello and then never reads stdin again.
 `FAKE_LOG` names a file that gets one line per started worker and per request (method only).
 """
 
@@ -53,6 +53,17 @@ def serve(frame):
                 {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}},
             )
         )
+    if "shapes" in MODES:
+        with lock:
+            for raw in (
+                '{"t":"note"}',
+                '{"t":"note","msg":"hello"}',
+                '{"t":"note","msg":null}',
+                '{"t":"res","id":%d,"msg":[]}' % frame["id"],
+                '{"t":"res","id":%d}' % frame["id"],
+            ):
+                sys.stdout.write(raw + "\n")
+            sys.stdout.flush()
     if "garbage" in MODES:
         with lock:
             sys.stdout.write("not json at all\n" + json.dumps({"t": "mystery"}) + "\n")

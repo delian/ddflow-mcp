@@ -800,3 +800,51 @@ def test_a_repository_path_that_is_not_utf8_is_found_not_mangled(tmp_path):
     odd = tmp_path / os.fsdecode(b"proj-\xff")
     _git(odd)
     assert SH.find_repo(odd, {}) == odd.resolve()
+
+
+def test_frames_of_the_right_kind_and_the_wrong_shape_never_cost_a_call(tmp_path, conn):
+    c = conn("shapes")
+    for i in range(1, 4):
+        r = c.call("x/y", i)
+        assert r["id"] == i and "echo" in r["result"]
+    c.close()
+
+
+def test_a_bug_in_frame_handling_never_kills_the_reader_or_loses_the_call(
+    tmp_path, conn, monkeypatch
+):
+    real = SH.Shim.on_frame
+    calls = []
+
+    def flaky(self, w, frame):
+        calls.append(frame["t"])
+        if frame["t"] == "note":
+            raise RuntimeError("boom")
+        return real(self, w, frame)
+
+    monkeypatch.setattr(SH.Shim, "on_frame", flaky)
+    c = conn()
+    c.rpc("progress", 1)  # a note (which blows up) and then the answer
+    assert c.recv()["id"] == 1
+    assert c.call("x/y", 2)["id"] == 2
+    c.close()
+    assert "note" in calls
+
+
+def test_reaping_a_worker_closes_its_stdin_even_after_a_stalled_write(tmp_path):
+    w = SH.Worker(
+        SH.Shim(tmp_path, [sys.executable, FAKE], limits={**FAST, "hello_timeout_s": 30}),
+        [sys.executable, FAKE],
+        {**os.environ, "FAKE_MODE": "deaf"},
+    )
+    w.send(SH.WP.hello())
+    threading.Thread(
+        target=w.send,
+        args=({"t": "req", "id": 1, "msg": {"x": "A" * 400000}, "conn": {}},),
+        daemon=True,
+    ).start()
+    time.sleep(0.5)  # the write is now blocked in the pipe, holding the write lock
+    t0 = time.monotonic()
+    w.kill()
+    w.reap()
+    assert w.proc.stdin.closed and w.proc.poll() is not None and time.monotonic() - t0 < 10

@@ -56,8 +56,12 @@ class Worker:
             except WP.ProtocolError as exc:
                 log(f"ignored a bad worker frame ({exc.code})")
                 continue
-            if frame is not None:
+            if frame is None:
+                continue
+            try:
                 self.shim.on_frame(self, frame)
+            except Exception as exc:  # one bad frame never ends the reader (and so every call)
+                log(f"a worker frame could not be handled ({type(exc).__name__})")
         self.shim.on_exit(self)
 
     def send(self, frame: dict[str, Any]) -> bool:
@@ -84,7 +88,9 @@ class Worker:
 
     def reap(self) -> None:
         """Close the pipes and collect the child (call it once the child is dead or killed)."""
-        if self.wlock.acquire(timeout=2):  # not under a send in progress
+        if self.proc.poll() is None:  # a write blocked on a live child ends once it is killed
+            self.kill()
+        if self.wlock.acquire(timeout=5):  # not under a send in progress
             try:
                 self.proc.stdin.close()
             except (OSError, ValueError):
