@@ -916,3 +916,14 @@ def test_cancel_matches_ids_by_json_number_equality(tmp_path, conn):
 def test_repo_without_a_path_is_a_usage_error(capsys):
     assert SH.main(["--repo"]) == 2
     assert "--repo needs a path" in capsys.readouterr().err
+
+
+def test_the_ddflow_mcp_console_script_is_the_shim_and_the_fallback_is_documented():
+    import tomllib
+
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert data["project"]["scripts"]["ddflow-mcp"] == "ddflow.mcpshim.shim:main"
+    text = (ROOT / "pyproject.toml").read_text()
+    assert SH.FALLBACK_ENV in text and "ddflow.surfaces.mcp" in text
+    doc = (ROOT / "docs/ddflow/mcp-soft-upgrade.md").read_text()
+    assert f"{SH.FALLBACK_ENV}=0" in doc

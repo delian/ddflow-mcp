@@ -71,7 +71,7 @@ def test_the_wheel_declares_both_entry_points(wheel):
         .decode()
     )
     assert "ddflow = ddflow.surfaces.cli:main" in entry
-    assert "ddflow-mcp = ddflow.surfaces.mcp:main" in entry
+    assert "ddflow-mcp = ddflow.mcpshim.shim:main" in entry
 
 
 #: Every runtime dependency, by distribution name. An ALLOWLIST, not a count.
