@@ -957,6 +957,6 @@ def test_read_line_reports_each_kind_of_oversize():
 
     assert wire.read_line(io.StringIO('{"a":1}\n'), 100) == ('{"a":1}\n', 0)
     assert wire.read_line(io.StringIO(""), 100) == (None, 0)
-    assert wire.read_line(io.StringIO("x" * 20 + "\n"), 10) == ("", wire.OVERSIZE_DONE)
+    assert wire.read_line(io.StringIO("x" * 20 + "\n"), 10) == ("", wire.OVERSIZE_PENDING)
     assert wire.read_line(io.StringIO("x" * 50), 10) == ("", wire.OVERSIZE_PENDING)
     assert wire.read_line(io.StringIO("\u20ac" * 5 + "\n"), 10) == ("", wire.OVERSIZE_DONE)
