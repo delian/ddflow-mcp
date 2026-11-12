@@ -15,14 +15,13 @@ Pure apart from the cool-down file, which lives in the machine-local layer."""
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .review import Reviewer, ReviewResult, UNAVAILABLE
-
+from ..adapters import clock as _clock
+from .review import UNAVAILABLE, Reviewer, ReviewResult
 
 #: Reasons that are the caller's, not the reviewer's: another reviewer cannot help.
 NOT_THE_REVIEWERS = ("the diff is empty",)
@@ -122,8 +121,8 @@ def run_chain(
     *,
     knobs: Knobs,
     store: CoolDowns,
-    now: Callable[[], float] = time.time,
-    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = _clock.DEFAULT.wall,
+    sleep: Callable[[float], None] = _clock.DEFAULT.sleep,
     say: Callable[[str], None] = lambda s: None,
 ) -> Outcome:
     attempts: list[dict[str, Any]] = []
