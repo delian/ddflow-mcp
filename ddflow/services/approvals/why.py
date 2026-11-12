@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ...config import Config
+from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ..ask import engine as E
 from . import policy as PO
@@ -51,7 +52,7 @@ def classify(row: dict[str, Any], cfg: Config) -> dict[str, Any]:
     named = by.startswith("policy:")
     if row["policy"] and named and via == "policy" and row["source"] == "policy":
         rule = by[len("policy:") :]
-        out.update(automatic=True, rule=rule, level=1)
+        out.update(automatic=True, rule=rule)
         if rule == PO.RETRY_RULE_ID:
             out["class"] = "retry"
         elif rule in PO.RULES:
@@ -78,6 +79,25 @@ def classify(row: dict[str, Any], cfg: Config) -> dict[str, Any]:
     return out
 
 
+def _window_at(state, cfg: Config, row: dict[str, Any]) -> tuple[float, float]:
+    """The standing window that was open when ``row`` was answered: anchored at the latest
+    in-scope standing fire BEFORE it, or at the row's own answer when it opened the window.
+    Never the live window, which a later fire may have moved."""
+    at = clock.epoch(row["answered_at"], default=0.0)
+    prior = [
+        clock.epoch(r["answered_at"], default=0.0)
+        for r in asks_of(state).values()
+        if r["id"] != row["id"]
+        and r["policy"]
+        and r["answered_at"]
+        and r["verb"] in cfg.approvals.standing_verbs
+        and r["answered_by"] != f"policy:{PO.RETRY_RULE_ID}"
+        and clock.epoch(r["answered_at"], default=0.0) <= at
+    ]
+    start = max(prior, default=at)
+    return start, start + cfg.approvals.standing_window_s
+
+
 def explain(state, cfg: Config, ask_id: str) -> dict[str, Any] | None:
     """The full account of one request, or None when there is no such ask."""
     row = asks_of(state).get(ask_id)
@@ -89,10 +109,14 @@ def explain(state, cfg: Config, ask_id: str) -> dict[str, Any] | None:
         ev["attest_id"] = row["proof"]
         ev["source"] = row["source"]
     if out["class"] == "window":
-        start = PO.window_start(state, cfg)
+        start, expires = _window_at(state, cfg, row)
         ev["rule_match"] = PO.RULES[out["rule"]].doc if out["rule"] in PO.RULES else ""
-        ev["window_start"] = _iso(start) if start else ""
-        ev["window_expires"] = _iso(start + cfg.approvals.standing_window_s) if start else ""
+        ev["window_start"] = _iso(start)
+        ev["window_expires"] = _iso(expires)
+        if clock.epoch(row["answered_at"], default=0.0) >= expires:
+            out["anomaly"] = (
+                "the answer falls outside the standing window that was open when it was given"
+            )
     elif out["class"] in ("retry", "policy"):
         ev["rule_match"] = (
             f"{row['notify']} unanswered refusal(s)" if out["class"] == "retry" else out["rule"]

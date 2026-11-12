@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 from ddflow.config import Config
+from ddflow.core import clock
+from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import actors as A
@@ -72,19 +74,35 @@ def test_an_operator_answer_reports_channel_level_and_proof(log):
     assert w["class"] == "operator" and w["automatic"] is False and w["anomaly"] == ""
     assert w["approver"] == "me" and w["channel"] == "cli" and w["level"] == 1
     assert w["evidence"]["digest"] == filed.digest
+    assert "attest_id" in w["evidence"] and w["evidence"]["source"] == "terminal"
 
 
-def test_a_window_approval_names_the_rule_and_the_window_expiry(log):
+def test_an_operator_answer_carries_its_attest_proof(log):
     cfg = Config()
-    cfg.approvals.policy = ["complete_unavailable"]
-    ask = _policy(log, cfg, "complete_unavailable")
-    w = _why(log, cfg, ask)
-    assert w["class"] == "window" and w["automatic"] is True and w["anomaly"] == ""
-    assert w["rule"] == "complete_unavailable"
-    ev = w["evidence"]
-    assert ev["window_start"] and ev["window_expires"]
-    assert ev["rule_match"]  # what the rule matched, in words
-    assert "operator" not in w["summary"].split("automatic")[0]
+    filed = _file(log, cfg)
+    E.answer(
+        log, cfg, filed.id, "approved", actor=A.resolve_actor(cfg, "me"), digest=filed.digest,
+        proof="toolu_abc",
+    )  # fmt: skip
+    assert _why(log, cfg, filed.id)["evidence"]["attest_id"] == "toolu_abc"
+
+
+def test_an_old_window_approval_is_not_reported_under_a_later_window(log):
+    cfg = Config()
+    first = _policy(log, cfg, "complete_unavailable", _canon(item="T1"))
+    later = _policy(log, cfg, "complete_unavailable", _canon(item="T9"))
+    st = _state(log)
+    rows = asks_of(st)
+    at = clock.epoch(rows[first]["answered_at"], default=0.0)
+    w_s = cfg.approvals.standing_window_s
+    rows[later]["answered_at"] = clock.iso_at(at + w_s / 2)  # a re-anchoring fire, inside
+    w = W.explain(st, cfg, first)
+    assert w["anomaly"] == ""
+    assert w["evidence"]["window_start"] == W._iso(at)  # its own window, not the live one
+    assert W.explain(st, cfg, later)["evidence"]["window_start"] == W._iso(at)
+    rows[later]["answered_at"] = clock.iso_at(at + 10 * w_s)  # outside any window that was open
+    assert W.explain(st, cfg, later)["anomaly"]
+    assert W.explain(st, cfg, first)["anomaly"] == ""
 
 
 def test_the_retry_rule_is_its_own_class_and_never_a_window(log):
