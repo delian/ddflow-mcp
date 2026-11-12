@@ -697,7 +697,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             split_rounds=cfg.review.split_rounds,
         )
 
-    ran, failover = _run_reviewers(revs, gate, cfg, repo, one, say)
+    ran, failover = _run_reviewers(revs, gate, cfg, repo, one, say, rerun=bool(prior))
     extra_evidence = {**(extra_evidence or {}), **failover}
     for r, res in ran:
         refused = _rerun_refusal(prior, res, item, gate)

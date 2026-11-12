@@ -75,3 +75,15 @@ def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     )
     assert [x.status for _, x in pairs] == [RV.UNAVAILABLE]
     assert ev["failover"]["answered_by"] == ""
+
+
+def test_rerun_never_fails_over(tmp_path):
+    a, b = rev("a", 1), rev("b", 2)
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.UNAVAILABLE, "HTTP 429")
+
+    pairs, ev = FO.run_reviewers([a], "critic", cfg(), tmp_path, one, lambda s: None, rerun=True)
+    assert calls == ["a"] and "failover" not in ev and len(pairs) == 1
