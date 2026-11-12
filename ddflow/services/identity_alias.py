@@ -96,6 +96,23 @@ def declare(
             f"by {'the operator' if operator else by}",
         },
     )
+    # Another declaration may have landed between the read and the write: the earliest one in
+    # the log wins, so verify ours stands, and revoke it (leaving nothing latent) if it lost.
+    after = EventLog(repo, "alias-check").read_all()
+    if _bound(after, _live_leases(after, grace_s), alias) != lease.holder:
+        EventLog(repo, lease.holder).append(
+            "session.note",
+            item,
+            {
+                "item": item,
+                "source": SOURCE,
+                "alias": alias,
+                "lease_event": lease.event,
+                "revoked": True,
+                "text": f"alias {alias} for {item} lost a concurrent declaration and is revoked",
+            },
+        )
+        return False, f"{alias} was declared concurrently for another lease: that one stands"
     return True, ""
 
 
@@ -115,9 +132,20 @@ def _bound(events, leases, alias: str) -> str:
     live lease whose granting event the note names, authored by that lease's holder."""
     # A name that ever held a lease is a lane, not an alias (a mapped alias acts as the holder).
     acted = any(e.agent == alias and e.kind == "lease.acquired" for e in events)
+    revoked = {
+        (e.agent, e.data.get("lease_event"))
+        for e in events
+        if e.kind == "session.note"
+        and isinstance(e.data, dict)
+        and e.data.get("source") == SOURCE
+        and e.data.get("alias") == alias
+        and e.data.get("revoked")
+    }
     for e in events:
         d = e.data if isinstance(e.data, dict) else {}
         if e.kind != "session.note" or d.get("source") != SOURCE or d.get("alias") != alias:
+            continue
+        if d.get("revoked") or (e.agent, d.get("lease_event")) in revoked:
             continue
         item = d.get("item")
         lease = leases.get(item) if isinstance(item, str) else None

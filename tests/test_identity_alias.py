@@ -313,3 +313,34 @@ def test_a_failed_index_write_leaves_no_authority_behind(two_lanes):
         _declare(two_lanes, "T1", "evil", by="lane-a")
     assert not [e for e in EventLog(two_lanes, "r").read_all() if e.data.get("alias") == "evil"]
     assert _who(two_lanes, "evil").id == "evil"
+
+
+def test_a_declaration_that_loses_a_race_is_refused_and_leaves_nothing_latent(
+    two_lanes, monkeypatch
+):
+    """Alice's note lands between Bob's read and write: Bob is refused and revoked, so when
+    Alice's lease ends Bob's note does not wake up."""
+    st = fold(EventLog(two_lanes, "r").read_all())
+    real = AL._bound
+    calls = {"n": 0}
+
+    def racing(events, leases, alias):
+        calls["n"] += 1
+        if calls["n"] == 1:  # Bob's pre-write check sees nothing; Alice's note lands next
+            EventLog(two_lanes, "lane-a").append(
+                "session.note",
+                "T1",
+                {"item": "T1", "source": AL.SOURCE, "alias": "bot",
+                 "lease_event": st.items["T1"].lease.event, "text": "alice first"},
+            )  # fmt: skip
+        return real(events, leases, alias)
+
+    monkeypatch.setattr(AL, "_bound", racing)
+    ok, msg = _declare(two_lanes, "T2", "bot", by="lane-b")
+    monkeypatch.setattr(AL, "_bound", real)
+    assert not ok and "concurrently" in msg
+    d = AL.alias_dir(two_lanes)
+    assert (d / "bot.json").is_file()
+    assert _who(two_lanes, "bot").id == "lane-a"
+    LC.release(two_lanes, "T1", agent="lane-a")
+    assert _who(two_lanes, "bot").id == "bot", "Bob's revoked note must not wake up"
