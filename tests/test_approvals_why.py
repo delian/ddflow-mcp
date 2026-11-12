@@ -99,6 +99,8 @@ def test_an_old_window_approval_is_not_reported_under_a_later_window(log):
     w = W.explain(st, cfg, first)
     assert w["anomaly"] == ""
     assert w["evidence"]["window_start"] == W._iso(at)  # its own window, not the live one
+    assert w["rule"] == "complete_unavailable"
+    assert w["evidence"]["window_expires"] == W._iso(at + w_s)
     assert W.explain(st, cfg, later)["evidence"]["window_start"] == W._iso(at)
     rows[later]["answered_at"] = clock.iso_at(at + 10 * w_s)  # outside any window that was open
     assert W.explain(st, cfg, later)["anomaly"]
@@ -205,7 +207,8 @@ def test_audit_rows_carry_the_class_and_mark_automatic(log):
     ask = _policy(log, cfg, "complete_unavailable")
     row = next(r for r in AU.rows(_state(log), cfg) if r["id"] == ask)
     assert row["class"] == "window" and row["automatic"] is True
-    assert "automatic" in AU.line(row)
+    line = AU.line(row)
+    assert "automatic" in line and "operator" not in line
 
 
 def test_the_why_command(repo):
@@ -218,6 +221,9 @@ def test_the_why_command(repo):
     assert code == 0, err
     body = json.loads(out)
     assert body["why"]["class"] == "window" and body["why"]["automatic"] is True
+    assert (
+        body["why"]["rule"] == "complete_unavailable" and body["why"]["evidence"]["window_expires"]
+    )
     code, out, _e = run_cli(repo, "approvals", "why", filed.id)
     assert code == 0 and "none" in out
     assert run_cli(repo, "approvals", "why", "missing")[0] == 1
