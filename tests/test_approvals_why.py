@@ -222,7 +222,8 @@ def test_the_why_command(repo):
     body = json.loads(out)
     assert body["why"]["class"] == "window" and body["why"]["automatic"] is True
     assert (
-        body["why"]["rule"] == "complete_unavailable" and body["why"]["evidence"]["window_expires"]
+        body["why"]["rule"] == "complete_unavailable"
+        and body["why"]["evidence"]["window_expires"] > body["why"]["evidence"]["window_start"]
     )
     code, out, _e = run_cli(repo, "approvals", "why", filed.id)
     assert code == 0 and out.startswith(f"{filed.id}: none")
