@@ -13,6 +13,13 @@ as leaked", a missing key, a timeout. That reviewer is skipped for `[review].fai
 and the next one is tried. If the whole chain failed, it is retried once after the cool-down
 (`failover_retries`). A reviewer that answered REVIEWED, with findings or not, is never failed over.
 
+This chain cool-down is the resolver's own try-the-next wait. It is separate from
+`[review].degraded_cooldown_s` (bug B066719c493), which sheds a reviewer whose endpoint hit a
+quota/exhaustion wall from the gate's pool at the gate call site: the resolver never reads the
+degraded mark, only its own cool-down file, so the two do not fight -- one waits inside a
+single selection, the other prunes the pool across runs. An operator tuning one is not tuning
+the other.
+
 Evidence (`failover` on the gate record) lists every reviewer tried, each skip's reason, the
 retry, and `answered_by` / `answered_family`. Independence is judged on the recorded answerer:
 if only the author's family answers, the gate stays unavailable for independence.
