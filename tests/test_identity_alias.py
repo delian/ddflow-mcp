@@ -182,3 +182,25 @@ def test_the_cli_refuses_an_alias_of_someone_elses_lease(two_lanes):
     )
     assert code == 3, out + err
     assert _who(two_lanes, "shell-x").id == "shell-x"
+
+
+def test_a_declaration_is_journalled_with_its_author(two_lanes):
+    assert _declare(two_lanes, "T1", "shell-a", by="lane-a")[0]
+    notes = [
+        e
+        for e in EventLog(two_lanes, "r").read_all()
+        if e.kind == "session.note" and e.data.get("source") == "identity.alias"
+    ]
+    assert len(notes) == 1 and notes[0].agent == "lane-a"
+    assert "shell-a" in notes[0].data["text"] and "lane-a" in notes[0].data["text"]
+    assert not _declare(two_lanes, "T2", "shell-x", by="lane-a")[0]  # a refusal journals nothing
+    assert (
+        len(
+            [
+                e
+                for e in EventLog(two_lanes, "r").read_all()
+                if e.data.get("source") == "identity.alias"
+            ]
+        )
+        == 1
+    )

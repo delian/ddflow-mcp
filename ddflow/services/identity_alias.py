@@ -12,7 +12,9 @@ operator's decision is to MAP them, under limits that each have a test:
   never reads it, so no person-only act opens to an alias, and a verified token is never
   remapped.
 
-The record is one machine-local file per alias under `.ddflow/local/aliases/` (git-ignored: a
+Trust: ddflow's identity is self-declared (`--agent`), so an alias grants a caller nothing it
+could not claim by passing the holder's name; the declaration is journalled (`session.note`)
+so it can be audited. The record is one machine-local file per alias under `.ddflow/local/aliases/` (git-ignored: a
 harness's names are this machine's), checked against the log on every read, so a forged or
 stale file maps nothing.
 """
@@ -76,6 +78,18 @@ def declare(
         d / f"{alias}.json",
         json.dumps({"item": item, "holder": lease.holder, "event": lease.event}),
         fsync=False,
+    )
+    # The audit: who declared what, in the log. Identity here is as self-declared as `--agent`
+    # is, so an alias adds no power a caller lacks; the record makes the claim visible.
+    EventLog(repo, by or "operator").append(
+        "session.note",
+        item,
+        {
+            "item": item,
+            "source": "identity.alias",
+            "text": f"alias {alias} declared for the holder of {item} ({lease.holder}) "
+            f"by {by or 'the operator'}",
+        },
     )
     return True, ""
 
