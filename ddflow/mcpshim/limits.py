@@ -48,8 +48,8 @@ def clamp(raw: Any) -> dict[str, Any]:
     for key, value in (raw if isinstance(raw, dict) else {}).items():
         if key not in DEFAULTS or isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        # an int is cut to the ceiling before `isfinite`: a 400-digit int overflows it
-        num = min(value, CEILINGS[key]) if isinstance(value, int) else value
+        # an int is cut to [-1, ceiling] before `isfinite`: a 400-digit int overflows it
+        num = min(max(value, -1), CEILINGS[key]) if isinstance(value, int) else value
         if not math.isfinite(num) or num < _FLOORS[key]:
             continue
         capped = min(num, CEILINGS[key])

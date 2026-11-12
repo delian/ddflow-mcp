@@ -444,6 +444,9 @@ def test_a_request_answered_with_nothing_is_an_internal_error(tmp_path, conn):
         ('{"jsonrpc":"2.0","id":1,"method":7}', -32600),
         ('{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}', -32600),
         ('{"jsonrpc":"2.0","id":[1],"method":"ping"}', -32600),
+        ('{"jsonrpc":"2.0","id":true,"method":"ping"}', -32600),
+        ('{"jsonrpc":"2.0","id":1e999,"method":"ping"}', -32600),
+        ('{"jsonrpc":"2.0","id":-1e999,"method":"ping"}', -32600),
         ("[" * 100000, -32700),
         ('{"a":' * 5000, -32700),
     ],
@@ -858,6 +861,10 @@ def test_reaping_a_worker_closes_its_stdin_even_after_a_stalled_write(tmp_path):
 
 
 def test_a_huge_integer_limit_is_cut_to_its_ceiling_not_a_crash(tmp_path):
+    put_snapshot(tmp_path, limits={"max_line_bytes": -(10**400), "restart_max": -(10**400)})
+    got = SH.limits_for(tmp_path)
+    assert got["max_line_bytes"] == SH.DEFAULTS["max_line_bytes"]
+    assert got["restart_max"] == SH.DEFAULTS["restart_max"]
     put_snapshot(tmp_path, limits={"max_line_bytes": 10**400, "restart_max": 10**400})
     got = SH.limits_for(tmp_path)
     assert got["max_line_bytes"] == SH.CEILINGS["max_line_bytes"]

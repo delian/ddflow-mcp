@@ -22,6 +22,7 @@ Modern-era (`_meta` protocol version) requests and `server/discover` always go t
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import threading
@@ -129,7 +130,11 @@ class Shim:
             self.write(fail(None, -32700, "parse error", "parse_error"))
             return None
         if isinstance(msg, dict) and isinstance(msg.get("method"), str):
-            if "id" not in msg or not isinstance(msg["id"], (dict, list, bool)):
+            rid = msg.get("id")
+            if "id" not in msg or not (
+                isinstance(rid, (dict, list, bool))
+                or (isinstance(rid, float) and not math.isfinite(rid))
+            ):
                 return msg
             self.write(fail(None, -32600, "invalid request id", "invalid_request"))
         elif not (isinstance(msg, dict) and ("result" in msg or "error" in msg)):
