@@ -7,21 +7,22 @@ operator's decision is to MAP them, under limits that each have a test:
   names look;
 * it maps onto that lease's own holder and nothing else, so no agent can act as another lane;
 * it dies with the lease: a release, an expiry or a new lease on the item ends it, because the
-  file binds the `lease.acquired` event that granted the lease;
+  declaration names the `lease.acquired` event that granted the lease;
 * it is read only when resolving WHO a call is. What makes a call an agent's (`agent_marker`)
   never reads it, so no person-only act opens to an alias, and a verified token is never
   remapped.
 
-Trust: ddflow's identity is self-declared (`--agent`), so an alias grants a caller nothing it
-could not claim by passing the holder's name; the declaration is journalled (`session.note`)
-so it can be audited. The record is one machine-local file per alias under `.ddflow/local/aliases/` (git-ignored: a
-harness's names are this machine's), checked against the log on every read, so a forged or
-stale file maps nothing.
+The authority is the LOG: a `session.note` (source `identity.alias`) authored by the lease's
+holder, naming the alias and the granting lease event. A file under `.ddflow/local/aliases/`
+(git-ignored) is only an index that lets a project with no aliases skip reading the log; a
+forged, copied or symlinked file maps nothing without that note. Trust: ddflow's identity is
+self-declared (`--agent`), so writing a note as the holder is no more than passing the
+holder's name; an alias grants nothing beyond that, and the journal makes it auditable. An
+operator's declaration is journalled as the holder's too, marked `by: operator`.
 """
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from ..infra.fsio import replace_text
 from ..infra.log import EventLog
 
 DIR = ".ddflow/local/aliases"
+SOURCE = "identity.alias"
 
 
 def alias_dir(repo: Path | str) -> Path:
@@ -56,7 +58,8 @@ def declare(
     repo = Path(repo)
     if not is_valid(alias or ""):
         return False, f"{alias!r} is not a usable agent name"
-    leases = _live_leases(repo, grace_s)
+    events = EventLog(repo, "alias-check").read_all()
+    leases = _live_leases(events, grace_s)
     lease = leases.get(item)
     if lease is None:
         return False, f"{item} has no live lease to carry an alias"
@@ -69,65 +72,68 @@ def declare(
         return False, f"{alias} is already the holder's own name"
     if any(h.holder == alias for h in leases.values()):
         return False, f"{alias} is the name of a lane that holds a lease: it cannot be an alias"
-    held = _read(repo, alias)
-    if held and held.get("item") != item and _valid(held, leases) is not None:
-        return False, f"{alias} is already an alias of another lease ({held.get('holder')})"
-    d = alias_dir(repo)
-    d.mkdir(parents=True, exist_ok=True)
-    replace_text(
-        d / f"{alias}.json",
-        json.dumps({"item": item, "holder": lease.holder, "event": lease.event}),
-        fsync=False,
-    )
-    # The audit: who declared what, in the log. Identity here is as self-declared as `--agent`
-    # is, so an alias adds no power a caller lacks; the record makes the claim visible.
-    EventLog(repo, by or "operator").append(
+    other = _bound(events, leases, alias)
+    if other and other != lease.holder:
+        return False, f"{alias} is already an alias of another lease ({other})"
+    EventLog(repo, lease.holder).append(
         "session.note",
         item,
         {
             "item": item,
-            "source": "identity.alias",
+            "source": SOURCE,
+            "alias": alias,
+            "lease_event": lease.event,
+            "by": "operator" if operator else by,
             "text": f"alias {alias} declared for the holder of {item} ({lease.holder}) "
-            f"by {by or 'the operator'}",
+            f"by {'the operator' if operator else by}",
         },
     )
+    d = alias_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    replace_text(d / f"{alias}.json", "{}", fsync=False)  # the index entry, no authority
     return True, ""
 
 
-def _read(repo: Path, alias: str) -> dict | None:
-    f = alias_dir(repo) / f"{alias}.json"
-    try:
-        data = json.loads(f.read_text("utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+def _live_leases(events, grace_s: int):
+    """item -> live lease, from the log."""
+    st = fold(events, strict=False)
+    now = time.time()
+    return {
+        i: it.lease
+        for i, it in st.items.items()
+        if it.lease is not None and it.lease.live(now, grace_s)
+    }
 
 
-def _valid(rec: dict, leases) -> str | None:
-    """The holder the record maps to, when the log still says so; else None."""
-    lease = leases.get(rec.get("item"))
-    if (
-        lease is None
-        or not lease.event
-        or rec.get("event") != lease.event
-        or rec.get("holder") != lease.holder
-    ):
-        return None
-    return lease.holder
+def _bound(events, leases, alias: str) -> str:
+    """The holder ``alias`` is declared an alias of by a note the log still stands behind: a
+    live lease whose granting event the note names, authored by that lease's holder."""
+    for e in events:
+        d = e.data if isinstance(e.data, dict) else {}
+        if e.kind != "session.note" or d.get("source") != SOURCE or d.get("alias") != alias:
+            continue
+        item = d.get("item")
+        lease = leases.get(item) if isinstance(item, str) else None
+        if (
+            lease
+            and lease.event
+            and d.get("lease_event") == lease.event
+            and e.agent == lease.holder
+        ):
+            return lease.holder
+    return ""
 
 
 def mapped(repo: Path | str, name: str, *, grace_s: int = 0) -> str:
     """The holder ``name`` is a declared alias of, or "" (no alias, a stale or forged record,
-    or a name that is itself a live holder). Reads the log only when a record for ``name``
-    exists, so a project with no aliases pays one directory check."""
+    or a name that is itself a live holder). Reads the log only when an index entry for
+    ``name`` exists, so a project with no aliases pays one file check."""
     repo = Path(repo)
-    if not name or not is_valid(name) or not (alias_dir(repo) / f"{name}.json").is_file():
+    if not name or not is_valid(name) or not (alias_dir(repo) / f"{name}.json").exists():
         return ""
-    rec = _read(repo, name)
-    if rec is None:
+    events = EventLog(repo, "alias-check").read_all()
+    leases = _live_leases(events, grace_s)
+    if any(h.holder == name for h in leases.values()):
         return ""
-    leases = _live_leases(repo, grace_s)
-    holder = _valid(rec, leases)
-    if holder is None or holder == name or any(h.holder == name for h in leases.values()):
-        return ""
-    return holder
+    holder = _bound(events, leases, name)
+    return "" if holder == name else holder

@@ -95,27 +95,61 @@ def test_an_alias_already_bound_to_another_lane_is_refused(two_lanes):
     assert _who(two_lanes, "shell").id == "lane-a"
 
 
-def test_a_spoofed_alias_file_for_someone_elses_lease_maps_nothing(two_lanes):
-    """An attacker writes the alias file by hand, claiming lane-b's lease for itself."""
+def test_a_perfect_forgery_of_the_index_file_maps_nothing(two_lanes):
+    """An attacker copies what a legitimate declaration leaves, for lane-b's lease, with the
+    right holder and the current lease event: without the holder's note in the log, nothing."""
     d = AL.alias_dir(two_lanes)
     d.mkdir(parents=True, exist_ok=True)
     st = fold(EventLog(two_lanes, "r").read_all())
-    forged = {"item": "T2", "holder": "evil", "event": st.items["T2"].lease.event}
-    (d / "evil.json").write_text(json.dumps(forged))
-    assert _who(two_lanes, "evil").id == "evil"
-    forged["holder"] = "lane-a"  # right-looking holder, wrong lease
-    (d / "evil.json").write_text(json.dumps(forged))
-    assert _who(two_lanes, "evil").id == "evil"
-
-
-def test_a_forged_file_that_names_a_live_lane_as_the_alias_maps_nothing(two_lanes):
-    d = AL.alias_dir(two_lanes)
-    d.mkdir(parents=True, exist_ok=True)
-    st = fold(EventLog(two_lanes, "r").read_all())
-    (d / "lane-b.json").write_text(
-        json.dumps({"item": "T1", "holder": "lane-a", "event": st.items["T1"].lease.event})
+    (d / "evil.json").write_text(
+        json.dumps({"item": "T2", "holder": "lane-b", "event": st.items["T2"].lease.event})
     )
-    assert _who(two_lanes, "lane-b").id == "lane-b"
+    assert _who(two_lanes, "evil").id == "evil"
+
+
+def test_a_copy_or_symlink_of_a_real_alias_file_does_not_inherit_it(two_lanes):
+    assert _declare(two_lanes, "T1", "shell-a", by="lane-a")[0]
+    d = AL.alias_dir(two_lanes)
+    (d / "evil.json").write_text((d / "shell-a.json").read_text())
+    (d / "evil2.json").symlink_to(d / "shell-a.json")
+    assert _who(two_lanes, "evil").id == "evil" and _who(two_lanes, "evil2").id == "evil2"
+
+
+def test_a_note_not_authored_by_the_holder_maps_nothing(two_lanes):
+    """lane-a writes the note for lane-b's lease: the log does not stand behind it."""
+    st = fold(EventLog(two_lanes, "r").read_all())
+    EventLog(two_lanes, "lane-a").append(
+        "session.note",
+        "T2",
+        {
+            "item": "T2",
+            "source": AL.SOURCE,
+            "alias": "evil",
+            "lease_event": st.items["T2"].lease.event,
+            "text": "forged",
+        },
+    )
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "evil.json").write_text("{}")
+    assert _who(two_lanes, "evil").id == "evil"
+
+
+def test_a_note_for_a_previous_lease_of_the_item_maps_nothing(two_lanes):
+    assert _declare(two_lanes, "T1", "shell-a", by="lane-a")[0]
+    LC.release(two_lanes, "T1", agent="lane-a")
+    _claim(two_lanes, "T1", "lane-a")  # the same holder, a NEW lease
+    assert _who(two_lanes, "shell-a").id == "shell-a"
+
+
+def test_a_malformed_index_entry_or_note_never_crashes_resolution(two_lanes):
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "bad.json").write_text('{"item": [], "holder": "H"}')
+    EventLog(two_lanes, "lane-a").append(
+        "session.note", "T1", {"source": AL.SOURCE, "alias": "bad", "item": ["x"], "text": "t"}
+    )
+    assert _who(two_lanes, "bad").id == "bad"
 
 
 def test_garbage_in_the_alias_directory_is_ignored(two_lanes):
@@ -191,7 +225,7 @@ def test_a_declaration_is_journalled_with_its_author(two_lanes):
         for e in EventLog(two_lanes, "r").read_all()
         if e.kind == "session.note" and e.data.get("source") == "identity.alias"
     ]
-    assert len(notes) == 1 and notes[0].agent == "lane-a"
+    assert len(notes) == 1 and notes[0].agent == "lane-a" and notes[0].data["by"] == "lane-a"
     assert "shell-a" in notes[0].data["text"] and "lane-a" in notes[0].data["text"]
     assert not _declare(two_lanes, "T2", "shell-x", by="lane-a")[0]  # a refusal journals nothing
     assert (
