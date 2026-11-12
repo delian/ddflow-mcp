@@ -49,6 +49,9 @@ configuration, command reviewers and credentials, which need L4. With no signer,
 terminal-only, and over chat only if you opt in on this machine (`accept_chat_for_t3`, rated no
 stronger than L2; `forbid_chat_for_t3` in any layer turns it off for good). `ddflow approvals log`
 shows who asked, who answered, by which channel and level, what was spent and what looks wrong;
+`ddflow approvals why ID` names who or what approved one request (operator, standing window, policy
+rule, retry rule or none) with the evidence, marks standing-rule answers `automatic` (no person gave
+them) and flags an approval whose proof does not hold as an anomaly;
 `ddflow gate list --overrides` and `ddflow doctor` surface the same.
 
 ## Standing rules (off by default)

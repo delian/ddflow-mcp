@@ -142,6 +142,13 @@ COMMANDS: tuple[Command, ...] = (
         params=(Param("id", required=True, positional=True, cli_help="the request id"),),
     ),
     Command(
+        path=("approvals", "why"),
+        summary="who or what approved a request (operator, standing window, policy rule, retry rule or none), with the evidence",
+        tool="",
+        reason="CLI-only with the rest of `approvals`: the operator's surface",
+        params=(Param("id", required=True, positional=True, cli_help="the request id"),),
+    ),
+    Command(
         path=("approvals", "request"),
         summary="an agent files an approval request for a gated command (a refusal does it too)",
         tool="",

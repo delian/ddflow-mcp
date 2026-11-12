@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from ...api import approvals as A
+from ...api import approvals_why as AW
 from ...api import approvals_answer as AA
 from ...api import approvals_harness as AH
 from ...core import outcome as O
@@ -16,6 +17,7 @@ PAYLOADS = {
     "pending": ("approvals_pending",),
     "log": ("approvals", "warnings"),
     "show": ("approval",),
+    "why": ("why",),
     "request": ("id", "new", "digest"),
     "ask": ("id", "input"),
     "attest": ("id",),
@@ -43,6 +45,10 @@ def cmd_approvals_pending(a, c: Ctx) -> int:
 
 def cmd_approvals_show(a, c: Ctx) -> int:
     return _finish(c, A.approvals_show(c.repo, a.id, agent=c.requested_agent), "show")
+
+
+def cmd_approvals_why(a, c: Ctx) -> int:
+    return _finish(c, AW.approvals_why(c.repo, a.id, agent=c.requested_agent), "why")
 
 
 def cmd_approvals_request(a, c: Ctx) -> int:
