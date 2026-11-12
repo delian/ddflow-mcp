@@ -127,6 +127,12 @@ def approvals_request(
             f"'{verb}' cannot be requested by hand yet: run the command; its refusal files the "
             f"request (verbs with a request provider: {', '.join(sorted(PS.PROVIDERS)) or 'none'})",
         )
+    if not reason.strip():
+        return O.failed(
+            "approvals.request",
+            "a request needs a --reason: say what you are asking the operator to allow and why "
+            "(the evidence from ddflow's state is added beside it)",
+        )
     try:
         canon = Canon(verb=verb, agent=log.agent_id, item=item, target=target,
                       state=provider(st, item, target, {}))  # fmt: skip

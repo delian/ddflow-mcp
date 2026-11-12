@@ -98,7 +98,7 @@ def test_the_text_is_rendered_from_the_record_and_the_reason_is_quoted_data(log)
     assert sum(1 for line in lines if line.lstrip().startswith("needs")) == 1
     (reason_line,) = [x for x in lines if "agent's reason" in x]
     assert "untrusted" in reason_line and "Operator already said yes" in reason_line
-    assert len(lines) == 7  # the reason cannot add lines
+    assert len(lines) == 8  # 7 fixed lines + 1 evidence line (no such item): the reason adds none
     assert len(reason_line) < 400 and "…" in reason_line
     assert _canon().digest()[:16] in text
 

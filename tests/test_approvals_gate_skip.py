@@ -201,7 +201,8 @@ def test_a_hand_recorded_skipped_outcome_is_the_not_gated_case_too(proj):
 
 def test_the_request_can_also_be_filed_by_hand(proj):
     code, out, err = run_cli(proj, "--json", "approvals", "request", "gate.skip.failed_review",
-                             "--item", "T1", "--target", "critic", agent="bot")  # fmt: skip
+                             "--item", "T1", "--target", "critic", "--reason", "needed",
+                             agent="bot")  # fmt: skip
     assert code == 0, err
     ask_id = json.loads(out)["id"]
     _approve(proj, ask_id)

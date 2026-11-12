@@ -9,10 +9,12 @@ the engine's person-only act. The same pending request is returned instead of a 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ...config import Config
 from ..ask import engine as E
+from . import evidence as EV
 from .canon import Canon
 
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
@@ -37,7 +39,12 @@ def untrusted(reason: str, limit: int) -> str:
 
 
 def render(
-    canon: Canon, reason: str = "", limit: int = 300, uses: int = 1, ask_id: str = ""
+    canon: Canon,
+    reason: str = "",
+    limit: int = 300,
+    uses: int = 1,
+    ask_id: str = "",
+    evidence: Sequence[str] = (),
 ) -> str:
     """The text the person answers, built from the canonical record only."""
     s = canon.site
@@ -52,8 +59,10 @@ def render(
     ]
     if canon.args:
         lines.append("  args    : " + ", ".join(f"{k}={v}" for k, v in canon.args))
+    lines.extend(evidence)
     lines.append(
-        f"  agent's reason (untrusted, not part of the approval): {untrusted(reason, limit)}"
+        f"  agent's reason (untrusted, not part of the approval): "
+        f"{untrusted(reason, limit) if reason.strip() else '(none given)'}"
     )
     return "\n".join(lines)
 
@@ -114,7 +123,14 @@ def file(
         cfg,
         ask_id=ask_id,
         subject=canon.subject(),
-        text=render(canon, reason, cfg.approvals.reason_chars, uses=1, ask_id=ask_id),
+        text=render(
+            canon,
+            reason,
+            cfg.approvals.reason_chars,
+            uses=1,
+            ask_id=ask_id,
+            evidence=EV.lines(state, canon),
+        ),
         digest=digest,
         now=now,
         command=command_of(canon, cfg),

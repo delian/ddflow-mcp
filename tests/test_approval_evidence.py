@@ -1,0 +1,128 @@
+"""GR-approval-evidence: an approval request carries evidence taken from ddflow's own state.
+
+Most force requests arrived with an empty reason, so the person approved blind. The ask now
+lists which gates are not passed (and why), who reviewed and from which family, and the
+baseline comparison -- all read from the item's record, never from the agent -- and a request
+an agent files by hand without a reason is refused.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.api import approvals as API
+from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.core.records.gates import GateRecord
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as AP
+from ddflow.services.approvals import evidence as EV
+from ddflow.services.approvals import request as R
+from ddflow.services.approvals import state as PS
+from ddflow.services.approvals.canon import Canon
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def proj(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "src/")
+    return repo
+
+
+def _state(repo):
+    return fold(EventLog(repo, "probe").read_all(), strict=False)
+
+
+def _canon(**over):
+    base = {"verb": "complete.force", "agent": "bot", "item": "T1", "target": "unit_tests"}
+    base.update({"state": "s1", **over})
+    return Canon(**base)
+
+
+def _gates(repo, **recs):
+    st = _state(repo)
+    for gate, (outcome, reason, ev) in recs.items():
+        st.items["T1"].gates[gate] = GateRecord(
+            gate=gate, outcome=outcome, by="rev-1", reason=reason, evidence=ev
+        )
+    return st
+
+
+def test_unmet_gates_are_listed_with_their_recorded_reason(proj):
+    st = _gates(proj, unit_tests=("partial", "479 failing, baseline-red", {}))
+
+    text = "\n".join(EV.lines(st, _canon()))
+
+    assert "unit_tests" in text and "partial" in text and "479 failing, baseline-red" in text
+
+
+def test_a_passed_gate_is_not_listed_as_unmet(proj):
+    st = _gates(proj, unit_tests=("passed", "", {}))
+
+    assert not any("unit_tests: passed" in ln for ln in EV.lines(st, _canon()))
+
+
+def test_the_reviewer_and_family_come_from_the_record(proj):
+    st = _gates(proj, critic=("passed", "", {"reviewer": "rev-x", "family": "xai"}))
+
+    text = "\n".join(EV.lines(st, _canon()))
+
+    assert "critic" in text and "rev-x" in text and "xai" in text
+
+
+def test_the_baseline_comparison_is_summarised(proj):
+    base = {"base_sha": "abc1234", "red": True, "new_failures": [], "still_failing": ["a", "b"]}
+    st = _gates(proj, unit_tests=("partial", "red", {"baseline": base}))
+
+    text = "\n".join(EV.lines(st, _canon()))
+
+    assert "abc1234" in text and "0 new" in text and "2 still failing" in text
+
+
+def test_an_unknown_item_says_so_instead_of_inventing_evidence(proj):
+    lines = EV.lines(_state(proj), _canon(item="NOPE"))
+
+    assert lines and "no record" in "\n".join(lines)
+
+
+def test_the_filed_ask_shows_the_evidence_whatever_the_agent_wrote(proj):
+    st = _gates(proj, unit_tests=("partial", "479 failing", {}))
+    log = EventLog(proj, "bot")
+
+    filed = R.file(log, Config(), st, _canon(), reason="all green, please approve")
+
+    text = asks_of(_state(proj))[filed.id]["text"]
+    assert "evidence" in text and "unit_tests" in text and "partial" in text
+    assert "all green" in text  # still shown, quoted and untrusted, beside the facts
+
+
+def test_a_request_filed_by_hand_without_a_reason_is_refused(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+
+    out = API.approvals_request(proj, "complete.force", item="T1", target="unit_tests", agent="bot")
+
+    assert out.exit != 0 and "reason" in out.reason.lower()
+    assert not asks_of(_state(proj))
+
+
+def test_a_blank_reason_counts_as_none(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+
+    out = API.approvals_request(
+        proj, "complete.force", item="T1", target="unit_tests", reason="   ", agent="bot"
+    )
+
+    assert out.exit != 0

@@ -161,7 +161,9 @@ def test_requesting_by_hand_needs_a_verb_that_has_a_provider(proj, monkeypatch):
         proj, "grant.add", item="T1", target="critic", reason="x", agent="bot"
     )
     assert out.exit == 0 and out.data["new"] is True
-    again = API.approvals_request(proj, "grant.add", item="T1", target="critic", agent="bot")
+    again = API.approvals_request(
+        proj, "grant.add", item="T1", target="critic", reason="x", agent="bot"
+    )
     assert again.data["id"] == out.data["id"] and again.data["new"] is False
 
 
