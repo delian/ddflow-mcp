@@ -692,3 +692,14 @@ def test_stdout_is_protocol_frames_only(tmp_path):
         {"jsonrpc": "2.0", "id": 1, "result": {}}
     ]
     assert isinstance(io.StringIO(r.stderr).read(), str)
+
+
+@pytest.mark.parametrize(
+    "params", [{"_meta": 5}, {"_meta": "x"}, {"_meta": [1]}, "nope", 5, None, [1, 2]]
+)
+def test_odd_params_are_forwarded_for_the_worker_to_judge_not_a_crash(tmp_path, conn, params):
+    c = conn()
+    for method in ("x/y", "initialize", "tools/list"):
+        c.send({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        assert c.recv()["id"] == 1
+    c.close()

@@ -109,21 +109,28 @@ class Shim:
             self.shutdown()
         return 0
 
-    def handle(self, line: str) -> None:
+    def decode(self, line: str) -> dict[str, Any] | None:
+        """The request or notification in `line`, or None (a refusal was written if one is owed)."""
         try:
             msg = json.loads(line)
         except (ValueError, RecursionError):
-            return self.write(fail(None, -32700, "parse error", "parse_error"))
-        method = msg.get("method") if isinstance(msg, dict) else None
-        if not isinstance(method, str):
-            if isinstance(msg, dict) and ("result" in msg or "error" in msg):
-                return  # a client's answer: this server asks it nothing
-            return self.write(fail(None, -32600, "invalid request", "invalid_request"))
-        has_id, cid = "id" in msg, msg.get("id")
-        if has_id and (isinstance(cid, (dict, list, bool))):
-            return self.write(fail(None, -32600, "invalid request id", "invalid_request"))
-        params = msg.get("params")
-        modern = isinstance(params, dict) and META_VERSION in (params.get("_meta") or {})
+            self.write(fail(None, -32700, "parse error", "parse_error"))
+            return None
+        if isinstance(msg, dict) and isinstance(msg.get("method"), str):
+            if "id" not in msg or not isinstance(msg["id"], (dict, list, bool)):
+                return msg
+            self.write(fail(None, -32600, "invalid request id", "invalid_request"))
+        elif not (isinstance(msg, dict) and ("result" in msg or "error" in msg)):
+            self.write(fail(None, -32600, "invalid request", "invalid_request"))
+        return None  # (a client's own answer is dropped: this server asks it nothing)
+
+    def handle(self, line: str) -> None:
+        msg = self.decode(line)
+        if msg is None:
+            return
+        method, has_id, cid, params = msg["method"], "id" in msg, msg.get("id"), msg.get("params")
+        meta = params.get("_meta") if isinstance(params, dict) else None
+        modern = isinstance(meta, dict) and META_VERSION in meta
         if method in ("notifications/initialized", "notifications/cancelled"):
             return
         if method == "ping" and has_id:
