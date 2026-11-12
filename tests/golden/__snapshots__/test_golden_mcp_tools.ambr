@@ -24,6 +24,10 @@
           "type": "string",
           "description": "Render this subagent's launch brief for item."
          },
+         "role": {
+          "type": "string",
+          "description": "Render the project's rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, append them to the launch brief."
+         },
          "as_agent": {
           "type": "string",
           "description": "Subagent name, this call only."
@@ -36,7 +40,7 @@
     'ddflow_bug': '''
       {
        "name": "ddflow_bug",
-       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, dedupe, reopen(id,reason), tag(id).",
+       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, dedupe, duplicate(id,of), reopen(id,reason), tag(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -175,6 +179,10 @@
           "type": "number",
           "description": "Minimum score at which two bugs cluster (default: [dedupe].show_floor)."
          },
+         "of": {
+          "type": "string",
+          "description": "The FIXED bug it duplicates."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -183,6 +191,7 @@
            "found",
            "file_tasks",
            "dedupe",
+           "duplicate",
            "reopen",
            "tag"
           ],
@@ -1256,7 +1265,7 @@
          },
          "item": {
           "type": "string",
-          "description": "The item to look back on; with view=retro."
+          "description": "With coordinator: an item whose blocked-by chain to show."
          },
          "match": {
           "type": "string",
@@ -1340,11 +1349,15 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo or batch."
+          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste."
          },
          "lane": {
           "type": "string",
           "description": "Lane name (or a unique part); with view=brief, resume or approve."
+         },
+         "coordinator": {
+          "type": "boolean",
+          "description": "The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per ..."
          },
          "group_by": {
           "type": "string",

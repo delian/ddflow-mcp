@@ -321,7 +321,7 @@
 # ---
 # name: test_help[ddflow brief]
   '''
-  usage: ddflow brief [-h] [--item ITEM] [--phase PHASE] [--check-recovery] [--for-agent FOR_AGENT] [--note NOTE] [target]
+  usage: ddflow brief [-h] [--item ITEM] [--phase PHASE] [--check-recovery] [--for-agent FOR_AGENT] [--role ROLE] [--note NOTE] [target]
   
   positional arguments:
     target                the item id (as --item; required with --for-agent)
@@ -334,6 +334,8 @@
     --for-agent FOR_AGENT
                           render the standard launch brief of subagent NAME for the item (`--item`
                           or the positional id)
+    --role ROLE           the project's rules for a role: phase-closer, fixer, researcher or
+                          reviewer (with --for-agent: appended to the launch brief)
     --note NOTE           with --for-agent: the coordinator's note for this item
   
   '''
@@ -346,6 +348,19 @@
     -h, --help     show this help message and exit
     --apply        link each younger duplicate onto its cluster's canonical (nothing is closed)
     --floor FLOOR  minimum score to cluster (default: [dedupe].show_floor)
+  
+  '''
+# ---
+# name: test_help[ddflow bug duplicate]
+  '''
+  usage: ddflow bug duplicate [-h] --of OF id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help  show this help message and exit
+    --of OF     the already-fixed bug this one duplicates
   
   '''
 # ---
@@ -519,13 +534,14 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,dedupe,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,dedupe,duplicate,fixed,invalid,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,dedupe,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,dedupe,duplicate,fixed,invalid,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
       dedupe              cluster near-duplicate OPEN bugs by symptom + root cause; --apply links
                           the younger ones onto each cluster's canonical
+      duplicate           close a bug as a duplicate of a bug that is already FIXED (cites its test)
       invalid             close a bug as a FALSE finding (never as fixed), with why and the probe
       tag                 add or remove tags on an existing bug, open or closed
       reopen              reopen a bug closed by mistake (fixed or invalid), saying why
@@ -1429,8 +1445,8 @@
   
   positional arguments:
     topic       one of: cli, config, customise, export, gates, import, lanes, manual, mcp, memory,
-                metrics, parallel, recovery, update, upgrade, verify, viewers, workflow. Omit for
-                the overview.
+                metrics, onboard, parallel, recovery, update, upgrade, verify, viewers, workflow.
+                Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -1694,10 +1710,10 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--watch] [{state,brief,advise,fleet,resume,lead,approve}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator}
                           state (default), brief <lane>, advise, lead, fleet, resume <lane> or
                           approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
@@ -1705,7 +1721,19 @@
   
   options:
     -h, --help            show this help message and exit
+    --coordinator         the coordinator's screen: suites, lease holders, pending approvals, ready
+                          work per phase
+    --item ITEM           with --coordinator: an item whose blocked-by chain to show
     --watch               redraw when the log changes or every [lanes] watch_interval_s
+  
+  '''
+# ---
+# name: test_help[ddflow lease]
+  '''
+  usage: ddflow lease [-h]
+  
+  options:
+    -h, --help  show this help message and exit
   
   '''
 # ---
@@ -1964,12 +1992,12 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo or batch
+                          tiny, paths, variants, swarm, slo, batch or suitewaste
     item                  with retro: the item id
   
   options:
@@ -2557,7 +2585,7 @@
 # ---
 # name: test_help[ddflow recover]
   '''
-  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--full] [--cursor CURSOR]
+  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--adopt] [--reason REASON] [--full] [--cursor CURSOR]
   
   options:
     -h, --help       show this help message and exit
@@ -2565,6 +2593,8 @@
     --apply
     --all
     --plan
+    --adopt
+    --reason REASON
     --full           print everything: lift the default output caps ([output] max_rows, max_chars)
                      for this call
     --cursor CURSOR  resume a cut list at this row (the number the previous footer gave)
@@ -3884,6 +3914,8 @@
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
       suggest             send a bounded change to the lease holder of an item, as a suggestion
+      lease               the lease holders and how long each has been quiet (idle ones flagged);
+                          the holders of `lanes --coordinator`
       paths               workflow-path variants: directly-follows, top variants, burst overlap,
                           superseded passes, out-of-order
       perf                perf of the host (fingerprint, measuring wrapper) and the perf report
@@ -3942,6 +3974,7 @@
     'ddflow brief',
     'ddflow bug',
     'ddflow bug dedupe',
+    'ddflow bug duplicate',
     'ddflow bug file-tasks',
     'ddflow bug fixed',
     'ddflow bug found',
@@ -4025,6 +4058,7 @@
     'ddflow job list',
     'ddflow job run',
     'ddflow lanes',
+    'ddflow lease',
     'ddflow lesson',
     'ddflow lesson add',
     'ddflow lesson list',
