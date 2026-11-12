@@ -34,7 +34,7 @@ def _baseline(ev: dict[str, Any]) -> str:
     base = ev.get("baseline")
     if not isinstance(base, dict):
         return ""
-    if base.get("compared") is False or (base.get("why") and not base.get("base_sha")):
+    if base.get("compared") is False or (base.get("why") and not _flat(base.get("base_sha"))):
         return f"baseline not compared ({_flat(base.get('why')) or 'no base measured'})"
     new = base.get("new_failures") or []
     old = base.get("still_failing") or []

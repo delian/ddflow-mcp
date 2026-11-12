@@ -202,3 +202,10 @@ def test_a_baseline_that_could_not_be_measured_is_not_shown_as_clean(proj):
 
     assert "not compared" in text and "does not resolve" in text
     assert "0 new" not in text
+
+
+def test_a_blank_base_sha_with_a_reason_is_still_not_compared(proj):
+    base = {"base_sha": "\n", "why": "base X does not resolve", "red": False}
+    st = _gates(proj, unit_tests=("unavailable", "r", {"baseline": base}))
+
+    assert "not compared" in "\n".join(EV.lines(st, _canon()))
