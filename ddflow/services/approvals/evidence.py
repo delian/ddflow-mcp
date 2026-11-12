@@ -10,9 +10,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ...core.records.gates import GateOutcome
+from ..gates.reviewers import REVIEWER_GATES
 from .canon import Canon
 
-SETTLED = "passed"
+SETTLED = GateOutcome.PASSED.value
 #: Characters of one recorded reason shown: the full text is in `ddflow show`.
 REASON_CHARS = 160
 
@@ -35,7 +37,7 @@ def _baseline(ev: dict[str, Any]) -> str:
     new = base.get("new_failures") or []
     old = base.get("still_failing") or []
     return (
-        f"baseline {_flat(base.get('base_sha'))[:8] or '-'}: {len(new)} new, "
+        f"baseline {_flat(base.get('base_sha'))[:8] or '-'}: {len(new)} new listed (the record caps the list), "
         f"{len(old)} still failing, red={_flat(base.get('red'))}"
     )
 
@@ -51,7 +53,7 @@ def _gate_lines(gate: str, rec: Any) -> list[str]:
     who, family = _flat(ev.get("reviewer") or ""), _flat(ev.get("family") or "")
     if who or family:
         out.append(f"    {gate} reviewed by {who or by} family {family or 'not recorded'}")
-    elif outcome == SETTLED and gate in ("rubber_duck", "critic"):
+    elif outcome == SETTLED and gate in REVIEWER_GATES:
         out.append(f"    {gate} passed by {by or '-'}, no reviewer family recorded")
     if line := _baseline(ev):
         out.append(f"    {gate} {line}")
