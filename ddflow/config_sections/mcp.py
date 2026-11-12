@@ -161,7 +161,7 @@ class McpConfig:
     )
     shim_hello_timeout_s: float = knob(
         30.0,
-        doc="Seconds the shim waits for a started worker's hello before it kills it and answers the call with a typed `worker_unavailable` error (ceiling 300). Read by the shim from the interface snapshot.",
+        doc="Seconds the shim waits for a started worker's hello before it kills it and answers the call with a typed `worker_unavailable` error, and also the longest a write to a worker may stay blocked (a worker that stops reading its stdin that long is killed; the worker reads in its own thread, so a long tool never blocks it) (ceiling 300, floor 0.1). Read by the shim from the interface snapshot.",
         check=_positive,
     )
     shim_drain_timeout_s: float = knob(

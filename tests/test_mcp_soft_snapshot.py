@@ -495,3 +495,12 @@ def test_a_malformed_client_or_limits_is_a_problem(edit):
 
 def test_a_snapshot_without_client_and_limits_is_still_valid():
     assert S.problems(sample()) == []
+
+
+@pytest.mark.parametrize("info", ["a string", ["x"], 5, None, {"name": 3}, {"name": ["a"]}])
+def test_a_client_info_of_any_shape_builds_a_snapshot(tmp_path, info):
+    from ddflow.surfaces import ifacesnap
+
+    srv = _server(_git(tmp_path / "r"))
+    srv.client_info = info
+    assert ifacesnap.build(srv, instructions="x")["client"] == ""

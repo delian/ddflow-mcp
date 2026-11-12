@@ -44,7 +44,8 @@ def limits(server: Any) -> dict[str, Any]:
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
     """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
     it was written for (the tier follows the client) and the shim's limits."""
-    name = (getattr(server, "client_info", None) or {}).get("name", "")
+    info = getattr(server, "client_info", None)
+    name = info.get("name", "") if isinstance(info, dict) else ""
     return {
         "form": S.FORM,
         "version": running_version(),
