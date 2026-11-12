@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,22 +19,25 @@ def run_reviewers(
     repo: Path,
     one: Callable[[Any], RV.ReviewResult],
     say: Callable[[str], None],
+    evidence: dict[str, Any],
     *,
     rerun: bool = False,
-) -> tuple[list[tuple[Any, RV.ReviewResult]], dict[str, Any]]:
-    """(reviewer, result) pairs and the evidence to add. Reviewers outside the chain run as
-    before; the chain contributes ONE pair, the reviewer that answered (or the last failure),
-    and its attempts go to ``evidence["failover"]``. No chain = ``evidence`` empty. A
-    ``rerun`` of recorded chunks asks the reviewer that ran them: it never fails over."""
+) -> Iterator[tuple[Any, RV.ReviewResult]]:
+    """Yield (reviewer, result), one at a time, so a caller that refuses on one result stops
+    the later reviewers from being run. Reviewers outside the chain run as before; the chain
+    yields ONE pair, the reviewer that answered (or the last failure), and its attempts and
+    members go to ``evidence["failover"]`` (no chain: nothing is added). A ``rerun`` of
+    recorded chunks asks the reviewer that ran them: it never fails over."""
     rc = cfg.review
     chain, rest = RP.order(
         revs, gate, default=list(rc.priority_default), gate_order=RP.parse_gate_order(rc.gate_order)
     )
     if rerun:
         chain, rest = [], list(revs)
-    pairs = [(r, one(r)) for r in rest]
+    for r in rest:
+        yield r, one(r)
     if not chain:
-        return pairs, {}
+        return
     out = RP.run_chain(
         chain,
         one,
@@ -42,6 +45,6 @@ def run_reviewers(
         store=RP.CoolDowns(repo.joinpath(".ddflow", *COOLDOWN_FILE)),
         say=say,
     )
+    evidence["failover"] = {**out.evidence, "chain": [r.name for r in chain]}
     by_name = {r.name: r for r in chain}
-    who = by_name.get(out.answer.reviewer, chain[0])
-    return [*pairs, (who, out.answer)], {"failover": out.evidence}
+    yield by_name.get(out.answer.reviewer, chain[0]), out.answer

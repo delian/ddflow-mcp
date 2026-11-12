@@ -10,6 +10,11 @@ from ddflow.api.review import failover as FO
 from ddflow.services import review as RV
 
 
+def _run(revs, gate, c, tmp_path, one, say, **kw):
+    ev = {}
+    return list(FO.run_reviewers(revs, gate, c, tmp_path, one, say, ev, **kw)), ev
+
+
 def rev(name, priority=None):
     return RV.Reviewer(name=name, family=name, priority=priority, gates=["critic"])
 
@@ -39,20 +44,20 @@ def test_first_403_second_answers_gate_records_second(tmp_path):
         calls.append(r.name)
         return res(r, RV.UNAVAILABLE, "HTTP 403: quota") if r.name == "a" else res(r, RV.REVIEWED)
 
-    pairs, ev = FO.run_reviewers([a, b], "critic", cfg(), tmp_path, one, lambda s: None)
+    pairs, ev = _run([a, b], "critic", cfg(), tmp_path, one, lambda s: None)
     assert calls == ["a", "b"]
     assert [(r.name, x.status) for r, x in pairs] == [("b", RV.REVIEWED)]
-    assert ev["failover"]["answered_by"] == "b"
+    assert ev["failover"]["answered_by"] == "b" and ev["failover"]["chain"] == ["a", "b"]
     assert ev["failover"]["attempts"][0]["reviewer"] == "a"
 
 
 def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
     a, b, c = rev("a", 1), rev("b"), rev("c")
-    pairs, _ev = FO.run_reviewers(
+    pairs, _ev = _run(
         [a, b, c], "critic", cfg(), tmp_path, lambda r: res(r, RV.REVIEWED), lambda s: None
     )
     assert sorted(r.name for r, _ in pairs) == ["a", "b", "c"]
-    plain, ev2 = FO.run_reviewers(
+    plain, ev2 = _run(
         [rev("x"), rev("y")],
         "critic",
         cfg(),
@@ -65,7 +70,7 @@ def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
 
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     a, b = rev("a", 1), rev("b", 2)
-    pairs, ev = FO.run_reviewers(
+    pairs, ev = _run(
         [a, b],
         "critic",
         cfg(),
@@ -85,5 +90,33 @@ def test_rerun_never_fails_over(tmp_path):
         calls.append(r.name)
         return res(r, RV.UNAVAILABLE, "HTTP 429")
 
-    pairs, ev = FO.run_reviewers([a], "critic", cfg(), tmp_path, one, lambda s: None, rerun=True)
+    pairs, ev = _run([a], "critic", cfg(), tmp_path, one, lambda s: None, rerun=True)
     assert calls == ["a"] and "failover" not in ev and len(pairs) == 1
+
+
+def test_rerun_stops_later_reviewers_when_caller_stops(tmp_path):
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.REVIEWED)
+
+    for _r, _ in FO.run_reviewers(
+        [rev("a"), rev("b")], "critic", cfg(), tmp_path, one, lambda s: None, {}, rerun=True
+    ):
+        break  # the caller refuses on the first result
+    assert calls == ["a"]
+
+
+def test_chain_reviewer_is_not_also_marked_degraded():
+    from ddflow.api.review import run as RUN
+
+    r = rev("a", 1)
+    out = res(r, RV.UNAVAILABLE, "HTTP 403")
+    out.degraded = "HTTP 403"
+    ev = {"failover": {"chain": ["a"]}}
+    RUN._note_degraded(out, r, "critic", 3600, ev, lambda s: None)
+    assert "review_degraded" not in ev
+    plain = {}
+    RUN._note_degraded(out, rev("z"), "critic", 3600, plain, lambda s: None)
+    assert plain["review_degraded"]

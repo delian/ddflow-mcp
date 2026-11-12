@@ -373,6 +373,10 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
         return
     if extra_evidence is None:
         extra_evidence = {}
+    if r.name in (extra_evidence.get("failover") or {}).get("chain", ()):
+        # A priority-chain reviewer is governed by `[review].failover_cooldown_s` alone; a
+        # second, longer shed mark would stop the resolver from retrying it after that.
+        return
     extra_evidence.setdefault("review_degraded", []).append(
         {
             "reviewer": r.name,
@@ -697,9 +701,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             split_rounds=cfg.review.split_rounds,
         )
 
-    ran, failover = _run_reviewers(revs, gate, cfg, repo, one, say, rerun=bool(prior))
-    extra_evidence = {**(extra_evidence or {}), **failover}
-    for r, res in ran:
+    extra_evidence = extra_evidence if extra_evidence is not None else {}
+    for r, res in _run_reviewers(
+        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior)
+    ):
         refused = _rerun_refusal(prior, res, item, gate)
         if refused is not None:
             return refused
