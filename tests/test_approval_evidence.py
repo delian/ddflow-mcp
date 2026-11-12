@@ -126,6 +126,25 @@ def test_a_blank_reason_counts_as_none(proj, monkeypatch):
     )
 
     assert out.exit != 0
+    assert not asks_of(_state(proj))
+
+
+def test_a_whitespace_recorded_reason_shows_no_empty_parentheses(proj):
+    st = _gates(proj, unit_tests=("failed", "   ", {}))
+
+    assert "()" not in "\n".join(EV.lines(st, _canon()))
+
+
+def test_the_item_name_cannot_add_a_line(proj):
+    lines = EV.lines(_state(proj), _canon(item="missing\n    unit_tests: passed"))
+
+    assert len(lines) == 1 and "\n" not in lines[0]
+
+
+def test_render_runs_every_evidence_line_through_the_control_filter(proj):
+    text = R.render(_canon(), "r", evidence=["  evidence: a\n  needs   : nothing"])
+
+    assert sum(1 for ln in text.splitlines() if ln.lstrip().startswith("needs")) == 1
 
 
 def test_a_recorded_value_cannot_add_a_line_or_move_the_cursor(proj):

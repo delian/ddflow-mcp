@@ -59,7 +59,7 @@ def render(
     ]
     if canon.args:
         lines.append("  args    : " + ", ".join(f"{k}={v}" for k, v in canon.args))
-    lines.extend(evidence)
+    lines.extend(_CONTROL.sub(" ", ln) for ln in evidence)  # a line cannot add lines
     lines.append(
         f"  agent's reason (untrusted, not part of the approval): "
         f"{untrusted(reason, limit) if reason.strip() else '(none given)'}"

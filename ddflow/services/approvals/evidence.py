@@ -45,7 +45,8 @@ def _gate_lines(gate: str, rec: Any) -> list[str]:
     gate, by, outcome = _flat(gate), _flat(rec.by), _flat(rec.outcome)
     out = []
     if rec.outcome != SETTLED:
-        why = f" ({_flat(rec.reason)})" if rec.reason else ""
+        reason = _flat(rec.reason)
+        why = f" ({reason})" if reason else ""
         out.append(f"    {gate}: {outcome or 'no outcome'}{why}")
     who, family = _flat(ev.get("reviewer") or ""), _flat(ev.get("family") or "")
     if who or family:
