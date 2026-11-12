@@ -62,9 +62,16 @@ def _json_files(h: Any) -> dict[str, str]:
     return {p: v[len(JSON_PREFIX) :] for p, v in files.items() if v.startswith(JSON_PREFIX)}
 
 
+_BLOCKED = object()
+
+
 def _get(doc: Any, dotted: str) -> Any:
+    """The value at ``dotted``; None when absent; ``_BLOCKED`` when a part on the way is
+    present but is not a table (the file is not shaped as the descriptor says)."""
     for part in dotted.split("."):
-        if not isinstance(doc, dict) or part not in doc:
+        if not isinstance(doc, dict):
+            return _BLOCKED
+        if part not in doc:
             return None
         doc = doc[part]
     return doc
@@ -97,7 +104,7 @@ def _missing(repo: Path, h: Any) -> dict[str, tuple[str, ...]] | str:
         if isinstance(doc, Unreadable):
             return f"{rel} cannot be read; it was left alone"
         have = _get(doc, key) if doc else None
-        if have is not None and not isinstance(have, list):
+        if have is _BLOCKED or (have is not None and not isinstance(have, list)):
             return f"{rel}: {key} is not a list; it was left alone"
         have = have or []
         lack = tuple(e for e in need if e not in have)

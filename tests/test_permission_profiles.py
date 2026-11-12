@@ -127,3 +127,13 @@ def test_a_leaf_that_is_not_a_list_fails_closed_and_keeps_the_deny_rules(tmp_pat
     with pytest.raises(ValueError):
         P.generate(tmp_path, h(FILES))
     assert json.loads(path.read_text()) == keep
+
+
+def test_a_path_through_a_value_that_is_not_a_table_fails_closed(tmp_path):
+    (tmp_path / ".acme").mkdir()
+    path = tmp_path / ".acme/settings.json"
+    path.write_text(json.dumps({"permissions": "ask"}))
+    assert P.verify(tmp_path, h(FILES)).state == "unreadable"
+    with pytest.raises(ValueError):
+        P.generate(tmp_path, h(FILES))
+    assert json.loads(path.read_text()) == {"permissions": "ask"}
