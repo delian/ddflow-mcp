@@ -272,8 +272,11 @@ def changed_files(root: Path, base: str) -> list[str]:
 
     Empty when git cannot say (the checks that need files then skip; the probe still runs)."""
     tracked = G.paths(root, "diff", "--name-only", "--diff-filter=d", base, timeout=_GIT_TIMEOUT_S)
+    staged = G.paths(
+        root, "diff", "--cached", "--name-only", "--diff-filter=d", base, timeout=_GIT_TIMEOUT_S
+    )
     untracked = G.files(root, "untracked", timeout=_GIT_TIMEOUT_S)
-    return sorted({*(tracked or []), *(untracked or [])})
+    return sorted({*(tracked or []), *(staged or []), *(untracked or [])})
 
 
 def run_configured(

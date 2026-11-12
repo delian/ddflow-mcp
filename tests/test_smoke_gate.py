@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -81,7 +82,10 @@ def test_a_missing_bandit_is_unavailable_and_the_other_checks_still_run(tmp_path
     report = S.run(
         root,
         ["ddflow/ok.py"],
-        _cfg(bandit_command="no-such-bandit-binary -q", ruff_command=f"{sys.executable} -m ruff"),
+        _cfg(
+            bandit_command="no-such-bandit-binary -q",
+            ruff_command=f"{shlex.quote(sys.executable)} -m ruff",
+        ),
     )
     checks = _by(report)
     assert checks["bandit"].outcome == S.UNAVAILABLE
@@ -120,7 +124,11 @@ def test_ruff_finding_fails(tmp_path):
     report = S.run(
         root,
         ["ddflow/bad.py"],
-        _cfg(probe=False, ruff_command=f"{sys.executable} -m ruff", bandit_command="true"),
+        _cfg(
+            probe=False,
+            ruff_command=f"{shlex.quote(sys.executable)} -m ruff",
+            bandit_command="true",
+        ),
     )
     assert _by(report)["ruff"].outcome == S.FAILED and report.refused
 
@@ -134,8 +142,8 @@ def test_changed_test_files_run_and_a_failing_one_fails(tmp_path):
         ["tests/test_x.py"],
         _cfg(
             probe=False,
-            ruff_command=f"{sys.executable} -m ruff",
-            test_command=f"{sys.executable} -m pytest -q -x -p no:cacheprovider",
+            ruff_command=f"{shlex.quote(sys.executable)} -m ruff",
+            test_command=f"{shlex.quote(sys.executable)} -m pytest -q -x -p no:cacheprovider",
         ),
     )
     assert _by(report)["tests"].outcome == S.FAILED
@@ -230,3 +238,17 @@ def test_changed_files_lists_a_committed_change_and_leaves_out_a_deleted_one(tmp
 def test_a_root_with_no_registering_module_is_unavailable_not_passed(tmp_path):
     report = S.run(tmp_path, [], _cfg())
     assert _by(report)["probe"].outcome == S.UNAVAILABLE
+
+
+def test_a_staged_change_reverted_in_the_work_tree_is_still_listed(tmp_path):
+    import subprocess
+
+    root = _tree(tmp_path)
+    (root / "ddflow/q.py").write_text("X = 1\n")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=n"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], cwd=root, check=True)
+    (root / "ddflow/q.py").write_text("X = 'staged'\n")
+    subprocess.run([*git, "add", "ddflow/q.py"], cwd=root, check=True)
+    (root / "ddflow/q.py").write_text("X = 1\n")
+    assert S.changed_files(root, "main") == ["ddflow/q.py"]
