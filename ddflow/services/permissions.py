@@ -6,8 +6,9 @@ to answer. Each descriptor's ``[autonomy]`` section says how that agent is told 
 reads that section and answers three questions, without ever guessing:
 
 * ``verify``: will this agent prompt? ``ok``, ``incomplete`` (the allowlist lacks entries),
-  ``stalls`` (the descriptor documents no unattended mode) or ``unverified`` (the descriptor
-  says nothing: not the same as no).
+  ``stalls`` (the descriptor documents no unattended mode, or declares none that ddflow can
+  check), ``unreadable`` (a settings file cannot be read, so it was left alone) or
+  ``unverified`` (the descriptor says nothing: not the same as no).
 * ``generate``: the file text that would make it ``ok``, shown as a diff, written by nobody.
 * ``apply``: writes that text. Only an operator widens what an agent may do, so nothing
   here calls it; a caller must pass ``consent=True`` from a recorded operator answer.
@@ -45,7 +46,7 @@ JSON_PREFIX = "json:"
 @dataclass(frozen=True)
 class Verdict:
     harness: str
-    state: str  #: ok | incomplete | stalls | unverified
+    state: str  #: ok | incomplete | stalls | unreadable | unverified
     detail: str
     missing: dict[str, tuple[str, ...]]  #: settings file -> entries it lacks
 
@@ -96,7 +97,9 @@ def _missing(repo: Path, h: Any) -> dict[str, tuple[str, ...]] | str:
         if isinstance(doc, Unreadable):
             return f"{rel} cannot be read; it was left alone"
         have = _get(doc, key) if doc else None
-        have = have if isinstance(have, list) else []
+        if have is not None and not isinstance(have, list):
+            return f"{rel}: {key} is not a list; it was left alone"
+        have = have or []
         lack = tuple(e for e in need if e not in have)
         if lack:
             out[rel] = lack
@@ -113,11 +116,19 @@ def verify(repo: Path, h: Any) -> Verdict:
     if aut.none:
         return Verdict(h.id, "stalls", f"documented: no unattended mode; {STALL}", {})
     if not _json_files(h):
-        flags = ", ".join(f"{k} ({v})" for k, v in aut.profiles.items()) or "none"
+        if aut.files:
+            return Verdict(
+                h.id, "unverified", "its [autonomy].files are in no format ddflow reads", {}
+            )
+        if not aut.profiles:
+            return Verdict(h.id, "stalls", f"[autonomy] declares no profile or file; {STALL}", {})
+        flags = ", ".join(f"{k} ({v})" for k, v in aut.profiles.items())
         return Verdict(h.id, "ok", f"launch flags: {flags}", {})
+    if not wanted(h):
+        return Verdict(h.id, "unverified", f"ddflow has no allow syntax for {h.family}", {})
     lack = _missing(repo, h)
     if isinstance(lack, str):
-        return Verdict(h.id, "unverified", lack, {})
+        return Verdict(h.id, "unreadable", lack, {})
     if lack:
         n = sum(len(v) for v in lack.values())
         return Verdict(h.id, "incomplete", f"{n} allow entr(ies) missing: {STALL}", lack)

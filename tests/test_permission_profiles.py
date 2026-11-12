@@ -3,12 +3,14 @@ generate shows the allowlist diff, apply writes it only with consent."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
 
 from ddflow.services import harnessreg
 from ddflow.services import permissions as P
+from ddflow.services.harnessv2 import Autonomy
 
 DESC = """
 id = "acme"
@@ -79,7 +81,7 @@ def test_a_file_that_cannot_be_parsed_is_left_alone(tmp_path):
     (tmp_path / ".acme").mkdir()
     bad = tmp_path / ".acme/settings.json"
     bad.write_text("{not json")
-    assert P.verify(tmp_path, h(FILES)).state == "unverified"
+    assert P.verify(tmp_path, h(FILES)).state == "unreadable"
     with pytest.raises(ValueError):
         P.generate(tmp_path, h(FILES))
     assert bad.read_text() == "{not json"
@@ -97,3 +99,31 @@ def test_apply_needs_the_operator_and_then_makes_it_ok(tmp_path):
 def test_a_family_without_a_syntax_has_nothing_to_generate(tmp_path):
     other = harnessreg.parse(DESC.replace("claude-code", "other") + FILES, "acme")
     assert P.wanted(other) == () and P.generate(tmp_path, other) == {}
+
+
+def test_an_empty_autonomy_section_stalls_not_ok(tmp_path):
+    empty = dataclasses.replace(
+        h(), autonomy=Autonomy()
+    )  # the parser refuses this; code may build it
+    assert P.verify(tmp_path, empty).state == "stalls"
+
+
+def test_a_file_in_an_unknown_format_is_not_called_ok(tmp_path):
+    v = P.verify(tmp_path, h('[autonomy]\nfiles = { "x.toml" = "toml:a" }\n'))
+    assert v.state == "unverified"
+
+
+def test_a_family_without_a_syntax_is_unverified_not_ok(tmp_path):
+    other = harnessreg.parse(DESC.replace("claude-code", "other") + FILES, "acme")
+    assert P.verify(tmp_path, other).state == "unverified"
+
+
+def test_a_leaf_that_is_not_a_list_fails_closed_and_keeps_the_deny_rules(tmp_path):
+    (tmp_path / ".acme").mkdir()
+    keep = {"permissions": {"allow": "Bash(git *)", "deny": ["Bash(rm *)"]}}
+    path = tmp_path / ".acme/settings.json"
+    path.write_text(json.dumps(keep))
+    assert P.verify(tmp_path, h(FILES)).state == "unreadable"
+    with pytest.raises(ValueError):
+        P.generate(tmp_path, h(FILES))
+    assert json.loads(path.read_text()) == keep

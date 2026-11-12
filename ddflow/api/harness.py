@@ -223,7 +223,7 @@ def _permission_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     """A declared unattended profile that would still stall; an agent whose [autonomy] is
     not verified says nothing here (not verified is not broken)."""
     v = PERM.verify(repo, h)
-    if v.state not in ("incomplete", "stalls"):
+    if v.state not in ("incomplete", "stalls", "unreadable"):
         return []
     return [_finding(h.id, "permissions", v.detail, "")]
 

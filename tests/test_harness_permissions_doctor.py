@@ -36,9 +36,16 @@ def test_a_documented_absence_is_a_finding(repo):
     assert len(_doctor(repo, "[autonomy]\nnone = true\n")) == 1
 
 
-def test_not_verified_is_not_a_finding(repo):
+def test_a_descriptor_without_autonomy_is_not_a_finding(repo):
     assert _doctor(repo, "") == []
 
 
 def test_launch_flags_are_clean(repo):
     assert _doctor(repo, '[autonomy]\nprofiles = { yolo = "--yes" }\n') == []
+
+
+def test_an_unreadable_allowlist_is_a_finding(repo):
+    (repo / ".acmex").mkdir()
+    (repo / ".acmex/s.json").write_text("{not json")
+    found = _doctor(repo, '[autonomy]\nfiles = { ".acmex/s.json" = "json:permissions.allow" }\n')
+    assert len(found) == 1 and "left alone" in found[0]["what"]
