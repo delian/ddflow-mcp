@@ -868,8 +868,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=417b5e8fa216 -->
-<details><summary>All 682 knobs across 61 sections</summary>
+<!-- ddflow:begin README/knobs sha=4cbcf9e8e0db -->
+<details><summary>All 689 knobs across 62 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1468,6 +1468,13 @@ long default is left to `ddflow config --explain`.
 | `slo.target_review_finding_rate` | `0.6` |  |
 | `slo.burn_rate_window_s` | `2592000` |  |
 | `slo.burn_rate_exhaust_s` | `3600.0` |  |
+| `smoke.enabled` | `true` |  |
+| `smoke.budget_s` | `60` |  |
+| `smoke.on_unavailable` | `"unavailable"` | `unavailable` \| `refuse` |
+| `smoke.probe` | `true` |  |
+| `smoke.ruff_command` | `"ruff"` |  |
+| `smoke.bandit_command` | `"bandit -q -ll"` |  |
+| `smoke.test_command` | `"python -m pytest -q -x"` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
 | `swarm.w_critical` | `3.0` |  |

@@ -4285,6 +4285,41 @@
           The time-to-exhaustion (seconds) a burn-rate SLI must beat before it is
           flagged `burning`: the budget is on track to be spent within this horizon.
           The report only flags; it never refuses (r-safe-by-default).
+      smoke.enabled = True   [default]
+          Whether the smoke gate runs. Off, the gate reports that it is disabled and
+          runs no check, and merge and ci behave as they did before the gate existed.
+      smoke.budget_s = 60   [default]
+          Seconds the whole smoke run may take. A check that is still running at the
+          deadline is stopped and recorded `unavailable` (never passed), and the
+          checks after it are not started.
+      smoke.on_unavailable = 'unavailable'   [default]
+          What the gate does when a check cannot run (ruff or bandit missing, a
+          command that did not start, the budget spent). 'unavailable' (default,
+          D-merge-smoke-gate-accepted-2026-11-11): that check is recorded unavailable,
+          never passed, and the other checks still run; the gate does not refuse.
+          'refuse': an unavailable check refuses like a failed one. A check that ran
+          and failed refuses in both modes. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'refuse', the strictest
+          (a check that could not run refuses the merge); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      smoke.probe = True   [default]
+          Run the import probe: every module that registers a command family, a config
+          section or an event handler is imported in a fresh interpreter, and one that
+          fails to import fails the gate naming the module. The module list is derived
+          from the registries' own directories, never kept by hand.
+      smoke.ruff_command = 'ruff'   [default]
+          The ruff executable. `<command> check` and `<command> format --check` run on
+          the changed Python files. A command that is not found records that check
+          unavailable.
+      smoke.bandit_command = 'bandit -q -ll'   [default]
+          The bandit command line, run on the changed Python files outside the tests
+          directories (the project's severity threshold is its `-ll`). A command that
+          is not found, or that exits with an error rather than findings, records that
+          check unavailable.
+      smoke.test_command = 'python -m pytest -q -x'   [default]
+          The command run with the changed or new test files of the item appended. No
+          such file: the check is skipped, not passed.
       store.stale_index_days = 7.0   [default]
           How long an index built by OTHER code (a different fingerprint, or the pre-
           fingerprint `index.db`) is kept after its last write before a rebuild
