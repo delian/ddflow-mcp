@@ -131,7 +131,10 @@ def run_chain(
     if not chain:
         return Outcome(
             ReviewResult(
-                reviewer="", model="", family="", reason="no reviewer of the gate is in the chain",
+                reviewer="",
+                model="",
+                family="",
+                reason="no reviewer of the gate is in the chain",
             ),
             results,
             {"attempts": [{"reviewer": "", "reason": "the chain is empty"}], "answered_by": ""},
@@ -144,9 +147,7 @@ def run_chain(
         for rev in chain:
             wait = store.left(rev.name, now())
             if wait > 0:
-                attempts.append(
-                    {"reviewer": rev.name, "skipped": f"cooling down {wait:.0f}s more"}
-                )
+                attempts.append({"reviewer": rev.name, "skipped": f"cooling down {wait:.0f}s more"})
                 continue
             res = call(rev)
             results.append(res)
@@ -166,7 +167,9 @@ def run_chain(
     if last is None:
         first = chain[0]
         last = ReviewResult(
-            reviewer=first.name, model=first.model, family=first.resolved_family(),
+            reviewer=first.name,
+            model=first.model,
+            family=first.resolved_family(),
             reason="every reviewer of the chain is cooling down",
         )
     return Outcome(last, results, _evidence(attempts, None))
