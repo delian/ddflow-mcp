@@ -7,6 +7,7 @@ the baseline comparison of a test gate. The agent's reason stays quoted beside i
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .canon import Canon
@@ -16,8 +17,14 @@ SETTLED = "passed"
 REASON_CHARS = 160
 
 
+#: Control characters, line and paragraph separators: none of them survives into the ask.
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+
+
 def _flat(text: str) -> str:
-    one = " ".join(str(text).split())
+    """One recorded value as a control-free line: the person reads these as ddflow's words, so
+    a reviewer name or reason must not be able to add a line or move the cursor."""
+    one = " ".join(_CONTROL.sub(" ", str(text)).split())
     return one if len(one) <= REASON_CHARS else one[: REASON_CHARS - 1] + "…"
 
 
@@ -28,22 +35,23 @@ def _baseline(ev: dict[str, Any]) -> str:
     new = base.get("new_failures") or []
     old = base.get("still_failing") or []
     return (
-        f"baseline {str(base.get('base_sha', ''))[:8] or '-'}: {len(new)} new, "
+        f"baseline {_flat(str(base.get('base_sha', '')))[:8] or '-'}: {len(new)} new, "
         f"{len(old)} still failing, red={base.get('red')}"
     )
 
 
 def _gate_lines(gate: str, rec: Any) -> list[str]:
     ev = rec.evidence or {}
+    gate, by, outcome = _flat(gate), _flat(rec.by), _flat(rec.outcome)
     out = []
     if rec.outcome != SETTLED:
         why = f" ({_flat(rec.reason)})" if rec.reason else ""
-        out.append(f"    {gate}: {rec.outcome or 'no outcome'}{why}")
-    who, family = ev.get("reviewer") or "", ev.get("family") or ""
+        out.append(f"    {gate}: {outcome or 'no outcome'}{why}")
+    who, family = _flat(ev.get("reviewer") or ""), _flat(ev.get("family") or "")
     if who or family:
-        out.append(f"    {gate} reviewed by {who or rec.by} family {family or 'not recorded'}")
+        out.append(f"    {gate} reviewed by {who or by} family {family or 'not recorded'}")
     elif rec.outcome == SETTLED and gate in ("rubber_duck", "critic"):
-        out.append(f"    {gate} passed by {rec.by or '-'}, no reviewer family recorded")
+        out.append(f"    {gate} passed by {by or '-'}, no reviewer family recorded")
     if line := _baseline(ev):
         out.append(f"    {gate} {line}")
     return out
@@ -53,7 +61,7 @@ def lines(state: Any, canon: Canon) -> list[str]:
     """The evidence lines for the item ``canon`` is about (one line saying so when none)."""
     item = getattr(state, "items", {}).get(canon.item) if canon.item else None
     if item is None:
-        return [f"  evidence: no record of item {canon.item or '-'} in ddflow's state"]
+        return [f"  evidence: no record of item {_flat(canon.item) or '-'} in ddflow's state"]
     out = ["  evidence (from ddflow's state, not the agent):"]
     for gate, rec in item.gates.items():
         out += _gate_lines(gate, rec)
