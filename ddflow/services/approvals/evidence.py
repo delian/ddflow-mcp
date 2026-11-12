@@ -33,6 +33,22 @@ def _baseline(ev: dict[str, Any]) -> str:
     )
 
 
+def _gate_lines(gate: str, rec: Any) -> list[str]:
+    ev = rec.evidence or {}
+    out = []
+    if rec.outcome != SETTLED:
+        why = f" ({_flat(rec.reason)})" if rec.reason else ""
+        out.append(f"    {gate}: {rec.outcome or 'no outcome'}{why}")
+    who, family = ev.get("reviewer") or "", ev.get("family") or ""
+    if who or family:
+        out.append(f"    {gate} reviewed by {who or rec.by} family {family or 'not recorded'}")
+    elif rec.outcome == SETTLED and gate in ("rubber_duck", "critic"):
+        out.append(f"    {gate} passed by {rec.by or '-'}, no reviewer family recorded")
+    if line := _baseline(ev):
+        out.append(f"    {gate} {line}")
+    return out
+
+
 def lines(state: Any, canon: Canon) -> list[str]:
     """The evidence lines for the item ``canon`` is about (one line saying so when none)."""
     item = getattr(state, "items", {}).get(canon.item) if canon.item else None
@@ -40,19 +56,5 @@ def lines(state: Any, canon: Canon) -> list[str]:
         return [f"  evidence: no record of item {canon.item or '-'} in ddflow's state"]
     out = ["  evidence (from ddflow's state, not the agent):"]
     for gate, rec in item.gates.items():
-        ev = rec.evidence or {}
-        if rec.outcome != SETTLED:
-            why = f" ({_flat(rec.reason)})" if rec.reason else ""
-            out.append(f"    {gate}: {rec.outcome or 'no outcome'}{why}")
-        who = ev.get("reviewer") or ""
-        if who or ev.get("family"):
-            out.append(
-                f"    {gate} reviewed by {who or rec.by} family {ev.get('family') or 'not recorded'}"
-            )
-        elif rec.outcome == SETTLED and gate in ("rubber_duck", "critic"):
-            out.append(f"    {gate} passed by {rec.by or '-'}, no reviewer family recorded")
-        if line := _baseline(ev):
-            out.append(f"    {gate} {line}")
-    if len(out) == 1:
-        out.append("    every recorded gate is passed")
-    return out
+        out += _gate_lines(gate, rec)
+    return out if len(out) > 1 else [*out, "    every recorded gate is passed"]
