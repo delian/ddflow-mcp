@@ -22,13 +22,13 @@ import json
 import re
 import shlex
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
 from ..adapters import git as G
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..infra import proc as P
 
@@ -248,7 +248,7 @@ def run(
     changed: list[str],
     smoke,
     *,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = CLOCK.monotonic,
 ) -> Report:
     """Run the smoke checks on ``root`` for the ``changed`` paths; ``smoke`` is `[smoke]`.
 
@@ -282,7 +282,7 @@ def run_configured(
     base: str,
     cfg,
     *,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = CLOCK.monotonic,
 ) -> Report:
     """The entry a merge or ci calls: smoke on ``root`` for what changed since ``base``,
     every knob read from ``cfg.smoke`` (the whole `Config`)."""
