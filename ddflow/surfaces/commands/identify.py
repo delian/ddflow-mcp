@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import sys
 
-from ...services import identity as ID
-from ...services import identity_alias as AL
+from ...api import identity as ID
 from ..context import OK, Ctx
 from ..registry import Command, Param
 from ..render import emit_json
@@ -24,7 +23,7 @@ def _declare_alias(a, c: Ctx) -> int:
     if not a.item:
         print("--alias needs --item: the lease whose holder the alias names", file=sys.stderr)
         return REFUSED
-    ok, why = AL.declare(
+    ok, why = ID.declare_alias(
         c.repo,
         a.item,
         a.alias,
@@ -68,4 +67,8 @@ COMMAND = Command(
     ),
     handler=cmd_identify,
     via=("ddflow_identify",),
+    flag_exempt={
+        "--alias": "a shell-side declaration; the MCP connection declares its own name with ddflow_identify",
+        "--item": "only meaningful with --alias",
+    },
 )

@@ -1588,10 +1588,12 @@
 # ---
 # name: test_help[ddflow identify]
   '''
-  usage: ddflow identify [-h]
+  usage: ddflow identify [-h] [--alias ALIAS] [--item ITEM]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help     show this help message and exit
+    --alias ALIAS  declare this name as an alias of the holder of --item's lease
+    --item ITEM    with --alias: the item whose live lease carries the alias
   
   '''
 # ---
