@@ -127,35 +127,35 @@ def _live_leases(events, grace_s: int):
     }
 
 
-def _bound(events, leases, alias: str) -> str:
-    """The holder ``alias`` is declared an alias of by a note the log still stands behind: a
-    live lease whose granting event the note names, authored by that lease's holder."""
-    # A name that ever held a lease is a lane, not an alias (a mapped alias acts as the holder).
-    acted = any(e.agent == alias and e.kind == "lease.acquired" for e in events)
-    revoked = {
-        (e.agent, e.data.get("lease_event"))
-        for e in events
-        if e.kind == "session.note"
-        and isinstance(e.data, dict)
-        and e.data.get("source") == SOURCE
-        and e.data.get("alias") == alias
-        and e.data.get("revoked")
-    }
+def _alias_notes(events, alias: str):
+    """(event, data) of every well-formed alias note for ``alias``, in log order."""
     for e in events:
         d = e.data if isinstance(e.data, dict) else {}
-        if e.kind != "session.note" or d.get("source") != SOURCE or d.get("alias") != alias:
-            continue
-        if d.get("revoked") or (e.agent, d.get("lease_event")) in revoked:
-            continue
+        if e.kind == "session.note" and d.get("source") == SOURCE and d.get("alias") == alias:
+            yield e, d
+
+
+def _bound(events, leases, alias: str) -> str:
+    """The holder ``alias`` is declared an alias of by a note the log still stands behind: a
+    live lease whose granting event the note names, authored by that lease's holder, not
+    revoked. A name that ever held a lease is a lane, not an alias; the EARLIEST valid
+    declaration wins."""
+    if any(e.agent == alias and e.kind == "lease.acquired" for e in events):
+        return ""
+    notes = list(_alias_notes(events, alias))
+    revoked = {(e.agent, d.get("lease_event")) for e, d in notes if d.get("revoked")}
+    for e, d in notes:
         item = d.get("item")
         lease = leases.get(item) if isinstance(item, str) else None
+        if d.get("revoked") or (e.agent, d.get("lease_event")) in revoked:
+            continue
         if (
             lease
             and lease.event
             and d.get("lease_event") == lease.event
             and e.agent == lease.holder
         ):
-            return "" if acted else lease.holder  # the EARLIEST valid declaration wins
+            return lease.holder
     return ""
 
 
