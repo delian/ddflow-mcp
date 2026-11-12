@@ -225,5 +225,5 @@ def test_the_why_command(repo):
         body["why"]["rule"] == "complete_unavailable" and body["why"]["evidence"]["window_expires"]
     )
     code, out, _e = run_cli(repo, "approvals", "why", filed.id)
-    assert code == 0 and "none" in out
+    assert code == 0 and out.startswith(f"{filed.id}: none")
     assert run_cli(repo, "approvals", "why", "missing")[0] == 1
