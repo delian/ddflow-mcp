@@ -178,3 +178,17 @@ def test_a_baseline_flag_with_a_newline_cannot_add_a_line(proj):
     st = _gates(proj, unit_tests=("partial", "r", {"baseline": base}))
 
     assert all("\n" not in ln for ln in EV.lines(st, _canon()))
+
+
+def test_an_item_with_no_gate_recorded_is_not_called_all_passed(proj):
+    lines = EV.lines(_state(proj), _canon())
+
+    assert "no gate has been recorded" in "\n".join(lines)
+    assert "every recorded gate is passed" not in "\n".join(lines)
+
+
+def test_a_null_base_sha_is_blank(proj):
+    base = {"base_sha": None, "red": True}
+    st = _gates(proj, unit_tests=("partial", "r", {"baseline": base}))
+
+    assert "None" not in "\n".join(EV.lines(st, _canon()))

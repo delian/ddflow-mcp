@@ -8,7 +8,6 @@ the engine's person-only act. The same pending request is returned instead of a 
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -17,7 +16,7 @@ from ..ask import engine as E
 from . import evidence as EV
 from .canon import Canon
 
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+_CONTROL = EV.CONTROL  # one filter for the reason and the evidence
 
 
 @dataclass(frozen=True)

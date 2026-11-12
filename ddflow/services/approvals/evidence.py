@@ -18,13 +18,13 @@ REASON_CHARS = 160
 
 
 #: Control characters, line and paragraph separators: none of them survives into the ask.
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
 
 
 def _flat(text: str) -> str:
     """One recorded value as a control-free line: the person reads these as ddflow's words, so
     a reviewer name or reason must not be able to add a line or move the cursor."""
-    one = " ".join(_CONTROL.sub(" ", "" if text is None else str(text)).split())
+    one = " ".join(CONTROL.sub(" ", "" if text is None else str(text)).split())
     return one if len(one) <= REASON_CHARS else one[: REASON_CHARS - 1] + "…"
 
 
@@ -35,7 +35,7 @@ def _baseline(ev: dict[str, Any]) -> str:
     new = base.get("new_failures") or []
     old = base.get("still_failing") or []
     return (
-        f"baseline {_flat(str(base.get('base_sha', '')))[:8] or '-'}: {len(new)} new, "
+        f"baseline {_flat(base.get('base_sha'))[:8] or '-'}: {len(new)} new, "
         f"{len(old)} still failing, red={_flat(base.get('red'))}"
     )
 
@@ -66,4 +66,6 @@ def lines(state: Any, canon: Canon) -> list[str]:
     out = ["  evidence (from ddflow's state, not the agent):"]
     for gate, rec in item.gates.items():
         out += _gate_lines(gate, rec)
+    if not item.gates:
+        return [*out, "    no gate has been recorded for this item"]
     return out if len(out) > 1 else [*out, "    every recorded gate is passed"]
