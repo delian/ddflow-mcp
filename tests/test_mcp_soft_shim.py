@@ -938,3 +938,15 @@ def test_a_reply_with_a_non_finite_id_is_said_with_a_null_id_never_as_invalid_js
     assert "NaN" not in line and "Infinity" not in line
     got = json.loads(line)
     assert got["id"] is None and got["error"]["data"]["ddflow"]["code"] == "unencodable"
+
+
+def test_the_line_limit_counts_bytes_not_characters(tmp_path, conn):
+    c = conn(limits={"max_line_bytes": 1024})
+    euro = "\u20ac"  # three bytes
+    c.send('{"jsonrpc":"2.0","id":1,"method":"x/y","params":{"t":"' + euro * 300 + '"}}')
+    assert c.recv()["id"] == 1  # 900 bytes: served
+    c.send('{"jsonrpc":"2.0","id":2,"method":"x/y","params":{"t":"' + euro * 600 + '"}}')
+    r = c.recv()
+    assert r["error"]["code"] == -32600 and "too large" in r["error"]["message"]
+    assert c.call("ping", 3)["result"] == {}
+    c.close()

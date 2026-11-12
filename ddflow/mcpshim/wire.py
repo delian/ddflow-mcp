@@ -45,15 +45,23 @@ def find_repo(start: Path, env: Mapping[str, str]) -> Path:
     return where.resolve()
 
 
-def read_line(stream: Any, limit: int) -> tuple[str | None, bool]:
-    """`(line, False)`, `(None, False)` at EOF, or `("", True)` for a line over `limit` (its rest is
-    still unread: `discard_line` skips it, after the caller has said so)."""
+#: `read_line`'s oversize kinds: the whole line was read / its rest is still unread.
+OVERSIZE_DONE, OVERSIZE_PENDING = 1, 2
+
+
+def read_line(stream: Any, limit: int) -> tuple[str | None, int]:
+    """`(line, 0)`, `(None, 0)` at EOF, or `("", n)` for a line over `limit` BYTES: `n` is 1 when
+    the whole line was read, 2 when its rest is still unread (`discard_line` skips it, after the
+    caller has said so). A text stream's `readline(size)` counts characters (up to 4 bytes each),
+    so the size is measured on the encoded line."""
     line = stream.readline(limit + 1)
     if not line:
-        return None, False
-    if len(line) > limit and not line.endswith("\n"):
-        return "", True
-    return line, False
+        return None, 0
+    complete = line.endswith("\n")
+    size = len(line) if isinstance(line, bytes) else len(line.encode("utf-8", "replace"))
+    if size - complete > limit or (len(line) > limit and not complete):
+        return "", OVERSIZE_DONE if complete else OVERSIZE_PENDING
+    return line, 0
 
 
 def discard_line(stream: Any) -> None:

@@ -39,6 +39,7 @@ from .child import Worker
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
 from .wire import (  # noqa: F401
     INCOMPATIBLE,
+    OVERSIZE_PENDING,
     WORKER_LOST,
     WORKER_UNAVAILABLE,
     discard_line,
@@ -112,7 +113,8 @@ class Shim:
                     break
                 if big:  # say so at once, then skip the rest of that line
                     self.write(fail(None, -32600, "frame too large", "frame_too_large"))
-                    discard_line(stdin)
+                    if big == OVERSIZE_PENDING:
+                        discard_line(stdin)
                 elif line.strip():
                     try:
                         self.handle(line)
