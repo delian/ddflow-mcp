@@ -54,10 +54,10 @@ from typing import Any
 
 from ..api import surf_mcp
 from ..core import digest as DG
+from ..mcpshim.proto import PROTO_MAJOR
 from . import mcp_protocol as proto
 from .ifaceschema import output_problems, schema_problems
 from .tools.tiers import TIERS
-from ..mcpshim.proto import PROTO_MAJOR
 
 #: Bumped when the canonical form changes, so a digest of one form is never compared to another.
 FORM = 1

@@ -24,10 +24,10 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..mcpshim import proto as WP
 from . import ifacedigest as D
 from . import mcp_protocol as protocol
-from ..mcpshim import proto as WP
-from .mcp import Server
+from .mcp import Server, _snapfast
 from .mcp_upgrade import running_version
 
 #: What `json.dumps` raises for a frame that is not JSON (a set, a cycle, nesting too deep).
@@ -50,7 +50,11 @@ def server_handler(repo: Path) -> Handler:
             srv.protocol = conn["protocol"]
         srv.client_info = dict(conn.get("client_info") or {})
         srv.notify = notify
-        return srv.handle(msg)
+        reply = srv.handle(msg)
+        if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
+            _snapfast.write_after(srv, srv.snapshot_due)
+            srv.snapshot_due = None
+        return reply
 
     return handle
 

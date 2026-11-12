@@ -1,0 +1,70 @@
+"""Small helpers of the shim: its log, bounded line reading, typed errors, finding the project.
+
+Stdlib only. Nothing here ever writes a message body anywhere.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+WORKER_LOST, WORKER_UNAVAILABLE, INCOMPATIBLE = -32001, -32002, -32003
+
+
+def log(text: str) -> None:
+    """Static words and numbers only (never a message): stderr is the client's log."""
+    try:
+        sys.stderr.write(f"ddflow-mcp-shim: {text}\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def find_repo(start: Path, env: Mapping[str, str]) -> Path:
+    """The PRIMARY checkout of `start` (or `DDFLOW_REPO`), else `start` itself."""
+    where = Path(env.get("DDFLOW_REPO") or start)
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(where), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            common = Path(r.stdout.strip())
+            return (common if common.is_absolute() else where / common).resolve().parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return where.resolve()
+
+
+def read_line(stream: Any, limit: int) -> tuple[str | None, bool]:
+    """`(line, False)`, `(None, False)` at EOF, or `("", True)` for a line over `limit`."""
+    line = stream.readline(limit + 1)
+    if not line:
+        return None, False
+    if len(line) > limit and not line.endswith("\n"):
+        while True:  # an oversize line is dropped whole, to its newline
+            rest = stream.readline(65536)
+            if not rest or rest.endswith("\n"):
+                break
+        return "", True
+    return line, False
+
+
+def fail(rid: Any, code: int, message: str, ddflow: str, **extra: Any) -> dict[str, Any]:
+    data = {"ddflow": {"code": ddflow, **extra}}
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message, "data": data}}
+
+
+def lost(rid: Any) -> dict[str, Any]:
+    return fail(
+        rid,
+        WORKER_LOST,
+        "ddflow's worker stopped while serving this call, so it was not completed: retry the call",
+        "worker_lost",
+        retry=True,
+    )

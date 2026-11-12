@@ -58,6 +58,12 @@ def _lane_tools_problem(v: object) -> str:
     return ""
 
 
+def _positive(v: object) -> str:
+    """The `check` of a knob that is a finite number above 0."""
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < float("inf")
+    return "" if ok else "must be a finite number above 0"
+
+
 @declare("mcp")
 @dataclass
 class McpConfig:
@@ -141,4 +147,30 @@ class McpConfig:
             if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
             else "must be a number, 0 or more, and finite"
         ),
+    )
+
+    shim_restart_max: int = knob(
+        3,
+        doc="How many times the `ddflow-mcp` shim restarts its worker within `shim_restart_window_s` after it stopped (the first start is not counted). Past it, calls get a typed `worker_unavailable` error instead of another start, and the connection stays up; the budget refills as the window passes. 0 never restarts a stopped worker. The shim reads it from the interface snapshot the worker writes (ceiling 20).",
+        check=int_at_least(0),
+    )
+    shim_restart_window_s: float = knob(
+        60.0,
+        doc="The window, in seconds, over which `shim_restart_max` counts worker starts (ceiling 3600). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_hello_timeout_s: float = knob(
+        30.0,
+        doc="Seconds the shim waits for a started worker's hello before it kills it and answers the call with a typed `worker_unavailable` error (ceiling 300). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_drain_timeout_s: float = knob(
+        30.0,
+        doc="Seconds the shim lets a worker finish its calls and drain when the client disconnects, before it kills the worker and answers what was in flight with a typed `worker_lost` error (ceiling 600). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_max_line_bytes: int = knob(
+        16777216,
+        doc="The longest line, in bytes, the shim accepts from the client or from a worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole with a JSON-RPC error; a worker line over it stops that worker. Read by the shim from the interface snapshot.",
+        check=int_at_least(1024),
     )
