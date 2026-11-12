@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.surfaces import worker_protocol as WP
+from ddflow.mcpshim import proto as WP
 
 ROOT = Path(__file__).resolve().parents[1]
-GOVERNS = ("ddflow/surfaces/worker.py", "ddflow/surfaces/worker_protocol.py")
+GOVERNS = ("ddflow/surfaces/worker.py", "ddflow/mcpshim/proto.py")
 
 CONN = {
     "protocol": "2025-06-18",
