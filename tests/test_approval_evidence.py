@@ -155,3 +155,11 @@ def test_a_recorded_value_cannot_add_a_line_or_move_the_cursor(proj):
 
     assert all("\n" not in ln and "\x1b" not in ln for ln in out)
     assert len(out) == 1 + 2  # the header, the unmet gate, the reviewer line
+
+
+def test_an_absent_value_is_blank_not_the_word_none(proj):
+    st = _gates(proj, unit_tests=(None, None, {}))
+
+    text = "\n".join(EV.lines(st, _canon(item="T1")))
+
+    assert "None" not in text and "no outcome" in text

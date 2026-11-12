@@ -24,7 +24,7 @@ _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
 def _flat(text: str) -> str:
     """One recorded value as a control-free line: the person reads these as ddflow's words, so
     a reviewer name or reason must not be able to add a line or move the cursor."""
-    one = " ".join(_CONTROL.sub(" ", str(text)).split())
+    one = " ".join(_CONTROL.sub(" ", "" if text is None else str(text)).split())
     return one if len(one) <= REASON_CHARS else one[: REASON_CHARS - 1] + "…"
 
 
