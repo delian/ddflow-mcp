@@ -11,7 +11,7 @@ verified one and only the verified one counts."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ...config import Config
@@ -24,7 +24,7 @@ AUTO_RULES = {"baseline_red_auto"}
 
 
 def _iso(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _none(row: dict[str, Any]) -> tuple[str, str]:
