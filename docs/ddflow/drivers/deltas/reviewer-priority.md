@@ -10,8 +10,10 @@ For a gate the chain is decided once, and it is the whole try order:
 - otherwise a reviewer joins the chain when it has a `priority` field (lower first) or, after
   those, is named in `[review].priority_default`.
 
-A reviewer in none of these is NOT in the try order for that gate. The machine-local
-`.ddflow/local/reviewers.toml` layer is the place for `priority`.
+A reviewer with a `priority` or named in the default list is IN the chain; one with none of
+these is not part of the chain itself, so it falls to `run_chain`'s caller: an un-prioritised
+reviewer still runs as before (the resolver returns it in `rest`), separate from the ordered
+chain. The machine-local `.ddflow/local/reviewers.toml` layer is the place for `priority`.
 
 Unavailable means: transport error, HTTP 401/403/429/5xx, quota exhausted, "API key reported
 as leaked", a missing key, a timeout. That reviewer is skipped for `[review].failover_cooldown_s`
