@@ -344,3 +344,24 @@ def test_a_declaration_that_loses_a_race_is_refused_and_leaves_nothing_latent(
     assert _who(two_lanes, "bot").id == "lane-a"
     LC.release(two_lanes, "T1", agent="lane-a")
     assert _who(two_lanes, "bot").id == "bot", "Bob's revoked note must not wake up"
+
+
+def test_a_revocation_revokes_only_the_declaration_that_lost(two_lanes):
+    """After a lost race, the same holder may declare the alias again once the winner is gone."""
+    st = fold(EventLog(two_lanes, "r").read_all())
+    EventLog(two_lanes, "lane-b").append(
+        "session.note",
+        "T2",
+        {"item": "T2", "source": AL.SOURCE, "alias": "bot",
+         "lease_event": st.items["T2"].lease.event, "nonce": "n-b", "text": "bob"},
+    )  # fmt: skip
+    EventLog(two_lanes, "lane-a").append(
+        "session.note",
+        "T1",
+        {"item": "T1", "source": AL.SOURCE, "alias": "bot", "revoked": True,
+         "revokes": "n-lost", "lease_event": st.items["T1"].lease.event, "text": "lost"},
+    )  # fmt: skip
+    LC.release(two_lanes, "T2", agent="lane-b")  # the winner is gone
+    ok, msg = _declare(two_lanes, "T1", "bot", by="lane-a")
+    assert ok, msg
+    assert _who(two_lanes, "bot").id == "lane-a"

@@ -24,6 +24,7 @@ operator's declaration is journalled as the holder's too, marked `by: operator`.
 from __future__ import annotations
 
 import time
+import uuid
 from pathlib import Path
 
 from ..core.agentname import is_valid
@@ -80,6 +81,7 @@ def declare(
     other = _bound(events, leases, alias)
     if other and other != lease.holder:
         return False, f"{alias} is already an alias of another lease ({other})"
+    nonce = uuid.uuid4().hex  # names THIS declaration, so a revocation revokes only it
     d = alias_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     replace_text(d / f"{alias}.json", "{}", fsync=False)  # the index entry, no authority
@@ -91,6 +93,7 @@ def declare(
             "source": SOURCE,
             "alias": alias,
             "lease_event": lease.event,
+            "nonce": nonce,
             "by": "operator" if operator else by,
             "text": f"alias {alias} declared for the holder of {item} ({lease.holder}) "
             f"by {'the operator' if operator else by}",
@@ -109,6 +112,7 @@ def declare(
                 "alias": alias,
                 "lease_event": lease.event,
                 "revoked": True,
+                "revokes": nonce,
                 "text": f"alias {alias} for {item} lost a concurrent declaration and is revoked",
             },
         )
@@ -143,11 +147,11 @@ def _bound(events, leases, alias: str) -> str:
     if any(e.agent == alias and e.kind == "lease.acquired" for e in events):
         return ""
     notes = list(_alias_notes(events, alias))
-    revoked = {(e.agent, d.get("lease_event")) for e, d in notes if d.get("revoked")}
+    revoked = {(e.agent, d.get("revokes")) for e, d in notes if d.get("revoked")}
     for e, d in notes:
         item = d.get("item")
         lease = leases.get(item) if isinstance(item, str) else None
-        if d.get("revoked") or (e.agent, d.get("lease_event")) in revoked:
+        if d.get("revoked") or (e.agent, d.get("nonce")) in revoked:
             continue
         if (
             lease
