@@ -192,3 +192,13 @@ def test_a_null_base_sha_is_blank(proj):
     st = _gates(proj, unit_tests=("partial", "r", {"baseline": base}))
 
     assert "None" not in "\n".join(EV.lines(st, _canon()))
+
+
+def test_a_baseline_that_could_not_be_measured_is_not_shown_as_clean(proj):
+    base = {"red": False, "why": "base X does not resolve", "still_failing": []}
+    st = _gates(proj, unit_tests=("unavailable", "r", {"baseline": base}))
+
+    text = "\n".join(EV.lines(st, _canon()))
+
+    assert "not compared" in text and "does not resolve" in text
+    assert "0 new" not in text
