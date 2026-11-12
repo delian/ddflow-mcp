@@ -950,3 +950,13 @@ def test_the_line_limit_counts_bytes_not_characters(tmp_path, conn):
     assert r["error"]["code"] == -32600 and "too large" in r["error"]["message"]
     assert c.call("ping", 3)["result"] == {}
     c.close()
+
+
+def test_read_line_reports_each_kind_of_oversize():
+    from ddflow.mcpshim import wire
+
+    assert wire.read_line(io.StringIO('{"a":1}\n'), 100) == ('{"a":1}\n', 0)
+    assert wire.read_line(io.StringIO(""), 100) == (None, 0)
+    assert wire.read_line(io.StringIO("x" * 20 + "\n"), 10) == ("", wire.OVERSIZE_DONE)
+    assert wire.read_line(io.StringIO("x" * 50), 10) == ("", wire.OVERSIZE_PENDING)
+    assert wire.read_line(io.StringIO("\u20ac" * 5 + "\n"), 10) == ("", wire.OVERSIZE_DONE)

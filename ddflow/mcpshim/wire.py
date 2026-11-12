@@ -58,7 +58,7 @@ def read_line(stream: Any, limit: int) -> tuple[str | None, int]:
     if not line:
         return None, 0
     complete = line.endswith("\n")
-    size = len(line) if isinstance(line, bytes) else len(line.encode("utf-8", "replace"))
+    size = len(line.encode("utf-8", "replace"))
     if size - complete > limit or (len(line) > limit and not complete):
         return "", OVERSIZE_DONE if complete else OVERSIZE_PENDING
     return line, 0
