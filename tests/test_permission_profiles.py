@@ -137,3 +137,11 @@ def test_a_path_through_a_value_that_is_not_a_table_fails_closed(tmp_path):
     with pytest.raises(ValueError):
         P.generate(tmp_path, h(FILES))
     assert json.loads(path.read_text()) == {"permissions": "ask"}
+
+
+def test_a_json_file_beside_one_in_an_unknown_format_is_not_called_ok(tmp_path):
+    (tmp_path / ".acme").mkdir()
+    allow = list(P.wanted(h(FILES)))
+    (tmp_path / ".acme/settings.json").write_text(json.dumps({"permissions": {"allow": allow}}))
+    mixed = '[autonomy]\nfiles = { ".acme/settings.json" = "json:permissions.allow", "x.toml" = "toml:a" }\n'
+    assert P.verify(tmp_path, h(mixed)).state == "unverified"
