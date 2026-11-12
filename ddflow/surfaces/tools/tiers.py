@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import DECLARED, TOOLS
+from .rare import RARE_TOOLS
 from .profiles import AUTO, DEFAULT_PROFILE, PROFILES, direct_tools, family_tools, profile_note
 
 # -- tool tiers -------------------------------------------------------------------------
@@ -79,7 +80,10 @@ def _declared(tier: str) -> frozenset[str]:
 CORE_TOOLS = _LEGACY_CORE | _declared("core")
 STANDARD_EXTRA_TOOLS = _LEGACY_STANDARD | _declared("standard")
 FULL_ONLY_TOOLS = _LEGACY_FULL | _declared("all")
-DEFAULT_TIER = "all"
+DEFAULT_TIER = "full"
+#: `[mcp].tools = full`: every tool flat, the rarely used ones (`rare.RARE_TOOLS`) included. A
+#: choice beside the tiers, as the profiles are: `all` leaves those out of the list, never out of reach.
+FULL = "full"
 
 
 def tier_tools(tier: str) -> frozenset[str]:
@@ -93,6 +97,8 @@ def tier_tools(tier: str) -> frozenset[str]:
         return CORE_TOOLS
     if tier == "standard":
         return CORE_TOOLS | STANDARD_EXTRA_TOOLS
+    if tier == "all":
+        return frozenset(TOOLS) - RARE_TOOLS
     return frozenset(TOOLS)
 
 
@@ -118,7 +124,7 @@ def resolve_tier(repo: Path) -> str:
     #: A config that cannot be read is the default (`auto`); a value this version does not know
     #: is the newer release's, and lists everything.
     tier = (cfg.mcp.tools if cfg is not None else AUTO).strip().lower() or AUTO
-    return tier if tier in (*TIERS, *PROFILES, AUTO) else DEFAULT_TIER
+    return tier if tier in (*TIERS, *PROFILES, AUTO, FULL) else DEFAULT_TIER
 
 
 def resolve_output_schemas(repo: Path) -> bool:
@@ -135,10 +141,10 @@ def tier_note(tier: str, *, names: bool = True) -> str:
         tier = DEFAULT_PROFILE
     if tier in PROFILES:
         return profile_note(tier, len(set(TOOLS) | set(family_tools("families"))))
-    if tier not in TIERS or tier == "all":
+    if tier not in TIERS:
         return ""
     hidden = sorted(set(TOOLS) - tier_tools(tier))
-    wider = "`standard` or `all`" if tier == "core" else "`all`"
+    wider = {"core": "`standard`, `all` or `full`", "standard": "`all` or `full`"}.get(tier, "`full`")
     head = (
         f"This connection lists the `{tier}` tool tier ({len(TOOLS) - len(hidden)} of "
         f"{len(TOOLS)} tools). The other {len(hidden)} are NOT in `tools/list` but are "

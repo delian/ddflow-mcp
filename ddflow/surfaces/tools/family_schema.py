@@ -18,6 +18,7 @@ from typing import Any, NamedTuple
 from ..registry import AS_AGENT, AS_AGENT_SPEC, Param, params_schema
 from . import DECLARED, TOOLS
 from .families import FAMILIES, Family
+from .rare import RARE_TOOLS
 
 __all__ = (
     "family_entry",
@@ -74,6 +75,13 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
     return props
 
 
+def unlisted_arg(tool: str, arg: str, required: bool) -> bool:
+    """Whether the family listing leaves out ``arg`` of ``tool``: an OPTIONAL argument of a rarely
+    used tool (`rare.RARE_TOOLS`) is not advertised (the tool, its `--help` and `ddflow_help` have
+    it, and a call that passes it still works). A required argument and `action` are always listed."""
+    return tool in RARE_TOOLS and not required and arg != ACTION
+
+
 def _union(family: Family) -> dict[str, tuple[set[str], str]]:
     """``{argument: (types, description)}`` over the members, the longest description kept.
 
@@ -85,7 +93,9 @@ def _union(family: Family) -> dict[str, tuple[set[str], str]]:
     joined = _joined_params(family)
     union: dict[str, tuple[set[str], str]] = {}
     for act, tool in family.members.items():
-        for arg, (kind, text, _req) in member_props(tool).items():
+        for arg, (kind, text, req) in member_props(tool).items():
+            if unlisted_arg(tool, arg, req) and arg not in joined:
+                continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
                 union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
