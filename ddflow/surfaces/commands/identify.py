@@ -31,6 +31,9 @@ def _declare_alias(a, c: Ctx) -> int:
         operator=not ID.agent_marker(c.requested_agent),
         grace_s=c.cfg.lease.grace_s,
     )
+    if c.json:
+        emit_json({"alias": a.alias, "item": a.item, "declared": ok, "reason": why})
+        return OK if ok else REFUSED
     if not ok:
         print(f"refusing: {why}", file=sys.stderr)
         return REFUSED

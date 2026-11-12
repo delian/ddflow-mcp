@@ -72,6 +72,11 @@ def declare(
         return False, f"{alias} is already the holder's own name"
     if any(h.holder == alias for h in leases.values()):
         return False, f"{alias} is the name of a lane that holds a lease: it cannot be an alias"
+    if any(e.agent == alias and e.kind == "lease.acquired" for e in events):
+        return (
+            False,
+            f"{alias} has held a lease as itself: a lane's name cannot be an alias",
+        )
     other = _bound(events, leases, alias)
     if other and other != lease.holder:
         return False, f"{alias} is already an alias of another lease ({other})"
@@ -108,6 +113,8 @@ def _live_leases(events, grace_s: int):
 def _bound(events, leases, alias: str) -> str:
     """The holder ``alias`` is declared an alias of by a note the log still stands behind: a
     live lease whose granting event the note names, authored by that lease's holder."""
+    # A name that ever held a lease is a lane, not an alias (a mapped alias acts as the holder).
+    acted = any(e.agent == alias and e.kind == "lease.acquired" for e in events)
     for e in events:
         d = e.data if isinstance(e.data, dict) else {}
         if e.kind != "session.note" or d.get("source") != SOURCE or d.get("alias") != alias:
@@ -120,7 +127,7 @@ def _bound(events, leases, alias: str) -> str:
             and d.get("lease_event") == lease.event
             and e.agent == lease.holder
         ):
-            return lease.holder
+            return "" if acted else lease.holder  # the EARLIEST valid declaration wins
     return ""
 
 

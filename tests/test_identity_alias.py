@@ -238,3 +238,68 @@ def test_a_declaration_is_journalled_with_its_author(two_lanes):
         )
         == 1
     )
+
+
+def _seed_more(repo):
+    EventLog(repo, "seed").append(
+        "task.added", "T3", {"parent": "P1", "title": "T3", "globs": ["t3/*"]}
+    )
+
+
+def test_a_name_that_has_acted_as_itself_cannot_be_an_alias(two_lanes):
+    _seed_more(two_lanes)
+    _claim(two_lanes, "T3", "idle-lane")
+    LC.release(two_lanes, "T3", agent="idle-lane")  # idle now, but a lane with a history
+    ok, msg = _declare(two_lanes, "T1", "idle-lane", by="lane-a")
+    assert not ok and "held a lease" in msg
+    assert _who(two_lanes, "idle-lane").id == "idle-lane"
+
+
+def test_a_name_that_acted_before_a_forced_note_is_never_mapped(two_lanes):
+    _seed_more(two_lanes)
+    _claim(two_lanes, "T3", "idle-lane")
+    LC.release(two_lanes, "T3", agent="idle-lane")
+    st = fold(EventLog(two_lanes, "r").read_all())
+    EventLog(two_lanes, "lane-a").append(
+        "session.note",
+        "T1",
+        {"item": "T1", "source": AL.SOURCE, "alias": "idle-lane",
+         "lease_event": st.items["T1"].lease.event, "text": "forced"},
+    )  # fmt: skip
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "idle-lane.json").write_text("{}")
+    assert _who(two_lanes, "idle-lane").id == "idle-lane"
+
+
+def test_two_racing_declarations_resolve_to_the_earliest(two_lanes):
+    st = fold(EventLog(two_lanes, "r").read_all())
+    for holder, item in (("lane-a", "T1"), ("lane-b", "T2")):
+        EventLog(two_lanes, holder).append(
+            "session.note",
+            item,
+            {"item": item, "source": AL.SOURCE, "alias": "bot",
+             "lease_event": st.items[item].lease.event, "text": "race"},
+        )  # fmt: skip
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "bot.json").write_text("{}")
+    assert _who(two_lanes, "bot").id == "lane-a"
+
+
+def test_the_cli_json_form_is_json(two_lanes):
+    code, out, err = run_cli(
+        two_lanes, "--json", "identify", "--alias", "shell-a", "--item", "T1", agent="lane-a"
+    )
+    assert code == 0 and json.loads(out)["declared"] is True, out + err
+    code, out, err = run_cli(
+        two_lanes, "--json", "identify", "--alias", "shell-x", "--item", "T2", agent="lane-a"
+    )
+    assert code == 3 and json.loads(out)["declared"] is False, out + err
+
+
+def test_a_name_that_only_ran_commands_may_be_aliased(two_lanes):
+    """The COMP-ids case: the shell's derived name acted (notes, prompts) before anyone aliased it."""
+    EventLog(two_lanes, "shell-a").append("session.note", "T1", {"item": "T1", "text": "hi"})
+    assert _declare(two_lanes, "T1", "shell-a", by="lane-a")[0]
+    assert _who(two_lanes, "shell-a").id == "lane-a"
