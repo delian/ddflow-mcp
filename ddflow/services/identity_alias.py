@@ -80,6 +80,9 @@ def declare(
     other = _bound(events, leases, alias)
     if other and other != lease.holder:
         return False, f"{alias} is already an alias of another lease ({other})"
+    d = alias_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    replace_text(d / f"{alias}.json", "{}", fsync=False)  # the index entry, no authority
     EventLog(repo, lease.holder).append(
         "session.note",
         item,
@@ -93,9 +96,6 @@ def declare(
             f"by {'the operator' if operator else by}",
         },
     )
-    d = alias_dir(repo)
-    d.mkdir(parents=True, exist_ok=True)
-    replace_text(d / f"{alias}.json", "{}", fsync=False)  # the index entry, no authority
     return True, ""
 
 
@@ -136,7 +136,7 @@ def mapped(repo: Path | str, name: str, *, grace_s: int = 0) -> str:
     or a name that is itself a live holder). Reads the log only when an index entry for
     ``name`` exists, so a project with no aliases pays one file check."""
     repo = Path(repo)
-    if not name or not is_valid(name) or not (alias_dir(repo) / f"{name}.json").exists():
+    if not name or not is_valid(name) or not (alias_dir(repo) / f"{name}.json").is_file():
         return ""
     events = EventLog(repo, "alias-check").read_all()
     leases = _live_leases(events, grace_s)

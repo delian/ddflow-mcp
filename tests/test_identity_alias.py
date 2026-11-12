@@ -303,3 +303,13 @@ def test_a_name_that_only_ran_commands_may_be_aliased(two_lanes):
     EventLog(two_lanes, "shell-a").append("session.note", "T1", {"item": "T1", "text": "hi"})
     assert _declare(two_lanes, "T1", "shell-a", by="lane-a")[0]
     assert _who(two_lanes, "shell-a").id == "lane-a"
+
+
+def test_a_failed_index_write_leaves_no_authority_behind(two_lanes):
+    d = AL.alias_dir(two_lanes)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "evil.json").mkdir()  # the index path is a directory: the write fails
+    with pytest.raises(OSError):
+        _declare(two_lanes, "T1", "evil", by="lane-a")
+    assert not [e for e in EventLog(two_lanes, "r").read_all() if e.data.get("alias") == "evil"]
+    assert _who(two_lanes, "evil").id == "evil"
