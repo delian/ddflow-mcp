@@ -264,10 +264,10 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
         targets = [x for x in merged.values() if x.id in adopted]
     found = [f for h in targets for f in _findings(repo, h)]
     unchecked = [h.id for h in targets if PERM.verify(repo, h).state == "unverified"]
+    note = f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
     if not found:
         msg = f"{len(targets)} harness(es) checked: nothing is broken"
-        if unchecked:
-            msg += f"; unattended permissions NOT VERIFIED for: {', '.join(unchecked)}"
+        msg += f"; {note}" if note else ""
         return O.ok("harness_doctor", findings=[], message=msg, permissions_unverified=unchecked)
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
@@ -277,7 +277,7 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
         kind="harness_doctor",
         data={
             "findings": found,
-            "message": "\n".join(lines),
+            "message": "\n".join([*lines, *([note] if note else [])]),
             "permissions_unverified": unchecked,
         },
         exit=O.FAIL,

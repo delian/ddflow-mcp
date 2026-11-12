@@ -57,3 +57,14 @@ def test_not_verified_is_listed_apart_never_as_fine(repo):
     out = harness_view(repo, what="doctor", id="acmex")
     assert "acmex" in out.data["permissions_unverified"]
     assert "NOT VERIFIED" in out.data["message"] or out.data["findings"]
+
+
+def test_a_failing_doctor_still_names_the_not_verified_agents(repo, monkeypatch):
+    (repo / LOCAL).mkdir(parents=True, exist_ok=True)
+    (repo / LOCAL / "acmex.toml").write_text(DESC + "[autonomy]\nnone = true\n", encoding="utf-8")
+    other = DESC.replace("acmex", "acmey").replace("rank = 99", "rank = 98")
+    (repo / LOCAL / "acmey.toml").write_text(other, encoding="utf-8")
+    monkeypatch.setattr("ddflow.api.harness.AD.adopted_agents", lambda _repo: ["acmex", "acmey"])
+    out = harness_view(repo, what="doctor")
+    assert out.exit != 0 and out.data["permissions_unverified"] == ["acmey"]
+    assert "NOT VERIFIED for: acmey" in out.data["message"]
