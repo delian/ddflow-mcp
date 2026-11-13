@@ -114,6 +114,33 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
     return O.ok("lanes", **data)
 
 
+def _brief_view(data: dict, ledger, lane: str, events, st, cfg, at: float, offer) -> O.Outcome:
+    """`view=brief`: one lane's whole first prompt (a lane past the window is found in the fleet)."""
+    found = LN.find(ledger, lane) if lane else None
+    if found is None and lane:  # `lanes resume` offers this for an agent past the window
+        found = LN.find(FR.ledger(events, st, cfg, at, offer), lane)
+    if found is None:
+        names = ", ".join(LN.safe(ln.name) for ln in ledger) or "none active"
+        return O.failed(
+            "lanes", f"no lane {LN.safe(lane)!r} (or not one): lanes are {names}", **data
+        )
+    brief = LN.lane_brief(found, st, cfg, ledger)
+    return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
+
+
+def _advise_view(data: dict, ledger, log, st, cfg, events, at: float, limit) -> O.Outcome:
+    """`view=advise`: the moves, most urgent first."""
+    cap = cfg.lanes.advise_max
+    cycles, alarms = wait_report(log, st, cfg, events, at)
+    moves = wait_moves(LN.advise(ledger, limit, max_moves=cap), cycles, alarms, cap)
+    data["moves"] = [m.as_dict() for m in moves]
+    data["text"] = LN.render_advice(moves)
+    data["limit"] = {"limit": limit.limit, "mode": limit.mode, "reason": limit.reason}
+    if not moves:
+        return O.nothing("lanes", "no lane needs a move", **data)
+    return O.ok("lanes", **data)
+
+
 def lanes(
     repo: Path,
     *,
@@ -162,26 +189,9 @@ def lanes(
             data, view=view, lane=lane, events=events, st=st, cfg=cfg, now=at, plan=offer
         )
     if view == "brief":
-        found = LN.find(ledger, lane) if lane else None
-        if found is None and lane:  # `lanes resume` offers this for an agent past the window
-            found = LN.find(FR.ledger(events, st, cfg, at, offer), lane)
-        if found is None:
-            names = ", ".join(LN.safe(ln.name) for ln in ledger) or "none active"
-            return O.failed(
-                "lanes", f"no lane {LN.safe(lane)!r} (or not one): lanes are {names}", **data
-            )
-        brief = LN.lane_brief(found, st, cfg, ledger)
-        return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
+        return _brief_view(data, ledger, lane, events, st, cfg, at, offer)
     if view == "advise":
-        cap = cfg.lanes.advise_max
-        cycles, alarms = wait_report(log, st, cfg, events, at)
-        moves = wait_moves(LN.advise(ledger, limit, max_moves=cap), cycles, alarms, cap)
-        data["moves"] = [m.as_dict() for m in moves]
-        data["text"] = LN.render_advice(moves)
-        data["limit"] = {"limit": limit.limit, "mode": limit.mode, "reason": limit.reason}
-        if not moves:
-            return O.nothing("lanes", "no lane needs a move", **data)
-        return O.ok("lanes", **data)
+        return _advise_view(data, ledger, log, st, cfg, events, at, limit)
     roster = LN.select_roster(ledger, cfg, show_all=show_all)
     data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
     data.update(roster.counts())
