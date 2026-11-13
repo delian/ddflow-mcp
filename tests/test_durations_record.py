@@ -116,6 +116,15 @@ def test_malformed_store_rows_are_dropped_not_fatal(tmp_path):
     assert "a" not in tests and "b" not in tests and tests["c"]["s"] == [1.0]
 
 
+def test_a_boolean_counter_is_not_an_integer_counter(tmp_path):
+    D.path(tmp_path).parent.mkdir(parents=True)
+    D.path(tmp_path).write_text(
+        '{"schema":"durations@1","run":1,"tests":{"a":{"s":[1],"at":true}},"files":{}}'
+    )
+    assert D.load(tmp_path)["tests"]["a"]["at"] == 0
+    assert D.load(tmp_path)["tests"]["a"]["at"] is not True
+
+
 def test_a_stage_without_a_report_is_counted_not_hidden(tmp_path):
     with D.capturing(tmp_path, cfg(), gate="ci") as cap:
         first, _second = D.stage_env(), D.stage_env()

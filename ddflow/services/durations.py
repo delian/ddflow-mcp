@@ -55,7 +55,10 @@ def _clean_rows(rows: dict[str, Any]) -> dict[str, Any]:
             isinstance(x, int | float) and not isinstance(x, bool) for x in samples
         ):
             at = row.get("at")
-            out[str(key)] = {"s": samples, "at": at if isinstance(at, int) else 0}
+            out[str(key)] = {
+                "s": samples,
+                "at": at if isinstance(at, int) and not isinstance(at, bool) else 0,
+            }
     return out
 
 
