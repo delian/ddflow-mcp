@@ -115,3 +115,13 @@ def test_an_unknown_row_is_not_covered_by_the_definition_kind_exemption():
 def test_an_exemption_without_a_task_id_is_reported(monkeypatch):
     monkeypatch.setitem(P.EXEMPT, ("@engine", "append"), "TODO: fix")
     assert any("names a task" in p for p in P.audit({}))
+
+
+def test_a_declining_kind_does_not_hold_a_global_exemption_open(rows, monkeypatch):
+    monkeypatch.setattr(P, "EXEMPT", {("@engine", "append"): "RP-gap-append-verb: x"})
+    done = {
+        n: {**r, "append": "declined: no" if n == "rule" else True}
+        for n, r in rows.items()
+        if n in R.KINDS
+    }
+    assert any("exempts append" in p for p in P.audit({**rows, **done}))

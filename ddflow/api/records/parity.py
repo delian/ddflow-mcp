@@ -297,7 +297,7 @@ def _has_tool(name: str) -> bool:
 
 def legacy_row(row: Legacy) -> dict[str, bool | str]:
     out: dict[str, bool | str] = {
-        cap: cap in row.cli and has_command(*_split(row.cli[cap])) for cap in CAPABILITIES
+        cap: cap in row.cli and has_command(*row.cli[cap]) for cap in CAPABILITIES
     }
     out["search"] = row.search is not None and row.search in _search_kinds()
     out["recall"] = row.recall is not None and row.recall in _recall_tables()
@@ -307,10 +307,6 @@ def legacy_row(row: Legacy) -> dict[str, bool | str]:
     out["correct"] = has_command(("correct",))
     out["agent_permission"] = out["correct"]
     return out
-
-
-def _split(probe: tuple[tuple[str, ...], str]) -> tuple[tuple[str, ...], str]:
-    return probe
 
 
 def undeclared_def_kinds() -> list[str]:
@@ -388,8 +384,13 @@ def _exact(name: str, cap: str) -> bool:
     return any((scope, cap) in EXEMPT for scope in scopes(name) if scope != "@engine")
 
 
-def _has(row: dict[str, bool | str], cap: str) -> bool:
-    return row.get(cap) is True
+def _engine_done(rows: dict[str, dict[str, bool | str]], cap: str) -> bool:
+    """Whether every declared kind that does not decline ``cap`` has it (a kind that declines
+    the verb with a reason is not waiting for the engine), and every declared kind is in rows."""
+    if not all(n in rows for n in KINDS):
+        return False
+    open_ = [rows[n][cap] for n in KINDS if not isinstance(rows[n].get(cap), str)]
+    return bool(open_) and all(v is True for v in open_)
 
 
 def _stale_scope(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -> str:
@@ -399,7 +400,7 @@ def _stale_scope(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -
         gone = scope.split(":", 1)[1] not in legacy
         return f"exemption {scope} names a legacy row that is gone" if gone else ""
     if scope == "@engine":
-        done = cap != "*" and all(n in rows and _has(rows[n], cap) for n in KINDS)
+        done = cap != "*" and _engine_done(rows, cap)
         return f"@engine exempts {cap}, which every declared kind now has" if done else ""
     if scope == "@defs" and not undeclared_def_kinds():
         return "@defs exempts nothing: every definition kind is declared"
