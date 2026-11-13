@@ -36,6 +36,7 @@ from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
+    _bring_local_files,
     _in_leased_tree,
     _is_items_tree,
     _recorded_tree,
@@ -124,17 +125,6 @@ def _undo_claim(log, item: str, held_before: bool, note: str) -> None:
     """
     if not held_before:
         L.release(log, item, note=note)
-
-
-def _bring_local_files(repo: Path, cfg, wt: W.Worktree | None) -> None:
-    """`[worktree].local_files` into the tree a claim bound, however it was bound.
-
-    Not only `W.create`'s tree: an adopted harness tree and the item's own tree rebound
-    on a re-claim are checkouts too, missing the same git-ignored files (bug
-    B41902e229d). The copy never overwrites, so a second pass over a tree is harmless.
-    """
-    if wt is not None and not wt.local_files:
-        wt.local_files = W.copy_local_files(repo, wt.path, cfg.worktree.local_files)
 
 
 class _Bound(NamedTuple):
