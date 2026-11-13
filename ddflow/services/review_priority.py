@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import clock as _clock
+from ..infra.fsio import atomic_write
 from .review import UNAVAILABLE, Reviewer, ReviewResult
 
 #: Reasons that are the caller's, not the reviewer's: another reviewer cannot help.
@@ -75,11 +76,6 @@ def order(
     return chain, [r for r in revs if r.name not in names]
 
 
-def failed_over(res: ReviewResult) -> bool:
-    """Did the reviewer fail to answer? Only UNAVAILABLE, never a verdict (REVIEWED/ERROR/PARTIAL)."""
-    return res.status == UNAVAILABLE and not res.reason.startswith(NOT_THE_REVIEWERS)
-
-
 class CoolDowns:
     """Reviewer name -> epoch seconds until which it is skipped; a file, so a later gate run
     skips a reviewer a former run found down. Unreadable or unwritable = no memory, no error."""
@@ -97,7 +93,7 @@ class CoolDowns:
     def _save(self, data: dict[str, float]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data))
+            atomic_write(self.path, json.dumps(data))
         except OSError:
             pass
 
