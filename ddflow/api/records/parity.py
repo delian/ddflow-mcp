@@ -396,7 +396,7 @@ def _stale_scope(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -
         gone = scope.split(":", 1)[1] not in legacy
         return f"exemption {scope} names a legacy row that is gone" if gone else ""
     if scope == "@engine":
-        done = cap != "*" and all(_has(rows[n], cap) for n in KINDS if n in rows)
+        done = cap != "*" and all(n in rows and _has(rows[n], cap) for n in KINDS)
         return f"@engine exempts {cap}, which every declared kind now has" if done else ""
     if scope == "@defs" and not undeclared_def_kinds():
         return "@defs exempts nothing: every definition kind is declared"

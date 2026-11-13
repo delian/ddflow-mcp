@@ -98,3 +98,9 @@ def test_a_declared_kind_is_read_from_its_descriptor_not_its_legacy_probes(monke
 
 def test_audit_accepts_a_partial_matrix(rows):
     assert isinstance(P.audit({"rule": rows["rule"]}), list)
+
+
+def test_a_partial_matrix_proves_no_global_exemption_stale(rows):
+    full = {c: True for c in P.CAPABILITIES}
+    assert not any("exempts" in p for p in P.audit({"gate": full}))
+    assert not any("@engine exempts" in p for p in P.audit({"risk": full}))
