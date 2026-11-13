@@ -109,7 +109,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "globs",
-                help="Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; the phase's dependencies are INHERITED by every task in it.",
+                help="Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; the phase's needs bind the phase itself; its tasks inherit them only with --needs-apply tasks (or a task's inherit flag).",
                 cli_help=GLOBS_HELP,
                 action=_Globs,
             ),

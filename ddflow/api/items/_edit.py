@@ -17,6 +17,7 @@ import ddflow.api.item_moves as IM
 from ddflow.api import items as _items
 
 from ...core import globspec as GS
+from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import schedule as SCH
 from ...core.flow import line_order
@@ -264,7 +265,9 @@ def _adjust_list(it, edit: ItemEdit, fields: dict[str, Any], name: str) -> None:
 
 def _scope_refusal(it, edit: ItemEdit) -> O.Outcome | None:
     """`needs_apply` is a phase's flag and `inherit` a task's: the failure naming the other."""
-    if edit.needs_apply is not None and it.kind != "phase":
+    if edit.needs_apply is not None and edit.needs_apply not in GN.NEEDS_APPLY:
+        msg = f"needs_apply must be one of {', '.join(GN.NEEDS_APPLY)}, not {edit.needs_apply!r}"
+    elif edit.needs_apply is not None and it.kind != "phase":
         msg = "needs_apply is a phase's flag; a task opts in with inherit"
     elif edit.inherit is not None and it.kind == "phase":
         msg = "inherit is a task's flag; a phase uses needs_apply"

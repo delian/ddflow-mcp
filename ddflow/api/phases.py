@@ -69,6 +69,10 @@ def phase_lift(
             ),
             agent=agent,
         )
-        did = str(dec.data.get("id", "")) if dec.ok else ""
+        if not dec.ok:
+            return O.failed(
+                KIND, f"the lift's decision could not be recorded: {dec.reason}", id=item
+            )
+        did = str(dec.data.get("id", ""))
     log.append(KIND, item, {"need": need, "reason": reason, "undo": undo, "decision": did})
     return O.ok(KIND, id=item, need=need, why=reason, undo=undo, decision=did)

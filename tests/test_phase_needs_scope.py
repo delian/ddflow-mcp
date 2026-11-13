@@ -38,7 +38,7 @@ def test_opt_in_phase_tasks_inherit(repo):
     ready, plan = _ready(repo)
     assert "P2.T1" not in ready
     b = {x["item"]: x for x in plan["blocked"]}["P2.T1"]
-    assert "P1" in b["waiting_on"] and "P2" in b["detail"], b
+    assert "P1" in b["waiting_on"] and "inherited from P2" in b["detail"], b
 
 
 def test_task_inherit_flag_opts_in(repo):
