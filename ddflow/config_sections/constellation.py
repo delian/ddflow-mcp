@@ -4,12 +4,16 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from ._docs import declare, knob
 
 TRUSTS = ("own", "org", "external")
+#: A constellation or member name: it is part of the member's id (`<constellation>.<name>`), so
+#: letters, digits, '_' and '-' only, and no leading '-'. `core.constellation` validates with it too.
+NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
 
 def _manifest_path(v: Any) -> str:
@@ -23,8 +27,8 @@ def _manifest_path(v: Any) -> str:
 
 
 def _name(v: Any) -> str:
-    ok = isinstance(v, str) and v and all(c.isalnum() or c in "_-" for c in v)
-    return "" if ok else "must be a name: letters, digits, '_' and '-'"
+    ok = isinstance(v, str) and NAME_PATTERN.fullmatch(v)
+    return "" if ok else "must be a name: letters, digits, '_' and '-', not starting with '-'"
 
 
 def _count(v: Any) -> str:

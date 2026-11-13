@@ -275,3 +275,26 @@ def test_sync_does_not_say_agree_while_a_conflict_stands(repo):
 def test_a_backslash_manifest_path_is_refused():
     with pytest.raises(InvalidValue):
         Config.check({"constellation": {"manifest": "\\\\server\\share\\c.toml"}})
+
+
+@pytest.mark.parametrize(
+    "remote",
+    ["https://ghp_abcdef123456@github.com/org/r.git", "HTTPS://tok@example.com/r.git"],
+)
+def test_a_token_in_an_http_remote_is_a_credential(repo, remote):
+    assert "credential" in _add(repo, remote=remote).reason
+    assert (
+        _add(repo, remote="ssh://git@example.com/org/r.git").exit == O.OK
+    )  # a login, not a secret
+
+
+def test_the_default_name_knob_cannot_name_what_a_member_cannot(repo):
+    with pytest.raises(InvalidValue):
+        Config.check({"constellation": {"default_name": "-foo"}})
+
+
+def test_the_sync_text_says_what_it_left_alone(repo):
+    _add(repo)  # an ssh remote the log redacted
+    (repo / FILE).unlink()
+    _code, out, _ = run_cli(repo, "constellation", "sync", agent="a")
+    assert "unrestorable" in out and "add" in out

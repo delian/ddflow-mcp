@@ -50,10 +50,14 @@ def _text(out, a) -> str | None:
             for e in data["entries"]
         )
     if "recorded" in data:
-        return "; ".join(
-            f"{k} {', '.join(data[k]) or '-'}"
-            for k in ("recorded", "updated", "restored", "conflicts")
-        )
+        keys = ("recorded", "updated", "restored", "conflicts", "unrestorable")
+        lines = [f"{k} {', '.join(data[k]) or '-'}" for k in keys if data.get(k) or k in keys[:3]]
+        if data.get("conflicts") or data.get("unrestorable"):
+            lines.append(
+                "conflicts: retired in the log, still in the file; unrestorable: only in the log "
+                "with a remote it redacted. `ddflow constellation remove` or `add` it again."
+            )
+        return "; ".join(lines)
     return out.reason or None
 
 
@@ -83,6 +87,7 @@ COMMANDS: tuple[Command, ...] = (
             "updated",
             "restored",
             "conflicts",
+            "unrestorable",
             "reason",
         ),
         render=_text,
