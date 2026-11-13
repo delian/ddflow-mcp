@@ -69,12 +69,14 @@ def decide(
     shown = ready[: max(1, min(free, max_items))]
     text = _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
     if max_chars and len(text) > max_chars:
-        text = text[: max(0, max_chars - 3)] + "..."
+        text = text[:max_chars] if max_chars <= 3 else text[: max_chars - 3] + "..."
     fp = hashlib.sha256(text.encode()).hexdigest()[:16]
     if fp == state.get("fp"):
         return "", state
     last = state.get("at")
-    if state.get("fp") and isinstance(last, (int, float)) and now - last < cooldown_s:
+    # The cool-down runs from the last line SHOWN, so a quiet moment in between (which only
+    # clears the fingerprint) does not reset it and let a flickering plan speak every prompt.
+    if isinstance(last, (int, float)) and now - last < cooldown_s:
         return "", state
     return text, {"fp": fp, "at": now}
 

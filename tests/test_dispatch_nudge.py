@@ -8,13 +8,12 @@ and a failure inside the nudge never reaches the session.
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-import importlib
 
 from ddflow.config import Config
 from ddflow.services.dispatch import nudge as N
@@ -151,8 +150,23 @@ def test_dry_run_computes_no_nudge(tmp_path, monkeypatch):
     assert not called
 
 
-@pytest.mark.parametrize("knob", ["nudge", "nudge_cooldown_s", "nudge_max_chars", "nudge_max_items"])
+@pytest.mark.parametrize(
+    "knob", ["nudge", "nudge_cooldown_s", "nudge_max_chars", "nudge_max_items"]
+)
 def test_knobs_are_declared_and_documented(knob):
     from ddflow.config import KNOB_DOCS
 
     assert f"dispatch.{knob}" in KNOB_DOCS
+
+
+def test_quiet_moment_does_not_reset_the_cooldown():
+    _, st = _decide(_data(1, ("a",)))
+    _, st = _decide(_data(0, ()), st, now=1000.0 + 5)  # quiet: clears the fingerprint only
+    text, _ = _decide(_data(1, ("b",)), st, now=1000.0 + 10)
+    assert text == ""
+
+
+@pytest.mark.parametrize("cap", [1, 2, 3])
+def test_tiny_max_chars_is_never_exceeded(cap):
+    text, _ = _decide(_data(1, ("abcdef",)), max_chars=cap)
+    assert len(text) == cap

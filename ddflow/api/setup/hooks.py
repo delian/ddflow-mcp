@@ -228,7 +228,9 @@ def _on_session_start(repo: Path, agent: str, p, plan, *, dry_run: bool = False)
         return _HookResult(result="not injectable")
     out = _session_start(repo, agent, _synth_stdin(p), dry_run=dry_run)
     hint = "" if dry_run else N.for_hook(repo, "session_start", agent)
-    return _HookResult(context="\n".join(filter(None, (out.data["message"], hint))), result="injected")
+    return _HookResult(
+        context="\n".join(filter(None, (out.data["message"], hint))), result="injected"
+    )
 
 
 def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
