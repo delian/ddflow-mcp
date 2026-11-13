@@ -254,7 +254,7 @@ def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
 def _failed_rebase(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
     """A rebase git stopped: the conflicting files are named and the rebase aborted, which
     puts the branch back exactly as it was. Never resolved."""
-    if _rebasing(tree) is False:  # git refused before it began: nothing to abort
+    if _rebasing(tree) is not True:  # git refused before it began (or cannot say): nothing to abort
         return _stop(out, "refused", detail=r.err or r.out)
     files = G.unmerged(tree) or []
     aborted = W.git(tree, "rebase", "--abort")
