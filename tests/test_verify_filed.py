@@ -189,3 +189,31 @@ def test_the_docs_name_the_command_and_every_knob():
     for knob in ("filed_needs_match", "filed_max_records", "no_claim_phrases"):
         assert knob in topic
     assert "ddflow verify-filed" in readme and "ddflow verify-filed" in topic
+
+
+def test_a_bare_string_is_one_id_and_one_tag_not_its_letters():
+    exps = VF.expectations("A1", tags="wave:1")
+    assert exps == [{"id": "A1", "tags": ["wave:1"]}]
+
+
+def test_a_non_string_kind_is_a_manifest_error_not_a_crash():
+    with pytest.raises(VF.ManifestError):
+        VF.parse('[[record]]\nid = "T1"\nkind = ["bug"]\n', toml=True)
+
+
+def test_comma_separated_ids_in_one_string_are_split(filed):
+    from ddflow.surfaces.declared.verify_filed import _call
+
+    out = _call(filed, {"ids": "T1,T2,T9"}, "")
+    assert _status(out) == {"T1": "OK", "T2": "OK", "T9": "MISSING"}
+
+
+def test_the_documented_toml_example_is_read_as_records(filed, tmp_path):
+    topic = (
+        __import__("pathlib").Path(__file__).resolve().parents[1]
+        / "ddflow/templates/prompts/help/verify-filed.md"
+    ).read_text("utf-8")
+    block = topic.split("    [defaults]", 1)[1].split("\n\n", 1)[0]
+    text = "[defaults]" + block
+    exps = VF.parse(text, toml=True)
+    assert [e["id"] for e in exps] == ["T1"] and exps[0]["phase"] == "P-x"

@@ -323,6 +323,7 @@ def with_no_claim(
     growing output file is not recorded anywhere, so it is not probed: no pid, no claim."""
     out = []
     for lane in lanes:
+        lane = replace(lane, claim="")  # noqa: PLW2901 -- recomputed, never carried over
         hit = (
             _claims_background(st, lane, cfg.verify.no_claim_phrases)
             if lane.state in S.STOPPED

@@ -53,3 +53,13 @@ def test_the_phrases_are_a_knob_and_empty_turns_it_off():
     cfg.verify.no_claim_phrases = []
     (lane,) = LN.build(g.events, st, cfg, NOW, plan)
     assert lane.claim == ""
+
+
+def test_a_stale_claim_is_cleared_when_a_live_pid_is_found():
+    from ddflow.services.lanes.ledger import with_no_claim
+
+    g = _lane_log("waiting on background work")
+    (lane,), st, cfg = _build(g)
+    assert lane.claim
+    (again,) = with_no_claim([lane], st, cfg, probe=lambda item: True)
+    assert again.claim == ""

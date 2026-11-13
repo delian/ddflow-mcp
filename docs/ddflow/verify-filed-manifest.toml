@@ -27,7 +27,7 @@ id = "SEG-inflight-registry"
 kind = "task"
 phase = "P-segments"
 needs = ["RC-tree-result-cache"]
-tags = ["wave:0", "segments"]
+tags = ["wave:1", "segments"]
 
 [[record]]
 id = "SEG-durations-consumers"

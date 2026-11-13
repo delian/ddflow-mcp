@@ -114,6 +114,8 @@ def parse(text: str, *, toml: bool) -> list[dict[str, Any]]:
         if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or not rec["id"]:
             raise ManifestError(f"every record needs a string id; got {rec!r}")
         merged = {**defaults, **rec}
+        if "kind" in merged and not isinstance(merged["kind"], str):
+            raise ManifestError(f"record {rec['id']!r}: kind must be a string")
         unknown = sorted(set(merged) - _KNOWN)
         if unknown:
             raise ManifestError(
@@ -137,6 +139,8 @@ def expectations(
     ids: Iterable[str], *, kind: str = "", phase: str = "", tags: Iterable[str] = ()
 ) -> list[dict[str, Any]]:
     """The expectations of plain ids: each must exist, and carry what was asked for them all."""
+    ids = [ids] if isinstance(ids, str) else ids  # a bare string is one id, not its letters
+    tags = [tags] if isinstance(tags, str) else tags
     shared: dict[str, Any] = {}
     if kind:
         shared["kind"] = kind
