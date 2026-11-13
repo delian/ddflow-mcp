@@ -40,14 +40,22 @@ def test_exemptions_name_a_task():
         assert head and " " not in head and "-" in head, (key, why)
 
 
-def test_an_unlisted_gap_is_reported(rows):
+def test_an_unlisted_gap_is_reported(rows, monkeypatch):
+    monkeypatch.setattr(P, "EXEMPT", {})
     broken = {**rows, "risk": {**rows["risk"], "edit": False}}
     assert any("risk: lacks edit" in p for p in P.audit(broken))
 
 
-def test_a_stale_exemption_is_reported(rows):
+def test_a_stale_exemption_is_reported(rows, monkeypatch):
+    monkeypatch.setattr(P, "EXEMPT", {("@engine", "append"): "RP-gap-append-verb: x"})
     fixed = {n: {**r, "append": True} for n, r in rows.items() if n in R.KINDS}
-    assert any("append" in p for p in P.audit({**rows, **fixed}))
+    assert any("exempts append" in p or "has append" in p for p in P.audit({**rows, **fixed}))
+
+
+def test_recall_and_search_cells_are_booleans(rows):
+    for name in R.KINDS:
+        assert rows[name]["recall"] in (True, False), name
+        assert rows[name]["search"] in (True, False), name
 
 
 def test_declined_verbs_count_as_declared(rows):

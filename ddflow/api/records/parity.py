@@ -46,11 +46,15 @@ CAPABILITIES = (
     "change_feed",
     "context",
     "mcp",
+    "agent_permission",
 )
 
 #: Capabilities another lane is delivering: reported, never failed, in either state, so that
 #: the lane that merges it does not have to touch this list (`ddflow correct`, REC-correct-surface).
-PENDING = {"correct": "REC-correct-surface"}
+PENDING = {
+    "correct": "REC-correct-surface",
+    "agent_permission": "REC-correct-surface",
+}
 
 #: Capability -> the descriptor verb that provides it, for a declared kind.
 _VERB = {
@@ -280,6 +284,7 @@ def declared_row(name: str) -> dict[str, bool | str]:
     row["context"] = bool(kind.applies)
     row["mcp"] = kind.surfaced or _has_tool("ddflow_record")
     row["correct"] = has_command(("correct",))
+    row["agent_permission"] = row["correct"]
     return row
 
 
@@ -299,6 +304,7 @@ def legacy_row(row: Legacy) -> dict[str, bool | str]:
     for cap in ("export", "change_feed", "context", "correct"):
         out[cap] = False
     out["correct"] = has_command(("correct",))
+    out["agent_permission"] = out["correct"]
     return out
 
 
@@ -316,6 +322,7 @@ def legacy_def_row(name: str) -> dict[str, bool | str]:
     out: dict[str, bool | str] = dict.fromkeys(CAPABILITIES, False)
     out["search"] = name in _search_kinds()
     out["correct"] = has_command(("correct",))
+    out["agent_permission"] = out["correct"]
     return out
 
 
