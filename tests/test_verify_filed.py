@@ -225,3 +225,11 @@ def test_a_bug_expected_but_the_id_is_a_lesson_is_wrong_not_missing(filed):
     st.lessons["L-x"] = object()
     (v,) = VF.check(st, [{"id": "L-x", "kind": "bug"}]).verdicts
     assert v.status == "WRONG" and v.mismatches[0].found == "lesson"
+
+
+def test_a_work_item_expected_as_a_bug_is_wrong_kind_not_missing(filed):
+    (v,) = VF.check(_state(filed), [{"id": "T1", "kind": "bug"}]).verdicts
+    assert v.status == "WRONG" and (v.mismatches[0].expected, v.mismatches[0].found) == (
+        "bug",
+        "task",
+    )
