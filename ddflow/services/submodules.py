@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import shlex
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 
 from ..adapters import git_submodules as GS
 from ..infra import paths as P
-
-_ASIDE_TRIES = 100  # how many `.ddflow-strayN` names to try before giving up on a free one
 
 
 @dataclass(frozen=True)
@@ -50,9 +49,7 @@ class Problem:
         if self.kind == "pointer":
             return f"rm -- {q(str(where / '.git'))} && {init}"
         if self.kind == "stray":
-            aside = _aside(where)
-            target = q(str(aside)) if aside is not None else "<a free name>"
-            return f"mv -- {q(str(where))} {target} && {init}"
+            return f"mv -- {q(str(where))} {q(str(_aside(where)))} && {init}"
         if self.kind == "undeclared":
             return (
                 f"git -C {root} submodule add -- <url> {q(self.path)}  "
@@ -61,14 +58,14 @@ class Problem:
         return init
 
 
-def _aside(where: Path) -> Path | None:
-    """A free sibling name to move stray files to: `<name>.ddflow-stray`, `...2`, ...; None
-    when every one tried is taken (the caller then asks for a free name)."""
-    for n in range(1, _ASIDE_TRIES + 1):
+def _aside(where: Path) -> Path:
+    """A free sibling name to move stray files to: `<name>.ddflow-stray`, `...2`, ... Ends:
+    a directory holds finitely many names."""
+    for n in count(1):
         cand = where.with_name(f"{where.name}.ddflow-stray{n if n > 1 else ''}")
         if not (cand.exists() or cand.is_symlink()):
             return cand
-    return None
+    raise AssertionError("unreachable: count() does not end")
 
 
 def detect(repo: Path | str) -> list[Submodule] | None:

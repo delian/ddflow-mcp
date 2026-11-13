@@ -130,7 +130,7 @@ def test_files_without_a_git_entry_are_named_as_the_parents(repo):
     assert found.kind == "stray"
     assert f"mv -- {shlex.quote(str(tree / SUB))} " in found.fix(tree)
     (tree / f"{SUB}.ddflow-stray").mkdir()  # a taken name is not reused
-    assert f"{tree / SUB}.ddflow-stray2" in found.fix(tree)
+    assert shlex.quote(f"{tree / SUB}.ddflow-stray2") in found.fix(tree)
 
 
 # -- the claim: a cross-boundary lease is refused ---------------------------------------------
