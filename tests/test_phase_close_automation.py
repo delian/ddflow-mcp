@@ -59,7 +59,7 @@ def test_all_green_closes_with_one_event_carrying_the_evidence_summary(repo):
     assert out.exit == 0, (out.exit, out.reason)
     st = _state(repo)
     assert st.items["P1"].state == DONE
-    assert "every task's landing is reflected in main" in st.items["P1"].completion_evidence
+    assert "every DONE task's landing is reflected in main" in st.items["P1"].completion_evidence
 
 
 def test_dry_run_changes_nothing(repo):
@@ -81,4 +81,4 @@ def test_all_green_appends_exactly_one_completion_event(repo):
         e for e in EventLog(repo).read_all() if e.subject == "P1" and e.kind == "phase.completed"
     ]
     assert len(completions) == 1, completions
-    assert "every task's landing is reflected in main" in completions[0].data["evidence"]
+    assert "every DONE task's landing is reflected in main" in completions[0].data["evidence"]

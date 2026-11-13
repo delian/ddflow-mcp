@@ -23,6 +23,7 @@ from typing import Any
 from ..core import outcome as O
 from ..core.model import State, fold
 from . import phase_close_check as PC
+from . import phase_suite as PS
 
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote -- the
 # only kind it may ever complete" is exactly the set this command may close.
@@ -124,6 +125,9 @@ def close_worked(
     if err is not None:
         return err
     problems = [PC.non_ancestor(repo, t, base) for t in tasks]
+    suite = PS.missing(log.read_all(), st, phase_id)
+    if suite:
+        problems.append(suite)
     problems = [p for p in problems if p]
     if dry_run:
         return O.ok(
@@ -146,7 +150,7 @@ def close_worked(
     summary = PC.summary(tasks)
     forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
     evidence = (
-        f"closed a worked phase; every task's landing is reflected in {base} "
+        f"closed a worked phase; every DONE task's landing is reflected in {base} "
         f"({summary['done']} done, {summary['abandoned']} abandoned)"
         f"{forced}; the phase gate pipeline was not run"
     )
