@@ -227,16 +227,8 @@ def plan_edit(cfg, st, it, edit: ItemEdit) -> dict[str, Any] | O.Outcome:
         make = O.refused if isinstance(moved, IM.Refusal) else O.failed
         return make("item.updated", f"{it.id}: {moved}", id=it.id)
     fields.update(moved)
-    if edit.needs_apply is not None and it.kind != "phase":
-        return O.failed(
-            "item.updated",
-            f"{it.id}: needs_apply is a phase's flag; a task opts in with inherit",
-            id=it.id,
-        )
-    if edit.inherit is not None and it.kind == "phase":
-        return O.failed(
-            "item.updated", f"{it.id}: inherit is a task's flag; a phase uses needs_apply", id=it.id
-        )
+    if (scope := _scope_refusal(it, edit)) is not None:
+        return scope
     unchanged = _nothing_to_change(it, edit, fields)
     if unchanged:
         return O.nothing("item.updated", unchanged, id=it.id)
@@ -268,6 +260,17 @@ def _adjust_list(it, edit: ItemEdit, fields: dict[str, Any], name: str) -> None:
     if held is None:
         held = list(getattr(it, name))
     fields[name] = GS.adjust(held, add, rem)
+
+
+def _scope_refusal(it, edit: ItemEdit) -> O.Outcome | None:
+    """`needs_apply` is a phase's flag and `inherit` a task's: the failure naming the other."""
+    if edit.needs_apply is not None and it.kind != "phase":
+        msg = "needs_apply is a phase's flag; a task opts in with inherit"
+    elif edit.inherit is not None and it.kind == "phase":
+        msg = "inherit is a task's flag; a phase uses needs_apply"
+    else:
+        return None
+    return O.failed("item.updated", f"{it.id}: {msg}", id=it.id)
 
 
 def _nothing_to_change(it, edit: ItemEdit, fields: dict[str, Any]) -> str:
