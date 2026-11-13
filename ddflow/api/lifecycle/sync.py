@@ -65,6 +65,16 @@ def auto_sync(repo: Path, item: str, when: str, *, agent: str = "") -> O.Outcome
     )
 
 
+def note_on_claim(repo: Path, item: str, wt, agent: str) -> None:
+    """At a claim, bring a bound, EXISTING tree up to its base once (`[worktree] auto_sync`); a
+    conflict or a refusal leaves the tree as it was and is told in the claim's `sync_warn`."""
+    if wt is None or wt.created:
+        return
+    got = auto_sync(repo, item, "claim", agent=agent)
+    if got is not None and got.data.get("status") in ("conflict", "refused"):
+        wt.sync_note = f"auto-sync: {got.reason or got.data.get('text', '')}"
+
+
 def _sync_item(
     _log, cfg, st, repo: Path, it, *, check: bool, keep_local: bool, strategy: str = "merge"
 ) -> O.Outcome:
