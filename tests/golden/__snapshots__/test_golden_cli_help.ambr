@@ -18,7 +18,7 @@
 # ---
 # name: test_help[ddflow adopt]
   '''
-  usage: ddflow adopt [-h] [--agents AGENTS] [--docs DOCS] [--launch {auto,uvx,docker,python}] [--image IMAGE] [--refresh-docs]
+  usage: ddflow adopt [-h] [--agents AGENTS] [--docs DOCS] [--launch {auto,uvx,docker,python}] [--image IMAGE] [--refresh-docs] [--plan]
   
   options:
     -h, --help            show this help message and exit
@@ -34,6 +34,8 @@
     --refresh-docs        rewrite ONLY the driver docs, the AGENTS.md/CLAUDE.md blocks and the
                           agents' native rules from this ddflow's templates; leaves MCP launches,
                           hooks and command files alone (what `doctor` points to when drivers lag)
+    --plan                with --refresh-docs: report what it would rewrite without writing anything
+                          (a diff/plan mode)
   
   '''
 # ---
@@ -722,7 +724,7 @@
 # ---
 # name: test_help[ddflow complete]
   '''
-  usage: ddflow complete [-h] [--sha SHA] [--model MODEL] [--force] [--approval APPROVAL] [--changelog CHANGELOG] [--regression-test REGRESSION_TEST] [--lint-exempt LINT_EXEMPT] [--mutation-file MUTATION_FILE] [--mutation-old MUTATION_OLD] [--mutation-new MUTATION_NEW] [--mutation MUTATION] id
+  usage: ddflow complete [-h] [--sha SHA] [--model MODEL] [--force] [--approval APPROVAL] [--check] [--changelog CHANGELOG] [--regression-test REGRESSION_TEST] [--lint-exempt LINT_EXEMPT] [--mutation-file MUTATION_FILE] [--mutation-old MUTATION_OLD] [--mutation-new MUTATION_NEW] [--mutation MUTATION] id
   
   positional arguments:
     id
@@ -735,6 +737,8 @@
     --approval APPROVAL   an agent: 'request' files an approval request for overriding the unmet
                           conditions (the operator answers in chat), then the approval id; a failed
                           review gate is never lifted
+    --check               read-only: print the unmet conditions and what policy would grant; never
+                          completes (exit 1 = unmet, 2 = could not run)
     --changelog CHANGELOG
                           'Added: text' (Added|Changed|Deprecated|Removed|Fixed|Security), or skip /
                           internal to keep it out of the changelog; optional
@@ -755,6 +759,21 @@
     --mutation MUTATION   fix confined to test files: the mutation as JSON {"file","old","new"}, the
                           three mutation-file/-old/-new flags in one (as the MCP parameter); wins
                           when both forms are given
+  
+  '''
+# ---
+# name: test_help[ddflow completion]
+  '''
+  usage: ddflow completion [-h] [--yes] {bash,zsh,fish,install,uninstall} [{bash,zsh,fish}]
+  
+  positional arguments:
+    {bash,zsh,fish,install,uninstall}
+                          the shell to activate, or install/uninstall the activation block
+    {bash,zsh,fish}       for install/uninstall: the shell to edit (default bash)
+  
+  options:
+    -h, --help            show this help message and exit
+    --yes                 consent to write (never written silently)
   
   '''
 # ---
@@ -781,6 +800,27 @@
     --approval APPROVAL   with --set KEY VALUE: an agent's route (`request` files an operator
                           approval to answer anywhere, an approval id applies and records it); a
                           person configures directly
+  
+  '''
+# ---
+# name: test_help[ddflow correct]
+  '''
+  usage: ddflow correct [-h] --field FIELD [--text TEXT | --from-file FROM_FILE] --reason REASON [--kind KIND] [--secret] [--approval APPROVAL] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help            show this help message and exit
+    --field FIELD         the field to replace (body, title, summary, author_model, ...)
+    --text TEXT           the new text (or --from-file)
+    --from-file FROM_FILE
+                          read the new text from this file
+    --reason REASON       why it was wrong (required; never the old value)
+    --kind KIND           the record kind, when the id names more than one
+    --secret              the value may be a secret: keep digests of it out of the audit entry
+    --approval APPROVAL   an agent: 'request' files an approval request (the operator answers in
+                          chat), then the approval id; a person corrects directly
   
   '''
 # ---
@@ -1708,6 +1748,15 @@
   
   '''
 # ---
+# name: test_help[ddflow kill]
+  '''
+  usage: ddflow kill [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow lanes]
   '''
   usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator}] [lane]
@@ -2036,13 +2085,18 @@
 # ---
 # name: test_help[ddflow next]
   '''
-  usage: ddflow next [-h] [--phase PHASE] [--phase-only] [--kind {task,phase}] [--lane LANE] [--full] [--cursor CURSOR]
+  usage: ddflow next [-h] [--phase PHASE] [--phase-only] [--tag TAG] [--wave WAVE] [--ignore-cap] [--blocked] [--kind {task,phase}] [--lane LANE] [--full] [--cursor CURSOR]
   
   options:
     -h, --help           show this help message and exit
     --phase PHASE        limit to this phase; exit 1 if it names no phase or item
     --phase-only         with --phase: the phase's own ready items only (skip its ready blocking-
                          dependencies)
+    --tag TAG            only items carrying this tag (repeatable: all must match); exit 1 if no
+                         item carries it
+    --wave WAVE          shorthand for --tag wave:N
+    --ignore-cap         treat items held only by the parallelism cap as ready for this call
+    --blocked            list every blocked item, dependency-blocked ones too (text view)
     --kind {task,phase}
     --lane LANE          answer this idle lane: its best item and a note for claim
     --full               print everything: lift the default output caps ([output] max_rows,
@@ -2747,6 +2801,15 @@
   
   '''
 # ---
+# name: test_help[ddflow restart]
+  '''
+  usage: ddflow restart [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow review]
   '''
   usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [id ...]
@@ -3173,13 +3236,14 @@
 # ---
 # name: test_help[ddflow show]
   '''
-  usage: ddflow show [-h] id
+  usage: ddflow show [-h] [--history] id
   
   positional arguments:
     id
   
   options:
     -h, --help  show this help message and exit
+    --history   list every correction of the record, in order (default: the latest per field)
   
   '''
 # ---
@@ -3808,7 +3872,8 @@
       approvals           approval requests for operator-gated commands (a person answers)
       plan                check a proposed plan, filed it PROPOSED, confirm it, or lint the whole
                           open queue
-      next                what may start now (exit 2 = nothing actionable, exit 1 = unknown --phase)
+      next                what may start now (exit 2 = nothing ready or held, exit 1 = unknown
+                          --phase)
       claim               lease an item + create its worktree (exit 3 = refused)
       heartbeat           renew a lease
       release             give up a lease
@@ -3845,6 +3910,7 @@
       onboard             run an onboarding stage: one report, propose by default
                           (status|preflight|legacy|memory|test-gate|verify|harness)
       status              one answer to 'what is the state of this project?'
+      correct             correct a wrongly recorded value, history kept
       record              records of a data-declared kind: `record <kind> <verb> [id] [--set
                           field=value]`
       replay              reconstruct the decision history from the log
@@ -3881,6 +3947,7 @@
                           the periodic watchdog pass
       decide              close a decide task: write its decision document from the record, land,
                           complete
+      completion          activate, install or uninstall ddflow completion
       docs                the mechanical documentation check: `docs check [--diff BASE]`
       metrics             metrics from the log: cycle time, review rounds, waits; `forecast`, `retro
                           <id>`, `skips`
@@ -3916,6 +3983,10 @@
       suggest             send a bounded change to the lease holder of an item, as a suggestion
       lease               the lease holders and how long each has been quiet (idle ones flagged);
                           the holders of `lanes --coordinator`
+      restart             soft upgrade: reload this MCP server's code and re-bind its tools, keeping
+                          the connection
+      kill                hard upgrade: end this MCP server's process so your client respawns it
+                          fresh
       paths               workflow-path variants: directly-follows, top variants, burst overlap,
                           superseded passes, out-of-order
       perf                perf of the host (fingerprint, measuring wrapper) and the perf report
@@ -3995,7 +4066,9 @@
     'ddflow companions add',
     'ddflow companions list',
     'ddflow complete',
+    'ddflow completion',
     'ddflow config',
+    'ddflow correct',
     'ddflow decide',
     'ddflow decision',
     'ddflow decision add',
@@ -4057,6 +4130,7 @@
     'ddflow job end',
     'ddflow job list',
     'ddflow job run',
+    'ddflow kill',
     'ddflow lanes',
     'ddflow lease',
     'ddflow lesson',
@@ -4122,6 +4196,7 @@
     'ddflow report',
     'ddflow research',
     'ddflow resolve',
+    'ddflow restart',
     'ddflow review',
     'ddflow reviewers',
     'ddflow reviewers add',
