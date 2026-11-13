@@ -13,8 +13,8 @@ fixes (detach, a handler, the harness timeout) could not be ranked. On Linux
 * wakes the main thread with ``SIGUSR2`` (a Python handler there raises the usual
   `RunTerminated`, so a blocking wait is interrupted as a real signal would).
 
-Children inherit the signal mask across ``exec``, so `adapters.proc` unblocks the three
-signals around each long-lived spawn (`unblocked_for_spawn`): the gate command must stay killable.
+Children inherit the signal mask across ``exec``, so `adapters.proc` clears the three
+signals in every child (`inherit_unblocked`, a preexec_fn): the gate command must stay killable.
 Where the facts cannot be had (not Linux, off the main thread) the plain handler runs and the
 sender is recorded as ``unknown``, never omitted.
 """

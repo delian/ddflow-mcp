@@ -176,3 +176,22 @@ def test_a_command_killed_by_a_signal_records_the_signal_with_an_unknown_sender(
     assert K.child_kill({"exit": 1}) == {}
     assert K.child_kill({"exit": -11}) == {}  # a crash (SIGSEGV) is the command's own failure
     assert K.child_kill({"exit": 0}) == {}
+
+
+def test_children_of_a_blocked_owner_start_with_the_signals_unblocked():
+    """`proc.run`/`popen` clear the owner's block in the child (a mask survives exec), and
+    add nothing (no preexec_fn, so the plain fast spawn) where nothing is blocked."""
+    from ddflow.adapters import proc as P
+
+    assert P.inherit_unblocked({"cwd": "x"}) == {"cwd": "x"}
+    nums = [signal.SIGTERM, signal.SIGHUP, signal.SIGINT]
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, nums)
+    try:
+        assert "preexec_fn" in P.inherit_unblocked({})
+        out = P.run(["grep", "SigBlk", "/proc/self/status"], capture_output=True, text=True).stdout
+        assert not any(int(out.split()[1], 16) & (1 << (int(s) - 1)) for s in nums), out
+        p = P.popen(["grep", "SigBlk", "/proc/self/status"], stdout=P.PIPE, text=True)
+        child_mask = int(p.communicate()[0].split()[1], 16)
+        assert not any(child_mask & (1 << (int(s) - 1)) for s in nums)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
