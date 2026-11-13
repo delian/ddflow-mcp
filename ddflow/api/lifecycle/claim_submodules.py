@@ -15,12 +15,20 @@ from ...services import submodule_text as ST
 from ...services import submodules as SS
 
 
-def tree_check(cfg, item: str, tree: Path | None) -> O.Outcome | str | None:
+def claim_warnings(notes: list, checked: O.Outcome | str | None) -> list[str]:
+    """The submodule sentences for the claim answer's warnings: the cross-lease guard's notes
+    and the tree check's warning (a refusal never reaches here)."""
+    said = [n.text for n in notes if n.guard == "submodules"]
+    return [*said, checked] if isinstance(checked, str) else said
+
+
+def tree_check(cfg, item: str, wt) -> O.Outcome | str | None:
     """None when fine or unchecked; a warning sentence; or the refusal (the caller undoes the
-    claim). ``tree`` is None for a claim with no worktree."""
+    claim). ``wt`` is the bound worktree, None for a claim with no worktree."""
     mode = cfg.submodules.verify_tree
-    if mode == "off" or tree is None:
+    if mode == "off" or wt is None:
         return None
+    tree = Path(wt.path)
     subs = SS.detect(tree)
     if subs is None:
         return f"submodule check not run in {tree}: git could not list its submodules"

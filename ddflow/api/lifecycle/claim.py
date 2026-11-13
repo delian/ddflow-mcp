@@ -35,7 +35,7 @@ from .._globwarn import missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
-from .claim_submodules import tree_check
+from .claim_submodules import claim_warnings, tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _in_leased_tree,
     _is_items_tree,
@@ -343,7 +343,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
-    checked = tree_check(cfg, item, Path(wt.path) if wt is not None else None)
+    checked = tree_check(cfg, item, wt)
     if isinstance(checked, O.Outcome):  # an uninitialised submodule: undone, the tree is kept
         _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
         return checked
@@ -369,8 +369,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     warned = [
         *missing_globs(stand, cfg, lz.globs),
         *stale_notes,
-        *(n.text for n in notes if n.guard == "submodules"),
-        *([checked] if checked else []),
+        *claim_warnings(notes, checked),
     ]
     if warned:
         out.data["glob_warnings"] = warned
