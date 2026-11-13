@@ -101,6 +101,6 @@ def test_audit_accepts_a_partial_matrix(rows):
 
 
 def test_a_partial_matrix_proves_no_global_exemption_stale(rows):
-    full = {c: True for c in P.CAPABILITIES}
+    full = dict.fromkeys(P.CAPABILITIES, True)
     assert not any("exempts" in p for p in P.audit({"gate": full}))
     assert not any("@engine exempts" in p for p in P.audit({"risk": full}))
