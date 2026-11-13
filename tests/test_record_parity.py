@@ -89,3 +89,8 @@ def test_an_exemption_of_a_kind_that_is_gone_is_reported(rows, monkeypatch):
 def test_a_blanket_exemption_of_a_complete_kind_is_reported(rows):
     done = {**rows, "rule": dict.fromkeys(P.CAPABILITIES, True)}
     assert any("rule lacks nothing" in p for p in P.audit(done))
+
+
+def test_a_declared_kind_is_read_from_its_descriptor_not_its_legacy_probes(monkeypatch):
+    monkeypatch.setitem(R.KINDS, "task", R.KINDS["risk"])
+    assert P.matrix()["task"] == P.declared_row("task")

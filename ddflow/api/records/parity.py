@@ -330,7 +330,8 @@ def matrix() -> dict[str, dict[str, bool | str]]:
     """Every record kind against every capability, keyed by kind name."""
     out: dict[str, dict[str, bool | str]] = {n: declared_row(n) for n in KINDS}
     for row in LEGACY:
-        out[row.name] = legacy_row(row)
+        if row.name not in KINDS:  # a declared kind is read from its descriptor
+            out[row.name] = legacy_row(row)
     for name in undeclared_def_kinds():
         out[name] = legacy_def_row(name)
     return out
