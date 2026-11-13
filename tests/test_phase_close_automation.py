@@ -68,3 +68,17 @@ def test_dry_run_changes_nothing(repo):
     out = _close(repo, "P1", dry_run=True)
     assert out.exit == 0, (out.exit, out.reason)
     assert _state(repo).items["P1"].state == base_before == OPEN
+    # dry-run writes nothing: no completion event for the phase.
+    events = EventLog(repo).read_all()
+    assert not [e for e in events if e.subject == "P1" and e.kind == "phase.completed"], events
+
+
+def test_all_green_appends_exactly_one_completion_event(repo):
+    _worked_phase(repo)
+    out = _close(repo, "P1")
+    assert out.exit == 0, (out.exit, out.reason)
+    completions = [
+        e for e in EventLog(repo).read_all() if e.subject == "P1" and e.kind == "phase.completed"
+    ]
+    assert len(completions) == 1, completions
+    assert "every task's landing is reflected in main" in completions[0].data["evidence"]

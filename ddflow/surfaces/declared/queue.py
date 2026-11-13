@@ -168,7 +168,7 @@ COMMANDS: tuple[Command, ...] = (
             dry_run=bool(a.get("dry_run")),
             agent=agent,
         ),
-        payload=("id", "evidence", "tasks", "done"),
+        payload=("id", "evidence", "tasks", "done", "dry_run", "problems"),
         render=L.phase_close_text,
         params=(
             Param("id", help="The phase to close.", cli_help="", positional=True),

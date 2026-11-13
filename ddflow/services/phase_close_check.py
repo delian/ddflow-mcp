@@ -23,9 +23,14 @@ def raw_sha(t: Item) -> str:
 
 def non_ancestor(repo, t: Item, base: str) -> str:
     """Why task ``t``'s landing is not reflected in ``base`` ("" when it is): its recorded
-    merge sha is an ancestor of ``base``, or a landing equivalent is recorded."""
+    merge sha is an ancestor of ``base``, or a landing equivalent is recorded. A DONE task
+    with neither a merge sha nor an equivalent is not verified, and is named too."""
     sha = raw_sha(t)
-    if not sha or GIT.is_ancestor(repo, sha, base) or (t.landed_before or t.landed_after):
+    if t.state == "abandoned":
+        return ""
+    if not sha and not (t.landed_before or t.landed_after):
+        return f"{t.id}: no recorded landing (no merge sha, no `--landed` equivalent)"
+    if GIT.is_ancestor(repo, sha, base) or (t.landed_before or t.landed_after):
         return ""
     return (
         f"{t.id}: merge {sha[:9]} is not an ancestor of {base} and no landing equivalent "

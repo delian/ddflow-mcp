@@ -52,6 +52,13 @@ def phase_close(
     `--dry-run` prints the same check without writing.
     """
     log, _cfg, st = _items._load(repo, agent)
+    if imported and dry_run:
+        return O.refused(
+            "phase.close",
+            "`--dry-run` is the worked door's; the imported door closes directly -- drop "
+            f"`--dry-run` or drop `--imported`",
+            id=item,
+        )
     if imported:
         return PC.close(log, item, imported=True, agent=agent)
     return PC.close_worked(log, st, repo, item, base=base, dry_run=dry_run, agent=agent)
