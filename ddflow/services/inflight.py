@@ -24,7 +24,6 @@ import contextlib
 import json
 import os
 import re
-import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -32,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import git as G
+from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import fsio
 from ..infra import worktree as W
 from . import jobs
@@ -85,7 +85,7 @@ class Ticket:
             "key": self.key,
             "token": self.token,
             "outcome": outcome,
-            "created": time.time(),
+            "created": CLOCK.wall(),
             "evidence": {k: v for k, v in evidence.items() if k not in DROPPED},
         }
         with contextlib.suppress(OSError, TypeError, ValueError):
@@ -135,7 +135,7 @@ def _become_owner(d: Path, key: str, who: str) -> str:
     with contextlib.suppress(OSError):
         (d / f"{key}.result.json").unlink(missing_ok=True)
     with contextlib.suppress(OSError, ValueError):
-        row = {"key": key, "token": token, "pid": os.getpid(), "who": who, "started": time.time()}
+        row = {"key": key, "token": token, "pid": os.getpid(), "who": who, "started": CLOCK.wall()}
         fsio.replace_text(d / f"{key}.json", json.dumps(row), fsync=False)
     return token
 
@@ -147,8 +147,8 @@ def enter(
     cfg: Any,
     *,
     who: str = "",
-    clock: Any = time.monotonic,
-    sleep: Any = time.sleep,
+    clock: Any = CLOCK.monotonic,
+    sleep: Any = CLOCK.sleep,
     on_tick: Any = None,
 ) -> Iterator[Ticket]:
     """Ask for ``key``. Yields a `Ticket`; the lock is the owner's for the whole block.
@@ -163,7 +163,7 @@ def enter(
         yield Ticket("off", key)
         return
     lock = d / f"{key}.lock"
-    arrival = time.time()
+    arrival = CLOCK.wall()
     start = clock()
     deadline = start + float(cfg.inflight.wait_s)
     seen_token = ""
@@ -266,7 +266,7 @@ def prune(cwd: Path, cfg: Any) -> None:
     """Remove the entries older than ``stale_s`` whose owner is gone: the row, the result and the
     lock file. A key whose lock is held is never touched, whatever the age of its files."""
     d = registry_dir(cwd)
-    now = time.time()
+    now = CLOCK.wall()
     limit = float(cfg.inflight.stale_s)
     for key in {p.name.split(".")[0] for p in d.glob("*.json")} | {
         p.stem for p in d.glob("*.lock")
@@ -281,7 +281,7 @@ def prune(cwd: Path, cfg: Any) -> None:
         with contextlib.suppress(OSError):
             try:
                 with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01):
-                    if _old(files[:2], time.time(), limit):  # not the lock: it is ours now
+                    if _old(files[:2], CLOCK.wall(), limit):  # not the lock: it is ours now
                         for f in files:
                             f.unlink(missing_ok=True)
             except fsio.LockTimeout:

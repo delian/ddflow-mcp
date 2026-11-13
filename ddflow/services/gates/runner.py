@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core.clock import compact_at
 from ...core.records import GateOutcome
@@ -342,7 +343,7 @@ def run_command_gate(
             **RC.hit_evidence(hit, rc_key or ""),
             "tree_sha": tree_identity(cwd),
         }
-    who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
+    who = ENV.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
     tree_at_request = tree_identity(cwd) if rc_key else ""  # the tree the key was made of
     with INF.enter(
         cwd, rc_key, conf, who=who, on_tick=on_tick if tick_s > 0 else None
