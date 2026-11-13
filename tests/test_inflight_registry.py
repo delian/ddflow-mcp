@@ -4,6 +4,7 @@ every waiter. Falsifiers: a different key runs twice, a dead owner never blocks 
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import os
 import signal
@@ -114,9 +115,8 @@ def test_a_killed_owner_is_taken_over_by_the_waiter(repo):
 def test_a_dead_pid_in_the_registry_does_not_block(repo):
     d = INF.registry_dir(repo)
     d.mkdir(parents=True)
-    (d / f"{KEY}.json").write_text(
-        '{"key": "%s", "pid": 2147480000, "token": "t", "started": 1.0, "who": "ghost"}' % KEY
-    )
+    row = {"key": KEY, "pid": 2147480000, "token": "t", "started": 1.0, "who": "ghost"}
+    (d / f"{KEY}.json").write_text(json.dumps(row))
     start = time.monotonic()
     with INF.enter(repo, KEY, cfg(), who="w") as t:
         assert t.owner
