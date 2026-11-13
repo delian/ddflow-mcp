@@ -52,6 +52,16 @@ def _worker(repo: str, key: str, hold_s: float, outcome: str, q) -> None:
         q.put(("ran", outcome, os.getpid()))
 
 
+def _await_in_flight(repo: Path, key: str | None = None, limit_s: float = 20.0) -> None:
+    """Block until the registry shows a live owner (of ``key``, or any): no fixed sleeps."""
+    end = time.monotonic() + limit_s
+    while time.monotonic() < end:
+        if any(r["alive"] and key in (None, r["key"]) for r in INF.entries(repo)):
+            return
+        time.sleep(0.02)
+    raise AssertionError("no run came in flight")
+
+
 def _run_lanes(repo: Path, keys: list[str], outcome: str = "passed"):
     ctx = mp.get_context("fork")
     q = ctx.Queue()
@@ -60,7 +70,8 @@ def _run_lanes(repo: Path, keys: list[str], outcome: str = "passed"):
         p = ctx.Process(target=_worker, args=(str(repo), k, 1.0 if i == 0 else 0.0, outcome, q))
         p.start()
         procs.append(p)
-        time.sleep(0.4)  # the first is in flight before the next asks
+        if i == 0:
+            _await_in_flight(repo, k)  # the first is in flight before the next asks
     for p in procs:
         p.join(30)
     return [q.get(timeout=5) for _ in procs]
@@ -142,10 +153,34 @@ def test_the_wait_is_bounded_and_says_who_holds_it(repo):
         assert 0.9 < time.monotonic() - start < 5
 
 
-def test_an_unfinished_owner_with_unshareable_outcome_leaves_the_waiter_to_run(repo):
+def test_an_unavailable_outcome_is_never_shared_and_the_next_request_runs(repo):
     with INF.enter(repo, KEY, cfg(), who="a") as t:
-        t.publish("unavailable", {"reason": "timed out"})  # not a result: never shared
+        t.publish("unavailable", {"reason": "timed out"})  # not a result
     assert not any(INF.registry_dir(repo).glob("*.result.json"))
+    with INF.enter(repo, KEY, cfg(), who="b") as t:
+        assert t.owner and t.shared is None
+
+
+def test_a_waiter_does_not_sleep_past_its_own_wait(repo):
+    with INF.enter(repo, KEY, cfg(), who="o"):
+        start = time.monotonic()
+        with INF.enter(repo, KEY, cfg(wait_s=1, poll_s=30.0), who="w") as w:
+            assert w.state == "timeout"
+        assert time.monotonic() - start < 5
+
+
+def test_a_shared_waiter_does_not_hold_the_key_while_its_caller_works(repo):
+    ctx = mp.get_context("fork")
+    q = ctx.Queue()
+    p = ctx.Process(target=_worker, args=(str(repo), KEY, 1.0, "passed", q))
+    p.start()
+    _await_in_flight(repo, KEY)
+    with INF.enter(repo, KEY, cfg(), who="w1") as first:
+        assert first.state == "shared"
+        # while w1's caller is still inside its block, another request must not see a run
+        with INF.enter(repo, KEY, cfg(wait_s=1), who="w2") as second:
+            assert second.state in ("shared", "owner")  # never "timeout" behind a finished run
+    p.join(10)
 
 
 def test_disabled_registry_runs_every_request(repo):
@@ -176,18 +211,27 @@ def test_worktrees_of_one_project_share_the_registry_dir(repo, tmp_path):
     assert ".ddflow/local/inflight" in str(INF.registry_dir(repo))
 
 
-def test_prune_removes_dead_entries_past_stale_s(repo):
+def _age(*paths: Path) -> None:
+    past = time.time() - 10
+    for p in paths:
+        os.utime(p, (past, past))
+
+
+def test_prune_removes_dead_entries_past_stale_s_and_keeps_live_ones(repo):
     d = INF.registry_dir(repo)
     d.mkdir(parents=True)
-    old = d / f"{OTHER}.json"
-    old.write_text("{}")
-    res = d / f"{OTHER}.result.json"
-    res.write_text("{}")
-    past = time.time() - 10
-    for p in (old, res):
-        os.utime(p, (past, past))
-    INF.prune(repo, cfg(stale_s=1))
-    assert not old.exists() and not res.exists()
+    dead = [d / f"{OTHER}.json", d / f"{OTHER}.result.json", d / f"{OTHER}.lock"]
+    for p in dead:
+        p.write_text("{}")
+    _age(*dead)
+    with INF.enter(repo, KEY, cfg(), who="live") as t:  # a live owner with old-looking files
+        live = [d / f"{KEY}.json", d / f"{KEY}.lock"]
+        t.publish("passed", {})
+        live.append(d / f"{KEY}.result.json")
+        _age(*live)
+        INF.prune(repo, cfg(stale_s=1))
+        assert all(p.exists() for p in live)  # the held lock protects the whole key
+        assert not any(p.exists() for p in dead)
 
 
 def test_entries_lists_live_and_stale(repo):
@@ -235,7 +279,7 @@ def _two_gate_runs(tmp_path, command, monkeypatch):
         for _ in range(2)
     ]
     ts[0].start()
-    time.sleep(1.0)  # the first is in flight
+    _await_in_flight(repo)  # the first is in flight
     ts[1].start()
     for t in ts:
         t.join(60)

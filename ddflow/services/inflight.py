@@ -170,6 +170,7 @@ def enter(
     seen_run: dict[str, Any] = {}
     blocked = False
     while True:
+        before = _ino(lock)
         stack = contextlib.ExitStack()
         try:
             stack.enter_context(fsio.file_lock(lock, 0, poll_s=0.01))
@@ -179,7 +180,8 @@ def enter(
             info = _read(d / f"{key}.json") or {}
             if info.get("key") == key:
                 seen_token, seen_run = str(info.get("token") or ""), info
-            if clock() >= deadline:
+            left = deadline - clock()
+            if left <= 0:
                 who_ = seen_run.get("who") or "another run"
                 note = (
                     f"{key[:12]} is still running ({who_}, pid {seen_run.get('pid', '?')}) "
@@ -189,20 +191,33 @@ def enter(
                 return
             if on_tick is not None:  # keeps the caller's lease alive while it waits
                 on_tick()
-            sleep(float(cfg.inflight.poll_s))
+            sleep(min(float(cfg.inflight.poll_s), left))
             continue
+        shared = None
         with stack:
+            if _ino(lock) is None or (before is not None and _ino(lock) != before):
+                continue  # `prune` removed this lock file under us: lock the one that is there
             res = _read(d / f"{key}.result.json")
             if blocked and _takeable(res, key, seen_token, arrival):
-                token = str((res or {}).get("token") or "")
                 shared = {**(res or {}), "run": seen_run}
-                yield Ticket("shared", key, token, shared, waited_s=clock() - start, _dir=d)
+            else:
+                # Nothing to take: the owner died or ended without a result, or nobody ran it.
+                token = _become_owner(d, key, who)
+                prune(cwd, cfg)
+                yield Ticket("owner", key, token, waited_s=clock() - start, _dir=d)
                 return
-            # Nothing to take: the owner died or ended without a result, or nobody ran it.
-            token = _become_owner(d, key, who)
-            prune(cwd, cfg)
-            yield Ticket("owner", key, token, waited_s=clock() - start, _dir=d)
-            return
+        # Outside the lock: a slow caller must not hold up the other waiters of the key.
+        token = str(shared.get("token") or "")
+        yield Ticket("shared", key, token, shared, waited_s=clock() - start, _dir=d)
+        return
+
+
+def _ino(path: Path) -> int | None:
+    """The inode of ``path`` now, or None when it is not there."""
+    try:
+        return path.stat().st_ino
+    except OSError:
+        return None
 
 
 def entries(cwd: Path) -> list[dict[str, Any]]:
@@ -236,24 +251,41 @@ def entries(cwd: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _free(d: Path, key: str) -> bool:
+    """Whether no process runs ``key`` (its lock is free, or there is none)."""
+    try:
+        with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
+            return True
+    except fsio.LockTimeout:
+        return False
+    except OSError:
+        return True
+
+
 def prune(cwd: Path, cfg: Any) -> None:
-    """Remove the entries whose owner is gone and that are older than ``stale_s``, and results
-    older than that. A held lock is never touched."""
+    """Remove the entries older than ``stale_s`` whose owner is gone: the row, the result and the
+    lock file. A key whose lock is held is never touched, whatever the age of its files."""
     d = registry_dir(cwd)
     now = time.time()
     limit = float(cfg.inflight.stale_s)
-    for p in list(d.glob("*.json")) + list(d.glob("*.lock")):
-        with contextlib.suppress(OSError):
-            if now - p.stat().st_mtime <= limit:
+    for key in {p.name.split(".")[0] for p in d.glob("*.json")} | {
+        p.stem for p in d.glob("*.lock")
+    }:
+        files = [d / f"{key}.json", d / f"{key}.result.json", d / f"{key}.lock"]
+        try:
+            if any(now - f.stat().st_mtime <= limit for f in files if f.exists()):
                 continue
-            key = p.name.split(".")[0]
-            if p.suffix == ".lock" or not p.name.endswith(".result.json"):
-                try:  # an old entry of a LIVE owner stays
-                    with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
-                        p.unlink()
-                except fsio.LockTimeout:
-                    continue
-                except FileNotFoundError:
-                    p.unlink(missing_ok=True)
-            else:
-                p.unlink()
+        except OSError:
+            continue
+        # The lock goes last and under itself: a request that opened it before notices (`enter`
+        # compares the inode) and locks the file that is there.
+        with contextlib.suppress(OSError):
+            try:
+                with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
+                    for f in files:
+                        f.unlink(missing_ok=True)
+            except fsio.LockTimeout:
+                continue
+            except FileNotFoundError:
+                for f in files[:2]:
+                    f.unlink(missing_ok=True)

@@ -343,17 +343,19 @@ def run_command_gate(
             "tree_sha": tree_identity(cwd),
         }
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
+    tree_at_request = tree_identity(cwd) if rc_key else ""  # the tree the key was made of
     with INF.enter(
         cwd, rc_key, conf, who=who, on_tick=on_tick if tick_s > 0 else None
     ) as ticket:  # a run of this key in flight is shared
         if ticket.state == "shared":
             ev = INF.shared_evidence(ticket)
-            return ticket.shared["outcome"], {**ev, "tree_sha": tree_identity(cwd)}
+            return ticket.shared["outcome"], {**ev, "tree_sha": tree_at_request}
         if ticket.state == "timeout":
             return "unavailable", {
                 "reason": f"{gdef.id}: {ticket.holder_note}; not shared, not run",
                 "command": gdef.command,
                 "waited_s": round(ticket.waited_s, 1),
+                "tree_sha": tree_at_request,
             }
         outcome, ev = _run_command_gate_uncached(
             gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
