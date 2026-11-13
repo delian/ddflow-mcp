@@ -77,9 +77,10 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
 
 
 def unlisted_arg(tool: str, arg: str, required: bool) -> bool:
-    """Whether the family listing leaves out ``arg`` of ``tool``: an OPTIONAL argument of a rarely
-    used tool (`rare.RARE_TOOLS`) is not advertised (the tool, its `--help` and `ddflow_help` have
-    it, and a call that passes it still works). A required argument and `action` are always listed."""
+    """The rarity condition: ``arg`` of a rarely used tool (`rare.RARE_TOOLS`) that is OPTIONAL and
+    not its ``action``. ``_union`` drops it only when it is also NOT a joined per-action parameter
+    (a joined one keeps its per-action clause); the tool, its `--help` and `ddflow_help` have it,
+    and a call that passes it still works. A required argument and `action` are always listed."""
     return tool in RARE_TOOLS and not required and arg != ACTION
 
 
