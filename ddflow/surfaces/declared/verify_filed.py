@@ -5,12 +5,11 @@ a verb of its own on the command line. Rule r-never-trust-reports."""
 
 from __future__ import annotations
 
+from ...api.verify_filed import verify_filed
 from ..registry import Command, Param
 
 
 def _call(repo, a, agent):
-    from ...api.verify_filed import verify_filed
-
     ids = a.get("ids") or []
     return verify_filed(
         repo,
@@ -32,6 +31,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("verify-filed",),
         summary="check what a report says was filed: ids or a manifest (kind, phase, needs, tags) against the state; OK, MISSING or WRONG each",
         tool="ddflow_verify_filed",
+        via=("ddflow_verify_filed",),
         tier="all",
         family="ddflow_doctor",
         action="verify_filed",

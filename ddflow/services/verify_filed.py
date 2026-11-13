@@ -14,12 +14,12 @@ and the exit codes, are the caller's (`api/verify_filed.py`).
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters import toml as TOML
 from ..core.records import State
 
 OK, MISSING, WRONG = "OK", "MISSING", "WRONG"
@@ -89,8 +89,8 @@ def _strs(value: Any, what: str, rec: str) -> list[str]:
 
 def _document(text: str, *, toml: bool) -> Any:
     try:
-        return tomllib.loads(text) if toml else json.loads(text)
-    except (tomllib.TOMLDecodeError, json.JSONDecodeError) as e:
+        return TOML.TomlLibIo().loads(text) if toml else json.loads(text)
+    except (TOML.TomlError, json.JSONDecodeError) as e:
         raise ManifestError(f"the manifest is not valid {'TOML' if toml else 'JSON'}: {e}") from e
 
 

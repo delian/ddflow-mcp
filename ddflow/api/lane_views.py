@@ -19,6 +19,7 @@ from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
+from ..services.gates import running
 from ..services.lanes.redraw import watch as _watch
 from ._base import _load
 from .fleet import fleet_view
@@ -112,8 +113,6 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
 
 def _live_run(repo: Path):
     """The liveness probe of the no-claim view: a live pid in the live-run registry."""
-    from ..services.gates import running
-
     return lambda item: bool(item) and bool(running.live_runs(repo, item))
 
 
