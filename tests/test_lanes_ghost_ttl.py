@@ -160,3 +160,21 @@ def test_mcp_all_argument_and_the_cap_reach_the_ledger(repo):
     everything = tool_json(rpc_call(server, "ddflow_lanes", all=True))
     assert default["lanes"] == [] and default["gone"] == 1
     assert [ln["state"] for ln in everything["lanes"]] == [S.GONE] and everything["gone"] == 0
+
+
+def test_the_ghost_and_idle_thresholds_are_inclusive_and_the_cap_exact():
+    """Boundaries: silent exactly ghost_after_s is gone, one second less is not; a table of
+    exactly max_rows lanes is not cut."""
+    g = Log()
+    g.task("R", "r.py")
+    g.claim("edge", "R", NOW - 7300, "r.py")
+    g.release("edge", "R", NOW - 7200)
+    g.claim("inside", "R", NOW - 7300, "r.py")
+    g.release("inside", "R", NOW - 7199)
+    lanes, cfg = _ledger(g)
+    assert {ln.name: ln.state == S.GONE for ln in lanes} == {"edge": True, "inside": False}
+    exact, cfg = _ledger(_roster_log(ghosts=0, live=3))
+    cfg.output.max_rows = 3
+    assert LN.select_roster(exact, cfg).more == 0
+    cfg.output.max_rows = 2
+    assert LN.select_roster(exact, cfg).more == 1
