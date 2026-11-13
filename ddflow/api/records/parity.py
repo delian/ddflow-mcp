@@ -19,6 +19,7 @@ that no longer lacks it, is itself a failure, so the list only shrinks. The test
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -215,6 +216,7 @@ EXEMPT: dict[tuple[str, str], str] = {
 # -- reading the code ----------------------------------------------------------------------
 
 
+@functools.cache
 def _parser() -> argparse.ArgumentParser:
     from ...surfaces import cli
 

@@ -6,6 +6,8 @@ task closing it; an exemption that is no longer needed fails too, so the list on
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ddflow.api import records as R
@@ -125,3 +127,16 @@ def test_a_declining_kind_does_not_hold_a_global_exemption_open(rows, monkeypatc
         if n in R.KINDS
     }
     assert any("exempts append" in p for p in P.audit({**rows, **done}))
+
+
+def test_the_research_note_table_is_the_rendered_matrix(rows):
+    note = (Path(__file__).parent.parent / "docs/ddflow/research/record-parity.md").read_text()
+    table = "\n".join(line for line in note.splitlines() if line.startswith("|"))
+    assert table == P.render(rows), (
+        "regenerate the table: PYTHONPATH=. python -c 'from ddflow.api.records import parity as P; print(P.render())'"
+    )
+
+
+def test_a_kind_scoped_exemption_goes_stale_when_the_kind_has_the_capability(rows):
+    fixed = {**rows, "proposal": {**rows["proposal"], "history": True}}
+    assert any("proposal: has history" in p for p in P.audit(fixed))
