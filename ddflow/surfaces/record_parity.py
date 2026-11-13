@@ -28,6 +28,7 @@ from typing import Any
 from ..api import record_facts
 from ..api.records import KINDS
 from ..core import defs as D
+from ..core.handlers import record_update as RU
 from . import cli
 from .declared import recordkinds
 from .tools import TOOLS, families
@@ -54,13 +55,6 @@ CAPABILITIES = (
     "mcp",
     "agent_permission",
 )
-
-#: Capabilities another lane is delivering: reported, never failed, in either state, so that
-#: the lane that merges it does not have to touch this list (`ddflow correct`, REC-correct-surface).
-PENDING = {
-    "correct": "REC-correct-surface",
-    "agent_permission": "REC-correct-surface",
-}
 
 #: Capability -> the descriptor verb that provides it, for a declared kind.
 _VERB = {
@@ -199,6 +193,11 @@ EXEMPT: dict[tuple[str, str], str] = {
         "record surface does not offer it"
         for cap in ("merge", "split", "supersede", "restore")
     },
+    **{
+        ("@engine", cap): "RP-gap-correct-data-kinds: ddflow correct takes the event kinds, task "
+        "and phase only"
+        for cap in ("correct", "agent_permission")
+    },
     ("@engine", "append"): "RP-gap-append-verb: no append verb exists in the engine",
     ("@engine", "export"): "B-rc-rag-export: no kind declares an ExportSpec yet",
     ("@engine", "change_feed"): "B-rc-changes: no kind declares a FeedSpec yet",
@@ -280,9 +279,15 @@ def declared_row(name: str) -> dict[str, bool | str]:
     row["change_feed"] = kind.feed is not None
     row["context"] = bool(kind.applies)
     row["mcp"] = kind.surfaced or _has_tool("ddflow_record")
-    row["correct"] = has_command(("correct",))
+    row["correct"] = _correctable(name)
     row["agent_permission"] = row["correct"]
     return row
+
+
+def _correctable(name: str) -> bool:
+    """``ddflow correct`` exists and names this kind (`core.handlers.record_update.CORRECTABLE`); the agent route
+    (D-correction-permissions-2) is that command's own approval flow."""
+    return has_command(("correct",)) and name in RU.CORRECTABLE
 
 
 def _has_tool(name: str) -> bool:
@@ -296,9 +301,9 @@ def legacy_row(row: Legacy) -> dict[str, bool | str]:
     out["search"] = row.search is not None and row.search in _search_kinds()
     out["recall"] = row.recall is not None and row.recall in _recall_tables()
     out["mcp"] = row.mcp is not None and _mcp_action(*row.mcp)
-    for cap in ("export", "change_feed", "context", "correct"):
+    for cap in ("export", "change_feed", "context"):
         out[cap] = False
-    out["correct"] = has_command(("correct",))
+    out["correct"] = _correctable(row.name)
     out["agent_permission"] = out["correct"]
     return out
 
@@ -312,7 +317,7 @@ def undeclared_def_kinds() -> list[str]:
 def legacy_def_row(name: str) -> dict[str, bool | str]:
     out: dict[str, bool | str] = dict.fromkeys(CAPABILITIES, False)
     out["search"] = name in _search_kinds()
-    out["correct"] = has_command(("correct",))
+    out["correct"] = _correctable(name)
     out["agent_permission"] = out["correct"]
     return out
 
@@ -358,8 +363,6 @@ def audit(rows: dict[str, dict[str, bool | str]] | None = None) -> list[str]:
     for name, row in rows.items():
         for cap in CAPABILITIES:
             have = row.get(cap)
-            if cap in PENDING:
-                continue
             if isinstance(have, str):  # a descriptor-declared reason
                 continue
             reason = _exemption(name, cap)
@@ -429,7 +432,7 @@ def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
 
 
 def _complete(row: dict[str, bool | str]) -> bool:
-    return all(bool(row.get(c)) for c in CAPABILITIES if c not in PENDING)
+    return all(bool(row.get(c)) for c in CAPABILITIES)
 
 
 def render(rows: dict[str, dict[str, bool | str]] | None = None) -> str:
@@ -439,13 +442,7 @@ def render(rows: dict[str, dict[str, bool | str]] | None = None) -> str:
     lines = [head, "|" + "---|" * (len(CAPABILITIES) + 1)]
     for name, row in rows.items():
         cells = [
-            "pending"
-            if cap in PENDING and not row[cap]
-            else "declined"
-            if isinstance(row[cap], str)
-            else "yes"
-            if row[cap]
-            else "-"
+            "declined" if isinstance(row[cap], str) else "yes" if row[cap] else "-"
             for cap in CAPABILITIES
         ]
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
