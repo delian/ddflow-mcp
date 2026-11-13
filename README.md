@@ -872,8 +872,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=4198bbc84a32 -->
-<details><summary>All 721 knobs across 66 sections</summary>
+<!-- ddflow:begin README/knobs sha=795827467cf0 -->
+<details><summary>All 724 knobs across 67 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1581,6 +1581,9 @@ long default is left to `ddflow config --explain`.
 | `upgrade.prereleases` | `false` |  |
 | `upgrade.self` | `"ask"` | `ask` \| `operator` \| `auto` |
 | `upstream_gh.error_max` | `400` |  |
+| `verify.filed_needs_match` | `"exact"` | `exact` \| `superset` |
+| `verify.filed_max_records` | `500` |  |
+| `verify.no_claim_phrases` | (long: see `ddflow config --explain`) |  |
 | `wait.max_call_seconds` | `240` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
