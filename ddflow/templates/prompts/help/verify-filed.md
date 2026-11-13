@@ -23,6 +23,9 @@ record of another kind than expected (a bug id given as a task) is WRONG.
     needs = ["T0"]        # compared as a set; [verify].filed_needs_match = "superset" allows more
     tags = ["wave:1"]     # every listed tag must be present
 
+Wave stamps and `no-deps` are derived, not hand-expected: run `ddflow waves --check` beside the
+manifest (a hand-written wave tag in a manifest goes stale; the derivation does not).
+
 Fields: `kind` (task, doc, research, job, phase, bug, lesson, decision, rule), `phase`,
 `needs`, `tags`, `state`. JSON: an object with `defaults` and `records`, or a bare list.
 
