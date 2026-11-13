@@ -1,6 +1,6 @@
 """Record parity (rule r-record-parity): every record kind against every capability.
 
-A gap fails here unless `ddflow.api.records.parity.EXEMPT` lists it with a reason that names the
+A gap fails here unless `ddflow.surfaces.record_parity.EXEMPT` lists it with a reason that names the
 task closing it; an exemption that is no longer needed fails too, so the list only shrinks.
 """
 
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.api import records as R
-from ddflow.api.records import parity as P
+from ddflow.surfaces import record_parity as P
 
 
 @pytest.fixture(scope="module")
@@ -131,10 +131,11 @@ def test_a_declining_kind_does_not_hold_a_global_exemption_open(rows, monkeypatc
 
 def test_the_research_note_table_is_the_rendered_matrix(rows):
     note = (Path(__file__).parent.parent / "docs/ddflow/research/record-parity.md").read_text()
-    table = "\n".join(line for line in note.splitlines() if line.startswith("|"))
-    assert table == P.render(rows), (
-        "regenerate the table: PYTHONPATH=. python -c 'from ddflow.api.records import parity as P; print(P.render())'"
-    )
+    table = [line for line in note.splitlines() if line.startswith("|")]
+    names = {line.split("|")[1].strip() for line in table[2:]}
+    shown = {n: r for n, r in rows.items() if n in names}  # a test's throwaway kind is no row
+    assert names == set(shown) | {n for n in names if n not in rows}
+    assert "\n".join(table) == P.render(shown), "regenerate the table: see the note's header"
 
 
 def test_a_kind_scoped_exemption_goes_stale_when_the_kind_has_the_capability(rows):

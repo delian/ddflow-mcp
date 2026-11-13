@@ -1,8 +1,8 @@
 # Record parity matrix (RP-record-parity-audit)
 
-Rule r-record-parity: every record kind has the same capabilities through the one RecordKind engine. This note is the measured state; `ddflow/api/records/parity.py` regenerates the table (`parity.render()`) and `tests/test_record_parity.py` fails on any unexempted gap or stale exemption.
+Rule r-record-parity: every record kind has the same capabilities through the one RecordKind engine. This note is the measured state; `ddflow/surfaces/record_parity.py` regenerates the table (`record_parity.render()`) and `tests/test_record_parity.py` fails on any unexempted gap or stale exemption.
 
-Legend: yes = present in code today, `-` = gap, declined = the descriptor declines the verb with a reason, pending = `correct` and `agent_permission` (the D-correction-permissions-2 route) both arrive with `ddflow correct` (REC-correct-surface, not merged yet): reported, never failed in either state, so that lane does not have to touch this list. If that task is abandoned, remove PENDING in parity.py and the two become ordinary gaps.
+Legend: yes = present in code today, `-` = gap, declined = the descriptor declines the verb with a reason, pending = `correct` and `agent_permission` (the D-correction-permissions-2 route) both arrive with `ddflow correct` (REC-correct-surface, not merged yet): reported, never failed in either state, so that lane does not have to touch this list. If that task is abandoned, remove PENDING in record_parity.py and the two become ordinary gaps.
 
 Capabilities, in column order: create, edit, append, filter, revise, supersede, correct, merge, split, delete, restore, history, search, recall, export (RAG), change_feed, context, mcp, agent_permission.
 

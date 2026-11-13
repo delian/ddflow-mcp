@@ -25,8 +25,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ...core import defs as D
-from . import KINDS, VERBS
+from ..api import record_facts
+from ..api.records import KINDS
+from ..core import defs as D
+from . import cli
+from .declared import recordkinds
+from .tools import TOOLS, families
 
 #: The capabilities, in the order the matrix lists them.
 CAPABILITIES = (
@@ -218,8 +222,6 @@ EXEMPT: dict[tuple[str, str], str] = {
 
 @functools.cache
 def _parser() -> argparse.ArgumentParser:
-    from ...surfaces import cli
-
     return cli.build_parser()
 
 
@@ -242,28 +244,20 @@ def has_command(path: tuple[str, ...], opt: str = "") -> bool:
 
 
 def _surface_verbs() -> tuple[str, ...]:
-    from ...surfaces.declared import recordkinds
-
     return tuple(recordkinds.VERBS)
 
 
 def _mcp_action(family: str, action: str) -> bool:
-    from ...surfaces.tools import families
-
     fam = families.FAMILIES.get(family)
     return fam is not None and action in fam.members
 
 
 def _search_kinds() -> set[str]:
-    from ...services import search
-
-    return set(search.kind_names())
+    return record_facts.search_kinds()
 
 
 def _recall_tables() -> set[str]:
-    from ...infra.store import _search
-
-    return {t for t, _label, _hint in _search.recall_sources()}
+    return record_facts.recall_tables()
 
 
 # -- the matrix ----------------------------------------------------------------------------
@@ -272,7 +266,7 @@ def _recall_tables() -> set[str]:
 def declared_row(name: str) -> dict[str, bool | str]:
     """What a declared kind has: True, False, or a descriptor-declared reason (a declined verb)."""
     kind = KINDS[name]
-    surface = set(VERBS) if kind.surfaced else set(_surface_verbs())
+    surface = set(kind.verbs) if kind.surfaced else set(_surface_verbs())
     row: dict[str, bool | str] = {}
     for cap, verb in _VERB.items():
         if verb in kind.declined:
@@ -292,8 +286,6 @@ def declared_row(name: str) -> dict[str, bool | str]:
 
 
 def _has_tool(name: str) -> bool:
-    from ...surfaces.tools import TOOLS
-
     return name in TOOLS
 
 
