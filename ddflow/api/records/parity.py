@@ -19,6 +19,7 @@ that no longer lacks it, is itself a failure, so the list only shrinks. The test
 from __future__ import annotations
 
 import argparse
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -343,7 +344,9 @@ def scopes(name: str) -> tuple[str, ...]:
         return ("@engine", name)
     if name in {r.name for r in LEGACY}:
         return (f"@legacy:{name}",)
-    return ("@defs",)
+    if name in undeclared_def_kinds():
+        return ("@defs",)
+    return ()
 
 
 def _exemption(name: str, cap: str) -> str:
@@ -360,7 +363,7 @@ def audit(rows: dict[str, dict[str, bool | str]] | None = None) -> list[str]:
     rows = rows if rows is not None else matrix()
     problems: list[str] = []
     for key, why in EXEMPT.items():
-        if not str(why).strip() or (":" not in why and "-" not in why.split()[0]):
+        if not re.match(r"^[A-Za-z][\w.]*-[\w.-]+:\s*\S", str(why)):
             problems.append(f"exemption {key} has no reason that names a task")
     for name, row in rows.items():
         for cap in CAPABILITIES:
@@ -386,7 +389,7 @@ def _exact(name: str, cap: str) -> bool:
 
 
 def _has(row: dict[str, bool | str], cap: str) -> bool:
-    return bool(row.get(cap)) or isinstance(row.get(cap), str)
+    return row.get(cap) is True
 
 
 def _stale_scope(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -> str:

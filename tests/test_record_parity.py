@@ -100,7 +100,18 @@ def test_audit_accepts_a_partial_matrix(rows):
     assert isinstance(P.audit({"rule": rows["rule"]}), list)
 
 
-def test_a_partial_matrix_proves_no_global_exemption_stale(rows):
+def test_a_partial_matrix_proves_no_global_exemption_stale(rows, monkeypatch):
+    monkeypatch.setattr(P, "EXEMPT", {("@engine", "append"): "RP-gap-append-verb: x"})
     full = dict.fromkeys(P.CAPABILITIES, True)
-    assert not any("exempts" in p for p in P.audit({"gate": full}))
-    assert not any("@engine exempts" in p for p in P.audit({"risk": full}))
+    for only in ({"gate": full}, {"risk": full}):
+        assert not any("exempts append" in p or "has append" in p for p in P.audit(only))
+
+
+def test_an_unknown_row_is_not_covered_by_the_definition_kind_exemption():
+    row = dict.fromkeys(P.CAPABILITIES, False)
+    assert any("made-up: lacks create" in p for p in P.audit({"made-up": row}))
+
+
+def test_an_exemption_without_a_task_id_is_reported(monkeypatch):
+    monkeypatch.setitem(P.EXEMPT, ("@engine", "append"), "TODO: fix")
+    assert any("names a task" in p for p in P.audit({}))
