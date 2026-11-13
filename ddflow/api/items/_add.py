@@ -34,17 +34,27 @@ def phase_complete(repo: Path, item: str, *, approval: str = "", agent: str = ""
     return PCC.complete(log, cfg, item, approval=approval, agent=agent)
 
 
-def phase_close(repo: Path, item: str, *, imported: bool = False, agent: str = "") -> O.Outcome:
-    """Close an IMPORTED phase whose work predates ddflow, without a phase gate pipeline.
+def phase_close(
+    repo: Path,
+    item: str,
+    *,
+    imported: bool = False,
+    base: str = "main",
+    dry_run: bool = False,
+    agent: str = "",
+) -> O.Outcome:
+    """Close a phase whose every task is done or abandoned, without a phase gate pipeline.
 
-    For a phase `ddflow import` created whose every task is done or abandoned: it records
-    `item.completed` with the evidence, exactly as the importer does for the work it closes
-    on the way in, so `brief` stops nagging "finished but still open" about work that cannot
-    run this project's pipeline. `imported` must be True: the flag is the authority being
-    used, and it is what marks this apart from running the phase's own pipeline.
+    Two doors, one verb (CO-phase-close). ``imported`` is the door for a phase `ddflow
+    import` created (its imported source is the evidence). The default is the WORKED door:
+    `ddflow phase close ID` checks every task's recorded merge sha is an ancestor of ``base``
+    (or a landing equivalent is recorded), then records `item.completed` with the evidence --
+    `--dry-run` prints the same check without writing.
     """
-    log, _cfg, _st = _items._load(repo, agent)
-    return PC.close(log, item, imported=imported, agent=agent)
+    log, _cfg, st = _items._load(repo, agent)
+    if imported:
+        return PC.close(log, item, imported=True, agent=agent)
+    return PC.close_worked(log, st, repo, item, base=base, dry_run=dry_run, agent=agent)
 
 
 def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_add

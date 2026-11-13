@@ -9,12 +9,17 @@ import shlex
 
 
 def phase_close_text(out, a) -> str:
-    """What `phase close --imported` did, and why no gate ran.
+    """What `phase close` did: the imported door, or the worked door's check/close/dry-run.
 
     The evidence is the point of the command: it is what a reader (and `ddflow verify`) is
     given instead of a phase pipeline that never could have run for this work.
     """
     d = out.data
+    if d.get("dry_run"):
+        head = f"{d['id']} [dry-run]"
+        if d.get("problems"):
+            return head + " cannot close yet:\n" + "\n".join(f"  - {p}" for p in d["problems"])
+        return head + f": the check passes for {d['done']} of {d['tasks']} task(s)"
     return (
         f"{d['id']} closed: {d['evidence']}\n"
         f"  {d['tasks']} task(s) under it keep their state, and the gate pipeline did not "
