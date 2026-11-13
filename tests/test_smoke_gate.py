@@ -243,7 +243,7 @@ def test_a_root_with_no_registering_module_is_unavailable_not_passed(tmp_path):
 def test_a_clock_swapped_after_import_is_the_one_the_budget_reads(tmp_path, monkeypatch):
     ticks = iter([0.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0])
     monkeypatch.setattr(S.CLOCK, "monotonic", lambda: next(ticks), raising=False)
-    report = S.run(_tree(tmp_path), [], _cfg(budget_s=5))
+    report = S.run(_tree(tmp_path, good="COMMANDS = ()\n"), [], _cfg(budget_s=5))
     assert (
         _by(report)["probe"].outcome == S.UNAVAILABLE
     )  # the budget was spent on the swapped clock
