@@ -182,11 +182,7 @@ def enter(
                 seen_token, seen_run = str(info.get("token") or ""), info
             left = deadline - clock()
             if left <= 0:
-                who_ = seen_run.get("who") or "another run"
-                note = (
-                    f"{key[:12]} is still running ({who_}, pid {seen_run.get('pid', '?')}) "
-                    f"after {float(cfg.inflight.wait_s):g}s"
-                )
+                note = _holder_note(key, seen_run, float(cfg.inflight.wait_s))
                 yield Ticket("timeout", key, holder_note=note, waited_s=clock() - start, _dir=d)
                 return
             if on_tick is not None:  # keeps the caller's lease alive while it waits
@@ -210,6 +206,13 @@ def enter(
         token = str(shared.get("token") or "")
         yield Ticket("shared", key, token, shared, waited_s=clock() - start, _dir=d)
         return
+
+
+def _holder_note(key: str, run: dict[str, Any], wait_s: float) -> str:
+    return (
+        f"{key[:12]} is still running ({run.get('who') or 'another run'}, pid "
+        f"{run.get('pid', '?')}) after {wait_s:g}s"
+    )
 
 
 def _ino(path: Path) -> int | None:
