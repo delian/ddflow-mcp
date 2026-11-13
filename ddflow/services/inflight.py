@@ -113,6 +113,33 @@ def shared_evidence(ticket: Ticket) -> dict[str, Any]:
     }
 
 
+def _takeable(res: dict[str, Any] | None, key: str, seen_token: str, arrival: float) -> bool:
+    """Whether ``res`` is the result of the run this request waited for: whole, this key, an
+    outcome that is shared, and tied to the token seen (or, when none was seen, made after the
+    request arrived)."""
+    if (
+        res is None
+        or res.get("key") != key
+        or res.get("outcome") not in SHARED
+        or not isinstance(res.get("evidence"), dict)
+        or not isinstance(res.get("created"), int | float)
+    ):
+        return False
+    return res.get("token") == seen_token if seen_token else float(res["created"]) >= arrival
+
+
+def _become_owner(d: Path, key: str, who: str) -> str:
+    """Mark ``key`` as run by this process (the lock is held): clear any result of an earlier run
+    and write who runs it. Returns the token that ties the coming result to this run."""
+    token = uuid.uuid4().hex
+    with contextlib.suppress(OSError):
+        (d / f"{key}.result.json").unlink(missing_ok=True)
+    with contextlib.suppress(OSError, ValueError):
+        row = {"key": key, "token": token, "pid": os.getpid(), "who": who, "started": time.time()}
+        fsio.replace_text(d / f"{key}.json", json.dumps(row), fsync=False)
+    return token
+
+
 @contextlib.contextmanager
 def enter(
     cwd: Path,
@@ -153,9 +180,10 @@ def enter(
             if info.get("key") == key:
                 seen_token, seen_run = str(info.get("token") or ""), info
             if clock() >= deadline:
+                who_ = seen_run.get("who") or "another run"
                 note = (
-                    f"{key[:12]} is still running ({seen_run.get('who') or 'another run'}, pid "
-                    f"{seen_run.get('pid', '?')}) after {float(cfg.inflight.wait_s):g}s"
+                    f"{key[:12]} is still running ({who_}, pid {seen_run.get('pid', '?')}) "
+                    f"after {float(cfg.inflight.wait_s):g}s"
                 )
                 yield Ticket("timeout", key, holder_note=note, waited_s=clock() - start, _dir=d)
                 return
@@ -165,41 +193,13 @@ def enter(
             continue
         with stack:
             res = _read(d / f"{key}.result.json")
-            if (
-                blocked
-                and res is not None
-                and res.get("key") == key
-                and res.get("outcome") in SHARED
-                and isinstance(res.get("evidence"), dict)
-                and isinstance(res.get("created"), int | float)
-                and (
-                    res.get("token") == seen_token
-                    if seen_token
-                    else float(res["created"]) >= arrival
-                )
-            ):
-                yield Ticket(
-                    "shared",
-                    key,
-                    str(res.get("token") or ""),
-                    {**res, "run": seen_run},
-                    waited_s=clock() - start,
-                    _dir=d,
-                )
+            if blocked and _takeable(res, key, seen_token, arrival):
+                token = str((res or {}).get("token") or "")
+                shared = {**(res or {}), "run": seen_run}
+                yield Ticket("shared", key, token, shared, waited_s=clock() - start, _dir=d)
                 return
             # Nothing to take: the owner died or ended without a result, or nobody ran it.
-            token = uuid.uuid4().hex
-            with contextlib.suppress(OSError):
-                (d / f"{key}.result.json").unlink(missing_ok=True)
-            with contextlib.suppress(OSError, ValueError):
-                fsio.replace_text(
-                    d / f"{key}.json",
-                    json.dumps(
-                        {"key": key, "token": token, "pid": os.getpid(), "who": who,
-                         "started": time.time()}  # fmt: skip
-                    ),
-                    fsync=False,
-                )
+            token = _become_owner(d, key, who)
             prune(cwd, cfg)
             yield Ticket("owner", key, token, waited_s=clock() - start, _dir=d)
             return

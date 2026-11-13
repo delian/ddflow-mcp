@@ -15,6 +15,7 @@ import pytest
 from ddflow.config import Config
 from ddflow.services import inflight as INF
 
+
 @pytest.fixture
 def repo(tmp_path):
     import subprocess
@@ -168,7 +169,9 @@ def test_worktrees_of_one_project_share_the_registry_dir(repo, tmp_path):
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "i"], check=True, env=env)
     wt = tmp_path / "wt"
-    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(wt), "-b", "w"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", str(wt), "-b", "w"], check=True
+    )
     assert INF.registry_dir(wt) == INF.registry_dir(repo)
     assert ".ddflow/local/inflight" in str(INF.registry_dir(repo))
 
