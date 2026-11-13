@@ -101,6 +101,8 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         resources=list(d.get("resources", [])),
         clone=str(d.get("clone", "")),
         optimistic=list(d.get("optimistic", [])),
+        mode=d.get("mode", "declared"),
+        held=list(d.get("held", [])),
         event=ev.id or ev.compute_id(),
         prior_state=it.state,
         prior_holder=it.lease.holder if it.lease else "",
@@ -239,6 +241,10 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
         it.branch = d["branch"] or it.branch
     if "globs" in d:
         it.lease.globs = list(d["globs"])
+    if "held" in d:
+        it.lease.held = list(d["held"])
+    if "mode" in d:
+        it.lease.mode = d["mode"]
     if "resources" in d:
         it.lease.resources = list(d["resources"])
 

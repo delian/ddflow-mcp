@@ -31,7 +31,7 @@ from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import missing_globs
+from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
@@ -361,7 +361,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [*missing_globs(stand, cfg, lz.globs), *stale_notes]
+    warned = [*missing_globs(stand, cfg, lz.globs), *hot_file_warnings(cfg, lz.globs), *stale_notes]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))

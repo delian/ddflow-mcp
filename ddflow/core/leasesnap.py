@@ -119,6 +119,11 @@ def _lease(v: Any) -> dict[str, Any]:
         "renewed_at": _num(v["renewed_at"]),
         "ttl_s": _num(v["ttl_s"]),
     }
+    mode = v.get("mode", "declared")
+    if not isinstance(mode, str):
+        raise ValueError(v)
+    out["mode"] = mode
+    out["held"] = _globs(v.get("held", []))
     if out["renewed_at"] < 0 or out["ttl_s"] < 0:
         raise ValueError(v)
     return out

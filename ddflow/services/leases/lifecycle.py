@@ -482,3 +482,34 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
     if done:
         _remote_drop(log, item_id, owner["holder"])
     return done
+
+
+def acquire_files(
+    log: EventLog,
+    item_id: str,
+    holder: str,
+    files: list[str],
+    now: float | None = None,
+) -> list[str]:
+    """Extend ``holder``'s LAZY lease to cover ``files`` at first write (DX-lease-lazy-acquire).
+
+    Appends a ``lease.renewed`` naming the new ``held`` list (the fold renews the clock and
+    extends the exact files). Returns the new ``held``. Raises ``LeaseError`` when ``holder``
+    no longer holds ``item_id``. Safe to call repeatedly: already-held files drop out. The
+    declared mode never calls this (its ``globs`` are its exclusive lease)."""
+    now = _leases.time.time() if now is None else now
+    holder = holder or log.agent_id
+    with log.decide_then_append(lambda: _fold(log)) as state:
+        it = state.items.get(item_id)
+        lease = it.lease if it else None
+        if lease is None or lease.holder != holder:
+            raise LeaseError(
+                f"{item_id} is not held by {holder} to acquire files",
+                holder=lease.holder if lease else "",
+                item=item_id,
+            )
+        new = list(lease.held) if lease.held else []
+        new = list(dict.fromkeys([*new, *files]))
+        if new != list(lease.held):
+            log.append("lease.renewed", item_id, {"at": now, "holder": holder, "held": new})
+        return new

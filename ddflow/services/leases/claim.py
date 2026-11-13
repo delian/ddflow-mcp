@@ -274,7 +274,12 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             )
 
         mine = list(globs if globs is not None else it.globs)
-        clash = glob_clash(state, cfg, it, holder, mine, now)
+        lazy = cfg.locks.acquire == "lazy"
+        # Lazy acquisition (DX-lease-lazy-acquire): declared globs are advisory intent, never
+        # exclusive at claim, so prefix overlap with another live lease does NOT refuse. The
+        # exact-file lease is taken at first write (the pre-edit hook); shared and new-file
+        # globs stay exempt there.
+        clash = glob_clash(state, cfg, it, holder, mine, now) if not lazy else None
         if clash and not (force and existing is None):
             clash = _break_idle(
                 log, cfg, state, it, holder, mine, now, clash, break_lease, activity, broke, pre
@@ -354,6 +359,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 "kind": it.kind,
                 "resources": wants,
                 "optimistic": optimistic,
+                "mode": "lazy" if lazy else "declared",
                 **_clone_field(log, holder),
             },
         )
@@ -368,6 +374,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             note=note,
             resources=wants,
             optimistic=optimistic,
+            mode="lazy" if lazy else "declared",
         )
 
 
