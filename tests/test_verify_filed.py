@@ -79,6 +79,7 @@ def test_wrong_needs_and_tag_are_wrong_with_both_values(filed, tmp_path):
         '[[record]]\nid = "T2"\nneeds = ["T1"]\ntags = ["wave:2"]\n'
     )
     out = verify_filed(filed, manifest=str(manifest))
+    assert out.exit == O.FAIL
     assert _status(out) == {"T3": "WRONG", "T2": "OK"}
     by = {m["field"]: m for m in out.data["records"][0]["mismatches"]}
     assert by["needs"] == {"field": "needs", "expected": ["T1"], "found": ["T1", "T2"]}
@@ -217,3 +218,10 @@ def test_the_documented_toml_example_is_read_as_records(filed, tmp_path):
     text = "[defaults]" + block
     exps = VF.parse(text, toml=True)
     assert [e["id"] for e in exps] == ["T1"] and exps[0]["phase"] == "P-x"
+
+
+def test_a_bug_expected_but_the_id_is_a_lesson_is_wrong_not_missing(filed):
+    st = _state(filed)
+    st.lessons["L-x"] = object()
+    (v,) = VF.check(st, [{"id": "L-x", "kind": "bug"}]).verdicts
+    assert v.status == "WRONG" and v.mismatches[0].found == "lesson"

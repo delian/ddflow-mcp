@@ -194,6 +194,9 @@ def _check_other(st: State, exp: Mapping[str, Any]) -> Verdict:
     rid, kind = exp["id"], exp["kind"]
     table = getattr(st, _OTHER_TABLES[kind], None)
     if not isinstance(table, Mapping) or rid not in table:
+        for other, name in _OTHER_TABLES.items():  # the id exists as another kind: say which
+            if other != kind and rid in (getattr(st, name, None) or {}):
+                return Verdict(rid, WRONG, (Mismatch("kind", kind, other),))
         return Verdict(rid, MISSING)
     extra = [f for f in FIELDS if f != "kind" and f in exp]
     if extra:

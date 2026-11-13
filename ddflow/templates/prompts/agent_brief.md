@@ -50,7 +50,7 @@ Note from the coordinator: {{ note }}
 <!-- section: filing -->
 ## Filing
 
-Every ddflow defect or gap you notice becomes a bug (`ddflow bug found`) or a task (`ddflow task add ... --new`), with the failing command and its output attached. Check for a duplicate first (`--check`). Never only work around it. Write records in the foreground, one command per call, and read each back (`ddflow verify-filed <ids>`); a background script is no claim.
+Every ddflow defect or gap you notice becomes a bug (`ddflow bug found`) or a task (`ddflow task add ... --new`), with the failing command and its output attached. Check for a duplicate first (`--check`). Never only work around it. Write records in the foreground, one command per call, and read each back (`ddflow verify-filed <ids> --phase P --tag wave:N`); a background script is no claim.
 <!-- section: project -->
 {% if extra %}
 ## This project
