@@ -845,6 +845,10 @@ stash_retries = 4
 stash_retry_pause_s = 0.25
 max_parallel = 0
 sync_before_start = true
+auto_sync = true
+auto_sync_when = "both"
+auto_sync_strategy = "merge"
+auto_sync_refuse_on_conflict = true
 adopt_existing = true
 local_files = []
 
