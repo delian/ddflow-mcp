@@ -1,0 +1,259 @@
+"""The registry of gate runs in flight (SEG-inflight-registry): a later request for the SAME
+result key waits for the running one and takes its result instead of starting a duplicate suite.
+
+The key is the `resultcache` key (code tree, gate, command, Python, lock files, env), so two
+requests share only when everything a result depends on is identical, never across trees or
+projects. The registry lives beside the result cache, under ``.ddflow/local/inflight`` of the
+PRIMARY checkout, one set of files per key:
+
+* ``<key>.lock``: held with an flock by the process that RUNS the key. The kernel frees it when
+  that process dies, so a killed owner never blocks anyone and no pid check can be wrong;
+* ``<key>.json``: who runs it (pid, token, who, started), for the wait text and for `entries`;
+* ``<key>.result.json``: the owner's outcome and evidence, written before the lock is given
+  back and tied to the owner's token, so a waiter never takes the result of an earlier run.
+
+A waiter polls the lock every ``[inflight].poll_s`` for at most ``[inflight].wait_s``. When the
+lock frees it takes the result if one carries the token of the run it waited for (``passed`` and
+``failed`` alike: the first run's failure is shown to every waiter); with none (the owner died or
+ended `unavailable`) it becomes the owner and runs the gate itself. Entries of dead owners and
+results past ``[inflight].stale_s`` are removed by `prune`."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..adapters import git as G
+from ..infra import fsio
+from ..infra import worktree as W
+from . import jobs
+
+DIR = ("inflight",)
+#: Outcomes a waiter may take: an ``unavailable`` run says nothing about the tree.
+SHARED = ("passed", "failed")
+#: Evidence that names a log on the machine of the run (a waiter cites the run instead).
+DROPPED = ("output_log", "output_log_host", "output_log_error")
+_KEY = re.compile(r"^[0-9a-f]{16,128}$")
+
+
+def registry_dir(cwd: Path) -> Path:
+    return W.repo_root(Path(cwd)) / ".ddflow" / "local" / DIR[0]
+
+
+def _read(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@dataclass
+class Ticket:
+    """What `enter` hands the caller. ``state``: ``owner`` (run it, then `publish`), ``shared``
+    (``shared`` holds the owner's outcome and evidence), ``timeout`` (still running after the
+    wait: ``holder_note`` names who) or ``off`` (no sharing: key missing or registry disabled;
+    run it)."""
+
+    state: str
+    key: str = ""
+    token: str = ""
+    shared: dict[str, Any] | None = None
+    holder_note: str = ""
+    waited_s: float = 0.0
+    _dir: Path | None = field(default=None, repr=False)
+    published: bool = field(default=False, repr=False)
+
+    @property
+    def owner(self) -> bool:
+        return self.state in ("owner", "off")
+
+    def publish(self, outcome: str, evidence: dict[str, Any]) -> None:
+        """Hand the owner's result to the waiters (before the lock is given back). Only
+        ``passed`` and ``failed`` are shared; best effort: a failed write costs a waiter a run."""
+        if self.state != "owner" or self._dir is None or outcome not in SHARED:
+            return
+        body = {
+            "key": self.key,
+            "token": self.token,
+            "outcome": outcome,
+            "created": time.time(),
+            "evidence": {k: v for k, v in evidence.items() if k not in DROPPED},
+        }
+        with contextlib.suppress(OSError, TypeError, ValueError):
+            fsio.replace_text(
+                self._dir / f"{self.key}.result.json", json.dumps(body, default=str), fsync=False
+            )
+            self.published = True
+
+
+def shared_evidence(ticket: Ticket) -> dict[str, Any]:
+    """The evidence of a gate request served by a run in flight: the owner's evidence with this
+    request's own time spent (its wait) and the run named."""
+    got = ticket.shared or {}
+    ev = {k: v for k, v in (got.get("evidence") or {}).items() if k not in DROPPED}
+    run = got.get("run") or {}
+    who = run.get("who") or "another run"
+    return {
+        **ev,
+        "elapsed_s": 0.0,
+        "shared_elapsed_s": ev.get("elapsed_s"),
+        "waited_s": round(ticket.waited_s, 1),
+        "shared": True,
+        "shared_with": f"{who} (pid {run.get('pid', '?')}, token {ticket.token[:8]})",
+        "note": f"shared with the run of {who} that was in flight",
+    }
+
+
+@contextlib.contextmanager
+def enter(
+    cwd: Path,
+    key: str | None,
+    cfg: Any,
+    *,
+    who: str = "",
+    clock: Any = time.monotonic,
+    sleep: Any = time.sleep,
+    on_tick: Any = None,
+) -> Iterator[Ticket]:
+    """Ask for ``key``. Yields a `Ticket`; the lock is the owner's for the whole block.
+    ``on_tick`` is called at every look of a waiter (a lease heartbeat)."""
+    if not key or not _KEY.match(key) or not cfg.inflight.enabled:
+        yield Ticket("off", key or "")
+        return
+    try:
+        d = registry_dir(cwd)
+        d.mkdir(parents=True, exist_ok=True)
+    except (G.GitError, OSError):  # no project to keep a registry in: no sharing
+        yield Ticket("off", key)
+        return
+    lock = d / f"{key}.lock"
+    arrival = time.time()
+    start = clock()
+    deadline = start + float(cfg.inflight.wait_s)
+    seen_token = ""
+    seen_run: dict[str, Any] = {}
+    blocked = False
+    while True:
+        stack = contextlib.ExitStack()
+        try:
+            stack.enter_context(fsio.file_lock(lock, 0, poll_s=0.01))
+        except fsio.LockTimeout:
+            stack.close()
+            blocked = True
+            info = _read(d / f"{key}.json") or {}
+            if info.get("key") == key:
+                seen_token, seen_run = str(info.get("token") or ""), info
+            if clock() >= deadline:
+                note = (
+                    f"{key[:12]} is still running ({seen_run.get('who') or 'another run'}, pid "
+                    f"{seen_run.get('pid', '?')}) after {float(cfg.inflight.wait_s):g}s"
+                )
+                yield Ticket("timeout", key, holder_note=note, waited_s=clock() - start, _dir=d)
+                return
+            if on_tick is not None:  # keeps the caller's lease alive while it waits
+                on_tick()
+            sleep(float(cfg.inflight.poll_s))
+            continue
+        with stack:
+            res = _read(d / f"{key}.result.json")
+            if (
+                blocked
+                and res is not None
+                and res.get("key") == key
+                and res.get("outcome") in SHARED
+                and isinstance(res.get("evidence"), dict)
+                and isinstance(res.get("created"), int | float)
+                and (
+                    res.get("token") == seen_token
+                    if seen_token
+                    else float(res["created"]) >= arrival
+                )
+            ):
+                yield Ticket(
+                    "shared",
+                    key,
+                    str(res.get("token") or ""),
+                    {**res, "run": seen_run},
+                    waited_s=clock() - start,
+                    _dir=d,
+                )
+                return
+            # Nothing to take: the owner died or ended without a result, or nobody ran it.
+            token = uuid.uuid4().hex
+            with contextlib.suppress(OSError):
+                (d / f"{key}.result.json").unlink(missing_ok=True)
+            with contextlib.suppress(OSError, ValueError):
+                fsio.replace_text(
+                    d / f"{key}.json",
+                    json.dumps(
+                        {"key": key, "token": token, "pid": os.getpid(), "who": who,
+                         "started": time.time()}  # fmt: skip
+                    ),
+                    fsync=False,
+                )
+            prune(cwd, cfg)
+            yield Ticket("owner", key, token, waited_s=clock() - start, _dir=d)
+            return
+
+
+def entries(cwd: Path) -> list[dict[str, Any]]:
+    """The runs the registry knows: key, who, pid, started and whether the owner is alive (the
+    lock is held), for a status view."""
+    d = registry_dir(cwd)
+    rows = []
+    for p in sorted(d.glob("*.json")):
+        if p.name.endswith(".result.json"):
+            continue
+        info = _read(p) or {}
+        key = p.stem
+        held = False
+        try:
+            with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
+                pass
+        except fsio.LockTimeout:
+            held = True
+        except OSError:
+            pass
+        pid = info.get("pid")
+        rows.append(
+            {
+                "key": key,
+                "who": info.get("who", ""),
+                "pid": pid,
+                "started": info.get("started"),
+                "alive": held and (not isinstance(pid, int) or jobs.alive(pid)),
+            }
+        )
+    return rows
+
+
+def prune(cwd: Path, cfg: Any) -> None:
+    """Remove the entries whose owner is gone and that are older than ``stale_s``, and results
+    older than that. A held lock is never touched."""
+    d = registry_dir(cwd)
+    now = time.time()
+    limit = float(cfg.inflight.stale_s)
+    for p in list(d.glob("*.json")) + list(d.glob("*.lock")):
+        with contextlib.suppress(OSError):
+            if now - p.stat().st_mtime <= limit:
+                continue
+            key = p.name.split(".")[0]
+            if p.suffix == ".lock" or not p.name.endswith(".result.json"):
+                try:  # an old entry of a LIVE owner stays
+                    with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
+                        p.unlink()
+                except fsio.LockTimeout:
+                    continue
+                except FileNotFoundError:
+                    p.unlink(missing_ok=True)
+            else:
+                p.unlink()
