@@ -37,6 +37,7 @@ def test_a_name_resolves_from_the_old_path_and_the_markdown_package(name):
 def test_the_old_module_file_is_gone_and_every_part_is_under_the_limit():
     root = Path(B.__file__).parent
     assert Path(B.__file__).name == "__init__.py"
+    assert not (root.parent / "briefing.py").exists(), "the old module file is still there"
     for part in PARTS:
         size = (root / f"{part}.py").stat().st_size
         assert size < 30000, f"{part}.py is {size} bytes"
