@@ -27,6 +27,8 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
+from ...infra.log import EventLog
+from ...services.leases.lifecycle import acquire_files
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
@@ -149,9 +151,6 @@ def _acquire(repo: Path, agent: str, item_id: str, held: list[str], files: list[
     if not new:
         return ""
     try:
-        from ...infra.log import EventLog
-        from ...services.leases.lifecycle import acquire_files
-
         acquire_files(EventLog(repo), item_id, agent, new)
     except Exception:
         return NOTE_CRASH
