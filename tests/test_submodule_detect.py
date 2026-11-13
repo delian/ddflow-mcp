@@ -58,8 +58,13 @@ def test_a_crossing_names_the_glob_and_the_submodule():
 
 def test_a_submodule_path_with_wildcard_characters_is_read_literally():
     odd = "vendor/li?[b]"
-    assert CS.crossings(["vendor/li?[b]/**"], [odd]) == []  # wholly inside
+    assert CS.crossings(["vendor/li[?][[]b]/**"], [odd]) == []  # wholly inside, spelled as itself
+    assert CS.crossings(["vendor/li?[b]/**"], [odd]), "unescaped, `?` also matches other names"
     assert CS.crossings(["vendor/**"], [odd])
+    assert CS.crossings(["vendor/li*/**"], [odd]), "a wildcard spelled in the glob is not the path"
+    from ddflow.services import submodule_text as ST
+
+    assert "--globs 'vendor/li[?][[]b]/**'" in ST.cross_refusal("T1", CS.crossings(["**"], [odd]))
 
 
 def test_inside_reads_a_one_shot_iterator_for_every_submodule():
@@ -107,6 +112,15 @@ def test_a_dangling_git_pointer_is_a_problem_not_a_fall_through(repo):
     assert found.kind == "pointer"
 
 
+def test_a_file_where_the_submodule_belongs_is_a_stray_not_an_empty_directory(repo):
+    with_submodule(repo)
+    tree = fresh_tree(repo)
+    (tree / SUB).rmdir()
+    (tree / SUB).write_text("not a directory\n")
+    (found,) = SS.problems(tree, SS.detect(tree))
+    assert found.kind == "stray"
+
+
 def test_files_without_a_git_entry_are_named_as_the_parents(repo):
     with_submodule(repo)
     tree = fresh_tree(repo)
@@ -114,7 +128,9 @@ def test_files_without_a_git_entry_are_named_as_the_parents(repo):
     (tree / SUB / "stray.txt").write_text("x\n")
     (found,) = SS.problems(tree, SS.detect(tree))
     assert found.kind == "stray"
-    assert f"mv {tree / SUB} " in found.fix(tree)
+    assert f"mv -- {tree / SUB} " in found.fix(tree)
+    (tree / f"{SUB}.stray").mkdir()  # a taken name is not reused
+    assert f"{tree / SUB}.stray2" in found.fix(tree)
 
 
 # -- the claim: a cross-boundary lease is refused ---------------------------------------------
@@ -165,6 +181,11 @@ def test_the_next_calls_quote_paths_with_spaces():
     assert "--globs 'my sub/**'" in text, text
     fix = SS_.Problem("sub", "uninitialised", "x").fix("/tmp/my repo")
     assert fix == "git -C '/tmp/my repo' submodule update --init --recursive"
+    stray = SS_.Problem("vendor", "stray", "x").fix("/tmp/my repo")
+    assert stray.startswith("mv -- '/tmp/my repo/vendor' '/tmp/my repo/vendor.stray' && git -C ")
+    assert "rm -- '/tmp/my repo/vendor/.git'" in SS_.Problem("vendor", "pointer", "x").fix(
+        "/tmp/my repo"
+    )
 
 
 def test_a_repository_git_cannot_list_refuses_rather_than_reading_none(repo):

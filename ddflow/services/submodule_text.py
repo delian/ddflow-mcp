@@ -9,7 +9,7 @@ import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
-from ..core.submodules import Crossing
+from ..core.submodules import Crossing, literal
 from .submodules import Problem, Submodule
 
 KNOB_CROSS = "submodules.cross_lease"
@@ -34,11 +34,12 @@ def _pair_calls(item: str, subs: Sequence[str]) -> str:
     names = [f"{item}-sub{i}" if len(subs) > 1 else f"{item}-inner" for i in range(len(subs))]
     split = " ".join(f"--into {n}" for n in [f"{item}-outer", *names])
     inner = ", ".join(
-        f"`ddflow update {n} --globs {q(sub + '/**')}`" for n, sub in zip(names, subs, strict=True)
+        f"`ddflow update {n} --globs {q(literal(sub) + '/**')}`"
+        for n, sub in zip(names, subs, strict=True)
     )
     rest = (
         f"`ddflow update {item}-outer --globs <the files outside "
-        f"{', '.join(q(sub + '/**') for sub in subs)}>`"
+        f"{', '.join(q(literal(sub) + '/**') for sub in subs)}>`"
     )
     return f"`ddflow split {item} {split}`, then {inner} and {rest}"
 

@@ -17,6 +17,8 @@ from pathlib import Path
 from ..adapters import git_submodules as GS
 from ..infra import paths as P
 
+_ASIDE_TRIES = 100  # how many `.strayN` names to try before giving up on a free one
+
 
 @dataclass(frozen=True)
 class Submodule:
@@ -39,20 +41,31 @@ class Problem:
         return f"{self.path}: {self.detail}"
 
     def fix(self, tree: Path | str) -> str:
-        """The exact next call, spelled for ``tree`` (paths shell-quoted)."""
+        """The exact next call, spelled for ``tree`` (paths shell-quoted, `--` before operands
+        a leading dash could be read as an option)."""
         q = shlex.quote
-        init = f"git -C {q(str(tree))} submodule update --init --recursive"
-        where = q(str(Path(tree) / self.path))
+        root = q(str(tree))
+        init = f"git -C {root} submodule update --init --recursive"
+        where = Path(tree) / self.path
         if self.kind == "pointer":
-            return f"rm {q(str(Path(tree) / self.path / '.git'))} && {init}"
+            return f"rm -- {q(str(where / '.git'))} && {init}"
         if self.kind == "stray":
-            return f"mv {where} {q(str(Path(tree) / self.path) + '.stray')} && {init}"
+            return f"mv -- {q(str(where))} {q(str(_aside(where)))} && {init}"
         if self.kind == "undeclared":
             return (
-                f"git -C {q(str(tree))} submodule add <url> {q(self.path)}  "
-                f"(or `git -C {q(str(tree))} rm --cached {q(self.path)}` to drop the gitlink)"
+                f"git -C {root} submodule add -- <url> {q(self.path)}  "
+                f"(or `git -C {root} rm --cached -- {q(self.path)}` to drop the gitlink)"
             )
         return init
+
+
+def _aside(where: Path) -> Path:
+    """A free sibling name to move stray files to: `<name>.stray`, `<name>.stray2`, ..."""
+    for n in range(1, _ASIDE_TRIES):
+        cand = where.with_name(f"{where.name}.stray{n if n > 1 else ''}")
+        if not (cand.exists() or cand.is_symlink()):
+            return cand
+    return where.with_name(f"{where.name}.stray{_ASIDE_TRIES}")
 
 
 def detect(repo: Path | str) -> list[Submodule] | None:
@@ -71,12 +84,12 @@ def _state(tree: Path, sub: Submodule) -> Problem | None:
     where = tree / sub.path
     kind, _gitdir = P.git_entry(where)
     if kind == "none":
-        if where.is_dir() and any(where.iterdir()):
+        if where.is_symlink() or (where.exists() and (not where.is_dir() or any(where.iterdir()))):
             return Problem(
                 sub.path,
                 "stray",
-                "not initialised: the directory holds files but no .git, so git there answers "
-                "for the parent repository and `submodule update` refuses a non-empty directory",
+                "not initialised: the path holds files (or is not a directory) but no .git, so git "
+                "there answers for the parent repository and `submodule update` refuses it",
             )
         return Problem(
             sub.path,

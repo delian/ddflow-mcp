@@ -48,19 +48,21 @@ def _norm(glob: str) -> str:
     return glob.lstrip("/").rstrip("/")
 
 
-def _is_inside(glob: str, sub: str) -> bool:
-    g = _norm(glob)
-    return g == sub or g.startswith(sub + "/")
-
-
-def _literal(path: str) -> str:
+def literal(path: str) -> str:
     """``path`` as a glob that matches only itself: a submodule's directory name may hold
     ``?``, ``*`` or ``[``, which `core.globs` would read as wildcards."""
     return "".join(f"[{c}]" if c in "*?[" else c for c in path)
 
 
+def _is_inside(glob: str, sub: str) -> bool:
+    """Is every file ``glob`` names under ``sub``? Only when the glob spells the submodule's
+    path as it is spelled (a wildcard in it is not the submodule's own character)."""
+    g, w = _norm(glob), literal(sub)
+    return g == w or g.startswith(w + "/")
+
+
 def _spans(glob: str, sub: str) -> bool:
-    return not _is_inside(glob, sub) and GL.overlap(_norm(glob), _literal(sub) + "/**")
+    return not _is_inside(glob, sub) and GL.overlap(_norm(glob), literal(sub) + "/**")
 
 
 def inside(globs: Iterable[str], subs: Iterable[str]) -> dict[str, list[str]]:
