@@ -1,0 +1,106 @@
+"""Detect a repository's submodules and verify a tree's (CN-submodule-detect).
+
+A submodule is declared in `.gitmodules` and tracked as a gitlink (mode 160000) in the
+index; either alone is a finding. A fresh `git worktree add` leaves each submodule as an
+EMPTY directory, and git run inside it answers for the PARENT repository: silent
+mis-scoping. `problems` says which submodules of a tree are in that state, each with the
+exact command that fixes it. Git is read through the git adapter; the `.git` pointer is
+read from the files by `infra.paths.git_entry`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..adapters import git_submodules as GS
+from ..infra import paths as P
+
+
+@dataclass(frozen=True)
+class Submodule:
+    path: str
+    url: str = ""
+    #: The commit the index records for it; "" when `.gitmodules` names a path nothing tracks.
+    gitlink: str = ""
+    #: Whether `.gitmodules` declares it.
+    declared: bool = False
+
+
+@dataclass(frozen=True)
+class Problem:
+    path: str
+    #: ``uninitialised``, ``pointer`` or ``undeclared``.
+    kind: str
+    detail: str
+
+    def text(self) -> str:
+        return f"{self.path}: {self.detail}"
+
+    def fix(self, tree: Path | str) -> str:
+        """The exact next call, spelled for ``tree``."""
+        init = f"git -C {tree} submodule update --init --recursive"
+        if self.kind == "pointer":
+            return f"rm {Path(tree) / self.path / '.git'} && {init}"
+        if self.kind == "undeclared":
+            return (
+                f"git -C {tree} submodule add <url> {self.path}  "
+                f"(or `git -C {tree} rm --cached {self.path}` to drop the gitlink)"
+            )
+        return init
+
+
+def detect(repo: Path | str) -> list[Submodule] | None:
+    """The submodules of the work tree at ``repo`` (declared, tracked or both), by path; []
+    for none; None when git could not tell (never read "could not tell" as "none")."""
+    named, linked = GS.declared(repo), GS.gitlinks(repo)
+    if named is None or linked is None:
+        return None
+    return [
+        Submodule(p, named.get(p, ""), linked.get(p, ""), p in named)
+        for p in sorted(set(named) | set(linked))
+    ]
+
+
+def _state(tree: Path, sub: Submodule) -> Problem | None:
+    where = tree / sub.path
+    kind, _gitdir = P.git_entry(where)
+    if kind == "none":
+        has_files = where.is_dir() and any(where.iterdir())
+        detail = (
+            "not initialised: the directory holds files but no .git, so git there answers "
+            "for the parent repository"
+            if has_files
+            else "not initialised: an empty directory, so git there answers for the parent repository"
+        )
+        return Problem(sub.path, "uninitialised", detail)
+    if kind == "dangling":
+        return Problem(
+            sub.path, "pointer", "its .git pointer names no repository (missing or dangling)"
+        )
+    top, why = GS.toplevel(where)
+    if why:
+        return Problem(sub.path, "pointer", f"git cannot open it: {why}")
+    if Path(top).resolve() != where.resolve():
+        return Problem(
+            sub.path, "pointer", f"git there answers for {top}, not for the submodule itself"
+        )
+    return None
+
+
+def problems(tree: Path | str, subs: list[Submodule] | None) -> list[Problem]:
+    """Every submodule of ``tree`` that is not safely initialised; [] when all are (or ``subs``
+    is None: the caller says "could not tell" itself). A path `.gitmodules` names with no
+    gitlink is ignored by git and not a problem."""
+    tree = Path(tree)
+    found: list[Problem] = []
+    for sub in subs or []:
+        if not sub.gitlink:
+            continue
+        if not sub.declared:
+            found.append(Problem(sub.path, "undeclared", "a gitlink with no entry in .gitmodules"))
+            continue
+        bad = _state(tree, sub)
+        if bad is not None:
+            found.append(bad)
+    return found
