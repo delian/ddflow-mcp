@@ -308,6 +308,28 @@ def test_a_lagging_branch_is_not_baseline_red_for_what_main_broke_after_its_fork
     assert ev["baseline"]["base_sha"] == fork and ev["baseline"]["base"] == "main"
 
 
+def test_a_lane_without_commits_of_its_own_is_measured_at_its_fork_too(repo):
+    _fake_pytest_project(repo)
+    fork = _git(repo, "rev-parse", "HEAD")
+    tree = repo.parent / "lag-tree"
+    _git(repo, "worktree", "add", "-q", "-b", "lag", str(tree), fork)
+    (tree / "healthy").unlink()  # uncommitted: HEAD is still the fork, an ancestor of main
+    (repo / "healthy").unlink()
+    _git(repo, "commit", "-qam", "main breaks test_a later")
+    (outcome, why), ev = _apply(repo, tree)
+    assert outcome == "failed", why
+    assert ev["baseline"]["base_sha"] == fork
+
+
+def test_a_detached_checkout_of_merged_work_is_measured_at_the_tip(repo):
+    _fake_pytest_project(repo)
+    old = _git(repo, "rev-parse", "HEAD")
+    _land(repo, "later.txt")
+    tree = repo.parent / "detached"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree), old)
+    assert AS.fork_point(repo, tree, "main") == ""
+
+
 def test_a_branch_that_took_main_in_is_measured_at_main(repo):
     tree, _fork = _lagging_branch(repo)
     _git(tree, "merge", "-q", "--no-edit", "main")

@@ -57,12 +57,17 @@ def blocks(cfg, status: str, aborted: bool = True) -> bool:
 
 def fork_point(repo: Path, tree: Path, base: str) -> str:
     """The commit of ``base`` the checkout ``tree`` contains, when ``base`` has moved past it:
-    their merge-base, where a gate's baseline is measured (B1c1e1c9213), so main's later
-    breakage is not the branch's baseline. "" (measure ``base``'s tip) when the tree is up to
-    date with ``base``, holds nothing ``base`` lacks (a finished item's merged commit), or git
-    cannot say."""
+    where a gate's baseline is measured (B1c1e1c9213), so main's later breakage is not the
+    branch's baseline. That is the merge-base of ``tree`` and ``base``, also for a lane that has
+    no commit of its own yet. "" (measure ``base``'s tip) when the tree is up to date with
+    ``base``, when git cannot say, or when the tree is a detached checkout holding only commits
+    ``base`` already has (a finished item's merged commit, a scratch tree: there is no lane)."""
     tip, head = W.rev(repo, base), W.rev(tree, "HEAD")
     if not tip or not head or tip == head:
         return ""
     mb = W.git(tree, "merge-base", tip, head)
-    return "" if not mb.ok or not mb.out or mb.out in (tip, head) else mb.out
+    if not mb.ok or not mb.out or mb.out == tip:
+        return ""
+    if mb.out == head and not (usable(repo, tree) and W.git(tree, "symbolic-ref", "-q", "HEAD").ok):
+        return ""
+    return mb.out
