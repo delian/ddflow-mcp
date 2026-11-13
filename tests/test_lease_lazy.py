@@ -58,11 +58,12 @@ def test_acquire_files_extends_held_idempotently(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
     assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
     log = EventLog(repo)
-    assert L.acquire_files(log, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
+    cfg = Config.load(repo)
+    assert L.acquire_files(log, cfg, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
     held = fold(log.read_all(), strict=False).items["T1"].lease.held
     assert held == ["dir/x.py"]
     # Idempotent: acquiring an already-held file changes nothing, ever.
-    assert L.acquire_files(log, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
+    assert L.acquire_files(log, cfg, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
     assert fold(log.read_all(), strict=False).items["T1"].lease.held == ["dir/x.py"]
 
 
@@ -73,7 +74,22 @@ def test_acquire_files_refuses_when_not_the_holder(repo):
     assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
     log = EventLog(repo)
     with pytest.raises(L.LeaseError):
-        L.acquire_files(log, "T1", "someone-else", ["dir/x.py"])
+        L.acquire_files(log, Config.load(repo), "T1", "someone-else", ["dir/x.py"])
+
+
+def test_acquire_files_refuses_a_file_another_live_lease_holds(repo):
+    run_cli(repo, "init")
+    assert run_cli(repo, "config", "locks.acquire", "lazy")[0] == 0
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
+    run_cli(repo, "task", "add", "T2", "--title", "t", "--globs", "dir/x.py")
+    assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
+    assert run_cli(repo, "claim", "T2", agent="b")[0] == 0
+    log = EventLog(repo)
+    cfg = Config.load(repo)
+    assert L.acquire_files(log, cfg, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
+    # dir/x.py is now a's held file: b's first write to it is refused, naming a.
+    with pytest.raises(L.LeaseError):
+        L.acquire_files(log, cfg, "T2", "b", ["dir/x.py"])
 
 
 def test_hot_file_warning_names_directory_holding_hot_files():

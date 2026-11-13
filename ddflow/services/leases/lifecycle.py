@@ -13,6 +13,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
@@ -486,6 +487,7 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
 
 def acquire_files(
     log: EventLog,
+    cfg: Config,
     item_id: str,
     holder: str,
     files: list[str],
@@ -495,7 +497,9 @@ def acquire_files(
 
     Appends a ``lease.renewed`` naming the new ``held`` list (the fold renews the clock and
     extends the exact files). Returns the new ``held``. Raises ``LeaseError`` when ``holder``
-    no longer holds ``item_id``. Safe to call repeatedly: already-held files drop out. The
+    no longer holds ``item_id``, when its lease has LAPSED (acquiring after expiry would
+    resurrect it), or when another live lease already holds one of ``files`` -- the files
+    must be FREE at first write. Safe to call repeatedly: already-held files drop out. The
     declared mode never calls this (its ``globs`` are its exclusive lease)."""
     now = _leases.time.time() if now is None else now
     holder = holder or log.agent_id
@@ -508,6 +512,29 @@ def acquire_files(
                 holder=lease.holder if lease else "",
                 item=item_id,
             )
+        if not lease.live(now, cfg.lease.grace_s):
+            raise LeaseError(
+                f"{item_id}'s lease has lapsed: acquiring files after expiry would revive it",
+                holder=holder,
+                item=item_id,
+            )
+        # Lock-at-first-write: a file already held by another LIVE lease is not free.
+        for other_id, other in state.items.items():
+            if other_id == item_id:
+                continue
+            ol = other.lease
+            if ol is None or ol.holder == holder:
+                continue
+            if not ol.live(now, cfg.lease.grace_s):
+                continue
+            cover = ol.held if getattr(ol, "mode", "declared") == "lazy" else ol.globs
+            taken = [f for f in files if any(_inside(f, g) for g in cover)]
+            if taken:
+                raise LeaseError(
+                    f"{it.id} writes {taken[0]} held by {ol.holder} on {other_id}",
+                    holder=ol.holder,
+                    item=item_id,
+                )
         new = list(lease.held) if lease.held else []
         new = list(dict.fromkeys([*new, *files]))
         if new != list(lease.held):

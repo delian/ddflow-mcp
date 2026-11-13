@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
@@ -100,7 +101,7 @@ def _holder(repo: Path, agent: str, rel: str) -> str:
                 continue
             if now - float(lz.get("renewed_at", 0)) > int(lz.get("ttl_s", 0)) + snap.grace_s:
                 continue
-            cover = lz.get("held") if lz.get("mode") == "lazy" else lz.get("globs", [])
+            cover = lz.get("held", []) if lz.get("mode") == "lazy" else lz.get("globs", [])
             if any(inside(rel, g) for g in cover):
                 return str(lz.get("holder", ""))
     except Exception:  # a holder hint is never worth stopping the refusal over
@@ -151,7 +152,7 @@ def _acquire(repo: Path, agent: str, item_id: str, held: list[str], files: list[
     if not new:
         return ""
     try:
-        acquire_files(EventLog(repo), item_id, agent, new)
+        acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
     except Exception:
         return NOTE_CRASH
     return ""
@@ -162,30 +163,31 @@ def _lazy_verdict(
 ) -> tuple[int, str]:
     """Judge a write under a LAZY lease: allow own held files, exempt shared/new-file globs,
     acquire exact files that are free, refuse those another agent's lease holds (naming the
-    holder). Acquisition happens even when the call is refused: this lane's own new files
-    are still what it legitimately took first."""
+    holder). A refusal acquires nothing: a refused call writes no file."""
     item_id, held, shared, new_files = lazy
-    refuse: list[str] = []
+    refused: list[str] = []
+    outside: list[str] = []
     take: list[str] = []
     for raw, rel in rels:
         if rel is None:
-            refuse.append(f"{raw} (outside the lane worktree)")
+            outside.append(f"{raw} (outside the lane worktree)")
         elif _self_managed(rel) or any(inside(rel, g) for g in (*shared, *new_files)):
             continue
         elif any(inside(rel, h) for h in held):
             continue
         elif _holder(repo, agent, rel):
-            refuse.append(rel)
+            refused.append(rel)
         else:
             take.append(rel)
-    note = _acquire(repo, agent, item_id, held, take)
-    if refuse:
-        first, holder = _first_holder(repo, agent, [x for x in refuse if not x.endswith(")")])
+    if outside:
+        return REFUSE, f"lane {agent}: {', '.join(outside)} is outside the lane worktree"
+    if refused:
+        first, holder = _first_holder(repo, agent, refused)
         held_clause = f" and {holder} holds {first}" if holder else ""
         return REFUSE, (
-            f"lane {agent}: {', '.join(refuse)} is held by another lane{held_clause}; {OPTIONS}"
+            f"lane {agent}: {', '.join(refused)} is held by another lane{held_clause}; {OPTIONS}"
         )
-    return 0, note
+    return 0, _acquire(repo, agent, item_id, held, take)
 
 
 def verdict(
