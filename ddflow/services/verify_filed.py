@@ -87,19 +87,17 @@ def _strs(value: Any, what: str, rec: str) -> list[str]:
     raise ManifestError(f"record {rec!r}: {what} must be a string or a list of strings")
 
 
-def parse(text: str, *, toml: bool) -> list[dict[str, Any]]:
-    """The expectations of a manifest: each a dict with `id` and any of `FIELDS`.
-
-    TOML: ``[defaults]`` (fields every record inherits) and ``[[record]]`` tables. JSON: an
-    object with the same two keys, or a bare list of records. A record's own field replaces
-    the default; an unknown field, a record without an id or an empty manifest is an error."""
+def _document(text: str, *, toml: bool) -> Any:
     try:
-        doc = tomllib.loads(text) if toml else json.loads(text)
+        return tomllib.loads(text) if toml else json.loads(text)
     except (tomllib.TOMLDecodeError, json.JSONDecodeError) as e:
         raise ManifestError(f"the manifest is not valid {'TOML' if toml else 'JSON'}: {e}") from e
-    defaults: Mapping[str, Any] = {}
+
+
+def _split(doc: Any, *, toml: bool) -> tuple[Mapping[str, Any], list[Any]]:
+    """The `defaults` table and the record list of a parsed manifest."""
     if isinstance(doc, list):
-        records = doc
+        defaults, records = {}, doc
     elif isinstance(doc, dict):
         defaults = doc.get("defaults") or {}
         records = doc.get("record") if toml else doc.get("records", doc.get("record"))
@@ -109,21 +107,33 @@ def parse(text: str, *, toml: bool) -> list[dict[str, Any]]:
         raise ManifestError("the manifest lists no records (`[[record]]` / `records`)")
     if not isinstance(defaults, dict) or "id" in defaults:
         raise ManifestError("`defaults` must be a table of fields, without an id")
-    out = []
-    for rec in records:
-        if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or not rec["id"]:
-            raise ManifestError(f"every record needs a string id; got {rec!r}")
-        merged = {**defaults, **rec}
-        if "kind" in merged and not isinstance(merged["kind"], str):
-            raise ManifestError(f"record {rec['id']!r}: kind must be a string")
-        unknown = sorted(set(merged) - _KNOWN)
-        if unknown:
-            raise ManifestError(
-                f"record {rec['id']!r}: unknown field(s) {', '.join(unknown)}; known: "
-                + ", ".join(sorted(_KNOWN))
-            )
-        out.append(merged)
-    return out
+    return defaults, records
+
+
+def _merged(rec: Any, defaults: Mapping[str, Any]) -> dict[str, Any]:
+    """One record with the defaults under it; unknown fields and a bad kind are errors."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or not rec["id"]:
+        raise ManifestError(f"every record needs a string id; got {rec!r}")
+    merged = {**defaults, **rec}
+    if "kind" in merged and not isinstance(merged["kind"], str):
+        raise ManifestError(f"record {rec['id']!r}: kind must be a string")
+    unknown = sorted(set(merged) - _KNOWN)
+    if unknown:
+        raise ManifestError(
+            f"record {rec['id']!r}: unknown field(s) {', '.join(unknown)}; known: "
+            + ", ".join(sorted(_KNOWN))
+        )
+    return merged
+
+
+def parse(text: str, *, toml: bool) -> list[dict[str, Any]]:
+    """The expectations of a manifest: each a dict with `id` and any of `FIELDS`.
+
+    TOML: ``[defaults]`` (fields every record inherits) and ``[[record]]`` tables. JSON: an
+    object with the same two keys, or a bare list of records. A record's own field replaces
+    the default; an unknown field, a record without an id or an empty manifest is an error."""
+    defaults, records = _split(_document(text, toml=toml), toml=toml)
+    return [_merged(rec, defaults) for rec in records]
 
 
 def load(path: Path) -> list[dict[str, Any]]:
