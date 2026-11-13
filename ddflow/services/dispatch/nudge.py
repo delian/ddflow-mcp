@@ -22,6 +22,7 @@ from typing import Any
 
 #: Events whose hook output reaches the model and that carry the hint.
 EVENTS = ("session_start", "prompt")
+ELLIPSIS = "..."
 
 
 def state_path(repo: Path) -> Path:
@@ -69,7 +70,11 @@ def decide(
     shown = ready[: max(1, min(free, max_items))]
     text = _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
     if max_chars and len(text) > max_chars:
-        text = text[:max_chars] if max_chars <= 3 else text[: max_chars - 3] + "..."
+        text = (
+            text[:max_chars]
+            if max_chars <= len(ELLIPSIS)
+            else text[: max_chars - len(ELLIPSIS)] + ELLIPSIS
+        )
     fp = hashlib.sha256(text.encode()).hexdigest()[:16]
     if fp == state.get("fp"):
         return "", state
