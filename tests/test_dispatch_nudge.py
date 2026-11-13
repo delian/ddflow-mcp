@@ -1,0 +1,158 @@
+"""DX-dispatch-nudge: the hook hint "N slots free; start: ids", deduplicated and bounded.
+
+Falsifiers: no hint when no slot is free or nothing is ready; one hint when a slot is free
+and an item ready; the same state twice emits once; a changed state waits out the cool-down;
+the hint is token-capped and never lists more than the free slots; the knob turns it off;
+and a failure inside the nudge never reaches the session.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import importlib
+
+from ddflow.config import Config
+from ddflow.services.dispatch import nudge as N
+
+H = importlib.import_module("ddflow.api.setup.hooks")
+COOL = 1200
+
+
+def _row(item: str) -> dict:
+    return {"item": item, "lane": "l", "globs": [], "note": "", "brief": ""}
+
+
+def _data(free: int, ids: tuple[str, ...] = (), moves: tuple = ()) -> dict:
+    return {"free": free, "starts": [_row(i) for i in ids], "moves": list(moves)}
+
+
+def _decide(data, state=None, now=1000.0, **kw):
+    kw.setdefault("cooldown_s", COOL)
+    return N.decide(data, state or {}, now, **kw)
+
+
+def test_no_hint_when_no_slot_is_free():
+    text, _ = _decide(_data(0, ("a",)))
+    assert text == ""
+
+
+def test_no_hint_when_nothing_is_ready():
+    text, state = _decide(_data(3, ()))
+    assert text == "" and not state.get("fp")
+
+
+def test_hint_when_slot_free_and_item_ready():
+    text, state = _decide(_data(2, ("a", "b")))
+    assert text == "2 slots free; start: a, b"
+    assert state["fp"] and state["at"] == 1000.0
+
+
+def test_same_state_twice_emits_once():
+    data = _data(2, ("a", "b"))
+    first, st = _decide(data)
+    second, _ = _decide(data, st, now=1000.0 + 10 * COOL)  # even long after the cool-down
+    assert first and second == ""
+
+
+def test_changed_state_waits_out_the_cooldown_then_emits():
+    _, st = _decide(_data(1, ("a",)))
+    early, st2 = _decide(_data(1, ("b",)), st, now=1000.0 + COOL - 1)
+    late, _ = _decide(_data(1, ("b",)), st, now=1000.0 + COOL)
+    assert early == "" and st2 == st  # a held hint is not recorded as shown
+    assert late == "1 slot free; start: b"
+
+
+def test_cap_respected_lists_no_more_than_free_slots_and_max_items():
+    text, _ = _decide(_data(2, ("a", "b", "c", "d")))
+    assert text == "2 slots free; start: a, b (+2 more)"
+    text, _ = _decide(_data(9, tuple("abcdefgh")), max_items=3)
+    assert text.endswith("start: a, b, c (+5 more)")
+
+
+def test_text_is_token_capped():
+    text, _ = _decide(_data(2, ("x" * 300, "y" * 300)), max_chars=80)
+    assert 0 < len(text) <= 80
+
+
+def test_steer_moves_ride_along_but_never_trigger():
+    mv = ({"verb": "RESUME", "lane": "lane-x", "text": ""},)
+    assert _decide(_data(0, (), mv))[0] == ""
+    assert "RESUME lane-x" in _decide(_data(1, ("a",), mv))[0]
+
+
+def test_state_round_trip_and_corrupt_state_is_empty(tmp_path: Path):
+    N.save_state(tmp_path, {"fp": "abc", "at": 5.0})
+    assert N.load_state(tmp_path) == {"fp": "abc", "at": 5.0}
+    N.state_path(tmp_path).write_text("not json")
+    assert N.load_state(tmp_path) == {}
+
+
+def _cfg(tmp_path: Path, on: bool = True) -> Config:
+    cfg = Config.load(tmp_path)
+    cfg.dispatch.nudge = on
+    return cfg
+
+
+def _patch(monkeypatch, data=None, boom=False):
+    def fake(repo, **kw):
+        if boom:
+            raise RuntimeError("planner down")
+        assert kw.get("briefs") is False  # the hint never renders launch briefs
+        return SimpleNamespace(exit=0, data=data)
+
+    monkeypatch.setattr(N, "_plan", fake)
+
+
+def test_for_hook_off_by_default_emits_nothing(tmp_path, monkeypatch):
+    assert Config.load(tmp_path).dispatch.nudge is False
+    _patch(monkeypatch, _data(2, ("a",)))
+    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path, on=False)) == ""
+
+
+def test_for_hook_emits_once_per_state_and_persists(tmp_path, monkeypatch):
+    _patch(monkeypatch, _data(1, ("a",)))
+    cfg = _cfg(tmp_path)
+    assert N.for_hook(tmp_path, "prompt", "me", cfg=cfg, now=100.0) == "1 slot free; start: a"
+    assert N.for_hook(tmp_path, "prompt", "me", cfg=cfg, now=200.0) == ""
+    assert json.loads(N.state_path(tmp_path).read_text())["fp"]
+
+
+def test_for_hook_failure_never_blocks_the_session(tmp_path, monkeypatch):
+    _patch(monkeypatch, boom=True)
+    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path)) == ""
+
+
+def test_for_hook_unwritable_state_still_does_not_raise(tmp_path, monkeypatch):
+    _patch(monkeypatch, _data(1, ("a",)))
+    monkeypatch.setattr(N, "save_state", lambda *a, **k: (_ for _ in ()).throw(OSError("ro")))
+    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path)) == "1 slot free; start: a"
+
+
+def test_hook_prompt_handler_carries_the_hint(tmp_path, monkeypatch):
+    monkeypatch.setattr(H.N, "for_hook", lambda repo, event, agent, **k: f"hint:{event}")
+    plan = SimpleNamespace(inject=("session_start", "prompt"))
+    p = SimpleNamespace(prompt="hi", session_id="", model="", raw={}, source="")
+    monkeypatch.setattr(H, "_prompt_core", lambda *a: SimpleNamespace(data={"result": "recorded"}))
+    res = H._on_prompt(tmp_path, "me", p, plan)
+    assert res.context == "hint:prompt"
+
+
+def test_dry_run_computes_no_nudge(tmp_path, monkeypatch):
+    called = []
+    monkeypatch.setattr(H.N, "for_hook", lambda *a, **k: called.append(1) or "x")
+    plan = SimpleNamespace(inject=("prompt",))
+    p = SimpleNamespace(prompt="hi", session_id="", model="", raw={}, source="")
+    assert H._on_prompt(tmp_path, "me", p, plan, dry_run=True).context == ""
+    assert not called
+
+
+@pytest.mark.parametrize("knob", ["nudge", "nudge_cooldown_s", "nudge_max_chars", "nudge_max_items"])
+def test_knobs_are_declared_and_documented(knob):
+    from ddflow.config import KNOB_DOCS
+
+    assert f"dispatch.{knob}" in KNOB_DOCS

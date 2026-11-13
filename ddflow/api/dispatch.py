@@ -43,6 +43,7 @@ def dispatch(
     phase: str = "",
     agent: str = "",
     phase_only: bool = False,
+    briefs: bool = True,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
     if mode not in MODES:
@@ -94,7 +95,7 @@ def dispatch(
             "claim": f"ddflow claim {s.item}",
             "globs": list(s.globs),
             "note": s.note,
-            "brief": _brief_text(repo, s.item, s.lane, me),
+            "brief": _brief_text(repo, s.item, s.lane, me) if briefs else "",
         }
         for s in starts
     ]
