@@ -47,13 +47,6 @@ def test_junit_yields_the_store_per_test_and_per_file(tmp_path):
     assert data["files"]["tests/test_b.py"]["s"] == [3.0]
 
 
-def test_no_report_is_unavailable_and_writes_nothing(tmp_path):
-    got = D.record_report(tmp_path, tmp_path / "missing.xml", gate="ci", cfg=cfg())
-    assert got["status"] == "unavailable"
-    assert got["reason"]
-    assert not D.path(tmp_path).exists()
-
-
 def test_unreadable_report_is_unavailable_not_zero(tmp_path):
     D.record_junit(tmp_path, JUNIT, gate="ci", cfg=cfg())
     before = D.path(tmp_path).read_text()
@@ -79,7 +72,6 @@ def test_newest_n_samples_are_kept(tmp_path):
             cfg=c,
         )
     assert D.load(tmp_path)["tests"]["tests.test_a.test_x"]["s"] == [3.0, 4.0, 5.0]
-    assert D.file_seconds(tmp_path)["tests/test_a.py"] == 4.0  # the median of what is kept
 
 
 def test_the_store_is_bounded_by_max_mb_oldest_first(tmp_path):
@@ -97,13 +89,15 @@ def test_the_store_is_bounded_by_max_mb_oldest_first(tmp_path):
 
 
 def test_a_non_utf8_report_is_unavailable_and_off_never_reads_it(tmp_path):
-    bad = tmp_path / "bad.xml"
-    bad.write_bytes(b"\xff\xfe\x00<")
-    assert D.record_report(tmp_path, bad, gate="ci", cfg=cfg())["status"] == "unavailable"
-    assert (
-        D.record_report(tmp_path, bad, gate="ci", cfg=cfg(record_durations=False))["status"]
-        == "off"
-    )
+    with D.capturing(tmp_path, cfg(), gate="ci") as cap:
+        report = shlex.split(D.stage_env()["PYTEST_ADDOPTS"])[-1].split("=", 1)[1]
+        with open(report, "wb") as fh:
+            fh.write(b"\xff\xfe\x00<")
+    assert cap.status["status"] == "unavailable"
+    assert not D.path(tmp_path).exists()
+    with D.capturing(tmp_path, cfg(record_durations=False), gate="ci") as off:
+        assert D.stage_env() == {}  # off: nothing is added, nothing read
+    assert off is None
 
 
 def test_malformed_store_rows_are_dropped_not_fatal(tmp_path):

@@ -20,8 +20,6 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
-import statistics
-import tempfile
 from collections import defaultdict
 from collections.abc import Iterator
 from contextvars import ContextVar
@@ -128,46 +126,27 @@ def record_cases(repo: Path | str, cases: list[testtimes.TestCase], *, cfg: Any)
     return {"status": "recorded", "tests": len(per_test), "files": len(per_file)}
 
 
-def record_junit(repo: Path | str, xml: str, *, gate: str, cfg: Any) -> dict[str, Any]:
-    """Fold one junit report (text) in. ``gate`` names the series for the caller's evidence."""
+def record_junit(repo: Path | str, xml: str | list[str], *, gate: str, cfg: Any) -> dict[str, Any]:
+    """Fold junit reports (one text, or one per test stage) in. ``gate`` names the series for the
+    caller's evidence. A report that does not parse counts in ``reports_missing``; with none
+    readable the status is ``unavailable`` and the store is untouched."""
     if not cfg.suites.record_durations:
         return {"status": "off", "gate": gate}
-    try:
-        got = record_cases(repo, testtimes.parse_junit(xml), cfg=cfg)
-    except fsio.LockTimeout:
-        return {"status": "unavailable", "reason": "the durations store is locked", "gate": gate}
-    except _ERRORS as exc:
-        return {"status": "unavailable", "reason": f"unreadable report: {exc}", "gate": gate}
-    return {**got, "gate": gate}
-
-
-def record_report(repo: Path | str, report: Path | str, *, gate: str, cfg: Any) -> dict[str, Any]:
-    if not cfg.suites.record_durations:
-        return {"status": "off", "gate": gate}
-    try:
-        xml = Path(report).read_text()
-    except (OSError, ValueError):  # a missing file, or one that is not text
+    texts = [xml] if isinstance(xml, str) else xml
+    cases: list[testtimes.TestCase] = []
+    missing = 0
+    for text in texts:
+        try:
+            cases += testtimes.parse_junit(text)
+        except _ERRORS:
+            missing += 1  # e.g. the hooks stage runs no pytest: expected, but said
+    if not cases:
         return {"status": "unavailable", "reason": "no readable junit report", "gate": gate}
-    return record_junit(repo, xml, gate=gate, cfg=cfg)
-
-
-def file_seconds(repo: Path | str) -> dict[str, float]:
-    """The duration of each test file: the median of its kept runs. For tiers, shards and the
-    queue's cost prediction."""
-    return {
-        k: float(statistics.median(v["s"])) for k, v in load(repo)["files"].items() if v.get("s")
-    }
-
-
-def test_seconds(repo: Path | str) -> dict[str, float]:
-    return {
-        k: float(statistics.median(v["s"])) for k, v in load(repo)["tests"].items() if v.get("s")
-    }
-
-
-def predicted_serial_s(repo: Path | str) -> float:
-    """Seconds one worker would need for every recorded file; 0.0 (unknown) with none."""
-    return sum(file_seconds(repo).values())
+    try:
+        got = record_cases(repo, cases, cfg=cfg)
+    except (*_ERRORS, fsio.LockTimeout) as exc:
+        return {"status": "unavailable", "reason": f"not recorded: {exc}", "gate": gate}
+    return {**got, "gate": gate, "reports_missing": missing}
 
 
 class Capture:
@@ -203,7 +182,7 @@ def capturing(repo: Path | str, cfg: Any, *, gate: str) -> Iterator[Capture | No
     if not cfg.suites.record_durations:
         yield None
         return
-    with tempfile.TemporaryDirectory(prefix="ddflow-junit-") as tmp:
+    with fsio.TemporaryDirectory(prefix="ddflow-junit-") as tmp:
         cap = Capture(Path(tmp))
         token = _CURRENT.set(cap)
         try:
@@ -214,17 +193,10 @@ def capturing(repo: Path | str, cfg: Any, *, gate: str) -> Iterator[Capture | No
 
 
 def _fold_reports(repo: Path | str, cap: Capture, gate: str, cfg: Any) -> dict[str, Any]:
-    cases: list[testtimes.TestCase] = []
-    missing = 0
+    texts: list[str] = []
     for report in cap.reports:
-        try:
-            cases += testtimes.parse_junit(report.read_text())
-        except _ERRORS:
-            missing += 1  # e.g. the hooks stage runs no pytest: expected, but said
-    if not cases:
-        return {"status": "unavailable", "reason": "no junit report was written", "gate": gate}
-    try:
-        got = record_cases(repo, cases, cfg=cfg)
-    except (*_ERRORS, fsio.LockTimeout) as exc:
-        return {"status": "unavailable", "reason": f"not recorded: {exc}", "gate": gate}
-    return {**got, "gate": gate, "reports_missing": missing}
+        with contextlib.suppress(OSError, ValueError):  # not written, or not text
+            texts.append(report.read_text())
+    got = record_junit(repo, texts, gate=gate, cfg=cfg)
+    got["reports_missing"] = len(cap.reports) - len(texts) + got.get("reports_missing", 0)
+    return got
