@@ -871,8 +871,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=4198bbc84a32 -->
-<details><summary>All 721 knobs across 66 sections</summary>
+<!-- ddflow:begin README/knobs sha=a836c0f45cc3 -->
+<details><summary>All 725 knobs across 67 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -969,6 +969,10 @@ long default is left to `ddflow config --explain`.
 | `digest.escalate_after_red_main` | `"6h"` |  |
 | `digest.text_chars` | `400` |  |
 | `digest.spotcheck_min` | `1` |  |
+| `dispatch.nudge` | `false` |  |
+| `dispatch.nudge_cooldown_s` | `1200` |  |
+| `dispatch.nudge_max_chars` | `400` |  |
+| `dispatch.nudge_max_items` | `5` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |
