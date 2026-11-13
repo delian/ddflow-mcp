@@ -14,11 +14,15 @@ Harness honesty: Stop and SubagentStop hooks cannot show the model anything in C
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from ...adapters import digest as DG
+from ...adapters.fsio import atomic_write
+from ...config import Config
 
 #: Events whose hook output reaches the model and that carry the hint.
 EVENTS = ("session_start", "prompt")
@@ -40,7 +44,7 @@ def load_state(repo: Path) -> dict[str, Any]:
 def save_state(repo: Path, state: dict[str, Any]) -> None:
     p = state_path(repo)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(state, sort_keys=True))
+    atomic_write(p, json.dumps(state, sort_keys=True), fsync=False)
 
 
 def _line(free: int, ids: list[str], more: int, moves: list[dict]) -> str:
@@ -75,7 +79,7 @@ def decide(
             if max_chars <= len(ELLIPSIS)
             else text[: max_chars - len(ELLIPSIS)] + ELLIPSIS
         )
-    fp = hashlib.sha256(text.encode()).hexdigest()[:16]
+    fp = DG.of_obj(text, length=16)
     if fp == state.get("fp"):
         return "", state
     last = state.get("at")
@@ -86,27 +90,27 @@ def decide(
     return text, {"fp": fp, "at": now}
 
 
-def _plan(repo: Path, **kw: Any) -> Any:
-    from ...api.dispatch import dispatch
-
-    return dispatch(repo, **kw)
-
-
 def for_hook(
-    repo: Path, event: str, agent: str, *, cfg: Any = None, now: float | None = None
+    repo: Path,
+    event: str,
+    agent: str,
+    *,
+    plan: Callable[..., Any],
+    cfg: Any = None,
+    now: float | None = None,
 ) -> str:
-    """The hint a hook should show for ``event``, or "". Never raises."""
+    """The hint a hook should show for ``event``, or "". Never raises. ``plan`` is the
+    dispatch planner (`ddflow.api.dispatch.dispatch`), passed in by the api layer that owns
+    the call: a service may not import upward."""
     try:
         if event not in EVENTS:
             return ""
         if cfg is None:
-            from ...config import Config
-
             cfg = Config.load(repo)
         d = cfg.dispatch
         if not d.nudge:
             return ""
-        out = _plan(repo, mode="plan", agent=agent, briefs=False)
+        out = plan(repo, mode="plan", agent=agent, briefs=False)
         if out.exit:
             return ""
         t = time.time() if now is None else now

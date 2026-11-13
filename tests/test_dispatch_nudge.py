@@ -97,39 +97,45 @@ def _cfg(tmp_path: Path, on: bool = True) -> Config:
     return cfg
 
 
-def _patch(monkeypatch, data=None, boom=False):
+def _patch(data=None, boom=False):
     def fake(repo, **kw):
         if boom:
             raise RuntimeError("planner down")
         assert kw.get("briefs") is False  # the hint never renders launch briefs
         return SimpleNamespace(exit=0, data=data)
 
-    monkeypatch.setattr(N, "_plan", fake)
+    return fake
 
 
 def test_for_hook_off_by_default_emits_nothing(tmp_path, monkeypatch):
     assert Config.load(tmp_path).dispatch.nudge is False
-    _patch(monkeypatch, _data(2, ("a",)))
-    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path, on=False)) == ""
+    fake = _patch(_data(2, ("a",)))
+    assert N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path, on=False)) == ""
 
 
 def test_for_hook_emits_once_per_state_and_persists(tmp_path, monkeypatch):
-    _patch(monkeypatch, _data(1, ("a",)))
+    fake = _patch(_data(1, ("a",)))
     cfg = _cfg(tmp_path)
-    assert N.for_hook(tmp_path, "prompt", "me", cfg=cfg, now=100.0) == "1 slot free; start: a"
-    assert N.for_hook(tmp_path, "prompt", "me", cfg=cfg, now=200.0) == ""
+    assert (
+        N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=cfg, now=100.0)
+        == "1 slot free; start: a"
+    )
+    assert N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=cfg, now=200.0) == ""
     assert json.loads(N.state_path(tmp_path).read_text())["fp"]
 
 
 def test_for_hook_failure_never_blocks_the_session(tmp_path, monkeypatch):
-    _patch(monkeypatch, boom=True)
-    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path)) == ""
+    fake = _patch(boom=True)
+    assert N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path)) == ""
 
 
 def test_for_hook_unwritable_state_still_does_not_raise(tmp_path, monkeypatch):
-    _patch(monkeypatch, _data(1, ("a",)))
+    fake = _patch(_data(1, ("a",)))
     monkeypatch.setattr(N, "save_state", lambda *a, **k: (_ for _ in ()).throw(OSError("ro")))
-    assert N.for_hook(tmp_path, "prompt", "me", cfg=_cfg(tmp_path)) == "1 slot free; start: a"
+    assert (
+        N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path))
+        == "1 slot free; start: a"
+    )
 
 
 def test_hook_prompt_handler_carries_the_hint(tmp_path, monkeypatch):

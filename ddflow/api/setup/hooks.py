@@ -25,6 +25,7 @@ from ...services import sessions as S
 from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
+from ..dispatch import dispatch as _dispatch
 from .session import _check_msg, _record_compaction, _session_start
 
 
@@ -227,7 +228,7 @@ def _on_session_start(repo: Path, agent: str, p, plan, *, dry_run: bool = False)
         # brief (an external sync, a cadence check, the log fold) would be wasted work.
         return _HookResult(result="not injectable")
     out = _session_start(repo, agent, _synth_stdin(p), dry_run=dry_run)
-    hint = "" if dry_run else N.for_hook(repo, "session_start", agent)
+    hint = "" if dry_run else N.for_hook(repo, "session_start", agent, plan=_dispatch)
     return _HookResult(
         context="\n".join(filter(None, (out.data["message"], hint))), result="injected"
     )
@@ -242,7 +243,9 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
         out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
     except Exception:  # a hook must not break the prompt it observes
         return _HookResult(result="skipped")
-    hint = N.for_hook(repo, "prompt", agent)  # "" unless [dispatch].nudge is on; never raises
+    hint = N.for_hook(
+        repo, "prompt", agent, plan=_dispatch
+    )  # "" unless [dispatch].nudge is on; never raises
     return _HookResult(context=hint, result=str(out.data.get("result", "")))
 
 
