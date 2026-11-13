@@ -44,10 +44,15 @@ def check(repo, tasks: list[Item], base: str) -> list[str]:
 
 
 def summary(tasks: list[Item]) -> dict[str, Any]:
-    """What the close records: the evidence summary a reader (and `ddflow verify`) is told."""
+    """What the close records: the evidence summary a reader (and `ddflow verify`) is told.
+
+    ``forced`` names the tasks completed with a forced override, so the close records the
+    accepted-partial/forced evidence instead of silently treating it as a clean pass."""
     done = [t for t in tasks if t.state == "done"]
+    forced = [t.id for t in done if "FORCED" in (t.completion_evidence or "")]
     return {
         "tasks": len(tasks),
         "done": len(done),
         "abandoned": len(tasks) - len(done),
+        "forced": forced,
     }

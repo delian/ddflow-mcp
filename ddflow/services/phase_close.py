@@ -144,9 +144,11 @@ def close_worked(
             missing=len(problems),
         )
     summary = PC.summary(tasks)
+    forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
     evidence = (
         f"closed a worked phase; every task's landing is reflected in {base} "
         f"({summary['done']} done, {summary['abandoned']} abandoned)"
+        f"{forced}; the phase gate pipeline was not run"
     )
     log.append(
         "phase.completed",
