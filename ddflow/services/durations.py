@@ -46,14 +46,37 @@ def _empty() -> dict[str, Any]:
     return {"schema": SCHEMA, "run": 0, "tests": {}, "files": {}}
 
 
+def _clean_rows(rows: dict[str, Any]) -> dict[str, Any]:
+    """Only the well-formed rows: a list of numbers and a counter. A bad row is dropped."""
+    out: dict[str, Any] = {}
+    for key, row in rows.items():
+        samples = row.get("s") if isinstance(row, dict) else None
+        if isinstance(samples, list) and all(
+            isinstance(x, int | float) and not isinstance(x, bool) for x in samples
+        ):
+            at = row.get("at")
+            out[str(key)] = {"s": samples, "at": at if isinstance(at, int) else 0}
+    return out
+
+
 def load(repo: Path | str) -> dict[str, Any]:
-    """The store, or an empty one when it is absent or corrupt (a bad file never blocks a run)."""
+    """The store, or an empty one when it is absent or corrupt (a bad file or row never blocks a
+    run): only well-formed rows survive."""
     try:
         data = json.loads(path(repo).read_text())
     except (OSError, ValueError):
         return _empty()
-    ok = isinstance(data, dict) and isinstance(data.get("tests"), dict)
-    return data if ok and isinstance(data.get("files"), dict) else _empty()
+    if not (isinstance(data, dict) and isinstance(data.get("tests"), dict)):
+        return _empty()
+    if not isinstance(data.get("files"), dict):
+        return _empty()
+    run = data.get("run")
+    return {
+        "schema": SCHEMA,
+        "run": run if isinstance(run, int) and not isinstance(run, bool) else 0,
+        "tests": _clean_rows(data["tests"]),
+        "files": _clean_rows(data["files"]),
+    }
 
 
 def _size(data: dict[str, Any]) -> int:
@@ -116,10 +139,12 @@ def record_junit(repo: Path | str, xml: str, *, gate: str, cfg: Any) -> dict[str
 
 
 def record_report(repo: Path | str, report: Path | str, *, gate: str, cfg: Any) -> dict[str, Any]:
+    if not cfg.suites.record_durations:
+        return {"status": "off", "gate": gate}
     try:
         xml = Path(report).read_text()
-    except OSError:
-        return {"status": "unavailable", "reason": "no junit report was written", "gate": gate}
+    except (OSError, ValueError):  # a missing file, or one that is not text
+        return {"status": "unavailable", "reason": "no readable junit report", "gate": gate}
     return record_junit(repo, xml, gate=gate, cfg=cfg)
 
 
@@ -187,12 +212,16 @@ def capturing(repo: Path | str, cfg: Any, *, gate: str) -> Iterator[Capture | No
 
 def _fold_reports(repo: Path | str, cap: Capture, gate: str, cfg: Any) -> dict[str, Any]:
     cases: list[testtimes.TestCase] = []
+    missing = 0
     for report in cap.reports:
-        with contextlib.suppress(*_ERRORS):
+        try:
             cases += testtimes.parse_junit(report.read_text())
+        except _ERRORS:
+            missing += 1  # e.g. the hooks stage runs no pytest: expected, but said
     if not cases:
         return {"status": "unavailable", "reason": "no junit report was written", "gate": gate}
     try:
-        return {**record_cases(repo, cases, cfg=cfg), "gate": gate}
+        got = record_cases(repo, cases, cfg=cfg)
     except (*_ERRORS, fsio.LockTimeout) as exc:
         return {"status": "unavailable", "reason": f"not recorded: {exc}", "gate": gate}
+    return {**got, "gate": gate, "reports_missing": missing}

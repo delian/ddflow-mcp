@@ -13,7 +13,6 @@ import subprocess
 import sys
 import time
 
-from helpers import git as _git  # noqa: F401
 from test_ci_scratch_merge_hooks import _diverged, passing_precommit  # noqa: F401 -- fixture
 
 from ddflow.config import Config
@@ -95,6 +94,36 @@ def test_the_store_is_bounded_by_max_mb_oldest_first(tmp_path):
     ids = set(D.load(tmp_path)["tests"])
     assert "tests.test_m19.test_0" in ids  # the newest survive
     assert "tests.test_m0.test_0" not in ids  # the oldest went first
+
+
+def test_a_non_utf8_report_is_unavailable_and_off_never_reads_it(tmp_path):
+    bad = tmp_path / "bad.xml"
+    bad.write_bytes(b"\xff\xfe\x00<")
+    assert D.record_report(tmp_path, bad, gate="ci", cfg=cfg())["status"] == "unavailable"
+    assert (
+        D.record_report(tmp_path, bad, gate="ci", cfg=cfg(record_durations=False))["status"]
+        == "off"
+    )
+
+
+def test_malformed_store_rows_are_dropped_not_fatal(tmp_path):
+    D.path(tmp_path).parent.mkdir(parents=True)
+    D.path(tmp_path).write_text(
+        '{"schema":"durations@1","run":null,"tests":{"a":5,"b":{"s":"x"},"c":{"s":[1.0],"at":2}},"files":{}}'
+    )
+    assert D.record_junit(tmp_path, JUNIT, gate="ci", cfg=cfg())["status"] == "recorded"
+    tests = D.load(tmp_path)["tests"]
+    assert "a" not in tests and "b" not in tests and tests["c"]["s"] == [1.0]
+
+
+def test_a_stage_without_a_report_is_counted_not_hidden(tmp_path):
+    with D.capturing(tmp_path, cfg(), gate="ci") as cap:
+        first, _second = D.stage_env(), D.stage_env()
+        report = shlex.split(first["PYTEST_ADDOPTS"])[-1].split("=", 1)[1]
+        with open(report, "w") as fh:
+            fh.write(JUNIT)
+    assert cap.status["status"] == "recorded"
+    assert cap.status["reports_missing"] == 1
 
 
 def test_recording_can_be_switched_off(tmp_path):
@@ -179,13 +208,21 @@ def test_a_ci_run_records_the_durations_of_its_command(repo, passing_precommit):
         f"open(path, 'w').write({JUNIT!r})\n"
     )
     res = CI.run(
-        repo, Config.load(repo), base=default, command=f"{shlex.quote(sys.executable)} {script}"
+        repo,
+        Config.load(repo),
+        base=default,
+        command=f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}",
     )
     assert res.status == "passed", res
     assert D.load(repo)["files"]["tests/test_b.py"]["s"] == [3.0]
 
 
-def test_a_ci_run_with_recording_off_adds_nothing_to_the_environment(repo, passing_precommit):  # noqa: F811
+def test_a_ci_run_with_recording_off_adds_nothing_to_the_environment(
+    repo,
+    passing_precommit,  # noqa: F811
+    monkeypatch,
+):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)  # the ambient value is not ours to judge
     default = _diverged(repo)
     c = Config.load(repo)
     c.suites.record_durations = False
