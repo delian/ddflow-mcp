@@ -23,6 +23,17 @@ from ..records import (
 from ._common import _item
 from .items import _apply_definition
 
+#: The closed set a lease's acquisition mode may take ([locks].acquire, DX-lease-lazy-acquire).
+LEASE_MODES = ("declared", "lazy")
+
+
+def _mode_of(d: dict[str, Any], default: str = "declared") -> str:
+    """The ``mode`` a lease event carries, coerced into ``LEASE_MODES``: an unknown value
+    folds to ``default`` (a ``lazyish`` is not a lazy lease), so the fold never stores a mode
+    the snapshot reader would reject."""
+    mode = d.get("mode", default)
+    return mode if mode in LEASE_MODES else default
+
 
 def _key(claim: dict[str, Any]) -> tuple[str, float]:
     """One WINDOW of a claim. A claim is its acquiring event -- except after `resolve`
@@ -101,7 +112,7 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         resources=list(d.get("resources", [])),
         clone=str(d.get("clone", "")),
         optimistic=list(d.get("optimistic", [])),
-        mode=d.get("mode", "declared"),
+        mode=_mode_of(d),
         held=list(d.get("held", [])),
         event=ev.id or ev.compute_id(),
         prior_state=it.state,
