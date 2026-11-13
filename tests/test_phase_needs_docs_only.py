@@ -35,7 +35,7 @@ def _queue(repo) -> None:
         "--globs",
         "core/g.py",
     )
-    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate")
+    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate", "--needs-apply", "tasks")
     add = ("task", "add")
     run_cli(
         repo,

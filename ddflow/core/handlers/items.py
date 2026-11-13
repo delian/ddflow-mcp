@@ -89,6 +89,8 @@ def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None
     it.globs = list(d.get("globs", it.globs))
     it.resources = list(d.get("resources", it.resources))
     it.body = d.get("body", it.body)
+    it.needs_apply = d.get("needs_apply", it.needs_apply)
+    it.inherit = bool(d.get("inherit", it.inherit))
     it.tags = list(d.get("tags", it.tags))
     it.priority = int(d.get("priority", it.priority))
     it.source = d.get("source", it.source)
@@ -142,6 +144,10 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("needs", "globs", "tags", "resources", "landed_paths"):
         if f in d:
             setattr(it, f, list(d[f]))
+    if "needs_apply" in d:
+        it.needs_apply = str(d["needs_apply"])
+    if "inherit" in d:
+        it.inherit = bool(d["inherit"])
     if "globs" in d:
         it.globs_declared = True
     if d.get("kind") in WORK_KINDS and it.kind != "phase":
@@ -151,6 +157,22 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("landed_before", "landed_after"):
         if d.get(f):
             setattr(it, f, str(d[f]))
+
+
+def _h_need_lifted(st: State, ev: Event) -> None:
+    """`phase.need_lifted`: one edge of an item's `needs` removed with a reason, or (undo)
+    put back. The reason stays on the item so the doctor can list what is lifted."""
+    it = st.items.get(ev.subject)
+    need = str(ev.data.get("need", ""))
+    if it is None or not need:
+        return
+    if ev.data.get("undo"):
+        it.lifted_needs.pop(need, None)
+        if need not in it.needs:
+            it.needs.append(need)
+    else:
+        it.needs = [n for n in it.needs if n != need]
+        it.lifted_needs[need] = str(ev.data.get("reason", ""))
 
 
 def _h_removed(st: State, ev: Event, kind: str) -> None:

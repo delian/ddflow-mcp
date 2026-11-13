@@ -8,8 +8,9 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "phase.updated"
 doc = "A phase's title or body changed."
-fields = { "body" = ["str"], "title" = ["str"] }
+fields = { "body" = ["str"], "needs_apply" = ["str"], "title" = ["str"] }
 text = ["body", "title"]
+lookup = { "needs_apply" = "a scope word" }
 exempt = "changes or closes an existing record (same id); the add was checked"
 
 [[kind]]
@@ -22,6 +23,6 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "task.updated"
 doc = "A task's fields changed."
-fields = { "body" = ["str"], "globs" = ["list"], "needs" = ["list"], "parent" = ["str"], "priority" = ["int"], "resources" = ["list"], "tags" = ["list"], "title" = ["str"] }
+fields = { "body" = ["str"], "globs" = ["list"], "inherit" = ["bool"], "needs" = ["list"], "parent" = ["str"], "priority" = ["int"], "resources" = ["list"], "tags" = ["list"], "title" = ["str"] }
 text = ["body", "title"]
 exempt = "changes or closes an existing record (same id); the add was checked"

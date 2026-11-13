@@ -94,12 +94,19 @@ COMMANDS: tuple[Command, ...] = (
             answer=_answer(a),
             agent=agent,
             allow_unknown_needs=bool(a.get("allow_unknown_needs")),
+            needs_apply=a.get("needs_apply", "") or "",
         ),
         payload=("id",),
         params=(
             Param("id", help="Short stable id, e.g. 'P2' or 'auth'.", cli_help="", positional=True),
             Param("title", help="One-line description.", cli_help="", default=""),
             Param("needs", help="Comma-separated ids this phase depends on.", cli_help=""),
+            Param(
+                "needs_apply",
+                help="Who the needs bind: 'phase' (the phase itself only; its tasks do not inherit unless a task sets inherit) or 'tasks' (its tasks inherit too). Default [phases].needs_apply_default.",
+                cli_help="'phase' or 'tasks' (default: [phases].needs_apply_default)",
+                default="",
+            ),
             Param(
                 "globs",
                 help="Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; the phase's dependencies are INHERITED by every task in it.",
@@ -139,6 +146,7 @@ COMMANDS: tuple[Command, ...] = (
             "id",
             "title",
             "needs",
+            "needs_apply",
             "globs",
             "body",
             "tags",

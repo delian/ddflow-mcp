@@ -172,6 +172,7 @@ from .operations import (
 )
 from .perf import run_perf_env, run_perf_ingest, run_perf_run
 from .perfreport import run_perf_report
+from .phases import phase_lift
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
 from .probe import probe as conflict_probe
 from .records import record_resource_listing, record_resource_read
@@ -348,6 +349,7 @@ __all__ = [
     "phase_add",
     "phase_close",
     "phase_complete",
+    "phase_lift",
     "phase_progress",
     "pins",
     "plan_apply",

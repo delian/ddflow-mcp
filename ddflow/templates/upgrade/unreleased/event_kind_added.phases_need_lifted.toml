@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "phase.need_lifted"
+why = "One edge of an item's needs was lifted with a reason, or put back (undo)."
+impact = "additive"

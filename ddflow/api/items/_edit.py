@@ -82,6 +82,10 @@ class ItemEdit:
     #: ``field=value`` items: a record of another kind's own fields (a lesson's ``why``, a
     #: bug's ``severity``) and, over MCP, ``add_tags=a,b`` style list edits (DX-update-universal).
     set: list[str] | None = None
+    #: Who a phase's needs bind (`--set needs_apply=phase|tasks`) and a task's opt-in to its
+    #: phase's needs (`--set inherit=true`): D-phase-needs-scope-accepted-2026-11-11.
+    needs_apply: str | None = None
+    inherit: bool | None = None
 
 
 def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outcome:
@@ -223,6 +227,16 @@ def plan_edit(cfg, st, it, edit: ItemEdit) -> dict[str, Any] | O.Outcome:
         make = O.refused if isinstance(moved, IM.Refusal) else O.failed
         return make("item.updated", f"{it.id}: {moved}", id=it.id)
     fields.update(moved)
+    if edit.needs_apply is not None and it.kind != "phase":
+        return O.failed(
+            "item.updated",
+            f"{it.id}: needs_apply is a phase's flag; a task opts in with inherit",
+            id=it.id,
+        )
+    if edit.inherit is not None and it.kind == "phase":
+        return O.failed(
+            "item.updated", f"{it.id}: inherit is a task's flag; a phase uses needs_apply", id=it.id
+        )
     unchanged = _nothing_to_change(it, edit, fields)
     if unchanged:
         return O.nothing("item.updated", unchanged, id=it.id)
@@ -423,6 +437,10 @@ def _edit_fields(edit: ItemEdit) -> dict[str, Any]:
         fields["priority"] = int(edit.priority)
     if edit.line is not None:
         fields["line"] = edit.line
+    if edit.needs_apply is not None:
+        fields["needs_apply"] = edit.needs_apply
+    if edit.inherit is not None:
+        fields["inherit"] = edit.inherit
     return fields
 
 

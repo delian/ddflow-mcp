@@ -50,4 +50,40 @@ COMMANDS: tuple[Command, ...] = (
 )
 
 
+LIFT = Command(
+    path=("phase", "lift"),
+    summary="lift one need edge of a phase or task, audited (--undo restores it)",
+    tool="ddflow_phase_lift",
+    tier="all",
+    family="ddflow_task",
+    action="phase_lift",
+    description="Remove ONE edge from an item's needs on purpose: a --reason is required, a "
+    "decision and a `phase.need_lifted` event record it, and `doctor` lists every active "
+    "lift. --undo puts the edge back. An edge listed in [phases].locked_needs (a "
+    "company floor) is refused.",
+    call=lambda repo, a, agent: _api().phase_lift(
+        repo,
+        a["id"],
+        need=a.get("need", "") or "",
+        reason=a.get("reason", "") or "",
+        undo=bool(a.get("undo")),
+        agent=agent,
+    ),
+    payload=("id", "need", "why", "undo", "decision"),
+    cli=CliPolicy(shown=(OK,)),
+    params=(
+        Param("id", help="The phase (or task) holding the edge.", cli_help="", positional=True),
+        Param("need", help="The need id whose edge to lift.", cli_help="", default=""),
+        Param("reason", help="Why the edge is lifted (required).", cli_help="", default=""),
+        Param(
+            "undo",
+            type="boolean",
+            help="Restore a lifted edge instead.",
+            cli_help="restore the lifted edge",
+        ),
+    ),
+    tool_order=("id", "need", "reason", "undo"),
+)
+COMMANDS = (*COMMANDS, LIFT)
+
 BY_TOOL = by_tool(COMMANDS)

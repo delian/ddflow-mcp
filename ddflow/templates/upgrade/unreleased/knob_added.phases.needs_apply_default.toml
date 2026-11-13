@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "phases.needs_apply_default"
+new = "\"phase\""
+why = "Who a new phase's needs bind: the phase itself only (`phase`, default) or its tasks too (`tasks`)."
+effect = "A phase added from now on does not pass its needs to its tasks; phases already in the queue keep inheriting until `ddflow update <phase> --set needs_apply=phase|tasks` migrates them (doctor lists them)."
+impact = "additive"

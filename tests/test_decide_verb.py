@@ -48,7 +48,7 @@ def proj(repo):
 def _queue(repo, tags: str):
     run_cli(repo, "phase", "add", "P-gate", "--title", "gate")
     run_cli(repo, "task", "add", "G1", "--title", "g", "--globs", "src/g.py")
-    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate")
+    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate", "--needs-apply", "tasks")
     code, _o, err = run_cli(
         repo, "task", "add", "X-decide", "--title", "x", "--phase", "P-next",
         "--globs", "docs/ddflow/decisions/x.md", "--tags", tags,
@@ -157,7 +157,7 @@ def test_decide_prints_what_landed(proj):
 def _queue_doc(repo, glob: str, tags: str = "decide"):
     run_cli(repo, "phase", "add", "P-gate", "--title", "gate")
     run_cli(repo, "task", "add", "G1", "--title", "g", "--globs", "src/g.py")
-    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate")
+    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate", "--needs-apply", "tasks")
     code, _o, err = run_cli(
         repo, "task", "add", "X-decide", "--title", "x", "--phase", "P-next",
         "--globs", glob, "--tags", tags,

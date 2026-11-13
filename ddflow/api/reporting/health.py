@@ -9,6 +9,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import progress as PR
 from ...core.schedule import is_external, unpickable
@@ -427,6 +428,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     if st.skipped_kinds:
         notes.append(UP.skipped_kinds_advice(st))
 
+    notes.extend(GN.doctor_notes(st))  # lifted phase needs; phases not yet given a needs_apply
     notes.extend(UP.doctor_notes(st))
     notes.extend(LR.warning(repo, cfg, st).splitlines())  # released entries with no integrator
     notes.extend(US.doctor_notes(repo, st))  # a start check that never reached an answer
