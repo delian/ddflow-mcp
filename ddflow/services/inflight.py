@@ -274,18 +274,15 @@ def prune(cwd: Path, cfg: Any) -> None:
         files = [d / f"{key}.json", d / f"{key}.result.json", d / f"{key}.lock"]
         if not _old(files, now, limit):
             continue
-        # The lock goes last and under itself: a request that opened it before notices (`enter`
-        # compares the inode) and locks the file that is there. The age is read again under the
-        # lock: a takeover may have written fresh files since the first look.
+        # Under the key's own lock (made if it is gone), so that a request cannot write a fresh
+        # row between the age test and the removal; the lock file goes last, and a request that
+        # had opened it notices (`enter` compares the inode) and locks the file that is there.
+        # The age is read again under the lock: a takeover may have written fresh files since.
         with contextlib.suppress(OSError):
             try:
-                with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
+                with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01):
                     if _old(files, time.time(), limit):
                         for f in files:
                             f.unlink(missing_ok=True)
             except fsio.LockTimeout:
                 continue
-            except FileNotFoundError:  # no lock to hold: only what is still old goes
-                for f in files[:2]:
-                    if _old([f], time.time(), limit):
-                        f.unlink(missing_ok=True)

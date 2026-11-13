@@ -41,9 +41,10 @@ def cfg(**over):
     return c
 
 
-def _worker(repo: str, key: str, hold_s: float, outcome: str, q, release=None) -> None:
+def _worker(repo: str, key: str, hold_s: float, outcome: str, q, release=None, ready=None) -> None:
     """One lane asking for ``key``: records whether it ran, or shared."""
-    with INF.enter(Path(repo), key, cfg(), who=f"lane-{os.getpid()}") as t:
+    tick = ready.release if ready is not None else None  # "I am waiting on the running one"
+    with INF.enter(Path(repo), key, cfg(), who=f"lane-{os.getpid()}", on_tick=tick) as t:
         if t.shared is not None:
             q.put(("shared", t.shared["outcome"], t.shared["evidence"].get("n")))
             return
@@ -70,17 +71,29 @@ def _run_lanes(repo: Path, keys: list[str], outcome: str = "passed"):
     ctx = mp.get_context("fork")
     q = ctx.Queue()
     release = ctx.Event()
+    ready = ctx.Semaphore(0)  # one release per later lane that is observed waiting
     procs = []
     for i, k in enumerate(keys):
         p = ctx.Process(
             target=_worker,
-            args=(str(repo), k, 0.0, outcome, q, release if i == 0 else None),
+            args=(
+                str(repo),
+                k,
+                0.0,
+                outcome,
+                q,
+                release if i == 0 else None,
+                None if i == 0 else ready,
+            ),
         )
         p.start()
         procs.append(p)
         if i == 0:
             _await_in_flight(repo, k)  # the first is in flight before the next asks
-    time.sleep(1.5)  # every later lane has asked; the first never finishes before (it waits)
+    # Every later lane of the SAME key is seen waiting before the first may finish; a lane of
+    # another key never waits, so it does not count.
+    for _ in range(sum(1 for k in keys[1:] if k == keys[0])):
+        assert ready.acquire(timeout=30)
     release.set()
     for p in procs:
         p.join(30)
@@ -186,8 +199,8 @@ def test_a_shared_waiter_does_not_hold_the_key_while_its_caller_works(repo):
     p = ctx.Process(target=_worker, args=(str(repo), KEY, 0.0, "passed", q, release))
     p.start()
     _await_in_flight(repo, KEY)
-    threading.Timer(0.5, release.set).start()  # the owner ends once w1 has been asking a while
-    with INF.enter(repo, KEY, cfg(), who="w1") as first:
+    # the owner ends once w1 is seen waiting for it (its first look)
+    with INF.enter(repo, KEY, cfg(), who="w1", on_tick=release.set) as first:
         assert first.state == "shared"
         # w1's caller is still inside its block: the key must be free, not "still running"
         start = time.monotonic()
