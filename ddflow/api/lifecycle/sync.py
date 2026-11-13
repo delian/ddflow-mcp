@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ...core import outcome as O
 from ...infra import worktree as W
+from ...services import autosync as AS
 from ...services import branchsync as BS
 from ...services.completion import changed_paths, refine_stale_notes
 from ...services.gates import outcomes as GO
@@ -37,8 +38,47 @@ def sync(
             )
     if not it.worktree:
         return O.failed("sync", f"{it.id} has no worktree to bring up to date")
+    return _sync_item(_log, cfg, st, repo, it, check=check, keep_local=keep_local)
+
+
+def auto_sync(repo: Path, item: str, when: str, *, agent: str = "") -> O.Outcome | None:
+    """The automatic sync (`[worktree] auto_sync`) of ``item``'s own worktree, or None when it
+    does not apply: switched off or the wrong moment, no live tree, or the primary checkout.
+    Otherwise the `sync` outcome: ``merged``/``rebased`` brought the base in, ``conflict`` and
+    ``refused`` left the tree as it was and say why; ``current`` is nothing to do."""
+    _log, cfg, st = _load(repo, agent)
+    it = st.items.get(item)
+    if it is None or it.removed or not it.worktree or not AS.wanted(cfg, when):
+        return None
     tree = W.load_path(repo, it.worktree)
-    r = BS.sync(repo, cfg, tree, it.base, list(it.globs), check=check, keep_local=keep_local)
+    if not AS.usable(repo, tree):
+        return None
+    return _sync_item(
+        _log,
+        cfg,
+        st,
+        repo,
+        it,
+        check=False,
+        keep_local=False,
+        strategy=cfg.worktree.auto_sync_strategy,
+    )
+
+
+def _sync_item(
+    _log, cfg, st, repo: Path, it, *, check: bool, keep_local: bool, strategy: str = "merge"
+) -> O.Outcome:
+    tree = W.load_path(repo, it.worktree)
+    r = BS.sync(
+        repo,
+        cfg,
+        tree,
+        it.base,
+        list(it.globs),
+        check=check,
+        keep_local=keep_local,
+        strategy=strategy,
+    )
     data = {
         "item": it.id,
         "base": r.base,
@@ -53,7 +93,7 @@ def sync(
         "kept_stash": r.kept_stash,
         "stash_note": r.stash_note,
     }
-    if r.status == "merged":
+    if r.status in ("merged", "rebased"):
         notes = GO.stale_evidence_detail(st, cfg, it.id, tree, landed="HEAD")
         # a judged gate is stale only when the item's OWN files moved, not for main's work
         notes = refine_stale_notes(
@@ -139,6 +179,7 @@ def _text(r: BS.SyncResult, d: dict) -> str:
     unver = d.get("gates_unverified", [])
     extra = f"; could not be checked: {', '.join(unver)}" if unver else ""
     return (
-        f"merged `{r.base}` into {d['item']}: {r.behind} commit(s), {r.relevant} touching its globs."
+        f"{'rebased ' + d['item'] + ' onto' if r.status == 'rebased' else 'merged'} `{r.base}`"
+        f"{'' if r.status == 'rebased' else ' into ' + d['item']}: {r.behind} commit(s), {r.relevant} touching its globs."
         f"{pins} Recorded gates still valid: {', '.join(valid) or 'none'}; stale: {', '.join(stale) or 'none'}{extra}."
     )

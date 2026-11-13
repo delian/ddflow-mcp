@@ -234,6 +234,22 @@ def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
     return _stop(out, "conflict", detail=detail)
 
 
+def _failed_rebase(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
+    """A rebase git stopped: the conflicting files are named and the rebase aborted, which
+    puts the branch back exactly as it was. Never resolved."""
+    files = G.unmerged(tree) or []
+    aborted = W.git(tree, "rebase", "--abort")
+    out.conflicts = {f: _last_author(tree, base, f) for f in files}
+    out.aborted = aborted.ok
+    detail = r.err or r.out
+    if not aborted.ok:
+        detail += (
+            f"\n\nAborting the rebase ALSO failed ({aborted.err or aborted.out}): {tree} may be "
+            f"left mid-rebase; run `git -C {tree} rebase --abort` by hand."
+        )
+    return _stop(out, "conflict" if files else "refused", detail=detail)
+
+
 def sync(
     repo: Path,
     cfg,
@@ -243,7 +259,11 @@ def sync(
     *,
     check: bool,
     keep_local: bool = False,
+    strategy: str = "merge",
 ) -> SyncResult:
+    """Bring ``tree`` up to ``base``. ``strategy`` is "merge" (the default, and the only one
+    the manual command uses: leases and recorded gates name commits) or "rebase", which
+    rewrites the branch and is reached only when the user chose it (`worktree.auto_sync_strategy`)."""
     rep = D.measure(repo, tree, base, cfg=cfg, globs=globs)
     if rep.behind is None:
         return SyncResult(rep.base, "unknown", None, detail=rep.detail)
@@ -262,11 +282,16 @@ def sync(
             sha = _stash_away(tree, tag)
         except RuntimeError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
-    r = W.git(tree, "merge", "--no-edit", rep.base)
+    rebase = strategy == "rebase"
+    r = W.git(tree, "rebase", rep.base) if rebase else W.git(tree, "merge", "--no-edit", rep.base)
     if not r.ok:
-        out = _failed_merge(out, tree, rep.base, r)
+        out = (
+            _failed_rebase(out, tree, rep.base, r)
+            if rebase
+            else _failed_merge(out, tree, rep.base, r)
+        )
         return _restore(out, tree, tag, sha)
-    out.status = "merged"
+    out.status = "rebased" if rebase else "merged"
     out = _restore(out, tree, tag, sha)
     out.commits = [c.sha for c in rep.commits]
     out.base_sha = rep.commits[0].sha if rep.commits else ""

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
+from ..services import autosync as AS
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
@@ -47,9 +48,10 @@ def apply(  # noqa: PLR0913, PLR0917
     if not ids:
         return result, why
     base = it.base or W.default_branch(repo)
+    at = AS.fork_point(repo, cwd or repo, base)
     found = BR.on_base(
         repo,
-        base,
+        at or base,
         probe,
         ids,
         rerun,
@@ -57,6 +59,8 @@ def apply(  # noqa: PLR0913, PLR0917
         cwd or repo,
         BR._failure_sigs(seen),
     )
+    if at:
+        found["base"], found["fork_point"] = base, True
     ev["baseline"] = found
     if not found["red"]:
         return _not_red(ev, found, base, ids, result, why)

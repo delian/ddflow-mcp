@@ -32,6 +32,7 @@ from .._base import _load
 from ..gate_baseline import apply as baseline_apply
 from ..gate_baseline_notice import notify as notify_auto
 from ..gate_guard import guard_record
+from ._autosync import before_gate
 from ._query import _order_gate, _recorded_since, _resolve
 from ._tree import _no_tree_reason, _where_to_run, item_tree
 from ._vet import (
@@ -317,6 +318,13 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
     return None, _no_tree_reason(repo, it, item, gate, held, force)
 
 
+def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool):
+    """What stops a gate before it starts: a sync conflict (`synced`: the tree is the item's own
+    live one) or a repeated failure of the same tree; None to go on."""
+    stop = before_gate(repo, cfg, it, it.id, gate, agent, cwd) if synced else None
+    return stop if stop is not None else _refuse_repeated_failure(log, cfg, st, it.id, gate, cwd)
+
+
 def run(
     repo: Path,
     item: str,
@@ -409,9 +417,11 @@ def run(
                 evidence={"reason": reason},
                 id=item,
             )
-        repeated = _refuse_repeated_failure(log, cfg, st, item, gate, cwd)
-        if repeated is not None:
-            return repeated
+        refused = _refuse_before_start(
+            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None
+        )
+        if refused is not None:  # an Outcome is falsy when it is not ok
+            return refused
         scope, gdef, covered = _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced)
         if covered is not None:
             return covered

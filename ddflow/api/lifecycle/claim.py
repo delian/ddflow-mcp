@@ -44,6 +44,7 @@ from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` re
     callers_tree,
 )
 from .planning import alternatives_offer
+from .sync import auto_sync
 
 
 def _merged_by(events, item: str) -> str:
@@ -343,6 +344,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return bound
     wt = bound.wt
     _bring_local_files(repo, cfg, wt)
+    if wt is not None and not wt.created:  # a bound existing tree may lag its base (auto_sync)
+        _auto_sync_on_claim(repo, item, wt, agent)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
         PM.ensure_driver(Path(wt.path), cfg)
     log.append("item.started", item, {})
@@ -368,6 +371,14 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
+
+
+def _auto_sync_on_claim(repo: Path, item: str, wt, agent: str) -> None:
+    """Bring a bound, existing tree up to its base once (`[worktree] auto_sync`); a conflict
+    leaves the tree as it was and is told in the claim's `sync_warn`."""
+    got = auto_sync(repo, item, "claim", agent=agent)
+    if got is not None and got.data.get("status") == "conflict":
+        wt.sync_note = f"auto-sync: {got.reason or got.data.get('text', '')}"
 
 
 def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
