@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "mcp.tools"
+old = '"all" lists every tool'
+new = '"all" lists every tool except ten rarely used ones; the new "full" lists every tool'
+why = "Ten rarely used tools (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths) moved out of the flat list so the always-on tool list and the family schemas stay within their start budgets."
+effect = "A client on mcp.tools = \"all\" no longer sees those ten in tools/list; nothing is removed: each stays callable by its own name and by its family action. Set mcp.tools = \"full\" (or DDFLOW_MCP_TOOLS=full) to list them flat. A value this version does not know now lists everything, as full."

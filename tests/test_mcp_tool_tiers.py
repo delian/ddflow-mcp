@@ -103,6 +103,7 @@ def test_config_file_sets_the_tier_and_env_overrides_it(repo, monkeypatch):
 
 
 def test_unknown_tier_is_refused_on_write_but_lists_everything_at_start(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)  # the env knob wins over the file
     with pytest.raises(ValueError, match="core, standard, all"):
         Config.check({"mcp": {"tools": "tiny"}})
     (repo / ".ddflow").mkdir()
