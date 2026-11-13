@@ -235,7 +235,9 @@ def _stalls(st: State, plan: Plan) -> tuple[Stall, ...]:
     return tuple(out)
 
 
-def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float) -> Lane:
+def _free(
+    name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
+) -> Lane:
     it = st.items.get(f.item)
     finished = it is None or it.terminal
     since = max(epoch(f.released_ts), last) if f.released_ts else last
@@ -246,11 +248,21 @@ def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float)
         "last_event": last,
         "heartbeat": epoch(f.beat_ts) if f.beat_ts else 0.0,
     }
+    ghost_s = int(cfg.lanes.ghost_after_s)
+    ghost = ghost_s > 0 and now - last >= ghost_s
     if ended:
+        if finished and ghost:  # a stop with unfinished work stays: advise offers its resume
+            return Lane(state=S.GONE, detail="its last session ended", **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
         return Lane(state=state, detail="its last session ended", **base)
+    if ghost:
+        return Lane(state=S.GONE, **base)
     ready = tuple(i.id for i in plan.ready)
-    if ready:
+    # "idle with ready work" is a claim about NOW: the lane must have been heard from (an
+    # event or a heartbeat) inside idle_s, else it is only idle (idle_s 0: no age limit).
+    idle_s = int(cfg.lanes.idle_s)
+    quiet = now - max(last, base["heartbeat"])
+    if ready and (idle_s <= 0 or quiet < idle_s):
         return Lane(state=S.IDLE_READY, ready=ready, **base)
     stalls = _stalls(st, plan)
     if stalls:
@@ -272,7 +284,7 @@ def _lane(
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
     if held is None or held.lease is None:
-        lane = _free(name, f, st, plan, ended, last)
+        lane = _free(name, f, st, plan, ended, last, cfg, now)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s

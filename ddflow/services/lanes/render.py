@@ -38,8 +38,11 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
     )
 
 
-def render_ledger(lanes: Sequence[Lane], now: float) -> str:
-    """One line per lane: name, harness, model, item, step, last heartbeat, state, how long."""
+def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
+    """One line per lane: name, harness, model, item, step, last heartbeat, state, how long.
+
+    ``footer`` (from `roster.select_roster`) says which lanes the table leaves out; it ends the
+    text, also when no lane is left to list."""
     head = ("LANE", "HARNESS", "MODEL", "ITEM", "STEP", "HEARTBEAT", "STATE", "FOR")
     rows = [head, *(_row(ln, now) for ln in lanes)]
     widths = [max(len(r[i]) for r in rows) for i in range(len(head))]
@@ -53,7 +56,8 @@ def render_ledger(lanes: Sequence[Lane], now: float) -> str:
         elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
-    return "\n".join(lines) if lanes else "no lanes active in the window"
+    text = "\n".join(lines) if lanes else "no lanes active in the window"
+    return f"{text}\n{footer}" if footer else text
 
 
 def render_advice(moves: Sequence[Move]) -> str:

@@ -30,9 +30,11 @@ VIEWS = ("state", "brief", "advise", "fleet", "resume", "lead", "approve", "coor
 NOBODY = "\0lanes"
 
 
-def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> str:
+def _lead_text(
+    ledger, st, at: float, agent: str, max_asks: int, repo: Path, footer: str = ""
+) -> str:
     """The lead rollup: the ledger with every lane's honest ETA, then its inbox."""
-    text = LD.summary(ledger, st, at)
+    text = LD.summary(ledger, st, at, footer)
     if not agent:
         return text
     msgs = LD.pending(repo, agent)
@@ -56,9 +58,11 @@ def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> 
     return text + "\n\n" + head + ("\n" + body if body else "")
 
 
-def _lead_outcome(ledger, st, at: float, agent: str, cfg, repo: Path, data: dict) -> O.Outcome:
+def _lead_outcome(
+    ledger, st, at: float, agent: str, cfg, repo: Path, data: dict, footer: str = ""
+) -> O.Outcome:
     """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
-    data["text"] = _lead_text(ledger, st, at, agent, cfg.lanes.advise_max, repo)
+    data["text"] = _lead_text(ledger, st, at, agent, cfg.lanes.advise_max, repo, footer)
     if not ledger:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
@@ -111,9 +115,17 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
 
 
 def lanes(
-    repo: Path, *, view: str = "state", lane: str = "", now: float | None = None, agent: str = ""
+    repo: Path,
+    *,
+    view: str = "state",
+    lane: str = "",
+    now: float | None = None,
+    agent: str = "",
+    show_all: bool = False,
 ) -> O.Outcome:
-    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``)."""
+    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
+
+    ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only)."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
@@ -131,6 +143,8 @@ def lanes(
         "view": view,
         "now": at,
         "lanes": [ln.as_dict(at) for ln in ledger],
+        "gone": 0,
+        "more": 0,
         "lane": "",
         "brief": "",
         "moves": [],
@@ -168,10 +182,13 @@ def lanes(
         if not moves:
             return O.nothing("lanes", "no lane needs a move", **data)
         return O.ok("lanes", **data)
+    roster = LN.select_roster(ledger, cfg, show_all=show_all)
+    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data.update(roster.counts())
     if view == "lead":
-        return _lead_outcome(ledger, st, at, agent, cfg, Path(repo), data)
-    data["text"] = LN.render_ledger(ledger, at)
-    if not ledger:
+        return _lead_outcome(roster.shown, st, at, agent, cfg, Path(repo), data, roster.footer)
+    data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
+    if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
 

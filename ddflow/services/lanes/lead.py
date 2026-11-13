@@ -43,9 +43,9 @@ def eta(item: Item | None, state: State) -> str:
     return "ETA: last open item on the critical path"
 
 
-def summary(ledger: Sequence[Lane], state: State, now: float) -> str:
+def summary(ledger: Sequence[Lane], state: State, now: float, footer: str = "") -> str:
     """The lead's rollup: the ledger table, then every lane's honest ETA where one exists."""
-    lines = [render_ledger(ledger, now)]
+    lines = [render_ledger(ledger, now, footer)]
     for lane in ledger:
         estimate = eta(state.items.get(lane.item), state)
         if estimate:
