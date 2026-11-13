@@ -385,31 +385,49 @@ def _exact(name: str, cap: str) -> bool:
     return any((scope, cap) in EXEMPT for scope in scopes(name) if scope != "@engine")
 
 
-def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
-    out = []
+def _has(row: dict[str, bool | str], cap: str) -> bool:
+    return bool(row.get(cap)) or isinstance(row.get(cap), str)
+
+
+def _stale_scope(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -> str:
+    """The problem with one exemption key, or "" (the scope is a special one: ``@...``)."""
     legacy = {r.name for r in LEGACY}
-    for scope, cap in EXEMPT:
-        if scope.startswith("@legacy:") and scope.split(":", 1)[1] not in legacy:
-            out.append(f"exemption {scope} names a legacy row that is gone")
-        if scope == "@engine" and cap != "*":
-            if all(
-                bool(rows.get(n, {}).get(cap)) or isinstance(rows.get(n, {}).get(cap), str)
-                for n in KINDS
-                if n in rows
-            ):
-                out.append(f"@engine exempts {cap}, which every declared kind now has")
-        if scope == "@defs" and not undeclared_def_kinds():
-            out.append("@defs exempts nothing: every definition kind is declared")
-    known = set(KINDS) | legacy | set(undeclared_def_kinds())
-    for scope, cap in EXEMPT:
-        if not scope.startswith("@") and scope not in known:
-            out.append(f"exemption {(scope, cap)} names a kind that is gone")
-        elif scope in KINDS and cap == "*" and _complete(rows.get(scope, {})):
-            out.append(f"{scope} lacks nothing now: delete its blanket exemption")
-    for r in LEGACY:
-        if r.name in KINDS:
-            out.append(f"{r.name} is a declared RecordKind now: delete its LEGACY row")
-    return out
+    if scope.startswith("@legacy:"):
+        gone = scope.split(":", 1)[1] not in legacy
+        return f"exemption {scope} names a legacy row that is gone" if gone else ""
+    if scope == "@engine":
+        done = cap != "*" and all(_has(rows[n], cap) for n in KINDS if n in rows)
+        return f"@engine exempts {cap}, which every declared kind now has" if done else ""
+    if scope == "@defs" and not undeclared_def_kinds():
+        return "@defs exempts nothing: every definition kind is declared"
+    return ""
+
+
+def _stale_kind(scope: str, cap: str, rows: dict[str, dict[str, bool | str]]) -> str:
+    """The problem with an exemption scoped to one declared or stored kind, or ""."""
+    if scope.startswith("@"):
+        return ""
+    known = set(KINDS) | {r.name for r in LEGACY} | set(undeclared_def_kinds())
+    if scope not in known:
+        return f"exemption {(scope, cap)} names a kind that is gone"
+    if scope in KINDS and cap == "*" and _complete(rows.get(scope, {})):
+        return f"{scope} lacks nothing now: delete its blanket exemption"
+    return ""
+
+
+def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
+    found = [
+        problem
+        for scope, cap in EXEMPT
+        for problem in (_stale_scope(scope, cap, rows), _stale_kind(scope, cap, rows))
+        if problem
+    ]
+    found += [
+        f"{r.name} is a declared RecordKind now: delete its LEGACY row"
+        for r in LEGACY
+        if r.name in KINDS
+    ]
+    return found
 
 
 def _complete(row: dict[str, bool | str]) -> bool:
