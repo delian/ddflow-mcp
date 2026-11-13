@@ -43,7 +43,13 @@ def cfg(**over):
 
 def _worker(repo: str, key: str, hold_s: float, outcome: str, q, release=None, ready=None) -> None:
     """One lane asking for ``key``: records whether it ran, or shared."""
-    tick = ready.release if ready is not None else None  # "I am waiting on the running one"
+    told = []
+
+    def tick() -> None:  # "I am waiting on the running one": once per lane
+        if ready is not None and not told:
+            told.append(1)
+            ready.release()
+
     with INF.enter(Path(repo), key, cfg(), who=f"lane-{os.getpid()}", on_tick=tick) as t:
         if t.shared is not None:
             q.put(("shared", t.shared["outcome"], t.shared["evidence"].get("n")))
@@ -325,3 +331,14 @@ def test_the_gate_runner_reports_a_shared_failure_as_failed(tmp_path, monkeypatc
     assert [o[0] for o in out] == ["failed", "failed"]
     assert (tmp_path / "n.txt").read_text().count("ran") == 1
     assert sum(1 for o in out if o[1].get("shared")) == 1
+
+
+def test_prune_removes_a_stale_row_whose_lock_file_is_gone(repo):
+    d = INF.registry_dir(repo)
+    d.mkdir(parents=True)
+    old = [d / f"{OTHER}.json", d / f"{OTHER}.result.json"]
+    for p in old:
+        p.write_text("{}")
+    _age(*old)
+    INF.prune(repo, cfg(stale_s=1))
+    assert not any(p.exists() for p in old)

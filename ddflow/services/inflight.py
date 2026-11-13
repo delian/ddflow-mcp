@@ -281,7 +281,7 @@ def prune(cwd: Path, cfg: Any) -> None:
         with contextlib.suppress(OSError):
             try:
                 with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01):
-                    if _old(files, time.time(), limit):
+                    if _old(files[:2], time.time(), limit):  # not the lock: it is ours now
                         for f in files:
                             f.unlink(missing_ok=True)
             except fsio.LockTimeout:
