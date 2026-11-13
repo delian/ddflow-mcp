@@ -374,10 +374,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
 
 
 def _auto_sync_on_claim(repo: Path, item: str, wt, agent: str) -> None:
-    """Bring a bound, existing tree up to its base once (`[worktree] auto_sync`); a conflict
-    leaves the tree as it was and is told in the claim's `sync_warn`."""
+    """Bring a bound, existing tree up to its base once (`[worktree] auto_sync`); a conflict or
+    a refusal leaves the tree as it was and is told in the claim's `sync_warn`."""
     got = auto_sync(repo, item, "claim", agent=agent)
-    if got is not None and got.data.get("status") == "conflict":
+    if got is not None and got.data.get("status") in ("conflict", "refused"):
         wt.sync_note = f"auto-sync: {got.reason or got.data.get('text', '')}"
 
 

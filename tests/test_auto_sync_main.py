@@ -105,6 +105,35 @@ def test_the_primary_checkout_is_never_synced(repo):
     assert not AS.usable(repo, None)
 
 
+def test_a_reclaim_of_a_lagging_lane_syncs_it_and_tells_a_conflict(repo):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    _land(repo, "src/c.py", "main\n")
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "c.py").write_text("branch\n")
+    _git(wt, "add", "src/c.py")
+    _git(wt, "commit", "-qm", "branch c")
+    out = A.claim(repo, "T1", agent=ME)
+    assert out.ok, out.reason
+    assert "auto-sync" in out.data["sync_warn"] and "src/c.py" in out.data["sync_warn"]
+    assert not (wt / "src" / "a.py").exists()  # the conflict left the lane as it was
+
+
+def test_a_path_inside_the_primary_is_not_a_tree_of_its_own(repo):
+    _claimed(repo)
+    assert not AS.usable(repo, repo / "src")
+    assert AS.usable(repo, W.load_path(repo, ".ddflow/worktrees/T1"))
+
+
+def test_a_failed_abort_stops_the_gate_whatever_the_knobs_say(repo):
+    cfg = Config()
+    cfg.worktree.auto_sync_refuse_on_conflict = False
+    assert AS.blocks(cfg, "conflict", aborted=False)
+    assert not AS.blocks(cfg, "conflict", aborted=True)
+    cfg.worktree.auto_sync_refuse_on_conflict = True
+    assert AS.blocks(cfg, "conflict") and not AS.blocks(cfg, "refused")
+
+
 def test_a_dirty_tree_is_refused_untouched(repo):
     wt = _claimed(repo)
     _land(repo, "src/a.py")

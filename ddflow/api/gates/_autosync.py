@@ -27,7 +27,7 @@ def before_gate(repo, cfg, it, item: str, gate: str, agent: str, cwd) -> O.Outco
     ):
         return None
     out = auto_sync(repo, item, "gate", agent=agent)
-    if out is None or not AS.blocks(cfg, out.data.get("status", "")):
+    if out is None or not AS.blocks(cfg, out.data.get("status", ""), out.data.get("aborted", True)):
         return None
     return O.refused(
         "gate.run",

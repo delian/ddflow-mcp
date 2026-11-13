@@ -32,13 +32,26 @@ def is_primary(repo: Path, tree: Path) -> bool:
 
 
 def usable(repo: Path, tree: Path | None) -> bool:
-    return (
-        tree is not None and not is_primary(repo, tree) and W.git(tree, "rev-parse", "--git-dir").ok
-    )
+    """``tree`` is a checkout of its own: its git top level is ``tree`` itself, and not the
+    primary checkout (a path merely inside the primary is that checkout for git)."""
+    if tree is None or is_primary(repo, tree):
+        return False
+    top = W.git(tree, "rev-parse", "--show-toplevel")
+    if not top.ok or not top.out:
+        return False
+    try:
+        return (
+            Path(top.out).resolve() == tree.resolve() and Path(top.out).resolve() != repo.resolve()
+        )
+    except OSError:
+        return False
 
 
-def blocks(cfg, status: str) -> bool:
-    """Does this sync outcome stop the gate? Only a conflict, and only when asked to."""
+def blocks(cfg, status: str, aborted: bool = True) -> bool:
+    """Does this sync outcome stop the gate? A conflict, when asked to; always when the abort
+    that should have restored the branch failed (the tree may be mid-merge)."""
+    if not aborted:
+        return True
     return status == "conflict" and bool(cfg.worktree.auto_sync_refuse_on_conflict)
 
 
