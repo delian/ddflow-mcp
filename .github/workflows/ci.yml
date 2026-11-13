@@ -96,7 +96,7 @@ jobs:
         # vulnerability in the locked runtime set fails the job (it was advisory, `|| echo`).
         # The export is a separate step so its own failure fails the job too.
         run: |
-          uv export --locked --no-hashes --no-emit-project > "$RUNNER_TEMP/requirements.txt"
+          uv export --locked --no-dev --no-hashes --no-emit-project > "$RUNNER_TEMP/requirements.txt"
           uv run --no-project --with pip-audit==2.10.1 pip-audit --strict --progress-spinner off -r "$RUNNER_TEMP/requirements.txt"
           uv run --no-project python scripts/ci/deps-allowlist.py
 
