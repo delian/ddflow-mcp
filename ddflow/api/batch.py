@@ -18,7 +18,7 @@ from ..config import csv_list
 from ..core import outcome as O
 from ..core.graph import find_cycles
 from ..services import leases as L
-from ._base import _load
+from ._base import _load, _load_fresh
 from .items import ItemEdit, plan_edit
 
 #: ItemEdit fields a batch entry may not set: they act on the checkout, not on the plan --
@@ -169,8 +169,10 @@ def apply(
     log, _cfg, _st = _load(repo, agent)
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
-    with log.transaction():
-        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=False)
+    # The fold is made outside the lock and the log proved unchanged under it
+    # (`decide_then_append`), so a racing batch still re-plans from the state it lands on.
+    with log.decide_then_append(lambda: _load_fresh(repo, agent)) as loaded:
+        return _decide(*loaded, entries, abandon, kind, dry_run=False)
 
 
 def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome:

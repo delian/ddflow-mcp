@@ -38,6 +38,10 @@ _STAMP_EXEMPT = frozenset({SEEN_KIND, SKEW_OVERRIDDEN_KIND, CAPABILITIES_KIND})
 
 T = TypeVar("T")
 
+#: Fold attempts made outside the append lock before the last one is made inside it
+#: (`[lease].fold_retries` overrides it).
+DEFAULT_FOLD_RETRIES = 3
+
 
 @dataclass
 class _LocalReviewer:
@@ -136,6 +140,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         # next question about whether `.ddflow` existed answered yes about itself.
         # The directory is created on the first append instead.
         self._lamport = 0
+        self._fold_retries: int | None = None
         self._meta: SMT.ShardMeta | None = None
         self._redactor: Any = None
         self._lookup_net = True
@@ -234,12 +239,35 @@ class EventLog(_GuardMixin, _ReadMixin):
         behaviour exactly -- so `decide` must be safe to call twice, and must take any
         clock it uses afresh.
         """
-        before = self.mark(clock=False)
-        decided = decide()
-        with self.transaction():
-            if self.mark(clock=False) != before:
-                decided = decide()
-            yield decided
+        retries = 0
+        while True:
+            before = self.mark(clock=False)
+            decided = decide()
+            last = retries >= self._fold_retry_budget()
+            with self.transaction():
+                if self.mark(clock=False) == before:
+                    yield decided
+                    return
+                if last:
+                    # The old behaviour exactly, once the optimistic tries are spent: decide
+                    # again with the lock held, so the write is still judged on the log it
+                    # lands on.
+                    decided = decide()
+                    yield decided
+                    return
+            # The log moved while `decide` ran (a fold takes seconds on a big log). Let go of
+            # the lock and fold again OUTSIDE it: holding it across the second fold is what
+            # stalled every other writer.
+            retries += 1
+
+    def _fold_retry_budget(self) -> int:
+        """`[lease].fold_retries`, read on first need (only a contended write asks)."""
+        if self._fold_retries is None:
+            try:
+                self._fold_retries = max(0, int(Config.load(self.root).lease.fold_retries))
+            except Exception:
+                self._fold_retries = DEFAULT_FOLD_RETRIES
+        return self._fold_retries
 
     # -- transactions ---------------------------------------------------------------
     @contextlib.contextmanager
