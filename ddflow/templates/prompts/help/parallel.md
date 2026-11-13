@@ -100,6 +100,12 @@ leads at most `[suites].agent_share` of the waiting runs. The wait line reads `y
 queue, estimated wait 14m (3 ahead, predicted 31m)`. A class is read from the holder label by
 `[suites].class_patterns` unless the caller names one.
 
+Every `ci` run also records how long each test and each test file took, into
+`.ddflow/local/durations.json` (the median of the newest `[suites].durations_keep` runs per id,
+the file bounded by `[suites].durations_max_mb`). `[suites].record_durations = false` switches it
+off; a run whose pytest wrote no readable report records `unavailable`, never a zero. Later work
+(test tiers, shard balance, the queue's cost prediction) reads this store.
+
 ## The log never conflicts
 
 Each agent appends to its own shard, so two agents writing at the same moment produce no
