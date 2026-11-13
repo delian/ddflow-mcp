@@ -239,14 +239,20 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     if "branch" in d:
         it.lease.branch = d["branch"]
         it.branch = d["branch"] or it.branch
-    if "globs" in d:
-        it.lease.globs = list(d["globs"])
-    if "held" in d:
-        it.lease.held = list(d["held"])
+    _attach_fields(it, d)
+
+
+def _attach_fields(it: Item, d: dict[str, Any]) -> None:
+    """A whole-lease renewal's attachment fields: a present key updates that field, an
+    absent one leaves it alone (a heartbeat never clears an attachment). ``globs`` /
+    ``held`` / ``resources`` are lists, ``mode`` is a string."""
+    if it.lease is None:
+        return
+    for field in ("globs", "held", "resources"):
+        if field in d:
+            setattr(it.lease, field, list(d[field]))
     if "mode" in d:
         it.lease.mode = d["mode"]
-    if "resources" in d:
-        it.lease.resources = list(d["resources"])
 
 
 def _released_claim(claims: list[dict[str, Any]], d: dict[str, Any]) -> str:
