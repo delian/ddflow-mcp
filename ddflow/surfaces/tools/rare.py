@@ -1,10 +1,12 @@
 """The rarely used tools (MTD-move-rare-tools-out-of-default): out of the always-on lists.
 
-A tool here is NOT advertised by the flat `all` tier and is not listed in its family's `action`
-enum and description. Nothing is removed: every one stays callable by its own name and by its
-family `action` (`ddflow_doctor action=hooks`), and `[mcp].tools = full` lists them flat. The
-set is a frozen table of the tools an agent's daily loop never reaches (research section 2);
-`tests/test_mcp_rare_tools.py` pins that each is a real tool, still routed and still callable.
+A tool here is NOT advertised by the flat `all` tier, and its OPTIONAL arguments are not listed
+by its family's union schema (its `action` stays in the family enum and description: `ddflow_doctor`
+still offers `action=hooks`). A REQUIRED argument is always listed, and nothing hard is removed:
+every one stays callable by its own name and by its family `action`, and `[mcp].tools = full`
+lists them flat. The set is a frozen table of the tools an agent's daily loop never reaches
+(research section 2); `tests/test_mcp_rare_tools.py` pins that each is a real tool, still routed
+and still callable.
 """
 
 from __future__ import annotations
