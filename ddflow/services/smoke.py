@@ -248,7 +248,7 @@ def run(
     changed: list[str],
     smoke,
     *,
-    clock: Callable[[], float] = CLOCK.monotonic,
+    clock: Callable[[], float] | None = None,
 ) -> Report:
     """Run the smoke checks on ``root`` for the ``changed`` paths; ``smoke`` is `[smoke]`.
 
@@ -257,7 +257,7 @@ def run(
     if not smoke.enabled:
         report.disabled = True
         return report
-    budget = _Budget(smoke.budget_s, clock)
+    budget = _Budget(smoke.budget_s, clock or CLOCK.monotonic)
     files = _py(changed, root)
     if smoke.probe:
         report.checks.append(_probe(root, budget))
@@ -282,7 +282,7 @@ def run_configured(
     base: str,
     cfg,
     *,
-    clock: Callable[[], float] = CLOCK.monotonic,
+    clock: Callable[[], float] | None = None,
 ) -> Report:
     """The entry a merge or ci calls: smoke on ``root`` for what changed since ``base``,
     every knob read from ``cfg.smoke`` (the whole `Config`)."""
