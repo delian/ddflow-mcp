@@ -62,11 +62,28 @@ def _last_author(tree: Path, base: str, path: str) -> str:
     return r.out if r.ok and r.out else "unknown"
 
 
+def _rebasing(tree: Path) -> bool | None:
+    """Is a rebase in progress in ``tree`` (its rebase-merge / rebase-apply directory exists)?
+    None when git cannot say."""
+    for name in ("rebase-merge", "rebase-apply"):
+        r = W.git(tree, "rev-parse", "--git-path", name)
+        if not r.ok or not r.out:
+            return None
+        path = Path(r.out)
+        if (path if path.is_absolute() else tree / path).exists():
+            return True
+    return False
+
+
 def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult | None:
     """The refusal that stops a merge before it starts, or None when the tree is safe."""
     if W.merging(tree) is not False:
         return _stop(
             out, "refused", detail="a merge is already in progress here (or git could not say)"
+        )
+    if _rebasing(tree) is not False:
+        return _stop(
+            out, "refused", detail="a rebase is already in progress here (or git could not say)"
         )
     st = G.status(tree, untracked="no")
     if st is None:
@@ -237,6 +254,8 @@ def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
 def _failed_rebase(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
     """A rebase git stopped: the conflicting files are named and the rebase aborted, which
     puts the branch back exactly as it was. Never resolved."""
+    if _rebasing(tree) is False:  # git refused before it began: nothing to abort
+        return _stop(out, "refused", detail=r.err or r.out)
     files = G.unmerged(tree) or []
     aborted = W.git(tree, "rebase", "--abort")
     out.conflicts = {f: _last_author(tree, base, f) for f in files}

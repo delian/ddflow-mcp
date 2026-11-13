@@ -182,6 +182,25 @@ def test_a_chosen_rebase_replays_the_branch_and_aborts_on_conflict(repo):
     assert _git(wt, "rev-parse", "HEAD") == head and _git(wt, "status", "--porcelain") == ""
 
 
+def test_a_rebase_already_in_progress_is_never_aborted_and_a_refusal_aborts_nothing(repo):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    _set(repo, "worktree.auto_sync_strategy", "rebase")
+    (wt / ".git").exists()  # a linked worktree: .git is a file
+    gitdir = Path(_git(wt, "rev-parse", "--git-dir"))
+    gitdir = gitdir if gitdir.is_absolute() else wt / gitdir
+    (gitdir / "rebase-merge").mkdir()
+    out = auto_sync(repo, "T1", "gate", agent=ME)
+    assert out is not None and out.data["status"] == "refused" and "rebase" in out.data["detail"]
+    assert (gitdir / "rebase-merge").exists()  # the user's rebase is theirs: not touched
+    (gitdir / "rebase-merge").rmdir()
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "a.py").write_text("mine\n")  # untracked: the rebase is refused before it starts
+    out = auto_sync(repo, "T1", "gate", agent=ME)
+    assert out is not None and out.data["status"] == "refused"
+    assert out.data["aborted"] is True and "mid-rebase" not in out.data["detail"]
+
+
 # -- the four ways to configure --------------------------------------------------------
 
 
