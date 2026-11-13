@@ -28,6 +28,8 @@ from ..api import items as A_ITEMS
 from ..api import loops as _loops
 from ..api import progress as _progress
 from ..api import surf_setup as SS
+from ..api.cmdlog import cmdlog, repo_root
+from ..api.guard_launch import guard_foreign_launch
 from ..api.refs import provide_upgrade_vocabulary
 from ..api.waves_auto import scope_of
 from ..config_sections._layers import tolerating_conflicts
@@ -35,7 +37,6 @@ from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
-from ..services import cmdlog
 from .cli_pipe import PIPE_CLOSED, run_quietly  # noqa: F401
 from .context import (
     FAIL,
@@ -63,7 +64,7 @@ from .render import (
     reset_command,
     set_command,
 )
-from .tools import TOOLS
+from .tools import TOOLS, families
 from .update_message import update_message
 from .vocabulary import provide
 
@@ -322,8 +323,8 @@ def build_parser() -> argparse.ArgumentParser:
 _NOTICES = Notices()
 
 
-# What the stale-reference scan (`doctor`) checks names against: this parser and the tool table.
-provide(parser=build_parser, tools=TOOLS)
+# What the stale-reference scan (`doctor`) checks names against: this parser, every tool.
+provide(parser=build_parser, tools=families.named_tools(TOOLS))
 provide_upgrade_vocabulary(build_parser, TOOLS)  # what `upgrade` rewrites names against
 
 
@@ -366,52 +367,10 @@ def main(argv: list[str] | None = None) -> int:
 def _guard_foreign_launch() -> int:
     """Refuse to run when this process imported ddflow from a foreign lane's worktree.
 
-    A shared editable install repointed at another lane's tree imports that lane's
-    unmerged code and later crashes when the tree merges away (a lazy re-export reaches a
-    removed file). Imported from the CALLER's own tree is legitimate; imported from any
-    other linked worktree is not. Heal the install back to its primary and refuse, so the
-    retry runs the primary's code. A positive foreign hit refuses; a check that cannot
-    even identify the import (no linked worktree) still lets every ordinary command run.
+    Delegates to ``ddflow.api`` (surfaces reach infra/services only through api); the
+    guard itself lives in ``ddflow/api/guard_launch.py``.
     """
-    from ..infra import worktree as W
-    from ..services import install_info as I
-
-    try:
-        foreign = I.foreign_launch_root()
-    except Exception:
-        return OK
-    if foreign is None:
-        return OK
-    try:
-        own = W.current(Path(os.getcwd()))
-    except Exception:
-        # The import IS from a linked worktree (or the guard would have returned above),
-        # so running it could execute another lane's unmerged code — the failure this
-        # guard exists for — while not identifying the caller is NOT evidence the import
-        # is the caller's own tree. Refuse, and repoint nothing: a heal on an unproven
-        # foreignity would strand the caller's own tree if git merely misread it.
-        print(
-            "ddflow: imported from the linked worktree"
-            f" {I.normalise_path(foreign.worktree)}, but the caller's own tree cannot be"
-            " identified; refusing to run code that may be another lane's — re-run once"
-            " the checkout is reachable",
-            file=sys.stderr,
-        )
-        return FAIL
-    if own is not None and own.path.resolve() == foreign.worktree.resolve():
-        return OK  # the very tree this code came from: legitimate, not foreign
-    try:
-        I.repoint_shared_editable(foreign.worktree, foreign.primary)
-    except Exception:
-        pass
-    print(
-        "ddflow: imported from the linked worktree"
-        f" {I.normalise_path(foreign.worktree)}, not the primary or your own tree;"
-        " the shared editable install was reset to"
-        f" {I.normalise_path(foreign.primary)} — re-run the command",
-        file=sys.stderr,
-    )
-    return FAIL
+    return guard_foreign_launch()
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -436,7 +395,10 @@ def _main(argv: list[str] | None = None) -> int:
     for alias in _NOTICES.fresh(used_aliases(parser, args, args._argv)):
         print(f"ddflow: {alias.notice()}", file=sys.stderr)
     # The schema every object body of this run is tagged with (D-compat-json-views).
-    tagged = set_command(command_for_path(parsed_path(args), ROUTED_PATHS, COVERING_TOOLS, args))
+    tagged = set_command(
+        command_for_path(parsed_path(args), ROUTED_PATHS, COVERING_TOOLS, args),
+        getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd(),
+    )
     with remembered_streams() as (out, said):
         try:
             code = _run(args)
@@ -471,13 +433,24 @@ def _remember_command(
     """DX-command-log: record this command (argv shape + exit code + stderr tail) in the
     git-ignored .ddflow/local/cmdlog.jsonl, so a repro bundle can list the last N."""
     try:
-        from ..infra import worktree as _W
-
-        root = _W.repo_root(Path(args.repo or os.environ.get("DDFLOW_REPO") or Path.cwd()))
+        root = repo_root(
+            Path(getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd())
+        )
     except Exception:
-        root = Path.cwd()
+        try:
+            root = repo_root(Path.cwd())
+        except Exception:
+            # Neither the target nor the current directory is a git repository: there is no
+            # repo-local command log to append to, and writing one would leave a stray
+            # `.ddflow/` behind in a plain directory (Bd7c147dfb9).
+            return
+    if not (root / ".ddflow").is_dir():
+        # An unadopted repository: a read-only command must leave no `.ddflow/` behind.
+        return
     try:
-        cmdlog.record(root, getattr(args, "agent", "") or "", typed, code, said, verbs=verbs, flags=flags)
+        cmdlog.record(
+            root, getattr(args, "agent", "") or "", typed, code, said, verbs=verbs, flags=flags
+        )
     except Exception:  # the log is best-effort; it must not change the command's exit code
         pass
 

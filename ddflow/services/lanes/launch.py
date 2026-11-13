@@ -12,17 +12,22 @@ must reach the template's ``min_hooks``; 7. the Lane contract's ``start``; 8. on
 
 No daemon: the scheduler tick calls this. No model is reached here; ``binary`` and the driver are
 injectable so a test runs a stub. Approval is only ever read (``launch_template.approved``).
+
+Admission is the ESTIMATE only: nothing here stops the lane afterwards. That is the runtime half
+(``ddflow.services.lanes.budgetstop``): the supervisor interrupts a launched lane once its usage
+events reach ``budget_usd``, gated on ``[swarm] budget_stop_enabled`` (which this audit note
+records so the launch itself says whether the cap will be enforced).
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
@@ -104,7 +109,7 @@ def conformance_level(
     report = CIO.load(repo, agent)
     if report is None:
         return 0
-    at = time.time() if now is None else now
+    at = CLOCK.wall() if now is None else now
     if max_age_s and at - report.at > max_age_s:
         return 0
     return report.level
@@ -285,6 +290,7 @@ def launch(req: Request) -> Launched | Refused:
             "agent": req.agent,
             "hooks": prep.level,
             "budget_usd": t.budget_usd,
+            "budget_stop_enabled": cfg.swarm.budget_stop_enabled,
             "seed_dropped": list(seed.dropped),
         },
         sort_keys=True,

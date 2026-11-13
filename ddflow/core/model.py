@@ -36,7 +36,9 @@ from .events import (
 from .handlers._common import (  # noqa: F401
     _item,
 )
+from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
 from .handlers.approvals import APPROVAL_HANDLERS
+from .handlers.batch import BATCH_HANDLERS
 from .handlers.defs import DEF_HANDLERS
 from .handlers.exports import (
     _h_export_acknowledged,
@@ -73,6 +75,7 @@ from .handlers.gates import (  # noqa: F401
     _h_reviewer_approved,
     _h_reviewer_configured,
 )
+from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
 from .handlers.items import (  # noqa: F401
     _apply_definition,
     _definition,
@@ -142,6 +145,7 @@ from .handlers.links import (  # noqa: F401
     link_targets,
 )
 from .handlers.probe import PROBE_HANDLERS
+from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.sessions import (  # noqa: F401
     CI_RESULTS_KEPT,
     _h_ci_result,
@@ -313,10 +317,18 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **SUGGESTION_HANDLERS,
     # first writer: api/mergequeue_add.py (`queue add --release`)
     **LANERELEASE_HANDLERS,
+    # first writer: services/batchgate.py (the batch record of batched gates)
+    **BATCH_HANDLERS,
+    # first writer: services/installmanifest.py (an onboarding writer's run)
+    **INSTALLMANIFEST_HANDLERS,
+    # first writer: services/agent_smoke.py (a live smoke run)
+    **AGENTSMOKE_HANDLERS,
     # first writer: api/probe.py (`ddflow probe`)
     **PROBE_HANDLERS,
     # first writer: services/auth.py (a redeemed pairing, a revocation)
     **TOKEN_HANDLERS,
+    # first writer: api/record_update.py (`ddflow update <bug|lesson|research|...>`)
+    **UPDATE_HANDLERS,
     "record.extended": _h_record_extended,
     "link.recorded": _h_link_recorded,
     "export.enabled": _h_export_enabled,
