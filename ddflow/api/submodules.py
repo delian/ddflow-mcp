@@ -25,7 +25,7 @@ def submodules_view(repo: Path, *, item: str = "", agent: str = "") -> O.Outcome
     subs = SS.detect(tree)
     if subs is None:
         return O.nothing(
-            "submodules", f"git could not list the submodules of {tree}", text="", submodules=[]
+            "submodules", f"git could not list the submodules of {tree}", tree=str(tree)
         )
     globs = list(it.lease.globs if it is not None and it.lease else it.globs) if it else []
     cross = CS.crossings(globs, [s.path for s in subs])

@@ -30,13 +30,17 @@ Or split it into paired items, one per repository: `ddflow split T1 --into T1-ou
   committed in the submodule, then its new commit in the parent).
 - **The tree** (`[submodules].verify_tree`): after the worktree is bound, each submodule must
   be initialised: not an empty directory, not a `.git` pointer that is missing, dangling or
-  answers for the parent repository, and every gitlink must be declared in `.gitmodules`. A
-  failing claim is undone (the tree is kept) and names the exact call:
-  `git -C <tree> submodule update --init --recursive`, then `ddflow claim T1` again.
+  answers for the parent repository, and every gitlink must be declared in `.gitmodules`. With
+  `refuse`, a failing claim is undone (the tree is kept) and names the exact call:
+  `git -C <tree> submodule update --init --recursive`, then `ddflow claim T1` again. With
+  `warn` the claim stands and each finding is printed as a warning.
+- **Could not tell**: when git cannot list the submodules at all (an unreadable `.gitmodules`),
+  `refuse` refuses and says so, `warn` warns; it is never read as "no submodules".
 
 Both knobs take `refuse` (default), `warn` (claim, and print each finding as a `warning:`
-line) or `off`. They are operator-only: weakening one is refused for an agent and for the
-committed config; set it in the local layer.
+line) or `off`. They are operator-only, like the other knobs that weaken a safety check:
+setting one is refused for an agent and in the committed config, and goes in the local layer
+(`--local`) or the environment.
 
 ```console
 $ ddflow config submodules.cross_lease warn --local
@@ -54,6 +58,10 @@ submodules, never "none".
 A prompt that uses it: *"Before you take CN-7, check whether its files cross a submodule
 (`ddflow submodules --item CN-7`); if they do, split it into paired items instead of
 claiming it."*
+
+A lease on the submodule's own path (`vendor/lib`) is read as inside it: the parent tracks
+that path as one gitlink, and bumping the pointer is the parent's change, made after the work
+inside the submodule is committed.
 
 ## Not covered
 

@@ -24,8 +24,11 @@ def _name(raw: bytes) -> str:
 
 def declared(repo: Path | str) -> dict[str, str] | None:
     """``{path: url}`` of `.gitmodules`; {} with no such file; None when git could not read it."""
-    if not (Path(repo) / ".gitmodules").is_file():
+    marker = Path(repo) / ".gitmodules"
+    if not marker.exists() and not marker.is_symlink():
         return {}
+    if not marker.is_file():
+        return None  # a directory or a broken link there: git cannot read it, so say so
     r = G.run(
         repo,
         "config",

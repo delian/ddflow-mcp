@@ -5,6 +5,7 @@ claim guard, the tree check and the `submodules` view say each thing once."""
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -27,21 +28,44 @@ def crossing_lines(cross: Sequence[Crossing]) -> list[str]:
     return [f"  - {c.text()}" for c in cross]
 
 
+def _pair_calls(item: str, subs: Sequence[str]) -> str:
+    """The paired-items calls: one inner item per crossed submodule, one outer for the rest."""
+    q = shlex.quote
+    names = [f"{item}-sub{i}" if len(subs) > 1 else f"{item}-inner" for i in range(len(subs))]
+    split = " ".join(f"--into {n}" for n in [f"{item}-outer", *names])
+    inner = ", ".join(
+        f"`ddflow update {n} --globs {q(sub + '/**')}`" for n, sub in zip(names, subs, strict=True)
+    )
+    rest = (
+        f"`ddflow update {item}-outer --globs <the files outside "
+        f"{', '.join(q(sub + '/**') for sub in subs)}>`"
+    )
+    return f"`ddflow split {item} {split}`, then {inner} and {rest}"
+
+
 def cross_refusal(item: str, cross: Sequence[Crossing]) -> str:
     """Why a claim of ``item`` is turned away, and the calls that get past it."""
     subs = sorted({c.submodule for c in cross})
-    first = subs[0]
     return (
         f"refusing to claim {item}: its lease would cross a submodule boundary.\n"
         + "\n".join(crossing_lines(cross))
         + "\n\nOne lease cannot hold two repositories' files: the parent repository tracks only "
-        f"the commit of {first}, so a change inside it is invisible to the parent's commit hook "
-        "and its gates.\n"
+        f"the commit of {', '.join(subs)}, so a change inside one is invisible to the parent's "
+        "commit hook and its gates.\n"
         f"Narrow it to one side: `ddflow claim {item} --globs <the files on one side>`.\n"
-        f"Or split it into paired items, one per repository: `ddflow split {item} "
-        f"--into {item}-outer --into {item}-inner`, then `ddflow update {item}-inner --globs "
-        f"{first}/**` and `ddflow update {item}-outer --globs <the rest>`.\n"
+        f"Or split it into paired items, one per repository: {_pair_calls(item, subs)}.\n"
         + _knob_line(KNOB_CROSS)
+    )
+
+
+def unknown_refusal(item: str, where: Path | str, knob: str) -> str:
+    """A refusal because git could not list the submodules at all: "could not tell" is
+    never read as "none" while the knob says refuse."""
+    return (
+        f"refusing to claim {item}: git could not list the submodules of {where}, so a "
+        f"submodule boundary cannot be ruled out.\nSee why: `git -C {shlex.quote(str(where))} "
+        f"ls-files --stage` and `git -C {shlex.quote(str(where))} config -f .gitmodules -l`; "
+        f"then `ddflow claim {item}` again.\n" + _knob_line(knob)
     )
 
 
@@ -49,7 +73,7 @@ def cross_warning(item: str, cross: Sequence[Crossing]) -> str:
     return (
         f"{item}'s lease crosses a submodule boundary ([submodules].cross_lease = warn):\n"
         + "\n".join(crossing_lines(cross))
-        + f"\nPaired items fix it: `ddflow split {item} --into {item}-outer --into {item}-inner`."
+        + f"\nPaired items fix it: {_pair_calls(item, sorted({c.submodule for c in cross}))}."
     )
 
 

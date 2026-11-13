@@ -56,6 +56,17 @@ def test_a_crossing_names_the_glob_and_the_submodule():
     assert SUB in c.text() and "vendor/**" in c.text()
 
 
+def test_a_submodule_path_with_wildcard_characters_is_read_literally():
+    odd = "vendor/li?[b]"
+    assert CS.crossings(["vendor/li?[b]/**"], [odd]) == []  # wholly inside
+    assert CS.crossings(["vendor/**"], [odd])
+
+
+def test_inside_reads_a_one_shot_iterator_for_every_submodule():
+    found = CS.inside(iter(["a/x.c", "b/y.c"]), ["a", "b"])
+    assert found == {"a": ["a/x.c"], "b": ["b/y.c"]}
+
+
 # -- detecting submodules and verifying a tree ------------------------------------------------
 
 
@@ -102,7 +113,8 @@ def test_files_without_a_git_entry_are_named_as_the_parents(repo):
     (tree / SUB).mkdir(parents=True, exist_ok=True)
     (tree / SUB / "stray.txt").write_text("x\n")
     (found,) = SS.problems(tree, SS.detect(tree))
-    assert found.kind == "uninitialised"
+    assert found.kind == "stray"
+    assert f"mv {tree / SUB} " in found.fix(tree)
 
 
 # -- the claim: a cross-boundary lease is refused ---------------------------------------------
@@ -134,6 +146,38 @@ def test_a_claim_with_globs_given_on_the_command_line_is_judged_too(repo):
     code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", "--globs", "**", agent="a")
     assert code == 3, out + err
     assert SUB in out + err
+
+
+def test_every_crossed_submodule_gets_its_own_paired_item_call():
+    from ddflow.services import submodule_text as ST
+
+    text = ST.cross_refusal("T1", CS.crossings(["**"], ["a", "b"]))
+    assert "--into T1-outer --into T1-sub0 --into T1-sub1" in text, text
+    assert "ddflow update T1-sub0 --globs 'a/**'" in text, text
+    assert "ddflow update T1-sub1 --globs 'b/**'" in text, text
+
+
+def test_the_next_calls_quote_paths_with_spaces():
+    from ddflow.services import submodule_text as ST
+    from ddflow.services import submodules as SS_
+
+    text = ST.cross_refusal("T1", CS.crossings(["**"], ["my sub"]))
+    assert "--globs 'my sub/**'" in text, text
+    fix = SS_.Problem("sub", "uninitialised", "x").fix("/tmp/my repo")
+    assert fix == "git -C '/tmp/my repo' submodule update --init --recursive"
+
+
+def test_a_repository_git_cannot_list_refuses_rather_than_reading_none(repo):
+    _seed(repo, "vendor/**")
+    gm = repo / ".gitmodules"
+    gm.unlink()
+    gm.mkdir()  # a directory where the file is: git cannot read it
+    code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="a")
+    text = out + err
+    assert code == 3 and "could not list the submodules" in text, text
+    assert not write_config(repo, [("submodules.cross_lease", "warn")], local=True)[0]
+    code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="a")
+    assert code == 0 and "could not list" in out + err, out + err
 
 
 def test_a_warn_knob_lets_the_claim_through_and_says_so(repo):

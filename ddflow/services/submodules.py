@@ -10,6 +10,7 @@ read from the files by `infra.paths.git_entry`.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +31,7 @@ class Submodule:
 @dataclass(frozen=True)
 class Problem:
     path: str
-    #: ``uninitialised``, ``pointer`` or ``undeclared``.
+    #: ``uninitialised``, ``stray`` (files, but no repository), ``pointer`` or ``undeclared``.
     kind: str
     detail: str
 
@@ -38,14 +39,18 @@ class Problem:
         return f"{self.path}: {self.detail}"
 
     def fix(self, tree: Path | str) -> str:
-        """The exact next call, spelled for ``tree``."""
-        init = f"git -C {tree} submodule update --init --recursive"
+        """The exact next call, spelled for ``tree`` (paths shell-quoted)."""
+        q = shlex.quote
+        init = f"git -C {q(str(tree))} submodule update --init --recursive"
+        where = q(str(Path(tree) / self.path))
         if self.kind == "pointer":
-            return f"rm {Path(tree) / self.path / '.git'} && {init}"
+            return f"rm {q(str(Path(tree) / self.path / '.git'))} && {init}"
+        if self.kind == "stray":
+            return f"mv {where} {q(str(Path(tree) / self.path) + '.stray')} && {init}"
         if self.kind == "undeclared":
             return (
-                f"git -C {tree} submodule add <url> {self.path}  "
-                f"(or `git -C {tree} rm --cached {self.path}` to drop the gitlink)"
+                f"git -C {q(str(tree))} submodule add <url> {q(self.path)}  "
+                f"(or `git -C {q(str(tree))} rm --cached {q(self.path)}` to drop the gitlink)"
             )
         return init
 
@@ -66,14 +71,18 @@ def _state(tree: Path, sub: Submodule) -> Problem | None:
     where = tree / sub.path
     kind, _gitdir = P.git_entry(where)
     if kind == "none":
-        has_files = where.is_dir() and any(where.iterdir())
-        detail = (
-            "not initialised: the directory holds files but no .git, so git there answers "
-            "for the parent repository"
-            if has_files
-            else "not initialised: an empty directory, so git there answers for the parent repository"
+        if where.is_dir() and any(where.iterdir()):
+            return Problem(
+                sub.path,
+                "stray",
+                "not initialised: the directory holds files but no .git, so git there answers "
+                "for the parent repository and `submodule update` refuses a non-empty directory",
+            )
+        return Problem(
+            sub.path,
+            "uninitialised",
+            "not initialised: an empty directory, so git there answers for the parent repository",
         )
-        return Problem(sub.path, "uninitialised", detail)
     if kind == "dangling":
         return Problem(
             sub.path, "pointer", "its .git pointer names no repository (missing or dangling)"

@@ -30,7 +30,15 @@ def tree_check(cfg, item: str, wt) -> O.Outcome | str | None:
         return None
     tree = Path(wt.path)
     subs = SS.detect(tree)
-    if subs is None:
+    if subs is None:  # could not tell: refuse says so, warn says so and goes on
+        if mode == "refuse":
+            return O.refused(
+                "item.claimed",
+                ST.unknown_refusal(item, tree, ST.KNOB_TREE),
+                id=item,
+                alternatives=[],
+                path=str(tree),
+            )
         return f"submodule check not run in {tree}: git could not list its submodules"
     bad = SS.problems(tree, subs)
     if not bad:

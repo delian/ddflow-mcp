@@ -28,7 +28,14 @@ def _check_submodules(ctx: ClaimContext) -> O.Outcome | Note | None:
     if mode == "off" or ctx.skip or not globs:
         return None
     subs = SS.detect(ctx.repo)
-    if subs is None:  # git could not tell: said, never read as "no submodules"
+    if subs is None:  # git could not tell: never read as "no submodules"
+        if mode == "refuse":
+            return O.refused(
+                "item.claimed",
+                ST.unknown_refusal(ctx.item, ctx.repo, ST.KNOB_CROSS),
+                id=ctx.item,
+                alternatives=[],
+            )
         return Note(
             "submodules",
             "submodule check not run: git could not list the repository's submodules",
