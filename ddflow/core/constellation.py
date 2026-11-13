@@ -33,7 +33,8 @@ _SPACE = 0x20
 #: A credential inside a committed file: ``scheme://user:secret@host`` for any scheme, and any
 #: user part before the host of an http(s) or ftp address (``https://<token>@host``).
 _CREDENTIAL = re.compile(
-    r"^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/@\s]*:[^/@\s]+@|(?:https?|ftp)://[^/@\s]+@)", re.IGNORECASE
+    r"^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/@?#\s]*:[^/@?#\s]+@|(?:https?|ftp)://[^/@?#\s]+@)",
+    re.IGNORECASE,
 )
 
 

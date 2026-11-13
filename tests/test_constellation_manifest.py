@@ -282,7 +282,10 @@ def test_a_backslash_manifest_path_is_refused():
     ["https://ghp_abcdef123456@github.com/org/r.git", "HTTPS://tok@example.com/r.git"],
 )
 def test_a_token_in_an_http_remote_is_a_credential(repo, remote):
-    assert "credential" in _add(repo, remote=remote).reason
+    out = _add(repo, remote=remote)
+    assert out.exit != O.OK and "credential" in out.reason
+    secret = remote.split("//")[1].split("@")[0]
+    assert secret not in out.reason and not (repo / FILE).exists()
     assert (
         _add(repo, remote="ssh://git@example.com/org/r.git").exit == O.OK
     )  # a login, not a secret
@@ -298,3 +301,8 @@ def test_the_sync_text_says_what_it_left_alone(repo):
     (repo / FILE).unlink()
     _code, out, _ = run_cli(repo, "constellation", "sync", agent="a")
     assert "unrestorable" in out and "add" in out
+
+
+def test_an_at_sign_in_a_query_is_not_userinfo(repo):
+    assert _add(repo, remote="https://example.com/r.git?ref=a@b").exit == O.OK
+    assert _add(repo, name="two", remote="https://example.com?x@y").exit == O.OK
