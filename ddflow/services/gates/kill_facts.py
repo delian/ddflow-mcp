@@ -69,14 +69,6 @@ def _ppid(pid: int) -> int:
     return 0
 
 
-def _cmdline(pid: int) -> str:
-    try:
-        raw = (_PROC / str(pid) / "cmdline").read_bytes()
-    except OSError:
-        return ""
-    return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()[:200]
-
-
 def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
     """What /proc says of the process that sent the signal. ``pid`` 0 (the kernel or a
     sender outside this pid namespace) is ``sender: unknown``; a pid that no longer exists
@@ -101,7 +93,6 @@ def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
         **out,
         "sender": "known",
         "sender_comm": comm,
-        "sender_cmdline": _cmdline(pid),
         "sender_ancestry": names,
     }
 
@@ -177,7 +168,6 @@ class Watch:
         self.record = record
         self.started = CLOCK.monotonic()
         self.owner_pid = P.parent_pid()
-        self.signame = ""
         self._sender: dict[str, Any] | None = None
         self._at = 0.0
 
