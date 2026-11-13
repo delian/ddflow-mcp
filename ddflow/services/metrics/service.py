@@ -22,6 +22,9 @@ from .facts import collect
 from .forecast import forecast as forecast_view
 from .grid import sample as grid_sample
 from .grid import utilisation
+from .killed_runs import build as killed_build
+from .killed_runs import has_figures as killed_ok
+from .killed_runs import text as killed_text
 from .lockgit import Probes
 from .locks import build as locks_build
 from .locks import has_figures as locks_ok
@@ -120,10 +123,17 @@ _VIEW_OF_FIGURE: dict[str, tuple] = {
 def _own_fold(
     view: str, events, state, cfg: Config, now: float, phase: str, floor, probes
 ) -> Answer:
-    """The views that fold the log themselves: ``swarm`` (the baseline a fleet must beat) and
-    ``suitewaste`` (whole-suite runs by reason; it reads trees through ``probes``)."""
+    """The views that fold the log themselves: ``swarm`` (the baseline a fleet must beat),
+    ``killed`` (runs cut off by a signal) and ``suitewaste`` (whole-suite runs by reason; it
+    reads trees through ``probes``)."""
     if view == "swarm":
         return SWARM["view"](events, state, cfg, now, phase, floor)
+    if view == "killed":  # the kill facts live in gate evidence, not in the shared facts
+        data = killed_build(events, cfg, now, floor)
+        ok = killed_ok(data)
+        return Answer(
+            ok, "" if ok else "no killed run in the window", metrics=data, text=killed_text(data)
+        )
     if probes is None:
         return Answer(False, "suitewaste needs a git probe to compare trees", failed=True)
     scope = (lambda item: PR.phase_of(state, item) == phase) if phase else None
@@ -190,7 +200,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
         return Answer(False, str(exc), failed=True)
     if phase and phase not in state.items:
         return Answer(False, f"no phase {phase!r}", failed=True)
-    if view in ("swarm", "suitewaste"):  # these fold the log themselves
+    if view in ("swarm", "suitewaste", "killed"):  # these fold the log themselves
         return _own_fold(view, events, state, cfg, now, phase, floor, probes)
     facts = collect(events, state, now, cfg)
     ctx = Context(facts, cfg, now, floor, phase)

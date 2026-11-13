@@ -404,15 +404,16 @@ def _start_watcher() -> subprocess.Popen | None:
     if os.name != "posix":
         return None
     try:
-        w = subprocess.Popen(  # nosec B603 - our own interpreter and a fixed script
-            [sys.executable, "-c", _WATCHER, str(os.getpid()), "ddflow-owner-watch"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-            text=True,
-        )
+        with _proc.unblocked_for_spawn():
+            w = subprocess.Popen(  # nosec B603 - our own interpreter and a fixed script
+                [sys.executable, "-c", _WATCHER, str(os.getpid()), "ddflow-owner-watch"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+                text=True,
+            )
     except (OSError, ValueError):
         return None
     # Reaped when it ends (a long-lived owner must not collect a zombie per command).

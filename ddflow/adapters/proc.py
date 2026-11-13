@@ -29,11 +29,15 @@ import contextlib
 import os
 import signal
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from . import resources as R
 from .ports import port
+
+#: The signals a run owner may hold blocked while it reads their sender (kill_facts.CAPTURED).
+_OWNER_BLOCKS = ("SIGTERM", "SIGHUP", "SIGINT")
 
 #: Re-exported so callers need only import this module.
 DEVNULL = subprocess.DEVNULL
@@ -99,6 +103,11 @@ def current_pid() -> int:
     return os.getpid()
 
 
+def parent_pid() -> int:
+    """The id of this process's parent (`os.getppid`): 1 or a subreaper's once it was orphaned."""
+    return os.getppid()
+
+
 def hard_exit(code: int) -> NoReturn:
     """End this process NOW with ``code``, skipping interpreter shutdown (`os._exit`)."""
     os._exit(code)
@@ -113,10 +122,36 @@ def wait_rusage(pid: int) -> tuple[int, Any]:
     return os.WEXITSTATUS(status), ru
 
 
+@contextlib.contextmanager
+def unblocked_for_spawn() -> Iterator[None]:
+    """Unblock, in THIS thread and for the spawn only, the termination signals the run owner
+    blocks to read their sender (`services.gates.kill_facts`), so the child does not inherit
+    the block across ``exec`` -- a command that cannot be told to stop is the cost of reading
+    siginfo. Blocked again right after. A no-op where nothing of the kind is blocked here."""
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    try:
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        mine = {getattr(signal, n) for n in _OWNER_BLOCKS if hasattr(signal, n)} & set(blocked)
+        if not mine:
+            yield
+            return
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, mine)
+    except (OSError, ValueError):
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_BLOCK, mine)
+
+
 def popen(*args: Any, cls: type = subprocess.Popen, **kwargs: Any) -> subprocess.Popen:
     """`subprocess.Popen` (or ``cls``, a subclass: `resources.MeteredPopen`) with the same default."""
     kwargs.setdefault("stdin", subprocess.DEVNULL)
-    return cls(*args, **kwargs)
+    with unblocked_for_spawn():
+        return cls(*args, **kwargs)
 
 
 @dataclass
@@ -205,17 +240,18 @@ def spawn_shell(
     """Start an operator's shell line without waiting: text mode, a session of its own (so
     `kill_group` reaches everything it started), stdin detached unless ``stdin`` says
     otherwise. The streaming counterpart of `run_shell`; may raise OSError/ValueError."""
-    return subprocess.Popen(
-        command,
-        shell=True,  # nosec B602 B604 -- the operator's configured shell line
-        cwd=cwd,
-        env=env,
-        stdin=stdin,
-        stdout=stdout,
-        stderr=stderr,
-        text=True,
-        start_new_session=True,
-    )
+    with unblocked_for_spawn():
+        return subprocess.Popen(
+            command,
+            shell=True,  # nosec B602 B604 -- the operator's configured shell line
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            text=True,
+            start_new_session=True,
+        )
 
 
 def stop_group(p: subprocess.Popen, *, reap_s: float = 10) -> None:
