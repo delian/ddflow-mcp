@@ -37,7 +37,7 @@ def legacy_inheriting_phases(st: State) -> list[Item]:
         and not p.terminal
         and not p.needs_apply
         and p.needs
-        and any(not st.items[t].inherit for t in st.descendants(p.id))
+        and st.descendants(p.id)
     ]
 
 
