@@ -101,6 +101,22 @@ def test_the_table_obeys_output_max_rows_and_says_how_many_more():
     cfg.output.allow_full = False  # no call may lift the cap: --all says so and keeps it
     refused = LN.select_roster(lanes, cfg, show_all=True)
     assert refused.more == 7 and "allow_full" in refused.footer
+    # the default view must not promise what --all cannot do
+    default = LN.select_roster(lanes, cfg)
+    assert "allow_full" in default.footer and "everything:" not in default.footer
+
+
+def test_a_heartbeat_keeps_a_free_lane_from_being_a_ghost():
+    g = Log()
+    g.task("R", "r.py")
+    g.claim("beating", "R", NOW - 9000, "r.py")
+    g.release("beating", "R", NOW - 8900)
+    lanes, _cfg = _ledger(g)
+    assert [ln.state for ln in lanes] == [S.GONE]
+    # a lease.renewed after the release is the lane's newest word: heard from, not gone
+    g.beat("beating", "R", NOW - 100)
+    lanes, _cfg = _ledger(g)
+    assert [ln.state for ln in lanes] != [S.GONE]
 
 
 def test_the_cut_keeps_working_lanes_before_idle_ones():

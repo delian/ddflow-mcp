@@ -236,7 +236,7 @@ def _stalls(st: State, plan: Plan) -> tuple[Stall, ...]:
 
 
 def _is_ghost(cfg: Config, silent_s: float) -> bool:
-    """A free lane with no event for `[lanes].ghost_after_s` (0: never) is history."""
+    """A free lane with no event or heartbeat for `[lanes].ghost_after_s` (0: never) is history."""
     limit = int(cfg.lanes.ghost_after_s)
     return limit > 0 and silent_s >= limit
 
@@ -262,7 +262,7 @@ def _free(
         "heartbeat": epoch(f.beat_ts) if f.beat_ts else 0.0,
     }
     quiet = now - max(last, base["heartbeat"])
-    ghost = _is_ghost(cfg, now - last)
+    ghost = _is_ghost(cfg, quiet)  # a heartbeat is an event too: the quiet span counts both
     if ended:
         if finished and ghost:  # a stop with unfinished work stays: advise offers its resume
             return Lane(state=S.GONE, detail="its last session ended", **base)

@@ -47,11 +47,11 @@ class Roster:
 
 
 def _row_cap(cfg: Config, show_all: bool) -> tuple[int, bool]:
-    """(rows, refused): the row cap in force, and whether `--all` asked to lift one it may not."""
+    """(rows, locked): the row cap in force, and whether no call may lift it (`allow_full`
+    false: then `--all` lists the ghosts too but the cap stays)."""
     out = cfg.output
-    shipped = type(out)().max_rows
     if not out.allow_full:
-        return out.max_rows or shipped, show_all
+        return out.max_rows or type(out)().max_rows, True
     return (0 if show_all else out.max_rows), False
 
 
@@ -59,7 +59,7 @@ def select_roster(lanes: Sequence[Lane], cfg: Config, *, show_all: bool = False)
     """The lanes of ``lanes`` the default table lists, with the counts and footer of the rest."""
     pool = list(lanes) if show_all else [ln for ln in lanes if ln.state != S.GONE]
     gone = len(lanes) - len(pool)
-    cap, refused = _row_cap(cfg, show_all)
+    cap, locked = _row_cap(cfg, show_all)
     if cap > 0 and len(pool) > cap:
         kept = sorted(pool, key=lambda ln: (_rank(ln), ln.name))[:cap]
         more = len(pool) - cap
@@ -71,11 +71,12 @@ def select_roster(lanes: Sequence[Lane], cfg: Config, *, show_all: bool = False)
         notes.append(
             f"{gone} gone (no event for lanes.ghost_after_s={cfg.lanes.ghost_after_s}s): "
             "`ddflow lanes --all` (MCP: `ddflow_lanes all=true`) lists them"
+            + (" up to the row cap" if locked else "")
         )
     if more:
         how = (
-            "--all is off here ([output].allow_full = false)"
-            if refused
+            "--all cannot lift the cap here ([output].allow_full = false)"
+            if locked
             else "everything: `ddflow lanes --all` (MCP: `ddflow_lanes all=true`)"
         )
         notes.append(

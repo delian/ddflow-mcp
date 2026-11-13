@@ -6,7 +6,8 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
 
     ddflow lanes                 each lane: harness, model, item, last heartbeat, state, how long
     ddflow lanes --all           every lane: the gone ones (no event for lanes.ghost_after_s) too, and
-                                 past the [output].max_rows row cap
+                                 past the [output].max_rows row cap (the cap stays when
+                                 [output].allow_full is false)
     ddflow lanes --watch         the same, redrawn when the log changes (or every watch_interval_s)
     ddflow lanes brief <lane>    that lane's whole first prompt: objective, assignment, lease and
                                  worktree, previous run (every agent-written text fenced as data)
