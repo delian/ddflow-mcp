@@ -104,13 +104,16 @@ def member_sync(repo: Path, *, agent: str = "") -> O.Outcome:
     }
     if failed:
         why = "; ".join(f"{f['id']} ({f['why']})" for f in failed)
-        return _fail("sync", "could not record: " + why, **data)
+        return _fail("sync", "could not record: " + why, **{**data, "restored": []})
     if restored:
         try:
             write(repo, cfg, [*members, *back])
         except (OSError, ManifestError) as exc:
-            return _fail("sync", f"could not write the manifest file: {exc}", **data)
+            return _fail(
+                "sync", f"could not write the manifest file: {exc}", **{**data, "restored": []}
+            )
     if not (recorded or updated or restored):
-        msg = "the log and the manifest agree" + _agree_note(conflicts, unrestorable)
+        note = _agree_note(conflicts, unrestorable)
+        msg = "nothing to record" + note if note else "the log and the manifest agree"
         return O.nothing(f"{EVENT}.sync", msg, **data)
     return O.ok(f"{EVENT}.sync", **data)

@@ -164,7 +164,7 @@ def test_the_member_cap_is_a_knob(repo):
 
 
 def test_the_knobs_exist_with_safe_defaults():
-    c = Config.load().constellation
+    c = Config().constellation
     assert (c.manifest, c.default_name, c.default_trust) == (
         ".ddflow/constellation.toml",
         "default",
@@ -233,3 +233,45 @@ def test_the_generic_record_surface_reads_members_and_search_finds_them(repo):
         repo, "record", "constellation_member", "list", agent="a"
     )  # fmt: skip
     assert code == 0 and "tests" in out
+
+
+def test_search_finds_a_member_by_its_remote_text(repo):
+    _add(repo, notes="owner alice", remote="https://example.com/org/billing.git")
+    code, out, _ = run_cli(
+        repo, "record", "constellation_member", "search", "--query", "alice", agent="a"
+    )
+    assert code == 0 and "default.tests" in out
+
+
+@pytest.mark.parametrize(
+    "remote",
+    ["https://bob:hunter2@example.com/x.git", "https://bob:hunter2\n@example.com/x.git", "a b"],
+)
+def test_a_remote_with_a_credential_or_whitespace_never_reaches_the_file(repo, remote):
+    out = _add(repo, remote=remote)
+    assert out.exit != O.OK and not (repo / FILE).exists()
+
+
+def test_a_member_in_the_file_only_is_removed_with_an_event(repo):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / FILE).write_text(
+        '[[member]]\nname = "ghost"\nremote = "https://example.com/g.git"\nrole = "both"\n',
+        encoding="utf-8",
+    )
+    assert CN.member_remove(repo, name="ghost", reason="cleanup", agent="a").exit == O.OK
+    assert _file(repo) == []
+    hist = CN.member_history(repo, name="ghost", agent="a").data["entries"]
+    assert [h["event"] for h in hist] == ["def.recorded", "def.retired"]
+
+
+def test_sync_does_not_say_agree_while_a_conflict_stands(repo):
+    _add(repo, remote="https://example.com/org/tests.git")
+    CN.R.record_remove(repo, CN._kind(), "default.tests", reason="x", agent="a")
+    out = CNS.member_sync(repo, agent="a")
+    assert out.exit == O.NOTHING and out.data["conflicts"] == ["default.tests"]
+    assert "agree" not in out.reason
+
+
+def test_a_backslash_manifest_path_is_refused():
+    with pytest.raises(InvalidValue):
+        Config.check({"constellation": {"manifest": "\\\\server\\share\\c.toml"}})

@@ -27,6 +27,7 @@ sibling yet. A project may belong to several constellations: list the same name 
 ```
 ddflow constellation add specs --remote git@example.com:org/specs.git --role provider --trust org
 ddflow constellation edit specs --trust own
+ddflow constellation edit payments.specs --trust own   # or --constellation payments
 ddflow constellation remove specs --reason "repository archived"
 ddflow constellation history specs
 ddflow constellation sync        # after a hand edit of the file

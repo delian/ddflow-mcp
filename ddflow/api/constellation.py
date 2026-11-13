@@ -202,10 +202,14 @@ def member_remove(
     if not any(m.id == rid for m in members):
         return _fail("remove", f"no member {rid!r} in the manifest")
     known = st.defs.get(D.key(_kind().def_kind, rid))
-    if known is not None and known.live:
-        out = R.record_remove(repo, _kind(), rid, reason=reason, agent=agent)
+    if known is None or not known.live:  # in the file only: say so in the log, then retire it
+        held = next(m for m in members if m.id == rid)
+        out = _put(repo, st, rid, held.fields(), agent)
         if out.exit != O.OK:
             return out
+    out = R.record_remove(repo, _kind(), rid, reason=reason, agent=agent)
+    if out.exit != O.OK:
+        return out
     rest = [m for m in members if m.id != rid]
     return _saved(
         "remove", repo, cfg, rest, O.ok(f"{EVENT}.remove", id=rid, removed_because=reason)

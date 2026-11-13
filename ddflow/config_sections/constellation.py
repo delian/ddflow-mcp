@@ -17,7 +17,7 @@ def _manifest_path(v: Any) -> str:
     if not isinstance(v, str) or not v.strip():
         return "must be a non-empty path"
     parts = v.replace("\\", "/").split("/")
-    if v.startswith(("/", "~")) or ".." in parts or (len(v) > 1 and v[1] == ":"):
+    if v.startswith(("/", "\\", "~")) or ".." in parts or (len(v) > 1 and v[1] == ":"):
         return "must stay inside the project: a relative path with no '..'"
     return ""
 

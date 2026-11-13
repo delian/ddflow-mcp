@@ -69,6 +69,8 @@ def problem(raw: Mapping[str, Any]) -> str:
     remote = raw.get("remote")
     if not isinstance(remote, str) or not remote.strip():
         return "remote is required: where the project's repository lives"
+    if any(c.isspace() for c in remote.strip()):
+        return "remote may not hold whitespace: it is a repository address"
     if _CREDENTIAL.match(remote.strip()):
         return (
             "remote holds a credential (user:secret@host): the manifest is committed; "
