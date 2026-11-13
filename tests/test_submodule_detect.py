@@ -180,6 +180,28 @@ def test_a_repository_git_cannot_list_refuses_rather_than_reading_none(repo):
     assert code == 0 and "could not list" in out + err, out + err
 
 
+def test_an_unlistable_tree_refuses_or_warns_by_the_knob_and_the_view_says_nothing(
+    repo, monkeypatch
+):
+    from ddflow.api import lifecycle as _lc  # noqa: F401 -- the claim package, imported whole
+    from ddflow.api.lifecycle import claim_submodules as CSM
+    from ddflow.api.submodules import submodules_view
+    from ddflow.config import Config
+
+    monkeypatch.setattr(SS, "detect", lambda _tree: None)
+    wt = type("Wt", (), {"path": repo})()
+    cfg = Config()
+    refused = CSM.tree_check(cfg, "T1", wt)
+    assert not refused and "could not list the submodules" in refused.reason
+    cfg.submodules.verify_tree = "warn"
+    assert "could not list" in CSM.tree_check(cfg, "T1", wt)
+    cfg.submodules.verify_tree = "off"
+    assert CSM.tree_check(cfg, "T1", wt) is None
+    run_cli(repo, "init")
+    view = submodules_view(repo)
+    assert view.exit == 2 and "submodules" not in view.data, view.data
+
+
 def test_a_warn_knob_lets_the_claim_through_and_says_so(repo):
     _seed(repo, "vendor/**")
     error, _ = write_config(repo, [("submodules.cross_lease", "warn")], local=True)
