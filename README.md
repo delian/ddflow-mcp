@@ -871,8 +871,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=4198bbc84a32 -->
-<details><summary>All 721 knobs across 66 sections</summary>
+<!-- ddflow:begin README/knobs sha=f663feb36353 -->
+<details><summary>All 724 knobs across 66 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1512,6 +1512,9 @@ long default is left to `ddflow config --explain`.
 | `suites.default_cost_s` | `600.0` |  |
 | `suites.cost_runs` | `20` |  |
 | `suites.class_patterns` | (long: see `ddflow config --explain`) |  |
+| `suites.record_durations` | `true` |  |
+| `suites.durations_keep` | `5` |  |
+| `suites.durations_max_mb` | `8.0` |  |
 | `swarm.w_critical` | `3.0` |  |
 | `swarm.w_fit` | `2.0` |  |
 | `swarm.w_cost` | `1.0` |  |
