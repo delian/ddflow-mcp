@@ -254,15 +254,12 @@ def entries(cwd: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _free(d: Path, key: str) -> bool:
-    """Whether no process runs ``key`` (its lock is free, or there is none)."""
+def _old(files: list[Path], now: float, limit: float) -> bool:
+    """Whether every one of ``files`` that exists is older than ``limit`` seconds."""
     try:
-        with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
-            return True
-    except fsio.LockTimeout:
-        return False
+        return all(now - f.stat().st_mtime > limit for f in files if f.exists())
     except OSError:
-        return True
+        return False
 
 
 def prune(cwd: Path, cfg: Any) -> None:
@@ -275,20 +272,20 @@ def prune(cwd: Path, cfg: Any) -> None:
         p.stem for p in d.glob("*.lock")
     }:
         files = [d / f"{key}.json", d / f"{key}.result.json", d / f"{key}.lock"]
-        try:
-            if any(now - f.stat().st_mtime <= limit for f in files if f.exists()):
-                continue
-        except OSError:
+        if not _old(files, now, limit):
             continue
         # The lock goes last and under itself: a request that opened it before notices (`enter`
-        # compares the inode) and locks the file that is there.
+        # compares the inode) and locks the file that is there. The age is read again under the
+        # lock: a takeover may have written fresh files since the first look.
         with contextlib.suppress(OSError):
             try:
                 with fsio.file_lock(d / f"{key}.lock", 0, poll_s=0.01, create=False):
-                    for f in files:
-                        f.unlink(missing_ok=True)
+                    if _old(files, time.time(), limit):
+                        for f in files:
+                            f.unlink(missing_ok=True)
             except fsio.LockTimeout:
                 continue
-            except FileNotFoundError:
+            except FileNotFoundError:  # no lock to hold: only what is still old goes
                 for f in files[:2]:
-                    f.unlink(missing_ok=True)
+                    if _old([f], time.time(), limit):
+                        f.unlink(missing_ok=True)

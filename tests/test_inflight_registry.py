@@ -8,6 +8,7 @@ import json
 import multiprocessing as mp
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -40,14 +41,17 @@ def cfg(**over):
     return c
 
 
-def _worker(repo: str, key: str, hold_s: float, outcome: str, q) -> None:
+def _worker(repo: str, key: str, hold_s: float, outcome: str, q, release=None) -> None:
     """One lane asking for ``key``: records whether it ran, or shared."""
     with INF.enter(Path(repo), key, cfg(), who=f"lane-{os.getpid()}") as t:
         if t.shared is not None:
             q.put(("shared", t.shared["outcome"], t.shared["evidence"].get("n")))
             return
         assert t.owner
-        time.sleep(hold_s)
+        if release is not None:  # stays in flight until the test says the others have asked
+            release.wait(30)
+        else:
+            time.sleep(hold_s)
         t.publish(outcome, {"n": os.getpid(), "exit": 0 if outcome == "passed" else 1})
         q.put(("ran", outcome, os.getpid()))
 
@@ -65,13 +69,19 @@ def _await_in_flight(repo: Path, key: str | None = None, limit_s: float = 20.0) 
 def _run_lanes(repo: Path, keys: list[str], outcome: str = "passed"):
     ctx = mp.get_context("fork")
     q = ctx.Queue()
+    release = ctx.Event()
     procs = []
     for i, k in enumerate(keys):
-        p = ctx.Process(target=_worker, args=(str(repo), k, 1.0 if i == 0 else 0.0, outcome, q))
+        p = ctx.Process(
+            target=_worker,
+            args=(str(repo), k, 0.0, outcome, q, release if i == 0 else None),
+        )
         p.start()
         procs.append(p)
         if i == 0:
             _await_in_flight(repo, k)  # the first is in flight before the next asks
+    time.sleep(1.5)  # every later lane has asked; the first never finishes before (it waits)
+    release.set()
     for p in procs:
         p.join(30)
     return [q.get(timeout=5) for _ in procs]
@@ -115,7 +125,7 @@ def test_a_killed_owner_is_taken_over_by_the_waiter(repo):
     p = ctx.Process(target=_dead_owner, args=(str(repo), KEY, ready))
     p.start()
     assert ready.wait(10)
-    threading_kill = __import__("threading").Timer(0.6, lambda: os.kill(p.pid, signal.SIGKILL))
+    threading_kill = threading.Timer(0.6, lambda: os.kill(p.pid, signal.SIGKILL))
     threading_kill.start()
     with INF.enter(repo, KEY, cfg(), who="waiter") as t:
         assert t.owner and t.shared is None  # no result was published: it runs the gate itself
@@ -172,14 +182,18 @@ def test_a_waiter_does_not_sleep_past_its_own_wait(repo):
 def test_a_shared_waiter_does_not_hold_the_key_while_its_caller_works(repo):
     ctx = mp.get_context("fork")
     q = ctx.Queue()
-    p = ctx.Process(target=_worker, args=(str(repo), KEY, 1.0, "passed", q))
+    release = ctx.Event()
+    p = ctx.Process(target=_worker, args=(str(repo), KEY, 0.0, "passed", q, release))
     p.start()
     _await_in_flight(repo, KEY)
+    threading.Timer(0.5, release.set).start()  # the owner ends once w1 has been asking a while
     with INF.enter(repo, KEY, cfg(), who="w1") as first:
         assert first.state == "shared"
-        # while w1's caller is still inside its block, another request must not see a run
-        with INF.enter(repo, KEY, cfg(wait_s=1), who="w2") as second:
-            assert second.state in ("shared", "owner")  # never "timeout" behind a finished run
+        # w1's caller is still inside its block: the key must be free, not "still running"
+        start = time.monotonic()
+        with INF.enter(repo, KEY, cfg(wait_s=5), who="w2") as second:
+            assert second.state != "timeout"
+        assert time.monotonic() - start < 2  # never a wait behind a finished run
     p.join(10)
 
 
