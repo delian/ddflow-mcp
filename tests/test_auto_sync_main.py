@@ -186,7 +186,7 @@ def test_a_rebase_already_in_progress_is_never_aborted_and_a_refusal_aborts_noth
     wt = _claimed(repo)
     _land(repo, "src/a.py")
     _set(repo, "worktree.auto_sync_strategy", "rebase")
-    (wt / ".git").exists()  # a linked worktree: .git is a file
+    assert (wt / ".git").is_file()  # a linked worktree, not the primary
     gitdir = Path(_git(wt, "rev-parse", "--git-dir"))
     gitdir = gitdir if gitdir.is_absolute() else wt / gitdir
     (gitdir / "rebase-merge").mkdir()
