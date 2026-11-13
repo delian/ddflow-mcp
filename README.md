@@ -510,8 +510,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=bc6aba03b64a -->
-<details><summary>All 107 commands</summary>
+<!-- ddflow:begin README/commands sha=d95c8580d774 -->
+<details><summary>All 108 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -620,6 +620,7 @@ needs a line written by hand here.
 | `ddflow pair` | a PERSON mints a one-time code for a named client with a role (`tokens redeem` spends it) |
 | `ddflow tokens` | see `ddflow tokens --help` |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
+| `ddflow verify-filed` | check what a report says was filed: ids or a manifest (kind, phase, needs, tags) against the state; OK… |
 | `ddflow watch` | wait for a job, a file line, a process or a gate, renewing your leases; exit 2 = not yet (resume with the… |
 | `ddflow waves` | print the dependency waves; --stamp writes the derived wave:N tags, --check exits 1 when they are stale |
 
