@@ -269,13 +269,13 @@ def _recall_tables() -> set[str]:
 def declared_row(name: str) -> dict[str, bool | str]:
     """What a declared kind has: True, False, or a descriptor-declared reason (a declined verb)."""
     kind = KINDS[name]
-    surface = set(VERBS) if kind.surfaced and kind.name == "rule" else set(_surface_verbs())
+    surface = set(VERBS) if kind.surfaced else set(_surface_verbs())
     row: dict[str, bool | str] = {}
     for cap, verb in _VERB.items():
         if verb in kind.declined:
             row[cap] = f"declined: {kind.declined[verb]}"
         else:
-            row[cap] = verb in kind.verbs and (verb in surface or kind.name == "rule")
+            row[cap] = verb in kind.verbs and verb in surface
     row["filter"] = bool(kind.filters)
     row["search"] = kind.search and "search" in kind.verbs
     row["recall"] = kind.recall and kind.stored_kind
@@ -392,7 +392,11 @@ def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
         if scope.startswith("@legacy:") and scope.split(":", 1)[1] not in legacy:
             out.append(f"exemption {scope} names a legacy row that is gone")
         if scope == "@engine" and cap != "*":
-            if all(bool(rows[n].get(cap)) or isinstance(rows[n].get(cap), str) for n in KINDS):
+            if all(
+                bool(rows.get(n, {}).get(cap)) or isinstance(rows.get(n, {}).get(cap), str)
+                for n in KINDS
+                if n in rows
+            ):
                 out.append(f"@engine exempts {cap}, which every declared kind now has")
         if scope == "@defs" and not undeclared_def_kinds():
             out.append("@defs exempts nothing: every definition kind is declared")
@@ -400,7 +404,7 @@ def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
     for scope, cap in EXEMPT:
         if not scope.startswith("@") and scope not in known:
             out.append(f"exemption {(scope, cap)} names a kind that is gone")
-        elif scope in KINDS and cap == "*" and _complete(rows[scope]):
+        elif scope in KINDS and cap == "*" and _complete(rows.get(scope, {})):
             out.append(f"{scope} lacks nothing now: delete its blanket exemption")
     for r in LEGACY:
         if r.name in KINDS:

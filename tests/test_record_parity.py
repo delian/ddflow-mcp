@@ -77,7 +77,7 @@ def test_render_lists_every_kind(rows):
 def test_a_global_exemption_is_not_stale_while_one_kind_lacks_it(rows, monkeypatch):
     monkeypatch.setattr(P, "EXEMPT", {("@engine", "append"): "RP-gap-append-verb: x"})
     some = {n: {**r, "append": n == "risk"} for n, r in rows.items() if n in R.KINDS}
-    assert not any("has append" in p for p in P.audit({**rows, **some}))
+    assert not any(("exempts append" in p or "has append" in p) for p in P.audit({**rows, **some}))
 
 
 def test_an_exemption_of_a_kind_that_is_gone_is_reported(rows, monkeypatch):
@@ -94,3 +94,7 @@ def test_a_blanket_exemption_of_a_complete_kind_is_reported(rows, monkeypatch):
 def test_a_declared_kind_is_read_from_its_descriptor_not_its_legacy_probes(monkeypatch):
     monkeypatch.setitem(R.KINDS, "task", R.KINDS["risk"])
     assert P.matrix()["task"] == P.declared_row("task")
+
+
+def test_audit_accepts_a_partial_matrix(rows):
+    assert isinstance(P.audit({"rule": rows["rule"]}), list)
