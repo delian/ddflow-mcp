@@ -53,9 +53,11 @@ def test_a_stale_exemption_is_reported(rows, monkeypatch):
 
 
 def test_recall_and_search_cells_are_booleans(rows):
-    for name in R.KINDS:
-        assert rows[name]["recall"] in (True, False), name
-        assert rows[name]["search"] in (True, False), name
+    for name, row in rows.items():
+        if name in R.KINDS:
+            assert row["recall"] in (True, False), name
+        assert row["search"] in (True, False), name
+        assert row["mcp"] in (True, False), name
 
 
 def test_declined_verbs_count_as_declared(rows):
@@ -71,3 +73,19 @@ def test_render_lists_every_kind(rows):
     text = P.render(rows)
     for name in rows:
         assert f"| {name} |" in text
+
+
+def test_a_global_exemption_is_not_stale_while_one_kind_lacks_it(rows, monkeypatch):
+    monkeypatch.setattr(P, "EXEMPT", {("@engine", "append"): "RP-gap-append-verb: x"})
+    some = {n: {**r, "append": n == "risk"} for n, r in rows.items() if n in R.KINDS}
+    assert not any("has append" in p for p in P.audit({**rows, **some}))
+
+
+def test_an_exemption_of_a_kind_that_is_gone_is_reported(rows, monkeypatch):
+    monkeypatch.setitem(P.EXEMPT, ("nokind", "edit"), "RP-x: y")
+    assert any("names a kind that is gone" in p for p in P.audit(rows))
+
+
+def test_a_blanket_exemption_of_a_complete_kind_is_reported(rows):
+    done = {**rows, "rule": dict.fromkeys(P.CAPABILITIES, True)}
+    assert any("rule lacks nothing" in p for p in P.audit(done))

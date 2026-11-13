@@ -378,9 +378,10 @@ def audit(rows: dict[str, dict[str, bool | str]] | None = None) -> list[str]:
 
 
 def _exact(name: str, cap: str) -> bool:
-    """Whether an exemption names exactly this capability for this kind (a blanket ``*``
-    exemption of a kind is ended by the kind's own task, not per capability)."""
-    return any((scope, cap) in EXEMPT for scope in scopes(name))
+    """Whether an exemption names exactly this capability for this kind alone (a kind-scoped
+    one; ``@engine`` is checked across all declared kinds by `_stale`, and a blanket ``*``
+    exemption of a kind by the same)."""
+    return any((scope, cap) in EXEMPT for scope in scopes(name) if scope != "@engine")
 
 
 def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
@@ -394,10 +395,20 @@ def _stale(rows: dict[str, dict[str, bool | str]]) -> list[str]:
                 out.append(f"@engine exempts {cap}, which every declared kind now has")
         if scope == "@defs" and not undeclared_def_kinds():
             out.append("@defs exempts nothing: every definition kind is declared")
+    known = set(KINDS) | legacy | set(undeclared_def_kinds())
+    for scope, cap in EXEMPT:
+        if not scope.startswith("@") and scope not in known:
+            out.append(f"exemption {(scope, cap)} names a kind that is gone")
+        elif scope in KINDS and cap == "*" and _complete(rows[scope]):
+            out.append(f"{scope} lacks nothing now: delete its blanket exemption")
     for r in LEGACY:
         if r.name in KINDS:
             out.append(f"{r.name} is a declared RecordKind now: delete its LEGACY row")
     return out
+
+
+def _complete(row: dict[str, bool | str]) -> bool:
+    return all(bool(row.get(c)) for c in CAPABILITIES if c not in PENDING)
 
 
 def render(rows: dict[str, dict[str, bool | str]] | None = None) -> str:
