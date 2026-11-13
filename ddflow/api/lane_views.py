@@ -110,6 +110,13 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
     return O.ok("lanes", **data)
 
 
+def _live_run(repo: Path):
+    """The liveness probe of the no-claim view: a live pid in the live-run registry."""
+    from ..services.gates import running
+
+    return lambda item: bool(item) and bool(running.live_runs(repo, item))
+
+
 def lanes(
     repo: Path, *, view: str = "state", lane: str = "", now: float | None = None, agent: str = ""
 ) -> O.Outcome:
@@ -124,7 +131,7 @@ def lanes(
     limit = FL.limit_for(Path(repo), cfg, st, log.read_all)
     events = log.read_all()
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at, events=events)
-    ledger = LN.build(events, st, cfg, at, offer)
+    ledger = LN.build(events, st, cfg, at, offer, probe=_live_run(Path(repo)))
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
     data: dict = {

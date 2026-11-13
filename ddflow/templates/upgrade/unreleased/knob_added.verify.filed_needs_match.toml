@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "verify.filed_needs_match"
+new = 'exact'
+why = "VR-verify-filed: how verify-filed compares a record's needs with the expected list: exact or superset."
+impact = "additive"

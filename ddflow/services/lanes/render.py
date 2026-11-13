@@ -51,6 +51,8 @@ def render_ledger(lanes: Sequence[Lane], now: float) -> str:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
+        if ln.claim:
+            lines.append(f"  {safe(ln.name)}: {safe(ln.claim)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
     return "\n".join(lines) if lanes else "no lanes active in the window"
 

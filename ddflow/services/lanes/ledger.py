@@ -6,7 +6,7 @@ arguments, so the same log and the same `now` always give the same ledger.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
@@ -67,6 +67,9 @@ class Lane:
     stalls: tuple[Stall, ...] = field(default=())
     #: Its standing `lease.waiting` records: "<item> waits for <held item> (<holder>)".
     waits: tuple[str, ...] = ()
+    #: "no claim made: ..." for a stopped lane whose last words say work is still running
+    #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
+    claim: str = ""
 
     def as_dict(self, now: float) -> dict[str, Any]:
         d = asdict(self)
@@ -301,8 +304,50 @@ def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
     return replace(lane, waits=mine) if mine else lane
 
 
-def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Plan) -> list[Lane]:
-    """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name."""
+def _claims_background(st: State, lane: Lane, phrases: Sequence[str]) -> str:
+    """The phrase of a stopped lane's last summary or note that says work is still running."""
+    sess = st.sessions.get(lane.session)
+    if sess is None or not phrases:
+        return ""
+    texts = [sess.summary or "", *(str(n.get("text", "")) for n in sess.notes[-3:])]
+    blob = " ".join(texts).lower()
+    return next((p for p in phrases if p and p.lower() in blob), "")
+
+
+def with_no_claim(
+    lanes: Sequence[Lane], st: State, cfg: Config, probe: Callable[[str], bool] | None = None
+) -> list[Lane]:
+    """A stopped lane that ended its turn saying work is still running is shown as having
+    made NO CLAIM, unless ``probe(item)`` finds a live pid recorded for its item (the live-run
+    registry, `services/gates/running.live_runs`, the probe of DX-health-orphan-wait). A
+    growing output file is not recorded anywhere, so it is not probed: no pid, no claim."""
+    out = []
+    for lane in lanes:
+        hit = (
+            _claims_background(st, lane, cfg.verify.no_claim_phrases)
+            if lane.state in S.STOPPED
+            else ""
+        )
+        if hit and (probe is None or not probe(lane.item)):
+            lane = replace(  # noqa: PLW2901 -- the lane, with its claim stated
+                lane,
+                claim=f"no claim made: it said {hit!r}, but no live process is recorded "
+                f"for {lane.item or 'its item'}; confirm the work exists before saying it runs",
+            )
+        out.append(lane)
+    return out
+
+
+def build(
+    events: Sequence[Event],
+    st: State,
+    cfg: Config,
+    now: float,
+    plan: Plan,
+    probe: Callable[[str], bool] | None = None,
+) -> list[Lane]:
+    """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name.
+    ``probe`` is the liveness probe `with_no_claim` asks (none: no process is known)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
     lanes = []
@@ -316,7 +361,7 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
             lanes.append(_with_waits(_lane(name, f, st, cfg, now, plan, mid_gates), wait_rows))
-    return sorted(lanes, key=lambda ln: ln.name)
+    return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
 
 def find(lanes: Sequence[Lane], name: str) -> Lane | None:

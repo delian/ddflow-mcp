@@ -1,0 +1,219 @@
+# Expected records for the SEG-*, CFG-* and C6-* filings (2026-11-13), read back by
+#   ddflow verify-filed --manifest docs/ddflow/verify-filed-manifest.toml
+# Expectations follow rule r-task-phase-needs-wave: a phase, stated needs, a wave:N tag
+# (1 + the highest wave among its needs), and no-deps where there is no prerequisite.
+# SEG-* belong to P-segments, CFG-* to P-config-engine, C6-* to P-green-main.
+
+[[record]]
+id = "P-segments"
+kind = "phase"
+
+[[record]]
+id = "SEG-durations-record"
+kind = "task"
+phase = "P-segments"
+needs = []
+tags = ["wave:0", "segments", "no-deps"]
+
+[[record]]
+id = "SEG-map-default"
+kind = "task"
+phase = "P-segments"
+needs = []
+tags = ["wave:0", "segments", "no-deps"]
+
+[[record]]
+id = "SEG-inflight-registry"
+kind = "task"
+phase = "P-segments"
+needs = ["RC-tree-result-cache"]
+tags = ["wave:0", "segments"]
+
+[[record]]
+id = "SEG-durations-consumers"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-durations-record"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-eco-adapters"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-map-default", "SC-probe"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-known-red-accept"
+kind = "task"
+phase = "P-segments"
+needs = ["GM-baseline-store", "SEG-map-default"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-lock-per-segment"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-map-default"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-map-learn"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-map-default", "TS-impact-probe"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-segment-cache"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-map-default", "RC-tree-result-cache"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-tiers"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-durations-record", "SEG-map-default"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-vacuous-smoke"
+kind = "task"
+phase = "P-segments"
+needs = ["GM-smoke-gate"]
+tags = ["wave:1", "segments"]
+
+[[record]]
+id = "SEG-canary"
+kind = "task"
+phase = "P-segments"
+needs = ["GM-baseline-store", "SEG-map-learn"]
+tags = ["wave:2", "segments"]
+
+[[record]]
+id = "SEG-flake-quarantine"
+kind = "task"
+phase = "P-segments"
+needs = ["GM-rerun-alone", "GM-known-red-registry"]
+tags = ["wave:2", "segments"]
+
+[[record]]
+id = "SEG-run-touched"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-map-default", "SEG-lock-per-segment", "SEG-segment-cache", "SV-revalidate-delta"]
+tags = ["wave:2", "segments"]
+
+[[record]]
+id = "SEG-premerge-verify"
+kind = "task"
+phase = "P-segments"
+needs = ["SEG-run-touched", "GM-auto-sync-main", "GM-premerge-enforce"]
+tags = ["wave:3", "segments"]
+
+[[record]]
+id = "SEG-docs"
+kind = "doc"
+phase = "P-segments"
+needs = ["SEG-durations-record", "SEG-map-default", "SEG-inflight-registry", "SEG-durations-consumers", "SEG-eco-adapters", "SEG-known-red-accept", "SEG-lock-per-segment", "SEG-map-learn", "SEG-segment-cache", "SEG-tiers", "SEG-vacuous-smoke", "SEG-canary", "SEG-flake-quarantine", "SEG-run-touched", "SEG-premerge-verify"]
+tags = ["wave:4", "segments"]
+
+[[record]]
+id = "CFG-defaults-d-loader"
+kind = "task"
+phase = "P-config-engine"
+needs = []
+tags = ["wave:0", "config", "no-deps"]
+
+[[record]]
+id = "CFG-defaults-shared"
+kind = "task"
+phase = "P-config-engine"
+needs = []
+tags = ["wave:0", "config", "no-deps"]
+
+[[record]]
+id = "CFG-split-default-toml"
+kind = "task"
+phase = "P-config-engine"
+needs = ["CFG-defaults-d-loader"]
+tags = ["wave:1", "config"]
+
+[[record]]
+id = "CFG-confd-reuse"
+kind = "task"
+phase = "P-config-engine"
+needs = ["CFG-defaults-d-loader", "CE-layer-stack"]
+tags = ["wave:1", "config"]
+
+[[record]]
+id = "CFG-config-source-port"
+kind = "task"
+phase = "P-config-engine"
+needs = ["CFG-defaults-d-loader"]
+tags = ["wave:1", "config"]
+
+[[record]]
+id = "CFG-docs"
+kind = "task"
+phase = "P-config-engine"
+needs = ["CFG-split-default-toml"]
+tags = ["wave:2", "config"]
+
+[[record]]
+id = "CFG-per-file-size-limit"
+kind = "task"
+phase = "P-config-engine"
+needs = ["CFG-split-default-toml"]
+tags = ["wave:2", "config"]
+
+[[record]]
+id = "C6-adopt-docs-managed-files"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-baseline-shrinks"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-dep-clock-env"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-dep-sqlite3-jinja2"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-env-reads"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-git-program-calls"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
+
+[[record]]
+id = "C6-mcp-wire-jsonrpc"
+kind = "task"
+phase = "P-green-main"
+needs = []
+tags = ["wave:0", "baseline-red", "no-deps"]
