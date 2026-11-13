@@ -833,6 +833,11 @@ self = "ask"
 [upstream_gh]
 error_max = 400
 
+[verify]
+filed_needs_match = "exact"
+filed_max_records = 500
+no_claim_phrases = ["background", "still running", "waiting on", "in progress"]
+
 [wait]
 max_call_seconds = 240
 
