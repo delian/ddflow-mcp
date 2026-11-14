@@ -105,6 +105,46 @@ def _sync_remedy(item: str) -> str:
     return f"    ddflow sync {item} --keep-local" if item else "    ddflow sync --keep-local"
 
 
+def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -> Verdict:
+    """(exit, message) when the base changed rulebooks this branch has not merged, under
+    `[enforce].stale_rules` = ``policy`` (not "off"). A re-claimed tree (a recovery
+    salvage) downgrades `block` to a warning, not a pass: a branch whose base moved its
+    rules is blocked only so the holder cannot act on stale rules, and re-claiming a tree
+    is preserving work the prior holder already wrote -- refusing that commit would force
+    a full base merge before the work can even be committed (B972b7282ce)."""
+    sync_remedy = _sync_remedy(D.item_id(repo, here, cfg=cfg))
+    lines = [
+        f"ddflow: `{d.base}` changed the project's rules since this branch forked, ",
+        "and this branch has not merged them:",
+        "",
+        *(f"  {p}" for p in d.rules[:MAX_LISTED_PATHS]),
+        *(
+            [f"  ... and {len(d.rules) - MAX_LISTED_PATHS} more"]
+            if len(d.rules) > MAX_LISTED_PATHS
+            else []
+        ),
+        "",
+        "A session loads its rules once; edits landing on the base afterwards are",
+        "silently ignored here. Merge the base, then RE-READ the files named above:",
+        sync_remedy,
+        "(merges the base even with uncommitted work, which it sets aside and puts",
+        f"back; or `git merge {shlex.quote(d.base)}` on a clean tree. The commit",
+        "concluding that merge is never refused)",
+    ]
+    if policy == "block" and D.item_reclaimed(repo, here, cfg=cfg):
+        return Verdict(
+            OK,
+            "\n".join(
+                [
+                    *lines,
+                    "",
+                    "(warning only: a re-claimed tree is exempt from the stale-rules block)",
+                ]
+            ),
+        )
+    return _verdict(policy, lines, "stale_rules")
+
+
 def check_drift(repo: Path, cfg: Config | None = None, *, here: Path | None = None) -> Verdict:
     """(exit_code, message) for B23: refuse a commit on a branch whose base changed the
     rules since it forked, and warn when it has fallen far behind.
@@ -154,42 +194,7 @@ def check_drift(repo: Path, cfg: Config | None = None, *, here: Path | None = No
         return Verdict(OK, "")
     code, parts = 0, []
     if d.rules and e.stale_rules != "off":
-        sync_remedy = _sync_remedy(D.item_id(repo, here, cfg=cfg))
-        lines = [
-            f"ddflow: `{d.base}` changed the project's rules since this branch forked, ",
-            "and this branch has not merged them:",
-            "",
-            *(f"  {p}" for p in d.rules[:MAX_LISTED_PATHS]),
-            *(
-                [f"  ... and {len(d.rules) - MAX_LISTED_PATHS} more"]
-                if len(d.rules) > MAX_LISTED_PATHS
-                else []
-            ),
-            "",
-            "A session loads its rules once; edits landing on the base afterwards are",
-            "silently ignored here. Merge the base, then RE-READ the files named above:",
-            sync_remedy,
-            "(merges the base even with uncommitted work, which it sets aside and puts",
-            f"back; or `git merge {shlex.quote(d.base)}` on a clean tree. The commit",
-            "concluding that merge is never refused)",
-        ]
-        if e.stale_rules == "block" and D.item_reclaimed(repo, here, cfg=cfg):
-            # A branch whose base moved its rules is blocked so the holder cannot act on
-            # rules it loaded before the change. A RE-CLAIMED tree (a recovery salvage) is
-            # not that: it preserves work the prior holder already wrote, and refusing the
-            # commit here forces a full base merge before the work can even be committed
-            # (B972b7282ce). Allow it with a warning, not a pass: merge the base when the
-            # salvage is committed, then RE-READ the named files.
-            m = "\n".join(
-                [
-                    *lines,
-                    "",
-                    "(warning only: a re-claimed tree is exempt from the stale-rules block)",
-                ]
-            )
-            c = OK
-        else:
-            c, m = _verdict(e.stale_rules, lines, "stale_rules")
+        c, m = _rules_verdict(repo, here, cfg, d, e.stale_rules)
         code, parts = max(code, c), [*parts, m]
     if (d.code or 0) > e.max_behind and e.behind != "off":
         c, m = _verdict(
