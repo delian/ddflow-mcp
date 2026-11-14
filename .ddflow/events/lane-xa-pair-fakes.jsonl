@@ -135,3 +135,4 @@
 {"agent":"lane-xa-pair-fakes","data":{"at":1794692738.6782718,"holder":"lane-xa-pair-fakes"},"id":"e8563311a1848dfe71d53c2d7","kind":"lease.renewed","lamport":202064,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:45:38.850974Z"}
 {"agent":"lane-xa-pair-fakes","data":{"at":1794693050.1938677,"holder":"lane-xa-pair-fakes"},"id":"eb2141e1291dd9bf44c6378cd","kind":"lease.renewed","lamport":202111,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:50:50.393404Z"}
 {"agent":"lane-xa-pair-fakes","data":{"at":1794693949.7314665,"holder":"lane-xa-pair-fakes"},"id":"eea75705dda9e7e3d0afe40da","kind":"lease.renewed","lamport":202169,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T22:05:49.951381Z"}
+{"agent":"lane-xa-pair-fakes","data":{"at":1794694528.4897933,"holder":"lane-xa-pair-fakes"},"id":"eaf6af63efb6e68f5c74d4829","kind":"lease.renewed","lamport":202231,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T22:15:28.699752Z"}
