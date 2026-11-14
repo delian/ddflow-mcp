@@ -35,7 +35,7 @@ from .._globwarn import missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
-from .claim_submodules import claim_warnings, tree_check
+from .claim_submodules import _claim_warnings, _tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _in_leased_tree,
     _is_items_tree,
@@ -343,8 +343,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
-    checked = tree_check(cfg, item, wt)
-    if isinstance(checked, O.Outcome):  # an uninitialised submodule: undone, the tree is kept
+    checked = _tree_check(cfg, item, wt)
+    if isinstance(checked, O.Outcome):  # an unusable submodule: undone, the tree kept
         _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
         return checked
     _bring_local_files(repo, cfg, wt)
@@ -366,11 +366,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [
-        *missing_globs(stand, cfg, lz.globs),
-        *stale_notes,
-        *claim_warnings(notes, checked),
-    ]
+    warned = [*missing_globs(stand, cfg, lz.globs), *stale_notes, *_claim_warnings(notes, checked)]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))

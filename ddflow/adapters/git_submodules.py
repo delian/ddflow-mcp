@@ -14,6 +14,8 @@ from . import git as G
 
 GITLINK_MODE = "160000"
 _STAGE_FIELDS = 3  # mode, object, stage
+#: What git (run with LC_ALL=C) says of a directory that is no repository.
+_NOT_A_REPO = "not a git repository"
 _KEY = re.compile(r"submodule\.(?P<name>.+)\.(?P<field>path|url)\Z")
 
 
@@ -55,6 +57,8 @@ def declared(repo: Path | str) -> dict[str, str] | None:
 def gitlinks(repo: Path | str) -> dict[str, str] | None:
     """``{path: commit}`` of every gitlink in the index; None when git could not list them."""
     r = G.run(repo, "ls-files", "--stage", z=True, timeout=G.LISTING_TIMEOUT)
+    if not r.ok and _NOT_A_REPO in r.err:
+        return {}  # a directory that is no repository has no submodules (ddflow runs there too)
     if not r.ok or r.out_bytes is None:
         return None
     found: dict[str, str] = {}

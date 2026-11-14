@@ -15,14 +15,14 @@ from ...services import submodule_text as ST
 from ...services import submodules as SS
 
 
-def claim_warnings(notes: list, checked: O.Outcome | str | None) -> list[str]:
+def _claim_warnings(notes: list, checked: O.Outcome | str | None) -> list[str]:
     """The submodule sentences for the claim answer's warnings: the cross-lease guard's notes
     and the tree check's warning (a refusal never reaches here)."""
     said = [n.text for n in notes if n.guard == "submodules"]
     return [*said, checked] if isinstance(checked, str) else said
 
 
-def tree_check(cfg, item: str, wt) -> O.Outcome | str | None:
+def _tree_check(cfg, item: str, wt) -> O.Outcome | str | None:
     """None when fine or unchecked; a warning sentence; or the refusal (the caller undoes the
     claim). ``wt`` is the bound worktree, None for a claim with no worktree."""
     mode = cfg.submodules.verify_tree

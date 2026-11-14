@@ -83,6 +83,13 @@ def test_detect_finds_the_declared_and_tracked_submodule(repo):
     assert found.url.endswith("lib-origin")
 
 
+def test_a_directory_that_is_no_repository_has_no_submodules_and_claims_still_work(tmp_path):
+    assert SS.detect(tmp_path) == []
+    run_cli(tmp_path, "init")
+    run_cli(tmp_path, "task", "add", "T1", "--title", "T1 fixture", "--globs", "**")
+    assert run_cli(tmp_path, "claim", "T1", "--no-worktree", agent="a")[0] == 0
+
+
 def test_detect_is_empty_for_a_repository_without_submodules(repo):
     assert SS.detect(repo) == []
 
@@ -222,12 +229,12 @@ def test_an_unlistable_tree_refuses_or_warns_by_the_knob_and_the_view_says_nothi
     monkeypatch.setattr(SS, "detect", lambda _tree: None)
     wt = type("Wt", (), {"path": repo})()
     cfg = Config()
-    refused = CSM.tree_check(cfg, "T1", wt)
+    refused = CSM._tree_check(cfg, "T1", wt)
     assert not refused and "could not list the submodules" in refused.reason
     cfg.submodules.verify_tree = "warn"
-    assert "could not list" in CSM.tree_check(cfg, "T1", wt)
+    assert "could not list" in CSM._tree_check(cfg, "T1", wt)
     cfg.submodules.verify_tree = "off"
-    assert CSM.tree_check(cfg, "T1", wt) is None
+    assert CSM._tree_check(cfg, "T1", wt) is None
     run_cli(repo, "init")
     view = submodules_view(repo)
     assert view.exit == 2 and "submodules" not in view.data, view.data
