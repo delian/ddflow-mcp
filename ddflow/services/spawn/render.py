@@ -1,0 +1,68 @@
+"""The human text of a spawn plan (the JSON form is `Plan.to_dict`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _cut(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    return (
+        text if len(text) <= limit else text[:limit].rstrip() + f" ... [{len(text) - limit} more]"
+    )
+
+
+def refusals(plan: dict[str, Any]) -> str:
+    """One line per refusal, each with the exact next call."""
+    return "\n".join(
+        f"refused {r['code']}: {r['reason']}\n  next: {r['next']}" for r in plan["refused"]
+    )
+
+
+def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
+    """The plan for a person or an agent reading text: route, what to run, caps, what is unknown."""
+    head = f"spawn plan: {plan['worker']} worker"
+    if plan["master"]:
+        head += f" for a {plan['master']} caller"
+    lines = [head + (f", route {plan['route']}, mode {plan['mode']}" if plan["route"] else "")]
+    if plan["refused"]:
+        lines.append(refusals(plan))
+    ins, act = plan["instruct"], plan["agent_action"]
+    if act:
+        lines += [
+            "run this (nothing has been started):",
+            f"  argv: {ins['shell_form']}",
+            f"  cwd:  {act['cwd']}",
+            f"  with: {act['run_with']}",
+            f"  expect: {act['expect']}",
+        ]
+    elif ins.get("native_call"):
+        c = ins["native_call"]
+        lines += [f"make this call from your session: {c['tool']}"]
+        lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
+    elif ins.get("manual_brief") is not None:
+        lines.append("give the worker this brief:")
+    if plan["claim"]:
+        lines.append(f"worker claims first: {' '.join(plan['claim']['argv'])}")
+    if plan["record"]:
+        c = plan["record"]["call"]
+        lines.append(
+            f"then record the result (agent_reported): {c['tool']} "
+            f'action={c["arguments"]["action"]} text="{c["arguments"]["text"]}"'
+        )
+    if plan["launch"]:
+        lines.append(f"ddflow could launch it here: {' '.join(plan['launch']['argv'][:4])} ...")
+    lines.append(f"run: {plan['run']['reason']}")
+    c = plan["caps"]
+    lines.append(
+        f"caps: children {c['max_children']}, depth {c['depth']}/{c['max_depth']}, "
+        f"budget {c['budget_usd'] if c['budget_usd'] is not None else 'none'} "
+        f"(ceiling {c['budget_ceiling_usd']:g} USD)"
+    )
+    lines.append(f"identity: DDFLOW_AGENT={plan['identity']['agent']}")
+    lines += [f"note: {n}" for n in plan["notes"]]
+    lines += [f"unverified: {u['fact']} ({u['why']})" for u in plan["unverified"]]
+    if plan["brief"] and (shown := _cut(plan["brief"], brief_chars)):
+        lines += ["brief:", shown]
+    return "\n".join(lines)
