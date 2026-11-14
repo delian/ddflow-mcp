@@ -210,6 +210,7 @@ def test_paths_and_probe_refusal(tmp_path):
 
 
 def test_verdict_uses_the_lane_lease(tmp_path, monkeypatch):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)  # declared path: the lane holds no lazy lease
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a/**", "x.py"], ["CHANGELOG.md"]))
     ok = ["src/a/b.py", "x.py", "CHANGELOG.md", ".ddflow/events/e.json"]
     assert CK.verdict(tmp_path, "l", [str(tmp_path / p) for p in ok], tmp_path) == (0, "")
@@ -321,6 +322,7 @@ def test_paths_are_judged_against_the_worktree_root(tmp_path, monkeypatch):
     (root / "src").mkdir(parents=True)
     (tmp_path / "etc").mkdir()
     (root / "link").symlink_to(tmp_path / "etc")
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)  # declared path: no lazy lease
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/**"], []))
     sub = root / "src"  # the tool ran in a subdirectory: the glob is still rooted at the worktree
     assert CK.verdict(tmp_path, "l", ["main.py"], sub, root) == (0, "")

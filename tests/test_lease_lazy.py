@@ -130,20 +130,23 @@ def test_renewal_coerces_an_unknown_mode_to_declared(repo):
     assert _lease_of(repo, "T1").mode == "declared"
 
 
-def test_snapshot_held_must_be_exact_files():
-    # rubber_duck #2: `held` is exact files; a glob there must make the snapshot malformed
-    # (never read as "every file under it is held", which would re-introduce the directory
-    # lock lazy acquisition removes).
+def test_snapshot_held_entries_are_exact_files():
+    # rubber_duck #2 / critic: `held` is exact files; a glob character there is a legal
+    # POSIX file name and is RECORDED literally (it is matched by exact path elsewhere,
+    # never read as "every file under it"), and a non-list is malformed.
+    assert hooksnap._lease(
+        {
+            "holder": "a",
+            "globs": [],
+            "renewed_at": 0,
+            "ttl_s": 1,
+            "mode": "lazy",
+            "held": ["a[1].py"],
+        }
+    )["held"] == ["a[1].py"]
     with pytest.raises(ValueError):
         hooksnap._lease(
-            {
-                "holder": "a",
-                "globs": [],
-                "renewed_at": 0,
-                "ttl_s": 1,
-                "mode": "lazy",
-                "held": ["ddflow/**"],
-            }
+            {"holder": "a", "globs": [], "renewed_at": 0, "ttl_s": 1, "mode": "lazy", "held": "notalist"}
         )
 
 
