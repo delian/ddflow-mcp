@@ -131,3 +131,4 @@
 {"agent":"lane-xa-pair-fakes","data":{"gate":"unit_tests"},"id":"ed18197a20bd7eef59a63215f","kind":"gate.started","lamport":201834,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:05:45.377059Z"}
 {"agent":"lane-xa-pair-fakes","data":{"at":1794690962.2347636,"holder":"lane-xa-pair-fakes"},"id":"e9ccf6aaff371f73aa9b42924","kind":"lease.renewed","lamport":201884,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:16:02.405851Z"}
 {"agent":"lane-xa-pair-fakes","data":{"at":1794691248.3590083,"holder":"lane-xa-pair-fakes"},"id":"ee291b59c8e28da524dfc48c0","kind":"lease.renewed","lamport":201906,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:20:48.573865Z"}
+{"agent":"lane-xa-pair-fakes","data":{"at":1794692148.7239347,"holder":"lane-xa-pair-fakes"},"id":"e2416e5fc9220e1242f6e8baa","kind":"lease.renewed","lamport":202009,"schema":1,"subject":"XA-pair-fakes","ts":"2026-11-14T21:35:48.940277Z"}
