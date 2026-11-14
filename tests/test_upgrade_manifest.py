@@ -45,10 +45,7 @@ def test_unreleased_fragments_store_defaults_json_encoded():
     reddened in the ci. Re-baring one must fail HERE."""
     m = UM.load()  # ManifestError when any fragment's default is not JSON-encoded
     swarm = {
-        c.key: c.new
-        for _v, _d, cs in m.releases
-        for c in cs
-        if c.key.startswith("swarm.remote")
+        c.key: c.new for _v, _d, cs in m.releases for c in cs if c.key.startswith("swarm.remote")
     }
     assert swarm["swarm.remote_branch_prefix"] == "swarm/remote/"
     assert swarm["swarm.remote_exclude"] == [".ddflow", ".env", "**/.env"]
@@ -191,6 +188,17 @@ def test_every_unreleased_fragment_loads_cleanly():
         "unreleased fragments a `ddflow upgrade` cannot read -- fix or remove them "
         f"(ddflow/templates/upgrade/unreleased/): {broken}"
     )
+
+
+def test_budget_stop_fragment_declares_a_valid_impact():
+    """B-budget-stop-fragment-impact: swarm.budget_stop_enabled hand-wrote impact =
+    "behavior", not one of the compatibility contract's classes, so `load()` raised
+    ManifestError and every upgrade command reddened on main. A knob_added is additive:
+    the fragment must load and replay to the code's default with a valid impact."""
+    (c,) = [c for c in UM.load().changes() if c.key == "swarm.budget_stop_enabled"]
+    assert c.kind == "knob_added"
+    assert c.impact == "additive"
+    assert c.new is True
 
 
 def test_a_null_default_round_trips():

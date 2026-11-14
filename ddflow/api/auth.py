@@ -78,11 +78,17 @@ def revoke(repo: Path, args: dict, agent: str = "") -> O.Outcome:
 
 
 def tokens_list(repo: Path, args: dict, agent: str = "") -> O.Outcome:
-    """Who holds a token, from the log: names, roles and dates, never a secret."""
+    """Who holds a token, from the log: names, roles and dates, never a secret. Where the log
+    and the store disagree (a crash between them), the notes say so under the rows."""
     _log, _cfg, st = _load(repo, agent)
     rows = AU.rows(st, everything=bool(args.get("all")))
     text = "\n".join(
         f"{r['name']}  {r['role']}  {r['state']}  until {r['expires_at']}  ({r['id']}, by {r['by']})"
         for r in rows
     )
-    return O.ok("tokens.list", tokens=rows, text=text or "no tokens")
+    notes = AU.disagreements(repo, AU.rows(st, everything=True))
+    if notes:
+        text = f"{text}\n" if text else text
+        text += "\n".join(notes)
+    # `notes` is in the data too: a `--json` reader gets the disagreement, not only the text.
+    return O.ok("tokens.list", tokens=rows, notes=notes, text=text or "no tokens")
