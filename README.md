@@ -200,6 +200,7 @@ the same implementation, so neither drifts from the other.
 | **get a plan into the queue** | see [From plan mode to the queue](docs/guide/workflow.md#from-plan-mode-to-the-queue) | same |
 | **know what to work on** | `ddflow next` | `ddflow_next` |
 | **start a task** | `ddflow claim <id>` → work → `ddflow gate …` → `ddflow merge` → `ddflow complete` | `ddflow_claim`, `ddflow_gate_*`, `ddflow_merge`, `ddflow_complete` |
+| **turn on shell completion** (bash · zsh · fish: commands, options, values and ids) | `ddflow completion install [<shell>]` · `uninstall [<shell>]` · `bash`/`zsh`/`fish` — one guarded startup-file line, applied only with `--yes` consent; see `ddflow help completion` | none: a person's act |
 | **see everything about one item or bug** (a done task's author model; each field `ddflow correct` replaced is marked with who, when and why, never with its old text, and `--secret` corrections carry no digest) | `ddflow show <id>` (phase, task, bug or research id); `--history` lists every correction in order; `--json` and the MCP show carry the same `corrections` field | `ddflow_show` |
 | **see progress / effort** | `ddflow progress` · `ddflow status` · `ddflow board` | `ddflow_progress` · `ddflow_status` · `ddflow_board` |
 | **find out if we're going in circles** | `ddflow loops` | `ddflow_loops` |
@@ -875,8 +876,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=e6f81cc7d8f5 -->
-<details><summary>All 742 knobs across 70 sections</summary>
+<!-- ddflow:begin README/knobs sha=72ac14c005d1 -->
+<details><summary>All 751 knobs across 70 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1082,6 +1083,8 @@ long default is left to `ddflow config --explain`.
 | `gates.baseline_red_notify_to` | `"coordinator"` |  |
 | `gates.scrub_env` | (long: see `ddflow config --explain`) |  |
 | `gates.keep_env` | `[]` |  |
+| `gates.scrub_secret_names` | `"warn"` | `off` \| `warn` \| `on` |
+| `gates.secret_name_patterns` | (long: see `ddflow config --explain`) |  |
 | `gates.standards_wait_s` | `900` |  |
 | `govern.quota_mark_1` | `0.4` |  |
 | `govern.quota_mark_2` | `0.6` |  |
@@ -1318,6 +1321,8 @@ long default is left to `ddflow config --explain`.
 | `output.max_chars` | `30000` |  |
 | `output.non_ascii_weight` | `4` |  |
 | `output.allow_full` | `true` |  |
+| `output.status_fix_tasks_in_headline` | `false` |  |
+| `output.status_completed_shown` | `12` |  |
 | `output.json_envelope` | `false` |  |
 | `perf_metrics.ring_max_bytes` | `2000000` |  |
 | `perf_metrics.ring_max_age_s` | `604800` |  |
@@ -1536,6 +1541,8 @@ long default is left to `ddflow config --explain`.
 | `swarm.w_cost` | `1.0` |  |
 | `swarm.w_rework` | `1.5` |  |
 | `swarm.w_queue` | `0.5` |  |
+| `swarm.w_headroom` | `1.0` |  |
+| `swarm.headroom_floor_usd` | `0.0` |  |
 | `swarm.fit_margin` | `0.1` |  |
 | `swarm.cost_ref_usd` | `1.0` |  |
 | `swarm.rework_ref` | `1.0` |  |
@@ -1566,6 +1573,9 @@ long default is left to `ddflow config --explain`.
 | `swarm.launch_enabled` | `false` |  |
 | `swarm.launch_templates_file` | `".ddflow/local/lane-templates.toml"` |  |
 | `swarm.launch_max_budget_usd` | `5.0` |  |
+| `swarm.budget_stop_enabled` | `true` |  |
+| `swarm.budget_warn_fraction` | `0.5` |  |
+| `swarm.budget_stop_grace_s` | `10.0` |  |
 | `swarm.remote_exclude` | `[".ddflow", ".env", "**/.env"]` |  |
 | `swarm.remote_bundle_max_bytes` | `104857600` |  |
 | `swarm.remote_return_max_bytes` | `52428800` |  |
