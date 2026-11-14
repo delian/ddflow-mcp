@@ -35,10 +35,13 @@ pytestmark = pytest.mark.skipif(
 
 def _setup(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     began = tmp_path / "began"
-    cmd = (
-        f"{shlex.quote(sys.executable)} -c \"import pathlib,time; pathlib.Path({str(began)!r}).write_text('x'); "
-        'time.sleep(120)"'
+    # The command lives in a script, so no path is ever spliced into a shell string.
+    script = tmp_path / "sleeper.py"
+    script.write_text(
+        "import pathlib, sys, time\npathlib.Path(sys.argv[1]).write_text('x')\ntime.sleep(120)\n",
+        encoding="utf-8",
     )
+    cmd = " ".join(shlex.quote(str(a)) for a in (sys.executable, script, began))
     run_cli(repo, "init")
     assert run_cli(repo, "config", "--set", "gate.unit_tests.command", cmd)[0] == OK
     _git(repo, "add", "-A")
