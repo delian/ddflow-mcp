@@ -60,13 +60,12 @@ def test_from_rusage_fake_gives_the_evidence_fields():
 
 def test_measure_prefers_wait4_then_delta_then_unavailable(monkeypatch):
     assert R.measure(SimpleNamespace(rusage=_ru()), None).source == "wait4"
-    before = R.Spawn(_ru(), 99999)
-    after = R.Spawn(_ru(ru_utime=2.2345, ru_inblock=10, ru_maxrss=4096), 99999)
+    before, after = _ru(), _ru(ru_utime=2.2345, ru_inblock=10, ru_maxrss=4096)
     monkeypatch.setattr(R, "children_snapshot", lambda: after)
     d = R.measure(SimpleNamespace(rusage=None), before)
     # peak rss is a high-water mark, not a difference: unknown (None) in a delta, never a guess
     assert (d.source, d.cpu_user_s, d.io_in_blocks, d.maxrss_kb) == ("delta", 1.0, 7, None)
-    monkeypatch.setattr(R, "children_snapshot", lambda: R.Spawn())
+    monkeypatch.setattr(R, "children_snapshot", lambda: None)
     u = R.measure(SimpleNamespace(rusage=None), None)
     assert u.source == "unavailable"
     assert all(v is None for k, v in u.evidence().items() if k != "resources_source")
@@ -128,7 +127,9 @@ def test_a_cheap_command_in_a_big_process_is_unknown_not_the_parents_peak():
     """Bd36ace0ccb: with a 400 MB parent, `true` must not report 400 MB as the command's own
     peak -- the mark is inherited, so it is unknown (None), never a false number."""
     ballast = _touch(400)
+    assert _self_peak_kb() >= 300 * 1024, "premise: the parent's own peak really is raised"
     cheap = P.run_shell("true", timeout_s=20).resources
+    assert cheap.source == "wait4", "premise: the number came from wait4, not unavailable"
     assert cheap.maxrss_kb is None, "the inherited mark is unknown, never the parent's peak"
     _assert_each_command_has_its_own_peak()
     assert len(ballast) > 0
