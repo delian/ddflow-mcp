@@ -331,7 +331,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return hooks
     mcp_path = _mcp_file(r, h.mcp.shape, home)
     text = instructions(r.agent, r.item, r.worktree)
-    instr = OC.write_instructions(home, text)
+    OC.write_instructions(home, text)
     t = r.template
     hl = replace(
         h.headless,
