@@ -16,9 +16,11 @@ from conftest import run_cli
 
 from ddflow.api._globwarn import hot_file_warnings
 from ddflow.config import Config
+from ddflow.core import leasesnap as hooksnap
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
+from ddflow.services.swarm import lanehooks_check
 
 
 def _lease_of(repo, item):
@@ -101,3 +103,52 @@ def test_hot_file_warning_names_directory_holding_hot_files():
     # No configured hot file: no warning.
     empty = SimpleNamespace(locks=SimpleNamespace(hot_files=[]))
     assert hot_file_warnings(empty, ["ddflow/**"]) == []
+
+
+def test_acquire_files_refuses_a_declared_lease(repo):
+    # rubber_duck #3: exact files are acquired only on a LAZY lease; a declared lease's
+    # globs are its exclusive lease, so a first-write acquire on it is refused, not silently
+    # recorded as held files other lazy acquirers would then ignore.
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
+    assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
+    with pytest.raises(L.LeaseError):
+        L.acquire_files(EventLog(repo), Config.load(repo), "T1", "a", ["dir/x.py"])
+
+
+def test_renewal_coerces_an_unknown_mode_to_declared(repo):
+    # rubber_duck #1: `_attach_fields` folds a renewal's `mode` into the closed set; an
+    # unknown value (`lazyish`) is never stored on the lease as if it were a mode.
+    run_cli(repo, "init")
+    assert run_cli(repo, "config", "locks.acquire", "lazy")[0] == 0
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
+    assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
+    assert _lease_of(repo, "T1").mode == "lazy"
+    EventLog(repo).append("lease.renewed", "T1", {"holder": "a", "mode": "lazyish"})
+    assert _lease_of(repo, "T1").mode == "declared"
+
+
+def test_snapshot_held_must_be_exact_files():
+    # rubber_duck #2: `held` is exact files; a glob there must make the snapshot malformed
+    # (never read as "every file under it is held", which would re-introduce the directory
+    # lock lazy acquisition removes).
+    with pytest.raises(ValueError):
+        hooksnap._lease(
+            {"holder": "a", "globs": [], "renewed_at": 0, "ttl_s": 1, "mode": "lazy", "held": ["ddflow/**"]}
+        )
+
+
+def test_lazy_acquire_conflict_is_a_refusal_not_a_crash(repo):
+    # rubber_duck #5: a competing first write to a file another live LAZY lease already holds
+    # is a REFUSAL naming the holder, not a fail-open "could not run" that lets the write in.
+    run_cli(repo, "init")
+    run_cli(repo, "config", "locks.acquire", "lazy")[0] == 0
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
+    run_cli(repo, "task", "add", "T2", "--title", "t", "--globs", "dir/x.py")
+    assert run_cli(repo, "claim", "T1", agent="a")[0] == 0
+    assert run_cli(repo, "claim", "T2", agent="b")[0] == 0
+    cfg = Config.load(repo)
+    assert L.acquire_files(EventLog(repo), cfg, "T1", "a", ["dir/x.py"]) == ["dir/x.py"]
+    code, msg = lanehooks_check._acquire(repo, "b", "T2", [], ["dir/x.py"])
+    assert code == lanehooks_check.REFUSE
+    assert "a" in msg

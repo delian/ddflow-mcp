@@ -30,6 +30,7 @@ from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
 from ...infra.log import EventLog
 from ...services.leases.lifecycle import acquire_files
+from ...services.leases.model import LeaseError
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
@@ -144,18 +145,23 @@ OPTIONS = (
 )
 
 
-def _acquire(repo: Path, agent: str, item_id: str, held: list[str], files: list[str]) -> str:
-    """Acquire the exact ``files`` for the agent's LAZY lease at first write ("" on success,
-    a note on failure). Fails open: an acquisition that could not run allows the call -- the
-    commit-time check is then the only authority -- it never refuses one."""
+def _acquire(
+    repo: Path, agent: str, item_id: str, held: list[str], files: list[str]
+) -> tuple[int, str]:
+    """Acquire the exact ``files`` for the agent's LAZY lease at first write. A refusal of a
+    KRONFLICT (a file another live lease already holds) is a REFUSE naming the holder --
+    lock-at-first-write. A genuine crash fails open (NOTE_CRASH): the commit-time check is
+    then the only authority."""
     new = [f for f in files if f not in held]
     if not new:
-        return ""
+        return 0, ""
     try:
         acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
+    except LeaseError as why:
+        return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
     except Exception:
-        return NOTE_CRASH
-    return ""
+        return 0, NOTE_CRASH
+    return 0, ""
 
 
 def _lazy_verdict(
@@ -187,7 +193,7 @@ def _lazy_verdict(
         return REFUSE, (
             f"lane {agent}: {', '.join(refused)} is held by another lane{held_clause}; {OPTIONS}"
         )
-    return 0, _acquire(repo, agent, item_id, held, take)
+    return _acquire(repo, agent, item_id, held, take)
 
 
 def verdict(

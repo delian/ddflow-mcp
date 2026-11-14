@@ -522,6 +522,13 @@ def acquire_files(
                 holder=holder,
                 item=item_id,
             )
+        if getattr(lease, "mode", "declared") != "lazy":
+            raise LeaseError(
+                f"{item_id} is a declared lease: exact files are acquired only on a "
+                "lazy lease (a declared lease's globs are its exclusive lease)",
+                holder=holder,
+                item=item_id,
+            )
         # Lock-at-first-write: a file already held by another LIVE lease is not free.
         for other_id, other in state.items.items():
             if other_id == item_id:

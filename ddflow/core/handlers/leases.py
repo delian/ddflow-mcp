@@ -263,7 +263,7 @@ def _attach_fields(it: Item, d: dict[str, Any]) -> None:
         if field in d:
             setattr(it.lease, field, list(d[field]))
     if "mode" in d:
-        it.lease.mode = d["mode"]
+        it.lease.mode = _mode_of(d)  # the closed set (LEASE_MODES), never a raw value
 
 
 def _released_claim(claims: list[dict[str, Any]], d: dict[str, Any]) -> str:

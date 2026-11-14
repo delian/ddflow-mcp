@@ -110,6 +110,17 @@ def _globs(v: Any) -> list[str]:
     return list(v)
 
 
+def _files(v: Any) -> list[str]:
+    """``held`` is a list of EXACT files, never globs (DX-lease-lazy-acquire): a lazy lease
+    holds the files first-write acquired, and a glob there would claim every file under it.
+    A glob metachar in a held entry makes the snapshot malformed -- never read as held."""
+    if not isinstance(v, list) or not all(
+        isinstance(g, str) and not any(m in g for m in ("*", "?", "[")) for g in v
+    ):
+        raise ValueError(v)
+    return list(v)
+
+
 def _lease(v: Any) -> dict[str, Any]:
     if not isinstance(v, dict) or not isinstance(v.get("holder"), str):
         raise ValueError(v)
@@ -125,7 +136,7 @@ def _lease(v: Any) -> dict[str, Any]:
     if mode not in ("declared", "lazy"):
         raise ValueError(v)
     out["mode"] = mode
-    out["held"] = _globs(v.get("held", []))
+    out["held"] = _files(v.get("held", []))
     if out["renewed_at"] < 0 or out["ttl_s"] < 0:
         raise ValueError(v)
     return out
