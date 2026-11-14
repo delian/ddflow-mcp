@@ -208,6 +208,47 @@ def _audit(req: Request, text: str) -> None:
         )
 
 
+def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) -> Any:
+    """The lane prepared in its private home, or ``Refused`` (the files written are removed).
+
+    A route whose tool_call is only `unverified` must still launch: refusing it here leaves the
+    operator-run probe that verifies tool calling (endpoint.probe_plan) with no lane to set up
+    (Bc64f9048f5). The prepare resolves the route with ``require_tools=False``: it only means "do
+    not require tool calling to be VERIFIED"; the route still renders with tool_call off until
+    that probe records the fact, so it never pilots an unproven tool call."""
+    t = req.template
+    prep = ext.prepare(
+        PR.PrepareRequest(
+            harness=t.harness,
+            cat=req.cat,
+            route=t.route,
+            repo=req.repo,
+            worktree=req.worktree,
+            home=req.home,
+            agent=req.agent,
+            prompt=prompt,
+            item=req.item,
+            state=req.state,
+            model=t.model,
+            cfg=req.cfg,
+            binary=binary,
+            template=t,
+        )
+    )
+    if isinstance(prep, LH.Consent):
+        ext.cleanup(req.home)
+        return Refused((f"the lane's hook plugin needs a person's approval: {prep.how}",), prep)
+    if isinstance(prep, Result):
+        ext.cleanup(req.home)
+        return Refused((f"{prep.status}: {prep.detail}",))
+    if T.HOOK_LEVELS.index(prep.level) < T.HOOK_LEVELS.index(t.min_hooks):
+        ext.cleanup(req.home)
+        return Refused(
+            (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
+        )
+    return prep
+
+
 def launch(req: Request) -> Launched | Refused:
     t, cfg = req.template, req.cfg
     if not cfg.swarm.launch_enabled:
@@ -237,42 +278,9 @@ def launch(req: Request) -> Launched | Refused:
         ),
         SP.Knobs.from_config(cfg),
     )
-    # A route whose tool_call is only `unverified` must still launch: refusing it here
-    # leaves the operator-run probe that verifies tool calling (endpoint.probe_plan) with
-    # no lane to set up (Bc64f9048f5). `require_tools=False` only means "do not require
-    # tool calling to be VERIFIED": the route still renders with tool_call off until that
-    # probe records the fact, so it never pilots an unproven tool call. The slot checks
-    # above already resolve the endpoint with require_tools=False; prepare() must not
-    # refuse the same route on its require_tools=True default.
-    prep = ext.prepare(
-        PR.PrepareRequest(
-            harness=t.harness,
-            cat=req.cat,
-            route=t.route,
-            repo=req.repo,
-            worktree=req.worktree,
-            home=req.home,
-            agent=req.agent,
-            prompt=SP.render(seed),
-            item=req.item,
-            state=req.state,
-            model=t.model,
-            cfg=cfg,
-            binary=binary,
-            template=t,
-        )
-    )
-    if isinstance(prep, LH.Consent):
-        ext.cleanup(req.home)
-        return Refused((f"the lane's hook plugin needs a person's approval: {prep.how}",), prep)
-    if isinstance(prep, Result):
-        ext.cleanup(req.home)
-        return Refused((f"{prep.status}: {prep.detail}",))
-    if T.HOOK_LEVELS.index(prep.level) < T.HOOK_LEVELS.index(t.min_hooks):
-        ext.cleanup(req.home)
-        return Refused(
-            (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
-        )
+    prep = _prepare(req, ext, binary, SP.render(seed))
+    if isinstance(prep, Refused):
+        return prep
     drv = driver_for(ext.transport)
     if isinstance(drv, Result):
         ext.cleanup(req.home)

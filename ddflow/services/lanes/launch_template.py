@@ -48,7 +48,9 @@ class Template:
     price_out: float | None = None
     local: bool = False
     autonomy: str = ""  #: a profile id of the descriptor's [autonomy]; "" = its [headless].autonomy
-    effort: str = ""  #: the harness's effort setting ("" = not passed); needs [headless].effort_flag
+    effort: str = (
+        ""  #: the harness's effort setting ("" = not passed); needs [headless].effort_flag
+    )
     max_turns: int = 0  #: most agent turns (0 = not passed); needs [headless].max_turns_flag
 
     def _data(self) -> dict[str, Any]:
@@ -87,7 +89,7 @@ def launchable(harness: str, root: Path | None = None) -> str:
     """Why ``harness`` cannot be launched, or "" when it can (a registered extension, or a
     descriptor with a [headless] launch template). ``root`` is the project whose
     ``.ddflow/harnesses.d`` overrides count."""
-    from . import prepare  # noqa: PLC0415 - prepare registers the extensions on import
+    from . import prepare
 
     return prepare.why_not(harness, root)
 
@@ -116,7 +118,7 @@ def _generic_only(t: Template) -> list[str]:
 
 
 def _registered(harness: str) -> bool:
-    from . import prepare  # noqa: PLC0415
+    from . import prepare
 
     return prepare.is_registered(harness)
 

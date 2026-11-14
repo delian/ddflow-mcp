@@ -212,7 +212,7 @@ def test_a_template_for_a_harness_with_a_headless_template_is_valid(tree):
 
 def test_a_harness_without_a_headless_template_is_refused_naming_the_next_call(tree):
     repo, _, _ = tree
-    descriptor(repo, CLAUDE.split("[headless]")[0] + CLAUDE.split("{extra}")[1])
+    descriptor(repo, CLAUDE.split("[headless]", maxsplit=1)[0] + CLAUDE.split("{extra}")[1])
     bad = T.problems(tpl(), root=repo)
     assert len(bad) == 1 and "harness 'claude'" in bad[0]
     assert "[headless]" in bad[0] and ".ddflow/harnesses.d/claude.toml" in bad[0]
