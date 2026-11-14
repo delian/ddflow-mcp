@@ -876,8 +876,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=28f2b7f44d22 -->
-<details><summary>All 757 knobs across 70 sections</summary>
+<!-- ddflow:begin README/knobs sha=67fb1ffa561f -->
+<details><summary>All 759 knobs across 70 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -922,6 +922,8 @@ long default is left to `ddflow config --explain`.
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
 | `baseline.keep` | `14` |  |
+| `baseline.source` | `"recorded"` | `recorded` \| `off` |
+| `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
