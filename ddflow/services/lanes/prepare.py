@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -292,7 +291,8 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
     """The private JSON file the descriptor's ``mcp_flag`` is given: the ddflow MCP server in
     the descriptor's own shape, with the lane's identity, spawned in the lane's WORKTREE (the
     shared event log resolves from it; B7d091d0f35)."""
-    argv = [sys.executable, "-m", "ddflow", "--repo", str(r.worktree), f"--agent={r.agent}", "mcp"]
+    # the command every lane runs for its ddflow server, from its one definition
+    argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     data: dict[str, Any] = {}
     mcpconfig.place_server(
         data, shape, "ddflow",
