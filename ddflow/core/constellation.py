@@ -16,19 +16,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..config_sections.constellation import NAME_PATTERN
-from ..config_sections.constellation import TRUSTS as KNOB_TRUSTS
-
 #: What a member does for the others: it publishes specs or libraries, uses them, both, or only
 #: holds specifications.
 ROLES = ("provider", "consumer", "both", "spec-only")
 #: How far its content is believed: this team's own, the organisation's, or an outside party's.
-TRUSTS = KNOB_TRUSTS
+TRUSTS = ("own", "org", "external")
 #: The record kind a member is, and the keys a manifest entry may carry.
 KIND = "constellation_member"
 FIELDS = ("constellation", "name", "remote", "role", "trust", "notes")
-#: A constellation or member name is an id piece (never '.', the separator of the member id).
-NAME = NAME_PATTERN
+#: A constellation or member name is an id piece: letters, digits, '_' and '-', no leading '-'
+#: (never '.', the separator of the member id). `config_sections.constellation` checks with it too.
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 _SPACE = 0x20
 #: A credential inside a committed file: ``scheme://user:secret@host`` for any scheme, and any
 #: user part before the host of an http(s) or ftp address (``https://<token>@host``).
