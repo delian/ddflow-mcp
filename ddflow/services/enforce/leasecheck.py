@@ -9,6 +9,7 @@ import shlex
 import time
 from pathlib import Path
 
+from ...adapters import git as G
 from ...config import Config
 from ...core import clock
 from ...core.admission import new_file_globs
@@ -18,7 +19,6 @@ from ...core.globs import inside as path_in_glob
 from ...core.model import Lease, fold
 from ...core.outcome import FAIL, OK, Verdict
 from ...core.schedule import is_shared, shared_globs
-from ...infra import git as G
 from ...infra import proc as P
 from ...infra import worktree as W
 from ...infra.log import EventLog
@@ -38,6 +38,8 @@ from .staged import (
     staged_bytes,
     staged_paths,
 )
+
+_MERGE_FILE_TAIL_CHARS = 6  # git mkstemp writes exactly six ASCII random characters
 
 
 def _git_merge_temp(path: str) -> bool:
@@ -60,7 +62,12 @@ def _git_merge_temp(path: str) -> bool:
     """
     name = path.rsplit("/", 1)[-1]
     tail = name[len(".merge_file_") :]
-    return name.startswith(".merge_file_") and len(tail) == 6 and tail.isascii() and tail.isalnum()
+    return (
+        name.startswith(".merge_file_")
+        and len(tail) == _MERGE_FILE_TAIL_CHARS
+        and tail.isascii()
+        and tail.isalnum()
+    )
 
 
 def _not_work(path: str) -> bool:
