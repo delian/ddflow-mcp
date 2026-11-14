@@ -152,7 +152,11 @@ def harness_list(repo: Path) -> O.Outcome:
     lines = [
         f"{r['id']:<12} {'adopted' if r['adopted'] else '-':<8} mcp={r['mcp']:<12} "
         f"hooks={r['hooks']:<11} best={r['best']}"
-        + (f"  SUSPENDED: resume with `{r['resume']}`" if r["suspended"] else "")
+        + (
+            f"  SUSPENDED (nothing is installed or updated): resume with `{r['resume']}`"
+            if r["suspended"]
+            else ""
+        )
         for r in rows
     ]
     return O.ok("harness_list", harnesses=rows, message="\n".join(lines))

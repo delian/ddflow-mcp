@@ -194,10 +194,11 @@ def _apply_mcp(repo: Path, item: dict[str, Any]) -> tuple[str, str]:
     if not keys:
         return FAILED, f"no adopted agent writes {rel or 'this MCP entry'}"
     off = HSUS.suspended_ids(Config.load(repo))
-    if all(k in off for k in keys):
+    live = [k for k in keys if k not in off]
+    if not live:
         # Nothing is installed or updated for a suspended harness (`[harness].suspended`).
         return SKIPPED, HSUS.note(keys[0])
-    msg = AD._register_mcp(repo, keys[0])
+    msg = AD._register_mcp(repo, live[0])
     if isinstance(msg, AD.Refused):
         return FAILED, str(msg)
     return APPLIED, msg

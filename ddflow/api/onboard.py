@@ -219,11 +219,10 @@ def verify(repo: Path) -> O.Outcome:
 def _without_suspended(repo: Path, named: list[str]) -> tuple[list[str], list[str]]:
     """`(agents to onboard, notes)`: a SUSPENDED harness (`[harness].suspended`) is neither
     offered nor changed, it is said."""
-    off = HSU.suspended_ids(Config.load(repo))
-    return (
-        [w for w in named if w not in off],
-        HSU.notes([w for w in named if w in off and HR.get(w) is not None]),
-    )
+    # Only a KNOWN harness is held back: an unknown name stays in `want`, so it is still
+    # refused as "no harness" and a typo in the knob hides nothing.
+    off = {w for w in HSU.suspended_ids(Config.load(repo)) if HR.get(w) is not None}
+    return [w for w in named if w not in off], HSU.notes([w for w in named if w in off])
 
 
 def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O.Outcome:

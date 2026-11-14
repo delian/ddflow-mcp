@@ -45,13 +45,6 @@ def note(harness_id: str) -> str:
     )
 
 
-def split(agents: Iterable[str], cfg: Any) -> tuple[list[str], list[str]]:
-    """`(active, suspended)` of `agents`, each in the order given."""
-    off = suspended_ids(cfg)
-    active = [a for a in agents if a not in off]
-    return active, [a for a in agents if a in off]
-
-
 def notes(suspended: Iterable[str]) -> list[str]:
     return [note(a) for a in suspended]
 
@@ -59,7 +52,7 @@ def notes(suspended: Iterable[str]) -> list[str]:
 def existing_files(repo: Path, cfg: Any) -> list[tuple[str, str]]:
     """`(harness id, path)` for each suspended harness whose MCP config file exists in `repo`.
 
-    A file an earlier adopt wrote stays: nothing deletes it, doctor says it is stale."""
+    A file an earlier adopt may have written stays: nothing deletes it, doctor notes it."""
     out = []
     for hid in sorted(suspended_ids(cfg)):
         h = HR.get(hid)
@@ -71,8 +64,8 @@ def existing_files(repo: Path, cfg: Any) -> list[tuple[str, str]]:
 def stale_file_note(harness_id: str, path: str) -> str:
     """The note for a config file an earlier adopt wrote for a harness that is now suspended."""
     return (
-        f"{harness_id}: {path} was written by an earlier adopt and is left as it is: "
-        f"{note(harness_id)}; delete the file by hand if it is unwanted"
+        f"{harness_id}: {path} exists (an earlier adopt may have written it) and is left as it "
+        f"is: {note(harness_id)}; delete the file by hand if it is unwanted"
     )
 
 

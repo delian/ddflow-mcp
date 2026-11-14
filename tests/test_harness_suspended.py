@@ -94,11 +94,14 @@ def test_suspend_then_resume_another_harness(repo):
     assert run_cli(repo, "init")[0] == 0
     assert run_cli(repo, "harness", "suspend", "qodo")[0] == 0
     assert _suspended_in(repo) == ["glm", "qodo"]
-    rc, _out, _err = run_cli(repo, "adopt", "--agents", "qodo")
+    rc, out, _err = run_cli(repo, "adopt", "--agents", "qodo")
     assert rc == 0
     assert not (repo / "mcp.json").exists()
+    assert "support is suspended" in out and "ddflow harness resume qodo" in out
     assert run_cli(repo, "harness", "resume", "qodo")[0] == 0
     assert _suspended_in(repo) == ["glm"]
+    rc, out, _err = run_cli(repo, "adopt", "--agents", "qodo")  # resumed: written again
+    assert rc == 0 and (repo / "mcp.json").is_file() and "suspended" not in out
     # an id that is no harness is refused, not recorded
     rc, _out, _err = run_cli(repo, "harness", "suspend", "nonesuch")
     assert rc != 0
@@ -145,7 +148,7 @@ def test_companion_registration_leaves_a_suspended_agent_alone(repo):
 
 def test_suspended_helpers(repo):
     cfg = Config()
-    assert HS.split(["claude", "glm"], cfg) == (["claude"], ["glm"])
+    assert HS.suspended_ids(cfg) == frozenset({"glm"})
     assert "[harness].suspended" in HS.note("glm")
     assert HS.default_suspended() == frozenset({"glm"})
 
