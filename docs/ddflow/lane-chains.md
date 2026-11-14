@@ -37,11 +37,14 @@ nothing is started, claimed or written.
 5. **After edges.** Every edge between two chains makes the later one carry `after` (direct ones
    only: an earlier chain already reached through another is not named again). Two chains whose items
    overlap are therefore always ordered, so two lanes never hold the same file at once by
-   construction, and the chain graph is acyclic because every edge points to an earlier chain.
+   construction (a file inside `[lease] shared_globs` or `[lanes].chain_exclude_globs` is the
+   exception: it makes no edge, by the operator's choice), and the chain graph is acyclic because
+   every edge points to an earlier chain.
 
 Each chain is `{id, items, links, after, waits_on, startable, est_tokens}`; a link is
-`{item, after, reasons}` where the reasons are `needs:X` and `globs:a<>b` (at most three; `by-order`
-when the step is tied to the chain only through an item outside it). `startable` is true when the head
+`{item, after, reasons}` where the reasons are `needs:X` and `globs:a<>b` (at most three; a glob
+reason says `(with Y)` when the overlap is with an earlier member Y rather than the step's predecessor;
+`by-order` when the step is tied to the chain only through an item outside it). `startable` is true when the head
 is in the ready set and nothing comes before the chain. The whole answer is returned for the ready set
 and what waits behind it (the open items that need those, transitively), not for the whole open queue:
 over thousands of open items hub globs join nearly all of them into one component. The list holds the

@@ -421,7 +421,8 @@ def _links(items: list[str], needs: Mapping[str, set[str]], touching: Mapping) -
         for earlier in items[:n]:
             pair = touching.get((earlier, item))
             if pair:
-                reasons.append(f"globs:{pair[0]}<>{pair[1]}")
+                who = "" if earlier == prev else f" (with {earlier})"
+                reasons.append(f"globs:{pair[0]}<>{pair[1]}{who}")
         reasons = list(dict.fromkeys(reasons))[:_MAX_REASONS] or [BY_ORDER]
         links.append(Link(item, prev, reasons))
     return links

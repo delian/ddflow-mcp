@@ -65,7 +65,7 @@ what it waits on outside the chains (`waits_on`) and whether its head can start 
 A dependent that is not ready yet is included after the item it waits on. Over MCP it is
 `ddflow_view` with `action` = `dispatch`. Nothing is started or claimed: the chains are advice.
 
-Three `[lanes]` knobs shape it, set in `.ddflow/config.toml`, by `ddflow config`, or over MCP by
+Four `[lanes]` knobs shape it, set in `.ddflow/config.toml`, by `ddflow config`, or over MCP by
 `ddflow_configure` (`set` and `value`):
 
     chain_max_items = 6          a longer run is cut into consecutive chains (a later one is `after` the earlier)

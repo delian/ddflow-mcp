@@ -291,3 +291,18 @@ def test_chain_scope_is_the_seeds_and_what_waits_behind_them():
     # chained over that scope, the three are one lane and the rest is not mentioned
     plan = chains(st, Config(), scope=chain_scope(st, Config(), ["R"]), ready={"R"})
     assert _ids(plan) == [["R", "D1", "D2"]]
+
+
+def test_a_step_tied_to_an_earlier_member_names_it():
+    st = _state(
+        _it("w1", globs=["s/**"], priority=1),
+        _it("hi", globs=["s/b"], priority=5),
+        _it("lo", globs=["s/a"], priority=50),
+    )
+    (chain,) = chains(st, Config()).chains
+    assert chain.items == ["w1", "hi", "lo"]
+    # `hi` follows `w1` directly; `lo` follows `hi` but is tied to the hub `w1`, and says so
+    assert [ln.reasons for ln in chain.links] == [
+        ["globs:s/**<>s/b"],
+        ["globs:s/**<>s/a (with w1)"],
+    ]
