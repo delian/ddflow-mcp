@@ -1,4 +1,4 @@
-"""`ddflow harness list | show | doctor | facts | add | lint | test | probe | record`: the human surface for `api.harness`."""
+"""`ddflow harness list | show | doctor | facts | add | lint | test | probe | suspend | resume | record`: the human surface for `api.harness`."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ def cmd_harness(a, c: Ctx) -> int:
         title=getattr(a, "title", "") or "",
         directory=getattr(a, "dir", "") or "",
         run=bool(getattr(a, "run", False)),
+        agent=c.requested_agent,
     )
     if out.exit == FAIL and not out.data.get("findings") and not out.data.get("message"):
         print(out.reason, file=sys.stderr)

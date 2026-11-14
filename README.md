@@ -641,7 +641,7 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
-<!-- ddflow:begin README/agents sha=2fabd6b4b375 -->
+<!-- ddflow:begin README/agents sha=1abc42bf72f0 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -653,7 +653,7 @@ Both surfaces are one implementation — the MCP server maps each tool onto the 
 | Cursor | `cursor` | `.cursor/mcp.json` | cursor | native hook |
 | Kimi Code | `kimi` | `.kimi-code/mcp.json` | claude | native hook |
 | opencode | `opencode` | `opencode.json` | plugin | plugin |
-| Z Code (GLM) | `glm` | `.zcode/config.json` | not verified | nv |
+| Z Code (GLM) (suspended) | `glm` | `.zcode/config.json` | not verified | nv |
 | Qwen Code | `qwen` | `.qwen/settings.json` | claude | native hook |
 | Google Antigravity | `antigravity` | `.agents/mcp_config.json` | antigravity | declared, not delivering |
 | Devin | `devin` | `.devin/mcp_config.json` | claude | native hook |

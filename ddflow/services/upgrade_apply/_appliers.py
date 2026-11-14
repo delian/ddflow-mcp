@@ -22,6 +22,7 @@ from .. import adopt as AD
 from .. import claudehooks as CH
 from .. import configwrite as CW
 from .. import enforce as E
+from .. import harness_suspend as HSUS
 from .. import upgrade_plan as UP
 from ._constants import ACKNOWLEDGED, APPLIED, FAILED, REFUSED, SKIPPED
 
@@ -192,6 +193,10 @@ def _apply_mcp(repo: Path, item: dict[str, Any]) -> tuple[str, str]:
     keys = [k for k, t in AD.AGENT_TARGETS.items() if t.config == rel]
     if not keys:
         return FAILED, f"no adopted agent writes {rel or 'this MCP entry'}"
+    off = HSUS.suspended_ids(Config.load(repo))
+    if all(k in off for k in keys):
+        # Nothing is installed or updated for a suspended harness (`[harness].suspended`).
+        return SKIPPED, HSUS.note(keys[0])
     msg = AD._register_mcp(repo, keys[0])
     if isinstance(msg, AD.Refused):
         return FAILED, str(msg)

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ...config import Config
 from ...infra.fsio import atomic_write
+from .. import harness_suspend as HS
 from .. import mcpconfig as MC
 from ..adopt import AGENT_TARGETS, SHAPE_TOML, get_servers
 from ..gates import pipelines
@@ -244,6 +245,9 @@ def register(repo: Path, c: Companion, agent: str, *, dry_run: bool = False) -> 
     """
     if agent not in AGENT_TARGETS:
         raise ValueError(f"unknown agent {agent!r}; known: {', '.join(AGENT_TARGETS)}")
+    if agent in HS.suspended_ids(Config.load(repo)):
+        # Never written to while suspended (`[harness].suspended`): a refusal, not a skip.
+        return "refused", HS.note(agent)
     target = AGENT_TARGETS[agent]
     if not target.config:
         return "refused", (

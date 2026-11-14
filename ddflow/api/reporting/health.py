@@ -29,6 +29,7 @@ from ...services import file_size as FSZ
 from ...services import flakes as FK
 from ...services import flowstate as FL
 from ...services import gateenv as GENV
+from ...services import harness_suspend as HSUS
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
 from ...services import launchers as LA
@@ -502,6 +503,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes += extra
     notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
     notes += AD.adopt_notes(repo, cfg)
+    notes += HSUS.doctor_notes(repo, cfg)  # a config an earlier adopt wrote for a suspended agent
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)
 

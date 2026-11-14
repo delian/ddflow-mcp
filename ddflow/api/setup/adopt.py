@@ -13,6 +13,7 @@ from ...config import csv_list
 from ...core import outcome as O
 from ...core.events import SkewRefused
 from ...infra import worktree as W
+from ...services import harness_suspend as HS
 from ...services import help as H
 from ...services import pins_merge as PM
 from ...services.adopt import (
@@ -127,15 +128,25 @@ def setup(
         log.check_skew()
     except SkewRefused as exc:
         return O.refused("setup", str(exc), actions=[], agents=[], text="")
-    agents = csv_list(plan.agents) or list(AGENT_TARGETS)
+    # A SUSPENDED harness is not in "every agent", and naming one writes nothing: a note
+    # says so instead (`[harness].suspended`, ZC-suspend). A name that is no harness stays
+    # in the list so `adopt` refuses it as before.
+    asked = csv_list(plan.agents)
+    off = HS.suspended_ids(cfg) & set(AGENT_TARGETS)
+    agents = [a for a in (asked or list(AGENT_TARGETS)) if a not in off]
+    paused = HS.notes(sorted(off & set(asked or AGENT_TARGETS)))
     tree = files_tree(repo, called_from)
     if plan.refresh_docs:
         # Documents only: no init files, hooks, MCP launches or command files, and no
         # companion scan. Into the caller's tree like every committed file.
         try:
-            actions = refresh_docs(tree, docs_dir=plan.docs, plan=plan.plan)
+            actions = refresh_docs(
+                tree, docs_dir=plan.docs, plan=plan.plan, skip_agents=sorted(off)
+            )
         except ValueError as exc:
             return O.failed("setup", str(exc), actions=[], agents=[], text="")
+        # Said only where a suspended agent was adopted before: its files are left as they are.
+        actions += HS.notes(sorted(off & set(adopted_agents(tree, docs_dir=plan.docs))))
 
         data = {
             "actions": actions,
@@ -153,6 +164,19 @@ def setup(
 
         out.data["text"] = _human.render(out)
         return out
+    if asked and not agents:
+        # Only suspended agents were named: there is nothing to adopt, so nothing is written.
+        data = {
+            "actions": paused,
+            "agents": [],
+            "tree": str(tree),
+            "companions_ready": [],
+            "companions_absent": [],
+            "text": "",
+        }
+        out = O.ok("setup", **data)
+        out.data["text"] = human.render(out)
+        return out
     try:
         actions = adopt(
             tree,
@@ -164,6 +188,7 @@ def setup(
         )
     except ValueError as exc:
         return O.failed("setup", str(exc), actions=[], agents=agents, text="")
+    actions = paused + actions
     # A project that lists pin recipes gets the merge driver and post-merge hook that
     # regenerate its pin files (DX-pins-regenerate); one without recipes is untouched.
     try:

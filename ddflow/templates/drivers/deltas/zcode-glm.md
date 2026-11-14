@@ -1,5 +1,10 @@
 # Delta: ZCode (GLM / Zhipu)
 
+> **SUSPENDED (operator, 2026-11-14).** ZCode support is paused until the agent's code is
+> of good quality: `[harness].suspended` lists `glm` by default, so `ddflow adopt`, `setup`
+> and `onboard` do not offer or write it, and nothing below is installed or updated for it.
+> This note is kept so support can be restored: `ddflow harness resume glm`.
+
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
 Only the items below differ.
 

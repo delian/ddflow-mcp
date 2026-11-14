@@ -18,6 +18,7 @@ from ...config import Config, csv_list
 from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
 from ...services.adopt import AGENT_TARGETS
+from ...services.harness_suspend import default_suspended
 from ..vocabulary import sources
 
 
@@ -33,6 +34,16 @@ def _AGENT_KEYS() -> list[str]:
     """
 
     return list(AGENT_TARGETS)
+
+
+def _AGENT_LIST() -> str:
+    """The agents a user may pass, for a help text: the active ones, then the ones the shipped
+    default SUSPENDS (`[harness].suspended`), named as such so no agent passes one expecting a
+    write. Still every supported harness, from the one registry."""
+    off = default_suspended()
+    active = [k for k in _AGENT_KEYS() if k not in off]
+    paused = [k for k in _AGENT_KEYS() if k in off]
+    return ",".join(active) + (f" (suspended, skipped: {','.join(paused)})" if paused else "")
 
 
 #: `ddflow_wait` over MCP: shorter than the CLI's default, because the client -- not

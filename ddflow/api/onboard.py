@@ -11,9 +11,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..config import Config
 from ..core import outcome as O
 from ..services import adopt as AD
 from ..services import harness as HS
+from ..services import harness_suspend as HSU
 from ..services import harnessreg as HR
 from ..services import importer_harness as MH
 from ..services import legacy as LG
@@ -220,12 +222,18 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
     agent needs that, install hooks at the best ladder level the agent supports, and say
     which level that is. Proposes unless ``apply``; ``apply`` fails while any step is open."""
     adopted = set(AD.adopted_agents(repo))
-    want = list(accept) or [h.id for h in HR.load() if h.id in adopted]
+    named = list(accept) or [h.id for h in HR.load() if h.id in adopted]
+    # A SUSPENDED harness (`[harness].suspended`) is neither offered nor changed: said, not done.
+    off = HSU.suspended_ids(Config.load(repo))
+    want = [w for w in named if w not in off]
+    paused = HSU.notes([w for w in named if w in off and HR.get(w) is not None])
     unknown = [w for w in want if HR.get(w) is None]
     if unknown:
         return O.failed(
             "onboard.harness", f"no harness {', '.join(unknown)}; known: {', '.join(HR.ids())}"
         )
+    if not want and paused:
+        return O.ok("onboard.harness", harnesses=[], text="\n".join(paused))
     if not want:
         return O.nothing("onboard.harness", "no agent adopted here: name one with --accept <id>")
     rows, lines = [], []
@@ -236,7 +244,7 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
         rows.append({"id": w, "level": level, "steps": steps})
         lines.append(f"{w}: best level {level}")
         lines += [f"  {s['step']:<8} {s['status']:<8} {s['detail']}" for s in steps]
-    data = {"harnesses": rows, "text": "\n".join(lines)}
+    data = {"harnesses": rows, "text": "\n".join([*lines, *paused])}
     open_ = [s for r in rows for s in r["steps"] if s["status"] in ("todo", "refused", "unknown")]
     if apply and open_:
         return O.failed("onboard.harness", f"{len(open_)} step(s) not done", **data)

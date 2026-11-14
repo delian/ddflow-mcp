@@ -34,3 +34,14 @@ Every prompt this tool sends to a model, and every help page you are reading, is
 template on disk. `ddflow prompts list` shows where each resolves from;
 `ddflow prompts eject <name>` copies the shipped default into `.ddflow/prompts/`,
 where it takes precedence. Rewrite the workflow without touching code.
+
+## Suspending an agent harness
+
+`[harness].suspended` lists the harness ids ddflow neither offers nor writes for (default
+`["glm"]`: ZCode, paused until the agent's code is of good quality). The descriptor stays; adopt,
+setup and onboard skip the agent, and `ddflow harness list` shows it as SUSPENDED. All four
+routes make the same change: the config file (`[harness]` / `suspended = []`);
+`ddflow harness resume glm` or `ddflow harness suspend <id>` (or `ddflow config --set
+harness.suspended '[]'`); over MCP `ddflow_hooks` with `action=harness_resume harness=glm` (or
+`harness_suspend`); or a plain prompt to the agent, for example: "Resume ZCode support" or
+"Stop offering Qodo in adopt".
