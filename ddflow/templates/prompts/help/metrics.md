@@ -39,7 +39,7 @@ records), so there is nothing to record and nothing to drift. It writes no event
                                      window. A run ended by a signal records `evidence.kill` (signal,
                                      sender_pid, sender_comm, sender_ancestry of up to five names,
                                      owner_alive, elapsed_s, lost_s); a sender that cannot be read is
-                                     `sender: unknown`, never omitted, and a kill recorded before the
+                                     `sender: unknown` (or `unreadable`: it exited, or /proc hides it), never omitted, and a kill recorded before the
                                      facts existed is counted as `unknown (not recorded)`. Linux only
                                      (`sigtimedwait` gives the sender's pid); `[gates]
                                      record_kill_facts = false` keeps only `terminated_by`. In an

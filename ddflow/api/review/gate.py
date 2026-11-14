@@ -152,7 +152,7 @@ def _ends_on_signal(fn):
         started_at = clock.now_iso()
         _begin_run()  # forget prior runs BEFORE the guard can checkpoint their files (B982d306cc8)
         try:
-            with RUN.terminating(_record_kill_facts(bound.arguments)):
+            with RUN.terminating(lambda: _record_kill_facts(bound.arguments)):
                 return fn(*a, **kw)
         except RUN.RunTerminated as stop:
             return _terminated(dict(bound.arguments), stop.signame, started_at, stop.facts)

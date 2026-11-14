@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -35,7 +36,7 @@ pytestmark = pytest.mark.skipif(
 def _setup(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     began = tmp_path / "began"
     cmd = (
-        f"{sys.executable} -c \"import pathlib,time; pathlib.Path({str(began)!r}).write_text('x'); "
+        f"{shlex.quote(sys.executable)} -c \"import pathlib,time; pathlib.Path({str(began)!r}).write_text('x'); "
         'time.sleep(120)"'
     )
     run_cli(repo, "init")
@@ -162,7 +163,7 @@ def test_an_unknown_sender_is_recorded_as_unknown_never_omitted():
     assert f["sender_pid"] == 0
     f2 = K.sender_facts(2**22 + 12345)  # no such process: it exited before we looked
     assert f2["sender_pid"] == 2**22 + 12345
-    assert f2["sender_comm"] == "exited"
+    assert f2["sender_comm"] == "unreadable"
 
 
 def test_a_command_killed_by_a_signal_records_the_signal_with_an_unknown_sender():
@@ -193,5 +194,35 @@ def test_children_of_a_blocked_owner_start_with_the_signals_unblocked():
         p = P.popen(["grep", "SigBlk", "/proc/self/status"], stdout=P.PIPE, text=True)
         child_mask = int(p.communicate()[0].split()[1], 16)
         assert not any(child_mask & (1 << (int(s) - 1)) for s in nums)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def test_a_callable_record_flag_is_read_after_the_handlers_stand():
+    """A slow config read must not leave a window with no handler (review #1): the flag may be
+    a callable, evaluated once the fallback handlers are installed."""
+    from ddflow.services.gates import kill_facts as K
+
+    seen = []
+
+    def flag():
+        seen.append(signal.getsignal(signal.SIGTERM))
+        return False
+
+    before = signal.getsignal(signal.SIGTERM)
+    with K.capturing(lambda w, n: RuntimeError(n), flag) as w:
+        assert w.record is False
+    assert seen and seen[0] is not before  # a handler stood while the flag was read
+    assert signal.getsignal(signal.SIGTERM) is before  # and is restored
+
+
+def test_the_wake_up_signal_is_unblocked_even_if_the_owner_blocked_it():
+    from ddflow.services.gates import kill_facts as K
+
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR2])
+    try:
+        with K.capturing(lambda w, n: RuntimeError(n)):
+            assert signal.SIGUSR2 not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        assert signal.SIGUSR2 in signal.pthread_sigmask(signal.SIG_BLOCK, [])  # as it was
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old)

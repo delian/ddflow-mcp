@@ -18,7 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -222,7 +222,7 @@ def start_lock(repo: Path, item: str, gate: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def terminating(record_facts: bool = True) -> Iterator[None]:
+def terminating(record_facts: bool | Callable[[], bool] = True) -> Iterator[None]:
     """While active, SIGTERM, SIGHUP and SIGINT raise `RunTerminated` in the main thread
     instead of ending the process unrecorded. With ``record_facts`` the signals are read with
     ``sigtimedwait`` so the exception names the sender (`kill_facts`, KL-kill-cause). A no-op

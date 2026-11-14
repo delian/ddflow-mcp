@@ -74,8 +74,9 @@ def _ppid(pid: int) -> int:
 
 def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
     """What /proc says of the process that sent the signal. ``pid`` 0 (the kernel or a
-    sender outside this pid namespace) is ``sender: unknown``; a pid that no longer exists
-    keeps its number and a ``sender_comm`` of ``exited``. Never empty: unknown is a value."""
+    sender outside this pid namespace) is ``sender: unknown``; a pid whose name cannot be
+    read (it exited before we looked, or /proc hides it from this user) keeps its number and a
+    ``sender_comm`` of ``unreadable``. Never empty: unknown is a value."""
     out: dict[str, Any] = {"sender_pid": int(pid)}
     if uid is not None:
         out["sender_uid"] = int(uid)
@@ -83,7 +84,7 @@ def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
         return {**out, "sender": "unknown", "sender_comm": "unknown", "sender_ancestry": []}
     comm = _comm(pid)
     if not comm:
-        return {**out, "sender": "exited", "sender_comm": "exited", "sender_ancestry": []}
+        return {**out, "sender": "unreadable", "sender_comm": "unreadable", "sender_ancestry": []}
     names, cur, seen = [], pid, set()
     while cur > 0 and cur not in seen and len(names) < ANCESTRY_MAX:
         seen.add(cur)
@@ -188,15 +189,16 @@ def _signums() -> list[int]:
 
 @contextlib.contextmanager
 def capturing(
-    raise_in_main: Callable[[Watch, str], BaseException], record: bool = True
+    raise_in_main: Callable[[Watch, str], BaseException], record: bool | Callable[[], bool] = True
 ) -> Iterator[Watch]:
     """Capture the sender of TERM/HUP/INT for the body's duration.
 
-    ``raise_in_main(watch, signame)`` builds the exception the main thread raises when one
+    ``record`` may be a callable, read once the fallback handlers stand (so a slow config read
+    cannot leave a window with no handler). ``raise_in_main(watch, signame)`` builds the exception the main thread raises when one
     arrives. Plain handlers always stand as the fallback (a signal delivered to a thread
     that does not block it, or where capture is unsupported, raises the same exception with
     the sender ``unknown``). The previous handlers and signal mask are restored on exit."""
-    w = Watch(record)
+    w = Watch(True if callable(record) else bool(record))
     if threading.current_thread() is not threading.main_thread():
         yield w  # signals cannot be set off the main thread
         return
@@ -211,6 +213,8 @@ def capturing(
         for n in CAPTURED:
             if hasattr(signal, n):
                 saved[int(getattr(signal, n))] = signal.signal(getattr(signal, n), fallback)
+        if callable(record):
+            w.record = record = bool(record())
         if record and supported():
             with _watching(w, pending, raise_in_main):
                 yield w
@@ -250,6 +254,7 @@ def _watching(w: Watch, pending: list, raise_in_main) -> Iterator[None]:
 
     old_wake = signal.signal(wake, on_wake)
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, nums)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, [wake])  # the wake-up must reach this thread
     t = threading.Thread(target=watch, name="kill-facts", daemon=True)
     try:
         t.start()

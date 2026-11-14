@@ -36,7 +36,7 @@ def _facts_of(evidence: dict[str, Any]) -> dict[str, Any] | None:
             "sender_pid": int(kill.get("sender_pid") or 0),
             "owner_alive": kill.get("owner_alive"),
             "lost_s": float(kill.get("lost_s") or 0.0),
-            "recorded": True,
+            "recorded": int(kill.get("sender_pid") or 0) > 0,
         }
     if name := evidence.get("terminated_by"):
         return {
@@ -137,7 +137,7 @@ def text(data: dict[str, Any]) -> str:
     if not data["killed"]:
         return "no gate run or review was killed by a signal in the window"
     lines = [
-        f"killed runs: {data['killed']} ({data['with_sender_facts']} with sender facts), "
+        f"killed runs: {data['killed']} ({data['with_sender_facts']} with a known sender), "
         f"{data['lost_s'] / 3600:.1f} h of work lost",
         "by sender:",
     ]
