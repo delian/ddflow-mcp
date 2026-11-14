@@ -24,11 +24,10 @@ needed a person to accept what was red on main all along. Here the comparison re
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import shlex
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +46,8 @@ LAUNCH_S = 120
 #: Log of the detached run, and the lock that serialises starting it, in the store directory.
 LOG_SUFFIX = ".log"
 LOCK_SUFFIX = ".lock"
+#: Seconds a caller waits for the start lock before it reports the run as running.
+LOCK_WAIT_S = 120.0
 
 
 def settings(cfg: Any) -> tuple[str, str, int]:
@@ -215,16 +216,11 @@ def _held(path: Path) -> bool:
         return False
 
 
-@contextlib.contextmanager
-def _exclusive(path: Path) -> Iterator[None]:
-    """Hold an flock on ``path`` (made if absent): one caller at a time decides whether a run
-    exists and starts it, so two lanes at one sha cannot both take over a dead claim."""
-    with path.open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+def _exclusive(path: Path) -> contextlib.AbstractContextManager[None]:
+    """Hold an exclusive lock on ``path`` (made if absent), at most ``LOCK_WAIT_S`` seconds: one
+    caller at a time decides whether a run exists and starts it, so two lanes at one sha cannot
+    both take over a dead claim."""
+    return fsio.file_lock(path, LOCK_WAIT_S)
 
 
 def start_measure(repo: Path, sha: str, command: str, keep: int) -> dict[str, Any]:
@@ -258,6 +254,8 @@ def start_measure(repo: Path, sha: str, command: str, keep: int) -> dict[str, An
                 OSError
             ):  # the run is alive either way: only its pid is unsaid
                 atomic_write(path, json.dumps({"pid": pid, "sha": sha}))
+    except fsio.LockTimeout:
+        return {"state": "running"}  # another caller is starting it
     except (OSError, RuntimeError) as err:
         return {"state": "failed", "why": str(err)[:200]}
     return {"state": "started", "pid": pid}

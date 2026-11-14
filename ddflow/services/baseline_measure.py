@@ -54,7 +54,7 @@ def measure_on(repo: Path, sha: str, gdef: GateDef, run: RunFn) -> BS.Measured:
         complete = True
         for start in range(0, len(ids), BR.CHUNK):
             part = ids[start : start + BR.CHUNK]
-            ran = BR.probe_ids(gdef, tree.path, part, run)
+            ran = BR._probe(gdef, tree.path, part, run)
             if isinstance(ran, str):  # the command is no pytest: nothing says which are flaky
                 complete = False
                 ran = ("", [], {}, {})

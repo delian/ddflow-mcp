@@ -36,7 +36,7 @@ from ..core.digest import content_digest
 from ..infra import fsio
 from ..infra.tomlcfg import atomic_write
 from .ci.failure_text import digest as tree_digest
-from .gates.baseline_red import comparable
+from .gates import baseline_red as BR
 
 STORE_DIR = Path(".ddflow") / "local" / "baseline-store"
 DAY_S = 86400.0
@@ -68,7 +68,7 @@ def digest_of(text: str) -> str:
     """The digest a failure text is compared by: the whole text with the ci tree's path and an
     object repr's memory address blanked (`ci.failure_text`, GM-ci-path-normalise), so one
     failure from two trees or two runs has one digest. "" for no text: nothing to compare."""
-    return tree_digest(comparable(text)) if text else ""
+    return tree_digest(BR._norm(text)) if text else ""
 
 
 def store_dir(repo: Path) -> Path:

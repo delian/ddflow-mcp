@@ -68,11 +68,6 @@ def _norm(text: str) -> str:
     return _ADDR.sub("0x", normalise_paths(text))
 
 
-def comparable(text: str) -> str:
-    """``text`` as failures are compared: tree paths and repr addresses blanked (`_norm`)."""
-    return _norm(text)
-
-
 def candidate_ids(gate: str, command: str, ev: dict[str, Any], fail_fast: bool) -> list[str]:
     """The failing ids to try on the base ([] when the failure cannot be attributed)."""
     if gate not in GATES or fail_fast or ev.get("failed_tests_more"):
@@ -260,11 +255,6 @@ def _run_chunks(repo: Path, sha: str, gdef, todo: list[str], run, ttl_s: int, br
             base_sigs.update(sigs)
             cache_store(repo, sha, seen, ttl_s, gdef.command, sigs)
     return outcomes, cmds, known, base_sigs
-
-
-def probe_ids(gdef, root: Path, part: list[str], run):
-    """`_probe` for a caller outside this module: ``part`` run alone in ``root``."""
-    return _probe(gdef, root, part, run)
 
 
 def _branch_only(root: Path, branch: Path, test_id: str) -> bool:
