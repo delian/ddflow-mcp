@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from . import harnessreg as HR
 
 #: The knob, as `ddflow config --set` spells it.
@@ -76,6 +77,4 @@ def doctor_notes(repo: Path, cfg: Any) -> list[str]:
 
 def default_suspended() -> frozenset[str]:
     """The shipped default, for views that have no project (the README agents table)."""
-    from ..config import Config
-
     return suspended_ids(Config())
