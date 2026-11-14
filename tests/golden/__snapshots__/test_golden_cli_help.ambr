@@ -623,16 +623,18 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [{run,status,record,failed-first}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [{run,status,record,failed-first,log}]
   
   positional arguments:
-    {run,status,record,failed-first}
+    {run,status,record,failed-first,log}
                           run: check the merge result; status (default): what would run, and whether
-                          it can; failed-first: the tests the next run of the item puts first
+                          it can; failed-first: the tests the next run of the item puts first; log:
+                          the newest kept full-output logs of the item
   
   options:
     -h, --help            show this help message and exit
-    --ref REF             run: the commit or item id (default: HEAD here)
+    --ref REF             run: the commit or item id (default: HEAD here); log: the item (default:
+                          the one you hold)
     --base BASE           run: merge this branch in first (default [ci].base)
     --command COMMAND     run: use this instead of [ci].command
     --full                run: the whole test suite, not only the tests the change reaches
@@ -2273,8 +2275,8 @@
   usage: ddflow pins [-h] [--check] [--only ONLY] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
   
   positional arguments:
-    document              the instruction file, e.g. AGENTS.md; or `regenerate` to re-record stale
-                          pin files
+    document              the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin
+                          files; or `refresh-main` for the one lane that refreshes main's stale pins
     target                merge-driver (git runs it): the files holding our side, the common
                           ancestor and the other side
   

@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/baseline_wire.py:LAUNCH_S" = 'internal timing of the single-flight measurement marker: how long a claim with no pid yet counts as a launch in progress, not a workload setting'
+"ddflow/services/baseline_wire.py:LOCK_WAIT_S" = 'internal timing of the measurement start lock: how long a caller waits for the start lock before reporting the run as running, not a workload setting'

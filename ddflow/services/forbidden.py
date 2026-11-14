@@ -889,46 +889,103 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
     )
 
 
-def _git_discard(words: list[str]) -> str:
-    """The git discard subcommand `words` is (``restore``/``clean``), or ``checkout`` naming a
-    pathspec (``git checkout -- <path>``, or a path that starts with ``.``/``/`` -- a name that is
-    never a branch), "" when `words` is not git, is not one of those, or is a branch switch.
-    `git reset --hard` is the static `forbidden_commands` entry's job, not this one."""
+def _dashdash_paths(rest: list[str]) -> list[str] | None:
+    """The pathspecs after the ``--`` separator (every following word is a path), or None when
+    `rest` has no ``--``. A bare ``--`` yields an empty list: git discards the named paths, and
+    with none named the discard is unconstrained."""
+    for i, w in enumerate(rest):
+        if w == "--":
+            return rest[i + 1 :]
+    return None
+
+
+def _touches_events(pathspec: str) -> bool:
+    """Whether a git discard `pathspec` may reach ``.ddflow/events``: the whole tree (``.``), or
+    a path under ``.ddflow`` (``.ddflow`` itself, ``.ddflow/...``, ``./.ddflow/...``). A git
+    pathspec magic foretoken is not parsed past ``:(top)`` (the path root-relative): a negation
+    (``:!x``/``:^x``) or any other ``:(...)`` selects a whole set (everything but the name), which
+    must stay conservative and read as reaching the tree, not a scoped path."""
+    p = pathspec.strip()
+    if p.startswith(":"):
+        if p.startswith(":(top)"):
+            p = p[len(":(top)") :]
+        else:
+            return True
+    # `./`, `././`, `./`+ more segments all mean "this directory" = the whole tree under it.
+    while p.startswith("./"):
+        p = p[2:]
+    if p in ("", "."):
+        return True
+    # a glob metachar selects a pattern this hook does not resolve; it could match `.ddflow/events`
+    if any(ch in p for ch in "*?["):
+        return True
+    if p == ".ddflow" or p.startswith(".ddflow/"):
+        return True
+    return "/.ddflow/" in "/" + p.strip("/") + "/"
+
+
+def _discard_reaches_events(specs: list[str] | None) -> bool:
+    """Whether discarding `specs` may lose an event line: it names no path (no ``--``, or a bare
+    ``--`` -- unconstrained, so everything), or one of its paths reaches ``.ddflow`` (B3e73cca818)."""
+    return not specs or any(_touches_events(p) for p in specs)
+
+
+def _checkout_positions(rest: list[str]) -> list[str]:
+    """The positionals of a `git checkout` with no ``--``: `-b`/`-B`/`-o` take the next word as
+    their value (a branch name, not a path); `-t`/`-l` are boolean, so a valid
+    `git checkout -l -b feature HEAD` yields one positional."""
+    positions: list[str] = []
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in _CHECKOUT_VALUED:
+            i += 2
+            continue
+        if not w.startswith("-"):
+            positions.append(w)
+        i += 1
+    return positions
+
+
+def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
+    """The git discard subcommand `words` and the pathspecs it names (a list after ``--`` or a
+    checkout's positionals; None when the discard is unconstrained), or None when `words` is not
+    git, is not a discard, or is a branch switch. `git reset --hard` is the static
+    `forbidden_commands` entry's job, not this one."""
     head = _head(words)
     if not head or head[0].rsplit("/", 1)[-1] != "git":
-        return ""
+        return None
     args = _args(head)
     if not args:
-        return ""
+        return None
     sub = args[0]
+    scoped = args[1:]
+    # `--pathspec-from-file` lets git read pathspecs the command line does not show: the discard
+    # is then not scoped to the visible paths, so it is unconstrained.
+    if sub in (_GIT_DISCARD_SUBCOMMANDS | {"checkout"}) and any(
+        w.startswith("--pathspec-from-file") for w in scoped
+    ):
+        return sub, None
     if sub in _GIT_DISCARD_SUBCOMMANDS:
-        return sub
+        return sub, _dashdash_paths(scoped)
     if sub == "checkout":
-        rest = args[1:]
-        # `--` means "everything after is a path"; `-f`/`--force` discards regardless of target.
-        if "--" in rest or "-f" in rest or "--force" in rest:
-            return "checkout"
-        # `-b`/`-B`/`-o` take the next word as their value (a branch name, not a path);
-        # `-t`/`-l` are boolean, so a valid `git checkout -l -b feature HEAD` stays a branch switch.
-        positions: list[str] = []
-        i = 0
-        while i < len(rest):
-            w = rest[i]
-            if w in _CHECKOUT_VALUED:
-                i += 2
-                continue
-            if not w.startswith("-"):
-                positions.append(w)
-            i += 1
-        # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish> <path>`
-        # restore form; one bare positional is judged a branch switch.
+        rest = scoped
+        specs = _dashdash_paths(rest)
+        if specs is not None:
+            return "checkout", specs
+        # `-f`/`--force` discards regardless of target.
+        if "-f" in rest or "--force" in rest:
+            return "checkout", None
+        positions = _checkout_positions(rest)
+        # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish>
+        # <path>` restore form; one bare positional is judged a branch switch.
         if any(w.startswith((".", "/")) for w in positions) or len(positions) > 1:
-            return "checkout"
+            return "checkout", positions
     if sub == "switch" and (
         "-f" in args[1:] or "--force" in args[1:] or "--discard-changes" in args[1:]
     ):
-        return "switch"
-    return ""
+        return "switch", None
+    return None
 
 
 def _uncommitted_events(cwd: str | Path) -> bool:
@@ -952,8 +1009,14 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     in the line is not resolved: refusing a discard named `-C` elsewhere LOOKS primary is the safe
     refusal, losing the events is not, and resolving each `cd`/`-C` target per command is not this
     hook's job."""
-    form = _git_discard(words)
-    if not form:
+    found = _git_discard(words)
+    if found is None:
+        return None
+    form, specs = found
+    # Discarding paths that all stay outside ``.ddflow`` cannot lose an event line, so it clears
+    # the guard (B3e73cca818). A ``cd``/``git -C`` elsewhere makes the raw pathspec relative to an
+    # unknown dir (which the hook does not resolve), so that stays conservative and keeps refusing.
+    if not _discard_reaches_events(specs) and not _elsewhere([words]):
         return None
     if not is_primary(cwd or Path.cwd()):
         return None

@@ -8,12 +8,13 @@ from pathlib import Path
 from ..core import outcome as O
 from ..services import ci as CI
 from ..services import leasekeep as LK
+from ..services.ci import outlog as OL
 from ._base import _load
 from ._dedupe import Answer
 from .knowledge import bug_found
 
 
-def _record(log, stage: str, res: CI.Result, subject: str = "ci") -> None:
+def _record(log, stage: str, res: CI.Result, subject: str = "ci", output_log: str = "") -> None:
     log.append(
         "ci.result",
         subject,
@@ -23,6 +24,7 @@ def _record(log, stage: str, res: CI.Result, subject: str = "ci") -> None:
             "ok": res.ok,
             "sha": res.sha,
             "checks": [{"id": c.id, "ok": c.ok, "detail": c.detail[:300]} for c in res.checks],
+            **({"output_log": output_log} if output_log else {}),
         },
     )
 
@@ -94,7 +96,12 @@ def check_after_merge(
         repo, cfg, ref=sha or "HEAD", command=cmd, changed_from=since,
         tick=lease_tick(log, cfg, st, item),
     )  # fmt: skip
-    _record(log, "merge", res, item or "ci")
+    kept = (
+        OL.keep(repo, cfg, res.output, subject=item, kind=OL.MERGE_KIND)
+        if OL.wanted(cfg, res.ok, res.output)
+        else ""
+    )
+    _record(log, "merge", res, item or "ci", kept)
     filed, fixes = (
         ([], {}) if res.status != "failed" else file_failures(repo, res, stage="merge", agent=agent)
     )
@@ -104,6 +111,7 @@ def check_after_merge(
         "bugs": filed,
         "fix_tasks": fixes,
         **({"why": res.reason} if res.status != "passed" else {}),
+        **({"output_log": kept} if kept else {}),
     }
 
 
