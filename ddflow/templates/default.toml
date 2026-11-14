@@ -283,6 +283,9 @@ reject_breaker = 3
 ttl_s = 86400
 kinds = ["fix", "gate_fix", "refactor", "doc"]
 
+[harness]
+suspended = ["glm"]
+
 [health]
 mode = "propose"
 stall_s = 3600
