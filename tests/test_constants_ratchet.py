@@ -142,6 +142,21 @@ def test_ci_main_drift_reclassifies_moves_and_new_constants() -> None:
         assert reg.exempt.get(key), f"new constant not classified (or unreasoned): {key}"
 
 
+def test_baseline_wire_lock_timing_constants_are_exempt_and_reasoned() -> None:
+    """B-gm-baseline-wire-constants: baseline_wire.py shipped LAUNCH_S (the seconds a claim
+    with no pid yet counts as a launch in progress) and LOCK_WAIT_S (the seconds a caller
+    waits for the start lock) in neither register table and the ratchet went red on main.
+    Both are internal timing of the single-flight measurement marker/lock, not workload
+    settings, so they are [exempt] structural constants, not tunables to migrate. Lock that
+    each stays classified, WITH a reason."""
+    reg = ca.load_register(ROOT)
+    for key in (
+        "ddflow/services/baseline_wire.py:LAUNCH_S",
+        "ddflow/services/baseline_wire.py:LOCK_WAIT_S",
+    ):
+        assert reg.exempt.get(key), f"constant left [exempt] (or lost its reason): {key}"
+
+
 def test_detector_folds_no_stale_value_from_a_rebound_name(tmp_path: Path) -> None:
     src = (
         "HOUR = 1\n"

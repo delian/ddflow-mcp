@@ -28,6 +28,7 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
+from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
 from .scratch import merge_tree
@@ -276,12 +277,12 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         )
 
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         return plan(tree)
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -425,7 +426,9 @@ def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
     return None
 
 
-def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> str:
+def _stale_pins(
+    tree: Path, cfg: Config, base: str, *, custom: bool = False, repo: Path | None = None
+) -> str:
     """Why the merge result's pinned outputs are stale, or "" (current, none, or not checkable).
 
     A read-only `pins regenerate --check` in the scratch tree, each recipe bounded by
@@ -440,6 +443,10 @@ def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> 
         return ""
     if not rep.stale:  # a run-wide problem beside a stale pin does not hide it
         return ""
+    if repo is not None:  # a pin stale on main, with an owner refreshing it, is not this item's
+        note = precheck_note(repo, cfg, base=base, stale=[p.name for p in rep.stale])
+        if note:
+            return note
     names = ", ".join(p.name for p in rep.stale)
     return (
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "

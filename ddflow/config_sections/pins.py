@@ -61,6 +61,11 @@ class PinsConfig:
             "checks the pins the hook may run and names the rest, without making a merge wait for a test suite",
         ),
     )
+    refresh_main_ttl_s: int = knob(
+        7200,
+        doc="Seconds the owner of `ddflow pins refresh-main` keeps the refresh of main's stale pins: one lane re-records them (so the same drift is not re-recorded, and approved, by every lane that meets it), another caller is refused naming the owner, and the ci pins precheck reads the record to say a pin is stale on main apart from one this item made stale. A lane that died holding it loses it after this long; the owner coming back (for an approval it waited on) takes it again.",
+        check=int_at_least(1),
+    )
 
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---
 
