@@ -28,10 +28,10 @@ from ..core.redact import redact_network
 from ..infra import fsio
 from ..services import harnessreg as HR
 from ..services import harnessv2 as H2
-from ..services.parity import catalog as CAT
-from ..services.parity import gap_tasks as GT
 from ..services.engines import probe as EP
 from ..services.engines.safety import EngineError
+from ..services.parity import catalog as CAT
+from ..services.parity import gap_tasks as GT
 
 LOCAL_SUBDIR = Path(".ddflow") / "local" / "harnesses"
 CONFORMANCE_MODULE = "ddflow.services.driver_conformance"
