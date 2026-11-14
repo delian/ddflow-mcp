@@ -18,8 +18,6 @@ from ...core.plain import plain
 from ...core.schedule import (
     Blocked,
     bug_items,
-    chain_scope,
-    chains,
     co_location_hints,
     critical_path,
     glob_conflict,
@@ -31,6 +29,7 @@ from ...services import flow as FS
 from ...services import leases as LS
 from ...services import promotions as PM
 from .._base import _load
+from ..lane_chains import lane_chains
 from .planning import plan_for_offer
 from .reservations import WAITABLE
 
@@ -140,16 +139,6 @@ def next_(
     return O.nothing(
         "next", f"{head} ({p.summary()}).{_held_hint(held)}{_wait_hint(p)}{p.close_note()}", **data
     )
-
-
-def lane_chains(st, cfg, ready) -> dict[str, Any]:
-    """The ordered same-lane chains for the ready set and what waits behind it
-    (AD-lane-chain-model): `ddflow next --json` `chains` and `ddflow dispatch --json` `chains`.
-    The `[lanes]` knobs `chain_max_items`, `chain_max_est_tokens` and `chain_exclude_globs`
-    set the cut and `chain_max_rows` how many chains are returned. Items that merely wait on a running lane are listed with `waits_on`."""
-    ids = [i.id for i in ready]
-    scope = chain_scope(st, cfg, ids)
-    return chains(st, cfg, scope=scope, ready=ids).as_dict(cfg.lanes.chain_max_rows)
 
 
 def _clean_tags(tags: Sequence[str]) -> tuple[str, ...]:

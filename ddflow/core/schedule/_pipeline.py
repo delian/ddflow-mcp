@@ -41,9 +41,6 @@ from ..model import OPEN, Item, State
 from ._readiness import dep_status, inherited_deps
 from ._resources import bug_items
 
-#: The default cut (D-autodrive-answers, operator 2026-11-14): `[lanes].chain_max_items`.
-DEFAULT_CHAIN_MAX_ITEMS = 6
-
 
 @dataclass(frozen=True)
 class Budget:
@@ -54,7 +51,7 @@ class Budget:
     overlap edge (hub files every item touches), like `[lease] shared_globs`.
     """
 
-    max_items: int = DEFAULT_CHAIN_MAX_ITEMS
+    max_items: int = 6  # = [lanes].chain_max_items (D-autodrive-answers); a test holds them equal
     max_est_tokens: int = 0
     est_tokens: Mapping[str, int] = field(default_factory=dict)
     exclude_globs: tuple[str, ...] = ()

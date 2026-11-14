@@ -28,10 +28,10 @@ from ..services.swarm import score
 from ..services.swarm.score_config import Weights
 from ._base import _load
 from .briefing import agent_brief as _agent_brief
+from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
-from .lifecycle.ready import lane_chains
 
 #: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
 MODES = ("plan", "tick")

@@ -331,3 +331,7 @@ def test_the_chain_graph_has_no_cycle_even_when_two_chains_feed_each_other():
     for c in plan.chains:
         reach(c.id)
     assert sorted(i for c in plan.chains for i in c.items) == ["a1", "a2", "b1", "b2"]
+
+
+def test_the_builders_default_cut_is_the_knobs_default():
+    assert Budget().max_items == Config().lanes.chain_max_items == 6
