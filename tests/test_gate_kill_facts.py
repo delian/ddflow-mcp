@@ -226,3 +226,36 @@ def test_the_wake_up_signal_is_unblocked_even_if_the_owner_blocked_it():
         assert signal.SIGUSR2 in signal.pthread_sigmask(signal.SIG_BLOCK, [])  # as it was
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def test_an_explicit_none_preexec_fn_still_gets_the_unblock():
+    """`preexec_fn=None` is no hook (review): the child must still not inherit the block."""
+    from ddflow.adapters import proc as P
+
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+    try:
+        assert P.inherit_unblocked({"preexec_fn": None}).get("preexec_fn") is not None
+        mine = lambda: None  # noqa: E731
+        assert (
+            P.inherit_unblocked({"preexec_fn": mine})["preexec_fn"] is mine
+        )  # a caller's own stays
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def test_pthread_sigmask_works_on_a_worker_thread():
+    """Review claim refuted: `inherit_unblocked` reads the mask from any thread."""
+    import threading
+
+    from ddflow.adapters import proc as P
+
+    out = {}
+
+    def work():
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGHUP])
+        out["kw"] = P.inherit_unblocked({})
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    assert "preexec_fn" in out["kw"]

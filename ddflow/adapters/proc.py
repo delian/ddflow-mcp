@@ -129,7 +129,7 @@ def inherit_unblocked(kwargs: dict[str, Any]) -> dict[str, Any]:
     command it starts could not be told to stop. Nothing is added where none of them is
     blocked here (the normal case: the plain vfork spawn stays), or where the caller passed
     its own ``preexec_fn``."""
-    if "preexec_fn" in kwargs or not hasattr(signal, "pthread_sigmask"):
+    if kwargs.get("preexec_fn") is not None or not hasattr(signal, "pthread_sigmask"):
         return kwargs
     try:
         blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [])

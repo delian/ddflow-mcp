@@ -85,3 +85,12 @@ def test_the_cli_view_is_listed_and_answers(repo):
     code, out, _ = run_cli(repo, "--json", "metrics", "killed", "--since", "7d")
     assert code == 2, out  # an empty log has nothing killed
     assert json.loads(out)["view"] == "killed"
+
+
+def test_a_negative_lost_time_is_clamped_to_zero():
+    bad = _ev(
+        "gate.unavailable",
+        "ci",
+        {"kill": {"signal": "SIGTERM", "sender_pid": 9, "sender_comm": "x", "lost_s": -5}},
+    )
+    assert _run([bad]).metrics["lost_s"] == 0.0

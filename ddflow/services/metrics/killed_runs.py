@@ -35,7 +35,7 @@ def _facts_of(evidence: dict[str, Any]) -> dict[str, Any] | None:
             "sender_comm": str(kill.get("sender_comm") or UNREADABLE),
             "sender_pid": int(kill.get("sender_pid") or 0),
             "owner_alive": kill.get("owner_alive"),
-            "lost_s": float(kill.get("lost_s") or 0.0),
+            "lost_s": max(0.0, float(kill.get("lost_s") or 0.0)),
             "recorded": int(kill.get("sender_pid") or 0) > 0,
         }
     if name := evidence.get("terminated_by"):
