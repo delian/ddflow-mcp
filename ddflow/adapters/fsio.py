@@ -281,7 +281,7 @@ def _link_exclusive(
         raise
     except OSError:
         pass
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if want is not None else 0o666)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
@@ -341,7 +341,7 @@ def file_lock(
     lock = Path(lock)
     if create:
         lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o644)
+    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o600)
     try:
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)

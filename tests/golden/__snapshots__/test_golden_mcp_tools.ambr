@@ -397,11 +397,11 @@
          },
          "op": {
           "type": "string",
-          "description": "ci: run | status (default) | failed-first."
+          "description": "ci: run | status (default) | failed-first | log."
          },
          "ref": {
           "type": "string",
-          "description": "Commit to check (run)."
+          "description": "Commit to check (run); the item whose output logs to list (log)."
          },
          "base": {
           "type": "string",
