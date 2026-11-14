@@ -42,8 +42,8 @@ def cmd_ci(a, c: Ctx) -> int:
         print(f"timeout:   {d['timeout_s']}s")
         print(f"available: {'yes' if d['available'] else 'NO -- ' + d['why']}")
         return out.exit
-    if a.verb == "failed-first":
-        return _cmd_failed_first(a, c)
+    if a.verb in ("failed-first", "log"):
+        return (_cmd_failed_first if a.verb == "failed-first" else _cmd_log)(a, c)
     # The default is the HEAD of the tree the command runs in: as a gate it runs in the
     # item's worktree, while c.repo is the primary checkout (whose HEAD is main).
     # A tree another identity works in (a subagent in its parent's) is not the caller's:
@@ -60,6 +60,12 @@ def cmd_ci(a, c: Ctx) -> int:
     out = AR.run(c.repo, ref=ref, agent=c.log.agent_id, base=a.base, command=a.command, called_from=where,
                  full=bool(getattr(a, "full", False)),
                 timeout_s=getattr(a, "timeout", None))  # fmt: skip
+    return _print_run(out, c)
+
+
+def _print_run(out, c: Ctx) -> int:
+    """What a `ci run` says: the command, each check, the markers, the verdict and, on a
+    failure, the output's end after the path of the whole of it."""
     if c.json:
         emit_json(out.body(""))
         return out.exit
@@ -73,13 +79,37 @@ def cmd_ci(a, c: Ctx) -> int:
             + (f"  {ch['detail']}" if ch["detail"] else "")
         )
     _print_markers(d)
+    full = f"ci: full output: {d['output_log']}" if d.get("output_log") else ""
     if out.exit == 0:
         print("ci: passed")
+        if full:
+            print(full)
         return 0
     print(out.reason, file=sys.stderr)
+    if full:  # in the failure message itself, with the reason, not only on stdout
+        print(full, file=sys.stderr)
     if out.exit == 1:
         _print_failure(d)
     return out.exit
+
+
+def _cmd_log(a, c: Ctx) -> int:
+    """`ddflow ci log [item]`: the newest kept full-output logs of a ci run."""
+    out = AR.output_logs(c.repo, ref=a.ref, agent=c.log.agent_id, where=c.called_from)
+    if c.json:
+        emit_json(out.body(""))
+        return out.exit
+    if out.exit:
+        print(out.reason, file=sys.stderr)
+        return out.exit
+    d = out.data
+    if not d["logs"]:
+        print(
+            f"ci log: none kept for {d['item'] or 'the runs of no item'} ([ci].keep_log = {d['keep_log']})"
+        )
+    for row in d["logs"]:
+        print(f"{row['path']}  {row['bytes']} bytes")
+    return 0
 
 
 def _cmd_failed_first(a, c: Ctx) -> int:
@@ -102,8 +132,8 @@ def _cmd_failed_first(a, c: Ctx) -> int:
 
 
 def _print_failure(d: dict) -> None:
-    """The output's end, then the failing tests read from ALL of it (the tail is only its
-    last 4000 characters)."""
+    """The output's end (`[ci].tail_chars`), then the failing tests read from ALL of it; the
+    whole output is in the log the `ci: full output:` line names."""
     for key in ("output_tail", "failure_text", "failing_ids_note"):
         if d.get(key):
             print(d[key], file=sys.stderr)

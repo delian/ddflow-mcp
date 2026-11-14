@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "baseline.source"
+new = '"recorded"'
+why = "ci and unit_tests judge a failure against the recorded known-red set of the commit the gated tree contains (GM-baseline-wire), so a failure a branch inherited from an older main is no longer a new failure."
+impact = "additive"
