@@ -37,6 +37,9 @@ Or split it into paired items, one per repository: `ddflow split T1 --into T1-ou
 - **Could not tell**: when git cannot list the submodules at all (an unreadable `.gitmodules`),
   `refuse` refuses and says so, `warn` warns; it is never read as "no submodules".
 
+A person's `--force`, and a holder re-claiming its own live lease, skip the lease check; the
+tree check is never skipped by `--force` (a force cannot vouch for the tree).
+
 Both knobs take `refuse` (default), `warn` (claim, and print each finding as a `warning:`
 line) or `off`. They are operator-only, like the other knobs that weaken a safety check:
 setting one is refused for an agent and in the committed config, and goes in the local layer

@@ -233,6 +233,16 @@ def test_an_unlistable_tree_refuses_or_warns_by_the_knob_and_the_view_says_nothi
     assert view.exit == 2 and "submodules" not in view.data, view.data
 
 
+def test_the_view_says_so_on_the_command_line_when_git_cannot_list(repo):
+    _seed(repo, "vendor/**")
+    gm = repo / ".gitmodules"
+    gm.unlink()
+    gm.mkdir()
+    code, out, err = run_cli(repo, "submodules")
+    assert code == 2 and "could not list the submodules" in out + err, (code, out, err)
+    assert "Traceback" not in out + err
+
+
 def test_a_warn_knob_lets_the_claim_through_and_says_so(repo):
     _seed(repo, "vendor/**")
     error, _ = write_config(repo, [("submodules.cross_lease", "warn")], local=True)

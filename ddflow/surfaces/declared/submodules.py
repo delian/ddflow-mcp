@@ -10,7 +10,7 @@ from ..tools._common import _api
 
 
 def _text(out, a) -> str:
-    return out.data["text"].rstrip("\n")
+    return (out.data.get("text") or out.reason or "").rstrip("\n")
 
 
 COMMANDS: tuple[Command, ...] = (
