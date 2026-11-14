@@ -502,16 +502,23 @@ def test_discard_scoped_to_a_non_event_path_is_allowed(tmp_path):
         check=True,
     )
     shard.write_text('{"id":"e1","kind":"a"}\n')
-    _gitc(tmp_path, "-c", "user.name=a", "-c", "user.email=a@b", "add", ".ddflow/events/shard.jsonl")
+    _gitc(
+        tmp_path, "-c", "user.name=a", "-c", "user.email=a@b", "add", ".ddflow/events/shard.jsonl"
+    )
     _gitc(tmp_path, "commit", "-q", "-m", "seed-shard")
     shard.write_text('{"id":"e1","kind":"a"}\n{"id":"e2","kind":"b"}\n')
 
     # scoped to a path OUTSIDE `.ddflow`: no event line can be lost, so it is allowed
-    assert _check("git restore --staged --worktree --source=HEAD -- README.md", cwd=tmp_path) is None
+    assert (
+        _check("git restore --staged --worktree --source=HEAD -- README.md", cwd=tmp_path) is None
+    )
     assert _check("git checkout -- README.txt", cwd=tmp_path) is None
 
     # still refused when the pathspec itself reaches `.ddflow/events`
-    assert _check("git restore --staged --worktree --source=HEAD -- .ddflow/events", cwd=tmp_path) is not None
+    assert (
+        _check("git restore --staged --worktree --source=HEAD -- .ddflow/events", cwd=tmp_path)
+        is not None
+    )
     assert _check("git checkout -- .ddflow/events/shard.jsonl", cwd=tmp_path) is not None
 
 
