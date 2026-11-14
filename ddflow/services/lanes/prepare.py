@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...adapters import toml as TOML
 from ...adapters.registry import Registry
 from ...config import Config
@@ -219,7 +220,7 @@ def _which(name: str, path: str | None = None) -> str | None:
     if "/" in name:
         candidates = [Path(name)]
     else:
-        search = os.environ.get("PATH", "") if path is None else path
+        search = (ENV.DEFAULT.get("PATH") or "") if path is None else path
         candidates = [Path(d) / name for d in search.split(os.pathsep) if d]
     return next((str(c) for c in candidates if c.is_file() and os.access(c, os.X_OK)), None)
 
@@ -237,7 +238,7 @@ def select_binary(
     h = descriptor(harness, root)
     if h is None or h.headless is None or not h.headless.argv:
         return unavailable(why_not(harness, root) or f"no launch command for {harness!r}")
-    environ = os.environ if environ is None else environ
+    environ = ENV.DEFAULT.snapshot() if environ is None else environ
     which = which or _which
     command = h.headless.argv[0]
     dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
