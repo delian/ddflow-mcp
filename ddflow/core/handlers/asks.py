@@ -4,7 +4,7 @@
 it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back and `ask.consumed` is a spent use of an answered approval (a gated command an agent then ran), and `ask.expired`
 is the audit mark a sweep writes for an ask whose time ran out. The fold is pure: whether a
 pending ask has EXPIRED is a question of ``expires_at`` against a clock, so it is answered by
-`services.ask.engine.status`, never by the fold -- replaying a log at any time yields the same
+`status` below (the engine re-exports it), never by the fold -- replaying a log at any time yields the same
 rows. The engine in `services/ask` writes these events; nothing else does.
 """
 
@@ -12,13 +12,26 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import clock
 from ..events import Event
 from ..records import State
 
+APPROVAL = "approval"  #: the ask type whose answer a gated command spends
+APPROVED = "approved"  #: the outcome that grants it
 PENDING = "pending"
 ANSWERED = "answered"
 WITHDRAWN = "withdrawn"
 EXPIRED = "expired"
+
+
+def status(row: dict[str, Any], now: float | None = None) -> str:
+    """pending | answered | withdrawn | expired. A pending ask past ``expires_at`` is expired.
+    Read-only: it records nothing, so a reader (a wait loop, a view) may import it without
+    importing the engine that writes answers."""
+    if row["state"] != PENDING:
+        return row["state"]
+    at = clock.now_utc().timestamp() if now is None else now
+    return EXPIRED if clock.epoch(row["expires_at"], default=0.0) <= at else PENDING
 
 
 def asks_of(st: State) -> dict[str, dict[str, Any]]:
@@ -73,6 +86,7 @@ def h_requested(st: State, ev: Event) -> None:
         "level": 0,
         "proof": "",
         "policy": False,
+        "opened_window": False,
         "code_presented": "",
         "role": "",
         "via": "",
@@ -103,6 +117,7 @@ def h_answered(st: State, ev: Event) -> None:
         via=str(d.get("via", "")),
         human=d.get("human") is True,
         notify=_int(d.get("notify")),
+        opened_window=d.get("opened_window") is True,
         answered_at=ev.ts,
     )
 

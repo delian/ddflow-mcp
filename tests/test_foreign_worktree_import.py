@@ -317,6 +317,40 @@ def test_a_hand_made_detached_tree_named_like_a_generic_scritch_is_still_foreign
     assert I.foreign_launch_root() is not None
 
 
+def test_the_pre_push_hooks_scratch_worktree_is_not_foreign(checkout, monkeypatch, tmp_path):
+    """Beaedd9d7a8: scripts/ci/pre-push runs the suite in a detached worktree made with
+    ``mktemp -d /tmp/ddflow-prepush.XXXXXX``; every ddflow the tests start there was refused as
+    another lane's tree. A tree made the way the hook makes it is ddflow's own scratch."""
+    primary, _tree = checkout
+    systmp = tmp_path / "systmp"
+    systmp.mkdir()
+    scratch = systmp / "ddflow-prepush.abc123"
+    _git(primary, "worktree", "add", "-q", "--detach", str(scratch), "HEAD")
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (systmp.resolve(),))
+    monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+    assert I.foreign_launch_root() is None
+
+
+def test_a_pre_push_named_tree_on_a_branch_or_elsewhere_is_still_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    """The ``ddflow-prepush.`` exemption keeps the scratch checks: a branch checkout, or a
+    tree outside the temp dirs, under that name is a lane's code and stays foreign."""
+    primary, _tree = checkout
+    systmp = tmp_path / "systmp"
+    systmp.mkdir()
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (systmp.resolve(),))
+    on_branch = systmp / "ddflow-prepush.branch"
+    _git(primary, "worktree", "add", "-q", str(on_branch), "-b", "lane-p")
+    monkeypatch.setattr(PATHS, "package_parent", on_branch.resolve)
+    assert I.foreign_launch_root() is not None
+    elsewhere = tmp_path / "lanes" / "ddflow-prepush.abc123"
+    elsewhere.parent.mkdir()
+    _git(primary, "worktree", "add", "-q", "--detach", str(elsewhere), "HEAD")
+    monkeypatch.setattr(PATHS, "package_parent", elsewhere.resolve)
+    assert I.foreign_launch_root() is not None
+
+
 def test_a_symlink_named_like_a_scratch_tree_is_still_foreign(checkout, monkeypatch, tmp_path):
     _primary, tree = checkout
     systmp = tmp_path / "systmp"
