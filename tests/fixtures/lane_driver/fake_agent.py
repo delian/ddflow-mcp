@@ -49,8 +49,9 @@ if echo:
     print(json.dumps({"type": "env", "value": os.environ.get(echo, "<unset>")}), flush=True)
 if "--pwd-home" in a:
     print(json.dumps({"type": "home", "home": os.environ.get("HOME")}), flush=True)
-if "--ignore-int" in a:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+# a process started in the background inherits SIGINT as ignored: an agent that honours an
+# interrupt must say so itself, or the same test passes in a terminal and fails in a gate
+signal.signal(signal.SIGINT, signal.SIG_IGN if "--ignore-int" in a else signal.default_int_handler)
 unframe = "--sse-unframe" in a
 line = "\n"
 for raw in open(rec):
