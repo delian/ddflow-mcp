@@ -278,7 +278,7 @@ def stream_rules(
     if not file.is_file():
         return (), f"stream rules: none ({file} does not exist), so the lane reports no events"
     try:
-        doc = TOML.DEFAULT.loads(file.read_text("utf-8"))
+        doc = TOML.DEFAULT.read(file)
         rules = stream_map.parse_rules(doc.get("rule", []))
     except (OSError, UnicodeDecodeError, TOML.TomlError, EngineError) as e:
         return unavailable(f"stream rules {file}: {e}")
