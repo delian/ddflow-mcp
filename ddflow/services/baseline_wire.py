@@ -44,10 +44,12 @@ RUNNING = ".running"
 LOG_SUFFIX = ".log"
 
 
-def _knob(cfg: Any, name: str, default: str) -> str:
-    """``[baseline].<name>``; a config without the section (a bare test double) reads as
-    ``default``."""
-    return str(getattr(getattr(cfg, "baseline", None), name, default))
+def settings(cfg: Any) -> tuple[str, str, int]:
+    """``([baseline].source, .measure, .keep)``; a config without the section (a bare test
+    double) reads as the old comparison with nothing recorded: ``("off", "off", 0)``."""
+    if getattr(cfg, "baseline", None) is None:
+        return "off", "off", 0
+    return str(cfg.baseline.source), str(cfg.baseline.measure), int(cfg.baseline.keep)
 
 
 def fork_point(tree: Path, tip: str) -> str:
@@ -154,14 +156,15 @@ def compare(
     the base at the right sha and, with ``[baseline].measure = "auto"``, ONE detached run is
     started to record it."""
     ttl_s = int(cfg.gates.baseline_cache_ttl_s)
-    if _knob(cfg, "source", "off") != "recorded":
+    source, measure, keep = settings(cfg)
+    if source != "recorded":
         return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
     sha, tip, lag = base_of(gate, repo, tree, base)
     if not sha:
         return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
     whole = measure_def()
     command = (whole or probe).command
-    held = BS.load(repo, sha, command, keep_days=int(getattr(cfg.baseline, "keep", 14)))
+    held = BS.load(repo, sha, command, keep_days=keep)
     if held is not None and held.complete:
         found = judge(held, ids, before)
         found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
@@ -169,7 +172,7 @@ def compare(
     else:
         found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
         found["recorded"] = False
-        if _knob(cfg, "measure", "off") == "auto" and whole is not None:
+        if measure == "auto" and whole is not None:
             found["measure"] = start_measure(repo, sha, whole.command)
     found.update({"base": base, "base_sha": sha})
     if lag and not found.get("red"):

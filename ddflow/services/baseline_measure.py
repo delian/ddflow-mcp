@@ -70,13 +70,13 @@ def measure_on(repo: Path, sha: str, gdef: GateDef, run: RunFn) -> BS.Measured:
 def main(argv: list[str]) -> int:
     """Measure ``sha`` and store it; 0 when a complete record exists afterwards."""
     if len(argv) != 3:  # noqa: PLR2004 -- repo, sha, command
-        print("usage: baseline_measure <repo> <sha> <command>", file=sys.stderr)
+        sys.stderr.write("usage: baseline_measure <repo> <sha> <command>\n")
         return 2
     repo, sha, command = Path(argv[0]), argv[1], argv[2]
     cfg = Config.load(repo)
     gdef = load_gates(repo, cfg).get("unit_tests")
     if gdef is None or gdef.command != command:
-        print("the unit_tests command is not the one asked for", file=sys.stderr)
+        sys.stderr.write("the unit_tests command is not the one asked for\n")
         return 2
 
     def run(g: GateDef, where: Path | None = None) -> tuple[str, dict[str, Any]]:

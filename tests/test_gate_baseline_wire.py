@@ -258,3 +258,36 @@ def test_the_knobs_are_declared_with_the_documented_defaults() -> None:
 
     cfg = Config.load(env={})
     assert (cfg.baseline.source, cfg.baseline.measure) == ("recorded", "auto")
+
+
+def test_the_detached_run_records_the_base_it_is_asked_for(repo) -> None:
+    """`python -m ddflow.services.baseline_measure`: the command whole on a scratch checkout of
+    the sha, each failure again apart, a complete record stored, the single-flight marker gone."""
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    (repo / "bin").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_x.py").write_text("def test_a():\n    pass\n")
+    script = repo / "bin" / "pytest"
+    script.write_text(
+        "#!/bin/sh\n"
+        "printf '____ test_a ____\\nE assert 1 == 2\\n=== short test summary info ===\\n"
+        f"FAILED {A} - assert 1 == 2\\n1 failed in 0.1s\\n'; exit 1\n"
+    )
+    script.chmod(0o755)
+    command = "./bin/pytest -q tests/"
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f'[gate.unit_tests]\ncommand = "{command}"\ncwd = "repo"\n'
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "project")
+    sha = _git(repo, "rev-parse", "HEAD")
+    marker = BW.marker(repo, sha, command)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}")
+    assert BM.main([str(repo), sha, command]) == 0
+    held = BS.load(repo, sha, command, keep_days=14)
+    assert held is not None and held.complete and list(held.failing) == [A], held
+    assert not marker.exists()
+    assert BM.main([str(repo), sha, "another command"]) == 2
