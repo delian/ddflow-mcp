@@ -347,7 +347,9 @@ SYSTEM_TEMP_DIRS: tuple[Path, ...] = (Path("/tmp"), Path("/var/tmp"))  # nosec B
 #: The directory-name prefixes ddflow's `scratch_tree` makes ITS throwaway trees under (its
 #: default and its callers: ddflow/services/ci/scratch.py ``ddflow-ci.``, services/gates/
 #: baseline_red.py ``ddflow-base.``, services/gates/mutation.py ``ddflow-mut.``, api/gates/
-#: _run.py ``ddflow-merged.``, services/onboard_tests.py ``ddflow-baseline-``). A tree carrying
+#: _run.py ``ddflow-merged.``, services/onboard_tests.py ``ddflow-baseline-``) and the pre-push
+#: hook, scripts/ci/pre-push (``ddflow-prepush.``, a detached worktree made with mktemp; its
+#: sibling ``ddflow-prepush-report.`` is a file, never a tree). A tree carrying
 #: one of these is ddflow's own scratch; any other ``ddflow-*`` name made by hand (a detached
 #: worktree such as ``git worktree add --detach /tmp/ddflow-x <sha>``) is a lane's unmerged
 #: code and stays foreign — DETACHED alone is not unique to scratch trees.
@@ -358,6 +360,7 @@ SCRATCH_PREFIXES: tuple[str, ...] = (
     "ddflow-mut.",
     "ddflow-merged.",
     "ddflow-baseline-",
+    "ddflow-prepush.",
 )
 
 

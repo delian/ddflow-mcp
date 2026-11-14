@@ -612,7 +612,12 @@ def test_a_dependency_on_an_abandoned_task_does_not_block_the_dependent(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "B", "--title", "prereq")
     run_cli(repo, "task", "add", "A", "--needs", "B", "--title", "dependent")
-    assert run_cli(repo, "abandon", "B", "--reason", "dropped")[0] == OK
+    # `abandon` now refuses an item another still needs, so the state this guards (a log
+    # written before that refusal, or an import) is recorded directly.
+    assert run_cli(repo, "abandon", "B", "--reason", "dropped")[0] == REFUSED
+    from ddflow.infra.log import EventLog
+
+    EventLog(repo, "legacy").append("item.abandoned", "B", {"reason": "dropped", "kind": "task"})
     plan = _plan(repo)
     assert "A" not in _blocked(plan), (
         f"an abandoned dependency must not block its dependent forever: {_blocked(plan).get('A')}"
