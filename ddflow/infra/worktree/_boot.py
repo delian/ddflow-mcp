@@ -23,7 +23,7 @@ BOOT_ID_PROC = "/proc/sys/kernel/random/boot_id"
 def boot_id() -> str:
     """The current boot id, or "" when it cannot be read (not Linux, no /proc)."""
     try:
-        return Path(BOOT_ID_PROC).read_text("utf-8").strip()
+        return Path(BOOT_ID_PROC).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         return ""
 
@@ -36,7 +36,7 @@ def boot_marker(repo: Path | str) -> Path:
 def stored_boot(repo: Path | str) -> str:
     """The boot id ddflow last saw for ``repo``, or "" when none was recorded."""
     try:
-        return boot_marker(repo).read_text("utf-8").strip()
+        return boot_marker(repo).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         return ""
 
@@ -64,7 +64,7 @@ def observe_boot(repo: Path | str) -> dict[str, object]:
         return {"boot_id": "", "previous": stored_boot(repo), "changed": False}
     m = boot_marker(repo)
     try:
-        prev = m.read_text("utf-8").strip()
+        prev = m.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         # never seen this machine: a first sighting establishes the BASELINE, it is not a
         # reboot (there is no previous readable id to differ from).

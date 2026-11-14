@@ -26,7 +26,7 @@ def test_with_no_ask_yet_the_route_says_how_to_file_one():
 def test_the_route_names_the_cli_the_mcp_form_and_the_approval_flag():
     text = H.route(GOOD)
     assert f"ddflow approvals ask {GOOD}" in text
-    assert "ddflow_session action=ask" in text
+    assert "ddflow_session_ask" in text  # the tool's own name (the prompt names tools flat)
     assert f"--approval {GOOD}" in text
     assert "single-use" in text
 
