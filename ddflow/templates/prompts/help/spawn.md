@@ -51,6 +51,6 @@ Over MCP it is the `spawn` action of `ddflow_view` (no tool of its own), for exa
 
 `[spawn]`: `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
 `require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
-`ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. The facts for a harness
-without a descriptor `[headless]` section come from `templates/spawn_facts.toml`; a descriptor with
-one wins.
+`ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
+`templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
+call) and answers alone for a harness whose descriptor has no `[headless]`.

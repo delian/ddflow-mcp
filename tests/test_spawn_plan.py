@@ -84,7 +84,7 @@ def test_claude_master_kilo_worker_names_a_kilo_argv_with_the_model():
 
 def test_kilo_master_claude_worker_names_a_claude_p_argv():
     plan = P.plan(
-        _spec("claude", effort="low", budget_usd=2.0, permissions="acceptEdits"),
+        _spec("claude", effort="low", budget_usd=2.0, permissions="accept-edits"),
         _inputs("claude", master="kilo"),
     )
     argv = plan.agent_action["argv"]
@@ -186,17 +186,17 @@ def test_unknown_effort_and_permission_values_are_refused_with_the_choices():
     codes = {r["code"]: r for r in plan.refused}
     assert set(codes) == {"effort_unknown", "permissions_unknown"}
     assert "low" in codes["effort_unknown"]["reason"]
-    assert "acceptEdits" in codes["permissions_unknown"]["reason"]
+    assert "accept-edits" in codes["permissions_unknown"]["reason"]
 
 
 def test_permissions_unset_passes_no_flag_and_the_default_profile_knob_fills_it():
     plain = P.plan(_spec("claude"), _inputs("claude", master="kilo"))
     assert "--permission-mode" not in plain.agent_action["argv"]
     assert plain.permissions["profile"] == ""
-    cfg = SpawnConfig(default_profile="plan")
+    cfg = SpawnConfig(default_profile="accept-edits")
     filled = P.plan(_spec("claude"), _inputs("claude", master="kilo", spawn=cfg))
     argv = filled.agent_action["argv"]
-    assert argv[argv.index("--permission-mode") + 1] == "plan"
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
 
 
 def test_a_harness_with_no_headless_facts_falls_to_a_manual_brief_and_lists_what_is_unknown():
@@ -345,7 +345,14 @@ def test_a_descriptor_facts_are_topped_up_from_the_table():
 
     h = NS(
         id="claude",
-        headless=NS(none=False, argv=("claude", "-p"), model_flag="--model", effort_flag=""),
+        headless=NS(
+            none=False,
+            argv=("claude", "-p"),
+            model_flag="--model",
+            effort_flag="",
+            output_flag="",
+            output_format="",
+        ),
         autonomy=None,
         facts={},
     )

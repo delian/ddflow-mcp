@@ -96,8 +96,12 @@ def _from_descriptor(h: Any) -> Facts | None:
     if hl is None or hl.none or not hl.argv:
         return None
     argv = list(hl.argv)
+    exe = argv[0] if argv[0] != BINARY else (_table().get(h.id, {}).get("binary") or h.id)
+    argv[0] = BINARY  # the plan names the executable it found, or this one
     if BRIEF not in argv:
         argv.append(BRIEF)  # `grok -p <brief>`: the prompt follows the command the descriptor gives
+    if hl.output_flag and hl.output_format:
+        argv += [hl.output_flag, hl.output_format]
     perms: dict[str, tuple[str, ...]] = {}
     for pid, flags in (h.autonomy.profiles if h.autonomy and not h.autonomy.none else {}).items():
         perms[pid] = tuple(shlex.split(flags))
@@ -105,7 +109,7 @@ def _from_descriptor(h: Any) -> Facts | None:
     tab = _from_table(h.id, t) if (t := _table().get(h.id)) else None  # supplies what it lacks
     return Facts(
         harness=h.id,
-        binary=argv[0] if argv[0] != BINARY else (tab.binary if tab else h.id),
+        binary=exe,
         argv=tuple(argv),
         status=got.get("s", "unverified"),
         source=got.get("src", f"descriptor {h.id} [headless]"),
@@ -119,9 +123,20 @@ def _from_descriptor(h: Any) -> Facts | None:
         permissions=perms or (dict(tab.permissions) if tab else {}),
         permission_notes=dict(tab.permission_notes) if tab else {},
         native=tab.native if tab else None,
-        unverified=tab.unverified
-        if tab
-        else ("the descriptor names no budget flag: a cost cap is not enforced by the process",),
+        unverified=(
+            *(
+                tab.unverified
+                if tab
+                else ("the descriptor names no budget flag: a cost cap is not enforced",)
+            ),
+            *(
+                (
+                    f"{hl.output_flag} {hl.output_format}: the descriptor did not run the stream form with the prompt flag",
+                )
+                if hl.output_format.startswith("stream")
+                else ()
+            ),
+        ),
     )
 
 
