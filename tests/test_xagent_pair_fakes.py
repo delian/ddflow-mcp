@@ -110,7 +110,7 @@ def test_fixtures_hold_no_secret_and_no_personal_data():
 def test_stale_fixtures_are_flagged_by_the_knob_never_failed():
     from ddflow.config import Config
 
-    months = Config().lab.fixture_max_age_months  # [lab].fixture_max_age_months, default 6
+    months = Config().hooks.fixture_max_age_months  # the fixtures' one age knob, default 6
     assert months == 6
     assert L.stale(months, date(2027, 6, 14)) == list(FAMILIES)  # 7 months old: all flagged
     assert L.stale(months, date(2027, 5, 14)) == []  # exactly 6 whole months: not older

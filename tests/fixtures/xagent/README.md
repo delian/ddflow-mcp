@@ -26,9 +26,11 @@ As `docs/ddflow/adding-a-harness.md` does for hook payloads, `_meta` has `record
 false), `version` (`unversioned` when not recorded), `source` and `date`. Today every fixture is
 `recorded: false`: it was written from the agent's documentation, because recording needs a real
 session, which costs money and is the operator's call. `xagent_lab.gaps()` lists them, a visible
-gap and never a pass. A fixture older than `[lab].fixture_max_age_months` (default 6, set it in
-`.ddflow/config.toml`, with `ddflow config`, or through the MCP config action) is flagged by
-`xagent_lab.stale()` for re-recording: a flag, never a failure. A recorded fixture holds no
+gap and never a pass. A fixture older than `[hooks].fixture_max_age_months` (default 6, the knob `ddflow harness record`
+uses for hook-payload fixtures; set it in `.ddflow/config.toml`, with `ddflow config`, or through the
+MCP config action) is flagged by `xagent_lab.stale()` for re-recording: a flag, never a failure. (A
+`[lab]` section arrives with the pair lab runner XA-pair-lab, whose knobs a product service reads; a
+knob nothing reads is refused by tests/test_ratchet_no_dead_knobs.py.) A recorded fixture holds no
 secret and no personal data (rule r-secrets): paths are `/work/lane/...`, ids are made up, and
 the test runs the view redactor over every file here.
 
