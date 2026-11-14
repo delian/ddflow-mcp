@@ -38,6 +38,9 @@ def test_the_kind_is_declared_as_data_and_matches_the_core_vocabulary():
     assert not kind.surfaced and kind.search and kind.recall and kind.resource
     assert kind.field("role").choices == CC.ROLES == ("provider", "consumer", "both", "spec-only")
     assert kind.field("trust").choices == CC.TRUSTS == ("own", "org", "external")
+    from ddflow.config_sections import constellation as knobs
+
+    assert knobs.NAME.pattern == CC.NAME.pattern and knobs.TRUSTS == CC.TRUSTS
 
 
 def test_an_add_writes_the_file_and_records_one_event(repo):

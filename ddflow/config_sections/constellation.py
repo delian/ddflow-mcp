@@ -4,11 +4,16 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.constellation import NAME, TRUSTS
 from ._docs import declare, knob
+
+TRUSTS = ("own", "org", "external")
+#: The name rule of `core.constellation.NAME` (a layer may not import the one beside it, so the
+#: two are written out and tests/test_constellation_manifest.py holds them equal).
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
 
 def _manifest_path(v: Any) -> str:
