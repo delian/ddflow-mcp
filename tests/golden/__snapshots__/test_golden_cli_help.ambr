@@ -2275,8 +2275,8 @@
   usage: ddflow pins [-h] [--check] [--only ONLY] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
   
   positional arguments:
-    document              the instruction file, e.g. AGENTS.md; or `regenerate` to re-record stale
-                          pin files
+    document              the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin
+                          files; or `refresh-main` for the one lane that refreshes main's stale pins
     target                merge-driver (git runs it): the files holding our side, the common
                           ancestor and the other side
   

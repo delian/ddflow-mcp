@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=5d5fff500b50 -->
-<details><summary>All 773 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=aef21b29e08b -->
+<details><summary>All 774 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1379,6 +1379,7 @@ long default is left to `ddflow config --explain`.
 | `pins.parallel` | `4` |  |
 | `pins.progress_s` | `30` |  |
 | `pins.merge_check` | `"fast"` | `fast` \| `all` \| `off` |
+| `pins.refresh_main_ttl_s` | `7200` |  |
 | `pins.baseline_globs` | `[]` |  |
 | `pins.mergiraf` | `false` |  |
 | `pins.mergiraf_globs` | `["*.py"]` |  |
