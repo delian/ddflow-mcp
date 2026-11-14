@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=0c018dcf016b -->
-<details><summary>All 768 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=5d5fff500b50 -->
+<details><summary>All 773 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -924,6 +924,8 @@ long default is left to `ddflow config --explain`.
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
 | `baseline.keep` | `14` |  |
+| `baseline.source` | `"recorded"` | `recorded` \| `off` |
+| `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -952,6 +954,9 @@ long default is left to `ddflow config --explain`.
 | `ci.ruff_autofix` | `true` |  |
 | `ci.pins_precheck` | `true` |  |
 | `ci.timeout_s` | `3600` |  |
+| `ci.keep_log` | `"failed"` | `off` \| `failed` \| `always` |
+| `ci.log_max_bytes` | `5000000` |  |
+| `ci.tail_chars` | `4000` |  |
 | `ci.workers` | `"auto"` |  |
 | `ci.min_workers` | `1` |  |
 | `ci.suite_min_workers` | `8` |  |
