@@ -1,0 +1,2 @@
+{"agent":"merged-complete","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"e929ad83923ef0ee4e5fbbeca","kind":"ddflow.seen","lamport":201780,"schema":1,"subject":"ddflow","ts":"2026-11-14T20:51:06.686969Z"}
+{"agent":"merged-complete","data":{"gate":"ci"},"id":"ed45b1739b845ad6bb151dcc3","kind":"gate.started","lamport":201781,"schema":1,"subject":"fix-B80a4dafd02","ts":"2026-11-14T20:51:06.762858Z"}
