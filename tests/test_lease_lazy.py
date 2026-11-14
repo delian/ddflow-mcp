@@ -146,7 +146,14 @@ def test_snapshot_held_entries_are_exact_files():
     )["held"] == ["a[1].py"]
     with pytest.raises(ValueError):
         hooksnap._lease(
-            {"holder": "a", "globs": [], "renewed_at": 0, "ttl_s": 1, "mode": "lazy", "held": "notalist"}
+            {
+                "holder": "a",
+                "globs": [],
+                "renewed_at": 0,
+                "ttl_s": 1,
+                "mode": "lazy",
+                "held": "notalist",
+            }
         )
 
 

@@ -210,7 +210,9 @@ def test_paths_and_probe_refusal(tmp_path):
 
 
 def test_verdict_uses_the_lane_lease(tmp_path, monkeypatch):
-    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)  # declared path: the lane holds no lazy lease
+    monkeypatch.setattr(
+        CK, "_lazy", lambda repo, agent: None
+    )  # declared path: the lane holds no lazy lease
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a/**", "x.py"], ["CHANGELOG.md"]))
     ok = ["src/a/b.py", "x.py", "CHANGELOG.md", ".ddflow/events/e.json"]
     assert CK.verdict(tmp_path, "l", [str(tmp_path / p) for p in ok], tmp_path) == (0, "")
