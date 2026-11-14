@@ -42,7 +42,7 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         lines += [f"make this call from your session: {c['tool']}"]
         lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
     elif ins.get("manual_brief") is not None:
-        lines.append("give the worker this brief:")
+        lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
     if plan["claim"]:
         lines.append(f"worker claims first: {' '.join(plan['claim']['argv'])}")
     if plan["record"]:
@@ -63,6 +63,7 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     lines.append(f"identity: DDFLOW_AGENT={plan['identity']['agent']}")
     lines += [f"note: {n}" for n in plan["notes"]]
     lines += [f"unverified: {u['fact']} ({u['why']})" for u in plan["unverified"]]
-    if plan["brief"] and (shown := _cut(plan["brief"], brief_chars)):
+    manual = ins.get("manual_brief") is not None
+    if not manual and plan["brief"] and (shown := _cut(plan["brief"], brief_chars)):
         lines += ["brief:", shown]
     return "\n".join(lines)

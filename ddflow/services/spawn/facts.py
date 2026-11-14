@@ -98,7 +98,7 @@ _NO_BUDGET = "the descriptor names no budget flag: a cost cap is not enforced"
 
 def _descriptor_argv(hl: Any) -> list[str]:
     """The descriptor's command with the executable as a placeholder, the prompt and output flags."""
-    argv = [BINARY, *list(hl.argv)[1:]]
+    argv = list(hl.argv) if BINARY in hl.argv else [BINARY, *list(hl.argv)[1:]]
     if BRIEF not in argv:
         argv.append(BRIEF)  # `grok -p <brief>`: the prompt follows the command the descriptor gives
     if hl.output_flag and hl.output_format:
@@ -123,7 +123,7 @@ def _from_descriptor(h: Any) -> Facts | None:
     note = f"{hl.output_flag} {hl.output_format}: not run with the prompt flag by the descriptor"
     return Facts(
         harness=h.id,
-        binary=hl.argv[0] if hl.argv[0] != BINARY else (raw or {}).get("binary", h.id),
+        binary=hl.argv[0] if BINARY not in hl.argv else (raw or {}).get("binary", h.id),
         argv=tuple(_descriptor_argv(hl)),
         status=got.get("s", "unverified"),
         source=got.get("src", f"descriptor {h.id} [headless]"),

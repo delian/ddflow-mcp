@@ -230,6 +230,7 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
 
 def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
     profile = spec.permissions or inp.spawn.default_profile
+    _budget_checks(spec, inp, p, f)
     if f is None:
         return profile
     if spec.effort and not f.effort_flag:
@@ -243,14 +244,28 @@ def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
         )
     if profile and profile not in f.permissions:
         have = list(f.permissions)
+        from_knob = not spec.permissions
+        nxt = (
+            f"ddflow config spawn.default_profile {have[0] if have else shlex.quote('')}  "
+            "(the profile comes from that knob), or pass --permissions"
+            if from_knob
+            else _again(spec, permissions=have[0] if have else "")
+        )
         _refuse(
             p,
             "permissions_unknown",
             f"{f.harness} has no permissions profile {profile!r}; it has "
             f"{have if have else 'none (omit it: its own default applies)'}",
-            _again(spec, permissions=have[0] if have else ""),
+            nxt,
         )
-    if spec.budget_usd is not None and spec.budget_usd > inp.budget_ceiling:
+    return profile
+
+
+def _budget_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> None:
+    """The ceiling holds whatever the worker; a cap nothing enforces is refused unless allowed."""
+    if spec.budget_usd is None:
+        return
+    if spec.budget_usd > inp.budget_ceiling:
         _refuse(
             p,
             "budget_over_ceiling",
@@ -258,16 +273,16 @@ def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
             "(swarm.launch_max_budget_usd)",
             _again(spec, budget_usd=f"{inp.budget_ceiling:g}"),
         )
-    if spec.budget_usd is not None and not f.budget_flag and inp.spawn.require_budget_cap:
+    if not (f and f.budget_flag) and inp.spawn.require_budget_cap:
+        who = f.harness if f else spec.worker
         _refuse(
             p,
             "budget_not_enforced",
-            f"{f.harness} has no budget flag and ddflow cannot stop a spawned process on cost yet, "
+            f"{who} has no budget flag and ddflow cannot stop a spawned process on cost yet, "
             "so the cap would not hold",
             f"{_again(spec, budget_usd='')}  (no cap), or set spawn.require_budget_cap false to "
             "accept an unenforced cap",
         )
-    return profile
 
 
 def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: str) -> list[str]:
@@ -328,10 +343,10 @@ def _consider(spec: Spec, inp: Inputs) -> list[dict[str, Any]]:
     return out
 
 
-def _record(spec: Spec, route: str, cwd: str) -> dict[str, Any]:
+def _record(spec: Spec, route: str, cwd: str, model: str) -> dict[str, Any]:
     """The call that stores the caller's result. A note: the server verified nothing."""
     text = (
-        f"agent_reported spawn result: worker={spec.worker} model={spec.model or '-'} "
+        f"agent_reported spawn result: worker={spec.worker} model={model or '-'} "
         f"route={route} cwd={cwd} exit=<exit code> outcome=<one line>"
     )
     args: dict[str, Any] = {"action": "note", "text": text}
@@ -363,9 +378,19 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
                 "why": "no descriptor [headless] and no spawn facts: a printed brief only",
             }
         )
+        for what, asked in (("effort", spec.effort), ("permissions profile", spec.permissions)):
+            if asked:
+                add({"fact": f"{what} {asked!r} for {spec.worker}", "why": "no facts: not passed"})
         return
     for s in f.unverified:
         add({"fact": s, "why": f.source})
+    if inp.remote and inp.route and inp.route.key_env:
+        add(
+            {
+                "fact": f"${inp.route.key_env} is set where the worker runs",
+                "why": "ddflow is remote: it cannot read the caller's environment",
+            }
+        )
     if not model:
         add(
             {
@@ -453,7 +478,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
     p.claim = _claim(spec, p.identity["agent"])
     _model_note(spec, inp, p, model)
-    p.record = _record(spec, chosen, cwd)
+    p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
     return p
 

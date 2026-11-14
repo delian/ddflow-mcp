@@ -360,3 +360,59 @@ def test_a_descriptor_facts_are_topped_up_from_the_table():
     assert got.where == "descriptor" and got.model_flag == "--model"
     assert got.budget_flag == "--max-budget-usd" and got.effort_flag == "--effort"
     assert "plan" in got.permissions and got.native is not None
+
+
+# --- critic findings ---------------------------------------------------------------------------
+
+
+def test_the_budget_ceiling_and_cap_hold_for_a_worker_with_no_facts():
+    plan = P.plan(
+        _spec("codex", budget_usd=100.0),
+        _inputs("codex", facts=None, spawn=SpawnConfig(route_order=["manual"])),
+    )
+    assert {r["code"] for r in plan.refused} == {"budget_over_ceiling", "budget_not_enforced"}
+
+
+def test_a_bad_default_profile_names_the_knob_not_a_call_that_cannot_work():
+    plan = P.plan(_spec("claude"), _inputs("claude", spawn=SpawnConfig(default_profile="bad")))
+    r = plan.refused[0]
+    assert r["code"] == "permissions_unknown" and "spawn.default_profile" in r["next"]
+
+
+def test_the_record_names_the_model_the_plan_resolved():
+    route = P.RouteInfo(id="fast", model_arg="prov/new-model", key_ok=True)
+    plan = P.plan(_spec("kilo", model="", route="fast"), _inputs("kilo", route=route))
+    assert "model=prov/new-model" in plan.record["call"]["arguments"]["text"]
+
+
+def test_a_remote_plan_lists_the_route_key_as_unverified_instead_of_silence():
+    route = P.RouteInfo(id="x", model_arg="p/m", key_env="FOO_KEY", key_ok=False)
+    plan = P.plan(_spec("kilo", route="x"), _inputs("kilo", route=route, remote=True))
+    assert plan.ready and any("FOO_KEY" in u["fact"] for u in plan.unverified)
+
+
+def test_the_manual_text_prints_the_brief_it_asks_you_to_carry():
+    from ddflow.services.spawn import render as R
+
+    plan = P.plan(_spec("codex"), _inputs("codex", facts=None, brief="CARRY THIS BRIEF"))
+    assert "CARRY THIS BRIEF" in R.text(plan.to_dict())
+
+
+def test_a_wrapped_descriptor_argv_keeps_the_worker_binary_not_the_wrapper():
+    from types import SimpleNamespace as NS
+
+    h = NS(
+        id="claude",
+        headless=NS(
+            none=False,
+            argv=("env", "{binary}", "-p"),
+            model_flag="",
+            effort_flag="",
+            output_flag="",
+            output_format="",
+        ),
+        autonomy=None,
+        facts={},
+    )
+    got = F._from_descriptor(h)
+    assert got.binary == "claude" and got.argv[:2] == ("env", "{binary}")
