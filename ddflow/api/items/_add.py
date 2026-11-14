@@ -51,7 +51,7 @@ def phase_close(
     (or a landing equivalent is recorded), then records `item.completed` with the evidence --
     `--dry-run` prints the same check without writing.
     """
-    log, _cfg, st = _items._load(repo, agent)
+    log, cfg, st = _items._load(repo, agent)
     if imported and dry_run:
         return O.refused(
             "phase.close",
@@ -61,7 +61,7 @@ def phase_close(
         )
     if imported:
         return PC.close(log, item, imported=True, agent=agent)
-    return PC.close_worked(log, st, repo, item, base=base, dry_run=dry_run, agent=agent)
+    return PC.close_worked(log, st, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent)
 
 
 def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_add

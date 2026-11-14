@@ -24,6 +24,7 @@ from ..core import outcome as O
 from ..core.model import State, fold
 from . import phase_close_check as PC
 from . import phase_suite as PS
+from .gates import defs as GD
 
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote -- the
 # only kind it may ever complete" is exactly the set this command may close.
@@ -100,14 +101,17 @@ def close_worked(
     phase_id: str,
     *,
     base: str,
+    cfg=None,
     dry_run: bool = False,
     agent: str = "",
 ) -> O.Outcome:
-    """Close a WORKED phase (CO-phase-close): every task settled, and every task's landing
-    is reflected in ``base`` (its recorded merge sha is an ancestor of ``base`` or a landing
-    equivalent is recorded). Refuses with a numbered list of what is missing; with all green
-    it writes one `phase.completed` event carrying the evidence summary. ``dry_run`` does the
-    same checks and returns the summary without writing.
+    """Close a WORKED phase (CO-phase-close): every task settled, every task's landing is
+    reflected in ``base`` (its recorded merge sha is an ancestor of ``base`` or a landing
+    equivalent is recorded), and a full-suite pass covers the phase's last merge. Refuses
+    with a numbered list of what is missing; with all green it records the phase gate
+    pipeline (``unavailable`` for every gate a worked close cannot determine) and writes one
+    `phase.completed` event carrying the evidence summary. ``dry_run`` does the same checks
+    and returns the summary without writing.
     """
     err, it = resolve_phase(st, KIND, phase_id)
     if err is not None:
@@ -147,12 +151,26 @@ def close_worked(
             id=phase_id,
             missing=len(problems),
         )
+    gates = (
+        list(getattr(cfg, "gates", None) and GD.pipeline_for(it, cfg)) if cfg is not None else []
+    )
+    for g in gates:
+        log.append(
+            "gate.unavailable",
+            phase_id,
+            {
+                "gate": g,
+                "reason": f"phase close: {phase_id} was not gate-run (worked phase)",
+                "evidence": {},
+                "by": agent,
+            },
+        )
     summary = PC.summary(tasks)
     forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
     evidence = (
         f"closed a worked phase; every DONE task's landing is reflected in {base} "
         f"({summary['done']} done, {summary['abandoned']} abandoned)"
-        f"{forced}; the phase gate pipeline was not run"
+        f"{forced}; the phase gate pipeline was recorded unavailable"
     )
     log.append(
         "phase.completed",
