@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.stream_rules_dir"
+new = '".ddflow/streams.d"'
+why = "XA-lane-generic-prepare: the project directory holding one <harness>.toml of stream rules per harness the descriptor-driven lane launch starts."
+impact = "additive"

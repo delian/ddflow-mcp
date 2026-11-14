@@ -33,7 +33,7 @@ def test_the_positional_gate_reaches_the_review_as_its_gate(repo, monkeypatch):
     a = NS(id=["T1", "rubber_duck"], gate="", intent="", context="", base="", commit="",
            branch="", chunk=None, delta=False, force=False, reason="", finding=None,
            refuted=None, confirmed=None, probe=None)  # fmt: skip
-    c = NS(repo=repo, called_from=None, json=False, requested_agent="")
+    c = NS(repo=repo, _start=repo, json=False, requested_agent="")
     assert R.cmd_review(a, c) == 0
     assert (seen["item"], seen["gate"]) == ("T1", "rubber_duck")
 

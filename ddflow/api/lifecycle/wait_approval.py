@@ -18,11 +18,10 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
 from ...core.clock import epoch as _epoch
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S
-from ...core.handlers.asks import WITHDRAWN, asks_of
+from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, WITHDRAWN, asks_of, status
 from ...services import jobs as J
 from ...services import leasekeep as LK
 from ...services import waits as WT
-from ...services.ask import engine as E
 from .._base import _load
 
 
@@ -117,13 +116,13 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     row = asks_of(st).get(ask_id)
     if row is None:
         return {**out, "status": "hopeless", "why": f"no such approval request {ask_id}"}
-    if row["type"] != E.APPROVAL:
+    if row["type"] != APPROVAL:
         # A question, even a pending one, never answers "approved": waiting on it cannot end
         # with a spendable grant, so refuse it up front like an unknown id.
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
-    state = E.status(row, now)
-    if state == E.ANSWERED:
-        if row["outcome"] != E.APPROVED:
+    state = status(row, now)
+    if state == ANSWERED:
+        if row["outcome"] != APPROVED:
             return {
                 **out,
                 "status": "hopeless",
@@ -153,7 +152,7 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
         }
     if state == WITHDRAWN:
         return {**out, "status": "hopeless", "why": f"{ask_id} was withdrawn"}
-    if state == E.EXPIRED:
+    if state == EXPIRED:
         return {**out, "status": "hopeless", "why": f"{ask_id} expired: file a new request"}
     return {
         **out,
