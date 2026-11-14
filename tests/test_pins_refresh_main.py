@@ -255,3 +255,40 @@ def test_a_record_with_a_null_owner_owns_nothing(repo: Path):
         json.dumps({"owner": None, "base": "main", "sha": "abc", "started": 9e12, "ttl_s": 3600})
     )
     assert PRM.read(repo, Config.load(repo)) is None
+
+
+def test_a_record_with_a_null_stale_list_is_read_as_no_stale_pins(repo: Path):
+    cfg = Config.load(repo)
+    path = repo / PRM.FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "owner": "lane-a",
+                "base": "main",
+                "sha": "s1",
+                "started": 9e12,
+                "ttl_s": 3600,
+                "stale": None,
+            }
+        )
+    )
+    assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s2").ok
+    assert PRM.read(repo, cfg).stale == []
+
+
+def test_a_no_op_only_by_the_current_owner_keeps_its_refresh(repo: Path):
+    _main_moves(repo)
+    (repo / ".ddflow" / "pins.toml").write_text(
+        (repo / ".ddflow" / "pins.toml").read_text()
+        + '\n[[pin]]\nname = "fine"\nfiles = ["fine.txt"]\n'
+        'check = ["{python}", "-c", "import sys; sys.exit(0)"]\n'
+        'regen = ["{python}", "-c", "pass"]\n'
+    )
+    git(repo, "commit", "-qam", "a current pin")
+    # the CLI as `lane-a` resolves to the same identity the record is held under
+    assert cli(repo, "pins", "refresh-main", agent="lane-a").returncode == 3  # waits for approval
+    assert PRM.read(repo, Config.load(repo)).owner == "lane-a"
+    done = cli(repo, "pins", "refresh-main", "--only", "fine", agent="lane-a")
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert PRM.read(repo, Config.load(repo)).owner == "lane-a"  # the call that waits still owns it

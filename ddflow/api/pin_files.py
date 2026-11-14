@@ -127,6 +127,8 @@ def _refresh_main(
     me = log.agent_id
     base = DR.base_of(primary, repo, cfg)
     sha = W.rev(repo, base)
+    before = PRM.read(primary, cfg)
+    returning = before is not None and before.owner == me  # already holds it: a wait for approvals
     taken = PRM.acquire(primary, cfg, owner=me, base=base, sha=sha)
     if not taken.ok:
         return O.refused("pins", taken.reason, owner=taken.owner.owner if taken.owner else "")
@@ -143,7 +145,8 @@ def _refresh_main(
         return O.nothing("pins", why)
     PRM.note_stale(primary, cfg, me, names)
     if only and only not in names:
-        PRM.release(primary, me)  # a call that re-records nothing must not hold the refresh
+        if not returning:  # a call that re-records nothing must not hold the refresh it took
+            PRM.release(primary, me)
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
     return _refresh_loop(
         primary, names, me, f"{base} ({sha[:12]})",
