@@ -292,3 +292,13 @@ def test_a_no_op_only_by_the_current_owner_keeps_its_refresh(repo: Path):
     done = cli(repo, "pins", "refresh-main", "--only", "fine", agent="lane-a")
     assert done.returncode == 2, done.stdout + done.stderr
     assert PRM.read(repo, Config.load(repo)).owner == "lane-a"  # the call that waits still owns it
+
+
+def test_an_unresolvable_base_takes_no_owner_record(repo: Path, monkeypatch):
+    from ddflow.api import pin_files as PF
+
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.setattr(PF.W, "rev", lambda *_a, **_k: "")
+    out = PF.pins_regenerate(repo, verb="refresh-main", start=repo, agent="lane-a")
+    assert out.exit == 1 and "cannot resolve" in out.reason
+    assert PRM.read(repo, Config.load(repo)) is None
