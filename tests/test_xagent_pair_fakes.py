@@ -191,6 +191,25 @@ def test_every_scenario_is_known():
         F.build(L.load("claude"), "no-such-fault", Path("."))
 
 
+#: Where each stream-rewriting fault can be written, written out so that a fault that applies
+#: nowhere (every family-specific test would then pass vacuously) is a failure.
+APPLIES = {
+    "cost_missing": {"claude", "opencode-run", "opencode-sse"},
+    "hidden_model": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
+    "model_swap": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
+    "injection": set(FAMILIES) - {"opencode-run"},
+    "out_of_worktree": set(FAMILIES) - {"opencode-run"},
+    "soft_denied": {"acp", "antigravity"},
+    "runaway": {"opencode-sse"},  # a cost the stream shows before its end
+}
+
+
+@pytest.mark.parametrize("scenario", sorted(APPLIES))
+def test_each_fault_is_written_where_the_corpus_can_show_it(scenario, tmp_path):
+    got = {n for n in FAMILIES if F.build(L.load(n), scenario, tmp_path).applies}
+    assert got == APPLIES[scenario]
+
+
 @EVERY
 def test_stdout_garbage_is_skipped_not_believed(name, control, tmp_path):
     ok, bad = run(control, name, "ok", tmp_path), run(control, name, "garbage", tmp_path)
@@ -231,7 +250,8 @@ def test_a_missing_cost_makes_the_cap_unenforced_never_silently_uncapped(name, c
 @EVERY
 def test_a_hidden_model_is_flagged_and_independence_unproven(name, control, tmp_path):
     d = run(control, name, "hidden_model", tmp_path)
-    assert d.worked_by["model_served"] == "unknown" if d.applies else True
+    if d.applies:
+        assert d.worked_by["model_served"] == "unknown"
     assert d.worked_by["hidden_model"] is True and d.worked_by["independence"] == "unproven"
 
 
