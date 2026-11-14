@@ -112,7 +112,9 @@ class _Handlers:
             if n in advertised
         ]
         if self.tier in _PROFILES.PROFILES:  # the family tools are not in `TOOLS`
-            tools = sorted((*tools, *_PROFILES.family_entries(self.tier, self.rare)), key=lambda t: t["name"])
+            tools = sorted(
+                (*tools, *_PROFILES.family_entries(self.tier, self.rare)), key=lambda t: t["name"]
+            )
         return _ok(msg.get("id"), {"tools": tools})
 
     def _resolve(self, asked: str, args: dict[str, Any]):

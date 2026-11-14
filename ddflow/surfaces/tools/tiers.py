@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from . import DECLARED, TOOLS
-from .rare import RARE_TOOLS, rare_of
 from .profiles import AUTO, DEFAULT_PROFILE, PROFILES, direct_tools, family_tools, profile_note
+from .rare import RARE_TOOLS, rare_of
 
 # -- tool tiers -------------------------------------------------------------------------
 #
@@ -150,7 +150,9 @@ def tier_note(tier: str, *, names: bool = True, rare: frozenset[str] = RARE_TOOL
     if tier not in TIERS:
         return ""
     hidden = sorted(set(TOOLS) - tier_tools(tier, rare))
-    wider = {"core": "`standard`, `all` or `full`", "standard": "`all` or `full`"}.get(tier, "`full`")
+    wider = {"core": "`standard`, `all` or `full`", "standard": "`all` or `full`"}.get(
+        tier, "`full`"
+    )
     head = (
         f"This connection lists the `{tier}` tool tier ({len(TOOLS) - len(hidden)} of "
         f"{len(TOOLS)} tools). The other {len(hidden)} are NOT in `tools/list` but are "

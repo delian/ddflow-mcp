@@ -256,7 +256,9 @@ def _problem(routed: Routed, family: Family) -> str:
     known = set(member_props(routed.tool))
     known |= set(TOOLS[routed.tool].get("deprecated") or {})
     known |= set(TOOLS[routed.tool].get("arg_aliases") or {})
-    known |= set(_union(family, frozenset())) - {OP}  # B34e7a7001f: an argument ANY action advertises is known
+    known |= set(_union(family, frozenset())) - {
+        OP
+    }  # B34e7a7001f: an argument ANY action advertises is known
     if unknown := sorted(set(routed.args) - known):
         return (
             f"{routed.display}: unknown argument(s): {', '.join(unknown)}. "
