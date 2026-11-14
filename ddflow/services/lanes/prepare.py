@@ -237,7 +237,7 @@ def select_binary(
     path = environ.get("PATH")
     found = (
         (which(override) if override else None)
-        or (which(command, path=path) if path else which(command))
+        or (which(command, path=path) if path is not None else which(command))
         or (which(command, path=dirs) if dirs else None)
     )
     if not found:

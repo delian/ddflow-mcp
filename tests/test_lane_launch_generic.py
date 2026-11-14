@@ -408,6 +408,13 @@ def test_select_binary_searches_the_path_it_is_given(tmp_path, tree):
     assert not isinstance(got, Result) and got.path == str(exe) and got.name == "claude"
     bare = PR.select_binary("claude", repo, environ={"PATH": str(tmp_path / "none")})
     assert isinstance(bare, Result) and "DDFLOW_CLAUDE_BIN" in bare.detail
+    # an explicitly empty PATH is honoured: the process PATH is never consulted instead
+    seen = []
+    empty = PR.select_binary(
+        "claude", repo, environ={"PATH": ""},
+        which=lambda n, path=None: seen.append(path),
+    )  # fmt: skip
+    assert isinstance(empty, Result) and seen[0] == ""
 
 
 def test_an_autonomy_profile_the_descriptor_lacks_refuses(tmp_path, tree):
