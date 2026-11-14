@@ -10,12 +10,12 @@ from pathlib import Path
 
 from ..core import outcome as O
 from ..core.globs import match
-from ..infra import fsio
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services.ci import admission as AD
 from ..services.ci import failed_first as FF
+from ..services.ci import outlog as OL
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates.handrecord import CI_RUN
@@ -83,6 +83,8 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
     note = f"ddflow ci run on {res.sha[:12] or 'the branch'}" + (
         f" merged with {res.merged_with}" if res.merged_with else ""
     )
+    if data.get("output_log"):
+        note += f"; full output: {data['output_log']}"
     if data.get("corrections_unavailable"):
         note += f"; ruff drift auto-fix unavailable: {data['corrections_unavailable']}"
     elif corrections := data.get("corrections"):
@@ -112,6 +114,31 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
         called_from=called_from,
     )
     return "" if out.ok else out.reason
+
+
+def _keep_output(repo: Path, cfg, res: CI.Result, item: str, log_to: Path | None) -> str:
+    """The durable log of this run's whole output (`ci.outlog`), as a repo-relative path, or "":
+    the file ``log_to`` names (the merge queue's own, kept for a run that did not pass, empty
+    too: a log that says so) else the one `[ci].keep_log` asks for."""
+    if log_to is not None:
+        return "" if res.ok else OL.keep(repo, cfg, res.output, to=log_to)
+    if OL.wanted(cfg, res.ok, res.output):
+        return OL.keep(repo, cfg, res.output, subject=item)
+    return ""
+
+
+def output_logs(
+    repo: Path, *, ref: str = "", agent: str = "", where: Path | None = None
+) -> O.Outcome:
+    """The `ddflow_ci` action `log`: the newest kept ci output logs of an item (default the item
+    the caller holds, else the runs that belong to no item)."""
+    _log, cfg, st = _load(repo, agent)
+    item = ref if ref in st.items else ("" if ref else held_item(repo, agent, where))
+    if ref and not item and ref != OL.NO_ITEM:
+        return O.refused(
+            "ci.log", f"{ref!r} is no item: name an item id (none: the runs of no item)"
+        )
+    return O.ok("ci.log", item=item, keep_log=cfg.ci.keep_log, logs=OL.newest(repo, item))
 
 
 def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -> None:
@@ -244,14 +271,15 @@ def run(
         if why:
             return O.nothing("ci.run", why, status="unavailable")
     res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full)
+    if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
+        res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
+    if kept := _keep_output(repo, cfg, res, item, log_to):
+        data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if log_to is not None and not res.ok:  # a pass keeps no log
-        log_to.parent.mkdir(parents=True, exist_ok=True)
-        fsio.atomic_write(log_to, res.output, fsync=False)  # empty too: a log that says so
     if item and not command and os.environ.get(IN_GATE_ENV) != "ci":
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
@@ -324,7 +352,7 @@ def ci_tool(
     full: bool = False,
     timeout_s: int | None = None,
 ) -> O.Outcome:
-    """The `ddflow_ci` tool: action run | status | failed-first. ``ref`` empty is no ref (the held item's
+    """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
         if not ref:
@@ -343,8 +371,12 @@ def ci_tool(
         if base or command or full or timeout_s is not None:
             return O.refused("ci", "base, command, full and timeout are for action=run")
         return failed_first(repo, ref=ref, agent=agent)
+    if action == "log":
+        if base or command or full or timeout_s is not None:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return output_logs(repo, ref=ref, agent=agent, where=called_from)
     if action == "status":
         if base or command or ref not in ("", "HEAD") or timeout_s is not None:
             return O.refused("ci", "ref, base, command and timeout are for action=run")
         return status(repo, agent=agent)
-    return O.refused("ci", f"unknown action {action!r}: run | status | failed-first")
+    return O.refused("ci", f"unknown action {action!r}: run | status | failed-first | log")
