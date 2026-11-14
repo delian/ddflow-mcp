@@ -26,7 +26,6 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | `ddflow/services/hookwriters/__init__.py` | 2 | driver | `[hooks] style` |
 | `ddflow/services/hookwriters/flatlist.py` | 2 | driver | `[hooks] style` |
 | `ddflow/services/mcpconfig.py` | 2 | driver | `[mcp] shape` |
-| `ddflow/services/lanes/launch_template.py` | 2 | driver | `[lanes] launch` template set |
 | `ddflow/services/lanes/opencode.py` | 2 | driver | `[lanes] binaries` preference order |
 | `ddflow/services/leanagents.py` | 1 | driver | `[subagents] template set` |
 | `ddflow/services/importer_harness.py` | 1 | driver | `[memory] store` |
@@ -36,7 +35,7 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | `ddflow/surfaces/declared/capflags.py` | 1 | driver | none: the paging `cursor` argument, not the Cursor harness |
 | `ddflow/views/output_caps.py` | 2 | driver | none: the paging `cursor` key, not the Cursor harness |
 
-Totals: data 42, compat 26, model-axis 1, driver 18 (87; rows leave as sites move into descriptors).
+Totals: data 42, compat 26, model-axis 1, driver 16 (85; rows leave as sites move into descriptors).
 
 ## Substring surface (report only)
 

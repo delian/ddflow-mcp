@@ -80,7 +80,7 @@ HOOK_STYLES = frozenset(
         "cascade",
         "antigravity",
         "plugin",
-        "vibe",
+        "toml_hooks",
         "none",
     }
 )

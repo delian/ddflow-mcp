@@ -13,7 +13,7 @@ def test_descriptor_states_documented_facts_with_the_research_record():
     assert H.mcp.path == ".vibe/config.toml" and H.mcp.shape == "toml.mcp_servers"
     assert H.instructions is not None and H.instructions.agents_md == "yes"
     assert H.instructions.claude_md == "nv"
-    assert H.hooks is not None and H.hooks.style == "vibe"
+    assert H.hooks is not None and H.hooks.style == "toml_hooks"
     assert H.hooks.file == ".vibe/hooks.toml" and H.hooks.block == "json"
     assert H.hooks.events == {"pre_tool": "pre_tool", "post_tool": "post_tool"}
     assert H.verified.record == "R-mistral-vibe"
