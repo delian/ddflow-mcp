@@ -52,6 +52,8 @@ require_approval = []
 
 [baseline]
 keep = 14
+source = "recorded"
+measure = "auto"
 
 [bugs]
 file_task = true
