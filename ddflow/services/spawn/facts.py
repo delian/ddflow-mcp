@@ -91,52 +91,53 @@ def _from_table(harness: str, raw: dict[str, Any]) -> Facts:
     )
 
 
-def _from_descriptor(h: Any) -> Facts | None:
-    hl = h.headless
-    if hl is None or hl.none or not hl.argv:
-        return None
-    argv = list(hl.argv)
-    exe = argv[0] if argv[0] != BINARY else (_table().get(h.id, {}).get("binary") or h.id)
-    argv[0] = BINARY  # the plan names the executable it found, or this one
+#: A table entry that is absent: every top-up field empty.
+_NONE = Facts(harness="", binary="", argv=(), status="", source="", where="table")
+_NO_BUDGET = "the descriptor names no budget flag: a cost cap is not enforced"
+
+
+def _descriptor_argv(hl: Any) -> list[str]:
+    """The descriptor's command with the executable as a placeholder, the prompt and output flags."""
+    argv = [BINARY, *list(hl.argv)[1:]]
     if BRIEF not in argv:
         argv.append(BRIEF)  # `grok -p <brief>`: the prompt follows the command the descriptor gives
     if hl.output_flag and hl.output_format:
         argv += [hl.output_flag, hl.output_format]
-    perms: dict[str, tuple[str, ...]] = {}
-    for pid, flags in (h.autonomy.profiles if h.autonomy and not h.autonomy.none else {}).items():
-        perms[pid] = tuple(shlex.split(flags))
+    return argv
+
+
+def _descriptor_permissions(h: Any) -> dict[str, tuple[str, ...]]:
+    profiles = h.autonomy.profiles if h.autonomy and not h.autonomy.none else {}
+    return {pid: tuple(shlex.split(flags)) for pid, flags in profiles.items()}
+
+
+def _from_descriptor(h: Any) -> Facts | None:
+    """A descriptor's `[headless]` facts, topped up from the table where it has no field."""
+    hl = h.headless
+    if hl is None or hl.none or not hl.argv:
+        return None
+    raw = _table().get(h.id)
+    tab = _from_table(h.id, raw) if raw else _NONE
     got = h.facts.get("headless.argv", {})
-    tab = _from_table(h.id, t) if (t := _table().get(h.id)) else None  # supplies what it lacks
+    stream = hl.output_format.startswith("stream")
+    note = f"{hl.output_flag} {hl.output_format}: not run with the prompt flag by the descriptor"
     return Facts(
         harness=h.id,
-        binary=exe,
-        argv=tuple(argv),
+        binary=hl.argv[0] if hl.argv[0] != BINARY else (raw or {}).get("binary", h.id),
+        argv=tuple(_descriptor_argv(hl)),
         status=got.get("s", "unverified"),
         source=got.get("src", f"descriptor {h.id} [headless]"),
         where="descriptor",
-        model_flag=hl.model_flag or (tab.model_flag if tab else ""),
-        model_format=tab.model_format if tab else "",
-        effort_flag=hl.effort_flag or (tab.effort_flag if tab else ""),
-        effort_values=tab.effort_values if tab else (),
-        budget_flag=tab.budget_flag if tab else "",
-        cwd_flag=tab.cwd_flag if tab else "",
-        permissions=perms or (dict(tab.permissions) if tab else {}),
-        permission_notes=dict(tab.permission_notes) if tab else {},
-        native=tab.native if tab else None,
-        unverified=(
-            *(
-                tab.unverified
-                if tab
-                else ("the descriptor names no budget flag: a cost cap is not enforced",)
-            ),
-            *(
-                (
-                    f"{hl.output_flag} {hl.output_format}: the descriptor did not run the stream form with the prompt flag",
-                )
-                if hl.output_format.startswith("stream")
-                else ()
-            ),
-        ),
+        model_flag=hl.model_flag or tab.model_flag,
+        model_format=tab.model_format,
+        effort_flag=hl.effort_flag or tab.effort_flag,
+        effort_values=tab.effort_values,
+        budget_flag=tab.budget_flag,
+        cwd_flag=tab.cwd_flag,
+        permissions=_descriptor_permissions(h) or dict(tab.permissions),
+        permission_notes=dict(tab.permission_notes),
+        native=tab.native,
+        unverified=(*(tab.unverified or (_NO_BUDGET,)), *((note,) if stream else ())),
     )
 
 
