@@ -876,8 +876,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=72ac14c005d1 -->
-<details><summary>All 751 knobs across 70 sections</summary>
+<!-- ddflow:begin README/knobs sha=e612cb10db64 -->
+<details><summary>All 752 knobs across 70 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1055,6 +1055,7 @@ long default is left to `ddflow config --explain`.
 | `flow.pr_body_cell_max` | `200` |  |
 | `flow.version_files` | `{}` |  |
 | `gates.max_run_timeout_s` | `21600` |  |
+| `gates.record_kill_facts` | `true` |  |
 | `gates.task_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_globs` | `["docs/**", "*.md", "**/*.md"]` |  |
