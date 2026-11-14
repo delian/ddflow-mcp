@@ -34,7 +34,7 @@ BASELINE: dict[str, tuple[int, str]] = {
         "`hooks` subcommands, kept until 1.0 (D-compat-r2)",
     ),
     "ddflow/services/claudehooks.py": (
-        9,
+        6,
         "the legacy hook table: the identities of hook entries already written into "
         "operators' settings files, kept byte for byte",
     ),
@@ -58,10 +58,6 @@ BASELINE: dict[str, tuple[int, str]] = {
     "ddflow/services/adopt/_docs.py": (
         1,
         "the CLAUDE.md pointer written when claude is adopted",
-    ),
-    "ddflow/services/lanes/launch_template.py": (
-        2,
-        "the harness process lanes the shipped launch can start (opencode, kilo)",
     ),
     "ddflow/services/lanes/opencode.py": (2, "the opencode/kilo binaries in preference order"),
     "ddflow/services/swarm/lanehooks.py": (
