@@ -911,7 +911,7 @@ def _touches_events(pathspec: str) -> bool:
             p = p[len(":(top)") :]
         else:
             return True
-    if p in ("", "."):
+    if p in ("", ".", "./"):
         return True
     # a glob metachar selects a pattern this hook does not resolve; it could match `.ddflow/events`
     if any(ch in p for ch in "*?["):

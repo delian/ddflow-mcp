@@ -528,6 +528,7 @@ def test_discard_scoped_to_a_non_event_path_is_allowed(tmp_path):
     assert _check("git restore -- ':!src/foo.py'", cwd=tmp_path) is not None
     assert _check("git restore -- '*.jsonl'", cwd=tmp_path) is not None
     assert _check("git restore --pathspec-from-file=/tmp/specs -- src/foo.py", cwd=tmp_path) is not None
+    assert _check("git restore -- './'", cwd=tmp_path) is not None
     # a `git -C .ddflow` makes the pathspec relative to `.ddflow`: conservative, still refused
     assert _check("git -C .ddflow checkout -- shard.jsonl", cwd=tmp_path) is not None
 
