@@ -59,10 +59,6 @@ BASELINE: dict[str, tuple[int, str]] = {
         1,
         "the CLAUDE.md pointer written when claude is adopted",
     ),
-    "ddflow/services/lanes/launch_template.py": (
-        2,
-        "the harness process lanes the shipped launch can start (opencode, kilo)",
-    ),
     "ddflow/services/lanes/opencode.py": (2, "the opencode/kilo binaries in preference order"),
     "ddflow/services/swarm/lanehooks.py": (
         3,
