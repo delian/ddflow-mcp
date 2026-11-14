@@ -94,19 +94,22 @@ def launchable(harness: str, root: Path | None = None) -> str:
     return prepare.why_not(harness, root)
 
 
+def _harness_problems(t: Template, root: Path | None) -> list[str]:
+    """Defects of the template's harness: not launchable, or fields its launch cannot honour."""
+    if not t.harness:
+        return []
+    if why := launchable(t.harness, root):
+        return [f"harness {t.harness!r} cannot be launched: {why}"]
+    if (extra := _generic_only(t)) and _registered(t.harness):
+        return [f"{', '.join(extra)} not supported by harness {t.harness!r}'s launch"]
+    return [f"harness {t.harness!r}: {g}" for g in prepare.template_gaps(t.harness, t, root)]
+
+
 def problems(t: Template, root: Path | None = None) -> list[str]:
     out = [f"{k} is empty" for k in ("name", *_TEXT) if k != "model" and not getattr(t, k)]
     if t.name and ("/" in t.name or any(c.isspace() for c in t.name)):
         out.append("name must not contain whitespace or a slash")
-    if t.harness:
-        if why := launchable(t.harness, root):
-            out.append(f"harness {t.harness!r} cannot be launched: {why}")
-        elif (extra := _generic_only(t)) and _registered(t.harness):
-            out.append(f"{', '.join(extra)} not supported by harness {t.harness!r}'s launch")
-        else:
-            out += [
-                f"harness {t.harness!r}: {g}" for g in prepare.template_gaps(t.harness, t, root)
-            ]
+    out += _harness_problems(t, root)
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")
     if min(t.trust, t.budget_usd, t.price_in or 0, t.price_out or 0, t.max_turns) < 0:
