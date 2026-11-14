@@ -70,8 +70,9 @@ MCP_METHODS = frozenset(
 )
 # The programs ddflow knows by name (the program homes in `archifaces`). The agents are not
 # listed here: `agent_clis` reads them from the harness descriptors.
-#: An agent program with no descriptor: it is only ever driven over ACP, as a lane.
-ACP_ONLY_AGENTS = ("vibe",)
+#: An agent program with no descriptor: it is only ever driven over ACP, as a lane. None now:
+#: vibe has its descriptor (VB-descriptor), so `agent_clis` reads it there.
+ACP_ONLY_AGENTS: tuple[str, ...] = ()
 TOOLS = ("roborev", "gitleaks", "pre-commit", "pip-audit", "uv", "uvx", "npm", "npx", "node")
 PLATFORM = ("python", "ddflow", "ddflow-mcp", "docker", "systemd-run", "sh", "bash")
 
