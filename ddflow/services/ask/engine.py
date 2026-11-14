@@ -39,14 +39,12 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...core.digest import content_digest
-from ...core.handlers.asks import ANSWERED, EXPIRED, PENDING, asks_of
+from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, PENDING, asks_of, status
 from ...core.model import fold
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 
-APPROVAL = "approval"
 QUESTION = "question"
-APPROVED = "approved"
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
 #: Where an answer may come from: a person at a shell, a credential a caller proved, or an id a credential proved that
@@ -181,13 +179,6 @@ def new_ask_id() -> str:
 def _mint_code(length: int) -> str:
     alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # no 0/O/1/I: read aloud or typed on a phone
     return "".join(secrets.choice(alphabet) for _ in range(max(4, length)))
-
-
-def status(row: dict[str, Any], now: float | None = None) -> str:
-    """pending | answered | withdrawn | expired. A pending ask past ``expires_at`` is expired."""
-    if row["state"] != PENDING:
-        return row["state"]
-    return EXPIRED if clock.epoch(row["expires_at"], default=0.0) <= _now(now) else PENDING
 
 
 def get(state, ask_id: str) -> dict[str, Any] | None:

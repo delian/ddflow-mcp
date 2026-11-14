@@ -165,7 +165,7 @@ def test_digest_changes_with_any_field_and_is_stable():
 
 def test_problems_name_each_defect():
     assert T.problems(tpl()) == []
-    bad = T.problems(tpl(harness="claude", budget_usd=0.0, min_hooks="x"))
+    bad = T.problems(tpl(harness="nonesuch", budget_usd=0.0, min_hooks="x"))  # no descriptor
     assert any("harness" in b for b in bad) and any("budget_usd" in b for b in bad)
     assert any("min_hooks" in b for b in bad)
     assert T.problems(tpl(budget_usd=0.0, local=True)) == []
