@@ -302,3 +302,22 @@ def test_an_unresolvable_base_takes_no_owner_record(repo: Path, monkeypatch):
     out = PF.pins_regenerate(repo, verb="refresh-main", start=repo, agent="lane-a")
     assert out.exit == 1 and "cannot resolve" in out.reason
     assert PRM.read(repo, Config.load(repo)) is None
+
+
+def test_a_blind_caller_is_still_told_the_owner(repo: Path, monkeypatch):
+    from ddflow.api import pin_files as PF
+
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    cfg = Config.load(repo)
+    assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s1").ok
+    monkeypatch.setattr(PF.W, "rev", lambda *_a, **_k: "")
+    out = PF.pins_regenerate(repo, verb="refresh-main", start=repo, agent="lane-b")
+    assert (
+        out.exit == 3 and "lane-a" in out.reason
+    )  # refused naming the owner, not "cannot resolve"
+
+
+def test_acquire_says_whether_the_caller_already_held_the_refresh(repo: Path):
+    cfg = Config.load(repo)
+    assert not PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s1").returning
+    assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s2").returning

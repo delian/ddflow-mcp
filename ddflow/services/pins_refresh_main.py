@@ -46,6 +46,9 @@ class Acquired:
     ok: bool
     owner: Owner | None = None
     reason: str = ""
+    #: The caller already held the refresh (it came back to it), decided under the same lock
+    #: that takes it, so two calls of one lane cannot both think they are the one coming back.
+    returning: bool = False
 
 
 def _load(repo: Path) -> Owner | None:
@@ -79,6 +82,15 @@ def _write(repo: Path, held: Owner) -> None:
     atomic_write(Path(repo) / FILE, json.dumps(asdict(held), indent=1, sort_keys=True) + "\n")
 
 
+def owned_by(held: Owner) -> str:
+    """The refusal a caller that is not the owner gets."""
+    return (
+        f"the refresh of main's pins is owned by {held.owner} (since commit "
+        f"{held.sha[:12]} of {held.base}, expires after {held.ttl_s}s): wait for it "
+        f"to finish, or ask {held.owner}"
+    )
+
+
 def acquire(
     repo: Path,
     cfg: Config,
@@ -97,13 +109,7 @@ def acquire(
     with file_lock(path.with_suffix(".lock"), 30):
         held = read(repo, cfg, when)
         if held is not None and held.owner != owner:
-            return Acquired(
-                False,
-                held,
-                f"the refresh of main's pins is owned by {held.owner} (since commit "
-                f"{held.sha[:12]} of {held.base}, expires after {held.ttl_s}s): wait for it "
-                f"to finish, or ask {held.owner}",
-            )
+            return Acquired(False, held, owned_by(held))
         mine = Owner(
             owner=owner,
             base=base,
@@ -113,7 +119,7 @@ def acquire(
             stale=sorted(stale if stale is not None else (held.stale if held else [])),
         )
         _write(repo, mine)
-    return Acquired(True, mine)
+    return Acquired(True, mine, returning=held is not None)
 
 
 def note_stale(repo: Path, cfg: Config, owner: str, stale: list[str]) -> None:

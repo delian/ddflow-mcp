@@ -127,11 +127,13 @@ def _refresh_main(
     me = log.agent_id
     base = DR.base_of(primary, repo, cfg)
     sha = W.rev(repo, base)
+    held = PRM.read(primary, cfg)
+    if held is not None and held.owner != me:  # said first: even a blind caller learns the owner
+        return O.refused("pins", PRM.owned_by(held), owner=held.owner)
     if not sha:  # no commit to say which main this refresh is for: an owner record needs one
         return O.failed("pins", f"cannot resolve `{base}` to a commit: no refresh to own")
-    before = PRM.read(primary, cfg)
-    returning = before is not None and before.owner == me  # already holds it: a wait for approvals
     taken = PRM.acquire(primary, cfg, owner=me, base=base, sha=sha)
+    returning = taken.returning  # it already held the refresh: a wait for approvals
     if not taken.ok:
         return O.refused("pins", taken.reason, owner=taken.owner.owner if taken.owner else "")
     found = PN.regenerate(repo, cfg, check=True)  # all of them: what is left is main's
