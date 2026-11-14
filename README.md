@@ -641,7 +641,7 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
-<!-- ddflow:begin README/agents sha=1abc42bf72f0 -->
+<!-- ddflow:begin README/agents sha=e419ef04f6f4 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -668,7 +668,7 @@ Both surfaces are one implementation — the MCP server maps each tool onto the 
 | Sourcegraph Cody | `cody` | none | not verified | nv |
 | dsh (DeepSeek Harness) | `dsh` | `.ddflow/harness/dsh.cordis.yml` | claude | native hook |
 | Grok Build | `grok` | `.grok/config.toml` | claude | native hook |
-| Mistral Vibe | `vibe` | `.vibe/config.toml` | vibe | wired, not injected |
+| Mistral Vibe | `vibe` | `.vibe/config.toml` | toml_hooks | wired, not injected |
 
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
