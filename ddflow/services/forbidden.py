@@ -910,52 +910,61 @@ def _touches_events(pathspec: str) -> bool:
     return "/.ddflow/" in "/" + p.strip("/") + "/"
 
 
-def _git_discard(words: list[str]) -> str:
-    """The git discard subcommand `words` is (``restore``/``clean``), or ``checkout`` naming a
-    pathspec (``git checkout -- <path>``, or a path that starts with ``.``/``/`` -- a name that is
-    never a branch), "" when `words` is not git, is not one of those, or is a branch switch.
-    `git reset --hard` is the static `forbidden_commands` entry's job, not this one.
-    A discard scoped (``--``) to paths that all stay outside ``.ddflow`` may lose no event line,
-    so it is not a discard of the log (B3e73cca818)."""
+def _discard_reaches_events(specs: list[str] | None) -> bool:
+    """Whether discarding `specs` may lose an event line: it names no path (unconstrained, so
+    everything), or one of its paths reaches ``.ddflow`` (B3e73cca818)."""
+    return specs is None or any(_touches_events(p) for p in specs)
+
+
+def _checkout_positions(rest: list[str]) -> list[str]:
+    """The positionals of a `git checkout` with no ``--``: `-b`/`-B`/`-o` take the next word as
+    their value (a branch name, not a path); `-t`/`-l` are boolean, so a valid
+    `git checkout -l -b feature HEAD` yields one positional."""
+    positions: list[str] = []
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in _CHECKOUT_VALUED:
+            i += 2
+            continue
+        if not w.startswith("-"):
+            positions.append(w)
+        i += 1
+    return positions
+
+
+def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
+    """The git discard subcommand `words` and the pathspecs it names (a list after ``--`` or a
+    checkout's positionals; None when the discard is unconstrained), or None when `words` is not
+    git, is not a discard, or is a branch switch. `git reset --hard` is the static
+    `forbidden_commands` entry's job, not this one."""
     head = _head(words)
     if not head or head[0].rsplit("/", 1)[-1] != "git":
-        return ""
+        return None
     args = _args(head)
     if not args:
-        return ""
+        return None
     sub = args[0]
     if sub in _GIT_DISCARD_SUBCOMMANDS:
-        specs = _dashdash_paths(args[1:])
-        return sub if specs is None or any(_touches_events(p) for p in specs) else ""
+        return sub, _dashdash_paths(args[1:])
     if sub == "checkout":
         rest = args[1:]
-        # `--` means "everything after is a path"; `-f`/`--force` discards regardless of target.
         specs = _dashdash_paths(rest)
         if specs is not None:
-            return "checkout" if any(_touches_events(p) for p in specs) else ""
+            return "checkout", specs
+        # `-f`/`--force` discards regardless of target.
         if "-f" in rest or "--force" in rest:
-            return "checkout"
-        # `-b`/`-B`/`-o` take the next word as their value (a branch name, not a path);
-        # `-t`/`-l` are boolean, so a valid `git checkout -l -b feature HEAD` stays a branch switch.
-        positions: list[str] = []
-        i = 0
-        while i < len(rest):
-            w = rest[i]
-            if w in _CHECKOUT_VALUED:
-                i += 2
-                continue
-            if not w.startswith("-"):
-                positions.append(w)
-            i += 1
-        # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish> <path>`
-        # restore form; one bare positional is judged a branch switch.
+            return "checkout", None
+        positions = _checkout_positions(rest)
+        # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish>
+        # <path>` restore form; one bare positional is judged a branch switch.
         if any(w.startswith((".", "/")) for w in positions) or len(positions) > 1:
-            return "checkout" if any(_touches_events(p) for p in positions) else ""
+            return "checkout", positions
     if sub == "switch" and (
         "-f" in args[1:] or "--force" in args[1:] or "--discard-changes" in args[1:]
     ):
-        return "switch"
-    return ""
+        return "switch", None
+    return None
 
 
 def _uncommitted_events(cwd: str | Path) -> bool:
@@ -979,8 +988,11 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     in the line is not resolved: refusing a discard named `-C` elsewhere LOOKS primary is the safe
     refusal, losing the events is not, and resolving each `cd`/`-C` target per command is not this
     hook's job."""
-    form = _git_discard(words)
-    if not form:
+    found = _git_discard(words)
+    if found is None:
+        return None
+    form, specs = found
+    if not _discard_reaches_events(specs):
         return None
     if not is_primary(cwd or Path.cwd()):
         return None
