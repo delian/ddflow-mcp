@@ -102,21 +102,26 @@ def _from_descriptor(h: Any) -> Facts | None:
     for pid, flags in (h.autonomy.profiles if h.autonomy and not h.autonomy.none else {}).items():
         perms[pid] = tuple(shlex.split(flags))
     got = h.facts.get("headless.argv", {})
-    table = _table().get(h.id, {})  # a table entry still supplies what the descriptor lacks
+    tab = _from_table(h.id, t) if (t := _table().get(h.id)) else None  # supplies what it lacks
     return Facts(
         harness=h.id,
-        binary=argv[0] if argv[0] != BINARY else table.get("binary", h.id),
+        binary=argv[0] if argv[0] != BINARY else (tab.binary if tab else h.id),
         argv=tuple(argv),
         status=got.get("s", "unverified"),
         source=got.get("src", f"descriptor {h.id} [headless]"),
         where="descriptor",
-        model_flag=hl.model_flag,
-        effort_flag=hl.effort_flag,
-        permissions=perms,
-        native=_native(table.get("native")),
-        unverified=(
-            ("the descriptor names no budget flag: a cost cap is not enforced by the process",)
-        ),
+        model_flag=hl.model_flag or (tab.model_flag if tab else ""),
+        model_format=tab.model_format if tab else "",
+        effort_flag=hl.effort_flag or (tab.effort_flag if tab else ""),
+        effort_values=tab.effort_values if tab else (),
+        budget_flag=tab.budget_flag if tab else "",
+        cwd_flag=tab.cwd_flag if tab else "",
+        permissions=perms or (dict(tab.permissions) if tab else {}),
+        permission_notes=dict(tab.permission_notes) if tab else {},
+        native=tab.native if tab else None,
+        unverified=tab.unverified
+        if tab
+        else ("the descriptor names no budget flag: a cost cap is not enforced by the process",),
     )
 
 

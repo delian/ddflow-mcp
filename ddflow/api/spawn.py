@@ -45,17 +45,17 @@ def _remote(where: str, forced: bool) -> bool:
 
 
 def _route(repo: Path, spec: P.Spec) -> P.RouteInfo | None:
+    """The model-catalog route, its model argument and whether its key NAME resolves here."""
     if not spec.route:
         return None
-    ep = E.resolve(
-        modelreg.load(local_dir=repo / LOCAL), spec.route, spec.model, require_tools=False
-    )
-    if not isinstance(ep, E.Endpoint):
+    cat = modelreg.load(local_dir=repo / LOCAL)
+    if spec.route not in cat.route:
         return None
-    got = E.resolve_key(ep) if ep.api_key_env else None
-    return P.RouteInfo(
-        spec.route, E.model_arg(ep), ep.api_key_env, bool(got) if got is not None else True
-    )
+    ep = E.resolve(cat, spec.route, spec.model, require_tools=False)
+    if not isinstance(ep, E.Endpoint):
+        return P.RouteInfo(spec.route, "", problem=str(getattr(ep, "reason", "") or "unavailable"))
+    key_ok = bool(E.resolve_key(ep)) if ep.api_key_env else True  # a keyless endpoint needs none
+    return P.RouteInfo(spec.route, E.model_arg(ep), ep.api_key_env, key_ok)
 
 
 def _item_and_brief(repo: Path, st: Any, spec: P.Spec, agent: str) -> tuple[P.ItemInfo | None, str]:

@@ -57,8 +57,8 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     c = plan["caps"]
     lines.append(
         f"caps: children {c['max_children']}, depth {c['depth']}/{c['max_depth']}, "
-        f"budget {c['budget_usd'] if c['budget_usd'] is not None else 'none'} "
-        f"(ceiling {c['budget_ceiling_usd']:g} USD)"
+        f"budget {'none' if c['budget_usd'] is None else c['budget_usd']} "
+        f"(ceiling {'none' if c['budget_ceiling_usd'] is None else format(c['budget_ceiling_usd'], 'g')} USD)"
     )
     lines.append(f"identity: DDFLOW_AGENT={plan['identity']['agent']}")
     lines += [f"note: {n}" for n in plan["notes"]]

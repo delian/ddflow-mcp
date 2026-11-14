@@ -65,6 +65,7 @@ class RouteInfo:
     model_arg: str  #: `provider/model` for the worker's --model
     key_env: str = ""  #: the NAME of the key variable, "" = a keyless endpoint
     key_ok: bool = True  #: the key resolved on THIS machine (never its value)
+    problem: str = ""  #: why the route cannot be used at all ("" = usable)
 
 
 @dataclass(frozen=True)
@@ -193,7 +194,14 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
 
 
 def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
-    if spec.route and inp.route is None:
+    if inp.route and inp.route.problem:
+        _refuse(
+            p,
+            "route_unusable",
+            f"route {inp.route.id!r} cannot be used: {inp.route.problem}",
+            _again(spec, route=""),
+        )
+    elif spec.route and inp.route is None:
         _refuse(
             p,
             "route_unknown",
@@ -473,7 +481,7 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         assert f.native is not None
         args = {
             **f.native.arguments,
-            "model": model,
+            **({"model": model} if model else {}),
             "prompt": inp.brief,
             "description": f"{spec.worker} worker {spec.item}".strip(),
         }

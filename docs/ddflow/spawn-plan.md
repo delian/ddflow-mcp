@@ -20,6 +20,9 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
 - `route`: `native` (the caller's own harness starts a subagent with its built-in call and ddflow
   prints the arguments), `process` (an argv run as a separate process) or `manual` (a printed brief
   for a harness whose facts nobody read). The order tried is `spawn.route_order`.
+- `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
+  (its binary is on this machine and ddflow is not remote), `instruct` is the snippet for the caller
+  (`process_argv`, `native_call` or `manual_brief`).
 - `mode`: `spawn` when ddflow could run it here (a person at a local shell, the worker's binary
   present: `launch` holds the exact spec); `instruct` when the caller is itself an agent or ddflow
   runs remotely: `agent_action` holds the exact `argv`, `cwd`, expected outcome and the

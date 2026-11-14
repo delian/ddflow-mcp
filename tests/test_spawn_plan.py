@@ -9,7 +9,7 @@ No agent is started, no model is called: every test that could would fail on a p
 from __future__ import annotations
 
 import json
-import os
+import re
 import subprocess
 
 import pytest
@@ -51,13 +51,15 @@ def _spec(worker: str = "kilo", **over) -> P.Spec:
 
 @pytest.fixture
 def no_worker_starts(monkeypatch):
-    """Fail if anything starts a worker binary (git and the like may run)."""
+    """Fail if anything starts a process whose command line names a worker binary, however it is
+    spelled (an argv, a shell string, `sh -c`); git and the like may run."""
     real_popen = subprocess.Popen
+    named = re.compile(r"(^|[\s/])(" + "|".join(sorted(WORKERS)) + r")(\s|$)")
 
     class Guard(real_popen):
         def __init__(self, args, *a, **k):
-            first = args if isinstance(args, str) else (args[0] if args else "")
-            assert os.path.basename(str(first)) not in WORKERS, f"a plan started {first}"
+            line = args if isinstance(args, str) else " ".join(map(str, args))
+            assert not named.search(line), f"a plan started a worker: {line}"
             super().__init__(args, *a, **k)
 
     monkeypatch.setattr(subprocess, "Popen", Guard)
@@ -306,3 +308,48 @@ def test_the_knobs_are_declared_and_a_file_override_reaches_the_plan(repo):
     assert json.loads(out)["plan"]["route"] == "manual"
     code, out, _ = run_cli(repo, "config", "--explain")
     assert "spawn.max_children" in out and "spawn.route_order" in out
+
+
+def _local_route(repo, key_env):
+    d = repo / ".ddflow" / "local"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "models.toml").write_text(
+        '[sources]\nprobe = { path = "x", note = "x" }\n'
+        '[route.lan-test]\nclass = "local"\n'
+        'endpoint = { v = { kind = "openai", base_url = "http://h:8000/v1", '
+        f'api_key_env = "{key_env}", model = "served-1" }}, s = "unverified", src = "probe", d = "2026-11-14" }}\n'
+    )
+
+
+def test_a_route_with_an_unset_key_is_refused_by_name_and_a_set_one_plans(repo, monkeypatch):
+    from ddflow.api import spawn as api
+
+    _local_route(repo, "XA_SPAWN_TEST_KEY")
+    monkeypatch.delenv("XA_SPAWN_TEST_KEY", raising=False)
+    args = {"plan": True, "worker": "kilo", "master": "claude", "route": "lan-test"}
+    out = api.spawn(repo, **args)
+    assert out.exit == 3
+    assert [r["code"] for r in out.data["plan"]["refused"]] == ["key_unset"]
+    assert "XA_SPAWN_TEST_KEY" in out.reason
+    monkeypatch.setenv("XA_SPAWN_TEST_KEY", "k-not-printed")
+    ok = api.spawn(repo, **args)
+    assert ok.exit == 0, ok.reason
+    argv = ok.data["plan"]["agent_action"]["argv"]
+    assert argv[argv.index("--model") + 1].endswith("/served-1")
+    assert "k-not-printed" not in json.dumps(ok.data)
+
+
+def test_a_descriptor_facts_are_topped_up_from_the_table():
+    """A descriptor with [headless] wins, but a fact it lacks still comes from the table."""
+    from types import SimpleNamespace as NS
+
+    h = NS(
+        id="claude",
+        headless=NS(none=False, argv=("claude", "-p"), model_flag="--model", effort_flag=""),
+        autonomy=None,
+        facts={},
+    )
+    got = F._from_descriptor(h)
+    assert got.where == "descriptor" and got.model_flag == "--model"
+    assert got.budget_flag == "--max-budget-usd" and got.effort_flag == "--effort"
+    assert "plan" in got.permissions and got.native is not None
