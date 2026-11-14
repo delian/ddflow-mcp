@@ -26,7 +26,7 @@ nothing is started, claimed or written.
    in the chains (running, out of scope, unknown, in another repository) is not an edge but a wait:
    it is listed under the chain's `waits_on`. Items on a dependency cycle are left out and listed in
    `cycles`.
-3. **Order.** Dependency depth (from `needs` alone, so a stale `wave:N` tag cannot mislead), then bug
+3. **Order.** Dependency depth, the item's wave (0 with nothing open to wait on; computed from `needs` alone, so a stale `wave:N` tag cannot mislead), then bug
    fixes first, then priority, then id. Every edge points forward in that order, so an overlap edge
    can never close a cycle.
 4. **Chains are paths.** Walking that order, an item extends a chain whose last item is one of its
