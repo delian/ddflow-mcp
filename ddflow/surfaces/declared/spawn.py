@@ -45,7 +45,10 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_spawn",
         family="ddflow_view",
         action="spawn",
-        wire_shape=(["spawn"], {}),
+        wire_shape=(
+            ["spawn", "--plan", "--worker", "kilo", "--model", "m", "--master", "claude"],
+            {"plan": True, "worker": "kilo", "model": "m", "master": "claude"},
+        ),
         tier="all",
         help_group="Doing the work",
         description=(
