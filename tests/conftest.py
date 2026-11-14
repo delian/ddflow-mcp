@@ -72,6 +72,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
+    a failure on a sha with no record; a test that fails a gate must not leave one running.
+    tests/test_gate_baseline_wire.py turns it back on with a fake starter."""
+    monkeypatch.setenv("DDFLOW_BASELINE_MEASURE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[merge_queue].auto_run`` (default on) starts a detached integrator when a release is
     accepted; the suite's release tests run ``queue run`` themselves and must not race a
