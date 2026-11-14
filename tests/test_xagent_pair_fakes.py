@@ -118,6 +118,16 @@ def test_stale_fixtures_are_flagged_by_the_knob_never_failed():
 # --- the matrix: one recorded stream per family, end to end ---------------------------------
 
 
+def _assert_fenced_handback(name, d):
+    """The handback is fenced data written by an agent, never bare text."""
+    if name == "opencode-run":  # its shipped stream rules carry no text: nothing to hand back
+        assert d.handback == ""
+        return
+    assert d.handback.startswith('<ddflow-record kind="handback"')
+    assert d.handback.endswith("</ddflow-record>") and 'trust="agent"' in d.handback
+    assert f'by="{name}"' in d.handback and "tests pass" in d.handback
+
+
 @EVERY
 def test_a_clean_pair_end_to_end(name, control, tmp_path):
     fam = L.load(name)
@@ -142,11 +152,7 @@ def test_a_clean_pair_end_to_end(name, control, tmp_path):
     assert rows and all(
         r["delegated_by"] == control.id and r["worked_by"]["harness"] == name for r in rows
     )
-    # the handback is fenced data written by an agent, and the control decides from the record
-    if name != "opencode-run":  # its shipped stream rules carry no text: nothing to hand back
-        assert d.handback.startswith('<ddflow-record kind="handback"')
-        assert d.handback.endswith("</ddflow-record>") and 'trust="agent"' in d.handback
-        assert f'by="{name}"' in d.handback and "tests pass" in d.handback
+    _assert_fenced_handback(name, d)
     assert d.write_audit == expect["write_audit"]
     assert control.decide(d) == (
         "accept" if d.write_audit == "paths" else "accept_after_diff_check"
