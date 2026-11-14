@@ -15,10 +15,10 @@ blocks the refresh for good. It is an honest-collision guard like the lease, not
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..infra import worktree as W
 from ..infra.fsio import atomic_write, file_lock
@@ -73,7 +73,7 @@ def _load(repo: Path) -> Owner | None:
 def read(repo: Path, cfg: Config, now: float | None = None) -> Owner | None:
     """The live owner of the refresh, or None (no record, or one past its ttl)."""
     held = _load(repo)
-    if held is None or held.expired(time.time() if now is None else now):
+    if held is None or held.expired(CLOCK.wall() if now is None else now):
         return None
     return held
 
@@ -104,7 +104,7 @@ def acquire(
     """Take the refresh for ``owner``, or say who has it. The owner coming back to its own
     refresh takes it again (main may have moved while it waited for an approval): the record
     follows the new commit and restarts its ttl."""
-    when = time.time() if now is None else now
+    when = CLOCK.wall() if now is None else now
     path = Path(repo) / FILE
     with file_lock(path.with_suffix(".lock"), 30):
         held = read(repo, cfg, when)
