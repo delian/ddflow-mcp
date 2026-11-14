@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=cc632208954a -->
-<details><summary>All 768 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=cd015498e7f0 -->
+<details><summary>All 771 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -924,6 +924,8 @@ long default is left to `ddflow config --explain`.
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
 | `baseline.keep` | `14` |  |
+| `baseline.source` | `"recorded"` | `recorded` \| `off` |
+| `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -1184,6 +1186,7 @@ long default is left to `ddflow config --explain`.
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.endpoint_slots` | `1` |  |
 | `lanes.slot_wait_s` | `600` |  |
 | `lanes.release_mode` | `"flag"` | `off` \| `flag` \| `auto` |
