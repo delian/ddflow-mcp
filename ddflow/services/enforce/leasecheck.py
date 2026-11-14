@@ -9,6 +9,7 @@ import shlex
 import time
 from pathlib import Path
 
+from ...adapters import git as G
 from ...config import Config
 from ...core import clock
 from ...core.admission import new_file_globs
@@ -18,7 +19,6 @@ from ...core.globs import inside as path_in_glob
 from ...core.model import Lease, fold
 from ...core.outcome import FAIL, OK, Verdict
 from ...core.schedule import is_shared, shared_globs
-from ...infra import git as G
 from ...infra import proc as P
 from ...infra import worktree as W
 from ...infra.log import EventLog

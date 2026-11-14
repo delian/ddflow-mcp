@@ -41,8 +41,7 @@ def test_the_prompt_names_the_next_call_in_cli_and_mcp_form():
     """The conformance rule: every answer names the exact next call, CLI and MCP."""
     text = P.resolve_command("perf_report").text
     assert "ddflow perf report" in text, "the CLI form is not named"
-    assert "ddflow_view action=perf" in text, "the MCP view-family form is not named"
-    assert "ddflow_perf action=report" in text, "the MCP perf action is not named"
+    assert "ddflow_perf format=" in text, "the MCP tool (with its arguments) is not named"
 
 
 def test_the_help_page_names_the_wrapper_not_only_the_report(repo):

@@ -88,6 +88,8 @@ def test_the_freeze_ratchet_must_exist_and_hold(repo):
 
 
 def test_brief_must_print_something(repo):
+    # `brief/next answer` asks nothing of a repo never adopted (Ba126c86130): adopt it first.
+    _write(repo, ".ddflow/events/.keep", "")
     check = _check(V.verify(repo, suite=False), "brief/next answer")
     assert check.outcome == "passed" and "line(s)" in check.detail
 
@@ -150,6 +152,7 @@ def test_brief_and_next_run_this_trees_code_whatever_interpreter_started_us(repo
     monkeypatch.setattr(V.P, "capture", fake_capture)
     monkeypatch.setenv("PYTHONPATH", "/elsewhere")
     monkeypatch.chdir(repo)
+    (repo / ".ddflow").mkdir()  # an adopted repo: a bare one is not asked (Ba126c86130)
     assert V._answers(Path(".")).outcome == "passed"
     root = str(Path(V.__file__).resolve().parents[2])
     assert len(seen) == 2

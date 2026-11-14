@@ -39,6 +39,7 @@ from ..infra import harness_identity as HI
 from ..infra import worktree as W
 from ..infra.log import EventLog
 from . import autoorder as AOS
+from . import gates as G
 from . import jobs as JOBS
 from . import leasebreak as LB
 from . import leases as L
@@ -288,6 +289,29 @@ def _ahead(repo: Path, base: str, branch: str) -> int:
         return -1
 
 
+def _still_owned(lease, now: float, cfg, check: Alive) -> bool:
+    """Whether a lane still has the item: a live lease, or a lapsed one whose holder is
+    provably alive (lapsed_alive: resume_own, not ready-to-land)."""
+    if lease is None:
+        return False
+    return lease.live(now, cfg.lease.grace_s) or check(lease.holder)[0] is True
+
+
+def _owed_gates(it, cfg) -> tuple[str, ...]:
+    """The required gates this item has not satisfied yet, in pipeline order."""
+    required = G.required_gates(cfg)
+    return tuple(
+        g for g in G.pipeline_for(it, cfg) if g in required and not it.gate_satisfied(g, True)
+    )
+
+
+def _merge_in_flight(repo: Path, it) -> bool:
+    """A worktree whose merge is in flight is MERGE_INTERRUPTED, not ready to land: two
+    detectors must not disagree about one item."""
+    wt = W.load_path(repo, it.worktree) if it.worktree else None
+    return wt is not None and wt.exists() and W.merging(wt) is True
+
+
 def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> list[H.Ready]:
     """Items that finished their gates but never merged (research row b): their lane is
     dropped (lapsed or released), work sits ahead of the base, and only ``merge`` (or
@@ -298,31 +322,19 @@ def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> lis
     for i, it in st.items.items():
         if it.removed or it.terminal or not it.branch:
             continue
-        lease = it.lease
-        if lease is not None and lease.live(now, cfg.lease.grace_s):
-            continue  # still working it: not "finished, forgotten"
-        if lease is not None and check(lease.holder)[0] is True:
-            continue  # holder alive (lapsed_alive): resume_own, not ready-to-land
+        if _still_owned(it.lease, now, cfg, check):
+            continue  # still working it, or its holder is alive: not "finished, forgotten"
         if it.gate_outcome("merge") == "passed":
             continue  # already merged: the landed case, not the ready-to-land one
         ahead = _ahead(repo, _base(cfg, repo), it.branch)
         if ahead <= 0:
             continue
-        from . import gates as G
-
-        required = G.required_gates(cfg)
-        missing = tuple(
-            g for g in G.pipeline_for(it, cfg) if g in required and not it.gate_satisfied(g, True)
-        )
+        missing = _owed_gates(it, cfg)
         # Ready to land only when nothing but `merge` is owed: work beyond merge means the
         # lane is not finished, so proposing it to land is wrong (research row b).
-        if any(g != "merge" for g in missing):
+        if any(g != "merge" for g in missing) or _merge_in_flight(repo, it):
             continue
-        # A worktree whose merge is in flight is MERGE_INTERRUPTED, not ready to land: two
-        # detectors must not disagree about one item.
-        wt = W.load_path(repo, it.worktree) if it.worktree else None
-        if wt is not None and wt.exists() and W.merging(wt) is True:
-            continue
+        lease = it.lease
         out.append(H.Ready(i, lease.holder if lease else "(none)", ahead, missing, it.branch))
     return out
 
