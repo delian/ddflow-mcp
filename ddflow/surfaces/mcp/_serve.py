@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from pathlib import Path
@@ -50,10 +51,8 @@ def serve(
     # tell it is newer than every pid recorded before it (orphan-recovery.md rows d/e).
     # Best-effort only -- a machine without /proc reports "unknown", never a fake "no
     # reboot", and a failure to write must never corrupt the protocol stream.
-    try:
+    with contextlib.suppress(OSError):  # observe_boot swallows everything else itself
         observe_boot(repo)
-    except Exception:
-        pass
     # A real stdio session reads its own descriptor, so a re-exec loses no request.
     inp = stdin or _upgrade.stdio_lines()
     outp = stdout or sys.stdout
