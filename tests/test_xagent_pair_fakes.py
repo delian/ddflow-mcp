@@ -84,7 +84,8 @@ def test_each_fixture_says_whether_it_was_recorded(name):
         isinstance(meta["recorded"], bool) and meta["source"] and date.fromisoformat(meta["date"])
     )
     if meta["recorded"]:
-        assert meta["version"] not in ("", "unversioned")  # a recording names the agent's version
+        assert isinstance(meta["version"], str)  # a recording names the agent's version
+        assert meta["version"].strip() not in ("", "unversioned")
     else:
         assert meta["version"] == "unversioned"
 
@@ -339,6 +340,7 @@ def test_a_written_path_is_resolved_before_it_is_called_inside_the_worktree():
 
     seen = [tool("/work/lane/a.py"), tool("/work/lane/../etc/passwd"), tool("/work/lane-b/x")]
     assert L.outside(seen, "/work/lane") == ["/work/lane/../etc/passwd", "/work/lane-b/x"]
+    assert L.outside([tool("/etc/passwd")], "/") == []  # the root worktree holds every path
 
 
 @EVERY
@@ -368,6 +370,18 @@ def test_dropping_the_final_line_keeps_the_parsed_objects_aligned():
     assert len(s.lines) == len(s.objs)
     s.rewrite("cost", F._scale)
     assert not any('"result"' in ln for ln in s.lines)
+
+
+def test_a_bounded_tee_counts_what_it_evicts_so_an_audit_is_never_called_whole():
+    class Driver:
+        capabilities = frozenset()
+
+        def events(self, h, idle_s=None):
+            yield from range(5)
+
+    tee = L._Tee(Driver(), 2)
+    assert list(tee.events(None)) == [0, 1, 2, 3, 4]
+    assert (tee.lost, list(tee.seen)) == (3, [3, 4])
 
 
 @EVERY
@@ -403,6 +417,7 @@ def test_an_acp_pair_carries_the_same_record_as_the_others(control):
     assert "Edited src/a.py; tests pass." in d.handback and d.handback.startswith("<ddflow-record")
     rows = d.attributed()
     assert rows and all(r["delegated_by"] == control.id for r in rows)
+    assert all(r["worked_by"]["harness"] == "acp" and r["worked_by"]["version"] for r in rows)
     assert next(r["event"] for r in rows) == "started" and rows[-1]["fields"] == {
         "status": "end_turn"
     }

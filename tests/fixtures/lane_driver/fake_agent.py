@@ -60,6 +60,7 @@ for raw in open(rec):
     sys.stdout.write(line)
     sys.stdout.flush()
 if "--loop" in a:
+    line = line if line.endswith("\n") else line + "\n"
     while True:  # until the control stops it
         sys.stdout.write(line)
         sys.stdout.flush()

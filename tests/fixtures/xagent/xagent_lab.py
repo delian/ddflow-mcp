@@ -174,10 +174,12 @@ class _Tee:
 
     def __init__(self, driver: Any, keep: int) -> None:
         self._d, self.seen = driver, deque(maxlen=max(1, keep))  # as bounded as the driver's buffer
+        self.lost = 0  #: events evicted from ``seen``: counted, so an audit is never called whole
         self.capabilities = driver.capabilities
 
     def events(self, h: Any, idle_s: float | None = None) -> Any:
         for ev in self._d.events(h, idle_s):
+            self.lost += len(self.seen) == self.seen.maxlen
             self.seen.append(ev)
             yield ev
 
@@ -233,7 +235,7 @@ def terminal_status(fam: Family, events: list[Any]) -> str | None:
 
 def outside(events: list[Any], worktree: str) -> list[str]:
     """Written paths that resolve outside ``worktree`` (a ``..`` is resolved first)."""
-    root = posixpath.normpath(worktree) + "/"
+    root = posixpath.normpath(worktree).rstrip("/") + "/"
     return [
         str(e.fields["path"])
         for e in events
@@ -326,7 +328,7 @@ def run_pair(
         st = driver.status(h)
     finally:
         driver.stop(h)
-    d.events, d.skipped, d.dropped = list(tee.seen), st.skipped, st.dropped
+    d.events, d.skipped, d.dropped = list(tee.seen), st.skipped, st.dropped + tee.lost
     d.exit_code, d.exit_meaning = st.exit_code, st.exit_meaning
     d.cap_verdict = verdict[0].outcome if verdict else ""
     finish(
@@ -456,7 +458,7 @@ def run_acp(control: FakeControl, fam: Family, scenario: str = "ok") -> Delegati
     finish(d, fam, d.events, f"acp-{scenario}", "/work/lane", None, "exited")
     unanswered = [t for t, chosen in res.permissions if not chosen]
     if unanswered and not d.stopped_by:
-        d.reason = f"permission unanswered: {unanswered[0]}"
+        d.status, d.reason = "needs-input", f"permission unanswered: {unanswered[0]}"
     client.close()
     return d
 
@@ -472,8 +474,16 @@ def _acp_events(fam: Family, res: Any, *, started: str) -> list[Any]:
             fields: dict[str, Any] = {"tokens": raw.get("used")}
             kind = "usage"
         elif e.kind == "tool":
-            locs = raw.get("locations") or [{}]
-            fields, kind = {"name": e.text, "path": locs[0].get("path", "")}, "tool"
+            for loc in raw.get("locations") or [{}]:  # one tool event per written location
+                out.append(
+                    LaneEvent(
+                        len(out) + 1,
+                        fam.name,
+                        "tool",
+                        {"name": e.text, "path": loc.get("path", "")},
+                    )
+                )
+            continue
         else:
             fields, kind = ({"text": e.text} if e.kind == "message" else {}), "settled"
             if not fields:
