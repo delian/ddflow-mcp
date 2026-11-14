@@ -136,7 +136,14 @@ def test_snapshot_held_must_be_exact_files():
     # lock lazy acquisition removes).
     with pytest.raises(ValueError):
         hooksnap._lease(
-            {"holder": "a", "globs": [], "renewed_at": 0, "ttl_s": 1, "mode": "lazy", "held": ["ddflow/**"]}
+            {
+                "holder": "a",
+                "globs": [],
+                "renewed_at": 0,
+                "ttl_s": 1,
+                "mode": "lazy",
+                "held": ["ddflow/**"],
+            }
         )
 
 
