@@ -188,3 +188,4 @@
 {"agent":"lane-cn-manifest","data":{"at":1794692906.4560697,"holder":"lane-cn-manifest"},"id":"e2f99bba02ddc4530e641dc32","kind":"lease.renewed","lamport":202095,"schema":1,"subject":"CN-manifest","ts":"2026-11-14T21:48:26.680315Z"}
 {"agent":"lane-cn-manifest","data":{"at":1794693806.7424922,"holder":"lane-cn-manifest"},"id":"e01b4d2d852684bdd758e41cb","kind":"lease.renewed","lamport":202161,"schema":1,"subject":"CN-manifest","ts":"2026-11-14T22:03:26.985067Z"}
 {"agent":"lane-cn-manifest","data":{"at":1794694706.2172816,"holder":"lane-cn-manifest"},"id":"e1ea47fa83b798a2cacd9d9bc","kind":"lease.renewed","lamport":202261,"schema":1,"subject":"CN-manifest","ts":"2026-11-14T22:18:26.383891Z"}
+{"agent":"lane-cn-manifest","data":{"at":1794695605.1463845,"holder":"lane-cn-manifest"},"id":"e339bf60c5cb82950dc633c57","kind":"lease.renewed","lamport":202353,"schema":1,"subject":"CN-manifest","ts":"2026-11-14T22:33:25.315151Z"}
