@@ -1,13 +1,17 @@
 """A fake coding agent: replays a recording of stdout lines, then exits with a recorded code.
 
 usage: fake_agent.py RECORDING [--exit N] [--stderr TEXT] [--hang] [--child PIDFILE]
-         [--echo-env NAME] [--read-stdin] [--pwd-home]
+         [--echo-env NAME] [--read-stdin] [--pwd-home] [--sse-unframe] [--ignore-int]
 Lines of RECORDING go to stdout as they are; ``--hang`` then sleeps until killed;
 ``--child`` first starts a grandchild that records its pid (to test group cleanup).
+``--sse-unframe`` replays only the ``data:`` payloads of a server-sent-events recording, one per
+line (a stand-in for the SSE reader of an HTTP transport); ``--ignore-int`` makes SIGINT a
+no-op, an agent that does not honour an interrupt (cancel must escalate to a stop).
 """
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -44,7 +48,13 @@ if echo:
     print(json.dumps({"type": "env", "value": os.environ.get(echo, "<unset>")}), flush=True)
 if "--pwd-home" in a:
     print(json.dumps({"type": "home", "home": os.environ.get("HOME")}), flush=True)
-for line in open(rec):
+if "--ignore-int" in a:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+unframe = "--sse-unframe" in a
+for raw in open(rec):
+    if unframe and not raw.startswith("data:"):
+        continue
+    line = raw[5:].strip() + "\n" if unframe else raw
     sys.stdout.write(line)
     sys.stdout.flush()
 if err:

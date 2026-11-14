@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lab.fixture_max_age_months"
+new = "6"
+why = "The pair lab flags a worker-stream fixture older than this many whole months for re-recording (XA-pair-fakes)."
+impact = "additive"

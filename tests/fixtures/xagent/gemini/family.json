@@ -1,0 +1,132 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the gemini-cli headless doc (-p --output-format stream-json); not a capture"
+  },
+  "family": "gemini",
+  "framing": "jsonl",
+  "launch_hint": "gemini -p --output-format stream-json --model {model}",
+  "requested_model": "gemini-2.5-flash",
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id",
+        "model": "model"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "tool_use"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "tool_name",
+        "path": "parameters.file_path"
+      }
+    },
+    {
+      "when": {
+        "path": "role",
+        "equals": "assistant"
+      },
+      "emit": "settled",
+      "fields": {
+        "text": "content"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "status",
+        "tokens": "stats.total_tokens",
+        "tokens_in": "stats.input_tokens",
+        "tokens_out": "stats.output_tokens"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "error"
+      },
+      "emit": "error",
+      "fields": {
+        "message": "message"
+      }
+    }
+  ],
+  "exit_codes": {
+    "42": "input_error",
+    "53": "turn_limit"
+  },
+  "success_statuses": [
+    "success"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "join",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "gm-sess-1",
+          "model": "gemini-2.5-flash"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "write_file",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "Edited src/a.py; "
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "tests pass."
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "success",
+          "tokens": 1530,
+          "tokens_in": 1400,
+          "tokens_out": 130
+        }
+      ]
+    ],
+    "skipped": 2,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": 1530,
+      "tokens_in": 1400,
+      "tokens_out": 130,
+      "basis": "tokens_only"
+    },
+    "model_served": "gemini-2.5-flash",
+    "hidden_model": false,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}

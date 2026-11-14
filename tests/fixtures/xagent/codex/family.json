@@ -1,0 +1,119 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the non-interactive docs (codex exec --json); not a capture"
+  },
+  "family": "codex",
+  "framing": "jsonl",
+  "launch_hint": "codex exec --json --model {model}",
+  "requested_model": "gpt-5-codex",
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "thread.started"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "thread_id"
+      }
+    },
+    {
+      "when": {
+        "path": "item.type",
+        "equals": "file_change"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "item.type",
+        "path": "item.changes.0.path"
+      }
+    },
+    {
+      "when": {
+        "path": "item.type",
+        "equals": "agent_message"
+      },
+      "emit": "settled",
+      "fields": {
+        "text": "item.text"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "turn.completed"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "type",
+        "tokens_in": "usage.input_tokens",
+        "tokens_out": "usage.output_tokens"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "turn.failed"
+      },
+      "emit": "error",
+      "fields": {
+        "message": "error.message"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "turn.completed"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "cx-thread-1"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "file_change",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "Edited src/a.py; tests pass."
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "turn.completed",
+          "tokens_in": 24763,
+          "tokens_out": 122
+        }
+      ]
+    ],
+    "skipped": 4,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": 24885,
+      "tokens_in": 24763,
+      "tokens_out": 122,
+      "basis": "tokens_only"
+    },
+    "model_served": "unknown",
+    "hidden_model": true,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}

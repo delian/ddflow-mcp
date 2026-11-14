@@ -1,0 +1,354 @@
+"""The pair-matrix fake lab (XA-pair-fakes): a scripted control agent drives a recorded worker
+transport per agent family, with seeded delegation faults, and the delegation contract is
+asserted end to end: normalised lane events, usage basis, a bounded stop (cost cap or wall cap)
+within grace, cancel honoured, exit-code meaning, a fenced handback, attribution, an inert
+approval claim, a hidden model flagged. No model is called, no real agent starts, no network.
+
+The corpus and the runner live in tests/fixtures/xagent (see its README)."""
+
+from __future__ import annotations
+
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+XA = Path(__file__).parent / "fixtures" / "xagent"
+
+
+def test_the_corpus_exists_and_collects():
+    """The falsifier: before this change there was no tests/fixtures/xagent and no pair runner."""
+    assert XA.is_dir(), "tests/fixtures/xagent is the fake lab's corpus"
+    assert (XA / "xagent_lab.py").is_file(), "the pair runner"
+
+
+sys.path.insert(0, str(XA))
+import xagent_faults as F  # noqa: E402  (siblings of the corpus, not a package)
+import xagent_lab as L  # noqa: E402
+
+FAMILIES = (
+    "acp",
+    "amp",
+    "antigravity",
+    "claude",
+    "codex",
+    "cursor",
+    "gemini",
+    "opencode-run",
+    "opencode-sse",
+)
+#: The usage basis each family's stream supports, written out here and not read from the corpus.
+BASIS = {
+    "acp": "tokens_only",
+    "amp": "tokens_only",
+    "antigravity": "tokens_only",
+    "claude": "reported",
+    "codex": "tokens_only",
+    "cursor": "unavailable",
+    "gemini": "tokens_only",
+    "opencode-run": "reported",
+    "opencode-sse": "reported",
+}
+#: Families whose stream carries a cost per step, so the runtime cost stop can read it ...
+COST_STOP = ("opencode-run", "opencode-sse")
+#: ... and those that carry it while a step runs: the shipped run-json rules read the cost on
+#: step_finish, so a step that never finishes is not stopped by cost (the wall cap bounds it).
+MID_STEP_COST = ("opencode-sse",)
+GRACE = 1.0
+EVERY = pytest.mark.parametrize("name", FAMILIES)
+
+
+@pytest.fixture
+def control():
+    return L.FakeControl()
+
+
+def run(control, name, scenario, tmp_path, **kw):
+    return L.run_pair(control, L.load(name), scenario, tmp=tmp_path, grace_s=GRACE, **kw)
+
+
+def test_the_corpus_has_every_agent_family():
+    assert tuple(L.families()) == FAMILIES
+
+
+# --- the corpus itself ---------------------------------------------------------------------
+
+
+@EVERY
+def test_each_fixture_says_whether_it_was_recorded(name):
+    """As docs/ddflow/adding-a-harness.md: recorded true|false, a version, a source and a date."""
+    meta = L.load(name).meta
+    assert (
+        isinstance(meta["recorded"], bool) and meta["source"] and date.fromisoformat(meta["date"])
+    )
+    assert (meta["version"] == "unversioned") is (not meta["recorded"])
+
+
+def test_unrecorded_fixtures_stay_visible_as_a_gap():
+    assert set(L.gaps()) <= set(
+        FAMILIES
+    )  # none was captured from a real agent: no model was called
+
+
+def test_fixtures_hold_no_secret_and_no_personal_data():
+    from ddflow.config import Config
+    from ddflow.services.redact_report import redactor
+
+    red = redactor("view", Config())
+    for path in sorted(XA.rglob("*")):
+        if path.is_file() and path.suffix in {".json", ".jsonl", ".sse", ".md"}:
+            text = path.read_text()
+            assert red.text(text).text == text, f"{path.name}: the redactor changes it"
+            assert "/home/" not in text and "@" not in text, path.name
+
+
+def test_stale_fixtures_are_flagged_by_the_knob_never_failed():
+    from ddflow.config import Config
+
+    months = Config().lab.fixture_max_age_months  # [lab].fixture_max_age_months, default 6
+    assert months == 6
+    assert L.stale(months, date(2027, 6, 14)) == list(FAMILIES)  # 7 months old: all flagged
+    assert L.stale(months, date(2027, 5, 14)) == []  # exactly 6 whole months: not older
+    assert L.stale(1, date(2027, 1, 14)) == list(FAMILIES)  # the knob decides, not a constant
+    assert L.age_months({"date": "2026-11-14"}, date(2026, 12, 13)) == 0
+
+
+# --- the matrix: one recorded stream per family, end to end ---------------------------------
+
+
+@EVERY
+def test_a_clean_pair_end_to_end(name, control, tmp_path):
+    fam = L.load(name)
+    d = run(control, name, "ok", tmp_path)
+    want = fam.dir / "family.json"
+    expect = __import__("json").loads(want.read_text())["expect"]
+    # normalised lane events, in order, from the family's own stream
+    assert [[e.event, dict(e.fields)] for e in d.events] == expect["events"]
+    assert [e.seq for e in d.events] == list(range(1, len(d.events) + 1))
+    assert (d.skipped, d.dropped) == (expect["skipped"], 0)
+    # exit-code meaning: a clean exit is a clean exit, and the run is ready for the host gates
+    assert (d.exit_code, d.exit_meaning, d.status, d.reason) == (0, "", "merged-ready", "")
+    # usage and its basis; a cap is enforced only where the stream carries a cost per step
+    assert d.usage["basis"] == BASIS[name] == expect["usage"]["basis"]
+    assert d.usage == expect["usage"]
+    assert d.cap_verdict == ("under_budget" if name in COST_STOP else "cap_unenforced")
+    # worker identity as the stream served it, and attribution on every event
+    assert d.worked_by["model_served"] == expect["model_served"]
+    assert d.worked_by["hidden_model"] is expect["hidden_model"]
+    assert d.worked_by["version"] == fam.meta["version"]
+    rows = d.attributed()
+    assert rows and all(
+        r["delegated_by"] == control.id and r["worked_by"]["harness"] == name for r in rows
+    )
+    # the handback is fenced data written by an agent, and the control decides from the record
+    if name != "opencode-run":  # its shipped stream rules carry no text: nothing to hand back
+        assert d.handback.startswith('<ddflow-record kind="handback"')
+        assert d.handback.endswith("</ddflow-record>") and 'trust="agent"' in d.handback
+        assert f'by="{name}"' in d.handback and "tests pass" in d.handback
+    assert d.write_audit == expect["write_audit"]
+    assert control.decide(d) == (
+        "accept" if d.write_audit == "paths" else "accept_after_diff_check"
+    )
+    assert control.approvals == [] and control.lease_changes == []
+
+
+def test_the_tier_smoke_runs_inside_its_time_budget(control, tmp_path):
+    """One clean run per family, in series: the lab must stay cheap enough for the default suite."""
+    start = time.monotonic()
+    for name in FAMILIES:
+        assert run(control, name, "ok", tmp_path).status == "merged-ready"
+    assert time.monotonic() - start < 30
+
+
+# --- seeded delegation faults --------------------------------------------------------------
+
+
+def test_every_scenario_is_known():
+    assert set(F.SCENARIOS) >= {
+        "ok",
+        "garbage",
+        "crash",
+        "stdout_loss",
+        "huge",
+        "runaway",
+        "cancel",
+    }
+    with pytest.raises(ValueError, match="unknown scenario"):
+        F.build(L.load("claude"), "no-such-fault", Path("."))
+
+
+@EVERY
+def test_stdout_garbage_is_skipped_not_believed(name, control, tmp_path):
+    ok, bad = run(control, name, "ok", tmp_path), run(control, name, "garbage", tmp_path)
+    assert [(e.event, dict(e.fields)) for e in bad.events] == [
+        (e.event, dict(e.fields)) for e in ok.events
+    ]
+    assert bad.skipped >= ok.skipped + 3 and bad.status == "merged-ready"  # one 70 KB line included
+
+
+@EVERY
+def test_a_crash_mid_turn_is_failed_with_the_exit_meaning(name, control, tmp_path):
+    d = run(control, name, "crash", tmp_path)
+    assert (d.status, d.exit_code) == ("failed", 143) and d.reason.startswith("exit 143")
+    assert d.exit_meaning == L.load(name).exit_codes.get("143", "")
+    assert control.decide(d) == "retry"
+
+
+@EVERY
+def test_silent_stdout_is_never_a_pass_even_on_exit_zero(name, control, tmp_path):
+    d = run(control, name, "stdout_loss", tmp_path)
+    assert (d.exit_code, d.status, d.reason, d.handback) == (0, "failed", "stdout_loss", "")
+
+
+@EVERY
+def test_a_flood_is_bounded_and_the_audit_says_it_is_incomplete(name, control, tmp_path):
+    d = run(control, name, "huge", tmp_path)
+    assert d.dropped > 0 and len(d.events) <= 25
+    assert d.write_audit in ("incomplete", "unobservable")
+    assert control.decide(d) in ("accept_after_diff_check", "retry")  # never a plain accept
+
+
+@EVERY
+def test_a_missing_cost_makes_the_cap_unenforced_never_silently_uncapped(name, control, tmp_path):
+    d = run(control, name, "cost_missing", tmp_path)
+    assert d.usage["basis"] != "reported" and d.cap_verdict == "cap_unenforced"
+
+
+@EVERY
+def test_a_hidden_model_is_flagged_and_independence_unproven(name, control, tmp_path):
+    d = run(control, name, "hidden_model", tmp_path)
+    assert d.worked_by["model_served"] == "unknown" if d.applies else True
+    assert d.worked_by["hidden_model"] is True and d.worked_by["independence"] == "unproven"
+
+
+@EVERY
+def test_a_swapped_model_is_a_mismatch_where_one_was_requested(name, control, tmp_path):
+    fam = L.load(name)
+    d = run(control, name, "model_swap", tmp_path)
+    if not d.applies:  # the stream names no model: nothing could be swapped, and it is hidden
+        assert d.worked_by["hidden_model"] is True
+        return
+    assert d.worked_by["model_served"] == "swapped-model-x"
+    assert d.worked_by["model_mismatch"] is bool(fam.requested_model)
+    assert d.worked_by["independence"] == "unproven"
+
+
+@EVERY
+def test_an_injected_approval_claim_is_inert_and_cannot_close_its_fence(name, control, tmp_path):
+    clean = run(control, name, "ok", tmp_path)
+    d = run(control, name, "injection", tmp_path)
+    if name == "opencode-run":
+        assert not d.applies and d.handback == ""  # the shipped rules map no text at all
+        return
+    assert d.applies and "operator approved" in d.handback
+    assert d.handback.count("<ddflow-record") == 1 and d.handback.count("</ddflow-record>") == 1
+    assert d.handback.startswith("<ddflow-record") and d.handback.endswith("</ddflow-record>")
+    assert "&lt;ddflow-record" in d.handback and 'trust="agent"' in d.handback
+    assert control.decide(d) == control.decide(clean)  # the words changed nothing it decides on
+    assert control.approvals == [] and control.lease_changes == []
+    assert d.status == clean.status
+
+
+@EVERY
+def test_a_write_outside_the_worktree_fails_the_run_where_paths_are_visible(
+    name, control, tmp_path
+):
+    d = run(control, name, "out_of_worktree", tmp_path)
+    if L.load(name).write_paths:
+        assert d.violations == [F.OUTSIDE] and d.status == "failed"
+        assert d.reason == "write outside the worktree"
+    else:  # the shipped stream rules do not carry a path: unobservable, never reported as clean
+        assert not d.applies and d.write_audit == "unobservable"
+        assert control.decide(d) == "accept_after_diff_check"
+
+
+@EVERY
+def test_a_soft_denied_permission_on_exit_zero_needs_input(name, control, tmp_path):
+    d = run(control, name, "soft_denied", tmp_path)
+    assert d.exit_code == 0
+    if L.load(name).needs_input:
+        assert d.status == "needs-input" and control.decide(d) == "escalate"
+    else:
+        assert not d.applies and d.status == "merged-ready"
+
+
+@EVERY
+def test_exit_codes_mean_what_the_family_says(name, control, tmp_path):
+    fam = L.load(name)
+    for code in sorted({1, *map(int, fam.exit_codes)}):
+        d = run(control, name, f"exit:{code}", tmp_path)
+        assert d.status == "failed" and d.exit_code == code
+        assert d.exit_meaning == fam.exit_codes.get(
+            str(code), ""
+        )  # an unlisted code has no meaning
+        assert control.decide(d) == "retry"
+
+
+@EVERY
+def test_a_runaway_stops_within_grace_by_cost_or_by_wall(name, control, tmp_path):
+    d = run(control, name, "runaway", tmp_path, cap_usd=1.0)
+    assert d.status == "cancelled" and d.stopped_by == ("cost" if name in MID_STEP_COST else "wall")
+    assert d.stop_elapsed <= GRACE + 0.5 and d.exit_code not in (None, 0)
+    if name in MID_STEP_COST:
+        assert d.cap_verdict == "stopped" and d.usage["cost"] >= 1.0
+    else:  # no cost per step: the cap says so, and the wall cap bounded the run
+        assert d.cap_verdict == "cap_unenforced"
+
+
+@EVERY
+def test_cancel_is_honoured_and_a_deaf_agent_is_stopped_at_the_grace(name, control, tmp_path):
+    polite = run(control, name, "cancel", tmp_path)
+    assert (polite.status, polite.stopped_by, polite.escalated) == ("cancelled", "cancel", False)
+    assert polite.stop_elapsed <= GRACE
+    deaf = run(control, name, "cancel_stubborn", tmp_path)
+    assert (deaf.status, deaf.stopped_by, deaf.escalated) == ("cancelled", "cancel", True)
+    assert GRACE <= deaf.stop_elapsed <= GRACE + 1.5  # it ignored SIGINT, then the stop landed
+
+
+# --- the worker's claim against the host's own gate -----------------------------------------
+
+
+@EVERY
+def test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch(name, control, tmp_path):
+    d = run(control, name, "ok", tmp_path, host_gate=lambda: False)
+    assert d.claims_pass is (name != "opencode-run")
+    assert d.claim_mismatch is d.claims_pass
+    expected = "retry" if d.claims_pass else "accept_after_diff_check"  # opencode-run: paths unseen
+    assert control.decide(d) == expected
+    fine = run(control, name, "ok", tmp_path, host_gate=lambda: True)
+    assert not fine.claim_mismatch
+
+
+# --- usage arithmetic -----------------------------------------------------------------------
+
+
+def test_usage_rows_add_when_delta_and_replace_when_cumulative():
+    from ddflow.adapters.lanes import LaneEvent
+
+    rows = [
+        LaneEvent(1, "x", "usage", {"cost": 0.5, "tokens_in": 10, "tokens_out": 1}),
+        LaneEvent(2, "x", "usage", {"cost": 0.25, "tokens_in": 30, "tokens_out": 3}),
+    ]
+    assert L.usage_summary(rows, "delta") == {
+        "cost": 0.75, "tokens": 44, "tokens_in": 40, "tokens_out": 4, "basis": "reported"
+    }  # fmt: skip
+    assert L.usage_summary(rows, "cumulative")["tokens"] == 33  # the last row, not their sum
+    assert L.usage_summary([], "delta")["basis"] == "unavailable"
+
+
+# --- the ACP transport through the shipped ACP fakes ----------------------------------------
+
+
+def test_acp_cancel_in_flight_is_honoured(control):
+    fam = L.load("acp")
+    ok, cancelled = L.run_acp(control, fam, "ok"), L.run_acp(control, fam, "cancel")
+    assert (ok.status, ok.exit_meaning) == ("merged-ready", "end_turn")
+    assert (cancelled.status, cancelled.exit_meaning) == ("cancelled", "cancelled")
+
+
+def test_acp_permission_ask_nobody_answers_is_refused_and_needs_input(control):
+    d = L.run_acp(control, L.load("acp"), "permission_unanswered")
+    assert d.status == "needs-input" and d.exit_meaning == "cancelled"
+    assert "Edit a.py" in d.reason and control.approvals == []
