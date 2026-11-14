@@ -86,7 +86,9 @@ def tokens_list(repo: Path, args: dict, agent: str = "") -> O.Outcome:
         f"{r['name']}  {r['role']}  {r['state']}  until {r['expires_at']}  ({r['id']}, by {r['by']})"
         for r in rows
     )
-    if notes := AU.disagreements(repo, AU.rows(st, everything=True)):
+    notes = AU.disagreements(repo, AU.rows(st, everything=True))
+    if notes:
         text = f"{text}\n" if text else text
         text += "\n".join(notes)
-    return O.ok("tokens.list", tokens=rows, text=text or "no tokens")
+    # `notes` is in the data too: a `--json` reader gets the disagreement, not only the text.
+    return O.ok("tokens.list", tokens=rows, notes=notes, text=text or "no tokens")
