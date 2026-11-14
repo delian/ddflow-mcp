@@ -28,6 +28,8 @@ from ..core.redact import redact_network
 from ..infra import fsio
 from ..services import harnessreg as HR
 from ..services import harnessv2 as H2
+from ..services.parity import catalog as CAT
+from ..services.parity import gap_tasks as GT
 from ..services.engines import probe as EP
 from ..services.engines.safety import EngineError
 
@@ -83,6 +85,22 @@ def _local_dir(repo: Path) -> Path:
     return Path(repo) / LOCAL_SUBDIR
 
 
+def new_agent_gaps() -> list[Any]:
+    """The parity tasks a freshly scaffolded agent produces (PAR-new-agent-flow).
+
+    The skeleton leaves every fact out, so every catalog row that NAMES descriptor
+    fields is answered ``unverified`` -- a gap -- and a row that names none is a
+    ddflow-side knob answered ``none`` (never a gap). The plan is the field-bearing
+    rows in the gap filing's order (in-agent features before orchestrator features, see
+    ``gap_tasks``), one entry per feature, deduped. Derived, never guessed.
+    """
+    rows = [r for r in CAT.load().rows if r.axis in ("in_agent", "orchestrator")]
+    ordered = [r for r in rows if r.axis == "in_agent"] + [
+        r for r in rows if r.axis == "orchestrator"
+    ]
+    return [r for r in ordered if r.descriptor_fields]
+
+
 def _find(repo: Path, target: str) -> Path | None:
     if target.endswith(".toml") or "/" in target:
         p = Path(target)
@@ -112,8 +130,17 @@ def harness_add(
     rank = max((h.rank for h in HR.load()), default=0) + RANK_STEP
     text = skeleton(hid, rank, family or PLACEHOLDER, title or hid)
     fsio.atomic_write(path, text)
-    msg = f"wrote {path}: every fact left out; next: ddflow harness lint {hid}"
-    return O.ok("harness_add", id=hid, file=str(path), message=_clean(msg))
+    gaps = new_agent_gaps()
+    in_agent = sum(1 for r in gaps if r.axis == "in_agent")
+    plan = [{"feature": r.feature, "axis": r.axis, "title": r.title} for r in gaps]
+    msg = (
+        f"wrote {path}: every fact left out; {GT.phase(hid)} parity: {len(gaps)} task(s) "
+        f"({in_agent} in_agent, {len(gaps) - in_agent} orchestrator) in the gap filing's "
+        f"descriptor-first order; next: ddflow harness lint {hid}"
+    )
+    return O.ok(
+        "harness_add", id=hid, file=str(path), phase=GT.phase(hid), parity=plan, message=_clean(msg)
+    )
 
 
 def _unknown_keys(raw: dict[str, Any]) -> list[str]:
