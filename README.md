@@ -876,8 +876,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=72ac14c005d1 -->
-<details><summary>All 751 knobs across 70 sections</summary>
+<!-- ddflow:begin README/knobs sha=82a6ead753ae -->
+<details><summary>All 766 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -914,6 +914,7 @@ long default is left to `ddflow config --explain`.
 | `approvals.expiry_warn_s` | `600` |  |
 | `approvals.policy` | `[]` |  |
 | `approvals.policy_max_uses` | `1` |  |
+| `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
 | `approvals.policy_unavailable_runs` | `3` |  |
 | `approvals.auto_approve_after_retries` | `0` |  |
 | `approvals.standing_window_s` | `3600` |  |
@@ -1022,6 +1023,8 @@ long default is left to `ddflow config --explain`.
 | `export.redact` | `true` |  |
 | `export.max_bytes` | `60000` |  |
 | `export.refresh` | `"off"` | `off` \| `merge` \| `phase_close` \| `docs_gate` |
+| `export.security_contact` | `""` |  |
+| `export.security_response_days` | `0` |  |
 | `export.tables` | `{}` |  |
 | `fasttrack.tiny_cold_max_source_lines` | `10` |  |
 | `flow.model` | `"trunk"` | `trunk` \| `gitflow` |
@@ -1303,6 +1306,14 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
+| `naming.scope` | `"global"` | `global` \| `host` \| `family` |
+| `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
+| `naming.max_length` | `48` |  |
+| `naming.rand_length` | `4` |  |
+| `naming.max_tries` | `32` |  |
+| `naming.host_length` | `12` |  |
+| `naming.host_label` | `""` |  |
 | `notify.channel` | `"terminal"` | `terminal` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.ask_channel` | `"harness"` | `harness` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.endpoints` | `{}` |  |
@@ -1463,6 +1474,8 @@ long default is left to `ddflow config --explain`.
 | `schedule.phase_full_suite` | `"require"` | `off` \| `require` \| `run` |
 | `schedule.auto_order` | `"propose"` | `off` \| `propose` \| `apply` |
 | `schedule.optimizer` | `"greedy-v1"` |  |
+| `schedule.order` | (long: see `ddflow config --explain`) |  |
+| `schedule.order_pin` | `[]` |  |
 | `schedule.bugs_first` | `true` |  |
 | `schedule.reserved_slots` | `0` |  |
 | `schedule.reserved_tags` | `["ddflow-gap"]` |  |
@@ -1535,6 +1548,8 @@ long default is left to `ddflow config --explain`.
 | `suites.agent_share` | `0.5` |  |
 | `suites.default_cost_s` | `600.0` |  |
 | `suites.cost_runs` | `20` |  |
+| `suites.failed_first` | `true` |  |
+| `suites.failed_first_max_ids` | `50` |  |
 | `suites.class_patterns` | (long: see `ddflow config --explain`) |  |
 | `swarm.w_critical` | `3.0` |  |
 | `swarm.w_fit` | `2.0` |  |
