@@ -507,8 +507,10 @@ def _file_conflict(
         ol = other.lease
         if ol is None or ol.holder == holder or not ol.live(now, cfg.lease.grace_s):
             continue
-        cover = ol.held if getattr(ol, "mode", "declared") == "lazy" else ol.globs
-        taken = next((f for f in files if any(_inside(f, g) for g in cover)), None)
+        if getattr(ol, "mode", "declared") == "lazy":
+            taken = next((f for f in files if f in (ol.held or ())), None)
+        else:
+            taken = next((f for f in files if any(_inside(f, g) for g in ol.globs)), None)
         if taken:
             return taken, ol.holder, other_id
     return None

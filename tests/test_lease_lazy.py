@@ -96,8 +96,10 @@ def test_acquire_files_refuses_a_file_another_live_lease_holds(repo):
 
 def test_hot_file_warning_names_directory_holding_hot_files():
     cfg = SimpleNamespace(locks=SimpleNamespace(hot_files=["ddflow/core/model.py"]))
-    # A directory glob holding every hot file warns with the list.
-    assert hot_file_warnings(cfg, ["ddflow/**"])
+    # A directory glob holding every hot file warns with the file name (not just anything)
+    # and the file-level alternative the amended acceptance promises.
+    every = hot_file_warnings(cfg, ["ddflow/**"])
+    assert any("ddflow/core/model.py" in w and "file-level" in w for w in every)
     # A concrete file glob is not a directory: no warning.
     assert hot_file_warnings(cfg, ["ddflow/core/model.py"]) == []
     # No configured hot file: no warning.
@@ -142,7 +144,7 @@ def test_lazy_acquire_conflict_is_a_refusal_not_a_crash(repo):
     # rubber_duck #5: a competing first write to a file another live LAZY lease already holds
     # is a REFUSAL naming the holder, not a fail-open "could not run" that lets the write in.
     run_cli(repo, "init")
-    run_cli(repo, "config", "locks.acquire", "lazy")[0] == 0
+    assert run_cli(repo, "config", "locks.acquire", "lazy")[0] == 0
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "dir/**")
     run_cli(repo, "task", "add", "T2", "--title", "t", "--globs", "dir/x.py")
     assert run_cli(repo, "claim", "T1", agent="a")[0] == 0

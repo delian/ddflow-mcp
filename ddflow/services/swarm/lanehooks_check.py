@@ -102,8 +102,10 @@ def _holder(repo: Path, agent: str, rel: str) -> str:
                 continue
             if now - float(lz.get("renewed_at", 0)) > int(lz.get("ttl_s", 0)) + snap.grace_s:
                 continue
-            cover = lz.get("held", []) if lz.get("mode") == "lazy" else lz.get("globs", [])
-            if any(inside(rel, g) for g in cover):
+            if lz.get("mode") == "lazy":
+                if rel in lz.get("held", []):
+                    return str(lz.get("holder", ""))
+            elif any(inside(rel, g) for g in lz.get("globs", [])):
                 return str(lz.get("holder", ""))
     except Exception:  # a holder hint is never worth stopping the refusal over
         return ""
@@ -179,7 +181,7 @@ def _lazy_verdict(
             outside.append(f"{raw} (outside the lane worktree)")
         elif _self_managed(rel) or any(inside(rel, g) for g in (*shared, *new_files)):
             continue
-        elif any(inside(rel, h) for h in held):
+        elif rel in held:
             continue
         elif _holder(repo, agent, rel):
             refused.append(rel)

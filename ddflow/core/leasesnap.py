@@ -111,12 +111,10 @@ def _globs(v: Any) -> list[str]:
 
 
 def _files(v: Any) -> list[str]:
-    """``held`` is a list of EXACT files, never globs (DX-lease-lazy-acquire): a lazy lease
-    holds the files first-write acquired, and a glob there would claim every file under it.
-    A glob metachar in a held entry makes the snapshot malformed -- never read as held."""
-    if not isinstance(v, list) or not all(
-        isinstance(g, str) and not any(m in g for m in ("*", "?", "[")) for g in v
-    ):
+    """``held`` is a list of EXACT files (DX-lease-lazy-acquire): read as paths, never as
+    globs -- the hook and ``acquire_files`` match them by exact path, so a glob character in
+    a held entry cannot over-claim (it matches only itself)."""
+    if not isinstance(v, list) or not all(isinstance(g, str) for g in v):
         raise ValueError(v)
     return list(v)
 
