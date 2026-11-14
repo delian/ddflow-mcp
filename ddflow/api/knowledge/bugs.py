@@ -9,19 +9,25 @@ from typing import Any
 
 import ddflow.api._dedupe as DD
 
+from ...adapters import git as GIT
 from ...core import globspec as GS
 from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
 from ...core.flow import FEATURE, branch_kind
 from ...core.model import ABANDONED, DONE, Item, fold
-from ...infra import git as GIT
 from ...services import reprobundle as RB
 from ...services.bug_globs import fix_task_globs
 from ...services.completion import fixes_of
 from ...services.items import TaskDraft, add_task
 from .._base import _load
-from .bug_list import BUG_SEVERITIES, SEVERITY_RANK, finish_bug_list, severity_rank  # noqa: F401
+from .bug_list import (  # noqa: F401
+    BUG_SEVERITIES,
+    SEVERITY_RANK,
+    bug_status,
+    finish_bug_list,
+    severity_rank,
+)
 from .bug_tags import found_tags
 
 BUG_SCOPES = ("project", "ddflow")

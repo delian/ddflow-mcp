@@ -69,6 +69,16 @@ class LanesConfig:
         10,
         doc="How many moves `ddflow lanes advise` prints, most urgent first (stopped lanes with unfinished work, then glob stalls, then idle lanes beside ready work).",
     )
+    idle_s: int = knob(
+        1800,
+        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags none.",
+        check=_whole,
+    )
+    coordinator_max_rows: int = knob(
+        15,
+        doc="Most rows each section of `ddflow lanes --coordinator` (suites, holders, approvals, ready phases, chain) prints; the cut says how many more there are. 0 prints every row.",
+        check=_whole,
+    )
     brief_notes: int = knob(
         3,
         doc="How many of a lane's most recent session notes `ddflow lanes brief` quotes, fenced as data, under 'Previous run'. 0 quotes none.",
@@ -97,6 +107,10 @@ class LanesConfig:
     pass_env: list[str] = knob(
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
+    )
+    stream_rules_dir: str = knob(
+        ".ddflow/streams.d",
+        doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
     )
     endpoint_slots: int = knob(
         1,

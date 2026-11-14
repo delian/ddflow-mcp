@@ -14,7 +14,7 @@ The actions, most valuable first:
   2. ``complete`` -- an item that merged but was never completed: record it;
   3. ``fill``     -- a ready item in `fill_order` order, one claim each.
 
-Refill stays the harness wave-driver's call (D-autofill-is-harness-pattern).
+Refill is advised here and performed by the control session (D-autodrive-answers).
 """
 
 from __future__ import annotations
