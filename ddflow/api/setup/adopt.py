@@ -100,6 +100,37 @@ def files_tree(repo: Path, called_from: Path | None) -> Path:
     return Path(top.out).resolve() if same else Path(repo)
 
 
+def _suspension(cfg, asked: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """`(agents to adopt, suspended ids, notes)` for the names asked (default: every agent).
+
+    A name that is no harness stays in `agents`, so `adopt` refuses it as before."""
+    off = sorted(HS.suspended_ids(cfg) & set(AGENT_TARGETS))
+    agents = [a for a in (asked or list(AGENT_TARGETS)) if a not in off]
+    return agents, off, HS.notes(sorted(set(off) & set(asked or AGENT_TARGETS)))
+
+
+def _refresh(tree: Path, plan: Adoption, off: list[str]) -> list[str]:
+    """The docs refresh, leaving suspended agents' files as they are and saying so where one
+    was adopted before."""
+    actions = refresh_docs(tree, docs_dir=plan.docs, plan=plan.plan, skip_agents=off)
+    return actions + HS.notes(sorted(set(off) & set(adopted_agents(tree, docs_dir=plan.docs))))
+
+
+def _nothing_to_adopt(tree: Path, paused: list[str]) -> O.Outcome:
+    """Only suspended agents were named: there is nothing to adopt, so nothing is written."""
+    data = {
+        "actions": paused,
+        "agents": [],
+        "tree": str(tree),
+        "companions_ready": [],
+        "companions_absent": [],
+        "text": "",
+    }
+    out = O.ok("setup", **data)
+    out.data["text"] = human.render(out)
+    return out
+
+
 def setup(
     repo: Path,
     plan: Adoption | None = None,
@@ -132,21 +163,15 @@ def setup(
     # says so instead (`[harness].suspended`, ZC-suspend). A name that is no harness stays
     # in the list so `adopt` refuses it as before.
     asked = csv_list(plan.agents)
-    off = HS.suspended_ids(cfg) & set(AGENT_TARGETS)
-    agents = [a for a in (asked or list(AGENT_TARGETS)) if a not in off]
-    paused = HS.notes(sorted(off & set(asked or AGENT_TARGETS)))
+    agents, off, paused = _suspension(cfg, asked)
     tree = files_tree(repo, called_from)
     if plan.refresh_docs:
         # Documents only: no init files, hooks, MCP launches or command files, and no
         # companion scan. Into the caller's tree like every committed file.
         try:
-            actions = refresh_docs(
-                tree, docs_dir=plan.docs, plan=plan.plan, skip_agents=sorted(off)
-            )
+            actions = _refresh(tree, plan, off)
         except ValueError as exc:
             return O.failed("setup", str(exc), actions=[], agents=[], text="")
-        # Said only where a suspended agent was adopted before: its files are left as they are.
-        actions += HS.notes(sorted(off & set(adopted_agents(tree, docs_dir=plan.docs))))
 
         data = {
             "actions": actions,
@@ -165,18 +190,7 @@ def setup(
         out.data["text"] = _human.render(out)
         return out
     if asked and not agents:
-        # Only suspended agents were named: there is nothing to adopt, so nothing is written.
-        data = {
-            "actions": paused,
-            "agents": [],
-            "tree": str(tree),
-            "companions_ready": [],
-            "companions_absent": [],
-            "text": "",
-        }
-        out = O.ok("setup", **data)
-        out.data["text"] = human.render(out)
-        return out
+        return _nothing_to_adopt(tree, paused)
     try:
         actions = adopt(
             tree,

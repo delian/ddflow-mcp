@@ -216,6 +216,16 @@ def verify(repo: Path) -> O.Outcome:
     return _verification("onboard.verify", suite=True, repo=repo)
 
 
+def _without_suspended(repo: Path, named: list[str]) -> tuple[list[str], list[str]]:
+    """`(agents to onboard, notes)`: a SUSPENDED harness (`[harness].suspended`) is neither
+    offered nor changed, it is said."""
+    off = HSU.suspended_ids(Config.load(repo))
+    return (
+        [w for w in named if w not in off],
+        HSU.notes([w for w in named if w in off and HR.get(w) is not None]),
+    )
+
+
 def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O.Outcome:
     """Onboard the named agents (default: every one this project was adopted for): report
     whether the server is registered (``ddflow adopt`` registers it), approve it where the
@@ -223,10 +233,7 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
     which level that is. Proposes unless ``apply``; ``apply`` fails while any step is open."""
     adopted = set(AD.adopted_agents(repo))
     named = list(accept) or [h.id for h in HR.load() if h.id in adopted]
-    # A SUSPENDED harness (`[harness].suspended`) is neither offered nor changed: said, not done.
-    off = HSU.suspended_ids(Config.load(repo))
-    want = [w for w in named if w not in off]
-    paused = HSU.notes([w for w in named if w in off and HR.get(w) is not None])
+    want, paused = _without_suspended(repo, named)
     unknown = [w for w in want if HR.get(w) is None]
     if unknown:
         return O.failed(

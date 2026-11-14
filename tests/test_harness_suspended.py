@@ -148,3 +148,25 @@ def test_suspended_helpers(repo):
     assert HS.split(["claude", "glm"], cfg) == (["claude"], ["glm"])
     assert "[harness].suspended" in HS.note("glm")
     assert HS.default_suspended() == frozenset({"glm"})
+
+
+def test_onboard_harness_says_suspended_and_does_nothing(repo):
+    rc, out, err = run_cli(repo, "onboard", "harness", "--accept", "glm", "--apply")
+    assert rc == 0, out + err
+    assert "support is suspended" in out
+    assert not (repo / ".zcode").exists()
+
+
+def test_the_docs_refresh_leaves_a_suspended_agents_delta_alone(repo):
+    """An earlier adopt left the ZCode delta note; a refresh must not rewrite it."""
+    assert run_cli(repo, "adopt", "--agents", "claude")[0] == 0
+    delta = repo / "docs/ddflow/drivers/deltas/zcode-glm.md"
+    delta.write_text("# an old copy of the ZCode delta\n")
+    rc, out, err = run_cli(repo, "adopt", "--refresh-docs")
+    assert rc == 0, out + err
+    assert delta.read_text() == "# an old copy of the ZCode delta\n"
+    assert "support is suspended" in out
+    # resumed, the same refresh rewrites it again
+    assert run_cli(repo, "harness", "resume", "glm")[0] == 0
+    assert run_cli(repo, "adopt", "--refresh-docs")[0] == 0
+    assert delta.read_text() != "# an old copy of the ZCode delta\n"
