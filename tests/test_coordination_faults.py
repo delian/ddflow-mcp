@@ -290,6 +290,14 @@ def test_a_duplicate_launch_is_refused_by_the_slot_before_any_process_or_home(
     starts = []
     real_start = driver.start
     monkeypatch.setattr(driver, "start", lambda sp: starts.append(sp.name) or real_start(sp))
+    homes: list[Path] = []
+    real_unused = lh.fsio.unused_dir
+
+    def tracked(prefix):
+        homes.append(real_unused(prefix))
+        return homes[-1]
+
+    monkeypatch.setattr(lh.fsio, "unused_dir", tracked)
     held: list = []
     try:
         one, slots = LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
@@ -302,7 +310,7 @@ def test_a_duplicate_launch_is_refused_by_the_slot_before_any_process_or_home(
         else:  # not refused: keep the handle so the cleanup below stops it, then fail
             held.append(extra)
             pytest.fail("the duplicate launch was not refused by the endpoint slot")
-        assert starts == ["dup"]  # refused before a second process or home was made
+        assert starts == ["dup"] and len(homes) == 1  # no second process, no second home
         home = Path(one.private[0])
         assert driver.stop(one).ok
         slots.close()
