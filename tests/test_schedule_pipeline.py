@@ -158,9 +158,10 @@ def test_a_phase_dependency_expands_to_the_open_tasks_below_it():
     u = _it("P2.U", parent="P2")
     plan = chains(_state(p1, t1, t2, p2, u), Config())
     # P2.U inherits P2's dependency on P1: it follows both open tasks below P1, in one lane
-    assert _ids(plan) == [["P1.T1", "P1.T2", "P2.U"]]
-    assert plan.chains[0].links[-1].reasons == ["needs:P1.T1", "needs:P1.T2"]
-    assert plan.chains[0].waits_on == []
+    # (the later task is its predecessor in the chain; the other task's chain comes first)
+    assert _ids(plan) == [["P1.T1"], ["P1.T2", "P2.U"]]
+    assert plan.chains[1].links[0].reasons == ["needs:P1.T2"]
+    assert plan.chains[1].after == ["c1"] and plan.chains[1].waits_on == []
 
 
 # -- what the order and the edges are -------------------------------------------------------
@@ -187,7 +188,9 @@ def test_order_is_wave_then_bugs_first_then_priority_then_id():
         _it("dep", globs=["s/d"], needs=["w1"], priority=0),
     )
     plan = chains(st, Config())
-    assert _ids(plan) == [["bug", "w1", "hi", "lo", "dep"]]
+    # `hi` extends the hub's chain; `lo` and `dep` only follow the hub: each its own lane after it
+    assert _ids(plan) == [["bug", "w1", "hi"], ["lo"], ["dep"]]
+    assert [c.after for c in plan.chains] == [[], ["c1"], ["c1"]]
 
 
 def test_shared_globs_and_chain_exclude_globs_make_no_edge():
@@ -293,16 +296,38 @@ def test_chain_scope_is_the_seeds_and_what_waits_behind_them():
     assert _ids(plan) == [["R", "D1", "D2"]]
 
 
-def test_a_step_tied_to_an_earlier_member_names_it():
+def test_independent_dependents_of_one_item_run_in_parallel_lanes_after_it():
+    st = _state(_it("R"), _it("D1", needs=["R"]), _it("D2", needs=["R"]), _it("D3", needs=["R"]))
+    plan = chains(st, Config(), ready={"R"})
+    assert _ids(plan) == [["R", "D1"], ["D2"], ["D3"]]
+    assert [c.after for c in plan.chains] == [[], ["c1"], ["c1"]]
+    assert [c.startable for c in plan.chains] == [True, False, False]
+
+
+def test_every_step_of_a_chain_has_a_direct_reason():
+    st = _state(*_hub(15), _it("A", needs=["B"]), _it("B"), _it("E", globs=["hub/e"]))
+    for c in chains(st, Config()).chains:
+        assert len(c.links) == len(c.items) - 1
+        assert all(ln.reasons for ln in c.links), c.as_dict()
+
+
+def test_the_chain_graph_has_no_cycle_even_when_two_chains_feed_each_other():
+    # a1 -> a2 and b1 -> b2 are the natural chains, but a1 -> b2 and b1 -> a2 would make
+    # each chain wait for the other
     st = _state(
-        _it("w1", globs=["s/**"], priority=1),
-        _it("hi", globs=["s/b"], priority=5),
-        _it("lo", globs=["s/a"], priority=50),
+        _it("a1", globs=["x/a1"]),
+        _it("b1", globs=["x/b1"]),
+        _it("a2", needs=["a1", "b1"]),
+        _it("b2", needs=["a1", "b1"]),
     )
-    (chain,) = chains(st, Config()).chains
-    assert chain.items == ["w1", "hi", "lo"]
-    # `hi` follows `w1` directly; `lo` follows `hi` but is tied to the hub `w1`, and says so
-    assert [ln.reasons for ln in chain.links] == [
-        ["globs:s/**<>s/b"],
-        ["globs:s/**<>s/a (with w1)"],
-    ]
+    plan = chains(st, Config())
+    by_id = {c.id: c for c in plan.chains}
+
+    def reach(cid, seen=()):
+        for a in by_id[cid].after:
+            assert a not in seen and a != cid
+            reach(a, (*seen, cid))
+
+    for c in plan.chains:
+        reach(c.id)
+    assert sorted(i for c in plan.chains for i in c.items) == ["a1", "a2", "b1", "b2"]

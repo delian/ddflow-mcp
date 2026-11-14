@@ -4,22 +4,25 @@ The operator's rule: items that depend on each other, or that write the same fil
 after another in the SAME lane; everything else runs in parallel lanes. `co_location_hints`
 cannot say that: it clusters only the READY items, so a dependent that is not ready yet is
 invisible, and over a real queue it returns one component of 110 items, a hint and not a
-lane. `chains` reads the whole open queue instead and returns ordered, bounded sequences.
+lane. `chains` reads the open queue instead and returns ordered, bounded sequences.
 
 * **Edges.** `needs` (inherited ones too, a phase dependency standing for the open tasks
   under that phase) and DIRECT glob overlap between two items, minus `[lease]` shared globs
-  and `[lanes].chain_exclude_globs`. Items joined by edges form one component.
+  and `[lanes].chain_exclude_globs`.
 * **Order.** Dependency depth (the wave, from `needs` alone, so a stale `wave:N` tag cannot
   mislead), then bugs first, then priority, then id. Every edge points forward in that
   order, so the order is a topological one and an overlap edge can never close a cycle.
-* **Cut.** A component is cut into consecutive chains of at most `chain_max_items` (D-
-  autodrive-answers: 6) and, once `chain_max_est_tokens` is set, at most that many
-  estimated tokens. Unknown is not unlimited: with a token budget set, an item nothing
-  estimates counts as the whole budget and stands alone.
-* **After edges.** Where the cut splits a component, or two chains meet at an edge, the
-  later chain carries `after` naming the earlier ones (transitively reduced). Two chains
-  with overlapping globs are therefore always ordered, so no two lanes hold the same file
-  at once by construction, and the chain graph is acyclic because every edge points forward.
+* **Chains are paths.** Walking that order, an item extends a chain whose last item is one
+  of its predecessors (a `needs` one first, then the latest), so every step has a direct
+  reason; with none to extend it starts a chain of its own, so independent dependents of one
+  item run in parallel lanes after it. A chain is cut at `chain_max_items` (D-autodrive-
+  answers: 6) and, once `chain_max_est_tokens` is set, at that many estimated tokens.
+  Unknown is not unlimited: with a token budget set, an item nothing estimates counts as the
+  whole budget and stands alone.
+* **After edges.** Every edge between two chains makes the later one carry `after` naming the
+  earlier ones (transitively reduced). Two chains with overlapping globs are therefore always
+  ordered, so no two lanes hold the same file at once by construction; an extension that
+  would make two chains wait for each other is refused, so the chain graph is acyclic.
 
 Pure: it reads the state, the config and the arguments it is given and writes nothing.
 """
@@ -40,13 +43,6 @@ from ._resources import bug_items
 
 #: The default cut (D-autodrive-answers, operator 2026-11-14): `[lanes].chain_max_items`.
 DEFAULT_CHAIN_MAX_ITEMS = 6
-
-#: Reasons a link names at most: a hub glob shared by many items would otherwise list one per
-#: earlier member. The first ones (needs before globs) are the ones a reader needs.
-_MAX_REASONS = 3
-
-#: The reason of an item that follows its predecessor only through an item outside this chain.
-BY_ORDER = "by-order"
 
 
 @dataclass(frozen=True)
@@ -91,7 +87,7 @@ class Budget:
 @dataclass
 class Link:
     """One step of a chain: ``item`` follows ``after`` for ``reasons`` (``needs:X``,
-    ``globs:a<>b``, or `BY_ORDER`)."""
+    ``globs:a<>b``: the edge from ``after`` to ``item``)."""
 
     item: str
     after: str
@@ -170,23 +166,16 @@ def chains(
     bugs = bug_items(state, cfg)
     rank = {i: (depth[i], 0 if i in bugs else 1, cand[i].priority, i) for i in cand}
     order = sorted(cand, key=rank.__getitem__)
-    pos = {i: n for n, i in enumerate(order)}
     touching = _overlaps(cand, order, shared_globs(cfg) + list(budget.exclude_globs))
 
     # Every edge points from the earlier item to the later one.
-    succ: dict[str, set[str]] = {i: set() for i in cand}
-    for v, ns in needs.items():
-        for u in ns:
-            succ[u].add(v)
+    pred: dict[str, set[str]] = {i: set(ns) for i, ns in needs.items()}
     for u, v in touching:
-        succ[u].add(v)
+        pred[v].add(u)
 
-    segments = [seg for members in _components(order, succ) for seg in _cut(members, budget)]
-    segments.sort(key=lambda seg: pos[seg[0]])
-    chain_of = {i: n for n, seg in enumerate(segments) for i in seg}
-
+    segments, before = _paths(order, pred, needs, budget)
     out = [Chain(id=f"c{n + 1}", items=list(seg)) for n, seg in enumerate(segments)]
-    direct = _direct_after(succ, chain_of, len(out))
+    direct = _reduce(before)
     for n, c in enumerate(out):
         c.links = _links(c.items, needs, touching)
         c.waits_on = sorted({w for i in c.items for w in waits[i]})
@@ -220,25 +209,6 @@ def _graph(
         i: sorted({*deps[i]["out"], *(x for x in deps[i]["in"] if x in on_cycle)}) for i in cand
     }
     return cand, needs, waits, cycles
-
-
-def _components(order: list[str], succ: Mapping[str, set[str]]) -> list[list[str]]:
-    """The connected components of the edge set, each in ``order`` (union-find)."""
-    parent = {i: i for i in order}
-
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for u, vs in succ.items():
-        for v in vs:
-            parent[find(v)] = find(u)
-    comps: dict[str, list[str]] = {}
-    for i in order:
-        comps.setdefault(find(i), []).append(i)
-    return list(comps.values())
 
 
 def chain_scope(
@@ -384,46 +354,101 @@ def _overlaps(
     return found
 
 
-def _cut(members: list[str], budget: Budget) -> list[list[str]]:
-    """Consecutive segments of the ordered ``members``, each within the budget. An item over
-    the token budget on its own is a chain of one (it is not dropped)."""
-    segments: list[list[str]] = []
-    cur: list[str] = []
-    spent = 0
-    for i in members:
-        cost = 0
-        if budget.max_est_tokens:
-            known = budget.cost(i)
-            cost = budget.max_est_tokens if known is None else known
-        full = len(cur) >= budget.max_items or (
-            budget.max_est_tokens and cur and spent + cost > budget.max_est_tokens
-        )
-        if cur and full:
-            segments.append(cur)
-            cur, spent = [], 0
-        cur.append(i)
-        spent += cost
-    if cur:
-        segments.append(cur)
-    return segments
+def _cost(budget: Budget, item: str) -> int:
+    """What ``item`` counts against the token budget: 0 when none is set, the whole budget
+    when it is set and nothing estimates the item (unknown is not unlimited)."""
+    if not budget.max_est_tokens:
+        return 0
+    known = budget.cost(item)
+    return budget.max_est_tokens if known is None else known
+
+
+def _paths(
+    order: list[str],
+    pred: Mapping[str, set[str]],
+    needs: Mapping[str, set[str]],
+    budget: Budget,
+) -> tuple[list[list[str]], list[set[int]]]:
+    """Cover the items with chains that are PATHS of the edge set, and the chain-level
+    ``before`` sets (chain -> chains with an item it follows).
+
+    Items are placed in ``order``. An item extends a chain whose last item is one of its
+    predecessors, the chain being within the budget, so each step has a direct reason; it
+    prefers a `needs` predecessor, then the latest one. It starts a chain of its own
+    otherwise, so independent dependents of one item run in parallel lanes after it. An
+    extension that would make two chains wait for each other (an item of one needing an item
+    of the other, and the other way round) is refused: the chain graph stays acyclic."""
+    segs: list[list[str]] = []
+    spent: list[int] = []
+    before: list[set[int]] = []
+    chain_of: dict[str, int] = {}
+    pos = {i: n for n, i in enumerate(order)}
+    for v in order:
+        cost = _cost(budget, v)
+        waits_for = {chain_of[u] for u in pred[v]}
+        best: tuple[tuple[bool, int], int] | None = None
+        for u in pred[v]:
+            c = chain_of[u]
+            if segs[c][-1] != u or len(segs[c]) >= budget.max_items:
+                continue
+            if budget.max_est_tokens and spent[c] + cost > budget.max_est_tokens:
+                continue
+            if any(c in _ancestors(before, p) for p in waits_for - {c}):
+                continue  # that chain already waits for c: it cannot also be before it
+            key = (u in needs[v], pos[u])
+            if best is None or key > best[0]:
+                best = (key, c)
+        if best is None:
+            c = len(segs)
+            segs.append([])
+            spent.append(0)
+            before.append(set())
+        else:
+            c = best[1]
+        segs[c].append(v)
+        spent[c] += cost
+        chain_of[v] = c
+        before[c] |= waits_for - {c}
+    return segs, before
+
+
+def _ancestors(before: list[set[int]], start: int) -> set[int]:
+    """Every chain that must finish before chain ``start``, transitively."""
+    seen: set[int] = set()
+    todo = [start]
+    while todo:
+        for p in before[todo.pop()]:
+            if p not in seen:
+                seen.add(p)
+                todo.append(p)
+    return seen
+
+
+def _reduce(before: list[set[int]]) -> list[set[int]]:
+    """``before`` with every chain already reached through another dropped: the direct
+    `after` edges."""
+    out = []
+    for ps in before:
+        covered: set[int] = set()
+        for p in ps:
+            covered |= _ancestors(before, p)
+        out.append(ps - covered)
+    return out
 
 
 def _links(items: list[str], needs: Mapping[str, set[str]], touching: Mapping) -> list[Link]:
-    """Each step after the first, with every edge that ties it to an earlier member of the
-    chain (needs first, then globs), at most `_MAX_REASONS`."""
+    """Each step after the first with the edge that ties it to the step before: ``needs:X``,
+    and ``globs:a<>b`` for the glob pair that overlaps (a step always has one of them: a
+    chain is a path of the edge set)."""
     links: list[Link] = []
     for n in range(1, len(items)):
         item, prev = items[n], items[n - 1]
         reasons: list[str] = []
-        for earlier in items[:n]:
-            if earlier in needs[item]:
-                reasons.append(f"needs:{earlier}")
-        for earlier in items[:n]:
-            pair = touching.get((earlier, item))
-            if pair:
-                who = "" if earlier == prev else f" (with {earlier})"
-                reasons.append(f"globs:{pair[0]}<>{pair[1]}{who}")
-        reasons = list(dict.fromkeys(reasons))[:_MAX_REASONS] or [BY_ORDER]
+        if prev in needs[item]:
+            reasons.append(f"needs:{prev}")
+        pair = touching.get((prev, item))
+        if pair:
+            reasons.append(f"globs:{pair[0]}<>{pair[1]}")
         links.append(Link(item, prev, reasons))
     return links
 
@@ -431,24 +456,3 @@ def _links(items: list[str], needs: Mapping[str, set[str]], touching: Mapping) -
 def _est(items: list[str], budget: Budget) -> int | None:
     costs = [budget.cost(i) for i in items]
     return None if any(c is None for c in costs) else sum(c for c in costs if c is not None)
-
-
-def _direct_after(
-    succ: Mapping[str, set[str]], chain_of: Mapping[str, int], n: int
-) -> list[set[int]]:
-    """For each chain, the chains it directly waits for: every edge between two chains, then
-    transitively reduced (a chain already reached through another is not named again)."""
-    raw: list[set[int]] = [set() for _ in range(n)]
-    for u, vs in succ.items():
-        for v in vs:
-            if chain_of[u] != chain_of[v]:
-                raw[chain_of[v]].add(chain_of[u])
-    reach: list[set[int]] = [set() for _ in range(n)]
-    direct: list[set[int]] = [set() for _ in range(n)]
-    for c in range(n):  # every edge points to a later chain, so earlier ones are done
-        covered: set[int] = set()
-        for p in raw[c]:
-            covered |= reach[p]
-        direct[c] = raw[c] - covered
-        reach[c] = {*raw[c], *covered}
-    return direct

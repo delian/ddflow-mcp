@@ -29,22 +29,24 @@ nothing is started, claimed or written.
 3. **Order.** Dependency depth (from `needs` alone, so a stale `wave:N` tag cannot mislead), then bug
    fixes first, then priority, then id. Every edge points forward in that order, so an overlap edge
    can never close a cycle.
-4. **Components and the cut.** Items joined by edges form one component; its ordered members are cut
-   into consecutive chains of at most `[lanes].chain_max_items` (6) and, once
-   `[lanes].chain_max_est_tokens` is set, at most that many estimated tokens. With a token budget set,
-   an item no estimate covers counts as the whole budget and stands alone: unknown is not unlimited.
-   An item over the budget on its own is a chain of one, never dropped.
+4. **Chains are paths.** Walking that order, an item extends a chain whose last item is one of its
+   predecessors (a `needs` one first, then the latest), so every step has a direct reason. With none
+   to extend it starts a chain of its own: independent dependents of one item run in parallel lanes
+   after it. A chain is cut at `[lanes].chain_max_items` (6) and, once `[lanes].chain_max_est_tokens`
+   is set, at that many estimated tokens. With a token budget set, an item no estimate covers counts
+   as the whole budget and stands alone: unknown is not unlimited. An item over the budget on its own
+   is a chain of one, never dropped.
 5. **After edges.** Every edge between two chains makes the later one carry `after` (direct ones
    only: an earlier chain already reached through another is not named again). Two chains whose items
    overlap are therefore always ordered, so two lanes never hold the same file at once by
    construction (a file inside `[lease] shared_globs` or `[lanes].chain_exclude_globs` is the
-   exception: it makes no edge, by the operator's choice), and the chain graph is acyclic because
-   every edge points to an earlier chain.
+   exception: it makes no edge, by the operator's choice). An extension that would make two chains
+   wait for each other is refused, so the chain graph is acyclic. `after` is chain-level and
+   conservative: the later chain waits for the whole earlier one.
 
 Each chain is `{id, items, links, after, waits_on, startable, est_tokens}`; a link is
-`{item, after, reasons}` where the reasons are `needs:X` and `globs:a<>b` (at most three; a glob
-reason says `(with Y)` when the overlap is with an earlier member Y rather than the step's predecessor;
-`by-order` when the step is tied to the chain only through an item outside it). `startable` is true when the head
+`{item, after, reasons}`: the step's predecessor and the edge that ties them, `needs:X` and/or
+`globs:a<>b`. `startable` is true when the head
 is in the ready set and nothing comes before the chain. The whole answer is returned for the ready set
 and what waits behind it (the open items that need those, transitively), not for the whole open queue:
 over thousands of open items hub globs join nearly all of them into one component. The list holds the
