@@ -128,5 +128,6 @@
     "hidden_model": false,
     "cap_verdict": "cap_unenforced",
     "write_audit": "paths"
-  }
+  },
+  "notes": "The assistant text arrives as delta chunks: each is a settled event with text, joined into the handback by text_mode join; the result line carries the status and the token stats."
 }

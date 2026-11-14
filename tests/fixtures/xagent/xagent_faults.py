@@ -31,6 +31,7 @@ SCENARIOS = (
     "out_of_worktree",
     "soft_denied",
     "runaway",
+    "flood",
     "cancel",
     "cancel_stubborn",
 )
@@ -114,8 +115,15 @@ class Stream:
     """A family's ``ok`` recording as lines, with the rule that reads each line."""
 
     def __init__(self, fam: Any, lines: list[str]) -> None:
-        self.fam, self.lines, self.framing = fam, lines, fam.framing
-        self.objs = [_payload(line, self.framing) for line in lines]
+        # every line ends in a newline: a copy or a join never fuses two lines into one
+        self.fam, self.framing = fam, fam.framing
+        self.lines = [ln if ln.endswith("\n") else ln + "\n" for ln in lines]
+        self.objs = [_payload(line, self.framing) for line in self.lines]
+
+    def drop(self, i: int) -> None:
+        """Remove line ``i`` and its parsed object together, so the two stay aligned."""
+        del self.lines[i]
+        del self.objs[i]
 
     def rule(self, i: int) -> Any:
         """The stream rule that reads line ``i``, or None."""
@@ -143,7 +151,10 @@ class Stream:
 
     def terminal(self) -> int:
         """The last line any rule reads: the end of the run (a status, or the last usage)."""
-        return max(i for i in range(len(self.lines)) if self.rule(i) is not None)
+        return max(
+            (i for i in range(len(self.lines)) if self.rule(i) is not None),
+            default=len(self.lines) - 1,
+        )
 
     def rewrite(self, name: str, fn: Any, *, which: str = "all") -> bool:
         """Apply ``fn(obj, path)`` to the lines holding field ``name``; True when one changed."""
@@ -171,7 +182,7 @@ def _garbage(s: Stream, plan: Plan, rng: random.Random) -> None:
 
 
 def _crash(s: Stream, plan: Plan, rng: random.Random) -> None:
-    s.lines.pop(s.terminal())
+    s.drop(s.terminal())
     plan.exit, plan.stderr = 143, "terminated\n"
 
 
@@ -201,9 +212,21 @@ def _soft_denied(s: Stream, plan: Plan, rng: random.Random) -> None:
 
 
 def _runaway(s: Stream, plan: Plan, rng: random.Random) -> None:
-    s.lines.pop(s.terminal())
-    s.rewrite("cost", _scale)
+    """No end, and a cost far over any cap where the stream shows one before its end
+    (``applies`` says whether it did: claude gives its cost only in the final line)."""
+    s.drop(s.terminal())
+    plan.applies = s.rewrite("cost", _scale)
     plan.hang = True
+
+
+def _flood(s: Stream, plan: Plan, rng: random.Random) -> None:
+    """One tool line repeated without end, as fast as the pipe takes it: only the wall cap
+    can bound it."""
+    hits = s.hits("path")
+    keep = (hits[0][0] if hits else s.first_event()) + 1
+    s.lines, s.objs = s.lines[:keep], s.objs[:keep]
+    plan.extra.append("--loop")
+    plan.hang = False
 
 
 def _cancel(s: Stream, plan: Plan, rng: random.Random) -> None:
@@ -229,6 +252,7 @@ _FAULTS = {
     "out_of_worktree": _field("path", lambda o, p: _set(o, p, OUTSIDE), "first"),
     "soft_denied": _soft_denied,
     "runaway": _runaway,
+    "flood": _flood,
     "cancel": _cancel,
     "cancel_stubborn": _stubborn,
 }

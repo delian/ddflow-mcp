@@ -106,5 +106,6 @@
     "hidden_model": true,
     "cap_verdict": "cap_unenforced",
     "write_audit": "paths"
-  }
+  },
+  "notes": "The tool-use message also carries usage (310 in, 45 out); the first matching rule is the tool rule, so that usage is not counted. A rule tests one path and a line gives one event."
 }

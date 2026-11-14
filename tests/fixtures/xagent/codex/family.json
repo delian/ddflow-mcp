@@ -115,5 +115,6 @@
     "hidden_model": true,
     "cap_verdict": "cap_unenforced",
     "write_audit": "paths"
-  }
+  },
+  "notes": "codex exec --json emits agent_message and file_change items as item.completed only (item.started is for command and tool items), so the item.type rules read completed items."
 }

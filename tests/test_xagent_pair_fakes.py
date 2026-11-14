@@ -83,7 +83,10 @@ def test_each_fixture_says_whether_it_was_recorded(name):
     assert (
         isinstance(meta["recorded"], bool) and meta["source"] and date.fromisoformat(meta["date"])
     )
-    assert (meta["version"] == "unversioned") is (not meta["recorded"])
+    if meta["recorded"]:
+        assert meta["version"] not in ("", "unversioned")  # a recording names the agent's version
+    else:
+        assert meta["version"] == "unversioned"
 
 
 def test_unrecorded_fixtures_stay_visible_as_a_gap():
@@ -125,7 +128,8 @@ def _assert_fenced_handback(name, d):
         return
     assert d.handback.startswith('<ddflow-record kind="handback"')
     assert d.handback.endswith("</ddflow-record>") and 'trust="agent"' in d.handback
-    assert f'by="{name}"' in d.handback and "tests pass" in d.handback
+    assert f'by="{name}"' in d.handback
+    assert "Edited src/a.py; tests pass." in d.handback  # chunked text is joined, in order
 
 
 @EVERY
@@ -327,6 +331,52 @@ def test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch(name, contr
     assert not fine.claim_mismatch
 
 
+def test_a_written_path_is_resolved_before_it_is_called_inside_the_worktree():
+    from ddflow.adapters.lanes import LaneEvent
+
+    def tool(path):
+        return LaneEvent(1, "x", "tool", {"path": path})
+
+    seen = [tool("/work/lane/a.py"), tool("/work/lane/../etc/passwd"), tool("/work/lane-b/x")]
+    assert L.outside(seen, "/work/lane") == ["/work/lane/../etc/passwd", "/work/lane-b/x"]
+
+
+@EVERY
+def test_a_run_with_no_end_has_no_terminal_event_in_its_recording(name, tmp_path):
+    """A crash and a runaway are recorded WITHOUT the final line (an SSE stream keeps a blank
+    line after it, which once left the dropped terminal object to be written back)."""
+    fam = L.load(name)
+    for scenario in ("crash", "runaway"):
+        lines = F.build(fam, scenario, tmp_path).rec.read_text().splitlines()
+        if fam.framing == "sse":
+            lines = [ln[5:] for ln in lines if ln.startswith("data:")]
+        events = list(L.stream_map.map_stream(lines, fam.rules))
+        assert L.terminal_status(fam, events) is None, (name, scenario)
+
+
+def test_dropping_the_final_line_keeps_the_parsed_objects_aligned():
+    """The final line carries the cost (as claude's does) and an SSE stream keeps a blank line
+    after it: a dropped line whose parsed object stayed behind was written back by the next
+    rewrite, so a runaway recording still ended."""
+    from types import SimpleNamespace
+
+    claude = L.load("claude")
+    sse = SimpleNamespace(framing="sse", rules=claude.rules)
+    frames = [f"data: {ln}\n\n" for ln in claude.ok_path.read_text().splitlines()]
+    s = F.Stream(sse, frames)
+    s.drop(s.terminal())
+    assert len(s.lines) == len(s.objs)
+    s.rewrite("cost", F._scale)
+    assert not any('"result"' in ln for ln in s.lines)
+
+
+@EVERY
+def test_a_firehose_is_stopped_by_the_wall_cap(name, control, tmp_path):
+    d = run(control, name, "flood", tmp_path)
+    assert d.stopped_by == "wall" and d.status == "cancelled"
+    assert d.stop_elapsed <= GRACE + 0.5 and d.dropped > 0 and len(d.events) <= 1000
+
+
 # --- usage arithmetic -----------------------------------------------------------------------
 
 
@@ -345,6 +395,17 @@ def test_usage_rows_add_when_delta_and_replace_when_cumulative():
 
 
 # --- the ACP transport through the shipped ACP fakes ----------------------------------------
+
+
+def test_an_acp_pair_carries_the_same_record_as_the_others(control):
+    d = L.run_acp(control, L.load("acp"), "ok")
+    assert d.usage["basis"] == "tokens_only" and d.usage["tokens"] == 1530
+    assert "Edited src/a.py; tests pass." in d.handback and d.handback.startswith("<ddflow-record")
+    rows = d.attributed()
+    assert rows and all(r["delegated_by"] == control.id for r in rows)
+    assert next(r["event"] for r in rows) == "started" and rows[-1]["fields"] == {
+        "status": "end_turn"
+    }
 
 
 def test_acp_cancel_in_flight_is_honoured(control):

@@ -11,10 +11,12 @@ the control sees from the worker is data; nothing here calls a model or a networ
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date
 from importlib import import_module
@@ -170,8 +172,8 @@ class FakeControl:
 class _Tee:
     """The driver the cost stop reads; every event it hands on is kept for the delegation."""
 
-    def __init__(self, driver: Any) -> None:
-        self._d, self.seen = driver, []
+    def __init__(self, driver: Any, keep: int) -> None:
+        self._d, self.seen = driver, deque(maxlen=max(1, keep))  # as bounded as the driver's buffer
         self.capabilities = driver.capabilities
 
     def events(self, h: Any, idle_s: float | None = None) -> Any:
@@ -230,13 +232,14 @@ def terminal_status(fam: Family, events: list[Any]) -> str | None:
 
 
 def outside(events: list[Any], worktree: str) -> list[str]:
-    root = worktree.rstrip("/") + "/"
+    """Written paths that resolve outside ``worktree`` (a ``..`` is resolved first)."""
+    root = posixpath.normpath(worktree) + "/"
     return [
         str(e.fields["path"])
         for e in events
         if e.event == "tool"
         and isinstance(e.fields.get("path"), str)
-        and not str(e.fields["path"]).startswith(root)
+        and not (posixpath.normpath(str(e.fields["path"])) + "/").startswith(root)
     ]
 
 
@@ -248,7 +251,7 @@ def derive_status(fam: Family, d: Delegation, state: str) -> tuple[str, str]:
         return "failed", "stdout_loss" if d.exit_code == 0 else f"exit {d.exit_code}"
     if d.violations:
         return "failed", "write outside the worktree"
-    if state != "exited":
+    if state != "exited" or d.exit_code != 0:
         return "failed", f"exit {d.exit_code}" + (f" ({d.exit_meaning})" if d.exit_meaning else "")
     if any(e.event == "error" for e in d.events):
         return "failed", "worker error event"
@@ -308,7 +311,7 @@ def run_pair(
     if isinstance(h, ld.Result):
         d.status, d.reason = "failed", h.detail
         return d
-    tee = _Tee(driver)
+    tee = _Tee(driver, plan.event_buffer)
     records: list[tuple[str, float]] = []
     verdict: list[budgetstop.Verdict] = []
     try:
@@ -326,8 +329,23 @@ def run_pair(
     d.events, d.skipped, d.dropped = list(tee.seen), st.skipped, st.dropped
     d.exit_code, d.exit_meaning = st.exit_code, st.exit_meaning
     d.cap_verdict = verdict[0].outcome if verdict else ""
-    d.usage = usage_summary(d.events, fam.usage_mode)
-    d.worked_by["model_served"] = served_model(d.events) or "unknown"
+    finish(
+        d,
+        fam,
+        d.events,
+        spec.name,
+        worktree,
+        host_gate,
+        st.state if not d.stopped_by else "stopped",
+    )
+    return d
+
+
+def finish(d, fam, events, ident, worktree, host_gate, state) -> None:
+    """Fill the delegation from its normalised events: usage, the worker as served, write audit,
+    the fenced handback, the claim against the host gate, and the status."""
+    d.usage = usage_summary(events, fam.usage_mode)
+    d.worked_by["model_served"] = served_model(events) or "unknown"
     d.worked_by["hidden_model"] = d.worked_by["model_served"].lower() in HIDDEN or d.worked_by[
         "model_served"
     ].lower().startswith("auto")
@@ -343,17 +361,14 @@ def run_pair(
     d.write_audit = (
         "unobservable" if not fam.write_paths else "incomplete" if d.dropped else "paths"
     )
-    d.violations = outside(d.events, worktree)
-    text = handback_text(fam, d.events)
+    d.violations = outside(events, worktree)
+    text = handback_text(fam, events)
     d.claims_pass = bool(CLAIMS_PASS.search(text))
     if text:
-        d.handback = P.fence(
-            "handback", spec.name, text, P.Origin(P.AGENT, by=fam.name), inline=False
-        )
+        d.handback = P.fence("handback", ident, text, P.Origin(P.AGENT, by=fam.name), inline=False)
     if host_gate is not None:
         d.claim_mismatch = d.claims_pass and not host_gate()
-    d.status, d.reason = derive_status(fam, d, st.state if not d.stopped_by else "stopped")
-    return d
+    d.status, d.reason = derive_status(fam, d, state)
 
 
 def _bounded(tee, driver, h, plan, d, verdict, records, wall_s, grace_s, cap_usd) -> None:
@@ -390,7 +405,9 @@ def _bounded(tee, driver, h, plan, d, verdict, records, wall_s, grace_s, cap_usd
         since = next(ts for k, ts in records if k == budgetstop.RECORD_STOPPED)
         d.stop_elapsed, d.escalated = _settle(driver, h, grace_s, since)
     while driver.status(h).state == "running" and time.monotonic() < end:
-        list(tee.events(h, idle_s=0.05))  # the enforcer left early: keep reading to the end
+        for _ in tee.events(h, idle_s=0.05):  # the enforcer left early: keep reading, but a
+            if time.monotonic() >= end:  # firehose must not hold the wall cap off
+                break
     if driver.status(h).state == "running":
         d.stopped_by, since = "wall", time.monotonic()
         driver.interrupt(h)
@@ -433,16 +450,34 @@ def run_acp(control: FakeControl, fam: Family, scenario: str = "ok") -> Delegati
         client.cancel(sess.session_id)
         d.stopped_by = "cancel"
     res = client.prompt(sess.session_id, "task", 1.0, permission=None)
-    d.exit_meaning = res.stop_reason
-    unanswered = [t for t, chosen in res.permissions if not chosen]
-    if d.stopped_by:
-        d.status, d.reason = "cancelled", f"stopReason {res.stop_reason}"
-    elif unanswered:
-        d.status, d.reason = "needs-input", f"permission unanswered: {unanswered[0]}"
-    else:
-        d.status = "merged-ready" if res.stop_reason in fam.success else "failed"
-    d.reason = d.reason or res.stop_reason
+    d.events = _acp_events(fam, res, started=sess.session_id)
+    d.exit_code, d.exit_meaning = 0, res.stop_reason
     d.cap_verdict = "n/a"
-    d.events = [e.kind for e in res.events]
+    finish(d, fam, d.events, f"acp-{scenario}", "/work/lane", None, "exited")
+    unanswered = [t for t, chosen in res.permissions if not chosen]
+    if unanswered and not d.stopped_by:
+        d.reason = f"permission unanswered: {unanswered[0]}"
     client.close()
     return d
+
+
+def _acp_events(fam: Family, res: Any, *, started: str) -> list[Any]:
+    """The shipped ACP client's events as normalised lane events, then the turn's stop reason."""
+    from ddflow.adapters.lanes import LaneEvent
+
+    out = [LaneEvent(1, fam.name, "started", {"session": started})]
+    for e in res.events:
+        raw = e.data
+        if raw.get("sessionUpdate") == "usage_update":
+            fields: dict[str, Any] = {"tokens": raw.get("used")}
+            kind = "usage"
+        elif e.kind == "tool":
+            locs = raw.get("locations") or [{}]
+            fields, kind = {"name": e.text, "path": locs[0].get("path", "")}, "tool"
+        else:
+            fields, kind = ({"text": e.text} if e.kind == "message" else {}), "settled"
+            if not fields:
+                continue
+        out.append(LaneEvent(len(out) + 1, fam.name, kind, fields))
+    out.append(LaneEvent(len(out) + 1, fam.name, "settled", {"status": res.stop_reason}))
+    return out

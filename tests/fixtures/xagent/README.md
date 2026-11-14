@@ -1,6 +1,6 @@
 # The pair-matrix fake lab
 
-A scripted control agent drives one recorded worker transport per agent family, with seeded
+A scripted control agent drives one worker transport stream per agent family (recorded from a real session when one was captured, written from the agent's documentation until then), with seeded
 delegation faults, and the delegation contract is asserted end to end. It costs nothing: no
 model is called, no real agent is started, there is no network. It proves caps, fencing and
 attribution before any model is paid for. Run it with
@@ -10,7 +10,7 @@ attribution before any model is paid for. Run it with
 
 | path | what it is |
 |---|---|
-| `<family>/ok.jsonl` or `ok.sse` | the recorded stream of one clean run: claude, codex, gemini, antigravity, cursor, amp (stream-json or JSONL), opencode-sse (server-sent events), opencode-run (`run --format json`, read by the stream rules ddflow ships) and acp (JSON-RPC `session/update`) |
+| `<family>/ok.jsonl` or `ok.sse` | the stream of one clean run (hand-written today, see below): claude, codex, gemini, antigravity, cursor, amp (stream-json or JSONL), opencode-sse (server-sent events), opencode-run (`run --format json`, read by the stream rules ddflow ships) and acp (JSON-RPC `session/update`) |
 | `<family>/family.json` | the fixture's `_meta`, the stream rules that normalise it, its exit-code table, the statuses that mean success or needs-input, how its usage adds up, and the `expect` the clean run must give |
 | `xagent_lab.py` | the pair runner: `FakeControl`, `run_pair`, `run_acp`, `Delegation` (the record of research section 4), usage basis, handback fence, status |
 | `xagent_faults.py` | the seeded faults, written from a family's own stream rules |
@@ -48,6 +48,14 @@ the test runs the view redactor over every file here.
 | a write outside the worktree fails the run; a stream with no path is `unobservable`, never clean | `test_a_write_outside_the_worktree_fails_the_run_where_paths_are_visible` |
 | garbage, a crash mid-turn, silent stdout on exit 0, a flood, a missing cost | one test each |
 | a claimed pass the host gate does not confirm is a mismatch | `test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch` |
+
+Each line of a stream gives at most one event (the first stream rule that matches decides), and
+`text_mode` says how the HANDBACK text is made: `join` concatenates the text of the events that
+carry text (chunked output), `last` takes the last one; the events themselves stay one per line.
+A rule tests one path, so a stream where one line is both a tool call and a usage report
+(amp's tool-use message carries its usage) gives the tool event and loses that usage; the
+family's `family.json` `notes` say so where it happens. A transport that never ends is bounded by the wall cap, whatever it
+sends (the `flood` fault).
 
 Findings the lab shows rather than hides: only the opencode streams carry a cost the runtime
 stop can read (and the run-json stream only at `step_finish`); claude gives its cost at the end
