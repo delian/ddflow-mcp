@@ -124,12 +124,26 @@ def _delta(before: Any, after: Any, platform: str | None = None) -> Resources:
     return replace(got, maxrss_kb=None)
 
 
+def _owned_peak(res: Resources) -> Resources:
+    """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
+    fork child shares the parent's address space until exec, and the kernel folds the parent's
+    high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
+    ddflow's own peak as if it were the command's. A number at or below this process's own
+    ``RUSAGE_SELF`` peak cannot be told apart from the inherited mark, so it is unknown (None),
+    never a number that could be another process's."""
+    if res.maxrss_kb is None or _resource is None:
+        return res
+    own = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+    return replace(res, maxrss_kb=None) if res.maxrss_kb <= own else res
+
+
 def measure(p: Any, before: Any) -> Resources:
-    """The cost of the reaped child ``p``: its wait4 rusage, else the delta since ``before``
-    (a `children_snapshot` taken before it started), else unavailable."""
+    """The cost of the reaped child ``p``: its wait4 rusage (peak rss masked where the child's
+    number is really this process's own), else the delta since ``before`` (a
+    `children_snapshot` taken before it started), else unavailable."""
     ru = getattr(p, "rusage", None)
     if ru is not None:
-        return from_rusage(ru)
+        return _owned_peak(from_rusage(ru))
     after = children_snapshot()
     if before is not None and after is not None:
         return _delta(before, after)
