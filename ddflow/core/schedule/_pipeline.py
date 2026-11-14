@@ -165,20 +165,7 @@ def chains(
     head with nothing it waits on). ``budget`` defaults to `Budget.from_config`.
     """
     budget = budget or Budget.from_config(cfg)
-    cand = _candidates(state, scope)
-    ids = set(cand)
-    deps = {i: _deps(state, cfg, cand[i], ids) for i in cand}
-    cycles = find_cycles(cand, lambda it: list(deps[it.id]["in"]))
-    on_cycle = {i for cyc in cycles for i in cyc}
-    cand = {i: it for i, it in cand.items() if i not in on_cycle}
-
-    needs: dict[str, set[str]] = {i: set() for i in cand}  # item -> the items it needs
-    waits: dict[str, list[str]] = {}
-    for i in cand:
-        d = deps[i]
-        needs[i] = {x for x in d["in"] if x in cand}
-        waits[i] = sorted({*d["out"], *(x for x in d["in"] if x in on_cycle)})
-
+    cand, needs, waits, cycles = _graph(state, cfg, scope)
     depth = _depth(needs)
     bugs = bug_items(state, cfg)
     rank = {i: (depth[i], 0 if i in bugs else 1, cand[i].priority, i) for i in cand}
@@ -186,7 +173,7 @@ def chains(
     pos = {i: n for n, i in enumerate(order)}
     touching = _overlaps(cand, order, shared_globs(cfg) + list(budget.exclude_globs))
 
-    # An undirected edge set; each edge points from the earlier item to the later one.
+    # Every edge points from the earlier item to the later one.
     succ: dict[str, set[str]] = {i: set() for i in cand}
     for v, ns in needs.items():
         for u in ns:
@@ -194,7 +181,50 @@ def chains(
     for u, v in touching:
         succ[u].add(v)
 
-    parent = {i: i for i in cand}
+    segments = [seg for members in _components(order, succ) for seg in _cut(members, budget)]
+    segments.sort(key=lambda seg: pos[seg[0]])
+    chain_of = {i: n for n, seg in enumerate(segments) for i in seg}
+
+    out = [Chain(id=f"c{n + 1}", items=list(seg)) for n, seg in enumerate(segments)]
+    direct = _direct_after(succ, chain_of, len(out))
+    for n, c in enumerate(out):
+        c.links = _links(c.items, needs, touching)
+        c.waits_on = sorted({w for i in c.items for w in waits[i]})
+        c.est_tokens = _est(c.items, budget)
+        c.after = [out[p].id for p in sorted(direct[n])]
+        c.startable = _startable(c, ready)
+    return ChainPlan(out, cycles, budget)
+
+
+def _startable(c: Chain, ready: Collection[str] | None) -> bool:
+    """A chain can start when nothing comes before it and its head is ready (the ready set,
+    when given; else when the head waits on nothing outside the chains)."""
+    if c.after:
+        return False
+    return c.items[0] in ready if ready is not None else not c.waits_on
+
+
+def _graph(
+    state: State, cfg: Config, scope: Collection[str] | None
+) -> tuple[dict[str, Item], dict[str, set[str]], dict[str, list[str]], list[list[str]]]:
+    """The candidates without the ones on a dependency cycle, what each needs among them, what
+    each waits on outside them, and the cycles found."""
+    cand = _candidates(state, scope)
+    ids = set(cand)
+    deps = {i: _deps(state, cfg, cand[i], ids) for i in cand}
+    cycles = find_cycles(cand, lambda it: list(deps[it.id]["in"]))
+    on_cycle = {i for cyc in cycles for i in cyc}
+    cand = {i: it for i, it in cand.items() if i not in on_cycle}
+    needs = {i: {x for x in deps[i]["in"] if x in cand} for i in cand}
+    waits = {
+        i: sorted({*deps[i]["out"], *(x for x in deps[i]["in"] if x in on_cycle)}) for i in cand
+    }
+    return cand, needs, waits, cycles
+
+
+def _components(order: list[str], succ: Mapping[str, set[str]]) -> list[list[str]]:
+    """The connected components of the edge set, each in ``order`` (union-find)."""
+    parent = {i: i for i in order}
 
     def find(x: str) -> str:
         while parent[x] != x:
@@ -208,22 +238,7 @@ def chains(
     comps: dict[str, list[str]] = {}
     for i in order:
         comps.setdefault(find(i), []).append(i)
-
-    segments = [seg for members in comps.values() for seg in _cut(members, budget)]
-    segments.sort(key=lambda seg: pos[seg[0]])
-    chain_of = {i: n for n, seg in enumerate(segments) for i in seg}
-
-    out = [Chain(id=f"c{n + 1}", items=list(seg)) for n, seg in enumerate(segments)]
-    for c in out:
-        c.links = _links(c.items, needs, touching)
-        c.waits_on = sorted({w for i in c.items for w in waits[i]})
-        c.est_tokens = _est(c.items, budget)
-    direct = _direct_after(succ, chain_of, len(out))
-    for n, c in enumerate(out):
-        c.after = [out[p].id for p in sorted(direct[n])]
-        head = c.items[0]
-        c.startable = not c.after and (head in ready if ready is not None else not c.waits_on)
-    return ChainPlan(out, cycles, budget)
+    return list(comps.values())
 
 
 def chain_scope(
