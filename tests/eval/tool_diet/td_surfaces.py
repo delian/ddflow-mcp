@@ -59,6 +59,10 @@ def hinted_family_tools() -> list[dict[str, Any]]:
             req = family_schema._requires(tool)  # already by the family's names (op)
             needs.append(f"{act}: {', '.join(req) if req else 'nothing'}")
         for arg, acts in used.items():
+            if (
+                arg not in params["properties"]
+            ):  # a rare tool's optional argument the union leaves out
+                continue
             prop = params["properties"][arg]
             if len(acts) < len(fam.members):
                 prop["description"] = f"[{','.join(acts)}] " + prop.get("description", "")
