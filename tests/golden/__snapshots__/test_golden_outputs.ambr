@@ -1662,6 +1662,15 @@
           editing the shared `[ci].timeout_s` / gate timeout; a larger request is
           refused (exit 3) naming this knob, so one agent cannot hold the host suite
           lock for days.
+      gates.record_kill_facts = True   [default]
+          A gate run or review ended by SIGTERM, SIGHUP or SIGINT records WHO sent the
+          signal in its `unavailable`/`partial` evidence (`kill`: signal, sender_pid,
+          sender_comm, sender_ancestry up to five names, owner_alive, elapsed_s,
+          lost_s; `sender: unknown` when it cannot be read), taking the signals with
+          `sigtimedwait` on a watcher thread instead of a Python handler (Linux;
+          elsewhere the plain handler runs and the sender is `unknown`). `ddflow
+          metrics killed --since 7d` groups the kills by sender and gate. Off keeps
+          only `terminated_by` and the plain handler.
       gates.task_pipeline = ['research', 'rules', 'implement', 'rubber_duck', 'critic', 'standards', 'unit_tests', 'bug_hunt', 'dedupe', 'merge']   [default]
           Ordered gate ids every TASK passes through. Reorder or trim per project; ids
           must exist in [gate.*] definitions.
@@ -4675,6 +4684,17 @@
       swarm.w_queue = 0.5   [default]
           Weight of the queue term: how long the item has waited, so a low-priority
           item is not starved.
+      swarm.w_headroom = 1.0   [default]
+          Weight of the headroom term: the share of the lane's spending limit (from
+          the layered `[prices]` table) still unspent, so a lane with more left is
+          preferred. A lane with no limit on record scores neutral (0.5), never zero.
+          Zero ignores headroom in the score; an exhausted lane stays refused whatever
+          this is.
+      swarm.headroom_floor_usd = 0.0   [default]
+          Remaining USD at or below which a lane with a known limit is refused
+          outright (a hard filter, not a score). Zero refuses only an exhausted lane.
+          A lane with no limit on record is never refused. A project or user layer can
+          raise this floor; no caller argument lowers it.
       swarm.fit_margin = 0.1   [default]
           How far below the best eligible lane's fit a lane may be and still compete
           on cost. A lane further below is ranked after every lane inside the margin.
