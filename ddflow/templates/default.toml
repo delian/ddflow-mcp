@@ -339,6 +339,9 @@ journal_globs = []
 memory_globs = []
 archive_globs = []
 
+[lab]
+fixture_max_age_months = 6
+
 [lanes]
 window_s = 86400
 stale_after_s = 0
