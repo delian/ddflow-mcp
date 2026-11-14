@@ -110,7 +110,7 @@ class LanesConfig:
     )
     stream_rules_dir: str = knob(
         ".ddflow/streams.d",
-        doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: `when = {path, equals|regex|exists}`, `emit`, `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; opencode and kilo carry their own rules and ignore it.",
+        doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
     )
     endpoint_slots: int = knob(
         1,

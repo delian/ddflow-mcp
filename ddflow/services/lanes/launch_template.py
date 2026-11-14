@@ -20,6 +20,7 @@ from typing import Any
 
 from ...core.digest import content_digest
 from .. import approval
+from . import prepare
 
 PREFIX = "lane-template:"
 HOOK_LEVELS = ("detect", "prevent")  # weakest first
@@ -89,8 +90,6 @@ def launchable(harness: str, root: Path | None = None) -> str:
     """Why ``harness`` cannot be launched, or "" when it can (a registered extension, or a
     descriptor with a [headless] launch template). ``root`` is the project whose
     ``.ddflow/harnesses.d`` overrides count."""
-    from . import prepare
-
     return prepare.why_not(harness, root)
 
 
@@ -118,8 +117,6 @@ def _generic_only(t: Template) -> list[str]:
 
 
 def _registered(harness: str) -> bool:
-    from . import prepare
-
     return prepare.is_registered(harness)
 
 

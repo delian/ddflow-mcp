@@ -33,9 +33,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ...adapters import templates as _tpl
 from ...config import Config
-from ...infra import fsio, paths
+from ...infra import fsio
 from .. import harnessreg as HR
 from .. import mcpconfig, modelreg
 from ..engines import stream_map
@@ -215,15 +214,9 @@ def select_binary(
 
 
 def instructions(agent: str, item: str, worktree: Path) -> str:
-    """The lane's own instructions (identity, worktree, lease), the same text an
-    opencode-family lane gets; a generic lane reads it in front of its prompt."""
-    return _tpl.DEFAULT.render_from(
-        paths.package_dir() / "templates",
-        "harness/opencode/instructions.md.j2",
-        agent=agent,
-        item=item,
-        worktree=str(worktree),
-    )
+    """The lane's own instructions (identity, worktree, lease): the text every lane gets (one
+    template); a generic lane reads it in front of its prompt."""
+    return OC.instructions(agent, item, worktree)
 
 
 def stream_rules(
