@@ -1358,7 +1358,7 @@
          },
          "document": {
           "type": "string",
-          "description": "Instruction file path; or `regenerate`."
+          "description": "Instruction file path; or `regenerate` or `refresh-main`."
          },
          "check": {
           "type": "boolean",

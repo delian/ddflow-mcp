@@ -3784,6 +3784,14 @@
           without making a merge wait for a test suite); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      pins.refresh_main_ttl_s = 7200   [default]
+          Seconds the owner of `ddflow pins refresh-main` keeps the refresh of main's
+          stale pins: one lane re-records them (so the same drift is not re-recorded,
+          and approved, by every lane that meets it), another caller is refused naming
+          the owner, and the ci pins precheck reads the record to say a pin is stale
+          on main apart from one this item made stale. A lane that died holding it
+          loses it after this long; the owner coming back (for an approval it waited
+          on) takes it again.
       pins.baseline_globs = []   [default]
           Sorted, one-entry-per-line baseline files many tasks edit one line at a time
           (an allowlist, a ratchet baseline): ["tests/baseline/*.txt"]. `ddflow pins
