@@ -1,0 +1,2 @@
+{"agent":"buglane53","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"ea49dc37f6887f3c17b092e18","kind":"ddflow.seen","lamport":202419,"schema":1,"subject":"ddflow","ts":"2026-11-14T22:45:46.517455Z"}
+{"agent":"buglane53","data":{"by":"buglane53","event":"ea8e8f0d7432184418285f580","holder":"orphan-merge","note":""},"id":"ee20b5947662132bc2d21d441","kind":"lease.released","lamport":202420,"schema":1,"subject":"fix-B3e73cca818","ts":"2026-11-14T22:45:46.580781Z"}
