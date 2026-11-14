@@ -1,0 +1,4 @@
+rule:r-read-verbs-read-only
+rule:r-evidence-over-assertion
+A read verb appends zero events and never restamps
+Record research with a verdict -- CONFIRMED, REFUTED or THEORETICAL -- never a bare literature summary

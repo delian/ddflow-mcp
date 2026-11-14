@@ -4,9 +4,11 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters.proc import current_pid
 from ...core import flow as F
 from ...core import outcome as O
 from ...core.admission import new_file_globs
@@ -14,12 +16,14 @@ from ...core.schedule import path_in_glob
 from ...infra import worktree as W
 from ...services import changes as CH
 from ...services import ci as CI
+from ...services import drift as DR
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
 from ...services import identity as ID
 from ...services import leases as LS
 from ...services import merge_force as MF
+from ...services import mergequeue as MQ
 from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
@@ -84,6 +88,19 @@ def _landed_note(repo: Path, wt, landed_before: str, branch_head: str, r) -> str
     return "" if r.ok else _landed_anyway(repo, wt, landed_before, branch_head, r)
 
 
+def _queued_by_holder(repo: Path, item: str, held) -> bool:
+    """The merge queue's integrator lands an entry its own holder put in line: that request is
+    the holder's consent to end their lease at the landing. Read off the queue itself, never
+    off an argument a caller names: the entry must be the one the integrator is running now,
+    queued by the lease's holder, and THIS process must be that integrator (the one that holds
+    the integrator lock), so a peer landing in the same window is still refused."""
+    entry = MQ.get(repo, item)
+    if entry is None or entry.state != MQ.RUNNING or entry.agent != held.holder:
+        return False
+    running = MQ.holder(repo)
+    return running is not None and running["pid"] == current_pid()
+
+
 def _record_forced(log, item: str, sha: str, gates, stamp, agent: str) -> None:
     """The `merge.forced` event of a landing that went over unsettled gates (no-op otherwise)."""
     if stamp is not None:
@@ -92,6 +109,21 @@ def _record_forced(log, item: str, sha: str, gates, stamp, agent: str) -> None:
             item,
             {"sha": sha, "unmet_gates": gates.awaiting(), "approval": stamp, "agent": agent},
         )
+
+
+def _record_moves(log, repo, item: str, before: str, after: str, sha: str) -> None:
+    """Record one `path.moved` per rename, move or package split this landing did, derived
+    from git rename detection on the branch's diff (MV-path-moves). Each record is
+    self-contained (old path, new path, the merge sha), so replay rebuilds the move list
+    from history alone -- nothing is stored that is not in the log. git that could not
+    answer DOES record an unavailable record (``how = "unavailable"``), never nothing:
+    "could not tell" is never read as "nothing moved"."""
+    moves = DR.moves_between(repo, before, after)
+    if moves is None:
+        log.append("path.moved", item, {"old": "", "new": "", "sha": sha, "how": "unavailable"})
+        return
+    for m in moves:
+        log.append("path.moved", item, {"old": m.old, "new": m.new, "sha": sha, "how": m.how})
 
 
 def _record_reconciled(
@@ -147,6 +179,13 @@ def _record_reconciled(
         )
         return
     files = sorted(set(mine) & set(moved))
+    if files:
+        # A file the branch already carries exactly as `main` had it (main merged into the
+        # branch, then this landing fast-forwarded) was reconciled before landing, not by it.
+        # Only a file whose branch tip still differs from `main` before the landing counts.
+        diverging = W.git(repo, "diff", "--name-only", landed_before, branch_head, "--", *files)
+        if diverging.ok:
+            files = sorted(set(files) & set(diverging.out.splitlines()))
     if files:
         log.append(
             "merge.reconciled",
@@ -233,7 +272,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         )
     if ID.is_agent(agent):
         held = LS.peer_live_lease(log, cfg, item, caller=log.agent_id)
-        if held is not None:
+        if held is not None and not _queued_by_holder(repo, item, held):
             # A same-clone peer agent's live lease: refuse like a foreign one (the
             # operator recovering a crashed agent's item is exempt -- not is_agent).
             who = held.holder
@@ -336,6 +375,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         landed_after=landed_after,
     )
     _record_reconciled(repo, cfg, log, it, item, landed_before, landed_after, branch_head)
+    _record_moves(log, repo, item, landed_before, landed_after, sha)
     return _finish_merge(
         repo,
         cfg,
@@ -657,14 +697,13 @@ def _open_request_outcome(  # noqa: PLR0913 -- each arg is distinct state the ca
     req = _open_request(repo, cfg, log, it, message=message, model=model, dirty=dirty)
     if req.exit != 0:
         return req  # a refused/unavailable open is not an override to record
-    if gates.unmet:
-        req.data["awaiting_gates"] = list(gates.awaiting())
+    extra: dict[str, Any] = {"awaiting_gates": list(gates.awaiting())} if gates.unmet else {}
     if forced_by is not None:
         if pending_approval:
             forced_by = _spend_after_land(log, cfg, item, gates, forced_by, pending_approval)
         _record_forced(log, item, W.head_sha(wt.path) or "", gates, forced_by, agent)
-        req.data["forced"] = True
-    return req
+        extra["forced"] = True
+    return replace(req, data={**req.data, **extra}) if extra else req
 
 
 def _open_request(

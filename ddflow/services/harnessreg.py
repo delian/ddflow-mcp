@@ -71,7 +71,18 @@ CANONICAL_EVENTS = (
 
 #: Hook styles: how an agent's hooks are configured and called.
 HOOK_STYLES = frozenset(
-    {"claude", "gemini", "copilot", "cursor", "cline", "cascade", "antigravity", "plugin", "none"}
+    {
+        "claude",
+        "gemini",
+        "copilot",
+        "cursor",
+        "cline",
+        "cascade",
+        "antigravity",
+        "plugin",
+        "toml_hooks",
+        "none",
+    }
 )
 #: Styles where ddflow runs as a command hook and needs a normalizer and an emitter.
 COMMAND_HOOK_STYLES = HOOK_STYLES - {"plugin", "none"}
@@ -222,6 +233,7 @@ class Harness:
     caps: harnessv2.Caps | None = None
     autonomy: harnessv2.Autonomy | None = None
     telemetry: harnessv2.Telemetry | None = None
+    capabilities: harnessv2.Capabilities | None = None
     reserved: dict[str, Reserved] = field(default_factory=dict)  #: RESERVED_SECTIONS present
     facts: dict[str, dict[str, Any]] = field(default_factory=dict)  #: provenance (harnessfacts)
     given: tuple[str, ...] = ()  #: `section.key` of every key the file wrote, even a zero
