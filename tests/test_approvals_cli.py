@@ -307,3 +307,19 @@ def test_the_answer_api_refuses_an_agent_without_reading_anything(tmp_path, monk
         assert out.exit == 3 and "person's act" in out.reason
     assert AA.digest_chars(nowhere, "bot") == 0
     assert not nowhere.exists()
+
+
+def test_show_reports_the_answered_at_time(proj):
+    """Bce8697e8db: `approvals show` must display when an answered approval was answered
+    (``answered_at``, the time the use window is measured from), so a lane relaying an answer
+    later can tell it has lapsed and re-request instead of spending a stale answer and stopping."""
+    filed = _file(proj)
+    assert _approve(proj, filed)[0] == 0
+    row = asks_of(_state(proj))[filed.id]
+    assert row["state"] == "answered" and row["answered_at"]
+    code, out, _err = run_cli(proj, "approvals", "show", filed.id)
+    assert code == 0
+    assert row["answered_at"][:19] in out  # the answered-at time shows, not just expires_at
+    code, out, _err = run_cli(proj, "--json", "approvals", "show", filed.id)
+    shown = json.loads(out)["approval"]
+    assert shown["answered_at"] == row["answered_at"]

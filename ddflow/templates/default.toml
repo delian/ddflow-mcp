@@ -52,6 +52,8 @@ require_approval = []
 
 [baseline]
 keep = 14
+source = "recorded"
+measure = "auto"
 
 [bugs]
 file_task = true
@@ -88,6 +90,9 @@ base = ""
 ruff_autofix = true
 pins_precheck = true
 timeout_s = 3600
+keep_log = "failed"
+log_max_bytes = 5000000
+tail_chars = 4000
 workers = "auto"
 min_workers = 1
 suite_min_workers = 8
@@ -578,6 +583,7 @@ after_merge = "amend"
 parallel = 4
 progress_s = 30
 merge_check = "fast"
+refresh_main_ttl_s = 7200
 baseline_globs = []
 mergiraf = false
 mergiraf_globs = ["*.py"]
