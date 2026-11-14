@@ -48,7 +48,7 @@ slot behind, and never turn `unavailable` into `passed`.
 | stream garbage, partial write | counted as `skipped`, never an event, never a crash | none |
 | silence past idle | the event read returns at `idle_s`, status `running`; the stop ends it | stop the lane |
 | ignores cancel | `interrupt` and terminate are ignored; the stop kills the group after its grace | none |
-| duplicate launch | distinct handle and home; the endpoint slot refuses the second | none |
+| duplicate launch | the endpoint slot refuses the second launch before any process or home exists; the slot is free after the first stop | none |
 | double claim | refused naming the holder and alternatives | `ddflow wait --item <item>` |
 | lease lapse while running | lane sheet `stopped`; the lane hook refuses every write | `ddflow lanes brief <lane>` |
 | write outside the lease | hook refusal naming the options | `ddflow wait --lease <glob>` |
@@ -57,7 +57,7 @@ slot behind, and never turn `unavailable` into `passed`.
 `FakeLane` scripts two faults that need no process: `hang=True` (the script ends, the lane never
 does) and `ignore_stop=True` (`stop` answers `failed`, the lane keeps running).
 
-Known gaps are named in the table's `defect` column and are not asserted as passing: a worker that
+Known gaps are named in the `defect` field of the fixture rows (the table above is what passes today) and are not asserted as passing: a worker that
 exits 0 without a `settled` event reads as a success (`Bda514554ae`); the swarm launch tick drops
 the lane handle (`AD-launch-handle-guard`); `budgetstop.enforce` has no caller
 (`LB-lane-budget-stop`); no `lane.ended` record exists (`XA-lane-end-record`). Not covered yet:

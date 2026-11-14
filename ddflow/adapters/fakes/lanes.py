@@ -96,7 +96,9 @@ class FakeLane:
             h.emitted += 1
             yield h.script[h.cursor - 1]
         if self.hang and not h.stopped:
-            time.sleep(min(idle_s, 1.0) if idle_s else 0.05)  # silent: the idle wait, then no event
+            time.sleep(
+                0.05 if idle_s is None else min(max(idle_s, 0.0), 1.0)
+            )  # silent: the idle wait
 
     def steer(self, h: FakeHandle, text: str) -> L.Result:
         if "steer" not in h.capabilities:

@@ -100,7 +100,10 @@ SCRIPTS = {
         "started(); print('not json at all'); print('{\"type\": \"noise\"}');"
         " print('[1, 2]'); line({'reason': {'kind': 'completed'}})"
     ),
-    "partial_line": 'started(); sys.stdout.write(\'{"type": "tool_call", "tool": "Re\'); sys.exit(0)',
+    "partial_line": (
+        "started(); line({'reason': {'kind': 'completed'}});"
+        ' sys.stdout.write(\'{"type": "tool_call", "tool": "Re\'); sys.exit(0)'
+    ),
     "no_result": "started(); tool(); sys.exit(0)",
     "silent": "started(); time.sleep(120)",
     "deaf": (
@@ -143,12 +146,21 @@ def driver():
     return lh.ProcessHeadless()
 
 
+#: The closed class vocabulary of XA-lane-end-record, plus the classes of faults that end no
+#: worker (a refusal, a hook, the budget); a row's class must come from it.
+END_CLASSES = frozenset(
+    "ok launch_failed auth quota_limit model_unavailable crash idle_timeout lease_lost "
+    "budget_stopped permission_stall operator_stopped no_result refused unchecked "
+    "cap_unenforced supervisor_missing lane_ended".split()
+)
+
+
 def test_the_table_carries_every_named_fault_once_with_an_outcome():
     names = [r["fault"] for r in ROWS]
     assert len(names) == len(set(names))
     assert set(NAMED) <= set(names)
     for r in ROWS:
-        assert r["outcome"] and r["end_class"] and "next" in r, r["fault"]
+        assert r["outcome"] and r["end_class"] in END_CLASSES and "next" in r, r["fault"]
         if "defect" in r:  # a gap names who owns it: a bug or task id, never free text
             assert r["defect"].replace("-", "").isalnum() and " " not in r["defect"], r["fault"]
 
@@ -258,29 +270,45 @@ def test_a_worker_that_ignores_cancel_is_killed_after_the_grace(driver, tmp_path
     assert_no_leak(h, home)
 
 
-def test_a_second_launch_under_one_name_is_a_distinct_lane_and_the_slot_refuses_it(
-    driver, tmp_path
+def test_a_duplicate_launch_is_refused_by_the_slot_before_any_process_or_home(
+    driver, tmp_path, monkeypatch
 ):
+    """The launcher's own `_start` (the one `launch` calls) holds the endpoint slot for the
+    lane's life: the same lane launched twice is refused at the slot, starts nothing, and the
+    slot is free again after the first lane's stop."""
+    from types import SimpleNamespace
+
     from ddflow.services.lanes import capacity as CAP
+    from ddflow.services.lanes import launch as LAUNCH
 
     pools = (CAP.Pool("ep-fault", 1),)
-    one = driver.start(spec(tmp_path, "silent", home=tmp_path / "h1"))
-    two = driver.start(spec(tmp_path, "silent", home=tmp_path / "h2"))
+    monkeypatch.setattr(LAUNCH, "resolved_pools", lambda *a, **k: pools)
+    req = SimpleNamespace(
+        cat=None, cfg=SimpleNamespace(lanes=SimpleNamespace(endpoint_slots=1, slot_wait_s=0))
+    )
+    tpl = SimpleNamespace(route="ep", model="m")
+    starts = []
+    real_start = driver.start
+    monkeypatch.setattr(driver, "start", lambda sp: starts.append(sp.name) or real_start(sp))
+    held: list = []
     try:
-        assert one.id != two.id and one.popen.pid != two.popen.pid
-        with CAP.acquire(pools, 0, tmp_path / "slots"):
-            with pytest.raises(TimeoutError), CAP.acquire(pools, 0, tmp_path / "slots"):
-                pass  # the endpoint holds one lane: the duplicate is refused at once
-        with CAP.acquire(pools, 0, tmp_path / "slots"):
-            pass  # and the refusal leaked nothing: the slot is free again
+        one, slots = LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
+        held.append((one, slots))
+        assert starts == ["dup"]
+        with pytest.raises(TimeoutError):
+            LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
+        assert starts == ["dup"]  # refused before a second process or home was made
+        home = Path(one.private[0])
         assert driver.stop(one).ok
-        assert driver.status(two).state == "running"  # one stop cleans only its own lane
-        assert (tmp_path / "h2").is_dir()
+        slots.close()
+        assert_no_leak(one, home)
+        two, slots2 = LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
+        held.append((two, slots2))  # the slot is free again: nothing leaked it
+        assert starts == ["dup", "dup"] and two.id != one.id
     finally:
-        driver.stop(one)
-        driver.stop(two)
-    with pytest.raises(ProcessLookupError):
-        os.killpg(two.popen.pid, 0)
+        for h, stack in held:
+            driver.stop(h)
+            stack.close()
 
 
 # -- the lease, the hook and the ledger -------------------------------------------------------
