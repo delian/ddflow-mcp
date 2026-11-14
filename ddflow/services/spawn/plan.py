@@ -371,6 +371,13 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
             "why": "workers started by hand leave no record to count (cap: spawn.max_children)",
         }
     )
+    if inp.remote and inp.route and inp.route.key_env:
+        add(
+            {
+                "fact": f"${inp.route.key_env} is set where the worker runs",
+                "why": "ddflow is remote: it cannot read the caller's environment",
+            }
+        )
     if f is None:
         add(
             {
@@ -384,13 +391,6 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
         return
     for s in f.unverified:
         add({"fact": s, "why": f.source})
-    if inp.remote and inp.route and inp.route.key_env:
-        add(
-            {
-                "fact": f"${inp.route.key_env} is set where the worker runs",
-                "why": "ddflow is remote: it cannot read the caller's environment",
-            }
-        )
     if not model:
         add(
             {

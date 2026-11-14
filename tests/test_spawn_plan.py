@@ -54,7 +54,7 @@ def no_worker_starts(monkeypatch):
     """Fail if anything starts a process whose command line names a worker binary, however it is
     spelled (an argv, a shell string, `sh -c`); git and the like may run."""
     real_popen = subprocess.Popen
-    named = re.compile(r"(^|[\s/])(" + "|".join(sorted(WORKERS)) + r")(\s|$)")
+    named = re.compile(r"(^|[\s/;&|(])(" + "|".join(sorted(WORKERS)) + r")($|[\s;&|)])")
 
     class Guard(real_popen):
         def __init__(self, args, *a, **k):
@@ -416,3 +416,41 @@ def test_a_wrapped_descriptor_argv_keeps_the_worker_binary_not_the_wrapper():
     )
     got = F._from_descriptor(h)
     assert got.binary == "claude" and got.argv[:2] == ("env", "{binary}")
+
+
+def test_the_unverified_budget_line_follows_the_budget_flag_not_the_table_text():
+    from types import SimpleNamespace as NS
+
+    h = NS(
+        id="claude",
+        headless=NS(
+            none=False,
+            argv=("claude", "-p"),
+            model_flag="",
+            effort_flag="",
+            output_flag="",
+            output_format="",
+        ),
+        autonomy=None,
+        facts={},
+    )
+    got = F._from_descriptor(h)  # the table knows claude's budget flag
+    assert got.budget_flag and not any("no budget flag" in u for u in got.unverified)
+
+
+def test_the_remote_key_is_unverified_even_for_a_worker_with_no_facts():
+    route = P.RouteInfo(id="x", model_arg="p/m", key_env="FOO_KEY", key_ok=False)
+    plan = P.plan(
+        _spec("codex", route="x"),
+        _inputs(
+            "codex", facts=None, route=route, remote=True, spawn=SpawnConfig(route_order=["manual"])
+        ),
+    )
+    assert any("FOO_KEY" in u["fact"] for u in plan.unverified)
+
+
+def test_the_worker_guard_sees_a_binary_followed_by_a_shell_metacharacter():
+    named = re.compile(r"(^|[\s/;&|(])(" + "|".join(sorted(WORKERS)) + r")($|[\s;&|)])")
+    assert (
+        named.search("kilo; true") and named.search("sh -c (claude)") and not named.search("kilox")
+    )

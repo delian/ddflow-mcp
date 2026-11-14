@@ -120,6 +120,8 @@ def _from_descriptor(h: Any) -> Facts | None:
     tab = _from_table(h.id, raw) if raw else _NONE
     got = h.facts.get("headless.argv", {})
     stream = hl.output_format.startswith("stream")
+    unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)
+    no_budget = (_NO_BUDGET,) if unsaid else ()
     note = f"{hl.output_flag} {hl.output_format}: not run with the prompt flag by the descriptor"
     return Facts(
         harness=h.id,
@@ -137,7 +139,7 @@ def _from_descriptor(h: Any) -> Facts | None:
         permissions=_descriptor_permissions(h) or dict(tab.permissions),
         permission_notes=dict(tab.permission_notes),
         native=tab.native,
-        unverified=(*(tab.unverified or (_NO_BUDGET,)), *((note,) if stream else ())),
+        unverified=(*tab.unverified, *no_budget, *((note,) if stream else ())),
     )
 
 
