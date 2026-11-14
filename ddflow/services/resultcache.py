@@ -51,6 +51,11 @@ def _digest(*parts: str) -> str:
     return h.hexdigest()
 
 
+def _present(path: Path) -> bool:
+    """Whether ``path`` is there at all: a broken symlink is still something."""
+    return path.is_symlink() or path.exists()
+
+
 def _code_entries(cwd: Path) -> dict[str, str] | None:
     """path -> blob id of the code the tree holds now: HEAD's entries with the worktree's edits,
     deletions and untracked files laid over them. None when git cannot say."""
@@ -67,7 +72,7 @@ def _code_entries(cwd: Path) -> dict[str, str] | None:
             changed = [*changed, rel]
     for rel in {*changed, *untracked}:
         path = cwd / rel
-        if not (path.is_symlink() or path.exists()):  # a broken symlink is still something
+        if not _present(path):  # a broken symlink is still something
             entries.pop(rel, None)
             continue
         if path.is_dir() and (path / ".git").exists():  # a submodule: the commit it is at now
