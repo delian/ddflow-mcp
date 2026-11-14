@@ -392,3 +392,14 @@ def test_a_caller_that_waited_for_the_lock_finds_what_the_run_recorded(repo, mon
     monkeypatch.setattr(BW, "_exclusive", waited)
     assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
     assert not launched
+
+
+def test_a_recorded_sha_needs_no_lock(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    _record(repo, sha, {A: TEXT})
+
+    def never(path):
+        raise AssertionError("the lock was asked for although the record exists")
+
+    monkeypatch.setattr(BW, "_exclusive", never)
+    assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
