@@ -194,10 +194,23 @@ def _row(
     return t, notes
 
 
+def _lexical(path: Path) -> Path:
+    """``path`` made absolute with ``.`` and ``..`` collapsed by name only: a symlinked
+    ``.ddflow`` is kept (nothing is resolved)."""
+    parts: list[str] = []
+    for part in Path(path).absolute().parts[1:]:
+        if part == "..":
+            if parts:
+                parts.pop()
+        elif part != ".":
+            parts.append(part)
+    return Path(Path(path).absolute().anchor, *parts)
+
+
 def project_of(path: Path) -> Path | None:
     """The project a templates file belongs to: the nearest ancestor holding a ``.ddflow``
     directory (the default file lives in ``.ddflow/local``), or None."""
-    for parent in Path(path).absolute().parents:  # not resolved: a symlinked .ddflow counts
+    for parent in _lexical(path).parents:
         if (parent / ".ddflow").is_dir():
             return parent
     return None

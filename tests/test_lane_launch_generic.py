@@ -496,3 +496,48 @@ def test_an_extension_harness_refuses_the_generic_only_template_fields():
 
 def test_a_hyphenated_harness_id_names_a_usable_override_variable():
     assert PR._env_name("my-harness") == "MY_HARNESS"
+
+
+def test_project_of_collapses_dots_by_name_and_keeps_a_symlinked_ddflow(tmp_path, monkeypatch):
+    proj, other = tmp_path / "proj", tmp_path / "other"
+    (proj / ".ddflow").mkdir(parents=True)
+    other.mkdir()
+    monkeypatch.chdir(proj)
+    # `..` leaves the project: the file is not under it, whatever the raw parents say
+    assert T.project_of(Path("../other/lane-templates.toml")) != proj
+    assert T.project_of(Path("sub/../x.toml")) == proj
+    real = tmp_path / "shared"
+    real.mkdir()
+    (other / ".ddflow").symlink_to(real)  # a symlinked .ddflow counts, it is not resolved
+    assert T.project_of(other / ".ddflow" / "local" / "t.toml") == other
+
+
+def test_a_tilde_override_without_a_home_in_the_mapping_is_expanded_not_taken_literally(
+    tmp_path, tree
+):
+    repo, _, _ = tree
+    descriptor(repo)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "claude").chmod(0o755)
+    got = PR.select_binary(
+        "claude", repo, version=lambda p: "1",
+        environ={"PATH": "", "DDFLOW_CLAUDE_BIN": "~/bin/claude", "HOME": str(tmp_path)},
+    )  # fmt: skip
+    assert not isinstance(got, Result) and got.path == str(tmp_path / "bin" / "claude")
+
+
+def test_the_shipped_claude_descriptor_launches_against_the_fake_agent(tmp_path, tree):
+    """No project override: the descriptor ddflow ships for claude (XA-headless-facts-claude-kilo)
+    is enough for the generic prepare. Only the fake agent runs."""
+    repo, _, home = tree
+    assert T.problems(tpl(), root=repo) == []
+    streams(repo)
+    r = LN.launch(request(tmp_path, tree))
+    assert isinstance(r, LN.Launched), r
+    list(r.driver.events(r.handle, idle_s=5))
+    r.driver.stop(r.handle)
+    argv = json.loads((tmp_path / "record.json").read_text())["argv"]
+    assert argv[0] == "-p" and "--model" in argv and "--mcp-config" in argv
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)

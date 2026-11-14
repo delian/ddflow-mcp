@@ -245,6 +245,8 @@ def select_binary(
     override = environ.get(OC.ENV_PATTERN.format(_env_name(harness)), "")
     if override.startswith("~/") and environ.get("HOME"):
         override = environ["HOME"] + override[1:]  # the HOME of the mapping given, not ours
+    elif override.startswith("~"):
+        override = str(Path(override).expanduser())
     path = environ.get("PATH")
     found = (
         (which(override) if override else None)
