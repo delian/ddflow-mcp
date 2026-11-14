@@ -215,12 +215,15 @@ DEFAULT_GATES: dict[str, GateDef] = {
             "EXPLICIT commit: `roborev review <sha>` with your branch head's sha, never "
             "`roborev review HEAD` from a worktree (it can enqueue the primary's HEAD), "
             "and record it with `gate record --reviewed-sha <sha>`: ddflow refuses a sha "
-            "that is not your branch. On a loaded host review the COMBINED diff with a "
-            "bounded wait: `python -m ddflow.services.roborev_branch` (one range job over "
-            "the whole branch; waits `[gates].standards_wait_s`; exit 2 names why it gave "
-            "nothing, and that is recorded `unavailable` WITH the reason and the job id; "
-            "re-run it once the queue drains with `--job <id>`, a sha with a job is never "
-            "enqueued twice)."
+            "that is not your branch. A `--branch` review from a worktree must name the "
+            "base: `roborev review --branch --base main` (it auto-detects origin/main "
+            "there, and that wrong base's sha is refused). On a loaded host review the "
+            "COMBINED diff with a bounded wait: "
+            "`python -m ddflow.services.roborev_branch` (one range job over the whole "
+            "branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, "
+            "and that is recorded `unavailable` WITH the reason and the job id; re-run it "
+            "once the queue drains with `--job <id>`, a sha with a job is never enqueued "
+            "twice)."
         ),
     ),
     "ci": GateDef(
