@@ -52,7 +52,7 @@ Optional fields pick the permission profile, effort and turn cap:
 
 A harness the launch cannot start is refused with the call that fixes it (for example add
 `[headless]` or `mcp_flag` to `.ddflow/harnesses.d/<id>.toml`). Stream rules for its events live in
-`lanes.stream_rules_dir` (default `.ddflow/streams.d/<harness>.toml`). Example prompt: "approve the
+the directory `lanes.stream_rules_dir` (default `.ddflow/streams.d`, one `<harness>.toml` inside it). Example prompt: "approve the
 claude-fix lane template and show me what it would run".
 
 ## Role packs

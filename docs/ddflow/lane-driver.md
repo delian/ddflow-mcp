@@ -94,7 +94,8 @@ operator consents). `ep.concurrency` is the cap the scheduler applies to lanes o
 
 `lanes.launch` starts any harness whose descriptor (shipped, or a project override in
 `.ddflow/harnesses.d/<id>.toml`) carries a `[headless]` launch template: a descriptor with
-`[headless]` is launchable. `ddflow/services/lanes/prepare.py` decides how: `resolve(harness)`
+`[headless]` is launchable once it also names an `autonomy` profile and a way to hand over the MCP
+entry (`mcp_flag`). `ddflow/services/lanes/prepare.py` decides how: `resolve(harness)`
 returns a registered extension (opencode and kilo keep their provider block and hook plugin) or
 the generic one, or an `unavailable` Result that names the file and key to add. The generic
 `prepare()` builds the lane from the descriptor and nothing else:

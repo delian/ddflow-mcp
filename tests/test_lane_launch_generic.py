@@ -279,14 +279,24 @@ def test_an_approved_claude_template_launches_against_the_fake_agent(tmp_path, t
 def test_the_fake_agent_sees_the_prompt_on_stdin_and_the_stream_maps_to_events(tmp_path, tree):
     repo, _, home = tree
     descriptor(repo)
-    streams(repo)
+    # one extra rule maps the fake agent's `--read-stdin` echo, so the test OBSERVES stdin
+    streams(
+        repo,
+        STREAM_RULES
+        + '\n[[rule]]\nemit = "settled"\nwhen = { path = "type", equals = "stdin" }\n'
+        + 'fields = { text = "text" }\n',
+    )
     r = LN.launch(request(tmp_path, tree))
     assert isinstance(r, LN.Launched), r
     evs = list(r.driver.events(r.handle, idle_s=5))
-    assert [e.event for e in evs] == ["started", "usage"], evs
-    assert evs[0].fields == {"session": "s-1"} and evs[1].fields == {"tokens": 42}
+    assert [e.event for e in evs] == ["settled", "started", "usage"], evs
+    stdin = evs[0].fields["text"]
+    assert stdin.startswith("# ddflow lane lane-7")  # the lane's instructions come first
+    assert str(tree[1]) in stdin  # ... naming its worktree
+    assert evs[1].fields == {"session": "s-1"} and evs[2].fields == {"tokens": 42}
     assert "usage" in r.handle.capabilities
     r.driver.stop(r.handle)
+    r.release()
     PR.resolve("claude", repo).cleanup(home)
 
 
@@ -370,6 +380,36 @@ def test_a_template_autonomy_profile_overrides_the_descriptor_default(tmp_path, 
     PR.resolve("claude", repo).cleanup(home)
 
 
+def test_template_fields_the_descriptor_cannot_honour_are_refused_before_approval(tree):
+    repo, _, _ = tree
+    descriptor(repo, CLAUDE.replace('effort_flag = "--effort"\n', ""))
+    bad = T.problems(tpl(effort="high", autonomy="yolo"), root=repo)
+    assert len(bad) == 2
+    assert any("effort_flag" in b for b in bad) and any("'yolo'" in b for b in bad)
+    assert T.problems(tpl(max_turns=3, autonomy="readonly"), root=repo) == []
+
+
+def test_a_malformed_project_descriptor_is_named_not_reported_missing(tree):
+    repo, _, _ = tree
+    descriptor(repo, "id = 'claude'\nthis is not toml")
+    bad = T.problems(tpl(), root=repo)
+    assert len(bad) == 1 and "cannot be read" in bad[0] and "claude.toml" in bad[0]
+    assert "add .ddflow" not in bad[0]
+
+
+def test_select_binary_searches_the_path_it_is_given(tmp_path, tree):
+    repo, _, _ = tree
+    descriptor(repo)
+    exe = tmp_path / "pbin" / "claude"
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    got = PR.select_binary("claude", repo, environ={"PATH": str(exe.parent)}, version=lambda p: "9")
+    assert not isinstance(got, Result) and got.path == str(exe) and got.name == "claude"
+    bare = PR.select_binary("claude", repo, environ={"PATH": str(tmp_path / "none")})
+    assert isinstance(bare, Result) and "DDFLOW_CLAUDE_BIN" in bare.detail
+
+
 def test_an_autonomy_profile_the_descriptor_lacks_refuses(tmp_path, tree):
     why = _refusal(tmp_path, tree, t=tpl(autonomy="yolo"))
     assert "yolo" in why and "[autonomy]" in why
@@ -445,3 +485,7 @@ def test_an_existing_template_keeps_its_digest_and_body():
 def test_an_extension_harness_refuses_the_generic_only_template_fields():
     bad = T.problems(tpl(harness=next(iter(OC.BINARIES)), autonomy="readonly", max_turns=3))
     assert bad and all("autonomy" in b or "max_turns" in b for b in bad)
+
+
+def test_a_hyphenated_harness_id_names_a_usable_override_variable():
+    assert PR._env_name("my-harness") == "MY_HARNESS"

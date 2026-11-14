@@ -13,6 +13,7 @@ from __future__ import annotations
 import difflib
 import json
 import math
+import os
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -102,6 +103,10 @@ def problems(t: Template, root: Path | None = None) -> list[str]:
             out.append(f"harness {t.harness!r} cannot be launched: {why}")
         elif (extra := _generic_only(t)) and _registered(t.harness):
             out.append(f"{', '.join(extra)} not supported by harness {t.harness!r}'s launch")
+        else:
+            out += [
+                f"harness {t.harness!r}: {g}" for g in prepare.template_gaps(t.harness, t, root)
+            ]
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")
     if min(t.trust, t.budget_usd, t.price_in or 0, t.price_out or 0, t.max_turns) < 0:
@@ -190,7 +195,7 @@ def _row(
 def project_of(path: Path) -> Path | None:
     """The project a templates file belongs to: the nearest ancestor holding a ``.ddflow``
     directory (the default file lives in ``.ddflow/local``), or None."""
-    for parent in Path(path).resolve().parents:
+    for parent in Path(os.path.abspath(path)).parents:  # not resolved: a symlinked .ddflow counts
         if (parent / ".ddflow").is_dir():
             return parent
     return None
@@ -202,9 +207,9 @@ def load(path: Path, root: Path | None = None) -> tuple[dict[str, Template], lis
     ``root`` is the project whose descriptor overrides name the launchable harnesses (default:
     the project the file sits in)."""
     path = Path(path)
-    root = root or project_of(path)
     if not path.is_file():
         return {}, []
+    root = root or project_of(path)
     try:
         doc = tomllib.loads(path.read_text("utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:

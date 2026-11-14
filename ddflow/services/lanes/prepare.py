@@ -123,13 +123,18 @@ def is_registered(harness: str) -> bool:
     return harness in _EXTENSIONS
 
 
+def _load(root: Path | None) -> tuple[tuple[HR.Harness, ...], str]:
+    """The descriptors ``root`` sees, or why they could not be read (a malformed override)."""
+    try:
+        return HR.load_in(root), ""
+    except DescriptorError as e:
+        return (), str(e)
+
+
 def descriptor(harness: str, root: Path | None = None) -> HR.Harness | None:
     """The descriptor of ``harness`` as the project ``root`` sees it (shipped set plus its
     ``.ddflow/harnesses.d`` overrides)."""
-    try:
-        return next((h for h in HR.load_in(root) if h.id == harness), None)
-    except DescriptorError:
-        return None
+    return next((h for h in _load(root)[0] if h.id == harness), None)
 
 
 def why_not(harness: str, root: Path | None = None) -> str:
@@ -137,7 +142,10 @@ def why_not(harness: str, root: Path | None = None) -> str:
     if harness in _EXTENSIONS:
         return ""
     over = f".ddflow/harnesses.d/{harness}.toml"
-    h = descriptor(harness, root)
+    found, broken = _load(root)
+    if broken:
+        return f"a harness descriptor cannot be read ({broken}): fix that file, then re-run"
+    h = next((d for d in found if d.id == harness), None)
     if h is None:
         return (
             f"no harness descriptor for {harness!r}: add {over} "
@@ -170,6 +178,29 @@ def why_not(harness: str, root: Path | None = None) -> str:
     return ""
 
 
+def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
+    """What the template asks of the descriptor that it does not carry: an autonomy profile it
+    lacks, an effort or max-turns value with no flag. Each names the key to add. Judged only
+    for a descriptor-driven harness (a registered extension refuses these fields itself)."""
+    h = descriptor(harness, root)
+    if harness in _EXTENSIONS or h is None or h.headless is None:
+        return []
+    hl, over = h.headless, f".ddflow/harnesses.d/{harness}.toml"
+    out = []
+    profiles = h.autonomy.profiles if h.autonomy and not h.autonomy.none else {}
+    if getattr(t, "autonomy", "") and t.autonomy not in profiles:
+        out.append(
+            f"autonomy profile {t.autonomy!r} is not in the descriptor's [autonomy] ({over})"
+        )
+    for field_name, flag, ph in (
+        ("effort", hl.effort_flag, "{effort}"),
+        ("max_turns", hl.max_turns_flag, "{max_turns}"),
+    ):
+        if getattr(t, field_name, None) and not flag and ph not in hl.argv:
+            out.append(f"{field_name} is set but [headless] has no {field_name}_flag ({over})")
+    return out
+
+
 def resolve(harness: str, root: Path | None = None) -> Extension | Result:
     """The extension that launches ``harness``: its registered one, else the generic one when
     its descriptor allows it, else an ``unavailable`` Result naming the next call."""
@@ -179,6 +210,11 @@ def resolve(harness: str, root: Path | None = None) -> Extension | Result:
     if why := why_not(harness, root):
         return unavailable(f"harness {harness!r} cannot be launched: {why}")
     return GENERIC
+
+
+def _env_name(harness: str) -> str:
+    """The variable-name part of ``DDFLOW_<NAME>_BIN``: a harness id may hold ``-``."""
+    return harness.upper().replace("-", "_")
 
 
 def select_binary(
@@ -197,16 +233,17 @@ def select_binary(
     environ = os.environ if environ is None else environ
     command = h.headless.argv[0]
     dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
-    override = os.path.expanduser(environ.get(OC.ENV_PATTERN.format(harness.upper()), ""))
+    override = os.path.expanduser(environ.get(OC.ENV_PATTERN.format(_env_name(harness)), ""))
+    path = environ.get("PATH")
     found = (
         (which(override) if override else None)
-        or which(command)
+        or (which(command, path=path) if path else which(command))
         or (which(command, path=dirs) if dirs else None)
     )
     if not found:
         return unavailable(
             f"{command!r} is not installed (PATH, {list(OC.EXTRA_DIRS)}): install it or set "
-            f"{OC.ENV_PATTERN.format(harness.upper())} to its executable"
+            f"{OC.ENV_PATTERN.format(_env_name(harness))} to its executable"
         )
     found = os.path.abspath(found)
     v = version(found)
