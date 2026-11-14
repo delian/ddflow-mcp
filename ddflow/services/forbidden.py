@@ -956,10 +956,17 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     if not args:
         return None
     sub = args[0]
+    scoped = args[1:]
+    # `--pathspec-from-file` lets git read pathspecs the command line does not show: the discard
+    # is then not scoped to the visible paths, so it is unconstrained.
+    if sub in (_GIT_DISCARD_SUBCOMMANDS | {"checkout"}) and any(
+        w.startswith("--pathspec-from-file") for w in scoped
+    ):
+        return sub, None
     if sub in _GIT_DISCARD_SUBCOMMANDS:
-        return sub, _dashdash_paths(args[1:])
+        return sub, _dashdash_paths(scoped)
     if sub == "checkout":
-        rest = args[1:]
+        rest = scoped
         specs = _dashdash_paths(rest)
         if specs is not None:
             return "checkout", specs
