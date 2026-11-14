@@ -902,11 +902,15 @@ def _dashdash_paths(rest: list[str]) -> list[str] | None:
 def _touches_events(pathspec: str) -> bool:
     """Whether a git discard `pathspec` may reach ``.ddflow/events``: the whole tree (``.``), or
     a path under ``.ddflow`` (``.ddflow`` itself, ``.ddflow/...``, ``./.ddflow/...``). A git
-    pathspec magic foretoken (``:(top)rel``, ``:(glob)patt``) names how to read the path, not the
-    path itself, so it is dropped before the path is judged."""
+    pathspec magic foretoken is not parsed past ``:(top)`` (the path root-relative): a negation
+    or glob foretoken selects a whole set (everything but the name), which must stay conservative
+    and read as reaching the tree, not a scoped path."""
     p = pathspec.strip()
-    if p.startswith(":(") and ")" in p:
-        p = p.split(")", 1)[1]
+    if p.startswith(":("):
+        if p.startswith(":(top)"):
+            p = p[len(":(top)") :]
+        else:
+            return True
     if p in ("", "."):
         return True
     if p == ".ddflow" or p.startswith(".ddflow/"):

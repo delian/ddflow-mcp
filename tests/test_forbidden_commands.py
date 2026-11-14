@@ -520,9 +520,11 @@ def test_discard_scoped_to_a_non_event_path_is_allowed(tmp_path):
         is not None
     )
     assert _check("git checkout -- .ddflow/events/shard.jsonl", cwd=tmp_path) is not None
-    # a bare `--` (no pathspec) is unconstrained and a `:(top)` pathspec still names `.ddflow`
+    # a bare `--` (no pathspec) is unconstrained and a `:(top)` pathspec still names `.ddflow`;
+    # a negation foretoken is a whole-tree set, so it stays conservative too
     assert _check("git clean -fd --", cwd=tmp_path) is not None
     assert _check("git restore -- ':(top).ddflow/events'", cwd=tmp_path) is not None
+    assert _check("git restore -- ':(exclude)foo'", cwd=tmp_path) is not None
     # a `git -C .ddflow` makes the pathspec relative to `.ddflow`: conservative, still refused
     assert _check("git -C .ddflow checkout -- shard.jsonl", cwd=tmp_path) is not None
 
