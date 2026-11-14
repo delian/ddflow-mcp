@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import ddflow
+from ddflow.api.pin_files import _approval_snapshot
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -79,27 +80,20 @@ def ddflow_cli(repo: Path, *args: str, person: bool = False) -> subprocess.Compl
     return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=repo)
 
 
-def _approval_files(repo: Path, cfg, only: str) -> list[str]:
-    """The files a `pins.regenerate` approval binds, mirroring the door's `_approval_snapshot`:
-    the ``only`` recipe's own files when ``only`` names one, else the whole set a bare regenerate
-    watches. B0609df6367: a recipe-scoped approval stays valid when another recipe re-records."""
-    full = [*PN.pin_files(repo, cfg), ".gitattributes"]
-    if not only:
-        return full
-    try:
-        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
-    except ValueError:
-        chosen = None
-    return list(chosen.files) if chosen is not None else full
-
-
 def approve(repo: Path, only: str = "", agent: str = "t") -> str:
     """File and answer a `pins.regenerate` approval an agent can spend. The mechanical
     re-records below go through the agent route, which is gated (B90b8d3fe89): an agent needs a
-    valid approval, so each re-record mints one bound to the pins as they stand."""
+    valid approval, so each re-record mints one bound to the pins as they stand. The state is
+    the production `_approval_snapshot` (the door's own), never a helper-side mirror, so the
+    stored digest is exactly what `_regenerate_approval` will recompute (B0609df6367)."""
     cfg = Config.load(repo)
     log = EventLog(repo, agent)
-    before = PW.snapshot(repo, _approval_files(repo, cfg, only))
+    before = _approval_snapshot(
+        repo,
+        cfg,
+        only=only,
+        before=PW.snapshot(repo, [*PN.pin_files(repo, cfg), ".gitattributes"]),
+    )
     canon = Canon(
         verb="pins.regenerate",
         agent=log.agent_id,
