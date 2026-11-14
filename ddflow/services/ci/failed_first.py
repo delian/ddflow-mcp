@@ -17,7 +17,6 @@ missing or unreadable ids file is the ordinary order, never an error.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters.env import DEFAULT as ENV
+from ...adapters.env import PATH_SEP
 from ...infra import fsio
 
 #: The file naming the ids to run first (JSON: ``{"ids": [...], "files": [...]}``).
@@ -95,7 +95,7 @@ def session(plan: Plan, parent_env: Mapping[str, str] | None = None) -> Iterator
             IDS_ENV: str(ids_file),
             OUT_ENV: str(out),
             ACTIVE_ENV: "",  # a run of its own: not nested in the one that started this process
-            "PYTHONPATH": f"{root}{os.pathsep}{old_path}" if old_path else str(root),
+            "PYTHONPATH": f"{root}{PATH_SEP}{old_path}" if old_path else str(root),
         }
         yield Session(env=env, out=out)
 
