@@ -45,7 +45,9 @@ def test_status_counts_what_actually_happened(repo):
     run_cli(repo, "task", "add", "T2", "--title", "T2 fixture", "--phase", "P1", "--globs", "b.py")
 
     before = api.status(repo)
-    assert before.data["tasks"] == {
+    # The counts themselves; the payload also carries the one-owner fields (`fix`, `fix_done`,
+    # `definition`, ... of B6341fe42ca), which other tests pin.
+    counts = {
         "total": 2,
         "done": 0,
         "running": 0,
@@ -54,7 +56,8 @@ def test_status_counts_what_actually_happened(repo):
         "blocked": 0,
         "review": 0,
         "abandoned": 0,
-    }, before.data["tasks"]
+    }
+    assert {k: before.data["tasks"].get(k) for k in counts} == counts, before.data["tasks"]
 
     run_cli(repo, "claim", "T1")
     claimed = api.status(repo)
