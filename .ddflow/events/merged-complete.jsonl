@@ -1,2 +1,5 @@
 {"agent":"merged-complete","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"e929ad83923ef0ee4e5fbbeca","kind":"ddflow.seen","lamport":201780,"schema":1,"subject":"ddflow","ts":"2026-11-14T20:51:06.686969Z"}
 {"agent":"merged-complete","data":{"gate":"ci"},"id":"ed45b1739b845ad6bb151dcc3","kind":"gate.started","lamport":201781,"schema":1,"subject":"fix-B80a4dafd02","ts":"2026-11-14T20:51:06.762858Z"}
+{"agent":"merged-complete","data":{"gate":"ci"},"id":"e6340149074fd57c9dd5828c6","kind":"gate.started","lamport":201825,"schema":1,"subject":"fix-B328649c6ed","ts":"2026-11-14T21:03:36.808149Z"}
+{"agent":"merged-complete","data":{"gate":"ci"},"id":"e65fc18e522753a549d502538","kind":"gate.started","lamport":201826,"schema":1,"subject":"fix-B66b0d8218e","ts":"2026-11-14T21:03:38.377494Z"}
+{"agent":"merged-complete","data":{"gate":"ci"},"id":"e70f461e815a06639ddc5f182","kind":"gate.started","lamport":201827,"schema":1,"subject":"fix-B-update-queue-ignores-shared-globs","ts":"2026-11-14T21:03:45.651221Z"}
