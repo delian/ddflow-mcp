@@ -11,11 +11,9 @@ from ddflow.api import harness_drv as D
 from ddflow.services.parity import catalog as CAT
 
 
-def _field_rows():
+def _field_rows() -> list[CAT.Row]:
     return [
-        r
-        for r in CAT.load().rows
-        if r.axis in ("in_agent", "orchestrator") and r.descriptor_fields
+        r for r in CAT.load().rows if r.axis in ("in_agent", "orchestrator") and r.descriptor_fields
     ]
 
 
