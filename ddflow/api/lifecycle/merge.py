@@ -4,10 +4,11 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
-import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters.proc import current_pid
 from ...core import flow as F
 from ...core import outcome as O
 from ...core.admission import new_file_globs
@@ -15,6 +16,7 @@ from ...core.schedule import path_in_glob
 from ...infra import worktree as W
 from ...services import changes as CH
 from ...services import ci as CI
+from ...services import drift as DR
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
@@ -96,7 +98,7 @@ def _queued_by_holder(repo: Path, item: str, held) -> bool:
     if entry is None or entry.state != MQ.RUNNING or entry.agent != held.holder:
         return False
     running = MQ.holder(repo)
-    return running is not None and running["pid"] == os.getpid()
+    return running is not None and running["pid"] == current_pid()
 
 
 def _record_forced(log, item: str, sha: str, gates, stamp, agent: str) -> None:
@@ -107,6 +109,21 @@ def _record_forced(log, item: str, sha: str, gates, stamp, agent: str) -> None:
             item,
             {"sha": sha, "unmet_gates": gates.awaiting(), "approval": stamp, "agent": agent},
         )
+
+
+def _record_moves(log, repo, item: str, before: str, after: str, sha: str) -> None:
+    """Record one `path.moved` per rename, move or package split this landing did, derived
+    from git rename detection on the branch's diff (MV-path-moves). Each record is
+    self-contained (old path, new path, the merge sha), so replay rebuilds the move list
+    from history alone -- nothing is stored that is not in the log. git that could not
+    answer DOES record an unavailable record (``how = "unavailable"``), never nothing:
+    "could not tell" is never read as "nothing moved"."""
+    moves = DR.moves_between(repo, before, after)
+    if moves is None:
+        log.append("path.moved", item, {"old": "", "new": "", "sha": sha, "how": "unavailable"})
+        return
+    for m in moves:
+        log.append("path.moved", item, {"old": m.old, "new": m.new, "sha": sha, "how": m.how})
 
 
 def _record_reconciled(
@@ -358,6 +375,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         landed_after=landed_after,
     )
     _record_reconciled(repo, cfg, log, it, item, landed_before, landed_after, branch_head)
+    _record_moves(log, repo, item, landed_before, landed_after, sha)
     return _finish_merge(
         repo,
         cfg,
@@ -679,14 +697,13 @@ def _open_request_outcome(  # noqa: PLR0913 -- each arg is distinct state the ca
     req = _open_request(repo, cfg, log, it, message=message, model=model, dirty=dirty)
     if req.exit != 0:
         return req  # a refused/unavailable open is not an override to record
-    if gates.unmet:
-        req.data["awaiting_gates"] = list(gates.awaiting())
+    extra: dict[str, Any] = {"awaiting_gates": list(gates.awaiting())} if gates.unmet else {}
     if forced_by is not None:
         if pending_approval:
             forced_by = _spend_after_land(log, cfg, item, gates, forced_by, pending_approval)
         _record_forced(log, item, W.head_sha(wt.path) or "", gates, forced_by, agent)
-        req.data["forced"] = True
-    return req
+        extra["forced"] = True
+    return replace(req, data={**req.data, **extra}) if extra else req
 
 
 def _open_request(

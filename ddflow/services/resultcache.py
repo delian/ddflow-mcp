@@ -12,17 +12,18 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
-import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.adapters.env import DEFAULT as ENV
+
+from ..adapters import git as G
 from ..adapters.digest import hasher
-from ..core import bookkeeping
+from ..core import bookkeeping, clock
 from ..core.globs import inside
 from ..infra import fsio
-from ..infra import git as G
 from ..infra import worktree as W
 from .cmdrunner import CommandRunner, Declared
 
@@ -50,6 +51,11 @@ def _digest(*parts: str) -> str:
     return h.hexdigest()
 
 
+def _present(path: Path) -> bool:
+    """Whether ``path`` is there at all: a broken symlink is still something."""
+    return path.is_symlink() or path.exists()
+
+
 def _code_entries(cwd: Path) -> dict[str, str] | None:
     """path -> blob id of the code the tree holds now: HEAD's entries with the worktree's edits,
     deletions and untracked files laid over them. None when git cannot say."""
@@ -66,7 +72,7 @@ def _code_entries(cwd: Path) -> dict[str, str] | None:
             changed = [*changed, rel]
     for rel in {*changed, *untracked}:
         path = cwd / rel
-        if not os.path.lexists(path):  # a broken symlink is still something
+        if not _present(path):  # a broken symlink is still something
             entries.pop(rel, None)
             continue
         if path.is_dir() and (path / ".git").exists():  # a submodule: the commit it is at now
@@ -79,12 +85,12 @@ def _code_entries(cwd: Path) -> dict[str, str] | None:
             entries[rel] = f"submodule {head.out.strip()} {dirt}"
             continue
         if path.is_symlink():  # the link itself is the code, not what it points at
-            entries[rel] = f"symlink {_digest(os.readlink(path))}"
+            entries[rel] = f"symlink {_digest(str(path.readlink()))}"
             continue
         blob = G.run(cwd, "hash-object", "--", rel)
         if not blob.ok or not blob.out.strip():
             return None
-        mode = "x" if os.lstat(path).st_mode & 0o111 else "-"  # the mode is part of the code
+        mode = "x" if path.lstat().st_mode & 0o111 else "-"  # the mode is part of the code
         entries[rel] = f"worktree {mode} {blob.out.strip()}"
     return entries
 
@@ -111,9 +117,9 @@ def _submodule_dirt(path: Path) -> str | None:
     for rel in sorted(others):
         try:
             if (path / rel).is_symlink():  # the link itself, never its target
-                parts.append(f"{rel}:link={_digest(os.readlink(path / rel))}")
+                parts.append(f"{rel}:link={_digest(str((path / rel).readlink()))}")
                 continue
-            mode = os.lstat(path / rel).st_mode & 0o111
+            mode = (path / rel).lstat().st_mode & 0o111
             parts.append(f"{rel}:{mode}={_digest((path / rel).read_bytes().decode('latin-1'))}")
         except OSError:
             return None
@@ -143,10 +149,9 @@ def _env(cwd: Path, cfg: Any) -> str | None:
         except OSError:
             return None
     tools = [
-        f"{c}={_probe(c, str(cwd), os.environ.get('PATH', ''))}"
-        for c in cfg.resultcache.probe_commands
+        f"{c}={_probe(c, str(cwd), ENV.get('PATH', ''))}" for c in cfg.resultcache.probe_commands
     ]
-    envs = [f"{n}={os.environ.get(n, '')}" for n in sorted(cfg.resultcache.env_vars)]
+    envs = [f"{n}={ENV.get(n, '')}" for n in sorted(cfg.resultcache.env_vars)]
     return _digest(_python(), sys.platform, *locks, *tools, *envs)
 
 
@@ -194,7 +199,7 @@ def lookup(cwd: Path, key_: str | None, cfg: Any) -> dict[str, Any] | None:
         and data.get("outcome") in STORED
         and isinstance(data.get("evidence"), dict)
         and isinstance(data.get("created"), int | float)
-        and time.time() - float(data["created"]) <= cfg.resultcache.keep_days * DAY_S
+        and CLOCK.wall() - float(data["created"]) <= cfg.resultcache.keep_days * DAY_S
     )
     if not ok:
         with contextlib.suppress(OSError):
@@ -213,7 +218,7 @@ def store(cwd: Path, key_: str | None, outcome: str, evidence: dict[str, Any], c
     body = {
         "key": key_,
         "outcome": outcome,
-        "created": time.time(),
+        "created": CLOCK.wall(),
         "evidence": {k: v for k, v in evidence.items() if k not in DROPPED},
     }
     path = entry_path(cwd, key_)
@@ -226,7 +231,7 @@ def store(cwd: Path, key_: str | None, outcome: str, evidence: dict[str, Any], c
 def prune(cwd: Path, cfg: Any) -> None:
     """Remove entries past ``keep_days``, then the oldest until the cache fits ``max_mb``."""
     d = _dir(cwd)
-    now = time.time()
+    now = CLOCK.wall()
     rows = []
     for p in d.glob("*.json"):
         with contextlib.suppress(OSError):
@@ -248,7 +253,7 @@ def hit_evidence(entry: dict[str, Any], key_: str) -> dict[str, Any]:
     """The evidence of a gate run served from the cache: the stored evidence with its own time
     spent set to 0 (the original in ``cached_elapsed_s``) and the source named."""
     ev = {k: v for k, v in entry["evidence"].items() if k not in DROPPED}
-    ran = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(entry["created"])))
+    ran = clock.iso_at(float(entry["created"]), timespec="seconds")
     return {
         **ev,
         "elapsed_s": 0.0,

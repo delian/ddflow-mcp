@@ -34,6 +34,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_duplicate": [
+  "ddflow_bug action=duplicate",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_bug_file_tasks": [
   "ddflow_bug action=file_tasks",
   "0.2.8",
@@ -51,6 +56,11 @@
  ],
  "ddflow_bug_invalid": [
   "ddflow_bug action=invalid",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_bug_status": [
+  "ddflow_bug action=status",
   "0.2.8",
   "1.0"
  ],
@@ -86,6 +96,11 @@
  ],
  "ddflow_configure": [
   "ddflow_admin action=configure",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_correct": [
+  "ddflow_task action=correct",
   "0.2.8",
   "1.0"
  ],
@@ -226,6 +241,11 @@
  ],
  "ddflow_job_run": [
   "ddflow_job action=run",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_kill": [
+  "ddflow_admin action=kill",
   "0.2.8",
   "1.0"
  ],
@@ -434,6 +454,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_restart": [
+  "ddflow_admin action=restart",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_review": [
   "ddflow_reviewers action=review",
   "0.2.8",
@@ -461,6 +486,11 @@
  ],
  "ddflow_rule_edit": [
   "ddflow_rule action=edit",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_rule_inventory": [
+  "ddflow_view action=rules_inventory",
   "0.2.8",
   "1.0"
  ],
@@ -546,6 +576,11 @@
  ],
  "ddflow_split": [
   "ddflow_task action=split",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_stacks": [
+  "ddflow_view action=stacks",
   "0.2.8",
   "1.0"
  ],
