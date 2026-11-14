@@ -51,7 +51,7 @@ class Acquired:
 def _load(repo: Path) -> Owner | None:
     """The record as written, or None when absent or damaged (a damaged record owns nothing)."""
     try:
-        raw = json.loads((Path(repo) / FILE).read_text("utf-8"))
+        raw = json.loads((Path(repo) / FILE).read_text(encoding="utf-8"))
         stale = raw.get("stale", [])
         return Owner(
             owner=str(raw["owner"]),
