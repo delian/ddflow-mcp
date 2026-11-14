@@ -295,8 +295,13 @@ def test_a_duplicate_launch_is_refused_by_the_slot_before_any_process_or_home(
         one, slots = LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
         held.append((one, slots))
         assert starts == ["dup"]
-        with pytest.raises(TimeoutError):
-            LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
+        try:
+            extra = LAUNCH._start(req, tpl, driver, spec(tmp_path, "silent", lane="dup"))
+        except TimeoutError:
+            pass
+        else:  # not refused: keep the handle so the cleanup below stops it, then fail
+            held.append(extra)
+            pytest.fail("the duplicate launch was not refused by the endpoint slot")
         assert starts == ["dup"]  # refused before a second process or home was made
         home = Path(one.private[0])
         assert driver.stop(one).ok
