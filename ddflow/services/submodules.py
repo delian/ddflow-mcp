@@ -35,6 +35,8 @@ class Problem:
     #: ``uninitialised``, ``stray`` (files, but no repository), ``pointer`` or ``undeclared``.
     kind: str
     detail: str
+    #: For ``stray``: the sibling path (relative to the tree) the files are moved aside to.
+    aside: str = ""
 
     def text(self) -> str:
         return f"{self.path}: {self.detail}"
@@ -49,7 +51,8 @@ class Problem:
         if self.kind == "pointer":
             return f"rm -- {q(str(where / '.git'))} && {init}"
         if self.kind == "stray":
-            return f"mv -- {q(str(where))} {q(str(_aside(where)))} && {init}"
+            to = Path(tree) / self.aside if self.aside else _aside(where, set())
+            return f"mv -- {q(str(where))} {q(str(to))} && {init}"
         if self.kind == "undeclared":
             return (
                 f"git -C {root} submodule add -- <url> {q(self.path)}  "
@@ -58,12 +61,13 @@ class Problem:
         return init
 
 
-def _aside(where: Path) -> Path:
-    """A free sibling name to move stray files to: `<name>.ddflow-stray`, `...2`, ... Ends:
-    a directory holds finitely many names."""
+def _aside(where: Path, taken: set[Path]) -> Path:
+    """A free sibling name to move stray files to: `<name>.ddflow-stray`, `...2`, ... that is
+    neither on disk nor a path of another submodule (``taken``). Ends: a directory holds
+    finitely many names."""
     for n in count(1):
         cand = where.with_name(f"{where.name}.ddflow-stray{n if n > 1 else ''}")
-        if not (cand.exists() or cand.is_symlink()):
+        if cand not in taken and not (cand.exists() or cand.is_symlink()):
             return cand
     raise AssertionError("unreachable: count() does not end")
 
@@ -80,7 +84,7 @@ def detect(repo: Path | str) -> list[Submodule] | None:
     ]
 
 
-def _state(tree: Path, sub: Submodule) -> Problem | None:
+def _state(tree: Path, sub: Submodule, taken: set[Path]) -> Problem | None:
     where = tree / sub.path
     kind, _gitdir = P.git_entry(where)
     if kind == "none":
@@ -90,6 +94,7 @@ def _state(tree: Path, sub: Submodule) -> Problem | None:
                 "stray",
                 "not initialised: the path holds files (or is not a directory) but no .git, so git "
                 "there answers for the parent repository and `submodule update` refuses it",
+                str(_aside(where, taken).relative_to(tree)),
             )
         return Problem(
             sub.path,
@@ -116,13 +121,14 @@ def problems(tree: Path | str, subs: list[Submodule] | None) -> list[Problem]:
     gitlink is ignored by git and not a problem."""
     tree = Path(tree)
     found: list[Problem] = []
+    taken = {tree / s.path for s in subs or []}
     for sub in subs or []:
         if not sub.gitlink:
             continue
         if not sub.declared:
             found.append(Problem(sub.path, "undeclared", "a gitlink with no entry in .gitmodules"))
             continue
-        bad = _state(tree, sub)
+        bad = _state(tree, sub, taken)
         if bad is not None:
             found.append(bad)
     return found

@@ -129,8 +129,16 @@ def test_files_without_a_git_entry_are_named_as_the_parents(repo):
     (found,) = SS.problems(tree, SS.detect(tree))
     assert found.kind == "stray"
     assert f"mv -- {shlex.quote(str(tree / SUB))} " in found.fix(tree)
+    assert shlex.quote(f"{tree / SUB}.ddflow-stray") in found.fix(tree)
     (tree / f"{SUB}.ddflow-stray").mkdir()  # a taken name is not reused
-    assert shlex.quote(f"{tree / SUB}.ddflow-stray2") in found.fix(tree)
+    (again,) = SS.problems(tree, SS.detect(tree))
+    assert shlex.quote(f"{tree / SUB}.ddflow-stray2") in again.fix(tree)
+
+
+def test_the_move_aside_name_is_never_another_submodules_path():
+    tree = Path("/nonexistent-tree")
+    taken = {tree / "vendor", tree / "vendor.ddflow-stray"}
+    assert SS._aside(tree / "vendor", taken) == tree / "vendor.ddflow-stray2"
 
 
 # -- the claim: a cross-boundary lease is refused ---------------------------------------------
