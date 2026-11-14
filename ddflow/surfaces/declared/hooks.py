@@ -387,6 +387,8 @@ COMMANDS: tuple[Command, ...] = (
     Command(path=("harness", "lint"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "test"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "probe"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("harness", "suspend"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("harness", "resume"), reason=_COVERED.format("ddflow_hooks")),
     Command(
         path=("harness", "record"),
         reason="a person's step around a session they run and pay for, and it writes fixtures into a source tree; an agent never calls it",
