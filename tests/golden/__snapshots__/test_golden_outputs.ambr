@@ -770,6 +770,38 @@
           next time the store is written; a base sha not in the store is measured once
           under the suite lock and stored. 0 keeps nothing: every run measures the
           base again.
+      baseline.source = 'recorded'   [default]
+          Where the ci and unit_tests gates read the base's known failures from (GM-
+          baseline-wire). 'recorded' (default): the set recorded for the commit the
+          gated tree contains (the fork point of the branch and main for unit_tests,
+          main's tip for ci, which merges it): a failing test in that set with the
+          same failure text is baseline-red and needs no person, a test outside it is
+          a new failure, and a branch behind main is told to merge main once (`ddflow
+          sync`). A sha with no complete record is judged by running the failing tests
+          on it, as before. 'off': always run them on main's current tip, as before
+          this knob. Change it for the project (`ddflow config baseline.source off`),
+          for this machine (add --local), per run (DDFLOW_BASELINE_SOURCE), or over
+          MCP with `ddflow_configure`. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (no recorded set excuses a failure: the failing tests are run on the tip);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      baseline.measure = 'auto'   [default]
+          Whether a gate that judged a failure on a sha with no complete record starts
+          ONE detached run that records it (GM-baseline-wire): the unit_tests command
+          whole on a scratch checkout of the sha, then each failure alone, a failure
+          that passes alone being recorded flaky, not baseline-red. 'auto' (default)
+          starts it once per sha (a second gate or lane at the same sha sees it
+          running); 'off' never starts one, so only an existing record is read. The
+          run takes the host suite slot like any suite run. Change it for the project
+          (`ddflow config baseline.measure off`), for this machine (add --local), per
+          run (DDFLOW_BASELINE_MEASURE), or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (no extra suite run is started by a
+          gate); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase
@@ -2551,6 +2583,14 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.stream_rules_dir = '.ddflow/streams.d'   [default]
+          Project directory (relative to the repository root) holding one
+          `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-
+          driven lane launch starts (E5 rules: a `when` test, an `emit` event and
+          `fields`). A harness with no file there launches with no stream events (no
+          usage, no tool events, conformance level 1 cannot see `started`) and the
+          launch says so; a harness that registers its own prepare carries its own
+          rules and ignores it.
       lanes.endpoint_slots = 1   [default]
           Lanes a local endpoint serves at once when its route declares no
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool

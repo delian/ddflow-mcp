@@ -11,7 +11,7 @@ Only the items below differ.
 3. **Asking the operator.** Ask and stop.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`. Vibe reads `AGENTS.md` from the user home and
-   the project directories up to the trust root; ddflow writes no separate rules surface.
+   the project directories up to the trust root; no separate rules surface is written.
 
 ## MCP registration
 
@@ -25,7 +25,7 @@ install works without the system interpreter:
 name = "ddflow"
 command = "<ddflow's python>"
 args = ["-m", "ddflow.surfaces.mcp"]
-env = { PYTHONPATH = "<the ddflow package dir>" }
+env = { PYTHONPATH = "<the package dir>" }
 ```
 
 Vibe reads the project file after the trust step (`trusted_folders.toml`), so a lane home
