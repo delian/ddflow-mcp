@@ -38,11 +38,13 @@ from .bugs import (  # noqa: F401
     BUG_SEVERITIES,
     bug_file_tasks,
     bug_found,
+    bug_status,
     finish_bug_list,
     missing_loud,
     severity_rank,
     upstream_offer,
 )
+from .dup_closure import bug_duplicate, open_duplicates  # noqa: F401
 from .lessons import (  # noqa: F401
     LessonDraft,
     lesson_add,

@@ -25,6 +25,8 @@ _MEASURED_KEYS = {
     # Ages are measured against the clock of each call.
     "ddflow_lanes": frozenset({"now", "for_s", "heartbeat_age_s", "since"}),
     "ddflow_metrics": frozenset({"now"}),
+    # `now` is wall-clock at each call; the two surfaces run at different moments.
+    "ddflow_paths": frozenset({"now"}),
 }
 _MEASURED = "\x00measured"
 
@@ -181,10 +183,12 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_version_cut": (["version", "cut", "--dry-run"], {"dry_run": True}),
     "ddflow_flow_show": (["flow", "show"], {}),
     "ddflow_promote_status": (["promote", "status"], {}),
+    "ddflow_rule_inventory": (["rule", "inventory"], {}),
     "ddflow_rule_list": (["rule", "list"], {}),
     "ddflow_rule_search": (["rule", "search", "test"], {"query": "test"}),
     "ddflow_rule_sync": (["rule", "sync"], {}),
     "ddflow_rule_show": (["rule", "show", "r-test"], {"id": "r-test"}),
+    "ddflow_session_inbox": (["session", "inbox"], {}),
 }
 # A new command declares its own row (`Command.wire_shape`) instead of editing this table.
 MIGRATED_WIRE_SHAPES.update(
@@ -209,6 +213,8 @@ TEXT_BODIED = {
     # The sites a forbidden pattern reappeared at ARE the finding (B20): a caller reads
     # which, rather than parsing how many.
     "ddflow_lesson_verify",
+    # A rendered queue document meant to be put to a person as-is (`prose`).
+    "ddflow_digest",
     "ddflow_configure",
     "ddflow_reviewers_list",
     "ddflow_doctor",
@@ -278,6 +284,11 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_bug_found",
     "ddflow_bug_fixed",
     "ddflow_bug_invalid",
+    # Closes a bug / cuts a suggestion onto another agent's tip: the first call changes
+    # the state the second would again; pinned by tests/test_bug_duplicate.py and
+    # tests/test_suggest.py.
+    "ddflow_bug_duplicate",
+    "ddflow_suggest",
     "ddflow_session_start",
     "ddflow_session_prompt",
     "ddflow_session_note",
@@ -300,6 +311,13 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_rule_add",
     "ddflow_rule_edit",
     "ddflow_rule_remove",
+    # Restarts / ends THIS server (re-exec in place, or end the process): invoking it twice
+    # is not the same as invoking it once — the second call finds the server already
+    # re-exec'd/ended — and its CLI twin runs in a separate process whose hosting detects
+    # differently, so the two surfaces cannot be invoked identically. Pinned by
+    # tests/test_mcp_lifecycle.py instead. (B-mcp-server-lifecycle)
+    "ddflow_restart",
+    "ddflow_kill",
 }
 
 

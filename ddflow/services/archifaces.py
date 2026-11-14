@@ -59,7 +59,8 @@ PROGRAM_HOMES: dict[str, tuple[str, tuple[str, ...]]] = {
         "ADP-forge",
         ("ddflow.infra.forge", "ddflow.adapters.forge", "ddflow.adapters.forge_gitlab"),
     ),
-    DYNAMIC: ("ADP-tools", _RUNNER),
+    # `adapters.fs.which` is the port of `shutil.which`: its argument is the caller's
+    DYNAMIC: ("ADP-tools", (*_RUNNER, "ddflow.adapters.fs")),
     **dict.fromkeys(TOOLS, ("ADP-tools", ())),
     **dict.fromkeys(PLATFORM, ("ADP-platform", ())),
     "sh": ("ADP-platform", _RUNNER),  # a shell entry point of the process runner itself
@@ -75,10 +76,17 @@ PROTOCOL_HOMES: dict[str, str] = {
 }
 
 
-# Modules already allowed to speak a protocol by hand: the adapter and its fake (ADP-mcp).
+# Modules already allowed to speak a protocol by hand: the adapter, its client side and its
+# fake (ADP-mcp; `mcp_client` holds the client ORM split out of `mcp` for r-small-files).
 PROTOCOL_MODULES: dict[str, tuple[str, ...]] = {
-    "mcp": ("ddflow.adapters.mcp", "ddflow.adapters.fakes.mcp"),
+    "mcp": (
+        "ddflow.adapters.mcp",
+        "ddflow.adapters.mcp_client",
+        "ddflow.adapters.fakes.mcp",
+    ),
     "acp": ("ddflow.adapters.acp", "ddflow.adapters.fakes.acp"),
+    # the wire framing split out of `mcp` (r-small-files): the one home of hand-written JSON-RPC
+    "jsonrpc": ("ddflow.adapters.mcp_wire",),
 }
 
 

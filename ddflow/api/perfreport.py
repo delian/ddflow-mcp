@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import json
 import shlex
-import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..infra import fsio
 from ..services.metrics import service as MS
 from ..services.metrics.facts import collect
 from ..services.metrics.providers import Context
@@ -139,7 +140,7 @@ def run_perf_report(
     ``format`` is one of text|md|json|svg|html; ``out`` is where svg/html are written
     (default ``.ddflow/local/perf/reports/``). Deterministic for the same log and config."""
     log, cfg, st = _load(repo, agent)
-    at = time.time() if now is None else now
+    at = CLOCK.wall() if now is None else now
     fmt = (format or "text").strip().lower()
     if fmt not in FORMATS:
         return O.refused("perf_report", f"format {format!r}: one of {', '.join(FORMATS)}")
@@ -172,7 +173,7 @@ def run_perf_report(
             doc = CH.html_report(charts, title="perf report")
         path = _target(repo, fmt, out, at)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(doc, "utf-8")
+        fsio.atomic_write(path, doc, encoding="utf-8")
         # The whole document is inlined so a shell-less operator still SEES the report
         # (they cannot open a path); it is bounded by construction -- at most two
         # fixed-precision bar charts over the finite gate and model row sets -- and the

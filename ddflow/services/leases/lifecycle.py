@@ -11,6 +11,7 @@ import contextlib
 from collections.abc import Callable
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
@@ -390,7 +391,7 @@ def peer_live_lease(log: EventLog, cfg: Config, item_id: str, caller: str = "") 
     it is left unchanged (operator decision D-mu-bugfix-answers)."""
     it = _fold(log).items.get(item_id)
     lease = it.lease if it else None
-    if lease is None or not lease.live(_leases.time.time(), cfg.lease.grace_s):
+    if lease is None or not lease.live(CLOCK.wall(), cfg.lease.grace_s):
         return None
     if not lease.clone or foreign(lease, log.clone_id(create=False)):
         return None  # no recorded clone: unchanged; foreign: foreign_guard's
@@ -456,7 +457,10 @@ def foreign_guard(
 
 
 def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
-    """Record that a lease has expired. Idempotent: folding two expiries is one.
+    """Record that a lease has expired. Idempotent: a lease whose expiry is already
+    recorded gets no second event and the call returns False (WF-lease-expired-once).
+    The check is made under the lock, on the state the append is decided on, so two
+    concurrent sweeps cannot both record it.
 
     Carries the worktree forward, because expiry is exactly when someone needs to know
     where the crashed agent's uncommitted work is.
@@ -468,6 +472,7 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
         "lease.expired",
         mine=False,
         holder="",
+        refuse=lambda _state, it: bool(it.lease and it.lease.expired_at),
         payload=lambda lease: (
             owner.update(holder=lease.holder)
             or {
