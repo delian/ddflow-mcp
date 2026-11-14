@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters import git
 from ..config import Config
-from ..infra import git
 from ..infra.log import EventLog
 from . import sessions as S
 
