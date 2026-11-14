@@ -137,3 +137,9 @@ def test_the_bound_holds_at_its_smallest(repo):
     cfg.ci.log_max_bytes = 1000
     assert len(outlog.prepare("x" * 1001, cfg).encode()) <= 1000
     assert len(outlog.prepare("é" * 5000, cfg).encode()) <= 1000
+
+
+def test_the_environment_override_of_a_knob_is_read(repo, monkeypatch):
+    """The docs say `DDFLOW_CI_KEEP_LOG=always` works per run: a passing run then keeps a log."""
+    monkeypatch.setenv("DDFLOW_CI_KEEP_LOG", "always")
+    assert MARKER in _log(repo, cirun.run(repo, ref="HEAD", command=PASSING)).read_text()
