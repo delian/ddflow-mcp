@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=611c1d6d9d9a -->
-<details><summary>All 767 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=e3c5e8d7e443 -->
+<details><summary>All 775 knobs across 72 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1539,6 +1539,14 @@ long default is left to `ddflow config --explain`.
 | `slo.target_review_finding_rate` | `0.6` |  |
 | `slo.burn_rate_window_s` | `2592000` |  |
 | `slo.burn_rate_exhaust_s` | `3600.0` |  |
+| `spawn.route_order` | `["native", "process", "manual"]` |  |
+| `spawn.max_children` | `3` |  |
+| `spawn.max_depth` | `1` |  |
+| `spawn.default_profile` | `""` |  |
+| `spawn.require_model` | `true` |  |
+| `spawn.require_budget_cap` | `true` |  |
+| `spawn.where` | `"auto"` | `auto` \| `local` \| `remote` |
+| `spawn.brief_chars` | `4000` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
 | `suites.max_concurrent` | `0` |  |

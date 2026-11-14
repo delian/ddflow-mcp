@@ -782,6 +782,16 @@ target_review_finding_rate = 0.6
 burn_rate_window_s = 2592000
 burn_rate_exhaust_s = 3600.0
 
+[spawn]
+route_order = ["native", "process", "manual"]
+max_children = 3
+max_depth = 1
+default_profile = ""
+require_model = true
+require_budget_cap = true
+where = "auto"
+brief_chars = 4000
+
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0
