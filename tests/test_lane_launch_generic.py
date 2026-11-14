@@ -557,13 +557,13 @@ def test_a_tilde_override_with_no_home_in_the_mapping_uses_the_process_home(
         environ={"PATH": "", "DDFLOW_CLAUDE_BIN": "~/bin/claude"},
     )  # fmt: skip
     assert not isinstance(got, Result) and got.path == str(tmp_path / "bin" / "claude")
-    # and a HOME in the mapping wins over the process's, a bare ~ included
+    # and a HOME in the mapping wins over the process's: only `other` holds a claude
     other = tmp_path / "other"
     other.mkdir()
     (other / "claude").write_text("#!/bin/sh\n")
     (other / "claude").chmod(0o755)
     got = PR.select_binary(
         "claude", repo, version=lambda p: "1",
-        environ={"PATH": "", "DDFLOW_CLAUDE_BIN": "~", "HOME": str(other)},
+        environ={"PATH": "", "DDFLOW_CLAUDE_BIN": "~/claude", "HOME": str(other)},
     )  # fmt: skip
-    assert isinstance(got, Result)  # `~` is a directory, not an executable file
+    assert not isinstance(got, Result) and got.path == str(other / "claude")
