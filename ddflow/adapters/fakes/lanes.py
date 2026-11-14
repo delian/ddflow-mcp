@@ -16,12 +16,12 @@ default adapter (tests/test_adapter_lanes.py).
 from __future__ import annotations
 
 import itertools
-import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from .. import lanes as L
+from ..clock import DEFAULT as CLOCK
 from . import fake
 
 #: What a fake handle reports as its transport.
@@ -96,7 +96,7 @@ class FakeLane:
             h.emitted += 1
             yield h.script[h.cursor - 1]
         if self.hang and not h.stopped:
-            time.sleep(
+            CLOCK.sleep(
                 0.05 if idle_s is None else min(max(idle_s, 0.0), 1.0)
             )  # silent: the idle wait
 
