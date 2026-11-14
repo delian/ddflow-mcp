@@ -913,6 +913,9 @@ def _touches_events(pathspec: str) -> bool:
             return True
     if p in ("", "."):
         return True
+    # a glob metachar selects a pattern this hook does not resolve; it could match `.ddflow/events`
+    if any(ch in p for ch in "*?["):
+        return True
     if p == ".ddflow" or p.startswith(".ddflow/"):
         return True
     return "/.ddflow/" in "/" + p.strip("/") + "/"
