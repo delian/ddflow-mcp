@@ -143,6 +143,7 @@ def _refresh_main(
         return O.nothing("pins", why)
     PRM.note_stale(primary, cfg, me, names)
     if only and only not in names:
+        PRM.release(primary, me)  # a call that re-records nothing must not hold the refresh
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
     return _refresh_loop(
         primary, names, me, f"{base} ({sha[:12]})",

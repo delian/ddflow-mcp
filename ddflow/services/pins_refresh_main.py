@@ -52,6 +52,8 @@ def _load(repo: Path) -> Owner | None:
     """The record as written, or None when absent or damaged (a damaged record owns nothing)."""
     try:
         raw = json.loads((Path(repo) / FILE).read_text(encoding="utf-8"))
+        if not all(isinstance(raw.get(k), str) and raw[k] for k in ("owner", "base", "sha")):
+            return None  # a record without who/where is damaged, not an owner called "None"
         stale = raw.get("stale", [])
         return Owner(
             owner=str(raw["owner"]),

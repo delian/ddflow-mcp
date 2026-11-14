@@ -232,3 +232,26 @@ def test_the_owner_coming_back_keeps_the_stale_pins_it_recorded(repo: Path):
     assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s1", stale=["golden"]).ok
     assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s2").ok
     assert PRM.read(repo, cfg).stale == ["golden"]  # not erased by a re-acquire that names none
+
+
+def test_a_no_op_only_does_not_keep_the_refresh(repo: Path):
+    _main_moves(repo)
+    (repo / ".ddflow" / "pins.toml").write_text(
+        (repo / ".ddflow" / "pins.toml").read_text()
+        + '\n[[pin]]\nname = "fine"\nfiles = ["fine.txt"]\n'
+        'check = ["{python}", "-c", "import sys; sys.exit(0)"]\n'
+        'regen = ["{python}", "-c", "pass"]\n'
+    )
+    git(repo, "commit", "-qam", "a current pin")
+    done = cli(repo, "pins", "refresh-main", "--only", "fine")
+    assert done.returncode == 2, done.stdout + done.stderr  # not stale: nothing to do
+    assert PRM.read(repo, Config.load(repo)) is None  # and nobody is left holding the refresh
+
+
+def test_a_record_with_a_null_owner_owns_nothing(repo: Path):
+    path = repo / PRM.FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"owner": None, "base": "main", "sha": "abc", "started": 9e12, "ttl_s": 3600})
+    )
+    assert PRM.read(repo, Config.load(repo)) is None
