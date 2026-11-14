@@ -474,6 +474,47 @@ def test_discard_forms_refused_in_primary_only_while_events_uncommitted(tmp_path
     assert _check("git clean -fd", cwd=tmp_path) is None
 
 
+def test_discard_scoped_to_a_non_event_path_is_allowed(tmp_path):
+    """B3e73cca818: the data-aware guard refused `git restore --staged --worktree
+    --source=HEAD -- <path>` and `git checkout -- <path>` even when the pathspec was outside
+    `.ddflow/events`, because unrelated shards held uncommitted lines. A discard scoped to
+    paths that stay outside `.ddflow` cannot lose event lines, so it is allowed, while one
+    scoped into `.ddflow/events` (or the whole tree) still is not."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    events = tmp_path / ".ddflow" / "events"
+    events.mkdir(parents=True)
+    shard = events / "shard.jsonl"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@b",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ],
+        check=True,
+    )
+    shard.write_text('{"id":"e1","kind":"a"}\n')
+    _gitc(tmp_path, "-c", "user.name=a", "-c", "user.email=a@b", "add", ".ddflow/events/shard.jsonl")
+    _gitc(tmp_path, "commit", "-q", "-m", "seed-shard")
+    shard.write_text('{"id":"e1","kind":"a"}\n{"id":"e2","kind":"b"}\n')
+
+    # scoped to a path OUTSIDE `.ddflow`: no event line can be lost, so it is allowed
+    assert _check("git restore --staged --worktree --source=HEAD -- README.md", cwd=tmp_path) is None
+    assert _check("git checkout -- README.txt", cwd=tmp_path) is None
+
+    # still refused when the pathspec itself reaches `.ddflow/events`
+    assert _check("git restore --staged --worktree --source=HEAD -- .ddflow/events", cwd=tmp_path) is not None
+    assert _check("git checkout -- .ddflow/events/shard.jsonl", cwd=tmp_path) is not None
+
+
 def test_operator_lifts_per_session_and_config():
     assert _check("pkill x", {FB.ENV_ALLOW: "pkill"}) is None
     assert _check("pkill x", {FB.ENV_ALLOW: "git stash"}) is not None

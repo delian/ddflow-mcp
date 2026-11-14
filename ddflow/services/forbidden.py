@@ -889,11 +889,34 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
     )
 
 
+def _dashdash_paths(rest: list[str]) -> list[str] | None:
+    """The pathspecs after the ``--`` separator (every following word is a path), or None when
+    `rest` has no ``--``. A bare ``--`` yields an empty list: git discards the named paths, and
+    with none named the discard is unconstrained."""
+    for i, w in enumerate(rest):
+        if w == "--":
+            return rest[i + 1 :]
+    return None
+
+
+def _touches_events(pathspec: str) -> bool:
+    """Whether a git discard `pathspec` may reach ``.ddflow/events``: the whole tree (``.``), or
+    a path under ``.ddflow`` (``.ddflow`` itself, ``.ddflow/...``, ``./.ddflow/...``)."""
+    p = pathspec.strip()
+    if p in ("", "."):
+        return True
+    if p == ".ddflow" or p.startswith(".ddflow/"):
+        return True
+    return "/.ddflow/" in "/" + p.strip("/") + "/"
+
+
 def _git_discard(words: list[str]) -> str:
     """The git discard subcommand `words` is (``restore``/``clean``), or ``checkout`` naming a
     pathspec (``git checkout -- <path>``, or a path that starts with ``.``/``/`` -- a name that is
     never a branch), "" when `words` is not git, is not one of those, or is a branch switch.
-    `git reset --hard` is the static `forbidden_commands` entry's job, not this one."""
+    `git reset --hard` is the static `forbidden_commands` entry's job, not this one.
+    A discard scoped (``--``) to paths that all stay outside ``.ddflow`` may lose no event line,
+    so it is not a discard of the log (B3e73cca818)."""
     head = _head(words)
     if not head or head[0].rsplit("/", 1)[-1] != "git":
         return ""
@@ -902,11 +925,15 @@ def _git_discard(words: list[str]) -> str:
         return ""
     sub = args[0]
     if sub in _GIT_DISCARD_SUBCOMMANDS:
-        return sub
+        specs = _dashdash_paths(args[1:])
+        return sub if specs is None or any(_touches_events(p) for p in specs) else ""
     if sub == "checkout":
         rest = args[1:]
         # `--` means "everything after is a path"; `-f`/`--force` discards regardless of target.
-        if "--" in rest or "-f" in rest or "--force" in rest:
+        specs = _dashdash_paths(rest)
+        if specs is not None:
+            return "checkout" if any(_touches_events(p) for p in specs) else ""
+        if "-f" in rest or "--force" in rest:
             return "checkout"
         # `-b`/`-B`/`-o` take the next word as their value (a branch name, not a path);
         # `-t`/`-l` are boolean, so a valid `git checkout -l -b feature HEAD` stays a branch switch.
@@ -923,7 +950,7 @@ def _git_discard(words: list[str]) -> str:
         # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish> <path>`
         # restore form; one bare positional is judged a branch switch.
         if any(w.startswith((".", "/")) for w in positions) or len(positions) > 1:
-            return "checkout"
+            return "checkout" if any(_touches_events(p) for p in positions) else ""
     if sub == "switch" and (
         "-f" in args[1:] or "--force" in args[1:] or "--discard-changes" in args[1:]
     ):
