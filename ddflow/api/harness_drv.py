@@ -98,7 +98,13 @@ def new_agent_gaps() -> list[Any]:
     ordered = [r for r in rows if r.axis == "in_agent"] + [
         r for r in rows if r.axis == "orchestrator"
     ]
-    return [r for r in ordered if r.descriptor_fields]
+    out: list[Any] = []
+    seen: set[str] = set()
+    for r in ordered:
+        if r.descriptor_fields and r.feature not in seen:
+            seen.add(r.feature)
+            out.append(r)
+    return out
 
 
 def _find(repo: Path, target: str) -> Path | None:
