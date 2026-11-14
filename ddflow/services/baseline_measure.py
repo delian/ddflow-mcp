@@ -68,11 +68,19 @@ def measure_on(repo: Path, sha: str, gdef: GateDef, run: RunFn) -> BS.Measured:
 
 
 def main(argv: list[str]) -> int:
-    """Measure ``sha`` and store it; 0 when a complete record exists afterwards."""
+    """Measure ``sha`` and store it; 0 when a complete record exists afterwards. The
+    single-flight marker `start_measure` made is removed however this ends."""
     if len(argv) != 3:  # noqa: PLR2004 -- repo, sha, command
         sys.stderr.write("usage: baseline_measure <repo> <sha> <command>\n")
         return 2
     repo, sha, command = Path(argv[0]), argv[1], argv[2]
+    try:
+        return _measure(repo, sha, command)
+    finally:
+        BW.marker(repo, sha, command).unlink(missing_ok=True)
+
+
+def _measure(repo: Path, sha: str, command: str) -> int:
     cfg = Config.load(repo)
     gdef = load_gates(repo, cfg).get("unit_tests")
     if gdef is None or gdef.command != command:
@@ -82,13 +90,10 @@ def main(argv: list[str]) -> int:
     def run(g: GateDef, where: Path | None = None) -> tuple[str, dict[str, Any]]:
         return G.run_command_gate(g, where or repo, cfg=cfg)
 
-    try:
-        got = BS.baseline_for(
-            repo, sha, command, lambda: measure_on(repo, sha, gdef, run),
-            keep_days=int(cfg.baseline.keep),
-        )  # fmt: skip
-    finally:
-        BW.marker(repo, sha, command).unlink(missing_ok=True)
+    got = BS.baseline_for(
+        repo, sha, command, lambda: measure_on(repo, sha, gdef, run),
+        keep_days=int(cfg.baseline.keep),
+    )  # fmt: skip
     return 0 if got.complete else 1
 
 

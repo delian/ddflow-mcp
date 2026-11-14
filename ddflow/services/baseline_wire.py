@@ -23,6 +23,7 @@ needed a person to accept what was red on main all along. Here the comparison re
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -31,6 +32,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import fsio
 from ..infra import worktree as W
 from ..infra.tomlcfg import atomic_write
@@ -40,6 +42,8 @@ from .gates import baseline_red as BR
 
 #: What the single-flight marker of a running measurement is called, beside the store entries.
 RUNNING = ".running"
+#: Seconds a claim with no pid yet counts as a launch in progress.
+LAUNCH_S = 120
 #: Log of the detached run, in the store directory.
 LOG_SUFFIX = ".log"
 
@@ -198,26 +202,58 @@ def marker(repo: Path, sha: str, command: str) -> Path:
     return BS._path(repo, sha, command).with_suffix(RUNNING)
 
 
+def _claim(path: Path) -> bool:
+    """Create the marker, exclusively: True for the one caller that made it."""
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except FileExistsError:
+        return False
+    return True
+
+
+def _held(path: Path) -> bool:
+    """Is the marker a live claim: the run's pid is alive, or no pid is written yet and the claim
+    is young (its launch is in progress)?"""
+    pid = _marker_pid(path)
+    if pid:
+        return jobs.alive(pid)
+    try:
+        return CLOCK.wall() - path.stat().st_mtime < LAUNCH_S
+    except OSError:
+        return False
+
+
 def start_measure(repo: Path, sha: str, command: str) -> dict[str, Any]:
     """Start the detached run that records ``sha`` unless a record exists or one is running:
     ``{"state": "recorded" | "running" | "started" | "failed", "pid": int}``. Single-flight per
-    sha and command through a marker file holding the run's pid, so two lanes at one sha start
-    one run. Best effort: a failure to start costs only the record."""
+    sha and command: the marker file is made exclusively BEFORE the launch and then holds the
+    run's pid, so two lanes at one sha start one run. A marker whose run is gone is replaced.
+    Best effort: a failure to start costs only the record."""
     held = BS.load(repo, sha, command, keep_days=10**6)
     if held is not None and held.complete:
         return {"state": "recorded"}
     path = marker(repo, sha, command)
-    pid = _marker_pid(path)
-    if pid and jobs.alive(pid):
-        return {"state": "running", "pid": pid}
-    argv = [sys.executable, "-m", "ddflow.services.baseline_measure", str(repo), sha, command]
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.ensure_ignored_dir(path.parent)
-        pid = jobs.launch(shlex.join(argv), Path(repo), path.with_suffix(LOG_SUFFIX))
-        atomic_write(path, json.dumps({"pid": pid, "sha": sha, "started": os.getpid()}))
+        for _try in range(2):
+            if _claim(path):
+                break
+            if _held(path):
+                return {"state": "running", "pid": _marker_pid(path)}
+            path.unlink(missing_ok=True)  # its run is gone: take the claim over
+        else:
+            return {"state": "running"}  # another caller took it first
+        argv = [sys.executable, "-m", "ddflow.services.baseline_measure", str(repo), sha, command]
+        try:
+            pid = jobs.launch(shlex.join(argv), Path(repo), path.with_suffix(LOG_SUFFIX))
+        except (OSError, RuntimeError):
+            path.unlink(missing_ok=True)
+            raise
     except (OSError, RuntimeError) as err:
         return {"state": "failed", "why": str(err)[:200]}
+    with contextlib.suppress(OSError):  # the run is alive either way: only its pid is unsaid
+        atomic_write(path, json.dumps({"pid": pid, "sha": sha}))
     return {"state": "started", "pid": pid}
 
 

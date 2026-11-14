@@ -291,3 +291,61 @@ def test_the_detached_run_records_the_base_it_is_asked_for(repo) -> None:
     assert held is not None and held.complete and list(held.failing) == [A], held
     assert not marker.exists()
     assert BM.main([str(repo), sha, "another command"]) == 2
+
+
+def test_an_id_in_both_failures_and_flaky_is_stored_flaky_only(tmp_path: Path) -> None:
+    got = BS.baseline_for(
+        tmp_path,
+        "c" * 40,
+        CMD,
+        lambda: BS.Measured(failures={A: TEXT, B: "timeout"}, flaky=frozenset({B})),
+        keep_days=14,
+    )
+    assert list(got.failing) == [A] and got.flaky == (B,)
+    again = BS.load(tmp_path, "c" * 40, CMD, keep_days=14)
+    assert again is not None and list(again.failing) == [A] and again.flaky == (B,)
+
+
+def test_a_claim_made_but_not_yet_launched_is_one_run_not_two(repo, monkeypatch) -> None:
+    """The marker is made exclusively BEFORE the launch: a second caller that arrives while the
+    first is launching (no pid written yet) starts nothing; a dead claim is replaced."""
+    import os
+
+    sha = _git(repo, "rev-parse", "HEAD")
+    launched: list[str] = []
+    seen: list[dict] = []
+
+    def launch(command, cwd, log):
+        launched.append(command)
+        seen.append(BW.start_measure(repo, sha, CMD))  # a second caller, mid-launch
+        return os.getpid()
+
+    monkeypatch.setattr(BW.jobs, "launch", launch)
+    first = BW.start_measure(repo, sha, CMD)
+    assert first["state"] == "started" and seen[0]["state"] == "running", (first, seen)
+    assert len(launched) == 1
+    marker = BW.marker(repo, sha, CMD)
+    marker.write_text('{"pid": 2147483646}')  # a run that is gone
+    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: launched.append(c) or os.getpid())
+    again = BW.start_measure(repo, sha, CMD)
+    assert again["state"] == "started" and len(launched) == 2
+
+
+def test_a_launch_that_fails_leaves_no_claim(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+
+    def launch(command, cwd, log):
+        raise RuntimeError("no setsid")
+
+    monkeypatch.setattr(BW.jobs, "launch", launch)
+    assert BW.start_measure(repo, sha, CMD)["state"] == "failed"
+    assert not BW.marker(repo, sha, CMD).exists()
+
+
+def test_the_detached_run_clears_the_marker_when_it_stops_early(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    marker = BW.marker(repo, sha, CMD)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}")
+    assert BM.main([str(repo), sha, CMD]) == 2  # no unit_tests gate has this command
+    assert not marker.exists()

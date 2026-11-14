@@ -130,7 +130,9 @@ def _store(
     repo: Path, sha: str, command: str, got: Measured, keep_days: int, now: float
 ) -> Baseline:
     failing = {
-        i: digest_of(text) for i, text in sorted(got.failures.items()) if i not in got.worktree_only
+        i: digest_of(text)
+        for i, text in sorted(got.failures.items())
+        if i not in got.worktree_only and i not in got.flaky  # flaky: passed alone, not known-red
     }
     try:
         if keep_days > 0:
@@ -142,13 +144,15 @@ def _store(
                 "complete": got.complete,
                 "measured_at": now,
                 "tests": failing,
-                "flaky": sorted(got.flaky - set(failing)),
+                "flaky": sorted(got.flaky - got.worktree_only),
             }
             atomic_write(path, json.dumps(body))
         prune(repo, keep_days, now)  # also with keep 0: "keeps nothing" removes what was kept
     except OSError:
         pass  # best effort: a failed write costs a re-measure
-    return Baseline(sha, got.complete, now, failing, False, tuple(sorted(got.flaky - set(failing))))
+    return Baseline(
+        sha, got.complete, now, failing, False, tuple(sorted(got.flaky - got.worktree_only))
+    )
 
 
 def baseline_for(
