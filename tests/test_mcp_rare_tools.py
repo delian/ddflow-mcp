@@ -60,3 +60,52 @@ def test_the_family_listing_leaves_out_a_rare_tools_optional_arguments_only():
     assert not FS.unlisted_arg("ddflow_gate_record", "evidence", False)
     entry = json.dumps(FS.family_entry("ddflow_doctor"))
     assert "hooks" in entry  # the action is still in the enum and the description
+
+
+# -- the rare set is a knob (r-everything-configurable): `[mcp].rare_tools` ----------------
+
+
+def _set(repo, body: str) -> None:
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(body)
+
+
+def test_the_default_rare_set_is_the_knob_default_and_names_the_measured_tail():
+    """The frozen table is the knob's default, not a second copy that can drift; archdeps is in
+    it (12 CLI calls and no MCP call in 1,335 transcripts, MTD-move-rare-tools-out-of-default)."""
+    from ddflow.config import Config
+
+    assert RARE_TOOLS == frozenset(Config().mcp.rare_tools)
+    assert "ddflow_archdeps" in RARE_TOOLS
+
+
+def test_the_rare_set_is_settable_by_file_and_an_empty_one_lists_everything(repo, monkeypatch):
+    _set(repo, "[mcp]\nrare_tools = []\n")
+    assert _names(repo, monkeypatch, "all") == set(TOOLS)
+    _set(repo, '[mcp]\nrare_tools = ["ddflow_wait", "show"]\n')  # a bare name is a tool name too
+    got = _names(repo, monkeypatch, "all")
+    assert got == set(TOOLS) - {"ddflow_wait", "ddflow_show"}
+
+
+def test_the_rare_set_governs_the_family_union_too(repo, monkeypatch):
+    """With the rare set empty, the view family lists a rare member's own optional arguments
+    (perf's `cmd`); by default it does not. The member stays reachable either way."""
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "families")
+    props = lambda: next(  # noqa: E731
+        t for t in _rpc(Server(repo), "tools/list")["tools"] if t["name"] == "ddflow_view"
+    )["inputSchema"]["properties"]
+    assert "cmd" not in props()
+    _set(repo, "[mcp]\nrare_tools = []\n")
+    assert "cmd" in props()
+
+
+def test_an_unknown_name_in_the_rare_set_is_tolerated_and_a_bad_one_refused(repo, monkeypatch):
+    """A newer release's tool name in a shared config is ignored, never fatal; a value that is
+    not a tool name at all is a config error naming the key."""
+    from ddflow.config import Config
+
+    _set(repo, '[mcp]\nrare_tools = ["ddflow_from_the_future"]\n')
+    assert _names(repo, monkeypatch, "all") == set(TOOLS)
+    _set(repo, '[mcp]\nrare_tools = ["not a name!"]\n')
+    with pytest.raises(Exception, match="rare_tools"):
+        Config.load(repo)

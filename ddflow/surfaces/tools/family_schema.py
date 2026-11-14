@@ -76,15 +76,15 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
     return props
 
 
-def unlisted_arg(tool: str, arg: str, required: bool) -> bool:
+def unlisted_arg(tool: str, arg: str, required: bool, rare: frozenset[str] = RARE_TOOLS) -> bool:
     """The rarity condition: ``arg`` of a rarely used tool (`rare.RARE_TOOLS`) that is OPTIONAL and
     not its ``action``. ``_union`` drops it only when it is also NOT a joined per-action parameter
     (a joined one keeps its per-action clause); the tool, its `--help` and `ddflow_help` have it,
     and a call that passes it still works. A required argument and `action` are always listed."""
-    return tool in RARE_TOOLS and not required and arg != ACTION
+    return tool in rare and not required and arg != ACTION
 
 
-def _union(family: Family) -> dict[str, tuple[set[str], str]]:
+def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple[set[str], str]]:
     """``{argument: (types, description)}`` over the members, the longest description kept.
 
     A member's own ``action`` argument is ``op`` here, its description naming the action it
@@ -96,7 +96,7 @@ def _union(family: Family) -> dict[str, tuple[set[str], str]]:
     union: dict[str, tuple[set[str], str]] = {}
     for act, tool in family.members.items():
         for arg, (kind, text, req) in member_props(tool).items():
-            if unlisted_arg(tool, arg, req) and arg not in joined:
+            if unlisted_arg(tool, arg, req, rare) and arg not in joined:
                 continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
@@ -169,10 +169,10 @@ def _description(family: Family) -> str:
     return f"{_BLURB[noun]}. Set `action`; required arguments in brackets: {acts}."
 
 
-def family_entry(name: str) -> dict[str, Any]:
+def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]:
     """The ``tools/list`` entry of family ``name``."""
     family = FAMILIES[name]
-    union = _union(family)
+    union = _union(family, rare)
     joined = _joined_params(family)
     params = tuple(
         Param(
@@ -198,9 +198,9 @@ def family_entry(name: str) -> dict[str, Any]:
     return {"name": name, "description": _description(family), "inputSchema": schema}
 
 
-def family_listing() -> list[dict[str, Any]]:
+def family_listing(rare: frozenset[str] = RARE_TOOLS) -> list[dict[str, Any]]:
     """The ``tools/list`` entries of the 15 family tools, in `FAMILIES` order."""
-    return [family_entry(n) for n, f in FAMILIES.items() if not f.single]
+    return [family_entry(n, rare) for n, f in FAMILIES.items() if not f.single]
 
 
 def member_of(name: str, args: Any) -> str:
@@ -256,7 +256,7 @@ def _problem(routed: Routed, family: Family) -> str:
     known = set(member_props(routed.tool))
     known |= set(TOOLS[routed.tool].get("deprecated") or {})
     known |= set(TOOLS[routed.tool].get("arg_aliases") or {})
-    known |= set(_union(family)) - {OP}  # B34e7a7001f: an argument ANY action advertises is known
+    known |= set(_union(family, frozenset())) - {OP}  # B34e7a7001f: an argument ANY action advertises is known
     if unknown := sorted(set(routed.args) - known):
         return (
             f"{routed.display}: unknown argument(s): {', '.join(unknown)}. "

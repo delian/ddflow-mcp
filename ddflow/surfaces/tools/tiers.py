@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from . import DECLARED, TOOLS
-from .rare import RARE_TOOLS
+from .rare import RARE_TOOLS, rare_of
 from .profiles import AUTO, DEFAULT_PROFILE, PROFILES, direct_tools, family_tools, profile_note
 
 # -- tool tiers -------------------------------------------------------------------------
@@ -86,7 +86,7 @@ DEFAULT_TIER = "full"
 FULL = "full"
 
 
-def tier_tools(tier: str) -> frozenset[str]:
+def tier_tools(tier: str, rare: frozenset[str] = RARE_TOOLS) -> frozenset[str]:
     """The tools of `TOOLS` that `tools/list` advertises at `tier` by their own name; an unknown
     tier advertises everything. A profile also lists family tools, which are not in `TOOLS`."""
     if tier == AUTO:
@@ -98,7 +98,7 @@ def tier_tools(tier: str) -> frozenset[str]:
     if tier == "standard":
         return CORE_TOOLS | STANDARD_EXTRA_TOOLS
     if tier == "all":
-        return frozenset(TOOLS) - RARE_TOOLS
+        return frozenset(TOOLS) - rare
     return frozenset(TOOLS)
 
 
@@ -127,6 +127,12 @@ def resolve_tier(repo: Path) -> str:
     return tier if tier in (*TIERS, *PROFILES, AUTO, FULL) else DEFAULT_TIER
 
 
+def resolve_rare(repo: Path) -> frozenset[str]:
+    """`[mcp].rare_tools` for this repository, read once; the default set when the config cannot
+    be read at all."""
+    return rare_of(_config(repo))
+
+
 def resolve_output_schemas(repo: Path) -> bool:
     """`[mcp].output_schemas` for this repository, read once: on or off. A value this version
     does not know, or a config that cannot be read, is off -- the smaller, unchanged list."""
@@ -134,7 +140,7 @@ def resolve_output_schemas(repo: Path) -> bool:
     return cfg is not None and cfg.mcp.output_schemas == "on"
 
 
-def tier_note(tier: str, *, names: bool = True) -> str:
+def tier_note(tier: str, *, names: bool = True, rare: frozenset[str] = RARE_TOOLS) -> str:
     """What a tier hides and how to widen it. `ddflow_help` carries the names; the handshake
     (paid for on every session) only counts them and points at `ddflow_help`."""
     if tier == AUTO:
@@ -143,7 +149,7 @@ def tier_note(tier: str, *, names: bool = True) -> str:
         return profile_note(tier, len(set(TOOLS) | set(family_tools("families"))))
     if tier not in TIERS:
         return ""
-    hidden = sorted(set(TOOLS) - tier_tools(tier))
+    hidden = sorted(set(TOOLS) - tier_tools(tier, rare))
     wider = {"core": "`standard`, `all` or `full`", "standard": "`all` or `full`"}.get(tier, "`full`")
     head = (
         f"This connection lists the `{tier}` tool tier ({len(TOOLS) - len(hidden)} of "
