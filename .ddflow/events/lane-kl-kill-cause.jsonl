@@ -156,3 +156,4 @@
 {"agent":"lane-kl-kill-cause","data":{"at":1794692882.6058931,"holder":"lane-kl-kill-cause"},"id":"e7f6d1906a33dca2d30a181dd","kind":"lease.renewed","lamport":202086,"schema":1,"subject":"KL-kill-cause","ts":"2026-11-14T21:48:02.786561Z"}
 {"agent":"lane-kl-kill-cause","data":{"at":1794693747.5438573,"holder":"lane-kl-kill-cause"},"id":"e9776b12e56366d17ef14dae1","kind":"lease.renewed","lamport":202158,"schema":1,"subject":"KL-kill-cause","ts":"2026-11-14T22:02:27.716795Z"}
 {"agent":"lane-kl-kill-cause","data":{"at":1794694650.7218,"holder":"lane-kl-kill-cause"},"id":"ef1ed8662aad42a8fa73d3602","kind":"lease.renewed","lamport":202246,"schema":1,"subject":"KL-kill-cause","ts":"2026-11-14T22:17:30.893114Z"}
+{"agent":"lane-kl-kill-cause","data":{"at":1794695555.6775246,"holder":"lane-kl-kill-cause"},"id":"ee7c58c3f2f262a2ae94f3837","kind":"lease.renewed","lamport":202345,"schema":1,"subject":"KL-kill-cause","ts":"2026-11-14T22:32:35.884674Z"}
