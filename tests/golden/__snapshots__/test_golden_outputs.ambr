@@ -2468,11 +2468,6 @@
           trustworthy, because whether a box is work is a property of what the
           operator intends. Matched against repo-relative paths; the files must also
           be read by `todo_globs` (or its defaults).
-      lab.fixture_max_age_months = 6   [default]
-          A worker-stream fixture of the pair lab (tests/fixtures/xagent/<family>)
-          older than this many whole months is flagged for re-recording, next to the
-          ones written from documentation and never recorded. A flag, never a failure:
-          the lab still runs on it.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
