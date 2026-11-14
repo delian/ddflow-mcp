@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=4daba31c7371 -->
-<details><summary>All 768 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=f1f0c172a173 -->
+<details><summary>All 769 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1650,6 +1650,7 @@ long default is left to `ddflow config --explain`.
 | `worktree.sync_before_start` | `true` |  |
 | `worktree.adopt_existing` | `true` |  |
 | `worktree.local_files` | `[]` |  |
+| `worktree.behind_ignore_globs` | `[".ddflow/"]` |  |
 
 </details>
 <!-- ddflow:end README/knobs -->
