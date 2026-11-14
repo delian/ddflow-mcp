@@ -472,3 +472,9 @@ def test_a_reclaimed_salvage_commit_is_not_blocked_for_stale_rules(repo):
     assert out.ok, f"precondition: the re-claim over the expired lease must land: {out.reason}"
     code, msg = E.check_drift(repo, _cfg(), here=wt)
     assert code == 0 and "re-claimed" in msg, msg
+
+    # The FIRST commit after the salvage is the branch's own work (d.ahead > 0) again: the
+    # stale-rules block is restored, so the recovery allowance is one commit, not a bypass.
+    _land(wt, "src/work.py", "y = 2\n")
+    code, msg = E.check_drift(repo, _cfg(), here=wt)
+    assert code == 1 and "re-claimed" not in msg, msg

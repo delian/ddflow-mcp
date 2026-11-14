@@ -49,6 +49,10 @@ class Drift:
     base: str
     #: commits on `base` that HEAD lacks; None = could not tell, which is NEVER "0".
     behind: int | None
+    #: commits HEAD holds that `base` lacks: 0 = the branch is a pure fork point with no
+    #: work of its own yet, which is how the drift gate tells the FIRST commit after a
+    #: recovery re-claim apart from a branch that is already shipping work.
+    ahead: int = 0
     #: rulebooks changed ON `base` since this branch forked (the three-dot diff), so a
     #: rulebook edited on this branch itself is not staleness.
     rules: tuple[str, ...] = ()
@@ -74,7 +78,7 @@ def drift(repo: Path, here: Path, base: str = "", cfg: Config | None = None) -> 
     rulebooks changed there since the fork. Any checkout, the primary included: the
     primary ON the base branch is simply 0 behind. The calculation is `drift.measure`."""
     r = D.measure(repo, here, base, cfg=cfg, rulebooks=rulebooks())
-    return Drift(r.base, r.behind, r.rules, r.detail, r.code_behind)
+    return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind)
 
 
 def _concludes_merge_of(here: Path, base: str) -> bool:
@@ -107,11 +111,13 @@ def _sync_remedy(item: str) -> str:
 
 def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -> Verdict:
     """(exit, message) when the base changed rulebooks this branch has not merged, under
-    `[enforce].stale_rules` = ``policy`` (not "off"). A re-claimed tree (a recovery
-    salvage) downgrades `block` to a warning, not a pass: a branch whose base moved its
-    rules is blocked only so the holder cannot act on stale rules, and re-claiming a tree
-    is preserving work the prior holder already wrote -- refusing that commit would force
-    a full base merge before the work can even be committed (B972b7282ce)."""
+    `[enforce].stale_rules` = ``policy`` (not "off"). The FIRST commit after a recovery
+    re-claim of a branch with no work of its own yet (`d.ahead == 0`) downgrades `block`
+    to a warning, not a pass: a branch whose base moved its rules is blocked only so the
+    holder cannot act on stale rules, and that first commit is preserving work the prior
+    holder already wrote -- refusing it would force a full base merge before the work can
+    even be committed (B972b7282ce). Every commit AFTER it (`d.ahead` > 0) is ordinary
+    work again, so the block is restored the moment the salvage has landed."""
     sync_remedy = _sync_remedy(D.item_id(repo, here, cfg=cfg))
     lines = [
         f"ddflow: `{d.base}` changed the project's rules since this branch forked, ",
@@ -131,7 +137,7 @@ def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -
         f"back; or `git merge {shlex.quote(d.base)}` on a clean tree. The commit",
         "concluding that merge is never refused)",
     ]
-    if policy == "block" and D.item_reclaimed(repo, here, cfg=cfg):
+    if policy == "block" and d.ahead == 0 and D.item_reclaimed(repo, here, cfg=cfg):
         return Verdict(
             OK,
             "\n".join(
