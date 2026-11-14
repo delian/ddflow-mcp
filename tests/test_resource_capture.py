@@ -60,12 +60,13 @@ def test_from_rusage_fake_gives_the_evidence_fields():
 
 def test_measure_prefers_wait4_then_delta_then_unavailable(monkeypatch):
     assert R.measure(SimpleNamespace(rusage=_ru()), None).source == "wait4"
-    before, after = _ru(), _ru(ru_utime=2.2345, ru_inblock=10, ru_maxrss=4096)
+    before = R.Spawn(_ru(), 99999)
+    after = R.Spawn(_ru(ru_utime=2.2345, ru_inblock=10, ru_maxrss=4096), 99999)
     monkeypatch.setattr(R, "children_snapshot", lambda: after)
     d = R.measure(SimpleNamespace(rusage=None), before)
     # peak rss is a high-water mark, not a difference: unknown (None) in a delta, never a guess
     assert (d.source, d.cpu_user_s, d.io_in_blocks, d.maxrss_kb) == ("delta", 1.0, 7, None)
-    monkeypatch.setattr(R, "children_snapshot", lambda: None)
+    monkeypatch.setattr(R, "children_snapshot", lambda: R.Spawn())
     u = R.measure(SimpleNamespace(rusage=None), None)
     assert u.source == "unavailable"
     assert all(v is None for k, v in u.evidence().items() if k != "resources_source")
@@ -147,6 +148,7 @@ def test_a_timed_out_command_still_reports_what_it_cost():
     # A busy loop allocates nothing of its own (its peak is the parent's, so unknown), but it
     # burned cpu: a number exists, never a fabricated zero for "unavailable".
     assert r.resources.source == "wait4"
+    assert r.resources.maxrss_kb is None or r.resources.maxrss_kb > 0
     assert r.resources.cpu_user_s + r.resources.cpu_sys_s > 0
 
 

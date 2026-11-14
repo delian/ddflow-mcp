@@ -97,11 +97,24 @@ def metered(base: type) -> type:
     return MeteredPopen
 
 
-def children_snapshot() -> Any:
-    """``RUSAGE_CHILDREN`` now, or None where it does not exist."""
+@dataclass(frozen=True)
+class Spawn:
+    """What ``proc`` samples before a child starts: ``RUSAGE_CHILDREN`` (for a delta) and this
+    process's own ``RUSAGE_SELF`` peak (to tell a child's inherited ``ru_maxrss`` from its own)."""
+
+    children: Any = None
+    self_peak_kb: int | None = None
+
+
+def children_snapshot() -> Spawn:
+    """A `Spawn`: ``RUSAGE_CHILDREN`` now and this process's own peak next to it, or a blank one
+    where the ``resource`` module does not exist (Windows)."""
     if _resource is None:
-        return None
-    return _resource.getrusage(_resource.RUSAGE_CHILDREN)
+        return Spawn()
+    return Spawn(
+        _resource.getrusage(_resource.RUSAGE_CHILDREN),
+        maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss),
+    )
 
 
 def _delta(before: Any, after: Any, platform: str | None = None) -> Resources:
@@ -124,27 +137,28 @@ def _delta(before: Any, after: Any, platform: str | None = None) -> Resources:
     return replace(got, maxrss_kb=None)
 
 
-def _owned_peak(res: Resources) -> Resources:
+def _owned_peak(res: Resources, spawn_self_kb: int | None) -> Resources:
     """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
     fork child shares the parent's address space until exec, and the kernel folds the parent's
     high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
-    ddflow's own peak as if it were the command's. A number at or below this process's own
-    ``RUSAGE_SELF`` peak cannot be told apart from the inherited mark, so it is unknown (None),
-    never a number that could be another process's."""
-    if res.maxrss_kb is None or _resource is None:
+    ddflow's own peak as if it were the command's. The mark is inherited AT SPAWN, so the
+    comparison is against this process's peak at spawn (``spawn_self_kb``), never the peak now
+    -- the child's own exec-time allocation can raise the shared mapping, and measuring now would
+    turn a genuine child peak into an unknown. A number at or below the spawn-time peak is unknown
+    (None), never a number that could be another process's."""
+    if res.maxrss_kb is None or spawn_self_kb is None:
         return res
-    own = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
-    return replace(res, maxrss_kb=None) if res.maxrss_kb <= own else res
+    return replace(res, maxrss_kb=None) if res.maxrss_kb <= spawn_self_kb else res
 
 
-def measure(p: Any, before: Any) -> Resources:
+def measure(p: Any, before: Spawn | None) -> Resources:
     """The cost of the reaped child ``p``: its wait4 rusage (peak rss masked where the child's
-    number is really this process's own), else the delta since ``before`` (a
+    number is really this process's own at spawn), else the delta since ``before`` (a
     `children_snapshot` taken before it started), else unavailable."""
     ru = getattr(p, "rusage", None)
     if ru is not None:
-        return _owned_peak(from_rusage(ru))
+        return _owned_peak(from_rusage(ru), before.self_peak_kb if before is not None else None)
     after = children_snapshot()
-    if before is not None and after is not None:
-        return _delta(before, after)
+    if before is not None and after.children is not None:
+        return _delta(before.children, after.children)
     return Resources()
