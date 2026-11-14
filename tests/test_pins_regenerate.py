@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import ddflow
+from ddflow.api.pin_files import _approval_snapshot
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -85,7 +86,12 @@ def approve(repo: Path, only: str = "", agent: str = "t") -> str:
     valid approval, so each re-record mints one bound to the pins as they stand."""
     cfg = Config.load(repo)
     log = EventLog(repo, agent)
-    before = PW.snapshot(repo, [*PN.pin_files(repo, cfg), ".gitattributes"])
+    before = _approval_snapshot(
+        repo,
+        cfg,
+        only=only,
+        before=PW.snapshot(repo, [*PN.pin_files(repo, cfg), ".gitattributes"]),
+    )
     canon = Canon(
         verb="pins.regenerate",
         agent=log.agent_id,
@@ -142,6 +148,20 @@ def test_only_names_one_pin_and_refuses_an_unknown_one(repo: Path):
     )
     assert bad.returncode != 0 and "nosuch" in bad.stderr + bad.stdout
     assert (repo / "pin.txt").read_text() == "1 knobs\n- a\n"
+
+
+def test_regenerating_one_recipe_does_not_invalidate_anothers_approval(repo: Path):
+    # B0609df6367: each approval bound to the WHOLE pin-file set, so re-recording one recipe
+    # invalidated the OTHER recipe's already-granted approval as 'of other state'. File both
+    # approvals while the pins stand as they were, regenerate one, then spend the other's.
+    demo = approve(repo, only="demo")
+    other = approve(repo, only="other")
+    (repo / "knobs.txt").write_text("a\nb\n")
+    first = ddflow_cli(repo, "pins", "regenerate", "--only", "demo", "--approval", demo)
+    assert first.returncode == 0, first.stdout + first.stderr
+    second = ddflow_cli(repo, "pins", "regenerate", "--only", "other", "--approval", other)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "of other state" not in second.stdout + second.stderr
 
 
 def test_approval_request_files_a_request_instead_of_crashing(repo: Path):
