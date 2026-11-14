@@ -659,12 +659,16 @@
           whose reviewer was recorded unavailable `policy_unavailable_runs` times),
           `accept_baseline_red` (an agent may accept a partial that ddflow measured
           baseline-red), `complete_unavailable` (an agent may complete an item whose
-          unmet condition is an unavailable tool/gate) and `claim_unavailable` (an
-          agent may claim an item held by a vanished holder). Every rule auto-approves
-          only while the standing window `standing_window_s` is open, at most
-          `policy_max_uses` times per item and target, and every use is recorded as an
-          approval answered by `policy:<id>`, never by a person. An agent's edit of
-          this knob is a `config.set`, which needs a person's approval.
+          unmet condition is an unavailable tool/gate) `claim_unavailable` (an agent
+          may claim an item held by a vanished holder) and `pins_regenerate` (an agent
+          may re-record ONE generated pin recipe named in `policy_pin_recipes`, once
+          per recipe and work item; it also needs `pins.regenerate` in
+          `standing_verbs`, which is off by default, and it never answers `--approval
+          request`). Every rule auto-approves only while the standing window
+          `standing_window_s` is open, at most `policy_max_uses` times per item and
+          target, and every use is recorded as an approval answered by `policy:<id>`,
+          never by a person. An agent's edit of this knob is a `config.set`, which
+          needs a person's approval.
       approvals.policy_max_uses = 1   [default]
           How many times one standing rule may approve the SAME item and target
           (default 1): the cap is counted per item+target, so a backlog of DISTINCT
@@ -674,6 +678,19 @@
           a person. An explicit `--approval request` is ALWAYS reserved for a person
           (never answered by a standing rule, never counted against this cap),
           whatever the window or the cap say.
+      approvals.policy_pin_recipes = ['readme-knobs', 'default-toml', 'golden-snapshots', 'result-schemas']   [default]
+          The pin recipes the standing rule `pins_regenerate` may answer for (default
+          the four generated-file recipes: readme-knobs, default-toml, golden-
+          snapshots, result-schemas), by the name in `[pins].recipes_file`: an agent's
+          `ddflow pins regenerate --only <recipe>` is then approved without a person,
+          once per recipe and work item. Nothing else is covered: not a recipe missing
+          here, not a bare `pins regenerate` (every recipe), not a recipe with a file
+          outside `[lease].shared_globs`, not one whose definition in the working tree
+          differs from the primary checkout's. Never list a recipe that rewrites hand-
+          written files. The rule itself must be switched on (`policy`) and
+          `pins.regenerate` added to `standing_verbs`, both by the operator in the
+          machine-local layer; an agent's edit of this knob is a `config.set`, which
+          needs a person's approval.
       approvals.policy_unavailable_runs = 3   [default]
           How many recorded `unavailable` runs of a review gate the rule
           `skip_after_unavailable` needs before it lets an agent skip that gate's
@@ -714,9 +731,12 @@
           gated -- `skip_after_unavailable`, `accept_baseline_red`,
           `complete_unavailable` and `claim_unavailable` all fire only while the
           window is outstanding, so auto-approval of the whole class stops the instant
-          it lapses. A non-generic site has no standing rule, so listing one of its
-          verbs here does nothing. An agent's edit of this knob is a `config.set`,
-          which needs a person's approval.
+          it lapses. `pins.regenerate` is also accepted here, off by default: it
+          scopes the standing rule `pins_regenerate` (it has a standing window of its
+          own: its uses never open or extend the window of the generic rules). A site
+          without a standing rule has none, so listing one of its verbs here does
+          nothing. An agent's edit of this knob is a `config.set`, which needs a
+          person's approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
@@ -3373,6 +3393,66 @@
           mode under another name.
       metrics.lock_revert_value = 'strict'   [default]
           The value of `lock_revert_key` that is the strict mode.
+      naming.template = '{role}-{family}-{host}-{rand}'   [default]
+          The shape of a GENERATED lane or agent name. Tokens: {role} (the human-
+          readable label: chosen, else derived from the item or tree), {family} (the
+          harness or model family, such as kilo), {host} (a short, stable host label;
+          see `host_label`), {rand} (a short random suffix) and {seq} (the next free
+          number). A template needs {role} and {rand} ({seq} is an optional readable
+          counter, never the uniqueness); outside the tokens only lower-case ASCII
+          letters, digits and '-' may appear, so a name is safe as a git branch part,
+          a shard file on a case-insensitive file system, a tmux session and a DNS
+          label. An empty token drops out with its '-'. A name a person or harness
+          DECLARES (--agent, DDFLOW_AGENT, as_agent, [agent].id) is never generated
+          and never rewritten: this applies to names ddflow makes. A recorded name is
+          never renamed. `config --set` refuses an invalid template (exit 3); a file
+          holding one is warned about and the default stays in effect. Change it for
+          the project (`ddflow config --set naming.template
+          'x-{role}-{host}-{rand}'`), for this machine (add --local), per run
+          (DDFLOW_NAMING_TEMPLATE), or over MCP with `ddflow_configure`.
+      naming.scope = 'global'   [default]
+          What a template must guarantee, because clones and hosts that work offline
+          cannot coordinate. 'global' (default) and 'host': the template must hold
+          {rand}, since {seq} counts only the names one clone sees and host labels can
+          alias. 'family': {family} as well, so a name always says which agent family
+          it belongs to. A name is always also checked against every taken name (case-
+          folded) before it is used. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'global', the strictest (a
+          name unique in every scope cannot clash in a narrower one); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      naming.on_collision = 'suffix'   [default]
+          What happens when a generated name is already taken by another agent.
+          'suffix' (default): draw a new {rand} (or take the next {seq}) until it is
+          free, within a bounded number of tries. 'refuse': stop with a message naming
+          the taken name (exit 3). The same agent resuming reuses its own name under
+          either; a declared name is never changed. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'refuse', the
+          strictest (a clash stops the launch instead of making a different name);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      naming.max_length = 48   [default]
+          Longest generated name, 16 to 63 (a DNS label is at most 63, and the branch
+          `ddflow/<name>` and a tmux session add to it). A longer name is shortened:
+          {role}, then {family}, lose characters first; {host} and {rand} are never
+          cut.
+      naming.rand_length = 4   [default]
+          How many characters {rand} has, 3 to 12. The alphabet has 27 symbols with no
+          vowels and no 0, 1 or 3 (as Kubernetes' generated names), so 4 characters
+          are about 19 bits: with {role}, {family} and {host} in the name, a clash
+          needs all of them equal. Raise it for projects with very many offline
+          clones.
+      naming.max_tries = 32   [default]
+          How many names a collision may draw before the launch is refused (the bound
+          of `on_collision = suffix`). With a 4-character {rand} a clash is rare, so
+          more than a few tries means the template or `rand_length` is too narrow.
+      naming.host_length = 12   [default]
+          Longest {host} label in a generated name, cut from the end; 4 to 24.
+      naming.host_label = ''   [default]
+          This machine's short host label for {host}. Empty (default) derives the
+          lower-cased first label of the hostname, cut to 12 characters. Machine-
+          local: set it with `--local` so a host name never enters committed config.
       notify.channel = 'terminal'   [default]
           Where notifications go. 'terminal' writes to the operator's terminal; each
           other choice ('email', 'n8n', 'openclaw', 'slack', 'teams', 'webhook') is
@@ -4302,17 +4382,39 @@
           the file and the code are one commit.
       schedule.optimizer = 'greedy-v1'   [default]
           Which optimizer orders the ready set and cuts it to the free slots (default
-          `greedy-v1`: the order keys bugs first, priority, id, and a greedy cut that
-          never offers two overlapping items). An unknown name is refused with the
-          names known. An optimizer only reorders and cuts: hard constraints stay
-          `needs` and `globs`.
+          `greedy-v1`: ranks by the `order` keys, then a greedy cut that never offers
+          two overlapping items). An unknown name is refused with the names known. An
+          optimizer only reorders and cuts: hard constraints stay `needs` and `globs`.
+      schedule.order = ['recover_first', 'bugs_first', 'unphased_first', 'priority', 'id']   [default]
+          The ordering keys the default optimizer ranks ready work by, left to right
+          (default [recover_first, bugs_first, unphased_first, priority, id]: an
+          interrupted item first, then bug fixes, then a task under no phase, then
+          priority ascending, then id). Selectable keys: recover_first, bugs_first,
+          unphased_first, priority, id, and the opt-in critical_path (on the longest
+          dependency chain first), waited (filed longest ago first), phase_priority
+          (the owning phase's priority ascending) and wave (wave:N ascending,
+          unstamped last). `id` is the deterministic tie-break: it is always last
+          (omitted, it is appended; anywhere else, refused). An unknown or repeated
+          key is refused naming the known ones. `bugs_first = false` is the shortcut
+          that makes the `bugs_first` key neutral. Keys `order_pin` names lead
+          whatever is set here. `swarm-v1` ranks critical-path and longest-waiting
+          first, then by these keys.
+      schedule.order_pin = []   [default]
+          Ordering keys pinned to the HEAD of the order (default none), in this order,
+          ahead of whatever `order` says. Tighten-only across layers: a layer's keys
+          lead and what a lower layer pinned stays, so no layer can REMOVE a lower
+          layer's pin -- but a more-senior layer that pins a different key leads it,
+          so a company floor keeps `bugs_first` pinned, not necessarily first. Same
+          names as `order`, minus `id` (the tie-break is always last and cannot be
+          pinned).
       schedule.bugs_first = True   [default]
           Offer bug fixes before features (default true). A task is a bug fix when it
           carries one of `[flow] bugfix_tags` or `hotfix_tags`, or an OPEN bug record
           names it (`ddflow bug found --item`). Priority still orders bugs among
           themselves and features among themselves, and the parallelism cap hands its
           slots to bugs first -- so a standing bug is fixed before more features are
-          built on it. `false` orders by priority alone.
+          built on it. `false` makes the `bugs_first` key neutral (`order` still ranks
+          `recover_first` and `unphased_first` ahead of it).
       schedule.reserved_slots = 0   [default]
           How many slots of the parallelism limit only reserved work may take (default
           0): bug fixes (as `bugs_first` defines them, whether or not it is on) and
@@ -5213,6 +5315,16 @@
           .roborev.toml. Never overwrites a file already in the worktree, and never
           copies a path git tracks (that one arrives with the checkout). A copy that
           fails is skipped, not raised.
+      worktree.behind_ignore_globs = ['.ddflow/']   [default]
+          Paths that do not make a tree 'behind' its base. A tree is behind in CODE
+          when a commit it lacks touches a path outside this list: three quarters of
+          main's commits touch only the event log (`.ddflow/`), so counting them made
+          every worktree behind and every sync, queue re-merge, `max_behind` count and
+          session hint act on a movement that carried no code. The total is still
+          reported beside the code count (`behind by N commit(s) (K touch code)`); a
+          rulebook change under an ignored path still counts as drift (`stale_rules`).
+          Directories end in `/`, other entries are globs; an empty list counts every
+          commit, as before.
   
     ''',
   )

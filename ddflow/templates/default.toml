@@ -41,6 +41,7 @@ transcript_dirs = []
 expiry_warn_s = 600
 policy = []
 policy_max_uses = 1
+policy_pin_recipes = ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"]
 policy_unavailable_runs = 3
 auto_approve_after_retries = 0
 standing_window_s = 3600
@@ -502,6 +503,16 @@ lock_falsifier_red_main_pct = 10
 lock_revert_key = "locks.mode"
 lock_revert_value = "strict"
 
+[naming]
+template = "{role}-{family}-{host}-{rand}"
+scope = "global"
+on_collision = "suffix"
+max_length = 48
+rand_length = 4
+max_tries = 32
+host_length = 12
+host_label = ""
+
 [notify]
 channel = "terminal"
 ask_channel = "harness"
@@ -699,6 +710,8 @@ empty_phase = "note"
 phase_full_suite = "require"
 auto_order = "propose"
 optimizer = "greedy-v1"
+order = ["recover_first", "bugs_first", "unphased_first", "priority", "id"]
+order_pin = []
 bugs_first = true
 reserved_slots = 0
 reserved_tags = ["ddflow-gap"]
@@ -898,6 +911,7 @@ max_parallel = 0
 sync_before_start = true
 adopt_existing = true
 local_files = []
+behind_ignore_globs = [".ddflow/"]
 
 [gate.research]
 title = "Research"
