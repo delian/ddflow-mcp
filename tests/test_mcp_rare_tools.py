@@ -109,3 +109,28 @@ def test_an_unknown_name_in_the_rare_set_is_tolerated_and_a_bad_one_refused(repo
     _set(repo, '[mcp]\nrare_tools = ["not a name!"]\n')
     with pytest.raises(Exception, match="rare_tools"):
         Config.load(repo)
+
+
+def test_a_family_call_passes_a_rare_tools_optional_argument_the_union_leaves_out():
+    """The union leaves perf's `cmd` out of the view schema, but `ddflow_view action=perf cmd=...`
+    still routes to the member with it (the contract: callable by family action, same arguments)."""
+    assert "cmd" not in FS.family_entry("ddflow_view")["inputSchema"]["properties"]
+    routed = FS.route("ddflow_view", {"action": "perf", "cmd": "true"})
+    assert not isinstance(routed, str), routed
+    assert (routed.tool, routed.args) == ("ddflow_perf", {"cmd": "true"})
+
+
+def test_the_prose_copies_of_the_rare_set_name_every_default_tool():
+    """The knob doc and the upgrade fragment spell the default list out by hand; they must not
+    drift from `MCP_RARE_TOOLS` (the one runtime source)."""
+    from pathlib import Path
+
+    from ddflow.config_sections import mcp as section
+    from ddflow.config_sections._docs import KNOB_DOCS
+
+    root = Path(__file__).resolve().parent.parent
+    frag = (root / "ddflow/templates/upgrade/unreleased/knob_added.mcp.rare_tools.toml").read_text()
+    doc = KNOB_DOCS["mcp.rare_tools"]
+    for name in section.MCP_RARE_TOOLS:
+        assert f'"{name}"' in frag, name
+        assert name.removeprefix("ddflow_") in doc, name
