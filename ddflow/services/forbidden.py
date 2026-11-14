@@ -901,8 +901,12 @@ def _dashdash_paths(rest: list[str]) -> list[str] | None:
 
 def _touches_events(pathspec: str) -> bool:
     """Whether a git discard `pathspec` may reach ``.ddflow/events``: the whole tree (``.``), or
-    a path under ``.ddflow`` (``.ddflow`` itself, ``.ddflow/...``, ``./.ddflow/...``)."""
+    a path under ``.ddflow`` (``.ddflow`` itself, ``.ddflow/...``, ``./.ddflow/...``). A git
+    pathspec magic foretoken (``:(top)rel``, ``:(glob)patt``) names how to read the path, not the
+    path itself, so it is dropped before the path is judged."""
     p = pathspec.strip()
+    if p.startswith(":(") and ")" in p:
+        p = p.split(")", 1)[1]
     if p in ("", "."):
         return True
     if p == ".ddflow" or p.startswith(".ddflow/"):
@@ -911,9 +915,9 @@ def _touches_events(pathspec: str) -> bool:
 
 
 def _discard_reaches_events(specs: list[str] | None) -> bool:
-    """Whether discarding `specs` may lose an event line: it names no path (unconstrained, so
-    everything), or one of its paths reaches ``.ddflow`` (B3e73cca818)."""
-    return specs is None or any(_touches_events(p) for p in specs)
+    """Whether discarding `specs` may lose an event line: it names no path (no ``--``, or a bare
+    ``--`` -- unconstrained, so everything), or one of its paths reaches ``.ddflow`` (B3e73cca818)."""
+    return not specs or any(_touches_events(p) for p in specs)
 
 
 def _checkout_positions(rest: list[str]) -> list[str]:
@@ -992,7 +996,10 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     if found is None:
         return None
     form, specs = found
-    if not _discard_reaches_events(specs):
+    # Discarding paths that all stay outside ``.ddflow`` cannot lose an event line, so it clears
+    # the guard (B3e73cca818). A ``cd``/``git -C`` elsewhere makes the raw pathspec relative to an
+    # unknown dir (which the hook does not resolve), so that stays conservative and keeps refusing.
+    if not _discard_reaches_events(specs) and not _elsewhere([words]):
         return None
     if not is_primary(cwd or Path.cwd()):
         return None
