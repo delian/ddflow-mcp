@@ -6,14 +6,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, int_at_least, knob
+from ._docs import declare, knob
 
 #: `[ci].on_merge`'s values.
 CI_ON_MERGE_MODES = ("off", "fast", "full")
 #: `[ci].tests_scope`'s values.
 CI_TESTS_SCOPES = ("selected", "full")
+#: The bounds of `[ci].tail_chars` and `[ci].log_max_bytes`: a knob that sizes output is bounded
+#: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
+CI_TAIL_CHARS_RANGE = (100, 200_000)
+CI_LOG_BYTES_RANGE = (1_000, 100_000_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
+
+
+def _between(lo_hi: tuple[int, int]):
+    """The `check=` of an integer knob that must lie in ``lo_hi`` (both ends included)."""
+    lo, hi = lo_hi
+    return lambda v: (
+        ""
+        if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+        else f"must be an integer from {lo} to {hi}"
+    )
 
 
 @declare("ci")
@@ -49,13 +63,13 @@ class CiConfig:
     )
     log_max_bytes: int = knob(
         5_000_000,
-        doc="The most bytes one ci output log keeps (`keep_log`), at least 1000. A longer output keeps its first and its last half with a line between them saying how many bytes were left out: the failing step is at either end far more often than in the middle. The text is redacted before it is cut.",
-        check=int_at_least(1000),
+        doc="The most bytes one ci output log keeps (`keep_log`), from 1000 to 100000000. A longer output keeps its first and its last half with a line between them saying how many bytes were left out: the failing step is at either end far more often than in the middle. The text is redacted before it is cut.",
+        check=_between(CI_LOG_BYTES_RANGE),
     )
     tail_chars: int = knob(
         4000,
-        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, at least 100). The whole output is in the `keep_log` file.",
-        check=int_at_least(100),
+        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
+        check=_between(CI_TAIL_CHARS_RANGE),
     )
     workers: str = knob(
         "auto",

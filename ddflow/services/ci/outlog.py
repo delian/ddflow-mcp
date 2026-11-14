@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ...adapters.textcut import clip
 from ...config import Config
+from ...config_sections.ci import CI_LOG_BYTES_RANGE, CI_TAIL_CHARS_RANGE
 from ...infra import fsio
 from ..gates.runner import run_log_writer
 from ..redact_report import redactor
@@ -22,9 +23,6 @@ RUN_KIND = "ci-output"
 MERGE_KIND = "ci-merge-output"
 #: The directory of a run that belongs to no item (a bare sha, the after-merge check).
 NO_ITEM = "_ci"
-#: what `[ci].tail_chars` is clamped to when a lower value slips past its check
-MIN_TAIL_CHARS = 100
-MIN_LOG_BYTES = 1000  #: the same for `[ci].log_max_bytes`
 
 
 def wanted(cfg: Config, ok: bool, output: str) -> bool:
@@ -39,20 +37,28 @@ def prepare(text: str, cfg: Config) -> str:
     """``text`` redacted like the other logs, then bounded to `[ci].log_max_bytes`: past it the
     first and the last half are kept, with a line between them saying what was left out."""
     clean = redactor("log", cfg).text(text).text
-    limit = max(MIN_LOG_BYTES, int(cfg.ci.log_max_bytes))
+    lo, hi = CI_LOG_BYTES_RANGE
+    limit = min(hi, max(lo, int(cfg.ci.log_max_bytes)))
     size = len(clean.encode("utf-8"))
     if size <= limit:
         return clean
-    half = limit // 2
+    # The line between the halves counts against the bound: with the widest number it can hold.
+    gap = _gap(size, limit)
+    half = (limit - len(gap.encode("utf-8"))) // 2
     head = clip(clean, half, unit="bytes", rstrip=False)
     tail = clip(clean, half, unit="bytes", side="tail")
     left_out = size - len(head.encode("utf-8")) - len(tail.encode("utf-8"))
-    return f"{head}\n[... {left_out} bytes omitted: [ci].log_max_bytes = {limit} ...]\n{tail}"
+    return f"{head}{_gap(left_out, limit)}{tail}"
+
+
+def _gap(left_out: int, limit: int) -> str:
+    return f"\n[... {left_out} bytes omitted: [ci].log_max_bytes = {limit} ...]\n"
 
 
 def tail_of(output: str, cfg: Config) -> str:
     """The end of ``output`` that is printed and recorded: `[ci].tail_chars` characters."""
-    return output[-max(MIN_TAIL_CHARS, int(cfg.ci.tail_chars)) :]
+    lo, hi = CI_TAIL_CHARS_RANGE
+    return output[-min(hi, max(lo, int(cfg.ci.tail_chars))) :]
 
 
 def keep(

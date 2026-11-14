@@ -69,7 +69,7 @@ def test_the_log_is_bounded_by_the_knob_and_keeps_both_ends(repo):
     _config(repo, "[ci]\nlog_max_bytes = 2000\n")
     out = cirun.run(repo, ref="HEAD", command=FAILING)
     text = _log(repo, out).read_text()
-    assert len(text.encode()) < 2600, len(text.encode())
+    assert len(text.encode()) <= 2000, len(text.encode())
     assert MARKER in text and text.rstrip().endswith("5000") and "omitted" in text
 
 
@@ -121,3 +121,19 @@ def test_the_queue_log_is_redacted_and_named(repo):
     out = cirun.run(repo, ref="HEAD", command=f'sh -c "echo {MARKER} {secret}; exit 1"', log_to=log)
     assert out.data["output_log"] == "q/entry.log"
     assert MARKER in log.read_text() and secret not in log.read_text()
+
+
+def test_a_size_knob_has_an_upper_bound(repo):
+    for key in ("ci.tail_chars", "ci.log_max_bytes"):
+        code, out, err = run_cli(repo, "config", "--set", key, "9223372036854775807")
+        assert code != 0 and "must be an integer from" in out + err, (key, out + err)
+
+
+def test_the_bound_holds_at_its_smallest(repo):
+    from ddflow.config import Config
+    from ddflow.services.ci import outlog
+
+    cfg = Config.load(repo)
+    cfg.ci.log_max_bytes = 1000
+    assert len(outlog.prepare("x" * 1001, cfg).encode()) <= 1000
+    assert len(outlog.prepare("é" * 5000, cfg).encode()) <= 1000
