@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...core.cutoff import CUT_OFF
 from ...infra import proc as P
 
 #: The signals a run's owner takes: a harness timeout, a hangup, a Ctrl-C.
@@ -54,14 +55,16 @@ def supported() -> bool:
 
 def _comm(pid: int) -> str:
     try:
-        return (_PROC / str(pid) / "comm").read_text("utf-8", "replace").strip()
+        return (_PROC / str(pid) / "comm").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
 
 
 def _ppid(pid: int) -> int:
     try:
-        for line in (_PROC / str(pid) / "status").read_text("utf-8", "replace").splitlines():
+        for line in (
+            (_PROC / str(pid) / "status").read_text(encoding="utf-8", errors="replace").splitlines()
+        ):
             if line.startswith("PPid:"):
                 return int(line.split()[1])
     except (OSError, ValueError, IndexError):
@@ -100,10 +103,6 @@ def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
 def unknown_sender(why: str = "unknown") -> dict[str, Any]:
     """The sender of a kill nobody observed (a handler without siginfo, a child's death)."""
     return {"sender": "unknown", "sender_pid": 0, "sender_comm": why, "sender_ancestry": []}
-
-
-#: The signals that mean a command was cut off from outside (as `runner._CUT_OFF_SIGNALS`).
-CUT_OFF = frozenset({"SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGKILL"})
 
 
 def child_kill(evidence: dict[str, Any]) -> dict[str, Any]:

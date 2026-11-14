@@ -17,8 +17,8 @@ from typing import Any
 
 from ...config import Config
 from ...core import clock
+from ...core.cutoff import CUT_OFF
 from ...core.events import Event
-from ..gates.kill_facts import CUT_OFF
 
 OUTCOME_KINDS = ("gate.unavailable", "gate.partial")
 #: A sender comm for a kill recorded before sender facts, or whose sender nobody can read.
