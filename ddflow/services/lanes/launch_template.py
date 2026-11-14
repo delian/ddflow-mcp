@@ -13,7 +13,6 @@ from __future__ import annotations
 import difflib
 import json
 import math
-import os
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -198,7 +197,7 @@ def _row(
 def project_of(path: Path) -> Path | None:
     """The project a templates file belongs to: the nearest ancestor holding a ``.ddflow``
     directory (the default file lives in ``.ddflow/local``), or None."""
-    for parent in Path(os.path.abspath(path)).parents:  # not resolved: a symlinked .ddflow counts
+    for parent in Path(path).absolute().parents:  # not resolved: a symlinked .ddflow counts
         if (parent / ".ddflow").is_dir():
             return parent
     return None

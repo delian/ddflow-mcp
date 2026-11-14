@@ -25,14 +25,14 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import sys
-import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import toml as TOML
+from ...adapters.registry import Registry
 from ...config import Config
 from ...infra import fsio
 from .. import harnessreg as HR
@@ -111,16 +111,12 @@ class Extension:
     conformance: Callable[..., cf.Report]
 
 
-_EXTENSIONS: dict[str, Extension] = {}
-
-
-def register(harness: str, ext: Extension) -> None:
-    """Register a special-case prepare for ``harness`` (it replaces the generic path)."""
-    _EXTENSIONS[harness] = ext
+#: The special-case prepares by harness id (opencode and kilo); a harness not here is generic.
+EXTENSIONS: Registry[Extension] = Registry("lane prepare extension", replace=True)
 
 
 def is_registered(harness: str) -> bool:
-    return harness in _EXTENSIONS
+    return harness in EXTENSIONS
 
 
 def _load(root: Path | None) -> tuple[tuple[HR.Harness, ...], str]:
@@ -139,7 +135,7 @@ def descriptor(harness: str, root: Path | None = None) -> HR.Harness | None:
 
 def why_not(harness: str, root: Path | None = None) -> str:
     """Why ``harness`` cannot be launched, naming the call that fixes it, or "" when it can."""
-    if harness in _EXTENSIONS:
+    if harness in EXTENSIONS:
         return ""
     over = f".ddflow/harnesses.d/{harness}.toml"
     found, broken = _load(root)
@@ -183,7 +179,7 @@ def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
     lacks, an effort or max-turns value with no flag. Each names the key to add. Judged only
     for a descriptor-driven harness (a registered extension refuses these fields itself)."""
     h = descriptor(harness, root)
-    if harness in _EXTENSIONS or h is None or h.headless is None:
+    if harness in EXTENSIONS or h is None or h.headless is None:
         return []
     hl, over = h.headless, f".ddflow/harnesses.d/{harness}.toml"
     out = []
@@ -204,7 +200,7 @@ def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
 def resolve(harness: str, root: Path | None = None) -> Extension | Result:
     """The extension that launches ``harness``: its registered one, else the generic one when
     its descriptor allows it, else an ``unavailable`` Result naming the next call."""
-    ext = _EXTENSIONS.get(harness)
+    ext = EXTENSIONS.get(harness)
     if ext is not None:
         return ext
     if why := why_not(harness, root):
@@ -217,11 +213,22 @@ def _env_name(harness: str) -> str:
     return harness.upper().replace("-", "_")
 
 
+def _which(name: str, path: str | None = None) -> str | None:
+    """The first executable ``name`` in ``path`` (default: the process PATH); a name holding a
+    separator is tested as a path. An empty ``path`` finds nothing."""
+    if "/" in name:
+        candidates = [Path(name)]
+    else:
+        search = os.environ.get("PATH", "") if path is None else path
+        candidates = [Path(d) / name for d in search.split(os.pathsep) if d]
+    return next((str(c) for c in candidates if c.is_file() and os.access(c, os.X_OK)), None)
+
+
 def select_binary(
     harness: str,
     root: Path | None = None,
     *,
-    which: Callable[..., str | None] = shutil.which,
+    which: Callable[..., str | None] | None = None,
     version: Callable[[str], str] = OC._version,
     environ: Mapping[str, str] | None = None,
 ) -> OC.Binary | Result:
@@ -231,9 +238,12 @@ def select_binary(
     if h is None or h.headless is None or not h.headless.argv:
         return unavailable(why_not(harness, root) or f"no launch command for {harness!r}")
     environ = os.environ if environ is None else environ
+    which = which or _which
     command = h.headless.argv[0]
     dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
-    override = os.path.expanduser(environ.get(OC.ENV_PATTERN.format(_env_name(harness)), ""))
+    override = environ.get(OC.ENV_PATTERN.format(_env_name(harness)), "")
+    if override.startswith("~/") and environ.get("HOME"):
+        override = environ["HOME"] + override[1:]  # the HOME of the mapping given, not ours
     path = environ.get("PATH")
     found = (
         (which(override) if override else None)
@@ -245,7 +255,7 @@ def select_binary(
             f"{command!r} is not installed (PATH, {list(OC.EXTRA_DIRS)}): install it or set "
             f"{OC.ENV_PATTERN.format(_env_name(harness))} to its executable"
         )
-    found = os.path.abspath(found)
+    found = str(Path(found).absolute())
     v = version(found)
     return OC.Binary(harness, found, v, bool(v))
 
@@ -268,9 +278,9 @@ def stream_rules(
     if not file.is_file():
         return (), f"stream rules: none ({file} does not exist), so the lane reports no events"
     try:
-        doc = tomllib.loads(file.read_text("utf-8"))
+        doc = TOML.DEFAULT.loads(file.read_text("utf-8"))
         rules = stream_map.parse_rules(doc.get("rule", []))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, EngineError) as e:
+    except (OSError, UnicodeDecodeError, TOML.TomlError, EngineError) as e:
         return unavailable(f"stream rules {file}: {e}")
     return rules, f"stream rules: {len(rules)} from {file.name}"
 
@@ -414,8 +424,7 @@ def _opencode_select(harness: str, root: Path | None) -> OC.Binary | Result:
 
 
 for _name in OC.BINARIES:  # the opencode family keeps its provider block and hook plugin
-    register(
-        _name,
+    EXTENSIONS.register(
         Extension(
             transport=OC.TRANSPORT,
             select=_opencode_select,
@@ -423,4 +432,5 @@ for _name in OC.BINARIES:  # the opencode family keeps its provider block and ho
             cleanup=OC.cleanup,
             conformance=OC.conformance,
         ),
+        name=_name,
     )
