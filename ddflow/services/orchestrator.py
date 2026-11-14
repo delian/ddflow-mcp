@@ -126,8 +126,10 @@ def monitor(
          <id>` records it, releasing what its open state still holds;
       3. ``fill``     -- a ready item in `fill_order` order, one claim each.
 
-    Refill — how many lanes exist, and when the loop's next wave runs — stays the
-    harness wave-driver's call (decision D-autofill-is-harness-pattern): this is a
+    Refill — how many lanes exist, and when the loop's next wave runs — is advised
+    here and performed by the control session (decision D-autodrive-answers; a
+    mechanical actor that launches agents unattended is later and belongs to
+    P-daemon): this is a
     pure derivation of the action list, with no daemon and no timer of its own, so any
     trigger (a cron line, `/implement`, a session start) drives the same loop
     (decision D-sched-no-daemon-r2)."""
