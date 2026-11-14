@@ -876,8 +876,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=67fb1ffa561f -->
-<details><summary>All 759 knobs across 70 sections</summary>
+<!-- ddflow:begin README/knobs sha=4daba31c7371 -->
+<details><summary>All 768 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -914,6 +914,7 @@ long default is left to `ddflow config --explain`.
 | `approvals.expiry_warn_s` | `600` |  |
 | `approvals.policy` | `[]` |  |
 | `approvals.policy_max_uses` | `1` |  |
+| `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
 | `approvals.policy_unavailable_runs` | `3` |  |
 | `approvals.auto_approve_after_retries` | `0` |  |
 | `approvals.standing_window_s` | `3600` |  |
@@ -1307,6 +1308,14 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
+| `naming.scope` | `"global"` | `global` \| `host` \| `family` |
+| `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
+| `naming.max_length` | `48` |  |
+| `naming.rand_length` | `4` |  |
+| `naming.max_tries` | `32` |  |
+| `naming.host_length` | `12` |  |
+| `naming.host_label` | `""` |  |
 | `notify.channel` | `"terminal"` | `terminal` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.ask_channel` | `"harness"` | `harness` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.endpoints` | `{}` |  |
