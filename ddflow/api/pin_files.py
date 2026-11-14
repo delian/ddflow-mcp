@@ -19,8 +19,10 @@ from ..services import pins_merge as PM
 from ..services import pins_written as PW
 from ..services.approvals import class_states as APCS
 from ..services.approvals import consume as CN
+from ..services.approvals import policy as PO
 from ..services.approvals.canon import Canon
 from ._base import _load
+from .guard_launch import would_run as _would_run
 
 
 def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the door's flags
@@ -63,9 +65,7 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     # worktree's hook is `_after_merge_note`'s job (Bf9931aed2b); refusing it dropped main's rows.
     foreign_refused = (
         _foreign_import_refusal()
-        if verb == "regenerate"
-        and not check
-        and not (after_merge and _linked_worktree(repo))
+        if verb == "regenerate" and not check and not (after_merge and _linked_worktree(repo))
         else None
     )
     if foreign_refused is not None:
@@ -132,6 +132,12 @@ def _foreign_import_refusal() -> O.Outcome | None:
         return None
     if foreign is None:
         return None
+    # The command guard RUNS the caller's own tree (and a deliberate outside launch): its
+    # transcript commands then import the caller's own code, so they would pin the real
+    # output, never the guard's refusal (Bc28808f9c3). Only a foreign import the guard
+    # would REFUSE must refuse regenerate.
+    if _would_run(foreign):
+        return None
     return O.refused(
         "pins",
         "refusing to regenerate pins: ddflow was imported from the linked worktree"
@@ -175,7 +181,7 @@ def _regenerate_tail(
         and not after_merge
     ):
         bad = _regenerate_approval(
-            primary, agent=agent, before=before, only=only, approval=approval
+            primary, repo, agent=agent, before=before, only=only, approval=approval
         )
         if isinstance(bad, O.Outcome):
             return bad
@@ -213,12 +219,33 @@ def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check:
     return O.ok("pins", note=note)
 
 
-def _regenerate_approval(primary: Path, *, agent: str, before, only: str, approval: str):
+def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
+    """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
+    unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
+    commands the agent has not edited (a changed `regen` runs whatever it says)."""
+    try:
+        mine = {r.name: r for r in PN.load_recipes(repo, cfg)}.get(only)
+        trusted = {r.name: r for r in PN.load_recipes(primary, cfg)}.get(only)
+    except ValueError:
+        return False
+    dirty = G.run(repo, "status", "--porcelain", "--", cfg.pins.recipes_file)
+    return mine is not None and mine == trusted and dirty.ok and not dirty.out.strip()
+
+
+def _regenerate_approval(
+    primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
+):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
     re-recording ``before`` with ``only`` (``approval`` = request or id), else a person."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
+    if (
+        not approval
+        and PO.PINS_RULE_ID in cfg.approvals.policy
+        and not _recipe_untouched(primary, repo, cfg, only)
+    ):
+        approval = CN.REQUEST  # an edited recipe is never answered by a standing rule: a person is
     canon = Canon(
         verb="pins.regenerate",
         agent=log.agent_id,

@@ -417,6 +417,7 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: _api().rules.rule_inventory(repo, agent=agent),
         payload=("rows", "count", "agents", "adopted", "notes", "doctor_note", "tokens_note"),
         params=(),
+        wire_shape=(["rule", "inventory"], {}),
     ),
     Command(
         path=("rule", "sync"),
