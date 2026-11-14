@@ -51,8 +51,11 @@ def serve(
     # tell it is newer than every pid recorded before it (orphan-recovery.md rows d/e).
     # Best-effort only -- a machine without /proc reports "unknown", never a fake "no
     # reboot", and a failure to write must never corrupt the protocol stream.
-    with contextlib.suppress(OSError):  # observe_boot swallows everything else itself
-        observe_boot(repo)
+    # An unadopted repository gets nothing written: a handshake is a read, and creating
+    # `.ddflow/local/` would also make the "is this project adopted?" check answer yes.
+    if (Path(repo) / ".ddflow").is_dir():
+        with contextlib.suppress(OSError):  # observe_boot swallows everything else itself
+            observe_boot(repo)
     # A real stdio session reads its own descriptor, so a re-exec loses no request.
     inp = stdin or _upgrade.stdio_lines()
     outp = stdout or sys.stdout
