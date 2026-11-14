@@ -403,3 +403,10 @@ def test_a_recorded_sha_needs_no_lock(repo, monkeypatch) -> None:
 
     monkeypatch.setattr(BW, "_exclusive", never)
     assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
+
+
+def test_an_unreadable_record_is_not_a_crash_and_is_measured(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    BS._path(repo, sha, CMD).mkdir(parents=True)  # reading it raises an OSError
+    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: 1)
+    assert BW.start_measure(repo, sha, CMD)["state"] == "started"
