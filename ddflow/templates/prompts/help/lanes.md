@@ -35,6 +35,26 @@ the parallelism limit. Over MCP it is `ddflow_lanes` with `view` = `state`, `bri
 `advise`. Exit 2 means nothing to show. The `[lanes]` knobs tune the window, the stale
 threshold, the watch interval and the size of advice and briefs.
 
+## Launching a lane of any harness
+
+A lane template (`.ddflow/local/lane-templates.toml`, approved by a person with
+`ddflow lanes approve NAME`; over MCP `ddflow_lanes` with `view` = `approve`) may name any
+harness whose descriptor has a `[headless]` launch template; opencode and kilo keep their own path.
+Optional fields pick the permission profile, effort and turn cap:
+
+    [template.claude-fix]
+    harness = "claude"
+    route = "my-route"
+    family = "claude"
+    budget_usd = 2.0
+    autonomy = "readonly"      # a profile of the descriptor's [autonomy]; default [headless].autonomy
+    max_turns = 40
+
+A harness the launch cannot start is refused with the call that fixes it (for example add
+`[headless]` or `mcp_flag` to `.ddflow/harnesses.d/<id>.toml`). Stream rules for its events live in
+`lanes.stream_rules_dir` (default `.ddflow/streams.d/<harness>.toml`). Example prompt: "approve the
+claude-fix lane template and show me what it would run".
+
 ## Role packs
 
 `ddflow brief --role phase-closer|fixer|researcher|reviewer [--phase ID | --item ID]` prints the

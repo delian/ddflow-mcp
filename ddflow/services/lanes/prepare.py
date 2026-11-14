@@ -1,0 +1,396 @@
+"""Prepare and start a lane of ANY harness whose descriptor has a ``[headless]`` launch template
+(XA-lane-generic-prepare).
+
+``lanes.launch`` used to start opencode and kilo only: their argv, provider block, MCP entry and
+hook plugin were code. This module is the one place that decides how a harness is launched:
+
+* a harness with a REGISTERED extension (``register``: opencode and kilo, whose private provider
+  block and hook plugin are special-case code) keeps that path, byte for byte;
+* any other harness is launched by the generic ``prepare`` from its descriptor
+  (``services/harnessreg``): the argv template, model/effort/max-turns/MCP/resume flags and the
+  ``[autonomy]`` profile come from ``[headless]`` through ``lane_driver.spec_from_headless``; the
+  lane gets a private HOME, the route's served model and key NAME, a ddflow MCP entry written in
+  the descriptor's own ``[mcp].shape`` to a private file the ``mcp_flag`` names, its instruction
+  text in front of the prompt, the lane hook (``swarm.lanehooks``) the descriptor can host, and
+  the E5 stream rules of the project's ``[lanes].stream_rules_dir``.
+
+A fact the descriptor does not carry stays ``unavailable`` and refuses the launch with the exact
+call that supplies it (no flag for model, no ``mcp_flag``, no autonomy profile, an unreadable
+stream-rules file); nothing is guessed and nothing is written to the project. No model is
+reached here: the binary and the driver are the caller's.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sys
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from ...adapters import templates as _tpl
+from ...config import Config
+from ...infra import fsio, paths
+from .. import harnessreg as HR
+from .. import mcpconfig, modelreg
+from ..engines import stream_map
+from ..engines.safety import EngineError
+from ..harnessv2 import DescriptorError
+from ..lane_driver import LaunchSpec, Result, lane_options, spec_from_headless, unavailable
+from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
+from ..lane_headless import ProcessHeadless
+from ..swarm import conformance as cf
+from ..swarm import lanehooks as LH
+from . import endpoint as E
+from . import opencode as OC
+
+#: The private files of a generic lane, under ``<home>/<PRIVATE_DIR>``.
+PRIVATE_DIR = "ddflow-lane"
+MCP_FILE = "mcp.json"
+INSTRUCTIONS_FILE = "AGENTS.md"
+#: MCP shapes that are one JSON document a ``--mcp-config``-style flag can be given.
+JSON_SHAPES = (
+    mcpconfig.SHAPE_MCP_SERVERS,
+    mcpconfig.SHAPE_SERVERS,
+    mcpconfig.SHAPE_COPILOT,
+    mcpconfig.SHAPE_MCP_DOT_SERVERS,
+    mcpconfig.SHAPE_OPENCODE,
+)
+_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+@dataclass(frozen=True)
+class PrepareRequest:
+    """Everything a prepare needs; the same call for a registered extension and the generic path."""
+
+    harness: str
+    cat: modelreg.Catalog
+    route: str
+    repo: Path
+    worktree: Path
+    home: Path
+    agent: str
+    prompt: str
+    item: str = ""
+    state: Any = None
+    model: str = ""
+    cfg: Config = field(default_factory=Config)
+    binary: OC.Binary | None = None
+    template: Any = None  #: the approved ``launch_template.Template`` (autonomy/effort/max_turns)
+
+
+@dataclass(frozen=True)
+class Prep:
+    """A prepared generic lane: what ``launch`` starts. Same attributes ``launch`` reads of
+    ``opencode.LanePrep`` (``binary``, ``spec``, ``hooks``, ``endpoint``, ``home``, ``level``)."""
+
+    binary: OC.Binary
+    spec: LaunchSpec
+    hooks: LH.Prepared
+    endpoint: E.Prepared | None
+    home: Path
+    notes: tuple[str, ...] = ()
+
+    @property
+    def level(self) -> str:
+        return self.hooks.level
+
+
+@dataclass(frozen=True)
+class Extension:
+    """How one harness is selected, prepared, cleaned up and graded."""
+
+    transport: str
+    select: Callable[[str, Path | None], OC.Binary | Result]
+    prepare: Callable[[PrepareRequest], Any]
+    cleanup: Callable[[Path], str]
+    conformance: Callable[..., cf.Report]
+
+
+_EXTENSIONS: dict[str, Extension] = {}
+
+
+def register(harness: str, ext: Extension) -> None:
+    """Register a special-case prepare for ``harness`` (it replaces the generic path)."""
+    _EXTENSIONS[harness] = ext
+
+
+def is_registered(harness: str) -> bool:
+    return harness in _EXTENSIONS
+
+
+def descriptor(harness: str, root: Path | None = None) -> HR.Harness | None:
+    """The descriptor of ``harness`` as the project ``root`` sees it (shipped set plus its
+    ``.ddflow/harnesses.d`` overrides)."""
+    try:
+        return next((h for h in HR.load_in(root) if h.id == harness), None)
+    except DescriptorError:
+        return None
+
+
+def why_not(harness: str, root: Path | None = None) -> str:
+    """Why ``harness`` cannot be launched, naming the call that fixes it, or "" when it can."""
+    if harness in _EXTENSIONS:
+        return ""
+    over = f".ddflow/harnesses.d/{harness}.toml"
+    h = descriptor(harness, root)
+    if h is None:
+        return (
+            f"no harness descriptor for {harness!r}: add {over} "
+            "(docs/ddflow/adding-a-harness.md) with a [headless] launch template, "
+            "or pick one of `ddflow harness list`"
+        )
+    hl = h.headless
+    if hl is None or not hl.argv:
+        return (
+            "its descriptor has no [headless] launch template: add one (argv, model_flag, "
+            f"mcp_flag, autonomy) to {over}; `ddflow harness show {harness}` prints what it records"
+        )
+    if hl.none:
+        return "its descriptor says [headless] none = true: it has no unattended mode to launch"
+    if not hl.autonomy:
+        return (
+            "its [headless] names no autonomy profile: an unattended lane would stall at the "
+            f"first permission prompt; set autonomy to a profile id of [autonomy].profiles in {over}"
+        )
+    if not (hl.mcp_flag or "{mcp_config}" in hl.argv):
+        return (
+            "its [headless] has no mcp_flag (and no {mcp_config} in argv): the lane could not "
+            f"reach the ddflow MCP server; add mcp_flag to {over}"
+        )
+    if h.mcp.shape not in JSON_SHAPES:
+        return (
+            f"its MCP shape {h.mcp.shape!r} is not a JSON file an mcp flag can be given: "
+            f"set [mcp].shape to one of {list(JSON_SHAPES)} in {over}"
+        )
+    return ""
+
+
+def resolve(harness: str, root: Path | None = None) -> Extension | Result:
+    """The extension that launches ``harness``: its registered one, else the generic one when
+    its descriptor allows it, else an ``unavailable`` Result naming the next call."""
+    ext = _EXTENSIONS.get(harness)
+    if ext is not None:
+        return ext
+    if why := why_not(harness, root):
+        return unavailable(f"harness {harness!r} cannot be launched: {why}")
+    return GENERIC
+
+
+def select_binary(
+    harness: str,
+    root: Path | None = None,
+    *,
+    which: Callable[..., str | None] = shutil.which,
+    version: Callable[[str], str] = OC._version,
+    environ: Mapping[str, str] | None = None,
+) -> OC.Binary | Result:
+    """The harness's executable: ``DDFLOW_<ID>_BIN``, then the command its argv names on PATH,
+    then the usual extra directories; with its version when it can be read."""
+    h = descriptor(harness, root)
+    if h is None or h.headless is None or not h.headless.argv:
+        return unavailable(why_not(harness, root) or f"no launch command for {harness!r}")
+    environ = os.environ if environ is None else environ
+    command = h.headless.argv[0]
+    dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
+    override = os.path.expanduser(environ.get(OC.ENV_PATTERN.format(harness.upper()), ""))
+    found = (
+        (which(override) if override else None)
+        or which(command)
+        or (which(command, path=dirs) if dirs else None)
+    )
+    if not found:
+        return unavailable(
+            f"{command!r} is not installed (PATH, {list(OC.EXTRA_DIRS)}): install it or set "
+            f"{OC.ENV_PATTERN.format(harness.upper())} to its executable"
+        )
+    found = os.path.abspath(found)
+    v = version(found)
+    return OC.Binary(harness, found, v, bool(v))
+
+
+def instructions(agent: str, item: str, worktree: Path) -> str:
+    """The lane's own instructions (identity, worktree, lease), the same text an
+    opencode-family lane gets; a generic lane reads it in front of its prompt."""
+    return _tpl.DEFAULT.render_from(
+        paths.package_dir() / "templates",
+        "harness/opencode/instructions.md.j2",
+        agent=agent,
+        item=item,
+        worktree=str(worktree),
+    )
+
+
+def stream_rules(
+    harness: str, repo: Path, cfg: Config
+) -> tuple[tuple[stream_map.Rule, ...], str] | Result:
+    """``(rules, note)`` from the project's ``<[lanes].stream_rules_dir>/<harness>.toml``
+    (``[[rule]]`` tables), or an ``unavailable`` Result naming the file when it cannot be read.
+    No file is no rules and a note that says so."""
+    if not _ID.fullmatch(harness):
+        return unavailable(f"harness id {harness!r} cannot name a stream rules file")
+    file = Path(repo) / cfg.lanes.stream_rules_dir / f"{harness}.toml"
+    if not file.is_file():
+        return (), f"stream rules: none ({file} does not exist), so the lane reports no events"
+    try:
+        doc = tomllib.loads(file.read_text("utf-8"))
+        rules = stream_map.parse_rules(doc.get("rule", []))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, EngineError) as e:
+        return unavailable(f"stream rules {file}: {e}")
+    return rules, f"stream rules: {len(rules)} from {file.name}"
+
+
+def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
+    """The private JSON file the descriptor's ``mcp_flag`` is given: the ddflow MCP server in
+    the descriptor's own shape, with the lane's identity, spawned in the lane's WORKTREE (the
+    shared event log resolves from it; B7d091d0f35)."""
+    argv = [sys.executable, "-m", "ddflow", "--repo", str(r.worktree), f"--agent={r.agent}", "mcp"]
+    data: dict[str, Any] = {}
+    mcpconfig.place_server(
+        data, shape, "ddflow",
+        {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}},
+    )  # fmt: skip
+    target = home / PRIVATE_DIR / MCP_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fsio.atomic_write(target, json.dumps(data, indent=2) + "\n", mode=0o600)
+    return target
+
+
+def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
+    """Write the generic lane's private files and return the launch. ``Consent`` (the hook
+    needs a person's approval) or an ``unavailable`` Result means no model was reached and
+    the lane must not start; some files may remain under ``home``: ``cleanup`` removes them."""
+    why = why_not(r.harness, r.repo)
+    h = descriptor(r.harness, r.repo)
+    if why or h is None or h.headless is None:
+        return unavailable(f"harness {r.harness!r} cannot be launched: {why}")
+    b = r.binary or select_binary(r.harness, r.repo)
+    if isinstance(b, Result):
+        return b
+    got_rules = stream_rules(r.harness, r.repo, r.cfg)
+    if isinstance(got_rules, Result):
+        return got_rules
+    rules, rules_note = got_rules
+    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
+    if isinstance(ep, Result):
+        return ep
+    key = E.resolve_key(ep) if ep.api_key_env else None
+    if ep.api_key_env and not key:
+        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    home = Path(r.home)
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
+    if not isinstance(hooks, LH.Prepared):
+        return hooks
+    mcp_path = _mcp_file(r, h.mcp.shape, home)
+    instr = home / PRIVATE_DIR / INSTRUCTIONS_FILE
+    text = instructions(r.agent, r.item, r.worktree)
+    fsio.atomic_write(instr, text, mode=0o600)
+    t = r.template
+    hl = replace(
+        h.headless,
+        argv=(b.path, *h.headless.argv[1:]),
+        autonomy=(getattr(t, "autonomy", "") or h.headless.autonomy),
+    )
+    opts = lane_options(r.cfg)
+    pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
+    spec = spec_from_headless(
+        r.agent,
+        hl,
+        autonomy=h.autonomy,
+        stream_rules=rules,
+        model=ep.model,
+        effort=getattr(t, "effort", ""),
+        max_turns=getattr(t, "max_turns", 0),
+        mcp_config=str(mcp_path),
+        cwd=str(r.worktree),
+        prompt=f"{text}\n{r.prompt}",
+        env=E.launch_env(ep, key),
+        secret_env=E.secret_env(ep, key),
+        fixed_env=dict(hooks.env),
+        home=home,
+        pass_env=pass_env,
+        **opts,
+    )
+    if isinstance(spec, Result):
+        return spec
+    spec = replace(spec, argv=(*spec.argv, *hooks.args))
+    fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
+    notes = (f"headless.argv fact: {fact}", rules_note, hooks.note)
+    return Prep(b, spec, hooks, None, home, notes)
+
+
+def cleanup(home: Path) -> str:
+    """Remove the hook files and git hook ``prepare`` installed and the lane's private files
+    (the home itself is the caller's)."""
+    out = LH.remove(Path(home))
+    private = Path(home) / PRIVATE_DIR
+    if private.is_dir():
+        fsio.rmtree_owned(private)
+    return out
+
+
+def conformance(
+    prep: Prep, params: cf.Params, *, revoke: Callable[[], None] | None = None, lane: str = ""
+) -> cf.Report:
+    """Grade the lane (SW-conformance levels 1 to 7) with its own hook probe. Pass a stub
+    binary in tests; a real model is never reached unless the caller does."""
+    return cf.run(
+        lane or prep.spec.name,
+        ProcessHeadless(),
+        prep.spec,
+        params,
+        hook_probe=LH.hook_probe(prep.home),
+        revoke=revoke,
+    )
+
+
+GENERIC = Extension(
+    transport=HEADLESS_TRANSPORT,
+    select=select_binary,
+    prepare=prepare,
+    cleanup=cleanup,
+    conformance=conformance,
+)
+
+
+def _opencode_prepare(r: PrepareRequest) -> Any:
+    # A route whose tool_call is only `unverified` must still launch (Bc64f9048f5): the launch
+    # is the live probe that verifies it, so tool calls are not REQUIRED to be verified here.
+    return OC.prepare(
+        r.cat,
+        r.route,
+        repo=r.repo,
+        worktree=r.worktree,
+        home=r.home,
+        agent=r.agent,
+        prompt=r.prompt,
+        item=r.item,
+        state=r.state,
+        model=r.model,
+        binary=r.binary,
+        require_tools=False,
+        cfg=r.cfg,
+    )
+
+
+def _opencode_select(harness: str, root: Path | None) -> OC.Binary | Result:
+    return OC.select((harness,))
+
+
+for _name in OC.BINARIES:  # the opencode family keeps its provider block and hook plugin
+    register(
+        _name,
+        Extension(
+            transport=OC.TRANSPORT,
+            select=_opencode_select,
+            prepare=_opencode_prepare,
+            cleanup=OC.cleanup,
+            conformance=OC.conformance,
+        ),
+    )

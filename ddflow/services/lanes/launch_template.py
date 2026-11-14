@@ -23,16 +23,18 @@ from .. import approval
 
 PREFIX = "lane-template:"
 HOOK_LEVELS = ("detect", "prevent")  # weakest first
-#: Harnesses the shipped launch can start (the opencode/kilo process lane).
-HARNESSES = ("opencode", "kilo")
 _TEXT = ("harness", "route", "model", "family")
 _NUM = ("trust", "budget_usd", "price_in", "price_out")
+#: Optional launch fields of a descriptor-driven harness and their defaults. A field at its
+#: default is left out of ``canonical``/``body``, so a template written before they existed
+#: keeps its digest (and its approval).
+_OPTIONAL: dict[str, Any] = {"autonomy": "", "effort": "", "max_turns": 0}
 
 
 @dataclass(frozen=True)
 class Template:
     name: str
-    harness: str  #: opencode | kilo
+    harness: str  #: any harness the launch can start: a registered one or one whose descriptor has [headless]
     route: str  #: a model-catalog route id
     family: str  #: model family (independence and per-family caps)
     model: str = ""  #: "" = the route's served model
@@ -45,20 +47,30 @@ class Template:
     price_in: float | None = None  #: USD per million tokens, for the budget check; None = unknown
     price_out: float | None = None
     local: bool = False
+    autonomy: str = ""  #: a profile id of the descriptor's [autonomy]; "" = its [headless].autonomy
+    effort: str = ""  #: the harness's effort setting ("" = not passed); needs [headless].effort_flag
+    max_turns: int = 0  #: most agent turns (0 = not passed); needs [headless].max_turns_flag
+
+    def _data(self) -> dict[str, Any]:
+        d = asdict(self)
+        for k, default in _OPTIONAL.items():
+            if d[k] == default:
+                del d[k]
+        return d
 
     @property
     def subject(self) -> str:
         return PREFIX + self.name
 
     def canonical(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return json.dumps(self._data(), sort_keys=True, separators=(",", ":"))
 
     def digest(self) -> str:
         return content_digest(self.canonical(), "sha256", length=16)
 
     def body(self) -> str:
         """What the operator reads before approving: one ``key = value`` line per field."""
-        return "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(asdict(self).items()))
+        return "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(self._data().items()))
 
 
 @dataclass(frozen=True)
@@ -71,19 +83,42 @@ class Consent:
     how: str
 
 
-def problems(t: Template) -> list[str]:
+def launchable(harness: str, root: Path | None = None) -> str:
+    """Why ``harness`` cannot be launched, or "" when it can (a registered extension, or a
+    descriptor with a [headless] launch template). ``root`` is the project whose
+    ``.ddflow/harnesses.d`` overrides count."""
+    from . import prepare  # noqa: PLC0415 - prepare registers the extensions on import
+
+    return prepare.why_not(harness, root)
+
+
+def problems(t: Template, root: Path | None = None) -> list[str]:
     out = [f"{k} is empty" for k in ("name", *_TEXT) if k != "model" and not getattr(t, k)]
     if t.name and ("/" in t.name or any(c.isspace() for c in t.name)):
         out.append("name must not contain whitespace or a slash")
-    if t.harness and t.harness not in HARNESSES:
-        out.append(f"harness {t.harness!r} cannot be launched yet (supported: {list(HARNESSES)})")
+    if t.harness:
+        if why := launchable(t.harness, root):
+            out.append(f"harness {t.harness!r} cannot be launched: {why}")
+        elif (extra := _generic_only(t)) and _registered(t.harness):
+            out.append(f"{', '.join(extra)} not supported by harness {t.harness!r}'s launch")
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")
-    if min(t.trust, t.budget_usd, t.price_in or 0, t.price_out or 0) < 0:
-        out.append("trust, budget_usd and prices must not be negative")
+    if min(t.trust, t.budget_usd, t.price_in or 0, t.price_out or 0, t.max_turns) < 0:
+        out.append("trust, budget_usd, max_turns and prices must not be negative")
     if t.budget_usd <= 0 and not t.local:
         out.append("a template that is not local needs a budget_usd above zero")
     return out
+
+
+def _generic_only(t: Template) -> list[str]:
+    """The descriptor-driven launch fields the template sets (autonomy, effort, max_turns)."""
+    return [k for k, default in _OPTIONAL.items() if getattr(t, k) != default]
+
+
+def _registered(harness: str) -> bool:
+    from . import prepare  # noqa: PLC0415
+
+    return prepare.is_registered(harness)
 
 
 def consent(t: Template) -> Consent:
@@ -111,7 +146,7 @@ def approve(
 
 def _bad_type(raw: dict[str, Any]) -> str:
     """The first field of ``raw`` that has the wrong type or a non-finite number, or ""."""
-    for k in (*_TEXT, "min_hooks"):
+    for k in (*_TEXT, "min_hooks", "autonomy", "effort"):
         if k in raw and not isinstance(raw[k], str):
             return f"{k} must be text"
     for k in _NUM:
@@ -120,6 +155,9 @@ def _bad_type(raw: dict[str, Any]) -> str:
             isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
         ):
             return f"{k} must be a finite number"
+    mt = raw.get("max_turns")
+    if mt is not None and (isinstance(mt, bool) or not isinstance(mt, int)):
+        return "max_turns must be a whole number"
     if "local" in raw and not isinstance(raw["local"], bool):
         return "local must be true or false"
     kinds = raw.get("kinds", [])
@@ -128,7 +166,9 @@ def _bad_type(raw: dict[str, Any]) -> str:
     return ""
 
 
-def _row(name: str, raw: dict[str, Any]) -> tuple[Template | None, list[str]]:
+def _row(
+    name: str, raw: dict[str, Any], root: Path | None = None
+) -> tuple[Template | None, list[str]]:
     notes: list[str] = []
     if "approved" in raw:
         notes.append(f"{name}: the `approved` key is ignored; approval is a person's event")
@@ -143,15 +183,27 @@ def _row(name: str, raw: dict[str, Any]) -> tuple[Template | None, list[str]]:
     for req in ("harness", "route", "family"):
         kw.setdefault(req, "")  # a missing field is reported by `problems`, not a crash
     t = Template(name=name, **kw)
-    if bad := problems(t):
+    if bad := problems(t, root):
         return None, [*notes, *(f"{name}: {b}" for b in bad)]
     return t, notes
 
 
-def load(path: Path) -> tuple[dict[str, Template], list[str]]:
+def project_of(path: Path) -> Path | None:
+    """The project a templates file belongs to: the nearest ancestor holding a ``.ddflow``
+    directory (the default file lives in ``.ddflow/local``), or None."""
+    for parent in Path(path).resolve().parents:
+        if (parent / ".ddflow").is_dir():
+            return parent
+    return None
+
+
+def load(path: Path, root: Path | None = None) -> tuple[dict[str, Template], list[str]]:
     """``[template.<name>]`` tables of a TOML file. Returns the valid templates and one note per
-    defect (a missing file is no templates and no note: launching is then simply unavailable)."""
+    defect (a missing file is no templates and no note: launching is then simply unavailable).
+    ``root`` is the project whose descriptor overrides name the launchable harnesses (default:
+    the project the file sits in)."""
     path = Path(path)
+    root = root or project_of(path)
     if not path.is_file():
         return {}, []
     try:
@@ -164,7 +216,7 @@ def load(path: Path) -> tuple[dict[str, Template], list[str]]:
     if not isinstance(tables, dict):
         return {}, [f"{path.name}: `template` must hold [template.<name>] tables"]
     for name, raw in tables.items():
-        t, n = _row(name, raw if isinstance(raw, dict) else {})
+        t, n = _row(name, raw if isinstance(raw, dict) else {}, root)
         notes += n
         if t is not None:
             out[name] = t
