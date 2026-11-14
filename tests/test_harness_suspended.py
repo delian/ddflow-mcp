@@ -51,6 +51,9 @@ def test_naming_the_suspended_agent_writes_nothing_and_exits_zero(repo):
     assert not (repo / ".zcode").exists()
     assert "support is suspended" in out
     assert "ddflow harness resume glm" in out
+    # nothing at all is written: no rules row, no delta note, no hook
+    assert not (repo / "AGENTS.md").exists() and not (repo / "docs").exists()
+    assert not (repo / ".git/hooks/pre-commit").exists()
 
 
 def test_resuming_restores_the_old_behaviour(repo):
