@@ -2559,6 +2559,14 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.stream_rules_dir = '.ddflow/streams.d'   [default]
+          Project directory (relative to the repository root) holding one
+          `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-
+          driven lane launch starts (E5 rules: a `when` test, an `emit` event and
+          `fields`). A harness with no file there launches with no stream events (no
+          usage, no tool events, conformance level 1 cannot see `started`) and the
+          launch says so; a harness that registers its own prepare carries its own
+          rules and ignores it.
       lanes.endpoint_slots = 1   [default]
           Lanes a local endpoint serves at once when its route declares no
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool
