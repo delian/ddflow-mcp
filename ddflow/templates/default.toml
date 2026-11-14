@@ -577,6 +577,7 @@ after_merge = "amend"
 parallel = 4
 progress_s = 30
 merge_check = "fast"
+refresh_main_ttl_s = 7200
 baseline_globs = []
 mergiraf = false
 mergiraf_globs = ["*.py"]
