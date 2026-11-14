@@ -108,7 +108,7 @@ def acquire(
             sha=sha,
             started=when,
             ttl_s=cfg.pins.refresh_main_ttl_s,
-            stale=sorted(stale or []),
+            stale=sorted(stale if stale is not None else (held.stale if held else [])),
         )
         _write(repo, mine)
     return Acquired(True, mine)

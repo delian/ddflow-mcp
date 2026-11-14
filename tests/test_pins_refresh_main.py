@@ -181,7 +181,9 @@ def test_the_precheck_tells_main_stale_from_item_stale(repo: Path):
 def test_the_precheck_note_is_empty_without_an_owner_or_for_a_moved_main(repo: Path):
     cfg = Config.load(repo)
     assert PRM.precheck_note(repo, cfg, base="main", stale=["golden"]) == ""
-    PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="not-the-head", stale=["golden"])
+    assert PRM.acquire(
+        repo, cfg, owner="lane-a", base="main", sha="not-the-head", stale=["golden"]
+    ).ok
     assert PRM.precheck_note(repo, cfg, base="main", stale=["golden"]) == ""
 
 
@@ -223,3 +225,10 @@ def test_an_agent_refreshes_one_recipe_with_its_approval_and_keeps_the_rest(repo
     assert (repo / "schemas.txt").read_text() == "a\n"  # not asked for: still main's drift
     held = PRM.read(repo, Config.load(repo))
     assert held is not None and held.owner == "lane-a"  # stale pins remain: the owner stays
+
+
+def test_the_owner_coming_back_keeps_the_stale_pins_it_recorded(repo: Path):
+    cfg = Config.load(repo)
+    assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s1", stale=["golden"]).ok
+    assert PRM.acquire(repo, cfg, owner="lane-a", base="main", sha="s2").ok
+    assert PRM.read(repo, cfg).stale == ["golden"]  # not erased by a re-acquire that names none
