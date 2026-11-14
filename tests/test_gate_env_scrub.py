@@ -8,6 +8,7 @@ environment, `[gates].keep_env` / `[ci].keep_env` preserve some.
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 from conftest import run_cli
@@ -18,6 +19,8 @@ from ddflow.services import gates as G
 from ddflow.services.gateenv import child_env
 
 SHOW = 'printf "[%s|%s|%s]" "${DDFLOW_AGENT-unset}" "${DDFLOW_SESSION_ID-unset}" "${KEEPME-unset}"'
+
+SHOW_VENV = 'printf "[%s|%s]" "${VIRTUAL_ENV-unset}" "${VIRTUAL_ENV_PROMPT-unset}"'
 
 
 def _gate(tmp_path, monkeypatch, cfg=None, **env):
@@ -32,6 +35,46 @@ def _gate(tmp_path, monkeypatch, cfg=None, **env):
 
 def test_a_gate_command_does_not_see_the_callers_identity(tmp_path, monkeypatch):
     assert "[unset|unset|unset]" in _gate(tmp_path, monkeypatch)
+
+
+def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
+    """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
+    every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run
+    --active` / `pip install -e .` inside a worktree then repoints the shared `.venv`'s
+    editable install at the worktree, and the next `ddflow` imports another lane's code."""
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
+    monkeypatch.setenv("VIRTUAL_ENV_PROMPT", "(primary)")
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=SHOW_VENV), tmp_path)
+    assert outcome == "passed", ev
+    assert "[unset|unset]" in ev["tail"], ev["tail"]
+
+
+def test_the_active_venv_bin_dir_is_stripped_from_the_gate_path():
+    from ddflow.services.gateenv import _without_active_venv
+
+    venv = "/primary/.venv"
+    ambient = {
+        "VIRTUAL_ENV": venv,
+        "VIRTUAL_ENV_PROMPT": "(primary)",
+        "PATH": venv + "/bin" + os.pathsep + "/usr/bin",
+        "KEEP": "1",
+    }
+    out = _without_active_venv(dict(ambient), ambient)
+    assert "VIRTUAL_ENV" not in out
+    assert "VIRTUAL_ENV_PROMPT" not in out
+    assert "/primary/.venv/bin" not in out["PATH"].split(os.pathsep)
+    assert out["PATH"] == "/usr/bin"
+    assert out["KEEP"] == "1"
+
+
+def test_the_venv_bin_dir_uses_the_ambient_var_when_scrub_env_removed_it():
+    """`[gates].scrub_env` may remove `VIRTUAL_ENV` before the gate env scrub sees it; the
+    venv is read from the ambient environment too, so its bin dir still comes off PATH."""
+    from ddflow.services.gateenv import _without_active_venv
+
+    ambient = {"VIRTUAL_ENV": "/ambient/.venv"}
+    out = _without_active_venv({"PATH": "/ambient/.venv/bin" + os.pathsep + "/bin"}, ambient)
+    assert "/ambient/.venv/bin" not in out["PATH"].split(os.pathsep)
 
 
 def test_keep_env_preserves_a_scrubbed_variable(tmp_path, monkeypatch):
