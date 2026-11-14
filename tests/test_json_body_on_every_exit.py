@@ -146,7 +146,10 @@ def test_a_json_usage_error_still_answers_a_body(repo, argv):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "--json", *argv)
     assert code == 2, err
-    assert err.lstrip().startswith("usage:")
+    # An unknown command word is answered with the nearest-command hint first (UX-typo-first),
+    # not the usage block; every other usage error still prints the usage block.
+    first = "ddflow: 'nosuchcommand' is not a command" if argv == ("nosuchcommand",) else "usage:"
+    assert err.lstrip().startswith(first), err
     body = json.loads(out)  # raises on an empty body
     assert body == {"refusal": {"reason": "usage error", "outcome": "nothing", "exit": 2}}, body
 
