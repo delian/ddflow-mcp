@@ -12,9 +12,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
-import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +21,7 @@ from ddflow.adapters.env import DEFAULT as ENV
 
 from ..adapters import git as G
 from ..adapters.digest import hasher
-from ..core import bookkeeping
+from ..core import bookkeeping, clock
 from ..core.globs import inside
 from ..infra import fsio
 from ..infra import worktree as W
@@ -69,7 +67,7 @@ def _code_entries(cwd: Path) -> dict[str, str] | None:
             changed = [*changed, rel]
     for rel in {*changed, *untracked}:
         path = cwd / rel
-        if not os.path.lexists(path):  # a broken symlink is still something
+        if not (path.is_symlink() or path.exists()):  # a broken symlink is still something
             entries.pop(rel, None)
             continue
         if path.is_dir() and (path / ".git").exists():  # a submodule: the commit it is at now
@@ -82,12 +80,12 @@ def _code_entries(cwd: Path) -> dict[str, str] | None:
             entries[rel] = f"submodule {head.out.strip()} {dirt}"
             continue
         if path.is_symlink():  # the link itself is the code, not what it points at
-            entries[rel] = f"symlink {_digest(os.readlink(path))}"
+            entries[rel] = f"symlink {_digest(str(path.readlink()))}"
             continue
         blob = G.run(cwd, "hash-object", "--", rel)
         if not blob.ok or not blob.out.strip():
             return None
-        mode = "x" if os.lstat(path).st_mode & 0o111 else "-"  # the mode is part of the code
+        mode = "x" if path.lstat().st_mode & 0o111 else "-"  # the mode is part of the code
         entries[rel] = f"worktree {mode} {blob.out.strip()}"
     return entries
 
@@ -114,9 +112,9 @@ def _submodule_dirt(path: Path) -> str | None:
     for rel in sorted(others):
         try:
             if (path / rel).is_symlink():  # the link itself, never its target
-                parts.append(f"{rel}:link={_digest(os.readlink(path / rel))}")
+                parts.append(f"{rel}:link={_digest(str((path / rel).readlink()))}")
                 continue
-            mode = os.lstat(path / rel).st_mode & 0o111
+            mode = (path / rel).lstat().st_mode & 0o111
             parts.append(f"{rel}:{mode}={_digest((path / rel).read_bytes().decode('latin-1'))}")
         except OSError:
             return None
@@ -250,7 +248,7 @@ def hit_evidence(entry: dict[str, Any], key_: str) -> dict[str, Any]:
     """The evidence of a gate run served from the cache: the stored evidence with its own time
     spent set to 0 (the original in ``cached_elapsed_s``) and the source named."""
     ev = {k: v for k, v in entry["evidence"].items() if k not in DROPPED}
-    ran = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(entry["created"])))
+    ran = clock.iso_at(float(entry["created"]), timespec="seconds")
     return {
         **ev,
         "elapsed_s": 0.0,
