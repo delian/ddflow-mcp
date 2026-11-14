@@ -90,8 +90,12 @@ def _read(path: Path, sha: str) -> dict[str, Any] | None:
         return None
     if not isinstance(raw, dict) or raw.get("sha") != sha:
         return None
-    if not isinstance(raw.get("tests"), dict) or not isinstance(
-        raw.get("measured_at"), int | float
+    # An entry without ``flaky`` predates failures being re-run apart from the suite: its set may
+    # hold a failure that only failed under load, so it is measured again.
+    if (
+        "flaky" not in raw
+        or not isinstance(raw.get("tests"), dict)
+        or not isinstance(raw.get("measured_at"), int | float)
     ):
         return None
     return raw

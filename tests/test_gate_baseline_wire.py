@@ -8,6 +8,7 @@ sha, once.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -306,29 +307,39 @@ def test_an_id_in_both_failures_and_flaky_is_stored_flaky_only(tmp_path: Path) -
     assert again is not None and list(again.failing) == [A] and again.flaky == (B,)
 
 
-def test_a_claim_made_but_not_yet_launched_is_one_run_not_two(repo, monkeypatch) -> None:
-    """The marker is made exclusively BEFORE the launch: a second caller that arrives while the
-    first is launching (no pid written yet) starts nothing; a dead claim is replaced."""
+def test_concurrent_callers_start_one_run_and_a_dead_claim_is_replaced(repo, monkeypatch) -> None:
+    """Starting a run is serialised: two lanes at one sha (even both finding the same dead claim)
+    start one run; a claim whose run is gone is replaced; a young claim without a pid is a launch
+    in progress."""
     import os
+    import threading
+    import time
 
     sha = _git(repo, "rev-parse", "HEAD")
     launched: list[str] = []
-    seen: list[dict] = []
 
     def launch(command, cwd, log):
         launched.append(command)
-        seen.append(BW.start_measure(repo, sha, CMD))  # a second caller, mid-launch
+        time.sleep(0.3)  # long enough for the other caller to arrive mid-launch
         return os.getpid()
 
     monkeypatch.setattr(BW.jobs, "launch", launch)
-    first = BW.start_measure(repo, sha, CMD)
-    assert first["state"] == "started" and seen[0]["state"] == "running", (first, seen)
-    assert len(launched) == 1
     marker = BW.marker(repo, sha, CMD)
-    marker.write_text('{"pid": 2147483646}')  # a run that is gone
-    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: launched.append(c) or os.getpid())
-    again = BW.start_measure(repo, sha, CMD)
-    assert again["state"] == "started" and len(launched) == 2
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text('{"pid": 2147483646}')  # a run that is gone: both callers see it
+    got: list[dict] = []
+    threads = [
+        threading.Thread(target=lambda: got.append(BW.start_measure(repo, sha, CMD)))
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(g["state"] for g in got) == ["running", "started"], got
+    assert len(launched) == 1
+    marker.write_text("{}")  # a claim with no pid yet, just made: a launch is in progress
+    assert BW.start_measure(repo, sha, CMD)["state"] == "running" and len(launched) == 1
 
 
 def test_a_launch_that_fails_leaves_no_claim(repo, monkeypatch) -> None:
@@ -349,3 +360,14 @@ def test_the_detached_run_clears_the_marker_when_it_stops_early(repo) -> None:
     marker.write_text("{}")
     assert BM.main([str(repo), sha, CMD]) == 2  # no unit_tests gate has this command
     assert not marker.exists()
+
+
+def test_an_entry_written_before_flaky_was_kept_is_measured_again(tmp_path: Path) -> None:
+    sha = "d" * 40
+    path = BS._path(tmp_path, sha, CMD)
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"sha": sha, "complete": True, "measured_at": 1e12, "tests": {A: "x"}}),
+        encoding="utf-8",
+    )
+    assert BS.load(tmp_path, sha, CMD, keep_days=10**9, now=1e12) is None
