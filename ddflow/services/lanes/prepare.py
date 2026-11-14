@@ -243,9 +243,9 @@ def select_binary(
     command = h.headless.argv[0]
     dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
     override = environ.get(OC.ENV_PATTERN.format(_env_name(harness)), "")
-    if override.startswith("~/") and environ.get("HOME"):
+    if (override == "~" or override.startswith("~/")) and environ.get("HOME"):
         override = environ["HOME"] + override[1:]  # the HOME of the mapping given, not ours
-    elif override.startswith("~"):
+    elif override.startswith("~"):  # no HOME in the mapping: the process's own, as expanduser
         override = str(Path(override).expanduser())
     path = environ.get("PATH")
     found = (
