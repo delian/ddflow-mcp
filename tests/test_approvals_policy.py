@@ -558,6 +558,45 @@ def test_an_agent_approve_is_not_accepted_by_policy_for_a_person_only_partial(re
     assert answered == []
 
 
+def test_retry_rule_never_answers_a_person_only_partial_predicate():
+    """B1bc4733e43: the retry-threshold rule (`auto-after-retries`) spans `approve.partial` and
+    `complete.force` but must step aside, through `gate_accept.person_only`, when the target
+    names a measured baseline-red partial only a person accepts. A gate `gate run` auto-accepted
+    or a plain partial is not person-only and stays answerable."""
+    rec = _person_only_record()
+    po = rec({"accepted": False, "why": "item reaches tests/t.py"})
+    auto = rec({"accepted": True, "ids": ["tests/t.py::test_x"]})
+    assert PO.person_only_target(po, "approve.partial", "unit_tests") is True
+    assert PO.person_only_target(po, "complete.force", "ci,unit_tests") is True
+    assert PO.person_only_target(auto, "approve.partial", "unit_tests") is False
+    assert PO.person_only_target(po, "claim.force", "unit_tests") is False
+
+
+def test_an_agent_filing_approve_twice_is_not_auto_approved_for_a_person_only_partial(
+    repo, monkeypatch
+):
+    """B1bc4733e43 end to end: with `auto_approve_after_retries = 2` and NO window rule, an agent
+    shell (CLAUDECODE=1, no --agent) that runs `approve T1 unit_tests` over a person-only
+    baseline-red partial stays refused however many times it files; `policy:auto-after-retries`
+    never answers it."""
+    _person_only_baseline_red(repo)
+    cfg_path = repo / ".ddflow" / "config.toml"
+    cfg_path.write_text(
+        cfg_path.read_text().replace(
+            'policy = ["complete_unavailable"]', "policy = []\nauto_approve_after_retries = 2"
+        )
+    )
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for _ in range(4):
+        code, out, err = run_cli(repo, "approve", "T1", "unit_tests", "--note", "agent retries")
+        assert code != 0, (out, err)
+        assert "ACCEPTED" not in out + err
+    answered = [
+        r for r in asks_of(_state(repo)).values() if r["answered_by"] == "policy:auto-after-retries"
+    ]
+    assert answered == []
+
+
 def test_a_person_accepted_baseline_red_partial_is_not_refused_for_the_agent_complete(repo):
     """B-complete-self-approves-over-person-only-partial, round-2: once a PERSON accepts the
     measured baseline-red partial (`ddflow approve T1 unit_tests`), the verdict settles that
@@ -638,6 +677,72 @@ def test_a_later_standing_fire_reopens_a_window_the_opening_fire_has_lapsed(
     frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s - 30)
     got = C.operator_gate(log, cfg, canon)
     assert got.ok and got.stamp["via"] == "policy"
+
+
+def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
+    """B6e5e17ccda: ``window_start`` anchored ONLY on the latest policy fire, so once
+    ``standing_window_s`` passed with no fire the window was closed for good and no operator
+    action re-opened it. Answering with the standing-window choice (``approvals attest`` of the
+    window option) re-opens the window, so the operator can re-arm a lapsed window and the
+    standing rules fire again."""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    first = C.operator_gate(log, cfg, canon)
+    assert first.ok  # the opening fire opens the window, anchored now
+    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
+    after = C.operator_gate(log, cfg, canon)
+    assert not after.ok and after.ask_id  # lapsed: a person is asked
+
+    # The operator answers THAT ask with the standing-window choice: it re-opens the window,
+    # re-anchoring `window_start` so a later standing fire auto-approves again.
+    digest = asks_of(_state(proj))[after.ask_id]["digest"]
+    E.answer(
+        log,
+        cfg,
+        after.ask_id,
+        "approved",
+        actor=A.resolve_actor(cfg, "me"),
+        digest=digest,
+        window=True,
+    )
+    got = C.operator_gate(log, cfg, canon)
+    assert got.ok and got.stamp["via"] == "policy"  # the re-opened window auto-approves again
+
+
+def test_a_plain_approve_never_reopens_the_window(proj, monkeypatch):
+    """B6e5e17ccda: a plain approve (``window=False``) never re-anchors the window -- only the
+    standing-window choice does, so a lapsed window stays lapsed unless the operator re-opens it.
+    (The ``repo is not None`` gate on the window-choice answer lives in ``harness.attest``, which
+    owns WHEN the window may be re-opened; that path is covered by the harness tests.)"""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    first = C.operator_gate(log, cfg, canon)
+    assert first.ok
+    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
+    after = C.operator_gate(log, cfg, canon)
+    assert not after.ok and after.ask_id
+    digest = asks_of(_state(proj))[after.ask_id]["digest"]
+    E.answer(
+        log,
+        cfg,
+        after.ask_id,
+        "approved",
+        actor=A.resolve_actor(cfg, "me"),
+        digest=digest,
+        window=False,
+    )  # a plain approve never re-opens the window
+    got = C.operator_gate(log, cfg, canon)
+    assert not got.ok and got.ask_id  # still lapsed: a plain approve does not re-open
 
 
 def test_standing_verbs_scopes_what_the_window_covers(proj, monkeypatch):

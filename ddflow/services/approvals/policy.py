@@ -152,19 +152,22 @@ def window_start(state, cfg: Config) -> float:
     """The start of the standing window: 0.0 before any IN-SCOPE standing rule has fired, else
     the epoch of the LATEST in-scope standing auto-approval's ``answered_at`` -- the most
     recent fire. In-scope means the answer's verb is inside `[approvals].standing_verbs`,
-    so a stale answer from a verb the window no longer covers cannot anchor it. ``max``, never
+    so a stale answer from a verb the window no longer covers cannot anchor it.     ``max``, never
     the first: the window stays open for `[approvals].standing_window_s` after the newest fire,
     re-anchoring on each new one so a later fire keeps it open past the opening fire's lapse
     (the first-fire anchor would leave it permanently closed once `standing_window_s` passed and
-    no fire followed). The fold KEEPS every ask row for the life of the log (`use_ttl_s` bounds
-    spending, not retention), so the anchor persists past an answer TTL, and
-    `approvals log`/`doctor` show what fired within it."""
+    no fire followed). A window the OPERATOR re-opened (an answer that picked the standing-window
+    choice in `approvals attest`) anchors it the same way, so a lapsed window can be re-opened
+    by the operator instead of being closed for good (B6e5e17ccda): the anchor is the newest of
+    the standing fires and the operator's re-opens. The fold KEEPS every ask row for the life of
+    the log (`use_ttl_s` bounds spending, not retention), so the anchor persists past an answer
+    TTL, and `approvals log`/`doctor` show what fired within it."""
     starts = [
         clock.epoch(r["answered_at"], default=0.0)
         for r in asks_of(state).values()
-        if r["policy"]
-        and r["answered_at"]
+        if r["answered_at"]
         and r["verb"] in cfg.approvals.standing_verbs
+        and (r["policy"] or r["opened_window"])
         and r["answered_by"] != f"policy:{RETRY_RULE_ID}"  # the retry rule never opens the window
     ]
     return max(starts, default=0.0)
@@ -250,6 +253,16 @@ def _approved(
     }
 
 
+def person_only_target(it, verb: str, target: str) -> bool:
+    """Does ``verb`` over ``target`` name a measured baseline-red partial only a person accepts
+    (`GA.person_only`)? `approve.partial` targets one gate, `complete.force` the comma-joined
+    unmet gates; no other verb accepts a partial. The retry-threshold rule, which answers the
+    generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43)."""
+    if verb not in ("approve.partial", "complete.force"):
+        return False
+    return any(GA.person_only(it, g) for g in (target or "").split(",") if g and g in it.gates)
+
+
 def apply(
     log, cfg: Config, state, canon: Canon, *, reason: str = "", now: float | None = None
 ) -> dict[str, Any] | None:
@@ -273,7 +286,7 @@ def apply(
         return _approved(log, cfg, canon, reason, rule_id)
     if canon.site.min_level <= 1:  # the retry rule, like every policy answer, never above L1
         threshold = cfg.approvals.auto_approve_after_retries
-        if retry_armed(cfg, canon):
+        if retry_armed(cfg, canon) and not person_only_target(it, canon.verb, canon.target):
             n = refusals(state, canon)
             if n >= threshold:
                 # COUNT-based, never window-gated, always notifies: record and tell the operator.
