@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/orphan_suites.py:_SH_C_MIN_WORDS" = "the shape of `sh -c '<command>'` (the shell, -c, the command): a fact of the shell's command line, not a setting"

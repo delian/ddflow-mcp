@@ -59,6 +59,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_status": [
+  "ddflow_bug action=status",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_cadence": [
   "ddflow_view action=cadence",
   "0.2.8",
