@@ -18,6 +18,8 @@ from ...core.plain import plain
 from ...core.schedule import (
     Blocked,
     bug_items,
+    chain_scope,
+    chains,
     co_location_hints,
     critical_path,
     glob_conflict,
@@ -111,6 +113,7 @@ def next_(
         "held_by_cap": _ready_rows(held),
         "needs_complete": [i.id for i in merged],
         "co_location_hints": co_location_hints(p.ready),
+        "chains": lane_chains(st, cfg, p.ready),
         "excluded_leased": [plain(b) for b in excluded],
         "blocking_deps": _blocking_dep_rows(p.blocking_deps),
         "blocked": [plain(b) for b in p.blocked],
@@ -137,6 +140,16 @@ def next_(
     return O.nothing(
         "next", f"{head} ({p.summary()}).{_held_hint(held)}{_wait_hint(p)}{p.close_note()}", **data
     )
+
+
+def lane_chains(st, cfg, ready) -> dict[str, Any]:
+    """The ordered same-lane chains for the ready set and what waits behind it
+    (AD-lane-chain-model): `ddflow next --json` `chains` and `ddflow dispatch --json` `chains`.
+    The `[lanes]` knobs `chain_max_items`, `chain_max_est_tokens` and `chain_exclude_globs`
+    set the cut and `chain_max_rows` how many chains are returned. Items that merely wait on a running lane are listed with `waits_on`."""
+    ids = [i.id for i in ready]
+    scope = chain_scope(st, cfg, ids)
+    return chains(st, cfg, scope=scope, ready=ids).as_dict(cfg.lanes.chain_max_rows)
 
 
 def _clean_tags(tags: Sequence[str]) -> tuple[str, ...]:
