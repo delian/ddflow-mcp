@@ -162,3 +162,4 @@
 {"agent":"lane-gm-baseline-wire","data":{"at":1794685984.1222813,"holder":"lane-gm-baseline-wire"},"id":"e67ada768157308f2e21bf2e4","kind":"lease.renewed","lamport":201530,"schema":1,"subject":"GM-baseline-wire","ts":"2026-11-14T19:53:04.320495Z"}
 {"agent":"lane-gm-baseline-wire","data":{"gate":"unit_tests"},"id":"e327a0e0fbdb7b3b9ac857938","kind":"gate.started","lamport":201541,"schema":1,"subject":"GM-baseline-wire","ts":"2026-11-14T19:54:06.461912Z"}
 {"agent":"lane-gm-baseline-wire","data":{"at":1794686654.850521,"holder":"lane-gm-baseline-wire"},"id":"e74878e08cf1960d43a74c4df","kind":"lease.renewed","lamport":201603,"schema":1,"subject":"GM-baseline-wire","ts":"2026-11-14T20:04:15.043300Z"}
+{"agent":"lane-gm-baseline-wire","data":{"at":1794686952.1970835,"holder":"lane-gm-baseline-wire"},"id":"e60d689ba3a708f76cc1950e1","kind":"lease.renewed","lamport":201629,"schema":1,"subject":"GM-baseline-wire","ts":"2026-11-14T20:09:12.416835Z"}
