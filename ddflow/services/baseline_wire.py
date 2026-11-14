@@ -233,14 +233,14 @@ def start_measure(repo: Path, sha: str, command: str) -> dict[str, Any]:
     sha and command: under an flock a marker file is written BEFORE the launch (a claim with no
     pid yet counts as a launch in progress) and then holds the run's pid; a marker whose run is
     gone is replaced. Best effort: a failure to start costs only the record."""
-    held = BS.load(repo, sha, command, keep_days=10**6)
-    if held is not None and held.complete:
-        return {"state": "recorded"}
     path = marker(repo, sha, command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.ensure_ignored_dir(path.parent)
         with _exclusive(path.with_suffix(LOCK_SUFFIX)):
+            held = BS.load(repo, sha, command, keep_days=10**6)  # read under the lock: a run
+            if held is not None and held.complete:  # that finished while we waited recorded it
+                return {"state": "recorded"}
             if path.exists() and _held(path):
                 return {"state": "running", "pid": _marker_pid(path)}
             atomic_write(path, "{}")  # the claim, before the launch

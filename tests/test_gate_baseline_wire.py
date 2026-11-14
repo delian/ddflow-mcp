@@ -371,3 +371,24 @@ def test_an_entry_written_before_flaky_was_kept_is_measured_again(tmp_path: Path
         encoding="utf-8",
     )
     assert BS.load(tmp_path, sha, CMD, keep_days=10**9, now=1e12) is None
+
+
+def test_a_caller_that_waited_for_the_lock_finds_what_the_run_recorded(repo, monkeypatch) -> None:
+    """The record is read under the lock: a run that finished while a caller waited is not run
+    again."""
+    sha = _git(repo, "rev-parse", "HEAD")
+    launched: list[str] = []
+    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: launched.append(c) or 1)
+    real = BW._exclusive
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def waited(path):
+        with real(path):
+            _record(repo, sha, {A: TEXT})  # the other caller's run recorded it meanwhile
+            yield
+
+    monkeypatch.setattr(BW, "_exclusive", waited)
+    assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
+    assert not launched
