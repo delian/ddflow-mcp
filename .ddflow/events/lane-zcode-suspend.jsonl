@@ -153,3 +153,4 @@
 {"agent":"lane-zcode-suspend","data":{"at":1794695036.3615372,"holder":"lane-zcode-suspend"},"id":"e9a9ae6bacf8e2a4e364bc915","kind":"lease.renewed","lamport":202284,"schema":1,"subject":"ZC-suspend","ts":"2026-11-14T22:23:56.536578Z"}
 {"agent":"lane-zcode-suspend","data":{"at":1794695936.654299,"holder":"lane-zcode-suspend"},"id":"e6204f4b5b37421cee1d530e4","kind":"lease.renewed","lamport":202391,"schema":1,"subject":"ZC-suspend","ts":"2026-11-14T22:38:56.852218Z"}
 {"agent":"lane-zcode-suspend","data":{"at":1794696835.4993901,"holder":"lane-zcode-suspend"},"id":"ebf8c62615c7c6de38e39262d","kind":"lease.renewed","lamport":202466,"schema":1,"subject":"ZC-suspend","ts":"2026-11-14T22:53:55.674295Z"}
+{"agent":"lane-zcode-suspend","data":{"at":1794697736.0622602,"holder":"lane-zcode-suspend"},"id":"e48ca80805d176aba254ae86f","kind":"lease.renewed","lamport":202489,"schema":1,"subject":"ZC-suspend","ts":"2026-11-14T23:08:56.219152Z"}
