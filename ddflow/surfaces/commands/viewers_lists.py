@@ -90,6 +90,14 @@ def _filter_params(kind: str) -> tuple[Param, ...]:
         )
         out.append(
             Param(
+                "severity",
+                default=None,
+                choices=tuple(KB.BUG_SEVERITIES),
+                help="only rows of this severity (one of critical/high/medium/low)",
+            )
+        )
+        out.append(
+            Param(
                 "sort",
                 default=None,
                 choices=("severity",),
@@ -234,7 +242,12 @@ def cmd_list(a, c: Ctx) -> int:
         # The bug's domain facets (severity, its fix task, that task's dependency
         # edges) and the `--sort` order are the engine's deferred knowledge half,
         # attached before the rows are rendered.
-        out = KB.finish_bug_list(c.repo, out, sort=getattr(a, "sort", None) or "")
+        out = KB.finish_bug_list(
+            c.repo,
+            out,
+            sort=getattr(a, "sort", None) or "",
+            severity=getattr(a, "severity", None) or "",
+        )
     if "rows" in out.data and kind == "phase":
         st = c.store.ensure(c.log)
         for r in out.data["rows"]:
@@ -263,6 +276,7 @@ BUG_SHOW = Command(
     reason="over MCP the same reader is ddflow_show, which takes a bug id: a second tool for "
     "the same read would cost every agent's tools/list bytes",
 )
+
 
 COMMANDS = (
     *(

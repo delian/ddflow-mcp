@@ -464,7 +464,10 @@ def test_only_services_identity_defines_or_reads_the_agent_marker():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     reexports = {"services/approval.py", "services/reviewer_trust.py"}
     for token, allowed in (
-        ("CLAUDECODE", {"services/identity.py"}),
+        # `config_sections/bugs.py` names the variable only as a pattern in `[bugs].repro_env`,
+        # the list of variables a reproduction bundle RECORDS (B6307b787dd): data about the
+        # environment, not a read of the agent marker, so it is no second copy of the rule.
+        ("CLAUDECODE", {"services/identity.py", "config_sections/bugs.py"}),
         ("def agent_marker", {"services/identity.py"}),
         ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
     ):
