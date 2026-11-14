@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
+from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
@@ -47,13 +48,15 @@ def apply(  # noqa: PLR0913, PLR0917
     if not ids:
         return result, why
     base = it.base or W.default_branch(repo)
-    found = BR.on_base(
+    found = BW.compare(
         repo,
+        cfg,
+        gate,
         base,
         probe,
+        lambda: _unit_tests_def(repo, cfg),
         ids,
         rerun,
-        cfg.gates.baseline_cache_ttl_s,
         cwd or repo,
         BR._failure_sigs(seen),
     )
@@ -93,7 +96,8 @@ def _not_red(
         return (
             result,
             (why + "; " if why else "")
-            + _new_reason(base, found.get("base_sha", ""), plain, changed, blind),
+            + _new_reason(base, found.get("base_sha", ""), plain, changed, blind)
+            + _stale(found, base),
         )
     if not blind:
         return result, why
@@ -103,6 +107,12 @@ def _not_red(
     if why:
         ev["reason"] = reason
     return "unavailable", reason
+
+
+def _stale(found: dict[str, Any], base: str) -> str:
+    """``; <the exact next call>`` for a branch that lags ``base``, else ""."""
+    text = BW.stale_text(found, base)
+    return f"; {text}" if text else ""
 
 
 def _new_reason(

@@ -1,0 +1,226 @@
+"""ci and unit_tests judge a failure against the base's RECORDED known-red set (GM-baseline-wire).
+
+`gate_baseline.apply` used to ask the base branch's tip, id by id, whether a failing test also
+fails there. The tip moves while a gate runs for hours and a branch that has not taken main in
+holds an OLDER main, so a failure the branch inherited read as new (B1c1e1c9213) and every lane
+needed a person to accept what was red on main all along. Here the comparison reads what
+`baseline_store` recorded for the item's actual base instead:
+
+* the base is the commit the gated tree contains: ``unit_tests`` runs the branch as it is, so
+  its base is the fork point of the branch and main; ``ci`` runs the branch MERGED with main's
+  tip, so its base is that tip. When the fork is behind the tip the branch is stale: a failure
+  it does not share with the base names the exact next call (`ddflow sync`, merge main once);
+* a failing id the recorded set holds, with the same failure text, is baseline-red and needs no
+  person (D-baseline-red); an id outside the set is a new failure and refuses; an id whose text
+  differs is run on the base to tell a real new offender from a cut repr (`on_base`);
+* a sha with no complete record is judged as before (`on_base`, at the right sha) and ONE
+  detached run measures it (`start_measure`, single-flight per sha) so the next gate reads the
+  record. The run re-runs every failure alone: one that passes alone failed under load, is
+  recorded ``flaky`` and never baseline-red.
+
+``[baseline].source = "off"`` keeps the old comparison with the tip.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ..infra import fsio
+from ..infra import worktree as W
+from ..infra.tomlcfg import atomic_write
+from . import baseline_store as BS
+from . import jobs
+from .gates import baseline_red as BR
+
+#: What the single-flight marker of a running measurement is called, beside the store entries.
+RUNNING = ".running"
+#: Log of the detached run, in the store directory.
+LOG_SUFFIX = ".log"
+
+
+def _knob(cfg: Any, name: str, default: str) -> str:
+    """``[baseline].<name>``; a config without the section (a bare test double) reads as
+    ``default``."""
+    return str(getattr(getattr(cfg, "baseline", None), name, default))
+
+
+def fork_point(tree: Path, tip: str) -> str:
+    """The commit of the base ``tree``'s HEAD contains: ``merge-base(tip, HEAD)``, "" when git
+    cannot say (no common ancestor, not a repository)."""
+    found = W.git(tree, "merge-base", tip, "HEAD")
+    return found.out if found.ok and found.out else ""
+
+
+def behind(repo: Path, fork: str, tip: str) -> int:
+    """Commits the tip has that the fork does not (0 when equal or git cannot say)."""
+    if not fork or fork == tip:
+        return 0
+    found = W.git(repo, "rev-list", "--count", f"{fork}..{tip}")
+    return int(found.out) if found.ok and found.out.isdigit() else 0
+
+
+def base_of(gate: str, repo: Path, tree: Path, base: str) -> tuple[str, str, int]:
+    """``(sha, tip, behind)``: the commit the ``gate`` result is judged against, main's tip and
+    how far the branch's fork lags it. ``("", "", 0)`` when ``base`` does not resolve."""
+    tip = W.rev(repo, base)
+    if not tip:
+        return "", "", 0
+    fork = fork_point(tree, tip)
+    lag = behind(repo, fork, tip)
+    sha = tip if gate == "ci" else (fork or tip)
+    return sha, tip, lag
+
+
+def judge(held: BS.Baseline, ids: list[str], before: dict[str, str] | None) -> dict[str, Any]:
+    """The ``on_base``-shaped answer of ``ids`` read from the recorded set ``held``: ``red``
+    only when every id is in it with the failure text recorded for it. ``different`` names the
+    ids in the set whose text differs (to be settled on the base); ``base_flaky`` the ids the
+    recording saw fail only under load."""
+    shown = before or {}
+    failing = held.failing
+    in_set = [i for i in ids if i in failing]
+    different = [i for i in in_set if _differs(shown.get(i, ""), failing[i])]
+    same = [i for i in in_set if i not in different]
+    return {
+        "red": len(same) == len(ids),
+        "still_failing": same,
+        "different": different,
+        "unmeasured": [],
+        "uncompared": [i for i in in_set if not shown.get(i) or not failing[i]],
+        "base_flaky": [i for i in ids if i not in failing and i in held.flaky],
+        "recorded": True,
+        "recorded_at": held.measured_at,
+        "ids": ids,
+    }
+
+
+def _differs(branch: str, recorded: str) -> bool:
+    """Does the failure text of the branch differ from the recorded digest? A side with no
+    text never claims a new offender (nothing to compare)."""
+    return bool(branch and recorded and BS.digest_of(branch) != recorded)
+
+
+def _settle_different(
+    found: dict[str, Any],
+    repo: Path,
+    sha: str,
+    probe: Any,
+    run: Callable[..., tuple],
+    ttl_s: int,
+    tree: Path,
+    before: dict[str, str] | None,
+) -> dict[str, Any]:
+    """Run the ids whose text differs from the record on the base: `on_base` compares the
+    texts whole (a repr cut at another place is not a new cause), the record only their digest."""
+    ids = found["different"]
+    if not ids:
+        return found
+    sub = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
+    still = [*found["still_failing"], *sub.get("still_failing", [])]
+    unmeasured = list(sub.get("unmeasured", []))
+    diff = list(sub.get("different", []))
+    total = len(found["ids"])
+    return {
+        **found,
+        "still_failing": still,
+        "different": diff,
+        "unmeasured": unmeasured,
+        "red": len(still) == total,
+    }
+
+
+def compare(
+    repo: Path,
+    cfg: Any,
+    gate: str,
+    base: str,
+    probe: Any,
+    measure_def: Callable[[], Any],
+    ids: list[str],
+    run: Callable[..., tuple],
+    tree: Path,
+    before: dict[str, str] | None,
+) -> dict[str, Any]:
+    """``on_base``'s answer for ``ids``, from the record of the item's base when there is one.
+
+    ``measure_def()`` is the gate whose UNSCOPED command measures a whole base (the unit_tests
+    gate, None when there is none); the record is kept under its command. Without a record the failing ids are run on
+    the base at the right sha and, with ``[baseline].measure = "auto"``, ONE detached run is
+    started to record it."""
+    ttl_s = int(cfg.gates.baseline_cache_ttl_s)
+    if _knob(cfg, "source", "off") != "recorded":
+        return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
+    sha, tip, lag = base_of(gate, repo, tree, base)
+    if not sha:
+        return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
+    whole = measure_def()
+    command = (whole or probe).command
+    held = BS.load(repo, sha, command, keep_days=int(getattr(cfg.baseline, "keep", 14)))
+    if held is not None and held.complete:
+        found = judge(held, ids, before)
+        found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
+        found["cached"] = True
+    else:
+        found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
+        found["recorded"] = False
+        if _knob(cfg, "measure", "off") == "auto" and whole is not None:
+            found["measure"] = start_measure(repo, sha, whole.command)
+    found.update({"base": base, "base_sha": sha})
+    if lag and not found.get("red"):
+        found["stale"] = {"tip": tip, "behind": lag, "next": "ddflow sync"}
+    return found
+
+
+def stale_text(found: dict[str, Any], base: str) -> str:
+    """What to do about a branch that lags ``base`` (the exact next call), "" when it does not."""
+    stale = found.get("stale")
+    if not stale:
+        return ""
+    return (
+        f"the branch's base is {stale['behind']} commit(s) behind {base} ({stale['tip'][:8]}): "
+        f"merge {base} once with `{stale['next']}`, then run this gate again"
+    )
+
+
+# -- the one detached measurement per sha ---------------------------------------------------
+
+
+def marker(repo: Path, sha: str, command: str) -> Path:
+    return BS._path(repo, sha, command).with_suffix(RUNNING)
+
+
+def start_measure(repo: Path, sha: str, command: str) -> dict[str, Any]:
+    """Start the detached run that records ``sha`` unless a record exists or one is running:
+    ``{"state": "recorded" | "running" | "started" | "failed", "pid": int}``. Single-flight per
+    sha and command through a marker file holding the run's pid, so two lanes at one sha start
+    one run. Best effort: a failure to start costs only the record."""
+    held = BS.load(repo, sha, command, keep_days=10**6)
+    if held is not None and held.complete:
+        return {"state": "recorded"}
+    path = marker(repo, sha, command)
+    pid = _marker_pid(path)
+    if pid and jobs.alive(pid):
+        return {"state": "running", "pid": pid}
+    argv = [sys.executable, "-m", "ddflow.services.baseline_measure", str(repo), sha, command]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsio.ensure_ignored_dir(path.parent)
+        pid = jobs.launch(shlex.join(argv), Path(repo), path.with_suffix(LOG_SUFFIX))
+        atomic_write(path, json.dumps({"pid": pid, "sha": sha, "started": os.getpid()}))
+    except (OSError, RuntimeError) as err:
+        return {"state": "failed", "why": str(err)[:200]}
+    return {"state": "started", "pid": pid}
+
+
+def _marker_pid(path: Path) -> int:
+    try:
+        pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return pid if isinstance(pid, int) else 0
