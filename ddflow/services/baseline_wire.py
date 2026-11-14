@@ -178,7 +178,7 @@ def compare(
         found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
         found["recorded"] = False
         if measure == "auto" and whole is not None:
-            found["measure"] = start_measure(repo, sha, whole.command)
+            found["measure"] = start_measure(repo, sha, whole.command, keep)
     found.update({"base": base, "base_sha": sha})
     if lag and not found.get("red"):
         found["stale"] = {"tip": tip, "behind": lag, "next": "ddflow sync"}
@@ -227,20 +227,22 @@ def _exclusive(path: Path) -> Iterator[None]:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def start_measure(repo: Path, sha: str, command: str) -> dict[str, Any]:
+def start_measure(repo: Path, sha: str, command: str, keep: int) -> dict[str, Any]:
     """Start the detached run that records ``sha`` unless a record exists or one is running:
     ``{"state": "recorded" | "running" | "started" | "failed", "pid": int}``. Single-flight per
-    sha and command: under an flock a marker file is written BEFORE the launch (a claim with no
+    sha and command (``keep`` is ``[baseline].keep``: a record older than it is no record): under an flock a marker file is written BEFORE the launch (a claim with no
     pid yet counts as a launch in progress) and then holds the run's pid; a marker whose run is
     gone is replaced. Best effort: a failure to start costs only the record."""
-    if _recorded(repo, sha, command):  # no lock to wait for when it is already there
+    if _recorded(repo, sha, command, keep):  # no lock to wait for when it is already there
         return {"state": "recorded"}
     path = marker(repo, sha, command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.ensure_ignored_dir(path.parent)
         with _exclusive(path.with_suffix(LOCK_SUFFIX)):
-            if _recorded(repo, sha, command):  # read again under the lock: a run that finished
+            if _recorded(
+                repo, sha, command, keep
+            ):  # read again under the lock: a run that finished
                 return {"state": "recorded"}  # while we waited recorded it
             if path.exists() and _held(path):
                 return {"state": "running", "pid": _marker_pid(path)}
@@ -261,8 +263,9 @@ def start_measure(repo: Path, sha: str, command: str) -> dict[str, Any]:
     return {"state": "started", "pid": pid}
 
 
-def _recorded(repo: Path, sha: str, command: str) -> bool:
-    held = BS.load(repo, sha, command, keep_days=10**6)
+def _recorded(repo: Path, sha: str, command: str, keep: int) -> bool:
+    """Is there a complete record the gates would read (within ``[baseline].keep`` days)?"""
+    held = BS.load(repo, sha, command, keep_days=keep)
     return held is not None and held.complete
 
 
@@ -276,3 +279,14 @@ def _marker_pid(path: Path) -> int:
     except (OSError, ValueError, AttributeError):
         return 0
     return pid if isinstance(pid, int) else 0
+
+
+def flaky_text(found: dict[str, Any], base: str) -> str:
+    """Why a failing id that the record holds as flaky is still a new failure here, or ""."""
+    flaky = found.get("base_flaky")
+    if not flaky:
+        return ""
+    return (
+        f"{len(flaky)} of them failed on {base} too, but only under the load of its whole suite "
+        f"(recorded flaky: they pass alone there): {', '.join(flaky[:5])}"
+    )

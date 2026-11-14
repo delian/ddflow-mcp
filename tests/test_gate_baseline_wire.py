@@ -217,18 +217,18 @@ def test_one_detached_run_records_a_sha_once(repo, monkeypatch) -> None:
         return os.getpid()  # a pid that is alive
 
     monkeypatch.setattr(BW.jobs, "launch", launch)
-    first = BW.start_measure(repo, sha, CMD)
-    second = BW.start_measure(repo, sha, CMD)
+    first = BW.start_measure(repo, sha, CMD, 14)
+    second = BW.start_measure(repo, sha, CMD, 14)
     assert first["state"] == "started" and second["state"] == "running", (first, second)
     assert len(launched) == 1 and "baseline_measure" in launched[0]
     _record(repo, sha, {})
-    assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
 
 
 def test_a_miss_starts_the_measure_when_auto_and_never_when_off(repo, lagging, monkeypatch) -> None:
     fork, _tip, tree = lagging
     started: list = []
-    monkeypatch.setattr(BW, "start_measure", lambda r, s, c: started.append(s) or {"state": "x"})
+    monkeypatch.setattr(BW, "start_measure", lambda r, s, c, k: started.append(s) or {"state": "x"})
 
     def fails(g, where=None):
         return "failed", {"exit": 1, "summary": ["1 failed"], "failed_tests": [A]}
@@ -329,7 +329,7 @@ def test_concurrent_callers_start_one_run_and_a_dead_claim_is_replaced(repo, mon
     marker.write_text('{"pid": 2147483646}')  # a run that is gone: both callers see it
     got: list[dict] = []
     threads = [
-        threading.Thread(target=lambda: got.append(BW.start_measure(repo, sha, CMD)))
+        threading.Thread(target=lambda: got.append(BW.start_measure(repo, sha, CMD, 14)))
         for _ in range(2)
     ]
     for t in threads:
@@ -339,7 +339,7 @@ def test_concurrent_callers_start_one_run_and_a_dead_claim_is_replaced(repo, mon
     assert sorted(g["state"] for g in got) == ["running", "started"], got
     assert len(launched) == 1
     marker.write_text("{}")  # a claim with no pid yet, just made: a launch is in progress
-    assert BW.start_measure(repo, sha, CMD)["state"] == "running" and len(launched) == 1
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "running" and len(launched) == 1
 
 
 def test_a_launch_that_fails_leaves_no_claim(repo, monkeypatch) -> None:
@@ -349,7 +349,7 @@ def test_a_launch_that_fails_leaves_no_claim(repo, monkeypatch) -> None:
         raise RuntimeError("no setsid")
 
     monkeypatch.setattr(BW.jobs, "launch", launch)
-    assert BW.start_measure(repo, sha, CMD)["state"] == "failed"
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "failed"
     assert not BW.marker(repo, sha, CMD).exists()
 
 
@@ -390,7 +390,7 @@ def test_a_caller_that_waited_for_the_lock_finds_what_the_run_recorded(repo, mon
             yield
 
     monkeypatch.setattr(BW, "_exclusive", waited)
-    assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
     assert not launched
 
 
@@ -402,11 +402,29 @@ def test_a_recorded_sha_needs_no_lock(repo, monkeypatch) -> None:
         raise AssertionError("the lock was asked for although the record exists")
 
     monkeypatch.setattr(BW, "_exclusive", never)
-    assert BW.start_measure(repo, sha, CMD)["state"] == "recorded"
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
 
 
 def test_an_unreadable_record_is_not_a_crash_and_is_measured(repo, monkeypatch) -> None:
     sha = _git(repo, "rev-parse", "HEAD")
     BS._path(repo, sha, CMD).mkdir(parents=True)  # reading it raises an OSError
     monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: 1)
-    assert BW.start_measure(repo, sha, CMD)["state"] == "started"
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "started"
+
+
+def test_a_record_older_than_keep_is_measured_again_not_called_recorded(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    _record(repo, sha, {A: TEXT}, now=1.0)  # far older than [baseline].keep
+    assert BW._recorded(repo, sha, CMD, 14) is False
+
+
+def test_a_new_failure_that_is_flaky_on_the_base_says_so(repo, lagging, monkeypatch) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT}, flaky=[B])
+    monkeypatch.setattr(GB, "_unit_tests_def", lambda r, c: GDEF)
+    ev: dict = {"failed_tests": [B], "failed_reasons": {B: "timeout"}}
+    it = SimpleNamespace(id="T1", base="main")
+    outcome, why = GB.apply(
+        repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, _never_run, False, tree
+    )
+    assert outcome == "failed" and "recorded flaky" in why and B in why, why

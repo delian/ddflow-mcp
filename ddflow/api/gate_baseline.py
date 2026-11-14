@@ -110,9 +110,10 @@ def _not_red(
 
 
 def _stale(found: dict[str, Any], base: str) -> str:
-    """``; <the exact next call>`` for a branch that lags ``base``, else ""."""
-    text = BW.stale_text(found, base)
-    return f"; {text}" if text else ""
+    """``; <note>`` for the facts the record adds to a new failure: ids recorded flaky on the base,
+    and the exact next call for a branch that lags ``base``; "" for neither."""
+    texts = [t for t in (BW.flaky_text(found, base), BW.stale_text(found, base)) if t]
+    return "".join(f"; {t}" for t in texts)
 
 
 def _new_reason(
