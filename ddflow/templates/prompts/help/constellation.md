@@ -24,9 +24,12 @@ Each member has:
 The file is `.ddflow/constellation.toml` (`[constellation].manifest`), committed with the project.
 Every `add`, `edit` and `remove` is recorded in the event log (`ddflow record constellation_member
 history ID`, `search`, `recall`) and written to the file; edit the file by hand and `sync` records
-the change. The log redacts text shaped like an e-mail address, so an ssh remote (`git@host:path`)
-is kept whole in the file only: a member the file lost with such a remote is added again, not
-restored. `[constellation].max_members` caps the list.
+the change. The log keeps a member's `remote` as typed (a declared exemption of that one field
+from the e-mail masking, D-constellation-remote-redaction-2026-11-14; every other field is still
+masked), so `sync` can restore a member the file lost. A remote naming a private host (`.lan`,
+`.local`, `.internal`, `.home.arpa`, a LAN address) is masked by the log's network pass: such a
+member is named by `sync` and added again, not restored. The names `lan`, `local` and `internal`
+are reserved for the same reason. `[constellation].max_members` caps the list.
 
 Over MCP it is the `constellation` action of the `ddflow_admin` tool (no tool of its own):
 

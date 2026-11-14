@@ -84,7 +84,7 @@ def _put(repo: Path, st: Any, rid: str, fields: dict[str, Any], agent: str) -> O
 
 def _agrees(cfg: Any, m: CC.Member, stored: dict[str, Any]) -> bool:
     """Whether the record ``stored`` holds what ``m`` says, as the log holds text (redacted)."""
-    mine = DF.logged(m.fields() | {"notes": m.notes}, cfg)
+    mine = DF.logged(m.fields() | {"notes": m.notes}, cfg, _kind().def_kind)
     return all(stored.get(k, "") == v for k, v in mine.items())
 
 

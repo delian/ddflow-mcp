@@ -36,8 +36,12 @@ ddflow constellation sync        # after a hand edit of the file
 Over MCP: `ddflow_admin action=constellation verb=<verb> name=... `. Each change is an event
 (`def.recorded`, `def.updated`, `def.retired` of the record kind `constellation_member`), so
 history, `ddflow search`, `ddflow recall` and the `ddflow://records/constellation_member`
-resources work with no code of their own. The log redacts e-mail-shaped text, so an ssh remote
-is whole in the file only; `sync` does not restore such a member from the log.
+resources work with no code of their own. The log keeps a member's `remote` as typed (the one field
+exempt from its e-mail masking, `core.redact.log.LOG_EXEMPT_DEF_FIELDS`, decision
+`D-constellation-remote-redaction-2026-11-14`; every other field and kind is still masked), so
+`sync` can write back a member the file lost. A remote naming a private host is masked by the
+log's network pass; `sync` names such a member (`unrestorable`) and it is added again. The names
+`lan`, `local` and `internal` are reserved.
 
 ## Knobs
 

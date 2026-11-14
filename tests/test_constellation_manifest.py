@@ -115,12 +115,19 @@ def test_remove_needs_a_reason_and_retires_the_record_with_its_history(repo):
     assert _add(repo).exit == O.OK  # added again after a removal
 
 
-def test_a_member_whose_remote_the_log_redacted_is_not_restored_from_it(repo):
-    _add(repo)  # an ssh remote: the log keeps no e-mail-shaped text, the file keeps the truth
+def test_a_member_whose_remote_the_log_masked_is_not_restored_from_it(repo):
+    # the log's network pass masks a private host name; the file keeps the truth
+    _add(repo, remote="git@nas.home.arpa:org/tests.git")
     (repo / FILE).unlink()
     out = CNS.member_sync(repo, agent="a")
     assert out.exit == O.NOTHING and out.data["unrestorable"] == ["default.tests"]
     assert not (repo / FILE).exists()
+
+
+@pytest.mark.parametrize("name", ["lan", "local", "internal"])
+def test_a_name_the_log_would_mask_as_a_host_is_reserved(repo, name):
+    out = _add(repo, name=name)
+    assert out.exit != O.OK and "reserved" in out.reason
 
 
 def test_sync_records_a_hand_edit_and_restores_a_missing_file(repo):
@@ -300,7 +307,7 @@ def test_the_default_name_knob_cannot_name_what_a_member_cannot(repo):
 
 
 def test_the_sync_text_says_what_it_left_alone(repo):
-    _add(repo)  # an ssh remote the log redacted
+    _add(repo, remote="git@nas.home.arpa:org/tests.git")  # a private host the log masks
     (repo / FILE).unlink()
     _code, out, _ = run_cli(repo, "constellation", "sync", agent="a")
     assert "unrestorable" in out and "add" in out

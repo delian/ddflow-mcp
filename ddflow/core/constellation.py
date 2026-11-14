@@ -24,6 +24,9 @@ TRUSTS = ("own", "org", "external")
 #: The record kind a member is, and the keys a manifest entry may carry.
 KIND = "constellation_member"
 FIELDS = ("constellation", "name", "remote", "role", "trust", "notes")
+#: Member names the log's private-host pass would turn into `[REDACTED:host]` once the id is
+#: `<constellation>.<name>` (`core.redact.pattern._HOST`).
+RESERVED = ("lan", "local", "internal")
 #: A constellation or member name is an id piece: letters, digits, '_' and '-', no leading '-'
 #: (never '.', the separator of the member id). `config_sections.constellation` checks with it too.
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
@@ -70,6 +73,11 @@ def problem(raw: Mapping[str, Any]) -> str:
                 f"{key} {value!r} is not a name: letters, digits, '_' and '-' only "
                 "(it is part of the member's id)"
             )
+    if raw.get("name") in RESERVED:
+        return (
+            f"name {raw['name']!r} is reserved: the member id ends in it and the log would mask "
+            "the id as a private host name"
+        )
     remote = raw.get("remote")
     if not isinstance(remote, str) or not remote.strip():
         return "remote is required: where the project's repository lives"
