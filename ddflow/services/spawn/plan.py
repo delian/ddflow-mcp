@@ -381,14 +381,9 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
         )
 
 
-def plan(spec: Spec, inp: Inputs) -> Plan:
-    """The plan for ``spec``. Never starts anything."""
+def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
+    """The caps in force, the worker's identity and the permissions profile, refused or not."""
     f = inp.facts
-    if inp.item:
-        spec = replace(spec, item=inp.item.id)
-    p = Plan(worker=spec.worker, master=inp.master, brief=inp.brief)
-    model = inp.route.model_arg if inp.route else spec.model
-    profile = _checks(spec, inp, p, model)
     p.caps = {
         "max_children": inp.spawn.max_children,
         "max_depth": inp.spawn.max_depth,
@@ -396,8 +391,9 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         "budget_usd": spec.budget_usd,
         "budget_ceiling_usd": inp.budget_ceiling,
     }
+    n = agent_name(spec)
     p.identity = {
-        "agent": (n := agent_name(spec)),
+        "agent": n,
         "env": {"DDFLOW_AGENT": n},
         "flag": f"--agent {n}",
         "mcp": {"as_agent": n},
@@ -408,6 +404,28 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         "note": (f.permission_notes.get(profile, "") if f and profile else "")
         or ("" if profile else "no flag passed: the worker's own default applies"),
     }
+
+
+def _claim(spec: Spec, name: str) -> dict[str, Any] | None:
+    """The claim the worker's brief tells it to run first (none without an item, or when adopting)."""
+    if not spec.item or spec.worktree == "adopt":
+        return None
+    return {
+        "argv": ["ddflow", "claim", spec.item, "--agent", name]
+        + (["--no-worktree"] if spec.worktree == "none" else []),
+        "mcp": {"tool": "ddflow_claim", "arguments": {"id": spec.item, "as_agent": name}},
+        "by": "the worker, as the first step of its brief",
+    }
+
+
+def plan(spec: Spec, inp: Inputs) -> Plan:
+    """The plan for ``spec``. Never starts anything."""
+    if inp.item:
+        spec = replace(spec, item=inp.item.id)
+    p = Plan(worker=spec.worker, master=inp.master, brief=inp.brief)
+    model = inp.route.model_arg if inp.route else spec.model
+    profile = _checks(spec, inp, p, model)
+    _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
     p.considered = _consider(spec, inp)
     if p.refused:
@@ -425,13 +443,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     p.route, p.ready = chosen, True
     p.local = bool(not inp.remote and inp.binary and chosen == "process")
     p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
-    if spec.item and spec.worktree != "adopt":
-        argv = ["ddflow", "claim", spec.item, "--agent", n]
-        p.claim = {
-            "argv": argv + (["--no-worktree"] if spec.worktree == "none" else []),
-            "mcp": {"tool": "ddflow_claim", "arguments": {"id": spec.item, "as_agent": n}},
-            "by": "the worker, as the first step of its brief",
-        }
+    p.claim = _claim(spec, p.identity["agent"])
     _model_note(spec, inp, p, model)
     p.record = _record(spec, chosen, cwd)
     _route_body(spec, inp, p, model, profile, cwd)
