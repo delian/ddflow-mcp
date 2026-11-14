@@ -122,13 +122,7 @@ def _refresh_main(
     left stale. ``--approval`` answers the first recipe re-recorded, an approval being one use of
     one recipe; ``--only`` refreshes just that recipe. Commit the files through the normal merge."""
     if check:  # read-only: who owns it, and what is stale; nothing is taken
-        rep = PN.regenerate(repo, cfg, only=only, check=True)
-        out = _regenerate_outcome(rep, True)
-        held = PRM.read(primary, cfg)
-        if held is not None:
-            out.data["owner"] = held.owner
-            out.data["note"] = f"the refresh of main's pins is owned by {held.owner}"
-        return out
+        return _refresh_check(primary, repo, cfg, only)
     log, _cfg, _st = _load(primary, agent)
     me = log.agent_id
     base = DR.base_of(primary, repo, cfg)
@@ -150,6 +144,36 @@ def _refresh_main(
     PRM.note_stale(primary, cfg, me, names)
     if only and only not in names:
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
+    return _refresh_loop(
+        primary, names, me, f"{base} ({sha[:12]})",
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress,
+    )  # fmt: skip
+
+
+def _refresh_check(primary: Path, repo: Path, cfg: Config, only: str) -> O.Outcome:
+    """`pins refresh-main --check`: the stale pins, and the owner of the refresh when there is one."""
+    out = _regenerate_outcome(PN.regenerate(repo, cfg, only=only, check=True), True)
+    held = PRM.read(primary, cfg)
+    if held is not None:
+        out.data["owner"] = held.owner
+        out.data["note"] = f"the refresh of main's pins is owned by {held.owner}"
+    return out
+
+
+def _refresh_loop(
+    primary: Path,
+    names: list[str],
+    me: str,
+    where: str,
+    *,
+    only: str,
+    start: Path | None,
+    agent: str,
+    approval: str,
+    on_progress,
+) -> O.Outcome:
+    """Re-record the stale ``names`` one recipe after another; the owner record is released when
+    none is left, kept when a recipe was refused (the lane comes back with its approval)."""
     fixed: list[dict] = []
     left = list(names)
     for name in [n for n in names if not only or n == only]:
@@ -164,7 +188,7 @@ def _refresh_main(
         )
         if out.exit != O.OK:
             data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
-            if out.exit == O.REFUSED:  # the owner is kept: it comes back with the approval
+            if out.exit == O.REFUSED:
                 return O.refused("pins", out.reason, pins=fixed, **data)
             PRM.release(primary, me)
             return O.failed("pins", f"{name}: {out.reason}", pins=fixed, **data)
@@ -172,14 +196,14 @@ def _refresh_main(
         left.remove(name)
     if not left:
         PRM.release(primary, me)
+    got = ", ".join(r["name"] for r in fixed)
     return O.ok(
         "pins",
         pins=fixed,
         owner=me,
         fixed=[r["name"] for r in fixed],
         remaining=left,
-        note=f"refreshed {', '.join(r['name'] for r in fixed)} at {base} ({sha[:12]})"
-        + (f"; still stale: {', '.join(left)}" if left else ""),
+        note=f"refreshed {got} at {where}" + (f"; still stale: {', '.join(left)}" if left else ""),
     )
 
 
