@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -696,14 +697,13 @@ def _open_request_outcome(  # noqa: PLR0913 -- each arg is distinct state the ca
     req = _open_request(repo, cfg, log, it, message=message, model=model, dirty=dirty)
     if req.exit != 0:
         return req  # a refused/unavailable open is not an override to record
-    if gates.unmet:
-        req.data["awaiting_gates"] = list(gates.awaiting())
+    extra: dict[str, Any] = {"awaiting_gates": list(gates.awaiting())} if gates.unmet else {}
     if forced_by is not None:
         if pending_approval:
             forced_by = _spend_after_land(log, cfg, item, gates, forced_by, pending_approval)
         _record_forced(log, item, W.head_sha(wt.path) or "", gates, forced_by, agent)
-        req.data["forced"] = True
-    return req
+        extra["forced"] = True
+    return replace(req, data={**req.data, **extra}) if extra else req
 
 
 def _open_request(
