@@ -351,14 +351,28 @@ def _replace(
 
 
 def def_supersede(
-    repo: Path, kind: str, rid: str, by: str, *, reason: str = "", weakening: str = "", agent: str = ""
+    repo: Path,
+    kind: str,
+    rid: str,
+    by: str,
+    *,
+    reason: str = "",
+    weakening: str = "",
+    agent: str = "",
 ) -> O.Outcome:
     """``rid`` is replaced by ``by`` (`def.superseded`); both stay, ``rid`` names it."""
     return _replace(repo, "def.superseded", kind, rid, by, reason, agent, weakening=weakening)
 
 
 def def_merge(
-    repo: Path, kind: str, rid: str, into: str, *, reason: str = "", weakening: str = "", agent: str = ""
+    repo: Path,
+    kind: str,
+    rid: str,
+    into: str,
+    *,
+    reason: str = "",
+    weakening: str = "",
+    agent: str = "",
 ) -> O.Outcome:
     """``rid`` is folded into ``into`` (`def.merged`): ``into`` lists it as merged from.
     Moving ``rid``'s content is the caller's: update ``into`` first."""

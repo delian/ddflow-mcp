@@ -120,7 +120,13 @@ def h_retired(st: State, ev: Event) -> None:
     _envelope(rec, ev, content=False)
     into = ev.data.get("split_into")
     weak = _weaken(rec, ev)
-    _note(rec, ev, reason=rec.reason, split_into=list(into) if isinstance(into, list) else [], weakening=weak)
+    _note(
+        rec,
+        ev,
+        reason=rec.reason,
+        split_into=list(into) if isinstance(into, list) else [],
+        weakening=weak,
+    )
 
 
 def h_superseded(st: State, ev: Event) -> None:

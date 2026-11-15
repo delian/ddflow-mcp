@@ -198,7 +198,9 @@ def record_supersede(
         # a supersede keeps the record's fields (it hands over to a successor): a FIELD-level
         # hook answers "" unless a field changes; the hook is still consulted and forwarded.
         weakening = _weakening(kind, rec.fields, rec.fields, agent)
-    out = DEFS.def_supersede(repo, kind.def_kind, rid, by, reason=reason, weakening=weakening, agent=agent)
+    out = DEFS.def_supersede(
+        repo, kind.def_kind, rid, by, reason=reason, weakening=weakening, agent=agent
+    )
     return _as(out, kind, "supersede", rid)
 
 
@@ -321,7 +323,9 @@ def record_merge(
         # target's `def.updated` the same way the sources are flagged.
         target_weak = _weakening(kind, target.fields, merged, agent)
         data = (
-            DEFS._update_data(log, cfg, target, change, None, None, reason, target_weak) if change else None
+            DEFS._update_data(log, cfg, target, change, None, None, reason, target_weak)
+            if change
+            else None
         )
         if data is not None:
             writes.append(("def.updated", key, data))
