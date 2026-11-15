@@ -179,6 +179,32 @@ def _split_hunk(hunk: str, budget: int) -> list[str]:
     return out
 
 
+def _pack_hunks(header: str, hunks: list[str], max_chars: int) -> list[str]:
+    """Chunk one file's hunks (the text after ``header``) so none passes ``max_chars``.
+
+    ``header`` is the ``diff --git`` preamble ending in its trailing newline. A single
+    hunk that alone exceeds the budget is split by line; only a section with no hunk at
+    all (a rename or mode change) sends the header whole and alone, so a header never goes
+    out bare with its content elsewhere (B779270c994).
+    """
+    pieces: list[str] = []
+    current = header
+    for h in hunks:
+        if len(header) + len(h) > max_chars:
+            if current != header:
+                pieces.append(current)
+            pieces.extend(header + sub for sub in _split_hunk(h, max_chars - len(header)))
+            current = header
+            continue
+        if current != header and len(current) + len(h) > max_chars:
+            pieces.append(current)
+            current = header
+        current += h
+    if not hunks or current != header:
+        pieces.append(current)
+    return pieces
+
+
 def split_diff(diff: str, max_chars: int) -> list[str]:
     """Chunk a diff, **splitting by file first**.
 
@@ -206,24 +232,7 @@ def split_diff(diff: str, max_chars: int) -> list[str]:
         cut = f.find("\n@@ ")
         header = f if cut < 0 else f[: cut + 1]
         hunks = [h for h in re.split(r"(?m)^(?=@@ )", f[len(header) :]) if h]
-        current = header
-        for h in hunks:
-            if len(header) + len(h) > max_chars:
-                # A single hunk larger than a chunk on its own: split its body by line.
-                if current != header:
-                    pieces.append(current)
-                    current = header
-                pieces.extend(header + sub for sub in _split_hunk(h, max_chars - len(header)))
-                continue
-            if current != header and len(current) + len(h) > max_chars:
-                pieces.append(current)
-                current = header
-            current += h
-        # Sent whole when it grew beyond the bare header, or when there was no hunk at
-        # all (a large rename or mode change, once dropped and so unreviewed): a bare
-        # header must never go out alone (B779270c994).
-        if not hunks or current != header:
-            pieces.append(current)
+        pieces.extend(_pack_hunks(header, hunks, max_chars))
 
     # Pack small pieces back up, so request count follows diff SIZE rather than file
     # count -- a change touching forty tiny files should not be forty requests.
