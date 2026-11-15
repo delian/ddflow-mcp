@@ -296,6 +296,9 @@ def test_a_refused_regen_leaves_the_standing_use_available(proj, monkeypatch):
     assert PO.used(_state(proj), RULE, subj, "T1") == 0  # no use spent
     again = PF.pins_regenerate(proj, only="readme-knobs", agent="bot", start=proj)
     assert again.exit != 0, again  # still refused to record, and no person was asked
+    answers = list(asks_of(_state(proj)).values())
+    assert answers and all(r["policy"] for r in answers), answers  # the rule re-answered
+    assert not any(r["human"] for r in answers), answers  # no person was asked (Bebbcb8261c)
     assert PO.used(_state(proj), RULE, subj, "T1") == 0
 
 
