@@ -41,3 +41,4 @@
 {"agent":"foc-intake","data":{"at":1794734059.1132112,"holder":"foc-intake"},"id":"e7eb62a4560e7a8fbd25db12e","kind":"lease.renewed","lamport":204154,"schema":1,"subject":"FOC-intake-freeze","ts":"2026-11-15T09:14:19.290348Z"}
 {"agent":"foc-intake","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"eaaf21bcc3847ffd0a238fb21","kind":"cadence.ran","lamport":204155,"schema":1,"subject":"recall_recheck:FOC-intake-freeze","ts":"2026-11-15T09:14:25.991706Z"}
 {"agent":"foc-intake","data":{"gate":"ci"},"id":"ed6bfc31de50e8301c050b2ed","kind":"gate.started","lamport":204156,"schema":1,"subject":"FOC-intake-freeze","ts":"2026-11-15T09:15:20.683953Z"}
+{"agent":"foc-intake","data":{"at":1794734742.2753382,"holder":"foc-intake"},"id":"e61d88b2bea792ab5fce479dc","kind":"lease.renewed","lamport":204203,"schema":1,"subject":"FOC-intake-freeze","ts":"2026-11-15T09:25:42.458459Z"}
