@@ -830,6 +830,9 @@ cost_runs = 20
 failed_first = true
 failed_first_max_ids = 50
 class_patterns = {red_main = ["fix-Bmain-red", "main-red", "red-main"], integrator = ["merge[ _-]?queue", "queue run", "integrator"], phase = ["^P-", "phase[ _-]?(close|suite)"], baseline = ["baseline"]}
+record_durations = true
+durations_keep = 5
+durations_max_mb = 8.0
 
 [swarm]
 w_critical = 3.0
