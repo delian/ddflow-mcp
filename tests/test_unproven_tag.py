@@ -34,14 +34,17 @@ def _phase(id: str, created: str, state: str = "open") -> Item:
     return Item(id=id, kind="phase", state=state, created_at=created)
 
 
-def _task(id: str, phase: str, completed_at: str = "") -> Item:
+def _task(id: str, phase: str, completed_at: str = "", created_at: str = "2026-09-01T00:00:00Z") -> Item:
+    # A task created BEFORE the trailing window (the phase itself is created inside it), so
+    # the completion test proves the evaluator filters on completed_at, not created_at: a
+    # wrong evaluator that reads created_at sees the task as created outside the window.
     return Item(
         id=id,
         kind="task",
         parent=phase,
         state="done" if completed_at else "open",
         completed_at=completed_at,
-        created_at="2026-10-25T00:00:00Z",
+        created_at=created_at,
     )
 
 
@@ -65,6 +68,19 @@ def test_skips_a_phase_with_a_completion_in_the_window():
         )
     )
     assert _ids(due) == []
+
+
+def test_a_future_completed_at_does_not_count_as_a_completion_in_the_window():
+    # Clock skew: a DONE task whose completed_at is LATER than `now` is not a completion
+    # in the trailing window, so the phase is still reported unproven (the window is
+    # bounded above by `now`, not every future stamp).
+    due = unproven_phases(
+        _ctx(
+            _phase("P-future", "2026-10-25T00:00:00Z"),
+            _task("P-future.T1", "P-future", completed_at="2026-12-01T00:00:00Z"),
+        )
+    )
+    assert [d["phase"] for d in due] == ["P-future"]
 
 
 def test_skips_a_phase_created_before_the_cutoff():

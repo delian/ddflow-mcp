@@ -235,7 +235,7 @@ def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:
         if created <= 0.0 or created < cutoff:
             continue
         if any(
-            t.state == DONE and clock.epoch(t.completed_at, default=0.0) >= since
+            t.state == DONE and since <= clock.epoch(t.completed_at, default=0.0) <= now
             for t in ctx.st.tasks(phase.id)
         ):
             continue
