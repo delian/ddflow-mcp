@@ -226,4 +226,6 @@ def test_batch_abandon_dedups_a_dependent_stranded_on_two_abandoned_ids(repo):
     out = batch.apply(repo, [], abandon={"B": "gone", "C": "gone"}, agent="w")
     assert out.exit == 0, out.reason
     assert out.data.get("stranded") == ["A", "D"]
+    # A's one command drops BOTH edges to the abandoned B and C, not just the first.
+    assert out.data["drop_edges"][0] == 'ddflow update A --needs ""'
     assert _items(repo)["A"].needs == ["B", "C"]

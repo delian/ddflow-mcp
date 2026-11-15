@@ -17,7 +17,7 @@ from typing import Any
 from ..config import csv_list
 from ..core import outcome as O
 from ..core.graph import find_cycles
-from ..core.stuck import drop_command
+from ..core.stuck import gone
 from ..services import leases as L
 from ._base import _load
 from .items import ItemEdit, plan_edit
@@ -184,14 +184,18 @@ def _stranded_after(st, plans, abandon) -> tuple[list[str], list[str]]:
             needs[it.id] = list(fields["needs"])
     stranded: list[str] = []
     drop_edges: list[str] = []
-    seen: set[str] = set()
-    for aid in sorted(abandon):  # sorted: deterministic even if a caller passes a set of ids
-        for dep, deps in needs.items():
-            if dep in abandon or aid not in deps or dep in seen:
-                continue
-            seen.add(dep)  # one row per stranded dependent, like `lifecycle.abandon`
-            stranded.append(dep)
-            drop_edges.append(drop_command(st, st.items[dep], aid))
+    for dep, deps in needs.items():
+        if dep in abandon:
+            continue
+        lost = [aid for aid in sorted(abandon) if aid in deps]
+        if not lost:
+            continue
+        stranded.append(dep)
+        # One command per stranded dependent that drops every edge to an abandoned id
+        # (and to any already-removed dependency), so each is listed once with the fix.
+        keep = [n for n in deps if n not in abandon and not (n in st.items and gone(st.items[n]))]
+        rest = ",".join(keep)
+        drop_edges.append(f'ddflow update {dep} --needs "{rest}"')
     return stranded, drop_edges
 
 
