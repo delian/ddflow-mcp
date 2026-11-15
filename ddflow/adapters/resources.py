@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,6 +33,23 @@ WAIT4, DELTA, UNAVAILABLE = "wait4", "delta", "unavailable"
 def maxrss_kb(raw: int | float, platform: str | None = None) -> int:
     """``ru_maxrss`` as KB for ``platform`` (default: this host)."""
     return int(raw) // (1024 if (platform or sys.platform) == "darwin" else 1)
+
+
+def self_rss_kb() -> int:
+    """This process's current RESIDENT set in KB, the mark a ``fork`` folds into a child's
+    ``ru_maxrss`` (B37281998f7-ci). ``ru_maxrss`` is the PEAK, not the resident set: memory
+    touched earlier and since freed stays in the peak but is NOT inherited, so masking a child
+    against the peak over-masks a child whose own allocation sits above the resident set but
+    below the peak (the full-suite pytest worker). The resident set is read from
+    ``/proc/self/statm`` on Linux and falls back to the peak where it cannot be read."""
+    try:
+        with Path("/proc/self/statm").open("rb") as f:  # pragma: no cover - Linux procfs only
+            pages = f.read().split()
+        return int(pages[1]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
+    except (OSError, IndexError, ValueError):  # no /proc (non-Linux): the peak is the stand-in
+        if _resource is None:
+            return 0  # no rusage either (Windows): no resident mark to compare against
+        return maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
 
 
 @dataclass(frozen=True)
@@ -81,16 +99,16 @@ def metered(base: type) -> type:
 
     class MeteredPopen(base):  # type: ignore[valid-type, misc]
         rusage: Any = None
-        #: This process's own ``RUSAGE_SELF`` peak AT FORK, for telling a child's inherited
+        #: This process's own RESIDENT mark AT FORK, for telling a child's inherited
         #: high-water mark from its own (Bd36ace0ccb). Sampled here, not by the caller, because
         #: the caller's snapshot can be a parent-side allocation (Popen's own setup) behind the
-        #: fork's inherited peak.
+        #: fork's inherited peak. The resident set, not the peak: see `self_rss_kb`.
         spawn_self_kb: int | None = None
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             if _resource is not None:
-                self.spawn_self_kb = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+                self.spawn_self_kb = self_rss_kb()
 
         def _try_wait(self, wait_flags):  # type: ignore[no-untyped-def]
             wait4 = getattr(os, "wait4", None)
@@ -138,9 +156,10 @@ def _owned_peak(res: Resources, spawn_self_kb: int | None) -> Resources:
     """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
     fork child shares the parent's address space until exec, and the kernel folds the parent's
     high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
-    ddflow's own peak as if it were the command's. The mark is inherited AT FORK, so the
-    comparison is against this process's peak captured at spawn by ``MeteredPopen`` (a number at
-    or below it is unknown (None), never a number that could be another process's)."""
+    ddflow's own peak as if it were the command's. The mark folded in is the RESIDENT set at
+    fork, not the peak: a child whose own allocation sits above the resident set but below the
+    peak is still the child's own and keeps its number, never None (a number at or below the
+    resident set is unknown, never a number that could be another process's)."""
     if res.maxrss_kb is None or spawn_self_kb is None:
         return res
     return replace(res, maxrss_kb=None) if res.maxrss_kb <= spawn_self_kb else res
