@@ -61,8 +61,8 @@ class Drift:
     #: of the `behind` commits, those touching code (outside `[worktree].behind_ignore_globs`,
     #: the event log by default); None = not measured, read as `behind`.
     code_behind: int | None = None
-    #: every path a `behind` commit touched (deduped): the files `git merge <base>` would
-    #: write, so a local change to one is what makes that merge refuse a dirty index.
+    #: the paths `git diff HEAD <base>` differs on (what `git merge <base>` would write): the
+    #: files a local change to keeps that merge from starting with "would be overwritten".
     touched: tuple[str, ...] = ()
 
     @property
@@ -81,7 +81,8 @@ def drift(repo: Path, here: Path, base: str = "", cfg: Config | None = None) -> 
     rulebooks changed there since the fork. Any checkout, the primary included: the
     primary ON the base branch is simply 0 behind. The calculation is `drift.measure`."""
     r = D.measure(repo, here, base, cfg=cfg, rulebooks=rulebooks())
-    touched = tuple(sorted({p for c in r.commits for p in c.paths}))
+    net = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only", "HEAD", f"{r.base}")
+    touched = tuple(net.out.splitlines()) if net.ok else ()
     return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind, touched)
 
 
