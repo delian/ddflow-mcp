@@ -162,10 +162,10 @@ def _record(f: Path, key: str, agent: str, scope: str) -> str:
     one key atomically wins (check and create are one step); an existing record naming a
     DIFFERENT agent is another lane's live declaration on this shared key, and overwriting
     it would silently re-attribute that lane's leases and flag it "RUNNING with no live
-    lease". Withdrawing removes only a record this caller could own: a record scoped to a
-    DIFFERENT session is the same clobber through the delete path and is refused, while an
-    untagged record matches everyone by the upgrade rule (B015c4932be), so it has no one
-    owner to protect and a withdraw still removes it."""
+    lease". Withdrawing removes only a record this caller PROVES it owns: one scoped to
+    its own session, or — when the caller too is untagged — the shared untagged namespace.
+    A scoped caller does not delete an untagged record, and no caller deletes a
+    differently-scoped one."""
     tag = scope_marker(scope) + "\n" if scope else ""
     if agent:
         try:
@@ -178,7 +178,11 @@ def _record(f: Path, key: str, agent: str, scope: str) -> str:
         return ""
     if f.exists():
         name, tags = _read(f)
-        if tags and scope not in tags:
+        # Provably mine to withdraw: a record scoped to MY session, or the untagged
+        # (shared) namespace an untagged record belongs to. A scoped withdrawer must not
+        # delete an untagged record, and neither deletes a differently-scoped one.
+        mine = scope in tags if tags else not scope
+        if name and not mine:
             return f"{key} still identifies {name!r}"
     f.unlink(missing_ok=True)
     return ""

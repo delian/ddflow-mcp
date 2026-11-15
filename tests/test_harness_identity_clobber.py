@@ -62,3 +62,15 @@ def test_a_withdraw_from_another_session_does_not_delete_its_record(repo, monkey
     assert refused
     assert "lane-x" in refused
     assert HI._read(key_file)[0] == "lane-x"
+
+
+def test_a_scoped_withdraw_does_not_delete_an_untagged_record(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "buglane57") == ""  # untagged: the shared namespace
+    # A scoped caller cannot prove it owns the untagged record, so it must not delete it.
+    refused = HI.declare(repo, "", scope="kilo:ses_b")
+    assert refused
+    assert "buglane57" in refused
+    assert HI._read(key_file)[0] == "buglane57"
