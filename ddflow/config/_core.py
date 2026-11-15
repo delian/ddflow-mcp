@@ -208,7 +208,11 @@ class Config(_SectionFields):
     # -- loading ------------------------------------------------------------------
     @classmethod
     def load(
-        cls, root: Path | None = None, *, env: dict[str, str] | None = None, with_origin: bool = False
+        cls,
+        root: Path | None = None,
+        *,
+        env: dict[str, str] | None = None,
+        with_origin: bool = False,
     ) -> Config:
         cfg = cls()
         cfg.root = Path(root) if root is not None else None

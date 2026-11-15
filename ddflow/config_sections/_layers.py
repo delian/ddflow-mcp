@@ -94,22 +94,17 @@ def read_toml(path: Path) -> dict[str, Any]:
     return TomlLibIo().loads(text)
 
 
-def _track_multiline(in_string: str | None, raw: str) -> str | None:
-    """A line's contribution to multi-line state: the triple quote open past this line, or None."""
-    if in_string is not None:
-        return None if in_string in raw else in_string
+def _opens_multiline(value: str) -> str | None:
+    """The triple quote ``value`` opens a multi-line string with (and does not close on the same
+    line), else None."""
     dq = '"""'
     sq = "\x27\x27\x27"
-    if dq in raw or sq in raw:
-        q = dq if dq in raw else sq
-        return q if raw.count(q) < 2 else None
-    return None
+    q = dq if dq in value else sq
+    return q if value.count(q) == 1 else None
 
 
 def _array_depth(previous: int, value: str) -> int:
     """Multi-line array brace depth after a `knob = [ ...` value line."""
-    if "]" not in value:
-        return previous + value.count("[")
     return previous + value.count("[") - value.count("]")
 
 
@@ -147,8 +142,6 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             continue
         if line.startswith("#") or not line:
             continue
-        dq = '"""'
-        sq = "\x27\x27\x27"
         if in_array:
             in_array = _array_depth(in_array, line)
             if "]" in line:
@@ -168,10 +161,8 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             if key:
                 dotted = f"{section}.{key}" if section else key
                 out.setdefault(dotted, n)
-                if dq in value or sq in value:
-                    q = dq if dq in value else sq
-                    if value.count(q) < 2:
-                        in_string = q
+                if _opens_multiline(value):
+                    in_string = _opens_multiline(value)
                 elif value.startswith("["):
                     in_array = _array_depth(0, value)
     return out
