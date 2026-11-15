@@ -3433,6 +3433,33 @@
           of in the handshake. A snapshot that is not fresh, or is unreadable, is
           ignored and the handshake is rendered live (and the snapshot rewritten). 0
           turns it off: every handshake is rendered live. Read once per connection.
+      mcp.shim_restart_max = 3   [default]
+          How many times the `ddflow-mcp` shim restarts its worker within
+          `shim_restart_window_s` after it stopped (the first start is not counted).
+          Past it, calls get a typed `worker_unavailable` error instead of another
+          start, and the connection stays up; the budget refills as the window passes.
+          0 never restarts a stopped worker. The shim reads it from the interface
+          snapshot the worker writes (ceiling 20).
+      mcp.shim_restart_window_s = 60.0   [default]
+          The window, in seconds, over which `shim_restart_max` counts worker starts
+          (ceiling 3600). Read by the shim from the interface snapshot.
+      mcp.shim_hello_timeout_s = 30.0   [default]
+          Seconds the shim waits for a started worker's hello before it kills it and
+          answers the call with a typed `worker_unavailable` error, and also the
+          longest a write to a worker may stay blocked (a worker that stops reading
+          its stdin that long is killed; the worker reads in its own thread, so a long
+          tool never blocks it) (ceiling 300, floor 0.1). Read by the shim from the
+          interface snapshot.
+      mcp.shim_drain_timeout_s = 30.0   [default]
+          Seconds the shim lets a worker finish its calls and drain when the client
+          disconnects, before it kills the worker and answers what was in flight with
+          a typed `worker_lost` error (ceiling 600). Read by the shim from the
+          interface snapshot.
+      mcp.shim_max_line_bytes = 16777216   [default]
+          The longest line, in bytes, the shim accepts from the client or from a
+          worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
+          with a JSON-RPC error; a worker line over it stops that worker. Read by the
+          shim from the interface snapshot.
       memory.max_chars = 280   [default]
           Longest memory `ddflow memory add` accepts. A memory is ONE operational fact
           ('this box has 8 H200s'); something longer is a lesson or a journal entry,
