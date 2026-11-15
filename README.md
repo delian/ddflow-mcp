@@ -879,8 +879,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=ec2d9edf9203 -->
-<details><summary>All 782 knobs across 72 sections</summary>
+<!-- ddflow:begin README/knobs sha=2a8936815787 -->
+<details><summary>All 783 knobs across 72 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1282,7 +1282,8 @@ long default is left to `ddflow config --explain`.
 | `loops.wait_cycle_shown` | `5` |  |
 | `loops.wait_alarm_s` | `1200` |  |
 | `loops.on_detect` | `"warn"` | `warn` \| `block` |
-| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` |
+| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` \| `full` |
+| `mcp.rare_tools` | (long: see `ddflow config --explain`) |  |
 | `mcp.worker_tools` | `"core"` | `core` \| `standard` \| `all` |
 | `mcp.lane_tools` | `""` |  |
 | `mcp.profile_lean_budget_tokens` | `16000` |  |
