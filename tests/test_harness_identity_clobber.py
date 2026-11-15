@@ -41,14 +41,15 @@ def test_the_same_agent_may_redeclare_its_own_record(repo, monkeypatch):
     assert HI.declare(repo, "buglane1") == ""  # idempotent, no refusal
 
 
-def test_withdrawing_frees_the_key_for_another_agent(repo, monkeypatch):
+def test_withdrawing_frees_the_key_for_the_same_session_only(repo, monkeypatch):
     _shared_key(monkeypatch)
     key_file = HI._dir(repo) / "424242-99"
 
-    assert HI.declare(repo, "buglane1") == ""
-    HI.declare(repo, "")  # withdrawn: the key is removed
-    assert HI.declare(repo, "buglane2") == ""
-    assert HI._read(key_file)[0] == "buglane2"
+    assert HI.declare(repo, "lane-x", scope="kilo:ses_a") == ""
+    # The same session's withdraw is provably its own removal.
+    HI.declare(repo, "", scope="kilo:ses_a")
+    assert HI.declare(repo, "lane-y", scope="kilo:ses_a") == ""
+    assert HI._read(key_file)[0] == "lane-y"
 
 
 def test_a_withdraw_from_another_session_does_not_delete_its_record(repo, monkeypatch):
