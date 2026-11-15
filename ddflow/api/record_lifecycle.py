@@ -185,13 +185,16 @@ def record_supersede(
         pre := _pre(kind, "supersede", repo, id=rid, by=by, reason=reason, agent=agent)
     ) is not None:
         return pre
+    # the readonly guard is consulted BEFORE the reason check: an org-sourced record is refused
+    # (exit 3, naming source) however the supersede is asked.
+    _log, _cfg, st = _load(repo, agent)
+    rec = _exists(st, kind, rid)
+    if rec is not None and (refusal := _readonly(kind, rec, "supersede")) is not None:
+        return refusal
     if not (reason or "").strip():
         return O.failed(_event(kind, "supersede"), "superseding a record needs a reason", id=rid)
-    _log, _cfg, st = _load(repo, agent)
     weakening = ""
-    if (rec := _exists(st, kind, rid)) is not None:
-        if (refusal := _readonly(kind, rec, "supersede")) is not None:
-            return refusal
+    if rec is not None:
         # a supersede keeps the record's fields (it hands over to a successor): a FIELD-level
         # hook answers "" unless a field changes; the hook is still consulted and forwarded.
         weakening = _weakening(kind, rec.fields, rec.fields, agent)
