@@ -62,14 +62,15 @@ def test_every_ddflow_command_the_dedupe_text_names_parses():
 
 def test_the_manual_names_a_real_tool_and_arguments(repo, monkeypatch):
     """Every `ddflow_bug_duplicate key=value` snippet of the manual's dedupe paragraph is
-    checked against the live tool schema (the tool's own name, listed by the `all` profile)."""
+    checked against the live tool schema (the tool's own name, listed by the `full` tier: `ddflow_bug_duplicate` is a rarely
+    used tool, `[mcp].rare_tools`, which `all` leaves out)."""
     from ddflow.surfaces.mcp import Server
 
     text = MANUAL.read_text("utf-8")
     para = _section(text, "A duplicate bug closes only once", "\n\n")
     snippets = re.findall(r"`ddflow_bug_duplicate ([^`]+)`", para)
     assert snippets, "the manual no longer shows a ddflow_bug_duplicate call"
-    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "all")
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
     run_cli(repo, "init")
     reply = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     spec = next(t for t in reply["result"]["tools"] if t["name"] == "ddflow_bug_duplicate")

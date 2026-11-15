@@ -41,6 +41,7 @@ from .baseline import (  # noqa: F401
     cache_signatures,
     cache_snapshot,
     cache_store,
+    check_split,
     only_tests_failed,
     read_full,
     test_check,
