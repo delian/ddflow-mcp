@@ -48,9 +48,12 @@ from .handlers.exports import (
 from .handlers.flow import (  # noqa: F401
     _PR_FIELDS,
     _h_back_merge_recorded,
+    _h_branch_synced,
     _h_deploy_recorded,
     _h_flow_chosen,
+    _h_merge_forced,
     _h_merge_reconciled,
+    _h_path_moved,
     _h_port_applied,
     _h_pr_changes_requested,
     _h_pr_closed,
@@ -215,31 +218,6 @@ from .upcasters import NewerPayload, upcast
 # never handled (folds to "nothing happened") or handled and never declared (rejected
 # at append time). Deriving one from the other removes the disagreement structurally.
 # ---------------------------------------------------------------------------------
-
-
-def _h_merge_forced(st: State, ev: Event) -> None:
-    """`merge.forced`: the record of a merge landed over unsettled required gates. It changes no
-    state: `worktree.merged` is what moved the item; this names the gates and the approval."""
-
-
-def _h_branch_synced(st: State, ev: Event) -> None:
-    """`branch.synced`: the record of `ddflow sync` merging an item's base into its branch. It
-    changes no state: the merge moved git refs; this names the base sha, the commits merged, the
-    relevant count and the gate outcomes still valid or stale, so the drift notice and the report
-    can read them."""
-
-
-def _h_path_moved(st: State, ev: Event) -> None:
-    """`path.moved`: a rename, move or package split a merge landed, one event per move, plus
-    an ``how = "unavailable"`` record when git could not detect (never read as a move). The
-    move list is derived from these alone (MV-path-moves), so replay rebuilds it. A git
-    failure stays OUT of `State.moves` and only its merge sha is kept as `moves_unavailable`."""
-    if not {"old", "new", "sha", "how"}.issubset(ev.data):
-        return
-    if ev.data["how"] == "unavailable":
-        st.moves_unavailable.append(ev.data["sha"])
-    else:
-        st.moves.append(ev.data)
 
 
 HANDLERS: dict[str, Callable[[State, Event], None]] = {

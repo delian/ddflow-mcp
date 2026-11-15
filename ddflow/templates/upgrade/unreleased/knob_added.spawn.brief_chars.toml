@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.brief_chars"
+new = "4000"
+why = "Characters of the task brief a spawn plan quotes in its text form. (XA-spawn-plan)"
+effect = "Additive: `ddflow spawn --plan` is new and reads this knob; nothing else changes."
+impact = "additive"

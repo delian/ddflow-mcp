@@ -197,12 +197,20 @@ keeps its exact shape; its schema is under the tool's `_meta["ddflow/outputSchem
 knob off too (see "What `--json` and the MCP tools return has a name", near the top).
 
 **Tool tiers.** A client that loads every tool schema up front still pays that ~91 KB, so
-`[mcp].tools = "core" | "standard" | "all"` (env `DDFLOW_MCP_TOOLS`; default `all`) chooses
+`[mcp].tools = "core" | "standard" | "all" | "full"` (env `DDFLOW_MCP_TOOLS`; default `all`) chooses
 which tools `tools/list` advertises: `core` is 38 KB (the daily loop: brief, next,
 claim, heartbeat, gates, complete, merge, status, show, recall, bugs, lessons, decisions,
 sessions, identify, task add/update, wait, review, help, pr sync, similar, setup), `standard`
-is 66 KB (core plus the commonly used rest), `all` is every tool, byte-identical to
-before. It is a start-time choice and only about what is listed: a tool outside the tier is
+is 66 KB (core plus the commonly used rest), `all` is every tool except the rarely used
+ones (the knob `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart,
+kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, the tail the daily loop never reaches; measured as one
+MCP call of 5,826 in the Claude Code transcripts of this repository), and `full` is every tool,
+those included. The same set keeps the OPTIONAL arguments of those tools out of their family's
+union schema (a family action still takes them, and the tool's own `--help` lists them), which holds the lean `tools/list`
+and the start cost inside their byte and token budgets without cutting a description or a
+limit. Move a tool in or out with `ddflow config --set mcp.rare_tools '["ddflow_wait"]'` (or
+`[]` for none, or the `ddflow_configure` MCP tool, or the config file at any layer); every
+one stays callable by its own name and by its family `action` whatever the set. It is a start-time choice and only about what is listed: a tool outside the tier is
 **still callable by name**, `ddflow_help` and the connection instructions say what the tier
 hides and how to widen it, and `listChanged` stays false, so change the knob and restart the
 server. An unrecognised value is refused on write and lists everything at start. The tier
@@ -229,6 +237,8 @@ now carries its justification as the `prose_reason` of its declaration in
 ddflow adopt [--agents ...]     install into a project, for one or more agents
 ddflow adopt --refresh-docs     rewrite only the driver docs + rules blocks (doctor says when)
 ddflow init                     create .ddflow/ only
+ddflow constellation [verb]     the manifest of sibling projects: list, add, edit, remove, history, sync
+                                (MCP: `ddflow_admin` action `constellation`; guide: docs/guide/constellation.md)
 
 ddflow phase add <id> [...]     add a phase
 ddflow task add <id> --phase .. add a task

@@ -30,7 +30,7 @@ from ..mcp_protocol import modern_check as _modern_check
 from ..mcp_protocol import modernize as _modernize
 from ..mcp_protocol import ok as _ok
 from ..tools import profiles as _PROFILES
-from ..tools.tiers import resolve_output_schemas, resolve_tier
+from ..tools.tiers import resolve_output_schemas, resolve_rare, resolve_tier
 from ._core import (
     _STRUCTURED_SINCE,
     AS_AGENT,
@@ -101,6 +101,9 @@ class Server(_Handlers):
         #: `auto` waits for the client's name (the client table, `initialize`); until then, lean.
         self._tier_auto = configured == _PROFILES.AUTO
         self.tier = _PROFILES.settle(configured)
+        #: `[mcp].rare_tools`, read ONCE here like the tier: what the flat `all` tier and the
+        #: family unions leave out of `tools/list` (every one stays callable).
+        self.rare = resolve_rare(self.repo)
         #: `[mcp].output_schemas`, read ONCE here like the tier: declare an `outputSchema`
         #: and return `structuredContent` (D-compat-json-views).
         self.output_schemas = resolve_output_schemas(self.repo)

@@ -1,0 +1,579 @@
+"""The spawn plan: spawn-or-instruct for a worker agent. Pure: it starts nothing (XA-spawn-plan).
+
+Given a worker spec (harness, model, route, effort, permissions, worktree, budget, task brief) and
+the facts the caller resolved (`Inputs`: the config knobs, the harness facts, whether the binary is
+here, whether ddflow runs remotely), `plan` returns what to do and refuses what it cannot do:
+
+- ``mode`` ``spawn``: a person at a local shell, the binary present: ``launch`` names the route and
+  the exact launch spec. The verb that runs it is XA-spawn-run, not this one (``run`` says so).
+- ``mode`` ``instruct``: the caller is itself an agent, or ddflow runs remotely: the
+  ``agent_action`` envelope (r-no-shell): the exact argv, cwd and expected outcome for the caller
+  to run, and the call that records the result as ``agent_reported`` (r-remote-instructs-local).
+
+A fact nobody read is listed in ``unverified``, never filled; a request the worker cannot honour,
+or that a cap forbids, is a ``refused`` entry that names the exact next call (r-bounded-everything).
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any
+
+from ...config_sections.spawn import SpawnConfig
+from .facts import BINARY, BRIEF, Facts
+
+SCHEMA = "spawn_plan@1"
+ENVELOPE = "agent_action@1"
+WORKTREES = ("new", "adopt", "none")
+#: Why `run` is not offered: the verb that starts a worker is a later item, so this one never does.
+RUN_REASON = (
+    "`ddflow spawn --plan` only plans; the verb that starts a worker is XA-spawn-run, "
+    "which is not shipped yet"
+)
+_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+@dataclass(frozen=True)
+class Spec:
+    """The worker the caller asks for."""
+
+    worker: str
+    model: str = ""
+    route: str = ""  #: a model-catalog route id (a provider endpoint), "" = the harness's own
+    effort: str = ""
+    permissions: str = ""  #: a profile name of the worker harness, "" = the knob, else its default
+    budget_usd: float | None = None
+    item: str = ""
+    worktree: str = "new"  #: new | adopt | none
+    task: str = ""  #: free text added to the item's brief (the whole brief without an item)
+    depth: int = 0  #: how deep the caller itself is (0 = the top; a spawned worker is 1)
+    master: str = ""  #: the caller's harness as the caller wrote it ("" = not given: auto)
+
+
+@dataclass(frozen=True)
+class ItemInfo:
+    id: str
+    worktree: str = ""  #: the worktree the item's lease already names, "" = none yet
+
+
+@dataclass(frozen=True)
+class RouteInfo:
+    """A model-catalog route as the plan needs it: the model argument and the key NAME only."""
+
+    id: str
+    model_arg: str  #: `provider/model` for the worker's --model
+    key_env: str = ""  #: the NAME of the key variable, "" = a keyless endpoint
+    key_ok: bool = True  #: the key resolved on THIS machine (never its value)
+    problem: str = ""  #: why the route cannot be used at all ("" = usable)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """What the caller (the api) resolved; the planner reads nothing else."""
+
+    spawn: SpawnConfig  #: the `[spawn]` knobs
+    repo: str
+    master: str  #: the caller's harness id, "" = a person at a terminal
+    caller_agent: bool  #: the caller is itself an agent
+    remote: bool  #: ddflow runs where it cannot touch the caller's shell and files
+    facts: Facts | None
+    binary: str  #: the worker's executable on THIS machine, "" = not found
+    brief: str
+    item: ItemInfo | None
+    route: RouteInfo | None
+    budget_ceiling: float
+    master_run_with: str = ""
+    worker_known: bool = True
+    brief_problem: str = ""  #: why the item's lane brief could not be rendered, "" = it was
+
+
+@dataclass
+class Plan:
+    """The answer. ``ready`` is false exactly when ``refused`` is not empty."""
+
+    worker: str
+    master: str
+    ready: bool = False
+    mode: str = "instruct"
+    route: str = ""
+    local: bool = False
+    refused: list[dict[str, str]] = field(default_factory=list)
+    considered: list[dict[str, Any]] = field(default_factory=list)
+    instruct: dict[str, Any] = field(default_factory=dict)
+    agent_action: dict[str, Any] | None = None
+    launch: dict[str, Any] | None = None
+    run: dict[str, Any] = field(default_factory=lambda: {"available": False, "reason": RUN_REASON})
+    record: dict[str, Any] | None = None
+    identity: dict[str, Any] = field(default_factory=dict)
+    claim: dict[str, Any] | None = None
+    caps: dict[str, Any] = field(default_factory=dict)
+    permissions: dict[str, Any] = field(default_factory=dict)
+    unverified: list[dict[str, str]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    brief: str = ""
+    schema: str = SCHEMA
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
+    p.refused.append({"code": code, "reason": reason, "next": nxt})
+
+
+def agent_name(spec: Spec) -> str:
+    """The identity the worker acts as: the harness and the item, in the characters a name allows."""
+    raw = f"{spec.worker}-{spec.item or 'worker'}"
+    return (_NAME_BAD.sub("-", raw).strip("-._") or "worker")[
+        :64
+    ]  # AGENT_NAME allows 64 characters
+
+
+def _again(spec: Spec, **change: Any) -> str:
+    """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
+    parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
+    given = {
+        "master": spec.master,
+        "model": spec.model,
+        "route": spec.route,
+        "effort": spec.effort,
+        "permissions": spec.permissions,
+        "budget-usd": "" if spec.budget_usd is None else f"{spec.budget_usd:g}",
+        "item": spec.item,
+        "worktree": "" if spec.worktree == "new" else spec.worktree,
+    }
+    for k, v in change.items():
+        given[k.replace("_", "-")] = v
+    for k, v in given.items():
+        if v != "":
+            parts.append(f"--{k} {shlex.quote(str(v))}")
+    return " ".join(parts)
+
+
+def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
+    """Refuse what the caps, the knobs or the worker's facts forbid; returns the permission profile."""
+    f = inp.facts
+    if not inp.worker_known:
+        _refuse(
+            p,
+            "worker_unknown",
+            f"no harness {spec.worker!r}: ddflow has no descriptor or spawn facts for it",
+            "ddflow harness list",
+        )
+    if spec.worktree not in WORKTREES:
+        _refuse(
+            p,
+            "worktree_unknown",
+            f"worktree must be one of {list(WORKTREES)}",
+            _again(spec, worktree="new"),
+        )
+    if inp.spawn.max_children < 1:
+        _refuse(
+            p,
+            "children_cap",
+            "spawn.max_children is 0: no worker may be started",
+            "ddflow config spawn.max_children 3",
+        )
+    if spec.depth >= inp.spawn.max_depth:
+        _refuse(
+            p,
+            "depth_cap",
+            f"the caller is at depth {spec.depth} and spawn.max_depth is {inp.spawn.max_depth}: a worker "
+            "at the cap may not spawn another",
+            "spawn from the top-level caller (depth 0), or raise spawn.max_depth with "
+            "`ddflow config spawn.max_depth <n>`",
+        )
+    if not model and inp.spawn.require_model:
+        _refuse(
+            p,
+            "model_hidden",
+            "no model named: the harness would choose it, and a hidden model cannot be costed",
+            _again(spec, model="<model id>"),
+        )
+    _route_checks(spec, inp, p)
+    return _flag_checks(spec, inp, p, f)
+
+
+def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
+    if inp.route and inp.route.problem:
+        _refuse(
+            p,
+            "route_unusable",
+            f"route {inp.route.id!r} cannot be used: {inp.route.problem}",
+            _again(spec, route=""),
+        )
+    elif spec.route and inp.route is None:
+        _refuse(
+            p,
+            "route_unknown",
+            f"no model-catalog route {spec.route!r}",
+            "ddflow models --help  (lists the routes; or drop --route)",
+        )
+    elif inp.route and inp.route.key_env and not inp.route.key_ok and not inp.remote:
+        _refuse(
+            p,
+            "key_unset",
+            f"route {inp.route.id!r} needs ${inp.route.key_env}, which is not set on this machine "
+            "(the name only; a value is never printed)",
+            f"export {inp.route.key_env} in the environment that runs the worker, then repeat "
+            f"{_again(spec)}",
+        )
+    if spec.item and inp.item is None:
+        _refuse(p, "item_unknown", f"no item {spec.item!r}", "ddflow list")
+    if inp.brief_problem:
+        _refuse(
+            p,
+            "brief_failed",
+            f"the lane brief for {spec.item!r} could not be rendered: {inp.brief_problem}",
+            f"ddflow brief --for-agent {agent_name(spec)} {spec.item}  (read why), then repeat "
+            f"{_again(spec)}",
+        )
+    if spec.worktree == "adopt" and not (inp.item and inp.item.worktree):
+        _refuse(
+            p,
+            "worktree_missing",
+            "worktree=adopt needs the item's existing worktree and it has none",
+            f"ddflow claim {spec.item or '<item>'}  (creates it), or {_again(spec, worktree='new')}",
+        )
+
+
+def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
+    profile = spec.permissions or inp.spawn.default_profile
+    _budget_checks(spec, inp, p, f)
+    if f is None:
+        return profile
+    if spec.effort and not f.effort_flag:
+        _refuse(p, "effort_unsupported", f"{f.harness} has no effort flag", _again(spec, effort=""))
+    elif spec.effort and f.effort_values and spec.effort not in f.effort_values:
+        _refuse(
+            p,
+            "effort_unknown",
+            f"effort {spec.effort!r} is not one of {list(f.effort_values)}",
+            _again(spec, effort=f.effort_values[0]),
+        )
+    if profile and profile not in f.permissions:
+        have = list(f.permissions)
+        from_knob = not spec.permissions or (
+            inp.spawn.default_profile not in ("", spec.permissions)
+            and inp.spawn.default_profile not in f.permissions
+            and not have
+        )
+        nxt = (
+            f"ddflow config spawn.default_profile {have[0] if have else shlex.quote('')}  "
+            "(the profile comes from that knob), or pass --permissions"
+            if from_knob
+            else _again(spec, permissions=have[0] if have else "")
+        )
+        _refuse(
+            p,
+            "permissions_unknown",
+            f"{f.harness} has no permissions profile {profile!r}; it has "
+            f"{have if have else 'none (omit it: its own default applies)'}",
+            nxt,
+        )
+    return profile
+
+
+def _budget_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> None:
+    """The ceiling holds whatever the worker; a cap nothing enforces is refused unless allowed."""
+    if spec.budget_usd is None:
+        return
+    if spec.budget_usd > inp.budget_ceiling:
+        _refuse(
+            p,
+            "budget_over_ceiling",
+            f"budget {spec.budget_usd:g} USD is over the launch ceiling {inp.budget_ceiling:g} "
+            "(swarm.launch_max_budget_usd)",
+            _again(spec, budget_usd=f"{inp.budget_ceiling:g}"),
+        )
+    if not (f and f.budget_flag) and inp.spawn.require_budget_cap:
+        who = f.harness if f else spec.worker
+        _refuse(
+            p,
+            "budget_not_enforced",
+            f"{who} has no budget flag and ddflow cannot stop a spawned process on cost yet, "
+            "so the cap would not hold",
+            f"{_again(spec, budget_usd='')}  (no cap), or set spawn.require_budget_cap false to "
+            "accept an unenforced cap",
+        )
+
+
+def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: str) -> list[str]:
+    f = inp.facts
+    assert f is not None
+    argv = [binary if w == BINARY else (inp.brief if w == BRIEF else w) for w in f.argv]
+    if model and f.model_flag:
+        argv += [f.model_flag, model]
+    if spec.effort and f.effort_flag:
+        argv += [f.effort_flag, spec.effort]
+    if spec.budget_usd is not None and f.budget_flag:
+        argv += [f.budget_flag, f"{spec.budget_usd:g}"]
+    if profile:
+        argv += list(f.permissions[profile])
+    if f.cwd_flag:
+        argv += [f.cwd_flag, cwd]
+    return argv
+
+
+def _consider(spec: Spec, inp: Inputs) -> list[dict[str, Any]]:
+    """Each route in the configured order, usable or why not."""
+    f = inp.facts
+    out = []
+    for r in inp.spawn.route_order:
+        if r == "native":
+            why = ""
+            if not inp.caller_agent:
+                why = "a native call is made by an agent; the caller is a person"
+            elif not (f and f.native):
+                why = f"{spec.worker} has no native subagent call on record"
+            elif inp.master != spec.worker:
+                why = (
+                    f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
+                )
+            elif asked := [
+                k
+                for k, v in (
+                    ("effort", spec.effort),
+                    ("budget", spec.budget_usd),
+                    ("permissions", spec.permissions or inp.spawn.default_profile),
+                    ("route", inp.route),
+                )
+                if v not in ("", None)
+            ]:
+                why = f"a native call cannot set {', '.join(asked)} per call"
+            out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
+        elif r == "process":
+            ok = bool(f and f.argv)
+            out.append(
+                {
+                    "route": r,
+                    "usable": ok,
+                    "why": "headless argv known" if ok else f"no headless facts for {spec.worker}",
+                }
+            )
+        elif r == "manual":
+            out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
+    return out
+
+
+def _record(spec: Spec, route: str, cwd: str, model: str) -> dict[str, Any]:
+    """The call that stores the caller's result. A note: the server verified nothing."""
+    text = (
+        f"agent_reported spawn result: worker={spec.worker} model={model or '-'} "
+        f"route={route} cwd={cwd} exit=<exit code> outcome=<one line>"
+    )
+    args: dict[str, Any] = {"action": "note", "text": text}
+    cli = ["ddflow", "session", "note", "--text", text]
+    if spec.item:
+        args["item"] = spec.item
+        cli += ["--item", spec.item]
+    return {
+        "call": {"tool": "ddflow_session", "arguments": args},
+        "cli": cli,
+        "trust": "agent_reported",
+        "note": "stored as the caller's own report, never as something ddflow verified",
+    }
+
+
+def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
+    f = inp.facts
+    add = p.unverified.append
+    add(
+        {
+            "fact": "children running under this master now",
+            "why": "workers started by hand leave no record to count (cap: spawn.max_children)",
+        }
+    )
+    if inp.remote and inp.route and inp.route.key_env:
+        add(
+            {
+                "fact": f"${inp.route.key_env} is set where the worker runs",
+                "why": "ddflow is remote: it cannot read the caller's environment",
+            }
+        )
+    if f is None:
+        add(
+            {
+                "fact": f"headless argv for {spec.worker}",
+                "why": "no descriptor [headless] and no spawn facts: a printed brief only",
+            }
+        )
+        for what, asked in (
+            ("effort", spec.effort),
+            ("permissions profile", spec.permissions or inp.spawn.default_profile),
+            ("model", model),
+            ("budget cap", spec.budget_usd),
+        ):
+            if asked not in ("", None):
+                add({"fact": f"{what} {asked!r} for {spec.worker}", "why": "no facts: not passed"})
+        return
+    for s in f.unverified:
+        add({"fact": s, "why": f.source})
+    if not model:
+        add(
+            {
+                "fact": "the model the harness runs when none is named",
+                "why": "spawn.require_model is false; the harness chooses",
+            }
+        )
+    if spec.budget_usd is not None and not f.budget_flag:
+        add(
+            {
+                "fact": "budget cap enforcement",
+                "why": f"{f.harness} has no budget flag; spawn.require_budget_cap is false",
+            }
+        )
+    if inp.remote or inp.caller_agent:
+        add(
+            {
+                "fact": f"{f.binary} is installed on the caller's machine",
+                "why": "ddflow checks only the machine it runs on",
+            }
+        )
+
+
+def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
+    """The caps in force, the worker's identity and the permissions profile, refused or not."""
+    f = inp.facts
+    p.caps = {
+        "max_children": inp.spawn.max_children,
+        "max_depth": inp.spawn.max_depth,
+        "depth": spec.depth,
+        "budget_usd": spec.budget_usd,
+        "budget_ceiling_usd": inp.budget_ceiling,
+    }
+    n = agent_name(spec)
+    p.identity = {
+        "agent": n,
+        "env": {"DDFLOW_AGENT": n},
+        "flag": f"--agent {n}",
+        "mcp": {"as_agent": n},
+    }
+    p.permissions = {
+        "profile": profile,
+        "flags": list(f.permissions.get(profile, ())) if f and profile else [],
+        "note": (f.permission_notes.get(profile, "") if f and profile else "")
+        or ("" if profile else "no flag passed: the worker's own default applies"),
+    }
+
+
+def _claim(spec: Spec, name: str) -> dict[str, Any] | None:
+    """The claim the worker's brief tells it to run first (none without an item, or when adopting)."""
+    if not spec.item or spec.worktree == "adopt":
+        return None
+    return {
+        "argv": ["ddflow", "claim", spec.item, "--agent", name]
+        + (["--no-worktree"] if spec.worktree == "none" else []),
+        "mcp": {"tool": "ddflow_claim", "arguments": {"id": spec.item, "as_agent": name}},
+        "by": "the worker, as the first step of its brief",
+    }
+
+
+def plan(spec: Spec, inp: Inputs) -> Plan:
+    """The plan for ``spec``. Never starts anything."""
+    if inp.item:
+        spec = replace(spec, item=inp.item.id)
+    p = Plan(worker=spec.worker, master=inp.master, brief=inp.brief)
+    model = inp.route.model_arg if inp.route else spec.model
+    profile = _checks(spec, inp, p, model)
+    _describe(spec, inp, p, profile)
+    _unverified(spec, inp, p, model)
+    p.considered = _consider(spec, inp)
+    if p.refused:
+        return p
+    chosen = next((c["route"] for c in p.considered if c["usable"]), "")
+    if not chosen:
+        _refuse(
+            p,
+            "no_route",
+            f"no usable route in spawn.route_order {list(inp.spawn.route_order)}",
+            "ddflow config spawn.route_order  (add manual, the route that always works)",
+        )
+        return p
+    cwd = inp.item.worktree if spec.worktree == "adopt" and inp.item else inp.repo
+    p.route, p.ready = chosen, True
+    p.local = bool(not inp.remote and inp.binary and chosen == "process")
+    p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
+    p.claim = _claim(spec, p.identity["agent"])
+    _model_note(spec, inp, p, model)
+    p.record = _record(spec, chosen, cwd, model)
+    _route_body(spec, inp, p, model, profile, cwd)
+    return p
+
+
+def _model_note(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
+    f = inp.facts
+    if f and f.model_format and model and "/" not in model and not inp.route:
+        p.notes.append(
+            f"{f.harness} expects its model as {f.model_format}; {model!r} has no provider part"
+        )
+    if f and model and not f.model_flag and p.route == "process":
+        p.notes.append(f"{f.harness} names no model flag: the model {model!r} is not passed")
+
+
+def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd: str) -> None:
+    f = inp.facts
+    if p.route == "manual" or f is None:
+        p.instruct = {
+            "kind": "manual_brief",
+            "manual_brief": inp.brief,
+            "how": "give this brief to the worker agent in a session of its own, as its first prompt",
+        }
+        return
+    if p.route == "native":
+        assert f.native is not None
+        args = {
+            **f.native.arguments,
+            **({"model": model} if model else {}),
+            "prompt": inp.brief,
+            "description": f"{spec.worker} worker {spec.item}".strip(),
+        }
+        for a in f.native.unverified_args:
+            p.unverified.append(
+                {
+                    "fact": f"native argument {a}={f.native.arguments.get(a)!r}",
+                    "why": f"{f.native.status}: {f.native.source}",
+                }
+            )
+        p.instruct = {
+            "kind": "native_call",
+            "native_call": {
+                "tool": f.native.tool,
+                "arguments": args,
+                "status": f.native.status,
+                "source": f.native.source,
+            },
+            "how": f"make this {f.native.tool} call from your own session",
+        }
+        return
+    argv = _argv(spec, inp, model, profile, cwd, f.binary)
+    p.agent_action = {
+        "schema": ENVELOPE,
+        "argv": argv,
+        "cwd": cwd,
+        "env": p.identity["env"],
+        "background": True,
+        "run_with": inp.master_run_with or "your shell tool, in the background",
+        "expect": (
+            f"{f.binary} starts in {cwd} and exits 0 when the worker's run ends, its stdout the "
+            "worker's result; a non-zero exit is the worker's failure (nothing here was run or "
+            "verified by ddflow)"
+        ),
+        "record": p.record,
+        "trust": "agent_reported",
+    }
+    p.instruct = {
+        "kind": "process_argv",
+        "shell_form": shlex.join(argv),
+        "how": f"run the agent_action argv with {p.agent_action['run_with']}",
+    }
+    if p.mode == "spawn":
+        p.launch = {
+            "route": "process",
+            "argv": _argv(spec, inp, model, profile, cwd, inp.binary),
+            "cwd": cwd,
+            "env_names": ["DDFLOW_AGENT"],
+            "binary": inp.binary,
+        }

@@ -8,6 +8,7 @@ from ..adapters import git as G
 from ..config import Config
 from ..core import outcome as O
 from ..core.events import SkewRefused
+from ..infra import worktree as W
 from ..infra.fsio import LockTimeout
 from ..services import approval as AP
 from ..services import drift as DR
@@ -16,6 +17,7 @@ from ..services import leasekeep as LK
 from ..services import mergedrivers as MD
 from ..services import pins as PN
 from ..services import pins_merge as PM
+from ..services import pins_refresh_main as PRM
 from ..services import pins_written as PW
 from ..services.approvals import class_states as APCS
 from ..services.approvals import consume as CN
@@ -52,6 +54,18 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     cfg = Config.load(repo)
     if verb == "drivers":
         return _drivers(repo, cfg, check=check, install=install)
+    if verb == "refresh-main":
+        return _refresh_main(
+            primary,
+            repo,
+            cfg,
+            only=only,
+            check=check,
+            start=start,
+            agent=agent,
+            approval=approval,
+            on_progress=on_progress,
+        )
     if install:
         actions = PM.install(repo, cfg)
         if not actions:
@@ -84,6 +98,120 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
         agent=agent,
         approval=approval,
         on_progress=on_progress,
+    )
+
+
+def _refresh_main(
+    primary: Path,
+    repo: Path,
+    cfg: Config,
+    *,
+    only: str,
+    check: bool,
+    start: Path | None,
+    agent: str,
+    approval: str,
+    on_progress,
+) -> O.Outcome:
+    """`pins refresh-main`: the one lane that re-records main's stale pins (PIN-refresh-main).
+
+    It takes the owner record (a second caller is refused naming the owner), finds the stale
+    pins, re-records them one recipe after another through the ordinary `pins regenerate` route
+    (so an agent still needs each recipe's approval, and a refused one stops the refresh with the
+    owner kept: the lane comes back with the approval), and releases the record when nothing is
+    left stale. ``--approval`` answers the first recipe re-recorded, an approval being one use of
+    one recipe; ``--only`` refreshes just that recipe. Commit the files through the normal merge."""
+    if check:  # read-only: who owns it, and what is stale; nothing is taken
+        return _refresh_check(primary, repo, cfg, only)
+    log, _cfg, _st = _load(primary, agent)
+    me = log.agent_id
+    base = DR.base_of(primary, repo, cfg)
+    sha = W.rev(repo, base)
+    held = PRM.read(primary, cfg)
+    if held is not None and held.owner != me:  # said first: even a blind caller learns the owner
+        return O.refused("pins", PRM.owned_by(held), owner=held.owner)
+    if not sha:  # no commit to say which main this refresh is for: an owner record needs one
+        return O.failed("pins", f"cannot resolve `{base}` to a commit: no refresh to own")
+    taken = PRM.acquire(primary, cfg, owner=me, base=base, sha=sha)
+    returning = taken.returning  # it already held the refresh: a wait for approvals
+    if not taken.ok:
+        return O.refused("pins", taken.reason, owner=taken.owner.owner if taken.owner else "")
+    found = PN.regenerate(repo, cfg, check=True)  # all of them: what is left is main's
+    if found.problem or found.failed:
+        PRM.release(primary, me)
+        return _regenerate_outcome(found, True)
+    names = [p.name for p in found.stale]
+    if not names:
+        PRM.release(primary, me)
+        why = f"no pin is stale at {base} ({sha[:12]}): nothing to refresh"
+        if found.unavailable:
+            why += "; could not finish: " + ", ".join(p.name for p in found.unavailable)
+        return O.nothing("pins", why)
+    PRM.note_stale(primary, cfg, me, names)
+    if only and only not in names:
+        if not returning:  # a call that re-records nothing must not hold the refresh it took
+            PRM.release(primary, me)
+        return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
+    return _refresh_loop(
+        primary, names, me, f"{base} ({sha[:12]})",
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress,
+    )  # fmt: skip
+
+
+def _refresh_check(primary: Path, repo: Path, cfg: Config, only: str) -> O.Outcome:
+    """`pins refresh-main --check`: the stale pins, and the owner of the refresh when there is one."""
+    out = _regenerate_outcome(PN.regenerate(repo, cfg, only=only, check=True), True)
+    held = PRM.read(primary, cfg)
+    if held is not None:
+        out.data["owner"] = held.owner
+        out.data["note"] = f"the refresh of main's pins is owned by {held.owner}"
+    return out
+
+
+def _refresh_loop(
+    primary: Path,
+    names: list[str],
+    me: str,
+    where: str,
+    *,
+    only: str,
+    start: Path | None,
+    agent: str,
+    approval: str,
+    on_progress,
+) -> O.Outcome:
+    """Re-record the stale ``names`` one recipe after another; the owner record is released when
+    none is left, kept when a recipe was refused (the lane comes back with its approval)."""
+    fixed: list[dict] = []
+    left = list(names)
+    for name in [n for n in names if not only or n == only]:
+        out = pins_regenerate(
+            primary,
+            start=start,
+            only=name,
+            verb="regenerate",
+            agent=agent,
+            approval=approval if not fixed else "",
+            on_progress=on_progress,
+        )
+        if out.exit != O.OK:
+            data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
+            if out.exit == O.REFUSED:
+                return O.refused("pins", out.reason, pins=fixed, **data)
+            PRM.release(primary, me)
+            return O.failed("pins", f"{name}: {out.reason}", pins=fixed, **data)
+        fixed += [p for p in out.data.get("pins", []) if p.get("regenerated")]
+        left.remove(name)
+    if not left:
+        PRM.release(primary, me)
+    got = ", ".join(r["name"] for r in fixed)
+    return O.ok(
+        "pins",
+        pins=fixed,
+        owner=me,
+        fixed=[r["name"] for r in fixed],
+        remaining=left,
+        note=f"refreshed {got} at {where}" + (f"; still stale: {', '.join(left)}" if left else ""),
     )
 
 
@@ -198,6 +326,7 @@ def _regenerate_tail(
     out = _regenerate_outcome(rep, check, attr_actions)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
+        _spend_deferred(primary, agent, stamp, out)
         out.data["approval"] = stamp
     return out
 
@@ -219,6 +348,23 @@ def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check:
     return O.ok("pins", note=note)
 
 
+def _approval_snapshot(
+    repo: Path, cfg, *, only: str, before: dict[str, str | None]
+) -> dict[str, str | None]:
+    """The snapshot a `pins.regenerate` approval binds: the ``only`` recipe's own files when
+    ``only`` names one (re-recording ANOTHER recipe then leaves this approval valid — B0609df6367),
+    else the whole pin-file set a bare regenerate re-records. ``before`` is that whole set as
+    recorded by the caller, kept verbatim for a bare run so a hand-filed request and the door
+    agree byte for byte; the recipe's own files are re-snapshotted here for a named one."""
+    if not only:
+        return before
+    try:
+        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
+    except ValueError:
+        chosen = None
+    return PW.snapshot(repo, chosen.files) if chosen is not None else before
+
+
 def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
     """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
     unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
@@ -236,7 +382,9 @@ def _regenerate_approval(
     primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
-    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person."""
+    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. The
+    standing rule's answer is deferred: the use is spent only once the recipe has actually
+    re-recorded (Bebbcb8261c)."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
@@ -251,12 +399,28 @@ def _regenerate_approval(
         agent=log.agent_id,
         item=only,
         args={"only": only},
-        state=APCS.pins_state(before),
+        state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
+    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
     return decision.stamp
+
+
+def _spend_deferred(primary: Path, agent: str, stamp: dict, out: O.Outcome) -> None:
+    """Spend a deferred pins `stamp` (`_regenerate_approval` answers the standing rule without
+    spending it) only once a recipe has ACTUALLY re-recorded: a current pin or a refused/failed
+    recipe re-records nothing, so the single use stays available for the retry (Bebbcb8261c). A
+    person's approval is not deferred: it was spent by `operator_gate` the way every other
+    approval is."""
+    if not stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
+        return
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log, stamp["ask"], agent=log.agent_id, verb=PO.PINS_VERB, digest=stamp["digest"]
+    )
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:
