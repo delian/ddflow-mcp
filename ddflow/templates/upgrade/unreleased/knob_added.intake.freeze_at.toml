@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.freeze_at"
+new = "1500"
+why = "The number of open tasks at or above which `phase add` freezes new phases (D-scope-focus-2026-11)."
+effect = "applies only to `ddflow phase add`."
+impact = "additive"

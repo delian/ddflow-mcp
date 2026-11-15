@@ -86,12 +86,86 @@ def read_toml(path: Path) -> dict[str, Any]:
     """The TOML table in ``path``. Raises `ConfigConflict` when it holds merge-conflict
     markers (even where they sit inside a string and the text still parses), else whatever
     `TomlIo.loads` raises for a file that is merely malformed."""
-    text = Path(path).read_text("utf-8")
+    text = Path(path).read_text(encoding="utf-8")
     if has_conflict_markers(text):
         if _tolerate.get():
             return {}
         raise ConfigConflict(path)
     return TomlLibIo().loads(text)
+
+
+def _opens_multiline(value: str) -> str | None:
+    """The triple quote ``value`` opens a multi-line string with (and does not close on the same
+    line), else None."""
+    dq = '"""'
+    sq = "\x27\x27\x27"
+    q = dq if dq in value else sq
+    return q if value.count(q) == 1 else None
+
+
+def _array_depth(previous: int, value: str) -> int:
+    """Multi-line array brace depth after a `knob = [ ...` value line."""
+    return previous + value.count("[") - value.count("]")
+
+
+def read_toml_lines(path: Path) -> dict[str, int]:
+    """Per-key origin: the line each key's winning value sits on, keyed by the dotted key.
+
+    ``config show --origin`` prints ``file:line`` per key, so a key reads as its OWN source
+    line, not its section's header. Built by a line scan, never `tomlkit` (the load path
+    must not import it), over the file's structure the way TOML reads it:
+
+    * ``[section]`` / ``[a.b]`` / ``[table!]`` / ``[[table]]`` start a table -- they record
+      the table path at its line (the ``!`` REPLACE and the ``[[` array markers are dropped);
+    * ``knob = value`` under a table records ``section.knob`` at its line; a dotted key under
+      a table records ``section.a.b``; a top-level dotted key records ``a.b``;
+    * a triple-quoted multi-line string's body, and a multi-line array's continuation lines
+      (which begin with ``[`` or ``,`` or ``]`` but are VALUES), never record a key.
+
+    A file that does not parse returns `{}`: the data read already raised or succeeded, and
+    origin is advisory only.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    if has_conflict_markers(text):
+        if _tolerate.get():
+            return {}
+        raise ConfigConflict(path)
+    out: dict[str, int] = {}
+    section: str | None = None
+    in_string: str | None = None
+    in_array: int = 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if in_string is not None:
+            if in_string in raw:
+                in_string = None
+            continue
+        if line.startswith("#") or not line:
+            continue
+        if in_array:
+            in_array = _array_depth(in_array, line)
+            if "]" in line:
+                continue
+        if line.startswith("[["):
+            right = line.find("]]")
+            section = line[2:right].replace("!", "").split("#", 1)[0].strip()
+            out.setdefault(section, n)
+            continue
+        if line.startswith("["):
+            section = line[1 : line.find("]")].replace("!", "").split("#", 1)[0].strip()
+            out.setdefault(section, n)
+            continue
+        if "=" in line:
+            key = line.split("=", 1)[0].strip()
+            value = line.split("=", 1)[1].strip()
+            if key:
+                dotted = f"{section}.{key}" if section else key
+                out.setdefault(dotted, n)
+                if _opens_multiline(value):
+                    in_string = _opens_multiline(value)
+                elif value.startswith("["):
+                    in_array = _array_depth(0, value)
+    return out
 
 
 class DropinError(ValueError):
