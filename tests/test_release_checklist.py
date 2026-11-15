@@ -24,12 +24,14 @@ REQUIRED_MARKERS = (
     "2 s",  # 3 reads at 1M events
     "1M events",  # 3
     "company bundle",  # 4 company admin persona is IN 1.0
-    "port",  # 5 every dependency behind a port
+    "under 20",  # 7 open bugs numeric bound
     "three harnesses",  # 6 harness contract as data
-    "open bugs",  # 7 under 20
     "24 h",  # 7 no crashed worktree older than
     "per mode",  # 8 remote operation documented per mode
 )
+
+#: A word-bound "port" (item 5): a bare substring matches "export"/"exported" too.
+_PORT = re.compile(r"\bport\b")
 
 #: A measurable criterion: a quantity with a unit, a bounded comparison, or a boolean probe.
 _QUANTITY = re.compile(
@@ -38,9 +40,6 @@ _QUANTITY = re.compile(
     r"|(?:every\s|each\s|per mode|one layer|three-valued|written down|three harnesses"
     r"|open bugs)"
 )
-
-#: A repo artifact token: a path under a top-level dir ending in a code/doc extension or `/`.
-_PATH = re.compile(r"(?:tests|ddflow|docs|scripts)/[A-Za-z0-9_./-]+(?:\.(?:py|md|toml)|/)")
 
 
 def _checklist_rows(text: str) -> list[tuple[str, str, str]]:
@@ -67,11 +66,15 @@ def _backtick_tokens(cell: str) -> list[str]:
 
 
 def _artifacts(cell: str) -> list[str]:
-    """Repo path tokens a `Verified by` cell names; commands (`ddflow perf report`) are not paths."""
+    """Repo path tokens a `Verified by` cell names, resolved against the repo root.
+
+    Any backtick span whose first whitespace token contains a `/` is a repo path; a
+    `ddflow <verb> <noun>` command has no slash and is not a path.
+    """
     out: list[str] = []
     for span in _backtick_tokens(cell):
         first = span.split()[0]
-        if _PATH.fullmatch(first):
+        if "/" in first:
             out.append(first.rstrip("/"))
     return out
 
@@ -109,6 +112,8 @@ def test_the_checklist_rows_name_each_decision_item_and_the_company_admin_person
         assert marker in criteria, (
             f"checklist rows do not name release item marker {marker!r}: {criteria!r}"
         )
+    else:
+        assert _PORT.search(criteria), f"every dependency behind a port: {criteria!r}"
     # The company admin persona is IN 1.0, and it is an acceptance row, not deferred prose.
     assert "company admin persona" in criteria
     # No GUI or board.
