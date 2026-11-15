@@ -95,23 +95,21 @@ def read_toml(path: Path) -> dict[str, Any]:
 
 
 def read_toml_lines(path: Path) -> dict[str, int]:
-    """Per-key origin: ``key -> line`` for `[section]` and `section.knob` lines, read by scan.
+    """Per-key origin: the line each `[section]` header of ``path`` sits on.
 
-    Never `tomlkit` (`Config.load`'s fast path must not import it): "origin" is advisory. The
-    returned keys are what `Config` records -- a `[section]` header maps section names to the
-    header's line, and a `knob = value` line maps `section.knob` to its line, so `config show
-    --origin` can say the line the WINNING value sits on, not only its section. Four line
-    shapes are recognised, the way TOML reads them:
+    A line scan, never `tomlkit` (`Config.load`'s fast path must not import it): "origin" is
+    advisory, and what matters is the line of the section a key's value is read from, so a
+    ``section.knob`` key reports its `[section]` line. Three header shapes TOML reads are
+    recognised:
 
-    * ``[section]`` / ``[a.b]`` records ``section`` at that line, and every key line after it
-      records ``section.knob`` (the source of a its value);
+    * ``[section]`` / ``[a.b]`` records ``section`` at that line;
     * ``[table!]`` (CE-layer-stack replace form) records ``table`` -- ``!`` is the marker;
-    * ``[[table]]`` records ``table`` (an array of tables) -- the extra ``[`` is the marker;
-    * a ``#`` comment trailing an array header is ignored before the name is read.
+    * ``[[table]]`` records ``table`` (an array of tables) -- the extra ``[`` is the marker,
+      and a ``#`` comment after the closing bracket is ignored before the name is read.
 
-    Lines inside a triple-quoted multi-line string are content, never a section or key.
-    A file that does not parse returns `{}`: the data read already raised or succeeded, and
-    origin is advisory only.
+    A line inside a triple-quoted multi-line string records nothing -- it is content, never a
+    section. A file that does not parse returns `{}`: the data read already raised or
+    succeeded, and origin is advisory only.
     """
     text = Path(path).read_text("utf-8")
     if has_conflict_markers(text):
@@ -119,13 +117,12 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             return {}
         raise ConfigConflict(path)
     out: dict[str, int] = {}
-    section: str | None = None
     in_string: str | None = None
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if in_string is not None:
             if in_string in raw:
-                in_string = None  # a triple quote that began here closes it
+                in_string = None  # the triple quote that opened here closes here
             continue
         dq = '"""'
         sq = "\x27\x27\x27"
@@ -136,22 +133,15 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             else:
                 in_string = q
                 continue
-        if line.startswith("#"):
+        if line.startswith("#") or not line.startswith("["):
             continue
         if line.startswith("[["):
-            name = line.strip("[]").replace("!", "").split(".", 1)[0].strip()
+            name = line.strip("[]").split("#", 1)[0].strip().replace("!", "").split(".", 1)[0].strip()
             out.setdefault(name, n)
-            section = name
-        elif line.startswith("["):
+        else:
             right = line.find("]")
             name = line[1:right].replace("!", "").split(".", 1)[0].strip()
             out.setdefault(name, n)
-            section = name
-        elif "=" in line:
-            key = line.split("=", 1)[0].strip()
-            if "." in key:
-                sec = section or key.split(".", 1)[0]
-                out.setdefault(f"{sec}.{key.split('.', 1)[1]}", n)
     return out
 
 

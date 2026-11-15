@@ -32,12 +32,12 @@ def test_origin_is_not_parsed_on_a_plain_load(tmp_path):
     assert cfg.origins == {}  # origin is only line-scanned when requested
 
 
-def test_origin_lines_record_section_headers_and_per_key_lines(tmp_path):
-    # `lease.ttl_s = 5` after `[none]` belongs to table `none` (TOML reads it there), so the
-    # per-key origin is `none.ttl_s` at line 2 -- never a phantom top-level `lease`.
+def test_origin_lines_record_section_headers_only(tmp_path):
+    # `lease.ttl_s = 5` after `[none]` belongs to table `none`, so only its header is a
+    # section: a key under `none` reports `none`'s line, never a phantom top-level `lease`.
     f = tmp_path / "config.toml"
     f.write_text("[none]\nlease.ttl_s = 5\n")
-    assert read_toml_lines(f) == {"none": 1, "none.ttl_s": 2}
+    assert read_toml_lines(f) == {"none": 1}
 
 
 def test_origin_lines_do_not_trip_on_quoted_or_commented_lines(tmp_path):
