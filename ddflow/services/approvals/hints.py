@@ -12,6 +12,7 @@ proceed stays in ``consume.py`` and the ask engine.
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 from .. import agent_brief as AB
@@ -57,8 +58,9 @@ def _name_repo(text: str, repo: Path | str) -> str:
     without one, from the agent's own checkout, they answer ``no ask ID`` (Bce739b2ffe). The
     MCP form needs no flag (the server is already bound to one repo). The repo is a path
     ddflow resolved, never agent free text, so it is inserted verbatim here and not through
-    the validated template."""
-    return text.replace("`ddflow ", f"`ddflow --repo {repo} ")
+    the validated template; it is still shell-quoted, because a root containing a space or a
+    shell metacharacter must not split the copyable command into extra arguments."""
+    return text.replace("`ddflow ", f"`ddflow --repo {shlex.quote(str(repo))} ")
 
 
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever

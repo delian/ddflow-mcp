@@ -7,6 +7,7 @@ project template that drops the route is ignored, and the words grant nothing.""
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 
 import pytest
 
@@ -183,6 +184,13 @@ def test_the_route_names_the_repo_the_request_was_filed_under(tmp_path):
     assert f"`ddflow --repo {wt} wait --approval {GOOD}`" in text
     # without a repo the route keeps naming none: the default checkout needs no flag
     assert "--repo" not in H.route(GOOD)
+
+
+def test_the_route_shell_quotes_a_repo_root_with_a_space():
+    """The repo is copied into a command the agent re-runs verbatim: a root containing a space
+    must be quoted or the command parses the second word as a stray argument."""
+    text = H.route(GOOD, repo=Path("/home/agent/My Repo"))
+    assert "`ddflow --repo '/home/agent/My Repo' approvals ask " in text
 
 
 def test_an_unreadable_shipped_template_falls_back_to_the_code_text(monkeypatch):
