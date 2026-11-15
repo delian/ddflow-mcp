@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=9b9d4183ad55 -->
-<details><summary>All 769 knobs across 72 sections</summary>
+<!-- ddflow:begin README/knobs sha=02fa9c9b2c55 -->
+<details><summary>All 779 knobs across 72 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -924,6 +924,8 @@ long default is left to `ddflow config --explain`.
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
 | `baseline.keep` | `14` |  |
+| `baseline.source` | `"recorded"` | `recorded` \| `off` |
+| `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -952,6 +954,9 @@ long default is left to `ddflow config --explain`.
 | `ci.ruff_autofix` | `true` |  |
 | `ci.pins_precheck` | `true` |  |
 | `ci.timeout_s` | `3600` |  |
+| `ci.keep_log` | `"failed"` | `off` \| `failed` \| `always` |
+| `ci.log_max_bytes` | `5000000` |  |
+| `ci.tail_chars` | `4000` |  |
 | `ci.workers` | `"auto"` |  |
 | `ci.min_workers` | `1` |  |
 | `ci.suite_min_workers` | `8` |  |
@@ -1191,6 +1196,10 @@ long default is left to `ddflow config --explain`.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_max_items` | `6` |  |
+| `lanes.chain_max_est_tokens` | `0` |  |
+| `lanes.chain_exclude_globs` | `[]` |  |
+| `lanes.chain_max_rows` | `20` |  |
 | `lease.ttl_s` | `1800` |  |
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
@@ -1375,6 +1384,7 @@ long default is left to `ddflow config --explain`.
 | `pins.parallel` | `4` |  |
 | `pins.progress_s` | `30` |  |
 | `pins.merge_check` | `"fast"` | `fast` \| `all` \| `off` |
+| `pins.refresh_main_ttl_s` | `7200` |  |
 | `pins.baseline_globs` | `[]` |  |
 | `pins.mergiraf` | `false` |  |
 | `pins.mergiraf_globs` | `["*.py"]` |  |
