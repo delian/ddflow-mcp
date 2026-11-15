@@ -46,6 +46,8 @@ def self_rss_kb() -> int:
             pages = f.read().split()
         return int(pages[1]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
     except (OSError, IndexError, ValueError):  # no /proc (non-Linux): the peak is the stand-in
+        if _resource is None:
+            return 0  # no rusage either (Windows): no resident mark to compare against
         return maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
 
 
