@@ -41,6 +41,28 @@ def test_a_full_suite_pass_after_the_merge_lets_the_phase_close(repo):
     assert run_cli(repo, "complete", "P0", "--model", "claude-opus-5")[0] == OK
 
 
+def test_a_ci_run_full_records_the_pass_so_the_phase_closes(repo):
+    """DX-ci-full-mcp-and-scenario: `ddflow ci run --full` itself records the
+    `integration_tests` pass a phase close reads (it is not only `cadence --ran`), so a
+    phase needs no separate call. The MCP `ddflow_ci` `full=true` reaches this same
+    `cirun.run`, which is how a scenario can drive the default close path over MCP."""
+    _phase_with_merged_task(repo)
+    code, _out, err = run_cli(repo, "ci", "run", "--full", "--command", "sh -c true")
+    assert code == OK, err
+    assert run_cli(repo, "complete", "P0", "--model", "claude-opus-5")[0] == OK
+
+
+def test_the_mcp_ci_tool_full_argument_records_the_same_pass(repo):
+    """The MCP `ddflow_ci` tool's `full` argument (action=run) is the `full` of
+    `ci run --full`: it records the pass through `cirun.run`, not a separate path."""
+    from ddflow.api import cirun
+
+    _phase_with_merged_task(repo)
+    out = cirun.ci_tool(repo, action="run", full=True, command="sh -c true")
+    assert out.exit == 0, out.reason
+    assert run_cli(repo, "complete", "P0", "--model", "claude-opus-5")[0] == OK
+
+
 def test_a_pass_older_than_the_last_merge_does_not_count(repo):
     _phase_with_merged_task(repo)
     assert run_cli(repo, "cadence", "--ran", "integration_tests")[0] == OK

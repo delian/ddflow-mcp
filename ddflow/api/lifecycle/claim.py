@@ -24,6 +24,7 @@ from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
+from ...services import reprobundle as RB
 from ...services import tree_bin as TB
 from ...services import waiting as WG
 from ...services.approvals import consume as CN
@@ -352,6 +353,12 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
+    # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
+    # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
+    # `out.data["item"]` is the item actually claimed (the fix task; `claim <bug id>` resolves
+    # to it in the surface before `_claim_once`), the same value the old surface hook used.
+    out = RB.lead_with(out, repo, events, out.data["item"])
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
