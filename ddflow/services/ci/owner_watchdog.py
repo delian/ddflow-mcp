@@ -38,12 +38,6 @@ POLL_S = 0.5
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
-#: The process's own stderr, dup'ed at import time. Loaded as a `-p` plugin this is before
-#: pytest's `fd` capture redirects fd 2, so the reason reaches the caller's stderr; loaded
-#: from a conftest (`pytest_plugins`) the dup is the capture temp file and the reason is dropped
-#: with it on the abrupt exit -- the exit code still ends the run, and the run's own timeout is
-#: the deadline anyway, so the suite stays bounded either way.
-_STDERR = os.dup(2)
 
 
 def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
@@ -66,7 +60,7 @@ def pid_alive(pid: int) -> bool:
         return False
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):
         return False
     except PermissionError:
         return True  # exists but hidden: not killable, and whether it is a zombie is untold
@@ -115,17 +109,31 @@ class _Watchdog:
         self._stop.set()
 
 
-def _abort(reason: str) -> None:
-    """End the process now with the reason recorded: written to the fd ``_STDERR`` saved at
-    import time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same
-    redirected buffer ``os._exit`` would discard before pytest could flush it). The write must
-    not be able to fail before the exit -- a closed stderr pipe raises where a signal would not
-    -- so the ``os._exit`` below always runs. The exit is abrupt on purpose (see the module
-    docstring): the suite cannot outlive this moment by one test."""
+def _save_stderr() -> int | None:
+    """The process's stderr fd, dup'ed now -- at arm time under `pytest_configure`, when fd 2 is
+    still the caller's real stderr (pytest's `fd` capture redirects fd 2 only later, per test, and
+    this dup keeps the real one). None when fd 2 cannot be dup'ed (closed on startup): the reason is
+    simply not written then, the exit code still ends the run. Deferred from import time so a
+    suite loaded with fd 2 closed imports clean (pytest's own capture `dup2`s onto fd 2 and runs)."""
     try:
-        os.write(_STDERR, f"ddflow: {reason}\n".encode())
+        return os.dup(2)
     except OSError:
-        pass
+        return None
+
+
+def _abort(reason: str) -> None:
+    """End the process now with the reason recorded: written to the stderr fd `_save_stderr` dups at
+    arm time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
+    buffer ``os._exit`` would discard before pytest could flush it). The write must not be able to
+    fail before the exit -- a closed pipe raises where a signal would not -- so the ``os._exit``
+    below always runs. The exit is abrupt on purpose (see the module docstring): the suite cannot
+    outlive this moment by one test."""
+    fd = _state["stderr_fd"]
+    if fd is not None:
+        try:
+            os.write(fd, f"ddflow: {reason}\n".encode())
+        except OSError:
+            pass
     os._exit(1)
 
 
@@ -142,11 +150,12 @@ def _handoff() -> _Watchdog | None:
         return None
 
 
-#: The plugin's state: ``active`` is the armed session, or None; a session a test starts inside
-#: the armed session must not arm a second watchdog (the run's own already stands), and ``depth``
-#: is how the outer session's unconfigure knows to leave it alone. A mutable dict, not `global`,
-#: so the hooks mutate state without rebinding a module name.
-_state: dict = {"depth": 0, "active": None}
+#: The plugin's state: ``active`` is the armed session, or None (a session a test starts inside
+#: the armed session must not arm a second watchdog -- the run's own already stands), ``depth`` is
+#: how the outer session's unconfigure knows to leave it alone, and ``stderr_fd`` is the fd
+#: `_save_stderr` dups when the session arms. A mutable dict, not `global`, so the hooks mutate
+#: state without rebinding a module name.
+_state: dict = {"depth": 0, "active": None, "stderr_fd": None}
 
 
 def pytest_configure(config) -> None:
@@ -158,6 +167,7 @@ def pytest_configure(config) -> None:
     watchdog = _handoff()
     if watchdog is None:
         return
+    _state["stderr_fd"] = _save_stderr()
     if reason := abort_reason(watchdog.owner_pid, watchdog.deadline):
         _abort(reason)  # already triggered at startup: end before one test runs
     _state["active"] = watchdog
