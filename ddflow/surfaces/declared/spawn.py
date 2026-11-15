@@ -1,8 +1,9 @@
 """The `spawn` command, declared once: a plan for starting a worker agent (XA-spawn-plan).
 
-Read-only by construction: it starts nothing and claims nothing. The MCP form is the `spawn`
-action of the existing `ddflow_view` family, not a tool of its own (the tools-list budget), and
-only the `all` profile lists it standalone. The verb that runs a worker is XA-spawn-run.
+Read-only by construction: it starts nothing and claims nothing. The MCP form is the `spawn` action of
+the existing `ddflow_admin` family (a wide family the lean profile does not list, so the lean tools list
+does not grow; its 12 arguments would cost the `ddflow_view` family ~1 KB in both the lean and the families
+listings, past the headroom those ratchets leave). The verb that runs a worker is XA-spawn-run.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("spawn",),
         summary="plan how a caller starts a worker agent (harness, model, effort, permissions, budget): exact argv or native call; starts nothing",
         tool="ddflow_spawn",
-        family="ddflow_view",
+        family="ddflow_admin",
         action="spawn",
         wire_shape=(
             ["spawn", "--plan", "--worker", "w", "--model", "m", "--master", "person"],

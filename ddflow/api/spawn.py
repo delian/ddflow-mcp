@@ -72,14 +72,14 @@ def _item_and_brief(repo: Path, st: Any, spec: P.Spec, agent: str) -> tuple[P.It
 
 def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> P.Inputs:
     _log, cfg, st = _load(repo, agent)
-    who, is_agent = _master(master, _env.DEFAULT.snapshot())
+    who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
     item, brief = _item_and_brief(repo, st, spec, agent)
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),
         master=who,
-        caller_agent=is_agent,
+        caller_agent=by_agent,
         remote=_remote(cfg.spawn.where, remote),
         facts=facts,
         binary=(_fs.which(facts.binary) or "") if facts else "",

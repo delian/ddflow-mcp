@@ -21,7 +21,7 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   prints the arguments), `process` (an argv run as a separate process) or `manual` (a printed brief
   for a harness whose facts nobody read). The order tried is `spawn.route_order`.
 - `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
-  (the plan's route is `process`, its binary is on this machine and ddflow is not remote; it
+  (true when the route is `process`, the binary is on this machine and the server is not remote; it
   does not mean an approved run command exists, which is XA-spawn-run), `instruct` is the snippet for the caller
   (`process_argv`, `native_call` or `manual_brief`).
 - `mode`: `spawn` when ddflow could run it here (a person at a local shell, the worker's binary
@@ -35,8 +35,9 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
 - `caps`: children, depth and budget in force; `identity`: the `DDFLOW_AGENT` the worker acts as;
   `claim`: the claim the worker's brief tells it to run first.
 
-Over MCP it is the `spawn` action of `ddflow_view` (no tool of its own), for example
-`ddflow_view action=spawn plan=true worker=kilo model=provider/model item=X1`.
+Over MCP it is the `spawn` action of `ddflow_admin` (the existing admin family, no tool of its own
+in the lean list), for example
+`ddflow_admin action=spawn plan=true worker=kilo model=provider/model item=X1`.
 
 ## Asking by prompt
 

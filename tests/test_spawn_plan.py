@@ -266,7 +266,7 @@ def test_an_unknown_worker_is_refused_with_the_harness_list_call(repo):
     assert code == 3 and "worker_unknown" in out + err and "ddflow harness list" in out + err
 
 
-def test_the_mcp_view_family_action_gives_the_same_plan(repo):
+def test_the_mcp_admin_family_action_gives_the_same_plan(repo):
     cli = json.loads(
         run_cli(
             repo, "spawn", "--plan", "--worker", "kilo", "--model", "m", "--master", "claude",
@@ -276,7 +276,7 @@ def test_the_mcp_view_family_action_gives_the_same_plan(repo):
     got = tool_json(
         rpc_call(
             Server(repo),
-            "ddflow_view",
+            "ddflow_admin",
             action="spawn",
             plan=True,
             worker="kilo",
