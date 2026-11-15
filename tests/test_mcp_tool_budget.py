@@ -113,7 +113,9 @@ def test_byte_and_count_per_profile_are_reported():
     for name in ("lean", "families", "hot+families"):
         assert measured[name]["tools"] == len(profiles.advertised_names(name)), name
     assert (
-        measured["lean"]["bytes"] < measured["families"]["bytes"] < measured["hot+families"]["bytes"]
+        measured["lean"]["bytes"]
+        < measured["families"]["bytes"]
+        < measured["hot+families"]["bytes"]
     )
     assert measured["core"]["bytes"] < measured["standard"]["bytes"] < measured["all"]["bytes"]
     line = budget.reported_line(measured)
@@ -124,6 +126,7 @@ def test_byte_and_count_per_profile_are_reported():
 def test_the_report_never_fails_on_its_own_measuring(monkeypatch):
     """REPORT ONLY (D-mcp-budget-report): a broken measure is a said 'could not be measured',
     never a crash of the caller that reports it."""
+
     def boom(name):
         raise RuntimeError("no registry")
 
