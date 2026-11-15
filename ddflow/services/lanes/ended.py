@@ -86,7 +86,7 @@ MOVES: dict[str, tuple[str, str]] = {
     ),
     MODEL_UNAVAILABLE: (
         "its model or route is gone: retry the item on another model family",
-        "ddflow lanes resume {lane}",
+        "ddflow lanes brief {lane}",
     ),
     CRASH: ("the process failed: read its log, then resume", "ddflow lanes brief {lane}"),
     IDLE_TIMEOUT: (

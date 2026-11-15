@@ -208,7 +208,7 @@ def test_advise_maps_every_class_to_a_move(klass):
     (move,) = LN.advise([ln], None, max_moves=5)
     assert klass in move.text and move.kind == "resume" and lane in move.command
     if klass == "model_unavailable":
-        assert "another model family" in move.text and "resume" in move.command
+        assert "another model family" in move.text and "brief" in move.command
     if klass == "quota_limit":
         assert "at 17" in move.text
 
@@ -300,3 +300,12 @@ def test_a_stopped_session_end_also_takes_the_class():
     (ln,) = LN.build(g.events, st_, cfg, now, plan)
     assert ln.state == S.STOPPED_ENDED and ln.end_class == "quota_limit"
     assert "stopped (quota_limit, item unfinished)" in LN.render_ledger([ln], now)
+
+
+def test_a_record_with_no_limit_or_meaning_prints_dashes_not_none():
+    g = Log()
+    g.add("lane.ended", "X", "supervisor", T0, lane="l", item="X", **{"class": "ok"})
+    (row,) = EN.rows(g.events)
+    assert row["limit"] == "" and row["exit_meaning"] == "" and row["exit_code"] is None
+    text = LN.render_ended([row])
+    assert "None" not in text
