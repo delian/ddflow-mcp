@@ -350,3 +350,61 @@ def test_chains_are_numbered_so_that_every_after_names_a_lower_number():
     assert [c.after for c in plan.chains] == [[], ["c1"]]
     first = plan.as_dict(limit=1)
     assert [c["id"] for c in first["chains"]] == ["c1"] and first["chains_total"] == 2
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_random_queues_keep_every_invariant(seed):
+    """Random dependency graphs with overlapping globs: each item in exactly one chain, no chain
+    over the cut, a reason on every step, `after` naming lower numbers only, and every
+    dependency or overlap between two items ordered (same chain earlier, or an ancestor chain)."""
+    rng = random.Random(seed)
+    names = [f"T{n:02d}" for n in range(rng.randint(8, 40))]
+    pool = ["a/**", "a/b", "a/b/c", "d/e", "d/**", "f", "g/h/**", "g/h/i", "*.md", "z/z"]
+    items = []
+    for n, name in enumerate(names):
+        earlier = names[:n]
+        needs = rng.sample(earlier, min(len(earlier), rng.randint(0, 3))) if earlier else []
+        items.append(
+            _it(
+                name,
+                needs=needs,
+                globs=rng.sample(pool, rng.randint(0, 2)),
+                priority=rng.choice([10, 50, 100]),
+            )
+        )
+    st = _state(*items)
+    cap = rng.choice([1, 2, 3, 6])
+    plan = chains(st, Config(), budget=Budget(max_items=cap))
+    by_id = {c.id: c for c in plan.chains}
+    order = [i for c in plan.chains for i in c.items]
+    assert sorted(order) == sorted(names)
+    chain_of = {i: c for c in plan.chains for i in c.items}
+    anc: dict[str, set[str]] = {}
+
+    def ancestors(cid):
+        if cid not in anc:
+            anc[cid] = set()
+            for a in by_id[cid].after:
+                assert int(a[1:]) < int(cid[1:]), (cid, a)
+                anc[cid] |= {a} | ancestors(a)
+        return anc[cid]
+
+    for c in plan.chains:
+        assert 1 <= len(c.items) <= cap
+        assert all(ln.reasons for ln in c.links)
+        ancestors(c.id)
+    cut = {i.id: i for i in items}
+
+    def before(u, v):
+        cu, cv = chain_of[u], chain_of[v]
+        if cu.id == cv.id:
+            return cu.items.index(u) < cu.items.index(v)
+        return cu.id in ancestors(cv.id)
+
+    for u in items:
+        for d in u.needs:
+            assert before(d, u.id), (d, u.id)
+    for a, b in itertools.combinations(items, 2):
+        if any(globs_overlap(g, h) for g in a.globs for h in b.globs):
+            assert before(a.id, b.id) or before(b.id, a.id), (a.id, b.id)
+    assert cut  # (every item was a candidate)
