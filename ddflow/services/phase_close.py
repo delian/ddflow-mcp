@@ -128,6 +128,13 @@ def close_worked(
     )
     if err is not None:
         return err
+    summary = PC.summary(tasks)
+    forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
+    evidence = (
+        f"closed a worked phase; every DONE task's landing is reflected in {base} "
+        f"({summary['done']} done, {summary['abandoned']} abandoned)"
+        f"{forced}; the phase gate pipeline was recorded unavailable"
+    )
     problems = [PC.non_ancestor(repo, t, base) for t in tasks]
     suite = PS.missing(log.read_all(), st, phase_id)
     if suite:
@@ -141,6 +148,7 @@ def close_worked(
             tasks=len(tasks),
             done=done,
             problems=problems,
+            evidence=evidence if not problems else "",
         )
     if problems:
         numbered = "\n".join(f"  {i}. {p}" for i, p in enumerate(problems, 1))
@@ -151,9 +159,7 @@ def close_worked(
             id=phase_id,
             missing=len(problems),
         )
-    gates = (
-        list(getattr(cfg, "gates", None) and GD.pipeline_for(it, cfg)) if cfg is not None else []
-    )
+    gates = GD.pipeline_for(it, cfg) if cfg is not None else []
     for g in gates:
         log.append(
             "gate.unavailable",
@@ -165,13 +171,8 @@ def close_worked(
                 "by": agent,
             },
         )
-    summary = PC.summary(tasks)
-    forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
-    evidence = (
-        f"closed a worked phase; every DONE task's landing is reflected in {base} "
-        f"({summary['done']} done, {summary['abandoned']} abandoned)"
-        f"{forced}; the phase gate pipeline was recorded unavailable"
-    )
+    if not gates:
+        evidence = evidence.replace("; the phase gate pipeline was recorded unavailable", "")
     log.append(
         "phase.completed",
         phase_id,

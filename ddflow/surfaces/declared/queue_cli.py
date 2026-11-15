@@ -19,11 +19,11 @@ def phase_close_text(out, a) -> str:
         head = f"{d['id']} [dry-run]"
         if d.get("problems"):
             return head + " cannot close yet:\n" + "\n".join(f"  - {p}" for p in d["problems"])
-        return head + f": the check passes for {d['done']} of {d['tasks']} task(s)"
+        return head + f": {d.get('evidence') or 'the check passes'}"
     return (
         f"{d['id']} closed: {d['evidence']}\n"
-        f"  {d['tasks']} task(s) under it keep their state, and the gate pipeline did not "
-        f"run -- `ddflow show {d['id']}` carries the evidence."
+        f"  {d['tasks']} task(s) under it keep their state -- `ddflow show {d['id']}` "
+        f"carries the evidence."
     )
 
 
