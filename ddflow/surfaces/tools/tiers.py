@@ -7,6 +7,7 @@ from typing import Any
 
 from . import DECLARED, TOOLS
 from .profiles import AUTO, DEFAULT_PROFILE, PROFILES, direct_tools, family_tools, profile_note
+from .rare import RARE_TOOLS, rare_of
 
 # -- tool tiers -------------------------------------------------------------------------
 #
@@ -79,10 +80,13 @@ def _declared(tier: str) -> frozenset[str]:
 CORE_TOOLS = _LEGACY_CORE | _declared("core")
 STANDARD_EXTRA_TOOLS = _LEGACY_STANDARD | _declared("standard")
 FULL_ONLY_TOOLS = _LEGACY_FULL | _declared("all")
-DEFAULT_TIER = "all"
+DEFAULT_TIER = "full"
+#: `[mcp].tools = full`: every tool flat, the rarely used ones (`rare.RARE_TOOLS`) included. A
+#: choice beside the tiers, as the profiles are: `all` leaves those out of the list, never out of reach.
+FULL = "full"
 
 
-def tier_tools(tier: str) -> frozenset[str]:
+def tier_tools(tier: str, rare: frozenset[str] = RARE_TOOLS) -> frozenset[str]:
     """The tools of `TOOLS` that `tools/list` advertises at `tier` by their own name; an unknown
     tier advertises everything. A profile also lists family tools, which are not in `TOOLS`."""
     if tier == AUTO:
@@ -93,6 +97,8 @@ def tier_tools(tier: str) -> frozenset[str]:
         return CORE_TOOLS
     if tier == "standard":
         return CORE_TOOLS | STANDARD_EXTRA_TOOLS
+    if tier == "all":
+        return frozenset(TOOLS) - rare
     return frozenset(TOOLS)
 
 
@@ -118,7 +124,13 @@ def resolve_tier(repo: Path) -> str:
     #: A config that cannot be read is the default (`auto`); a value this version does not know
     #: is the newer release's, and lists everything.
     tier = (cfg.mcp.tools if cfg is not None else AUTO).strip().lower() or AUTO
-    return tier if tier in (*TIERS, *PROFILES, AUTO) else DEFAULT_TIER
+    return tier if tier in (*TIERS, *PROFILES, AUTO, FULL) else DEFAULT_TIER
+
+
+def resolve_rare(repo: Path) -> frozenset[str]:
+    """`[mcp].rare_tools` for this repository, read once; the default set when the config cannot
+    be read at all."""
+    return rare_of(_config(repo))
 
 
 def resolve_output_schemas(repo: Path) -> bool:
@@ -128,17 +140,19 @@ def resolve_output_schemas(repo: Path) -> bool:
     return cfg is not None and cfg.mcp.output_schemas == "on"
 
 
-def tier_note(tier: str, *, names: bool = True) -> str:
+def tier_note(tier: str, *, names: bool = True, rare: frozenset[str] = RARE_TOOLS) -> str:
     """What a tier hides and how to widen it. `ddflow_help` carries the names; the handshake
     (paid for on every session) only counts them and points at `ddflow_help`."""
     if tier == AUTO:
         tier = DEFAULT_PROFILE
     if tier in PROFILES:
         return profile_note(tier, len(set(TOOLS) | set(family_tools("families"))))
-    if tier not in TIERS or tier == "all":
+    if tier not in TIERS:
         return ""
-    hidden = sorted(set(TOOLS) - tier_tools(tier))
-    wider = "`standard` or `all`" if tier == "core" else "`all`"
+    hidden = sorted(set(TOOLS) - tier_tools(tier, rare))
+    wider = {"core": "`standard`, `all` or `full`", "standard": "`all` or `full`"}.get(
+        tier, "`full`"
+    )
     head = (
         f"This connection lists the `{tier}` tool tier ({len(TOOLS) - len(hidden)} of "
         f"{len(TOOLS)} tools). The other {len(hidden)} are NOT in `tools/list` but are "
