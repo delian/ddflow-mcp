@@ -3494,6 +3494,33 @@
   },
   "array_schema": null
  },
+ "ddflow_spawn": {
+  "command": "spawn",
+  "schema": "spawn@1",
+  "shape": "object",
+  "payload": [
+   "plan",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "spawn@1"
+    },
+    "plan": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_stacks": {
   "command": "stacks",
   "schema": "stacks@1",

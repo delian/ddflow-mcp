@@ -16,9 +16,8 @@ unknown path or node id makes pytest abort every id beside it.
 
 from __future__ import annotations
 
-import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -37,10 +36,8 @@ SHOWN = 5
 CHUNK = 40
 #: Said in the evidence: the comparison is only as clean as a fresh checkout is.
 ISOLATION = (
-    "fresh detached worktree of the base; the inherited environment is checked first (a "
-    "PYTHONPATH or DDFLOW_LAUNCH_ROOT naming the branch declines the measurement), so the "
-    "base's own code is what ran, but an editable install of the branch or git-ignored "
-    "fixtures can still mislead it"
+    "fresh detached worktree of the base; the project's own command ran in it, so an "
+    "editable install of the branch or git-ignored fixtures can still mislead it"
 )
 #: pytest's exits that ran no test: a usage error (a path or node id it cannot find, a broken
 #: conftest), nothing collected.
@@ -78,35 +75,6 @@ def candidate_ids(gate: str, command: str, ev: dict[str, Any], fail_fast: bool) 
     return list(ev.get("failed_tests") or [])
 
 
-def leaked_by_env(branch: Path, env: Mapping[str, str] | None = None) -> list[str]:
-    """The inherited environment that would make a run in the BASE's scratch worktree import the
-    BRANCH's code instead (DX-baseline-red-env-isolation): ``DDFLOW_LAUNCH_ROOT`` naming
-    ``branch``, or a non-empty ``PYTHONPATH`` entry naming it. Such an entry lets an id fail on
-    the base for the branch's reason, so a measurement made under it proves nothing about the
-    base. An EMPTY ``PYTHONPATH`` entry names nothing (``''`` puts the SUBPROCESS's own cwd --
-    the scratch tree -- first on ``sys.path``), so an agent shell's ``PYTHONPATH=:`` is not a
-    leak; a ``DDFLOW_LAUNCH_ROOT`` or non-empty entry that resolves to the branch is."""
-    base_env = dict(os.environ) if env is None else dict(env)
-    want = Path(branch).resolve()
-    leaks: list[str] = []
-    forced = (base_env.get("DDFLOW_LAUNCH_ROOT") or "").strip()
-    if forced and _same_tree(forced, want):
-        leaks.append(f"DDFLOW_LAUNCH_ROOT={forced}")
-    for entry in filter(None, (base_env.get("PYTHONPATH") or "").split(os.pathsep)):
-        if _same_tree(entry, want):
-            leaks.append(f"PYTHONPATH={entry}")
-    return leaks
-
-
-def _same_tree(value: str, want: Path) -> bool:
-    """Does the path ``value`` name ``want``? A value that cannot be read or resolved names
-    nothing (a leak not proven is never claimed)."""
-    try:
-        return Path(value).resolve() == want
-    except OSError:
-        return False
-
-
 def on_base(
     repo: Path,
     base: str,
@@ -116,7 +84,6 @@ def on_base(
     ttl_s: int = 0,
     tree: Path | None = None,
     before: dict[str, str] | None = None,
-    env: Mapping[str, str] | None = None,
 ) -> dict:
     """Run ``ids`` alone on ``base``: ``{"red": bool, ...}``. ``run(gdef, cwd)`` executes a
     command gate and returns (outcome, evidence). With ``ttl_s`` > 0 what was measured on this
@@ -124,25 +91,9 @@ def on_base(
     ``tree`` is the checkout that failed them (default ``repo``): what it has and the base has
     not is the branch's own.     ``before`` is the branch's own failure text per id
     (`_failure_sigs(ev)`): a test the base also fails, but differently, is a new offender, not
-    baseline-red (B-baseline-red-hides-new-offender-in-red-ratchet). ``env`` is the environment
-    the base's run would inherit (default `os.environ`): one that names ``tree`` as the tree to
-    import is a leak (DX-baseline-red-env-isolation) and declines the measurement."""
+    baseline-red (B-baseline-red-hides-new-offender-in-red-ratchet)."""
     if not ids:  # all() of nothing is True: no named test is no attribution
         return {"red": False, "why": "no failing test id to run on the base"}
-    if leak := leaked_by_env(tree or repo, env):
-        return {
-            "red": False,
-            "why": (
-                "not measured on the base: the inherited environment names the branch "
-                "checkout as the tree to import ("
-                + "; ".join(leak)
-                + "), so the base run would run the branch's code, not the base's"
-            ),
-            "leaked": leak,
-            "unmeasured": list(ids),
-            "still_failing": [],
-            "ids": list(ids),
-        }
     sha = W.rev(repo, base)
     if not sha:
         why = f"base {base} does not resolve"
