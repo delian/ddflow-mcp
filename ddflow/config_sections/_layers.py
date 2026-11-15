@@ -149,6 +149,19 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             continue
         dq = '"""'
         sq = "\x27\x27\x27"
+        if in_array:
+            in_array = _array_depth(in_array, line)
+            if "]" in line:
+                continue
+        if line.startswith("[["):
+            right = line.find("]]")
+            section = line[2:right].replace("!", "").split("#", 1)[0].strip()
+            out.setdefault(section, n)
+            continue
+        if line.startswith("["):
+            section = line[1 : line.find("]")].replace("!", "").split("#", 1)[0].strip()
+            out.setdefault(section, n)
+            continue
         if "=" in line:
             key = line.split("=", 1)[0].strip()
             value = line.split("=", 1)[1].strip()
@@ -161,20 +174,6 @@ def read_toml_lines(path: Path) -> dict[str, int]:
                         in_string = q
                 elif value.startswith("["):
                     in_array = _array_depth(0, value)
-            continue
-        if dq in raw or sq in raw:
-            continue
-        if in_array:
-            in_array = _array_depth(in_array, line)
-            if "]" in line:
-                continue
-        if line.startswith("[["):
-            right = line.find("]]")
-            section = line[2:right].replace("!", "").strip()
-            out.setdefault(section, n)
-        elif line.startswith("["):
-            section = line[1 : line.find("]")].replace("!", "").strip()
-            out.setdefault(section, n)
     return out
 
 
