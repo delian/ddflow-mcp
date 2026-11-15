@@ -714,6 +714,10 @@ exclude_pin_files = true
 chunk_max_tokens = 0
 split_rounds = 2
 degraded_cooldown_s = 3600
+priority_default = []
+gate_order = []
+failover_cooldown_s = 300
+failover_retries = 1
 
 [roles]
 budget_tokens = 600
