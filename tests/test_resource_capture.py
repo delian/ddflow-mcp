@@ -136,6 +136,26 @@ def test_a_cheap_command_in_a_big_process_is_unknown_not_the_parents_peak():
 
 
 @posix_only
+def test_a_child_that_allocates_after_the_parent_freed_its_peak_keeps_its_own_peak():
+    """B37281998f7-ci: fork folds the RESIDENT set, not the peak, into a child's ``ru_maxrss``.
+    Where the parent touched memory earlier and then freed it, its peak stays raised but the
+    resident set drops, so a child that then allocates above the resident set must keep its own
+    peak; comparing against the peak over-masks it to None (the full-suite worker's peak exceeds
+    its resident set, the shape of this file's inside-ci flake)."""
+    if sys.platform != "linux":
+        pytest.skip("the resident set is read from /proc/self/statm, Linux only")
+    held = _touch(300)
+    assert _self_peak_kb() >= 250 * 1024, "premise: the parent's own peak really is raised"
+    del held  # resident set drops to the interpreter's working set; the peak is monotonic
+    r = P.run_shell(f"{_PY} -c '{_BURN}'", timeout_s=60)
+    assert r.ok, r.err
+    res = r.resources
+    assert res is not None and res.source == "wait4"
+    # The child allocated 150 MB of its own above the (now small) resident mark: reported.
+    assert res.maxrss_kb is not None and res.maxrss_kb >= 130 * 1024
+
+
+@posix_only
 def test_a_process_tree_is_attributed_to_the_shell_line():
     line = f"{_PY} -c '{_BURN}' & wait"
     res = P.run_shell(line, timeout_s=60).resources
