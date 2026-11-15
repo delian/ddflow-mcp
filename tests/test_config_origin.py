@@ -21,8 +21,8 @@ def test_origins_names_the_file_and_line_a_key_was_read_from(tmp_path):
     )
     cfg = Config.load(tmp_path, with_origin=True)
     assert cfg.sources["lease.ttl_s"] == "file"
-    assert cfg.origins["lease"] == f"{tmp_path / '.ddflow' / 'config.toml'}:2"
-    assert cfg.origins["approvals"] == f"{tmp_path / '.ddflow' / 'config.toml'}:4"
+    assert cfg.origins["lease.ttl_s"] == f"{tmp_path / '.ddflow' / 'config.toml'}:3"
+    assert cfg.origins["approvals.policy"] == f"{tmp_path / '.ddflow' / 'config.toml'}:5"
 
 
 def test_origin_is_not_parsed_on_a_plain_load(tmp_path):
@@ -32,18 +32,18 @@ def test_origin_is_not_parsed_on_a_plain_load(tmp_path):
     assert cfg.origins == {}  # origin is only line-scanned when requested
 
 
-def test_origin_lines_record_section_headers_only(tmp_path):
-    # `lease.ttl_s = 5` after `[none]` belongs to table `none`, so only its header is a
-    # section: a key under `none` reports `none`'s line, never a phantom top-level `lease`.
+def test_origin_lines_record_each_keys_own_line(tmp_path):
+    # `lease.ttl_s = 5` under `[none]` is the key `none.lease.ttl_s`; its own line is 2,
+    # never a phantom top-level `lease`.
     f = tmp_path / "config.toml"
     f.write_text("[none]\nlease.ttl_s = 5\n")
-    assert read_toml_lines(f) == {"none": 1}
+    assert read_toml_lines(f) == {"none": 1, "none.lease.ttl_s": 2}
 
 
 def test_origin_lines_do_not_trip_on_quoted_or_commented_lines(tmp_path):
     f = tmp_path / "config.toml"
     f.write_text('# key = "x"\n[lease]\nttl_s = 9\n')
-    assert read_toml_lines(f) == {"lease": 2}
+    assert read_toml_lines(f) == {"lease": 2, "lease.ttl_s": 3}
 
 
 def test_origin_lines_handle_replace_and_array_headers_and_multiline_strings(tmp_path):
@@ -51,4 +51,9 @@ def test_origin_lines_handle_replace_and_array_headers_and_multiline_strings(tmp
     f.write_text(
         'blob = """\n[decoy]\n"""\n[gate!]\nx = 1\n[[reviewer]]\nname = "r"\n'
     )
-    assert read_toml_lines(f) == {"gate": 4, "reviewer": 6}
+    assert read_toml_lines(f) == {
+        "gate": 4,
+        "gate.x": 5,
+        "reviewer": 6,
+        "reviewer.name": 7,
+    }

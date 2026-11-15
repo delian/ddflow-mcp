@@ -95,21 +95,21 @@ def read_toml(path: Path) -> dict[str, Any]:
 
 
 def read_toml_lines(path: Path) -> dict[str, int]:
-    """Per-key origin: the line each `[section]` header of ``path`` sits on.
+    """Per-key origin: the line each key's winning value sits on, keyed by the dotted key.
 
-    A line scan, never `tomlkit` (`Config.load`'s fast path must not import it): "origin" is
-    advisory, and what matters is the line of the section a key's value is read from, so a
-    ``section.knob`` key reports its `[section]` line. Three header shapes TOML reads are
-    recognised:
+    ``config show --origin`` prints ``file:line`` per key, so a key reads as its OWN source
+    line, not its section's header. Built by a line scan, never `tomlkit` (the load path
+    must not import it), over the file's structure the way TOML reads it:
 
-    * ``[section]`` / ``[a.b]`` records ``section`` at that line;
-    * ``[table!]`` (CE-layer-stack replace form) records ``table`` -- ``!`` is the marker;
-    * ``[[table]]`` records ``table`` (an array of tables) -- the extra ``[`` is the marker,
-      and a ``#`` comment after the closing bracket is ignored before the name is read.
+    * ``[section]`` / ``[a.b]`` / ``[table!]`` / ``[[table]]`` start a table -- they record
+      the table path at its line (the ``!`` REPLACE and the ``[[` array markers are dropped);
+    * ``knob = value`` under a table records ``section.knob`` at its line; a dotted key under
+      a table records ``section.a.b``; a top-level dotted key records ``a.b``;
+    * a triple-quoted multi-line string's body, and a multi-line array's continuation lines
+      (which begin with ``[`` or ``,`` or ``]`` but are VALUES), never record a key.
 
-    A line inside a triple-quoted multi-line string records nothing -- it is content, never a
-    section. A file that does not parse returns `{}`: the data read already raised or
-    succeeded, and origin is advisory only.
+    A file that does not parse returns `{}`: the data read already raised or succeeded, and
+    origin is advisory only.
     """
     text = Path(path).read_text("utf-8")
     if has_conflict_markers(text):
@@ -117,31 +117,50 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             return {}
         raise ConfigConflict(path)
     out: dict[str, int] = {}
+    section: str | None = None
     in_string: str | None = None
+    in_array: int = 0  # brace depth of a multi-line array value
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if in_string is not None:
             if in_string in raw:
-                in_string = None  # the triple quote that opened here closes here
+                in_string = None
             continue
         dq = '"""'
         sq = "\x27\x27\x27"
         if dq in raw or sq in raw:
             q = dq if dq in raw else sq
             if raw.count(q) >= 2:
-                pass  # opened and closed on this line: nothing to skip
+                pass  # opened and closed here
             else:
                 in_string = q
                 continue
-        if line.startswith("#") or not line.startswith("["):
+        if in_array:
+            in_array += line.count("[") - line.count("]")
+            if "]" not in line:
+                in_array = 0  # last line of the array
+            continue
+        if line.startswith("#") or not line:
             continue
         if line.startswith("[["):
-            name = line.strip("[]").split("#", 1)[0].strip().replace("!", "").split(".", 1)[0].strip()
-            out.setdefault(name, n)
-        else:
-            right = line.find("]")
-            name = line[1:right].replace("!", "").split(".", 1)[0].strip()
-            out.setdefault(name, n)
+            name = line.strip("[]").split("#", 1)[0].strip().replace("!", "")
+            section = name.split(".", 1)[0]
+            out.setdefault(section, n)
+            continue
+        if line.startswith("["):
+            section = line[1 : line.find("]")].replace("!", "").strip()
+            out.setdefault(section, n)
+            continue
+        if "=" in line:
+            key = line.split("=", 1)[0].strip()
+            value = line.split("=", 1)[1].strip()
+            if key:
+                dotted = key
+                if section:
+                    dotted = f"{section}.{key}"
+                out.setdefault(dotted, n)
+                if value.startswith("["):
+                    in_array = value.count("[") - value.count("]")
     return out
 
 
