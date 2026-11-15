@@ -38,7 +38,7 @@ import os
 from pathlib import Path
 
 from ..core.agentname import is_valid
-from .fsio import replace_text
+from .fsio import atomic_write, replace_text
 from .paths import common_dir
 
 #: Under the primary checkout's `.git`.
@@ -179,20 +179,32 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
         for key in keys:
             f = d / key
             if agent:
-                # A record still here names a LIVE process (`_gone` above already
-                # removed the exited ones). If it names a DIFFERENT agent, it is another
-                # lane's declaration on this shared key: overwriting it would silently
-                # re-attribute that lane's leases to us and flag it "RUNNING with no live
-                # lease" (Bf80dab81b4). Refuse this key instead of clobbering it.
-                if f.exists():
+                # A record still here names a LIVE process (`_gone` above already removed
+                # the exited ones). A fresh record is created exclusively, so the FIRST of
+                # two racing declares on one key atomically wins (check and create are one
+                # step). An existing record that names a DIFFERENT agent is another lane's
+                # live declaration on this shared key: overwriting it would silently
+                # re-attribute that lane's leases and flag it "RUNNING with no live lease"
+                # (Bf80dab81b4). Refuse either case instead of clobbering it.
+                d.mkdir(exist_ok=True)
+                tag = scope_marker(scope) + "\n" if scope else ""
+                try:
+                    atomic_write(f, agent + "\n" + tag, exclusive=True, fsync=False)
+                except FileExistsError:
                     holder, _tags = _read(f)
                     if holder and holder != agent:
                         refused.append(f"{key} still identifies {holder!r}")
                         continue
-                d.mkdir(exist_ok=True)
-                tag = scope_marker(scope) + "\n" if scope else ""
-                replace_text(f, agent + "\n" + tag, fsync=False)
+                    replace_text(f, agent + "\n" + tag, fsync=False)
             else:
+                # Withdrawing removes THIS caller's record only: on a shared key the record
+                # may be a DIFFERENT session's, and unlinking it is the same clobber through
+                # the delete path. The scope check a reader uses says whose it is (Bf80dab81b4).
+                if f.exists():
+                    _name, tags = _read(f)
+                    if tags and scope not in tags:
+                        refused.append(f"{key} still identifies {_name!r}")
+                        continue
                 f.unlink(missing_ok=True)
     except OSError as exc:
         return f"not recorded for shell commands: {exc}"

@@ -49,3 +49,15 @@ def test_withdrawing_frees_the_key_for_another_agent(repo, monkeypatch):
     HI.declare(repo, "")  # withdrawn: the key is removed
     assert HI.declare(repo, "buglane2") == ""
     assert HI._read(key_file)[0] == "buglane2"
+
+
+def test_a_withdraw_from_another_session_does_not_delete_its_record(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "lane-x", scope="kilo:ses_a") == ""
+    # A different session withdrawing clears ONLY its own records, not this one.
+    refused = HI.declare(repo, "", scope="kilo:ses_b")
+    assert refused
+    assert "lane-x" in refused
+    assert HI._read(key_file)[0] == "lane-x"
