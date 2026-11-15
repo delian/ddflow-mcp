@@ -28,14 +28,16 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
+from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
 from .scratch import merge_tree
 from .shell import scope_to_diff, tool_missing
 from .types import CONFLICT, Check, Result
 
-_HOOK_LINE = re.compile(r"^(?P<name>.+?)\.{3,}.*?(?P<status>Passed|Failed|Skipped)\s*$")
+_HOOK_LINE = re.compile(r"^(?P<name>\S.*?)\.{3,}.*?\b(?P<status>Passed|Failed|Skipped)\s*$")
 TAIL_CHARS = 4000
+CHECK_DETAIL_CHARS = 2000  #: one failing hook's own output kept as its check detail
 TESTS_FAILED = 1  #: pytest's exit when its tests ran to the end and some failed
 
 
@@ -46,13 +48,38 @@ def _killed(p) -> bool:
 
 
 def parse_checks(output: str) -> list[Check]:
-    """Per-hook results from pre-commit's report ("ruff check ......... Failed")."""
+    """Per-hook results from pre-commit's report ("ruff check ......... Failed").
+
+    A failing hook's ``detail`` is the output pre-commit printed for it -- the lines after
+    its "Failed" line and before the next hook's line -- kept so a red merge's cause can be
+    read back (B-post-merge-ci-failure-carries-no-detail)."""
     checks = []
+    failed: Check | None = None
+    lines: list[str] = []
     for line in output.splitlines():
-        m = _HOOK_LINE.match(line.strip())
-        if m and m["status"] != "Skipped":
-            checks.append(Check(m["name"].strip(), m["status"] == "Passed"))
+        # Hook result lines are flush-left; a hook's own output is indented, so an
+        # indented output line that merely ends in the status word is output, not a boundary.
+        m = _HOOK_LINE.match(line)
+        if m:
+            if failed is not None:
+                failed.detail = _check_detail(lines)
+            failed = None
+            lines = []
+            if m["status"] != "Skipped":
+                check = Check(m["name"].strip(), m["status"] == "Passed")
+                checks.append(check)
+                failed = check if m["status"] == "Failed" else None
+        elif failed is not None:
+            lines.append(line)
+    if failed is not None:
+        failed.detail = _check_detail(lines)
     return checks
+
+
+def _check_detail(lines: list[str]) -> str:
+    """The tail of a failed hook's own output, capped, for its check's ``detail``."""
+    kept = [ln.strip() for ln in lines if ln.strip()]
+    return "\n".join(kept)[-CHECK_DETAIL_CHARS:]
 
 
 def _merge_base(
@@ -110,6 +137,7 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     changed_from: str = "",
     tick: tuple[Callable[[], None], float] | None = None,
     rates: Sequence[float] = (),
+    extra_env: dict[str, str] | None = None,
 ) -> Result:
     """Run the CI command on `ref` merged with `base` (default: the repo's default branch).
     ``timeout_s`` replaces `[ci].timeout_s` for this run when it is positive, and budgets the
@@ -128,7 +156,10 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     the caller renews its lease there (DX-long-op-renew).
 
     ``rates`` is what past runs measured (`admission.measured_rates`), for the decision whether
-    a selected run takes the suite slot; none: the file count decides."""
+    a selected run takes the suite slot; none: the file count decides.
+
+    ``extra_env`` is added to the environment of the command (the failed-first plugin's,
+    `ci.failed_first`), after the merge-range variables."""
     repo = Path(repo)
     cmd, why = (command.strip(), "") if command.strip() else resolve_command(repo, cfg)
     if not cmd:
@@ -160,6 +191,7 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
         full=full,
         for_item=for_item,
         rates=rates,
+        extra_env=extra_env,
     )
 
 
@@ -218,6 +250,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     full,
     for_item,
     rates,
+    extra_env=None,
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -227,7 +260,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    env_extra = _merged_range_env(repo, changed_from)
+    env_extra = {**_merged_range_env(repo, changed_from), **(extra_env or {})}
 
     def plan(tree):
         return _plan(
@@ -244,12 +277,12 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         )
 
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         return plan(tree)
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -393,7 +426,9 @@ def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
     return None
 
 
-def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> str:
+def _stale_pins(
+    tree: Path, cfg: Config, base: str, *, custom: bool = False, repo: Path | None = None
+) -> str:
     """Why the merge result's pinned outputs are stale, or "" (current, none, or not checkable).
 
     A read-only `pins regenerate --check` in the scratch tree, each recipe bounded by
@@ -408,6 +443,10 @@ def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> 
         return ""
     if not rep.stale:  # a run-wide problem beside a stale pin does not hide it
         return ""
+    if repo is not None:  # a pin stale on main, with an owner refreshing it, is not this item's
+        note = precheck_note(repo, cfg, base=base, stale=[p.name for p in rep.stale])
+        if note:
+            return note
     names = ", ".join(p.name for p in rep.stale)
     return (
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "
@@ -611,7 +650,9 @@ def _run_stages(
         if selected:
             _say_what_ran(scope, unran)
         return p, "", spent
-    return _run_test_stages(cfg, tree, scope, budget, used, tick, p, spent, unran, holding_suite)
+    return _run_test_stages(
+        cfg, tree, scope, budget, used, tick, (p, spent), unran, holding_suite, env_extra
+    )
 
 
 def _run_test_stages(
@@ -621,14 +662,15 @@ def _run_test_stages(
     budget: int,
     used,
     tick,
-    p,
-    spent,
+    hooks,
     unran: set[str],
     holding_suite,
+    env_extra=None,
 ):
     """Run the selected-then-always test stages after the hooks passed, and fold the verdict
     into ``scope``. Extracted from `_run_stages` so the stage fan-out stays under the
-    complexity ratchet."""
+    complexity ratchet. ``hooks`` is the hook stage's ``(run, elapsed seconds)``."""
+    p, spent = hooks
     on_tick, tick_s = tick or (None, 0)
     before = p.output
     stages = ((scope.command, "selected"), (scope.always_command, "always"))
@@ -640,7 +682,7 @@ def _run_test_stages(
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env=child_env(cfg, ci=True),
+            env={**child_env(cfg, ci=True), **(env_extra or {})},
             timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,

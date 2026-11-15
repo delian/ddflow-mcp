@@ -244,6 +244,7 @@ __all__ = [
     "install_method",
     "installed_from_index",
     "is_own_dev_tree",
+    "named_launch_root",
     "named_on_pythonpath",
     "normalise_path",
     "own_distribution",
@@ -347,7 +348,9 @@ SYSTEM_TEMP_DIRS: tuple[Path, ...] = (Path("/tmp"), Path("/var/tmp"))  # nosec B
 #: The directory-name prefixes ddflow's `scratch_tree` makes ITS throwaway trees under (its
 #: default and its callers: ddflow/services/ci/scratch.py ``ddflow-ci.``, services/gates/
 #: baseline_red.py ``ddflow-base.``, services/gates/mutation.py ``ddflow-mut.``, api/gates/
-#: _run.py ``ddflow-merged.``, services/onboard_tests.py ``ddflow-baseline-``). A tree carrying
+#: _run.py ``ddflow-merged.``, services/onboard_tests.py ``ddflow-baseline-``) and the pre-push
+#: hook, scripts/ci/pre-push (``ddflow-prepush.``, a detached worktree made with mktemp; its
+#: sibling ``ddflow-prepush-report.`` is a file, never a tree). A tree carrying
 #: one of these is ddflow's own scratch; any other ``ddflow-*`` name made by hand (a detached
 #: worktree such as ``git worktree add --detach /tmp/ddflow-x <sha>``) is a lane's unmerged
 #: code and stays foreign — DETACHED alone is not unique to scratch trees.
@@ -358,6 +361,7 @@ SCRATCH_PREFIXES: tuple[str, ...] = (
     "ddflow-mut.",
     "ddflow-merged.",
     "ddflow-baseline-",
+    "ddflow-prepush.",
 )
 
 
@@ -388,6 +392,23 @@ def named_on_pythonpath(root: Path, env: Env = ENV) -> bool:
         except OSError:
             continue
     return False
+
+
+def named_launch_root(root: Path, env: Env = ENV) -> bool:
+    """Whether ``DDFLOW_LAUNCH_ROOT`` explicitly names ``root``: the launcher declared THIS
+    tree the one to run, on purpose.
+
+    ``PYTHONPATH`` (``named_on_pythonpath``) is the subprocess signal; the same deliberate
+    launch can be declared for an import that came through ``sys.path`` instead — ddflow's own
+    test conftest imports the tree under test that way and names it with this variable, so a
+    test run from a linked worktree is not read as a foreign import (B7eac858333)."""
+    forced = (env.get(_paths.LAUNCH_ROOT_ENV) or "").strip()
+    if not forced:
+        return False
+    try:
+        return Path(forced).resolve() == root.resolve()
+    except OSError:
+        return False
 
 
 def in_checkout_family(start: Path, primary: Path) -> bool:

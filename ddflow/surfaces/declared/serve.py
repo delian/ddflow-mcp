@@ -82,7 +82,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="",
         reason="CLI-only with the rest of `tokens`: the operator's surface",
         call=lambda repo, a, agent: _api().tokens_list(repo, a, agent),
-        payload=("tokens",),
+        payload=("tokens", "notes"),
         render=_text,
         cli=_CLI,
         params=(Param("all", type="boolean", default=False, cli_help="also expired and revoked"),),
