@@ -152,9 +152,9 @@ def h_acked(st: State, ev: Event) -> None:
     """The operator acknowledged an agent's weakening of the record (`def.acked`): the record
     is no longer awaiting acknowledgement. The ack is an operator act and changes no fields."""
     rec = _record(st, ev)
-    # the ack names a DIGEST, the record version it acknowledges; a stale ack of an older
-    # version does not clear a weakening introduced since.
-    if rec.digest == str(ev.data.get("digest") or rec.digest):
+    # the ack names a DIGEST, the record version it acknowledges; a missing digest or a stale
+    # ack of an older version does not clear a weakening introduced since.
+    if str(ev.data.get("digest") or "") == rec.digest and rec.digest:
         rec.weakening = ""
     _envelope(rec, ev, content=False)
     _note(rec, ev)
