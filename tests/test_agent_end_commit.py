@@ -64,7 +64,7 @@ def test_a_fixture_agent_that_stops_mid_way_commits_its_shard_and_names_its_dirt
     assert EC.uncommitted_shards(repo) == [], "the agent's shard is committed at the stop door"
     note = out.data.get("dirty_files", "")
     assert ".ddflow/config.toml" in note, note  # the exact file, by name
-    assert "git add -A && git commit" in note, note  # the exact command
+    assert "git add -- .ddflow/config.toml && git commit" in note, note  # exact, scoped command
     assert _git(repo, "diff", "--cached", "--name-only") == "", "left staging clean"
 
 

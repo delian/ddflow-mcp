@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -88,7 +89,8 @@ _OTHER_NAMED = 3
 def dirty_files_note(repo: Path) -> str:
     """The end-of-run note to a finished agent whose working tree still holds files no door
     commits (its config edits): names them and the exact command to commit them, or "" when
-    there are none. A git refusal is a note, never ""."""
+    there are none. A git refusal is a note, never "". The command is scoped to the listed
+    paths, never `git add -A`: a bare add would stage another agent's shard or edit."""
     listed = dirty_other(repo)
     if listed is None:
         return "could not tell whether the working tree holds uncommitted files: git status failed"
@@ -97,9 +99,10 @@ def dirty_files_note(repo: Path) -> str:
     named = ", ".join(listed[:_OTHER_NAMED]) + (
         ", ..." if len(listed) > _OTHER_NAMED else ""
     )
+    add = " ".join(shlex.quote(p) for p in listed)
     return (
         f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
-        f"take ({named}); commit them with `git add -A && git commit -m 'WIP'`"
+        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP'`"
     )
 
 
