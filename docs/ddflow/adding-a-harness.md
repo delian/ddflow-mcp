@@ -265,3 +265,5 @@ is what fills the descriptor in:
 - [ ] `ddflow/templates/drivers/deltas/<delta>`
 - [ ] `uv run pytest tests/test_harness_conformance.py tests/test_harness_registry.py -k <id>` green
 - [ ] `ddflow pins regenerate`; `ddflow harness show <id>` lists no fact you could have checked; `ddflow harness doctor <id>` shows nothing broken
+
+Once a harness has a private provider block, `ddflow model resolve --harness <id> --route <route> [--model <model>]` shows what it would mean with a given route and model (without `--model`, the route's default served model), with the source and date of each fact (docs/ddflow/model-resolve.md).
