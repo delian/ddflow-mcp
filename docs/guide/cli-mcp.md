@@ -237,6 +237,8 @@ now carries its justification as the `prose_reason` of its declaration in
 ddflow adopt [--agents ...]     install into a project, for one or more agents
 ddflow adopt --refresh-docs     rewrite only the driver docs + rules blocks (doctor says when)
 ddflow init                     create .ddflow/ only
+ddflow constellation [verb]     the manifest of sibling projects: list, add, edit, remove, history, sync
+                                (MCP: `ddflow_admin` action `constellation`; guide: docs/guide/constellation.md)
 
 ddflow phase add <id> [...]     add a phase
 ddflow task add <id> --phase .. add a task

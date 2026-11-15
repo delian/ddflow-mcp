@@ -326,6 +326,7 @@ def _regenerate_tail(
     out = _regenerate_outcome(rep, check, attr_actions)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
+        _spend_deferred(primary, agent, stamp, out)
         out.data["approval"] = stamp
     return out
 
@@ -347,6 +348,23 @@ def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check:
     return O.ok("pins", note=note)
 
 
+def _approval_snapshot(
+    repo: Path, cfg, *, only: str, before: dict[str, str | None]
+) -> dict[str, str | None]:
+    """The snapshot a `pins.regenerate` approval binds: the ``only`` recipe's own files when
+    ``only`` names one (re-recording ANOTHER recipe then leaves this approval valid — B0609df6367),
+    else the whole pin-file set a bare regenerate re-records. ``before`` is that whole set as
+    recorded by the caller, kept verbatim for a bare run so a hand-filed request and the door
+    agree byte for byte; the recipe's own files are re-snapshotted here for a named one."""
+    if not only:
+        return before
+    try:
+        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
+    except ValueError:
+        chosen = None
+    return PW.snapshot(repo, chosen.files) if chosen is not None else before
+
+
 def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
     """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
     unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
@@ -364,7 +382,9 @@ def _regenerate_approval(
     primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
-    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person."""
+    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. The
+    standing rule's answer is deferred: the use is spent only once the recipe has actually
+    re-recorded (Bebbcb8261c)."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
@@ -379,12 +399,28 @@ def _regenerate_approval(
         agent=log.agent_id,
         item=only,
         args={"only": only},
-        state=APCS.pins_state(before),
+        state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
+    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
     return decision.stamp
+
+
+def _spend_deferred(primary: Path, agent: str, stamp: dict, out: O.Outcome) -> None:
+    """Spend a deferred pins `stamp` (`_regenerate_approval` answers the standing rule without
+    spending it) only once a recipe has ACTUALLY re-recorded: a current pin or a refused/failed
+    recipe re-records nothing, so the single use stays available for the retry (Bebbcb8261c). A
+    person's approval is not deferred: it was spent by `operator_gate` the way every other
+    approval is."""
+    if not stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
+        return
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log, stamp["ask"], agent=log.agent_id, verb=PO.PINS_VERB, digest=stamp["digest"]
+    )
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:
