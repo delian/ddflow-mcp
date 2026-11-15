@@ -17,6 +17,7 @@ from typing import Any
 from ...config import Config, csv_list
 from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
+from ...core.textcut import clip_lines
 from ...services.adopt import AGENT_TARGETS
 from ..vocabulary import sources
 
@@ -142,7 +143,6 @@ CONFIGURE_DEFAULTS_MAX_BYTES = 20_000
 def _cut_defaults(text: str) -> str:
     """The packaged `default.toml` over MCP, cut to `CONFIGURE_DEFAULTS_MAX_BYTES` on a line
     boundary, ending in how many lines were left out and the call that prints it whole."""
-    from ...core.textcut import clip_lines
 
     def footer(left_out: int) -> str:
         return (
