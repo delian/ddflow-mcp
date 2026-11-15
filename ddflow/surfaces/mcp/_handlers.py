@@ -343,7 +343,11 @@ class _Handlers:
             structured=self._structured(call.modern)
             and "outputSchema" in _result_declaration(name, spec),
             hint=(
-                (lambda body: _NEXT.hints(name, args, body, self.tier, limit=self._next_limit))
+                (
+                    lambda body: _NEXT.hints(
+                        name, args, body, self.tier, limit=self._next_limit, rare=self.rare
+                    )
+                )
                 if self._next_limit
                 else None
             ),

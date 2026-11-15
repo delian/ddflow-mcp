@@ -7,6 +7,7 @@ from typing import Any
 
 from ddflow.surfaces.registry import properties_schema
 from ddflow.surfaces.tools import TOOLS, families, family_schema
+from ddflow.surfaces.tools.rare import RARE_TOOLS
 
 SURFACES = ("flat", "families", "families_hint")
 
@@ -52,16 +53,20 @@ def hinted_family_tools() -> list[dict[str, Any]]:
             continue
         params = json.loads(json.dumps(fn["function"]["parameters"]))
         used: dict[str, list[str]] = {}
+        owners: dict[str, set[str]] = {}
         needs = []
         for act, tool in fam.members.items():
             for arg in family_schema.member_props(tool):
-                used.setdefault("op" if arg == "action" else arg, []).append(act)
+                key = "op" if arg == "action" else arg
+                used.setdefault(key, []).append(act)
+                owners.setdefault(key, set()).add(tool)
             req = family_schema._requires(tool)  # already by the family's names (op)
             needs.append(f"{act}: {', '.join(req) if req else 'nothing'}")
         for arg, acts in used.items():
-            if (
-                arg not in params["properties"]
-            ):  # a rare tool's optional argument the union leaves out
+            if arg not in params["properties"]:
+                # Only a rare tool's optional argument may be left out of the union
+                # (`[mcp].rare_tools`); any other missing argument is a malformed family.
+                assert owners[arg] <= RARE_TOOLS, f"{name}: {arg} is missing from the union"
                 continue
             prop = params["properties"][arg]
             if len(acts) < len(fam.members):

@@ -206,7 +206,7 @@ ones (the knob `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch
 kill, bug_duplicate, paths, archdeps, the tail the daily loop never reaches; measured as one
 MCP call of 5,826 in the Claude Code transcripts of this repository), and `full` is every tool,
 those included. The same set keeps the OPTIONAL arguments of those tools out of their family's
-union schema (a family action still lists, and takes them), which holds the lean `tools/list`
+union schema (a family action still takes them, and the tool's own `--help` lists them), which holds the lean `tools/list`
 and the start cost inside their byte and token budgets without cutting a description or a
 limit. Move a tool in or out with `ddflow config --set mcp.rare_tools '["ddflow_wait"]'` (or
 `[]` for none, or the `ddflow_configure` MCP tool, or the config file at any layer); every

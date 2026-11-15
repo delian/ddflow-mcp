@@ -133,4 +133,16 @@ def test_the_prose_copies_of_the_rare_set_name_every_default_tool():
     doc = KNOB_DOCS["mcp.rare_tools"]
     for name in section.MCP_RARE_TOOLS:
         assert f'"{name}"' in frag, name
-        assert name.removeprefix("ddflow_") in doc, name
+    shorts = ", ".join(n.removeprefix("ddflow_") for n in section.MCP_RARE_TOOLS)
+    assert shorts in doc, "the knob doc must spell the default list out, in order"
+
+
+def test_a_next_hint_names_no_tool_the_flat_tier_leaves_out_by_the_configured_rare_set():
+    """The next-step hints follow the same rare set as `tools/list`: with `ddflow_merge` made
+    rare, the `all` tier does not list it, so no hint may point at it by name."""
+    from ddflow.surfaces import mcp_next as N
+
+    hint = {"tool": "ddflow_merge", "why": "x", "args_hint": {}}
+    assert N._listed(hint, "all") == hint  # not rare by default
+    assert N._listed(hint, "all", frozenset({"ddflow_merge"})) is None
+    assert N._listed(hint, "full", frozenset({"ddflow_merge"})) == hint  # `full` lists it
