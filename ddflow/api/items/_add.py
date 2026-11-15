@@ -64,7 +64,9 @@ def phase_close(
         return PC.close(log, item, imported=True, agent=agent)
     with log.transaction():
         now = fold(log.read_all(), strict=False)
-        return PC.close_worked(log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent)
+        return PC.close_worked(
+            log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent
+        )
 
 
 def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:

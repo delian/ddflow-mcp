@@ -18,8 +18,10 @@ def phase_close_text(out, a) -> str:
     if d.get("dry_run"):
         head = f"{d['id']} [dry-run]"
         if d.get("problems"):
-            return head + " cannot close:\n" + "\n".join(
-                f"  {i}. {p}" for i, p in enumerate(d["problems"], 1)
+            return (
+                head
+                + " cannot close:\n"
+                + "\n".join(f"  {i}. {p}" for i, p in enumerate(d["problems"], 1))
             )
         return head + f": {d.get('evidence') or 'the check passes'}"
     return (
