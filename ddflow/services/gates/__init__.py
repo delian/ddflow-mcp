@@ -94,6 +94,18 @@ from .failed_gate import (  # noqa: F401
 from .failed_review import failed_review_blockers, unresolved_review_failure  # noqa: F401
 from .hand_approve import approve, record  # noqa: F401
 from .handrecord import hand_record  # noqa: F401
+from .kill_facts import (  # noqa: F401
+    Watch,
+    capturing,
+    child_kill,
+    child_kill_evidence,
+    enabled,
+    owner_alive,
+    sender_facts,
+    supported,
+    terminated_evidence,
+    unknown_sender,
+)
 from .kinds import (  # noqa: F401
     BOILERPLATE,
     EVIDENCE_FORMS,
