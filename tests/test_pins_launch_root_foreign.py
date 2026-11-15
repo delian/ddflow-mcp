@@ -23,6 +23,7 @@ def test_a_launch_root_declared_tree_is_not_refused_as_a_foreign_import(tmp_path
     primary = tmp_path / "primary"
     sandbox = tmp_path / "proj"
     sandbox.mkdir()
+    monkeypatch.delenv("PYTHONPATH", raising=False)  # isolate to the launch-root signal alone
     monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(tree))
     monkeypatch.chdir(sandbox)
     monkeypatch.setattr(PF.I, "foreign_launch_root", lambda: I.ForeignLaunch(tree, primary))
