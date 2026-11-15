@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import time
 from pathlib import Path
 
 from ..infra import git as G
@@ -38,6 +39,68 @@ def uncommitted_shards(repo: Path) -> list[str] | None:
     if entries is None:
         return None
     return sorted(e.path for e in entries if e.path.endswith(".jsonl"))
+
+
+def shard_owner(rel: str) -> str:
+    """The agent a shard belongs to: its file stem, ``<agent>-<cloneid>`` (one writer per
+    shard, `infra.log._tier`). Naming a dirty shard by this is its owner, for `doctor`
+    and the operator digest (DX-agent-end-commit)."""
+    return Path(rel).stem
+
+
+def uncommitted_shards_named(repo: Path) -> list[dict[str, object]] | None:
+    """The event shards git has not committed, each named by OWNER (`shard_owner`) and AGE
+    (whole seconds since the file last changed): what `doctor` and the operator digest
+    print, so a finished or parked agent's left-over shard is traced to who left it and
+    how long ago. None when git could not tell, which is not "none"."""
+    listed = uncommitted_shards(repo)
+    if listed is None:
+        return None
+    now = time.time()
+    out: list[dict[str, object]] = []
+    for rel in listed:
+        try:
+            age = now - (Path(repo) / rel).stat().st_mtime
+        except OSError:
+            age = 0.0
+        out.append({"shard": rel, "owner": shard_owner(rel), "age_s": max(0, int(age))})
+    return out
+
+
+def dirty_other(repo: Path) -> list[str] | None:
+    """Working-tree paths git reports changed that are NOT the event shards or their blobs
+    (those the doors commit): a finished agent's config edits and other files, which no
+    door takes. None when git could not tell, which is not "clean"."""
+    entries = G.status(repo, ".", untracked="all")
+    if entries is None:
+        return None
+    return sorted(
+        e.path
+        for e in entries
+        if not e.path.startswith(EVENTS + "/") and not e.path.startswith(BLOBS + "/")
+    )
+
+
+#: How many dirty files the end-of-run note names before "...".
+_OTHER_NAMED = 3
+
+
+def dirty_files_note(repo: Path) -> str:
+    """The end-of-run note to a finished agent whose working tree still holds files no door
+    commits (its config edits): names them and the exact command to commit them, or "" when
+    there are none. A git refusal is a note, never ""."""
+    listed = dirty_other(repo)
+    if listed is None:
+        return "could not tell whether the working tree holds uncommitted files: git status failed"
+    if not listed:
+        return ""
+    named = ", ".join(listed[:_OTHER_NAMED]) + (
+        ", ..." if len(listed) > _OTHER_NAMED else ""
+    )
+    return (
+        f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
+        f"take ({named}); commit them with `git add -A && git commit -m 'WIP'`"
+    )
 
 
 def split_loose_blobs(repo: Path) -> tuple[list[str], list[str]] | None:
@@ -391,3 +454,17 @@ def commit_at(log, cfg, door: str, reason: str) -> dict[str, str]:
     except Exception as e:
         return {"events_note": f"event log not committed: {e}"}
     return {**({"events_committed": sha} if sha else {}), **({"events_note": note} if note else {})}
+
+
+def end_of_run(log, cfg, reason: str, door: str = "stop") -> dict[str, str]:
+    """The agent's end-of-run step (DX-agent-end-commit): the stop door commit of the event
+    shards, then — at that door alone — the note naming any OTHER file of the agent's still
+    uncommitted in the primary working tree, with the exact command. A finished or parked
+    agent used to leave its shard and its config edits dirty and untraced; the shards are
+    committed and the rest is named. Never raises and never fails the caller."""
+    out = dict(commit_at(log, cfg, door, reason))
+    if door == "stop":
+        note = dirty_files_note(log.root)
+        if note:
+            out["dirty_files"] = note
+    return out

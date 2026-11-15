@@ -42,7 +42,7 @@ Note from the coordinator: {{ note }}
 <!-- section: finish -->
 ## Finish
 
-`ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. Commit messages: short, no Co-Authored-By trailer, no model names.
+`ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. End your run with `ddflow session end` (MCP: `ddflow_session action=end`): it commits your event shard and names any file you left dirty, with the exact command to commit it. Commit messages: short, no Co-Authored-By trailer, no model names.
 <!-- section: forbidden -->
 ## Never
 
