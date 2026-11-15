@@ -262,15 +262,19 @@ def _another_item(state, work_item: str, text: str) -> bool:
 def used(state, rule_id: str, subject: str, work_item: str = "") -> int:
     """How many times ``rule_id`` already approved this subject (item and target); with
     ``work_item`` only the uses recorded for that work item (the pins rule, whose subject is the
-    recipe alone). Fails CLOSED: a use is left out of the count only when its text names ANOTHER
-    work item that exists; a text that names none, or something that is no item, counts against
-    this one, so a drifted text can only make the cap tighter, never unbounded."""
+    recipe alone). A use is SPENT once its effect landed: a policy answer recorded without its
+    spend (`record_policy(consume=False)`, the pins rule: its recipe may refuse to record) does
+    not count here, so a refused or failed recipe leaves the use available (Bebbcb8261c). Fails
+    CLOSED: a use is left out of the count only when its text names ANOTHER work item that
+    exists; a text that names none, or something that is no item, counts against this one, so a
+    drifted text can only make the cap tighter, never unbounded."""
     return sum(
         1
         for r in asks_of(state).values()
         if r["policy"]
         and r["answered_by"] == f"policy:{rule_id}"
         and r["subject"] == subject
+        and r["used"] > 0
         and (not work_item or not _another_item(state, work_item, r["text"]))
     )
 
@@ -311,10 +315,13 @@ def _approved(
     *,
     notify: int = 0,
     work_item: str = "",
+    consume: bool = True,
 ) -> dict[str, Any]:
     """Record a standing-rule answer of ``canon`` (reused by the window rules and the retry rule):
     the request, its `policy:<id>` answer and its single spend, with the stamp the effect event
-    writes. ``notify`` nonzero flags an operator notification on the answer (the retry rule)."""
+    writes. ``consume`` False answers without the spend and flags the stamp ``deferred``: the pins
+    rule spends its use only once the recipe has actually re-recorded (Bebbcb8261c). ``notify``
+    nonzero flags an operator notification on the answer (the retry rule)."""
     ask_id = E.record_policy(
         log,
         cfg,
@@ -327,8 +334,9 @@ def _approved(
         rule_id=rule_id,
         agent=canon.agent,
         notify=notify,
+        consume=consume,
     )
-    return {
+    stamp: dict[str, Any] = {
         "ask": ask_id,
         "approved_by": f"policy:{rule_id}",
         "via": "policy",
@@ -337,6 +345,9 @@ def _approved(
         "proxy": canon.agent,
         "policy": rule_id,
     }
+    if not consume:
+        stamp["deferred"] = True
+    return stamp
 
 
 def person_only_target(it, verb: str, target: str) -> bool:
@@ -350,10 +361,19 @@ def person_only_target(it, verb: str, target: str) -> bool:
 
 
 def _rule_stamp(
-    log, cfg: Config, state, canon: Canon, it, work: str, reason: str, now: float
+    log,
+    cfg: Config,
+    state,
+    canon: Canon,
+    it,
+    work: str,
+    reason: str,
+    now: float,
+    consume: bool = True,
 ) -> dict[str, Any] | None:
     """The stamp of the first enabled `RULES` entry that approves ``canon`` now (``work`` is the
-    pins rule's work item: its canon names a recipe, not an item), or None."""
+    pins rule's work item: its canon names a recipe, not an item), or None. ``consume`` False
+    answers the pins rule without its spend (Bebbcb8261c): the recipe re-records later."""
     # a policy answer is a standing decision: never above L1, never a tier-3 act
     if canon.site.min_level > 1 or canon.site.tier == sites.T3:
         return None
@@ -367,12 +387,19 @@ def _rule_stamp(
         if used(state, rule_id, canon.subject(), work) >= cfg.approvals.policy_max_uses:
             continue
         if rule.when(it, target, cfg):
-            return _approved(log, cfg, canon, reason, rule_id, work_item=work)
+            return _approved(log, cfg, canon, reason, rule_id, work_item=work, consume=consume)
     return None
 
 
 def apply(
-    log, cfg: Config, state, canon: Canon, *, reason: str = "", now: float | None = None
+    log,
+    cfg: Config,
+    state,
+    canon: Canon,
+    *,
+    reason: str = "",
+    now: float | None = None,
+    consume: bool = True,
 ) -> dict[str, Any] | None:
     """The stamp of an enabled rule that approves ``canon`` now, or None (ask a person)."""
     pins = canon.verb == PINS_VERB  # its canon names a recipe, not an item (see `PINS_VERB`)
@@ -380,7 +407,9 @@ def apply(
     if it is None:
         return None
     now = clock.now_utc().timestamp() if now is None else now
-    if stamp := _rule_stamp(log, cfg, state, canon, it, it.id if pins else "", reason, now):
+    if stamp := _rule_stamp(
+        log, cfg, state, canon, it, it.id if pins else "", reason, now, consume
+    ):
         return stamp
     if pins:  # only its own rule answers a regeneration: never the retry threshold
         return None
@@ -410,3 +439,11 @@ def record_auto(log, cfg: Config, canon: Canon, text: str, rule_id: str) -> str:
         agent=canon.agent,
         notify=1,
     )
+
+
+def consume_policy(log, ask_id: str, *, agent: str, verb: str, digest: str) -> None:
+    """Spend a pins-regenerate answer that was recorded WITHOUT its spend (the stamp returned
+    by `_approved(consume=False)` is ``deferred``): the recipe it approved has now actually
+    re-recorded, so the single use is spent here, and a recipe that refused or failed left it
+    unspent for the retry (Bebbcb8261c)."""
+    E.consume_policy(log, ask_id, agent=agent, verb=verb, digest=digest)

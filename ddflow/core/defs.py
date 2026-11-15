@@ -61,7 +61,14 @@ MERGED = "merged"
 STATUSES = (ACTIVE, RETIRED, SUPERSEDED, MERGED)
 
 #: The event kinds, in the order a definition's life usually runs.
-EVENT_KINDS = ("def.recorded", "def.updated", "def.retired", "def.superseded", "def.merged")
+EVENT_KINDS = (
+    "def.recorded",
+    "def.updated",
+    "def.retired",
+    "def.superseded",
+    "def.merged",
+    "def.acked",
+)
 
 
 def key(kind: str, rid: str) -> str:
@@ -116,6 +123,10 @@ class DefRecord:
     #: Every event, oldest first: {"event", "at", "by", "digest", "lamport"} (+ "reason",
     #: "successor" where the event names them).
     history: list[dict[str, Any]] = field(default_factory=list)
+    #: The reason of the latest AGENT weakening not yet acknowledged by the operator, "" when
+    #: there is none (or it was acknowledged with `def.acked`). The write path only sets it on
+    #: an agent's weakening; `show` and `history` surface it as awaiting acknowledgement.
+    weakening: str = ""
 
     @property
     def key(self) -> str:

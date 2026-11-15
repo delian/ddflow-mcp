@@ -1,4 +1,4 @@
-"""The restartable MCP worker (SU-worker-proto): today's `Server` behind `worker_protocol` frames.
+"""The restartable MCP worker (SU-worker-proto): today's `Server` behind `mcpshim.proto` frames.
 
     python -m ddflow.surfaces.worker --repo PATH
 
@@ -8,7 +8,7 @@ fresh `Server` is built for every request (about a millisecond, R-su-worker-stat
 what lets the shim replace the worker under a live connection.
 
 A request that reaches a live worker never goes unanswered (one that arrives after the final
-`bye` is dropped by design, see worker_protocol): a handler that raises is answered with a JSON-RPC internal
+`bye` is dropped by design, see mcpshim.proto): a handler that raises is answered with a JSON-RPC internal
 error, a malformed frame with an `error` frame, and the worker carries on. `drain` finishes
 what runs, refuses anything new, then says `drained` and `bye`.
 """
@@ -24,10 +24,10 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..mcpshim import proto as WP
 from . import ifacedigest as D
 from . import mcp_protocol as protocol
-from . import worker_protocol as WP
-from .mcp import Server
+from .mcp import Server, _snapfast
 from .mcp_upgrade import running_version
 
 #: What `json.dumps` raises for a frame that is not JSON (a set, a cycle, nesting too deep).
@@ -50,7 +50,14 @@ def server_handler(repo: Path) -> Handler:
             srv.protocol = conn["protocol"]
         srv.client_info = dict(conn.get("client_info") or {})
         srv.notify = notify
-        return srv.handle(msg)
+        reply = srv.handle(msg)
+        if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
+            due, srv.snapshot_due = srv.snapshot_due, None
+            try:
+                _snapfast.write_after(srv, due)
+            except Exception:  # a cache that cannot be written never costs the answer
+                pass
+        return reply
 
     return handle
 

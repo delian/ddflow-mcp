@@ -45,7 +45,7 @@ COMMANDS: tuple[Command, ...] = (
             "audit note. Never starts or claims an agent."
         ),
         call=_call,
-        payload=("mode", "free", "limit", "starts", "moves", "text"),
+        payload=("mode", "free", "limit", "starts", "moves", "chains", "text"),
         render=_text,
         params=(
             Param(

@@ -47,6 +47,7 @@ def run_sqlite(root, mode):
         try:
             os.unlink(db + suf)
         except FileNotFoundError:
+            # Cleanup is best-effort: SQLite sidecar files may legitimately not exist yet.
             pass
     c = sqlite3.connect(db)
     c.execute(f"pragma journal_mode={mode}")
@@ -114,10 +115,12 @@ def excl_worker(args):
                 won += 1
             else:
                 tmp = os.path.join(root, f".t-{os.getpid()}-{i}")
-                os.close(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                os.close(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
                 try:
                     os.link(tmp, target)
                 except FileExistsError:
+                    # Expected under contention: another worker already created `target`.
+                    # This worker did not win this round; continue to nlink-based winner check.
                     pass
                 if os.stat(tmp).st_nlink == 2:
                     won += 1  # authoritative on NFS

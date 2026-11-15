@@ -47,6 +47,38 @@ def phase_close(repo: Path, item: str, *, imported: bool = False, agent: str = "
     return PC.close(log, item, imported=imported, agent=agent)
 
 
+def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:
+    """The intake-freeze verdict for a new phase (D-scope-focus-2026-11): the refusal to
+    return verbatim (or `None` to proceed) and the warning to attach when it is only a
+    warning. Bugs and the Now list are never checked here -- they are neither of them a new
+    phase, so `bug found` and `task add` stay outside the freeze."""
+    if cfg.intake.freeze == "off":
+        return None, ""
+    open_tasks = sum(1 for t in st.tasks("") if not t.terminal)
+    if open_tasks < cfg.intake.freeze_at:
+        return None, ""
+    if cfg.intake.freeze == "enforce":
+        return (
+            O.refused(
+                "phase.added",
+                f"{open_tasks} tasks are open, at or above the intake freeze of "
+                f"{cfg.intake.freeze_at}: no new phase until fewer are open -- finish open "
+                f"work under existing phases, or raise the threshold with "
+                f"`ddflow config --set intake.freeze_at <n>` (or turn the check off with "
+                f"`ddflow config --set intake.freeze 'off'`).",
+                id=item,
+                open_tasks=open_tasks,
+                freeze_at=cfg.intake.freeze_at,
+            ),
+            "",
+        )
+    return None, (
+        f"{open_tasks} tasks are open, at or above the intake freeze of "
+        f"{cfg.intake.freeze_at}; {item} was still added (intake.freeze is 'warn'). "
+        f"Set `ddflow config --set intake.freeze enforce` once the freeze should refuse."
+    )
+
+
 def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_add
     repo: Path,
     item: str,
@@ -84,6 +116,9 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         taken = IT.taken(st, item, readd=readd)
         if taken:
             return O.refused("phase.added", taken, id=item)
+        freeze_refusal, freeze_warn = _intake_freeze(st, cfg, item)
+        if freeze_refusal is not None:
+            return freeze_refusal
         # Inside the transaction, against the log as it is NOW: a record another agent
         # filed since `_load` is seen.
         chk = DD.check_add(
@@ -113,7 +148,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
             },
         )
         DD.after_add(log, cfg, item, chk)
-    return O.ok("phase.added", id=item, **chk.data())
+    return O.ok("phase.added", id=item, warning=freeze_warn, **chk.data())
 
 
 def _port_of_lines(st, cfg, port_of: str, wanted: list[str]) -> tuple[list[str], str]:

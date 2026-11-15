@@ -30,3 +30,9 @@ Client table by `clientInfo.name`, plus the 2026-07-28 `subscriptions/listen` op
 
 - SU-worker-proto, SU-shim, SU-digest, SU-upgrade-integration, SU-observe-client-capability and SU-reconnect-fallback implement these.
 - `P-soft-upgrade` stays right after `P-tool-diet`; no dependency changed.
+
+## 4. The shim entry and its fallback (SU-shim)
+
+`ddflow-mcp` is the shim (`ddflow/mcpshim/shim.py`): it holds the client's stdio connection, answers `ping` and, from a fresh interface snapshot, `initialize`, `tools/list` and `prompts/list` without starting a worker, and forwards everything else to a worker child (`python -m ddflow.surfaces.worker`) over the `ddflow.mcpshim.proto` frames. A worker that stops costs the calls it was serving a typed error (`error.data.ddflow.code`: `worker_lost` retry, `worker_unavailable`, `incompatible_worker_proto` restart your agent), never the connection. The limits are the `[mcp]` knobs `shim_restart_max`, `shim_restart_window_s`, `shim_hello_timeout_s`, `shim_drain_timeout_s` and `shim_max_line_bytes`, which the worker writes into the snapshot.
+
+**Fallback to the previous in-process entry**, one line: set `DDFLOW_MCP_SHIM=0` in the MCP server's environment (the client config's `env`), or point the client at `python -m ddflow.surfaces.mcp`. The shim then replaces itself with that entry on the same stdio. Use it if the shim misbehaves with a client; the `ddflow_help` fallback note and `ddflow doctor` name it.

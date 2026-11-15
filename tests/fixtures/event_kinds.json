@@ -246,6 +246,7 @@
    "fields": {
     "checks": ["list"],
     "ok": ["bool"],
+    "output_log": ["str"],
     "sha": ["str"],
     "stage": ["str"],
     "status": ["str"]
@@ -301,6 +302,16 @@
    },
    "v": 1
   },
+  "def.acked": {
+   "fields": {
+    "by": ["str"],
+    "digest": ["str"],
+    "id": ["str"],
+    "kind": ["str"],
+    "provenance": ["dict"]
+   },
+   "v": 1
+  },
   "def.merged": {
    "fields": {
     "digest": ["str"],
@@ -309,7 +320,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -322,7 +334,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -334,7 +347,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "split_into": ["list"]
+    "split_into": ["list"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -346,7 +360,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -358,7 +373,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },

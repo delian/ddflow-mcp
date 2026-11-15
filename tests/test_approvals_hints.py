@@ -7,6 +7,8 @@ project template that drops the route is ignored, and the words grant nothing.""
 from __future__ import annotations
 
 import importlib
+import shlex
+from pathlib import Path
 
 import pytest
 
@@ -169,6 +171,42 @@ def test_the_reviewer_refusal_keeps_a_command_reviewer_off_the_chat_route():
     assert (
         msg.index("ddflow reviewers approve") < msg.index("at the host") < msg.index("--approval")
     )
+
+
+def test_the_route_names_the_repo_the_request_was_filed_under():
+    """Bce739b2ffe: a refusal produced under `--repo WT` must repeat that repo in the
+    `ddflow approvals ask` follow-up. Without it the agent re-runs the ask from its own
+    checkout and gets `no ask Q` -- the request is filed in WT's own event log, reached only
+    by repeating `--repo` (the shipped route named none)."""
+    wt = Path("/worktrees/WT")
+    repo_arg = shlex.quote(str(wt))
+    text = H.route(GOOD, repo=wt)
+    assert f"`ddflow approvals ask {GOOD} --repo {repo_arg}`" in text
+    assert f"`ddflow approvals attest {GOOD} --repo {repo_arg}`" in text
+    assert f"`ddflow wait --approval {GOOD} --repo {repo_arg}`" in text
+    # without a repo the route keeps naming none: the default checkout needs no flag
+    assert "--repo" not in H.route(GOOD)
+
+
+def test_the_route_shell_quotes_a_repo_root_with_a_space():
+    """The repo is copied into a command the agent re-runs verbatim: a root containing a space
+    must be quoted or the command parses the second word as a stray argument."""
+    text = H.route(GOOD, repo=Path("/home/agent/My Repo"))
+    assert f"`ddflow approvals ask {GOOD} --repo '/home/agent/My Repo'`" in text
+
+
+def test_a_route_that_already_names_a_repo_is_not_given_a_second_one():
+    """A project override may itself write `ddflow --repo <x>`; naming the resolved repo must not
+    prepend a second, conflicting `--repo` to that command."""
+    text = H._name_repo("`ddflow --repo /already/named approvals ask " + GOOD + "`", Path("/wt"))
+    assert text.count("--repo") == 1 and "--repo /already/named" in text
+
+
+def test_a_repo_root_containing_a_backslash_is_not_mangled_by_re_sub():
+    """`re.sub` would read a backslash-bearing replacement for escapes; a repo root with a
+    backslash must reach the command as its literal text, never as `\b`/`\r`/`\1`."""
+    text = H._name_repo(f"`ddflow approvals ask {GOOD}`", Path(r"C:\repo"))
+    assert r"C:\repo" in text and "\b" not in text
 
 
 def test_an_unreadable_shipped_template_falls_back_to_the_code_text(monkeypatch):

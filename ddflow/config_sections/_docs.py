@@ -202,6 +202,15 @@ def int_at_least(n: int) -> Callable[[Any], str]:
     )
 
 
+def int_between(lo: int, hi: int) -> Callable[[Any], str]:
+    """The `check=` of an integer knob that must lie from ``lo`` to ``hi``, both included."""
+    return lambda v: (
+        ""
+        if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+        else f"must be an integer from {lo} to {hi}"
+    )
+
+
 def declared_tables() -> tuple[
     dict[str, tuple[str, ...]],
     dict[str, tuple[str, str]],
