@@ -2895,6 +2895,53 @@
   },
   "array_schema": null
  },
+ "ddflow_constellation": {
+  "command": "constellation",
+  "schema": "constellation@1",
+  "shape": "object",
+  "payload": [
+   "rows",
+   "total",
+   "out_of_step",
+   "member",
+   "id",
+   "entries",
+   "recorded",
+   "updated",
+   "restored",
+   "conflicts",
+   "unrestorable",
+   "reason"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "constellation@1"
+    },
+    "rows": {},
+    "total": {},
+    "out_of_step": {},
+    "member": {},
+    "id": {},
+    "entries": {},
+    "recorded": {},
+    "updated": {},
+    "restored": {},
+    "conflicts": {},
+    "unrestorable": {},
+    "reason": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_dispatch": {
   "command": "dispatch",
   "schema": "dispatch@1",
@@ -2905,6 +2952,7 @@
    "limit",
    "starts",
    "moves",
+   "chains",
    "text"
   ],
   "output_schema": {
@@ -2918,6 +2966,7 @@
     "limit": {},
     "starts": {},
     "moves": {},
+    "chains": {},
     "text": {},
     "export_refresh": {},
     "ci": {},
