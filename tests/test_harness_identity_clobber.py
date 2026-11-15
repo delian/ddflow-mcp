@@ -46,8 +46,9 @@ def test_withdrawing_frees_the_key_for_the_same_session_only(repo, monkeypatch):
     key_file = HI._dir(repo) / "424242-99"
 
     assert HI.declare(repo, "lane-x", scope="kilo:ses_a") == ""
-    # The same session's withdraw is provably its own removal.
-    HI.declare(repo, "", scope="kilo:ses_a")
+    # The same session's withdraw is provably its own removal and reports success.
+    assert HI.declare(repo, "", scope="kilo:ses_a") == ""
+    assert not key_file.exists()
     assert HI.declare(repo, "lane-y", scope="kilo:ses_a") == ""
     assert HI._read(key_file)[0] == "lane-y"
 
