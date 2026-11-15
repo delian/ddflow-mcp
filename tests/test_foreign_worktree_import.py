@@ -159,6 +159,24 @@ def test_the_cli_guard_allows_the_callers_own_tree(checkout, monkeypatch):
 
 
 @pytest.mark.real_foreign_guard
+def test_the_cli_guard_allows_the_callers_own_detached_tree(checkout, monkeypatch):
+    """A DETACHED linked worktree the caller stands IN is still their OWN tree: ``W.current``
+    refuses to name it (it has no branch to merge later) but that is no reason to read its own
+    code as another lane's (B8f627bb7fa — ``ddflow`` run from a detached worktree aborts as a
+    foreign import). The on-branch case ``W.current`` names directly; this one is the same
+    membership read from the resolved ancestor chain."""
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import OK
+
+    primary, _tree = checkout
+    lane = primary.parent / "detached-lane"
+    _git(primary, "worktree", "add", "-q", "--detach", str(lane), "HEAD")
+    monkeypatch.setattr(PATHS, "package_parent", lane.resolve)
+    monkeypatch.chdir(lane)
+    assert guard_foreign_launch() == OK
+
+
+@pytest.mark.real_foreign_guard
 def test_the_cli_guard_refuses_a_foreign_tree_and_heals_it(checkout, monkeypatch):
     """Standing in the PRIMARY while importing from a DIFFERENT linked worktree is the
     foreign case this bug records: the guard repoints and refuses instead of running it."""
@@ -314,6 +332,40 @@ def test_a_hand_made_detached_tree_named_like_a_generic_scritch_is_still_foreign
     _git(primary, "worktree", "add", "-q", str(lane), "--detach")
     monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (systmp.resolve(),))
     monkeypatch.setattr(PATHS, "package_parent", lane.resolve)
+    assert I.foreign_launch_root() is not None
+
+
+def test_the_pre_push_hooks_scratch_worktree_is_not_foreign(checkout, monkeypatch, tmp_path):
+    """Beaedd9d7a8: scripts/ci/pre-push runs the suite in a detached worktree made with
+    ``mktemp -d /tmp/ddflow-prepush.XXXXXX``; every ddflow the tests start there was refused as
+    another lane's tree. A tree made the way the hook makes it is ddflow's own scratch."""
+    primary, _tree = checkout
+    systmp = tmp_path / "systmp"
+    systmp.mkdir()
+    scratch = systmp / "ddflow-prepush.abc123"
+    _git(primary, "worktree", "add", "-q", "--detach", str(scratch), "HEAD")
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (systmp.resolve(),))
+    monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+    assert I.foreign_launch_root() is None
+
+
+def test_a_pre_push_named_tree_on_a_branch_or_elsewhere_is_still_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    """The ``ddflow-prepush.`` exemption keeps the scratch checks: a branch checkout, or a
+    tree outside the temp dirs, under that name is a lane's code and stays foreign."""
+    primary, _tree = checkout
+    systmp = tmp_path / "systmp"
+    systmp.mkdir()
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (systmp.resolve(),))
+    on_branch = systmp / "ddflow-prepush.branch"
+    _git(primary, "worktree", "add", "-q", str(on_branch), "-b", "lane-p")
+    monkeypatch.setattr(PATHS, "package_parent", on_branch.resolve)
+    assert I.foreign_launch_root() is not None
+    elsewhere = tmp_path / "lanes" / "ddflow-prepush.abc123"
+    elsewhere.parent.mkdir()
+    _git(primary, "worktree", "add", "-q", "--detach", str(elsewhere), "HEAD")
+    monkeypatch.setattr(PATHS, "package_parent", elsewhere.resolve)
     assert I.foreign_launch_root() is not None
 
 

@@ -126,7 +126,11 @@ def config(out) -> str:
     d = out.data
     lines: list[str] = []
     for row in d.get("rows", []):
-        lines.append(f"{row['key']} = {row['value']!r}   [{row['source']}]")
+        origin = row.get("origin") or ""
+        lines.append(
+            f"{row['key']} = {row['value']!r}   [{row['source']}]"
+            + (f"  ({origin})" if origin else "")
+        )
         if d.get("explain") and row.get("doc"):
             lines += [f"    {ln}" for ln in textwrap.wrap(" ".join(row["doc"].split()), 76)]
     if d.get("path") and not d.get("rows"):

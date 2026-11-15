@@ -47,6 +47,7 @@ def packaged(monkeypatch):
 
     def use(path: Path) -> None:
         monkeypatch.setattr(_packaged, "PACKAGED_DEFAULTS", path)
+        monkeypatch.setattr(_packaged, "PACKAGED_DIR", path.parent / "no-default.d")
         _packaged.packaged.cache_clear()
         _packaged._SAID.clear()
 
@@ -89,6 +90,13 @@ def test_required_gates_stay_stated_once_in_the_gates_section():
     assert data["gates"]["required"] == Config().gates.required
     assert data["gates"]["task_pipeline"] == Config().gates.task_pipeline
     assert data["flow"]["model"] == Config().flow.model
+
+
+def test_the_standards_prompt_names_the_branch_review_base():
+    """`roborev review --branch` in a linked worktree auto-detects the base as origin/main
+    (8640 stale commits) and its job sha is then refused by `--reviewed-sha`; the prompt
+    must name `--base main` so the review runs against the right base (B703e9187e2)."""
+    assert "--base main" in DEFAULT_GATES["standards"].prompt
 
 
 def test_the_file_stays_under_the_size_limit():

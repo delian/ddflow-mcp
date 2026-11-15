@@ -84,6 +84,7 @@ from ..tools.tiers import FULL_ONLY_TOOLS as FULL_ONLY_TOOLS
 from ..tools.tiers import STANDARD_EXTRA_TOOLS as STANDARD_EXTRA_TOOLS
 from ..tools.tiers import TIERS as TIERS
 from ..tools.tiers import resolve_output_schemas as resolve_output_schemas
+from ..tools.tiers import resolve_rare as resolve_rare
 from ..tools.tiers import resolve_tier as resolve_tier
 from ..tools.tiers import tier_note as tier_note
 from ..tools.tiers import tier_tools as tier_tools

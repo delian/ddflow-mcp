@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.surfaces import worker_protocol as WP
+from ddflow.mcpshim import proto as WP
 
 ROOT = Path(__file__).resolve().parents[1]
-GOVERNS = ("ddflow/surfaces/worker.py", "ddflow/surfaces/worker_protocol.py")
+GOVERNS = ("ddflow/surfaces/worker.py", "ddflow/mcpshim/proto.py")
 
 CONN = {
     "protocol": "2025-06-18",
@@ -625,3 +625,51 @@ def test_main_returns_1_when_run_dies_before_any_drain(monkeypatch):
 def test_a_hello_with_a_bad_shim_proto_is_refused_by_negotiate_whatever_else_it_carries():
     frame = WP.decode('{"t":"hello","shim_proto":"bad","worker_proto":1}\n')
     assert WP.negotiate(frame)["code"] == "bad_frame"
+
+
+# ---- the worker writes the interface snapshot the shim serves from (SU-shim) -------------------
+
+
+def test_the_worker_handler_writes_the_snapshot_after_a_live_initialize(tmp_path):
+    import subprocess
+
+    from ddflow.mcpshim import snapshot as S
+    from ddflow.surfaces import worker
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("# adopted\n")
+    handle = worker.server_handler(tmp_path)
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": "wc"}},
+    }
+    reply = handle({"client_info": {"name": "wc"}}, init, lambda f: None)
+    assert reply["result"]["instructions"]
+    snap = S.read(tmp_path)
+    assert snap is not None and snap["client"] == "wc"
+    assert reply["result"]["instructions"].startswith(snap["instructions"])
+
+
+def test_a_snapshot_that_cannot_be_written_never_costs_the_workers_answer(tmp_path, monkeypatch):
+    import subprocess
+
+    from ddflow.surfaces import worker
+    from ddflow.surfaces.mcp import _snapfast
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    def boom(srv, text):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(_snapfast, "write_after", boom)
+    handle = worker.server_handler(tmp_path)
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": "wc"}},
+    }
+    assert handle({"client_info": {"name": "wc"}}, init, lambda f: None)["result"]["instructions"]

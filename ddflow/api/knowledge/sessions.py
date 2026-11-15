@@ -129,7 +129,7 @@ def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "")
         "session.ended",
         session=session,
         self_assessment=assessed.data,
-        **EC.commit_at(log, cfg, "stop", "stop"),
+        **EC.end_of_run(log, cfg, "stop", "stop"),
     )
 
 

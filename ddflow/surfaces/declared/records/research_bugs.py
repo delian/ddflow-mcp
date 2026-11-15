@@ -10,6 +10,8 @@ from ._shared import (
     _answer,
     _api,
     _bug_dedupe_render,
+    _bug_search_render,
+    _bug_status_render,
     file_tasks_call,
     importlib,
 )
@@ -243,6 +245,34 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("bug", "search"),
+        summary="full-text search of bug text (summary, title, scope, globs, tags) to dedupe before filing",
+        tool="ddflow_bug_search",
+        family="ddflow_bug",
+        action="search",
+        tier="standard",
+        description="Case-insensitive full-text search over every recorded bug's summary, title, "
+        "scope, globs and tags. The dedupe-before-filing read: `bug list --match` matches "
+        "only a bug's id or title, so a term that lives in the body alone was invisible and "
+        "an agent guessed, which is how duplicates got filed (B86b90e25b4). Each match names "
+        "the fields that held the text under `matched`. Every bug is searched, open and "
+        "closed: a fixed duplicate is as complete an answer as an open one. Nothing "
+        "matching is the empty answer (exit 0, `rows` []), not 'nothing to do'.",
+        call=lambda repo, a, agent: importlib.import_module("ddflow.api.knowledge").bug_search(
+            repo, a.get("text", "") or ""
+        ),
+        payload=("query", "rows", "total"),
+        render=_bug_search_render,
+        params=(
+            Param(
+                "text",
+                positional=True,
+                help="Text to find in a bug's summary, title, scope, globs or tags (case-insensitive).",
+                cli_help="text to find in a bug's summary, title, scope, globs or tags (case-insensitive)",
+            ),
+        ),
+    ),
+    Command(
         path=("bug", "dedupe"),
         summary="cluster near-duplicate OPEN bugs by symptom + root cause; --apply links the younger ones onto each cluster's canonical",
         tool="ddflow_bug_dedupe",
@@ -279,6 +309,23 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="minimum score to cluster (default: [dedupe].show_floor)",
             ),
         ),
+    ),
+    Command(
+        path=("bug", "status"),
+        summary="how many open bugs: totals by severity and blocked vs unblocked",
+        tool="ddflow_bug_status",
+        family="ddflow_bug",
+        action="status",
+        tier="standard",
+        description="How many bugs are open, counted by severity (critical/high/medium/low/unset), "
+        "and how many of them are blocked (their fix task is blocked or still has unmet needs), "
+        "unblocked, or have no fix task yet. Read-only summary of the bug backlog.",
+        call=lambda repo, a, agent: importlib.import_module("ddflow.api.knowledge.bugs").bug_status(
+            repo
+        ),
+        payload=("open", "severity", "blocked", "unblocked", "no_fix_task"),
+        render=_bug_status_render,
+        wire_shape=(("bug", "status"), {}),
     ),
     Command(
         path=("bug", "duplicate"),

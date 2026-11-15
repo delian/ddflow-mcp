@@ -26,6 +26,7 @@ both.
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import signal
 import subprocess
@@ -34,6 +35,9 @@ from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from . import resources as R
 from .ports import port
+
+#: The signals a run owner may hold blocked while it reads their sender (kill_facts.CAPTURED).
+_OWNER_BLOCKS = ("SIGTERM", "SIGHUP", "SIGINT")
 
 #: Re-exported so callers need only import this module.
 DEVNULL = subprocess.DEVNULL
@@ -84,7 +88,7 @@ def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
     """
     if kwargs.get("input") is None:
         kwargs.setdefault("stdin", subprocess.DEVNULL)
-    return subprocess.run(*args, **kwargs)
+    return subprocess.run(*args, **inherit_unblocked(kwargs))
 
 
 def replace_process(path: str, argv: list[str], env: dict[str, str]) -> None:
@@ -97,6 +101,11 @@ def replace_process(path: str, argv: list[str], env: dict[str, str]) -> None:
 def current_pid() -> int:
     """This process's id (`os.getpid`)."""
     return os.getpid()
+
+
+def parent_pid() -> int:
+    """The id of this process's parent (`os.getppid`): 1 or a subreaper's once it was orphaned."""
+    return os.getppid()
 
 
 def hard_exit(code: int) -> NoReturn:
@@ -113,10 +122,32 @@ def wait_rusage(pid: int) -> tuple[int, Any]:
     return os.WEXITSTATUS(status), ru
 
 
+def inherit_unblocked(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """``kwargs`` for a spawn, plus a ``preexec_fn`` that clears, in the CHILD, the termination
+    signals this thread holds blocked. The run owner blocks them to read their sender
+    (`services.gates.kill_facts`) and a signal mask survives ``exec``: without this every
+    command it starts could not be told to stop. Nothing is added where none of them is
+    blocked here (the normal case: the plain vfork spawn stays), or where the caller passed
+    its own ``preexec_fn``."""
+    if kwargs.get("preexec_fn") is not None or not hasattr(signal, "pthread_sigmask"):
+        return kwargs
+    try:
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    except (OSError, ValueError):
+        return kwargs
+    mine = sorted({getattr(signal, n) for n in _OWNER_BLOCKS if hasattr(signal, n)} & set(blocked))
+    if not mine:
+        return kwargs
+    return {
+        **kwargs,
+        "preexec_fn": functools.partial(signal.pthread_sigmask, signal.SIG_UNBLOCK, mine),
+    }
+
+
 def popen(*args: Any, cls: type = subprocess.Popen, **kwargs: Any) -> subprocess.Popen:
     """`subprocess.Popen` (or ``cls``, a subclass: `resources.MeteredPopen`) with the same default."""
     kwargs.setdefault("stdin", subprocess.DEVNULL)
-    return cls(*args, **kwargs)
+    return cls(*args, **inherit_unblocked(kwargs))
 
 
 @dataclass
@@ -208,13 +239,17 @@ def spawn_shell(
     return subprocess.Popen(
         command,
         shell=True,  # nosec B602 B604 -- the operator's configured shell line
-        cwd=cwd,
-        env=env,
-        stdin=stdin,
-        stdout=stdout,
-        stderr=stderr,
-        text=True,
-        start_new_session=True,
+        **inherit_unblocked(
+            {
+                "cwd": cwd,
+                "env": env,
+                "stdin": stdin,
+                "stdout": stdout,
+                "stderr": stderr,
+                "text": True,
+                "start_new_session": True,
+            }
+        ),
     )
 
 

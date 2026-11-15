@@ -66,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param("explain", type="boolean"),
             Param("filter", default=""),
+            Param("origin", type="boolean"),
             Param(
                 "set",
                 help="edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'",
@@ -126,6 +127,12 @@ COMMANDS: tuple[Command, ...] = (
                 mcp_only=True,
             ),
             Param("filter", help="Only show knobs whose name contains this.", mcp_only=True),
+            Param(
+                "origin",
+                type="boolean",
+                help="With `explain=true`, add each knob's origin (the file and line the winning layer read it from), not only its layer name.",
+                mcp_only=True,
+            ),
             Param(
                 "local",
                 type="boolean",

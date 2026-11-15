@@ -429,3 +429,52 @@ def test_the_stale_rules_remedy_names_the_item_when_the_tree_is_the_items_worktr
     _land(repo, "AGENTS.md", "# rules v2\n")
     code, msg = E.check_drift(repo, _cfg(), here=wt)
     assert code == 1 and "ddflow sync T1 --keep-local" in msg, msg
+
+
+def test_a_reclaimed_salvage_commit_is_not_blocked_for_stale_rules(repo):
+    """B972b7282ce: recovery's 'claim then commit' salvage is refused by the stale_rules
+    block on an ancient fork (main changed .ddflow/rules/*.toml since the fork), so the
+    uncommitted deltas of a crashed holder can never be committed without a full
+    `git merge main` first. A tree whose lease is RE-CLAIMED over a prior holder is
+    preserving work already written, not judging NEW work against stale rules: its
+    salvage commit must land with a warning, not a refusal. A FRESH claim stays blocked.
+    FAILS before the fix: the re-claimed tree stayed refused (code 1)."""
+    import time
+
+    from helpers import items_of
+
+    from ddflow.api import lifecycle as A
+    from ddflow.infra import worktree as W
+
+    run_cli(repo, "init")
+    _config(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        (repo / ".ddflow" / "config.toml").read_text() + "[lease]\nttl_s = 1\ngrace_s = 0\n"
+    )
+    _write(repo, "AGENTS.md", "# rules v1\n")
+    _write(repo, "src/app.py", "x = 1\n")
+    _git(repo, "add", "-A")
+    assert _git(repo, "commit", "-qm", "scaffold", "--no-verify").returncode == 0
+    code, out, err = run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "src/")
+    assert code == 0, out + err
+    assert A.claim(repo, "T1", agent="crashed").ok
+    wt = W.load_path(repo, items_of(repo)["T1"].worktree)
+
+    # main changes the rules after the fork: the tree is now an ancient fork on rules.
+    _land(repo, "AGENTS.md", "# rules v2\n")
+    code, msg = E.check_drift(repo, _cfg(), here=wt)
+    assert code == 1, f"precondition: a stale fresh-claim tree must still be blocked: {msg}"
+
+    # The crashed holder's lease expires, then the tree is re-claimed: the recovery/resume
+    # salvage case (`--force` below is the operator's route over the expired lease).
+    time.sleep(2.2)
+    out = A.claim(repo, "T1", force=True)
+    assert out.ok, f"precondition: the re-claim over the expired lease must land: {out.reason}"
+    code, msg = E.check_drift(repo, _cfg(), here=wt)
+    assert code == 0 and "re-claimed" in msg, msg
+
+    # The FIRST commit after the salvage is the branch's own work (d.ahead > 0) again: the
+    # stale-rules block is restored, so the recovery allowance is one commit, not a bypass.
+    _land(wt, "src/work.py", "y = 2\n")
+    code, msg = E.check_drift(repo, _cfg(), here=wt)
+    assert code == 1 and "re-claimed" not in msg, msg

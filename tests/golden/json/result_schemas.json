@@ -536,7 +536,8 @@
   "schema": "phase_add@1",
   "shape": "object",
   "payload": [
-   "id"
+   "id",
+   "warning"
   ],
   "output_schema": {
    "type": "object",
@@ -545,6 +546,7 @@
      "const": "phase_add@1"
     },
     "id": {},
+    "warning": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2895,6 +2897,53 @@
   },
   "array_schema": null
  },
+ "ddflow_constellation": {
+  "command": "constellation",
+  "schema": "constellation@1",
+  "shape": "object",
+  "payload": [
+   "rows",
+   "total",
+   "out_of_step",
+   "member",
+   "id",
+   "entries",
+   "recorded",
+   "updated",
+   "restored",
+   "conflicts",
+   "unrestorable",
+   "reason"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "constellation@1"
+    },
+    "rows": {},
+    "total": {},
+    "out_of_step": {},
+    "member": {},
+    "id": {},
+    "entries": {},
+    "recorded": {},
+    "updated": {},
+    "restored": {},
+    "conflicts": {},
+    "unrestorable": {},
+    "reason": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_dispatch": {
   "command": "dispatch",
   "schema": "dispatch@1",
@@ -2905,6 +2954,7 @@
    "limit",
    "starts",
    "moves",
+   "chains",
    "text"
   ],
   "output_schema": {
@@ -2918,6 +2968,7 @@
     "limit": {},
     "starts": {},
     "moves": {},
+    "chains": {},
     "text": {},
     "export_refresh": {},
     "ci": {},
@@ -3272,6 +3323,39 @@
   },
   "array_schema": null
  },
+ "ddflow_bug_status": {
+  "command": "bug_status",
+  "schema": "bug_status@1",
+  "shape": "object",
+  "payload": [
+   "open",
+   "severity",
+   "blocked",
+   "unblocked",
+   "no_fix_task"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "bug_status@1"
+    },
+    "open": {},
+    "severity": {},
+    "blocked": {},
+    "unblocked": {},
+    "no_fix_task": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_bug_duplicate": {
   "command": "bug_duplicate",
   "schema": "bug_duplicate@1",
@@ -3397,6 +3481,33 @@
     "notes": {},
     "doctor_note": {},
     "tokens_note": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_spawn": {
+  "command": "spawn",
+  "schema": "spawn@1",
+  "shape": "object",
+  "payload": [
+   "plan",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "spawn@1"
+    },
+    "plan": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

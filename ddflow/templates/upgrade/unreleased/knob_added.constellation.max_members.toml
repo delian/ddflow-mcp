@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "constellation.max_members"
+new = "100"
+why = "The most live members the constellation manifest may hold (CN-manifest)."
+impact = "additive"

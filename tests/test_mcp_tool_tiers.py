@@ -16,6 +16,7 @@ import pytest
 from ddflow.config import MCP_TOOL_TIERS, Config
 from ddflow.surfaces import mcp as M
 from ddflow.surfaces.mcp import TOOLS, Server, _schema
+from ddflow.surfaces.tools.rare import RARE_TOOLS
 from tests.test_mcp_tool_budget import CORE_BUDGET
 
 
@@ -59,18 +60,21 @@ def test_config_and_surface_agree_on_the_tier_names(monkeypatch):
     monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
     assert tuple(MCP_TOOL_TIERS) == tuple(M.TIERS)
     assert (
-        M.DEFAULT_TIER == "all"
-    )  # what a value of a newer release (unknown here) lists: everything
+        M.DEFAULT_TIER == "full"
+    )  # what a value of a newer release (unknown here) lists: everything, the rare tools too
     assert Config().mcp.tools == "auto"  # the lean core unless the client table says otherwise
 
 
-def test_all_is_byte_identical_to_the_unfiltered_list(repo):
+def test_all_is_the_unfiltered_list_less_the_rare_tools_and_full_is_all_of_it(repo, monkeypatch):
     expected = [
         {"name": n, "description": s["description"], "inputSchema": _schema(s)}
         for n, s in sorted(TOOLS.items())
+        if n not in RARE_TOOLS
     ]
     assert _list(repo) == expected
     assert json.dumps(_list(repo)) == json.dumps(expected)
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
+    assert {t["name"] for t in _list(repo)} == set(TOOLS)
 
 
 def test_sizes_core_under_budget_standard_between(repo, monkeypatch):
@@ -99,11 +103,12 @@ def test_config_file_sets_the_tier_and_env_overrides_it(repo, monkeypatch):
 
 
 def test_unknown_tier_is_refused_on_write_but_lists_everything_at_start(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)  # the env knob wins over the file
     with pytest.raises(ValueError, match="core, standard, all"):
         Config.check({"mcp": {"tools": "tiny"}})
     (repo / ".ddflow").mkdir()
     (repo / ".ddflow" / "config.toml").write_text('[mcp]\ntools = "tiny"\n')
-    assert Server(repo).tier == "all"
+    assert Server(repo).tier == "full"
     assert len(_list(repo)) == len(TOOLS)
     # ...and the rest of the server keeps working: the config is not a hard error.
     assert not _call(Server(repo), "ddflow_status").get("isError")
@@ -123,10 +128,16 @@ def test_hidden_tool_is_still_callable_and_named_by_help(repo, monkeypatch):
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ddflow_help"}}
     )["result"]
     text = " ".join(c["text"] for c in helped["content"])
-    assert hidden in text and "`standard` or `all`" in text and "DDFLOW_MCP_TOOLS" in text
+    assert hidden in text and "`standard`, `all` or `full`" in text and "DDFLOW_MCP_TOOLS" in text
 
 
-def test_help_says_nothing_about_tiers_at_all(repo):
+def test_help_names_what_the_all_tier_leaves_out_and_full_says_nothing(repo, monkeypatch):
+    helped = Server(repo).handle(
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ddflow_help"}}
+    )["result"]
+    text = " ".join(c["text"] for c in helped["content"])
+    assert "`all` tool tier" in text and all(t in text for t in RARE_TOOLS)
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
     helped = Server(repo).handle(
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ddflow_help"}}
     )["result"]
@@ -141,7 +152,7 @@ def test_list_changed_stays_false_and_handshake_names_the_tier(repo, monkeypatch
     assert init["capabilities"]["tools"] == {"listChanged": False}
     assert "`core` tool tier" in init["instructions"]
     assert "DDFLOW_MCP_TOOLS" in init["instructions"]
-    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "all")
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
     init = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})[
         "result"
     ]

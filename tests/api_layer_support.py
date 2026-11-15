@@ -183,10 +183,12 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_version_cut": (["version", "cut", "--dry-run"], {"dry_run": True}),
     "ddflow_flow_show": (["flow", "show"], {}),
     "ddflow_promote_status": (["promote", "status"], {}),
+    "ddflow_rule_inventory": (["rule", "inventory"], {}),
     "ddflow_rule_list": (["rule", "list"], {}),
     "ddflow_rule_search": (["rule", "search", "test"], {"query": "test"}),
     "ddflow_rule_sync": (["rule", "sync"], {}),
     "ddflow_rule_show": (["rule", "show", "r-test"], {"id": "r-test"}),
+    "ddflow_session_inbox": (["session", "inbox"], {}),
 }
 # A new command declares its own row (`Command.wire_shape`) instead of editing this table.
 MIGRATED_WIRE_SHAPES.update(

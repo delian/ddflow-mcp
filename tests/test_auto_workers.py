@@ -181,3 +181,31 @@ def test_the_scaling_is_bounded_by_max_run_timeout_s_not_unbounded():
     c.gates.max_run_timeout_s = 10800
     cut = _run_cut(cfg(hi=48))
     assert cut.n < 48 and WK.timeout_for(3600, cut, c) == 10800
+
+
+def test_the_gate_runner_adds_the_suite_wait_budget_to_a_ddflow_ci_command(monkeypatch, tmp_path):
+    """B2efda94671: the queue wait for the host suite lock (`[ci].suite_wait_s`) comes ON TOP of
+    the run's own budget in the wrapping gate's timer, so a run that queued near the gate's limit
+    is not killed before it starts. `--timeout` on the `ddflow ci run` command is the RUN budget
+    (cirun bounds a per-run timeout with it), not the queue wait, so it is never added twice."""
+
+    from ddflow.config import Config
+    from ddflow.services import cmdrunner
+    from ddflow.services.gates import runner as R
+    from ddflow.services.gates.defs import GateDef
+
+    seen: dict = {}
+
+    def fake_run(self, declared, **kw):
+        seen[declared.line] = kw["timeout_s"]
+        return NS(ran=False, reason="stub", kind="", output="", code=None, elapsed_s=0,
+                  waited_s=0)  # fmt: skip
+
+    monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
+    c = Config()
+    ci = GateDef(id="ci", command="ddflow ci run --timeout 3600", timeout_s=3600)
+    pt = GateDef(id="unit_tests", command="pytest -q tests/test_x.py", timeout_s=3600)
+    for g in (ci, pt):
+        R._run_holding_the_suite_lock(g, tmp_path, c, {}, None, 0)
+    assert seen["ddflow ci run --timeout 3600"] == 5400  # run 3600 + suite wait 1800
+    assert seen["pytest -q tests/test_x.py"] == 3600  # not a ci run: unchanged
