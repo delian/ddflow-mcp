@@ -126,6 +126,32 @@ def _matches(it_lease, snap: _Snap | None, now: float) -> bool:
     )
 
 
+def _invariant_list(state, now: float) -> None:
+    """The invariant list the task names, over one folded state (checked after every step).
+
+    - no two live leases overlap on non-shared globs;
+    - a completed item has its required gate satisfied, a passed evidence-required gate
+      carries evidence, and `unavailable` / `partial` is never counted as a pass.
+    """
+    # (1) No two live leases overlap on non-shared globs.
+    live = list(state.active_leases(now, GRACE).items())
+    for i, (a, la) in enumerate(live):
+        for b, lb in live[i + 1 :]:
+            assert not conflicts(la.globs, lb.globs, SHARED), (a, b)
+    # (4) unavailable is never counted as a pass.
+    assert not GateOutcome.UNAVAILABLE.satisfies(True)
+    assert not GateOutcome.UNAVAILABLE.satisfies(False)
+    for it in state.items.values():
+        # (2) A completed item has its required gate satisfied.
+        if it.state == DONE:
+            assert it.gate_satisfied(G, True), it.id
+        # (3) A passed evidence-required gate carries evidence.
+        if it.gate_outcome(G) == "passed":
+            assert it.gates[G].evidence, it.id
+        if it.gate_outcome(G) in ("unavailable", "partial"):
+            assert not it.gate_satisfied(G, True), it.id
+
+
 class LeaseAndGatesMachine(RuleBasedStateMachine):
     """One log: a fixed set of items, leased and released by one clone whose clock skews a
     few seconds, unit_tests recorded and items completed exactly as the writers would.
@@ -224,24 +250,7 @@ class LeaseAndGatesMachine(RuleBasedStateMachine):
             it = state.items.get(tid)
             assert it is not None
             assert _matches(it.lease, self.holdings[tid], now), (tid, it.lease, self.holdings[tid])
-        # (1) No two live leases overlap on non-shared globs.
-        live = list(state.active_leases(now, GRACE).items())
-        for i, (a, la) in enumerate(live):
-            for b, lb in live[i + 1 :]:
-                assert not conflicts(la.globs, lb.globs, SHARED), (a, b)
-        for it in state.items.values():
-            # (2) A completed item has its required gate satisfied.
-            if it.state == DONE:
-                assert it.gate_satisfied(G, True), it.id
-            # (3) A passed evidence-required gate carries evidence.
-            if it.gate_outcome(G) == "passed":
-                assert it.gates[G].evidence, it.id
-        # (4) unavailable is never counted as a pass.
-        assert not GateOutcome.UNAVAILABLE.satisfies(True)
-        assert not GateOutcome.UNAVAILABLE.satisfies(False)
-        for it in state.items.values():
-            if it.gate_outcome(G) in ("unavailable", "partial"):
-                assert not it.gate_satisfied(G, True), it.id
+        _invariant_list(state, now)
 
 
 LeaseAndGatesMachine.TestCase.settings = settings(
