@@ -84,15 +84,19 @@ def _without_venv_bin(path: str, venv: str) -> str:
 
 def _without_active_venv(env: dict[str, str], ambient: Mapping[str, str]) -> dict[str, str]:
     """``env`` without the active-venv pin: `ACTIVE_VENV_VARS` gone, and the activated venv's
-    ``bin``/``Scripts`` directory removed from PATH (an activated venv prepends its bin dir to
-    PATH, so its pip would still repoint the shared editable install with the vars gone). The
-    venv is also read from ``ambient``: `[gates].scrub_env` may already have removed
-    `VIRTUAL_ENV` from ``env`` while the venv's bin is still first on PATH."""
+    ``bin``/``Scripts`` directory removed from every PATH-shaped key (an activated venv
+    prepends its bin dir to PATH, so its pip would still repoint the shared editable install
+    with the vars gone; on Windows the key may be any casing of ``Path``, and more than one
+    case variant can coexist). The venv is also read from ``ambient``: `[gates].scrub_env` may
+    already have removed `VIRTUAL_ENV` from ``env`` while the venv's bin is still first on
+    PATH. This is applied to the already-kept/scrubbed ``env`` and is NOT subject to
+    `keep_env`: `keep_env` subtracts a kept name from the scrub set, never from this safety
+    scrub, so an explicitly kept active-venv variable is still dropped (see `child_env`)."""
     out = {k: v for k, v in env.items() if k not in ACTIVE_VENV_VARS}
     venv = env.get("VIRTUAL_ENV") or ambient.get("VIRTUAL_ENV", "")
-    path_key = next((k for k in out if k in ("PATH", "Path", "path")), "")
-    if venv and path_key:
-        out[path_key] = _without_venv_bin(out[path_key], venv)
+    if venv:
+        for path_key in tuple(k for k in out if k in ("PATH", "Path", "path")):
+            out[path_key] = _without_venv_bin(out[path_key], venv)
     return out
 
 
@@ -167,7 +171,11 @@ def child_env(
 ) -> dict[str, str]:
     """``base`` (default `os.environ`) without the scrubbed variables, `REPO_VARS` and the
     active-venv pin (`ACTIVE_VENV_VARS`), minus the kept ones; under
-    `[gates].scrub_secret_names = on` also without the secret-shaped names."""
+    `[gates].scrub_secret_names = on` also without the secret-shaped names. The active-venv
+    pin is removed LAST, and `keep_env` does not preserve it: that scrub is what stops a
+    worktree's gate from repointing the shared editable install (B682472298e), so a kept
+    `VIRTUAL_ENV` is still dropped. A gate that must run against a pinned venv sets it in
+    `gate.<id>.env` deliberately."""
     gates = cfg.gates if cfg is not None else GatesConfig()
     keep: set[str] = set(gates.keep_env)
     if ci and cfg is not None:

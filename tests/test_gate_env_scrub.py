@@ -16,7 +16,7 @@ from conftest import run_cli
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import gates as G
-from ddflow.services.gateenv import child_env
+from ddflow.services.gateenv import _without_active_venv, child_env
 
 SHOW = 'printf "[%s|%s|%s]" "${DDFLOW_AGENT-unset}" "${DDFLOW_SESSION_ID-unset}" "${KEEPME-unset}"'
 
@@ -50,8 +50,6 @@ def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypat
 
 
 def test_the_active_venv_bin_dir_is_stripped_from_the_gate_path():
-    from ddflow.services.gateenv import _without_active_venv
-
     venv = "/primary/.venv"
     ambient = {
         "VIRTUAL_ENV": venv,
@@ -67,11 +65,36 @@ def test_the_active_venv_bin_dir_is_stripped_from_the_gate_path():
     assert out["KEEP"] == "1"
 
 
+def test_every_path_shaped_key_is_stripped_of_the_venv_bin_dir():
+    venv = "/primary/.venv"
+    out = _without_active_venv(
+        {
+            "VIRTUAL_ENV": venv,
+            "PATH": venv + "/bin" + os.pathsep + "/usr/bin",
+            "Path": venv + "/bin" + os.pathsep + "/usr/bin",
+            "path": venv + "/bin" + os.pathsep + "/usr/bin",
+        },
+        {},
+    )
+    for key in ("PATH", "Path", "path"):
+        assert "/primary/.venv/bin" not in out[key].split(os.pathsep), (key, out[key])
+    assert out["PATH"] == out["Path"] == out["path"] == "/usr/bin"
+
+
+def test_a_kept_active_venv_variable_is_still_scrubbed():
+    """`keep_env` subtracts a kept name from the scrub set, never from the active-venv safety
+    scrub: an explicitly kept `VIRTUAL_ENV` is still dropped, so a worktree's gate cannot
+    repoint the shared editable install (B682472298e)."""
+    cfg = Config()
+    cfg.gates.keep_env = ["VIRTUAL_ENV"]
+    out = child_env(cfg, {"VIRTUAL_ENV": "/primary/.venv", "VIRTUAL_ENV_PROMPT": "(primary)"})
+    assert "VIRTUAL_ENV" not in out
+    assert "VIRTUAL_ENV_PROMPT" not in out
+
+
 def test_the_venv_bin_dir_uses_the_ambient_var_when_scrub_env_removed_it():
     """`[gates].scrub_env` may remove `VIRTUAL_ENV` before the gate env scrub sees it; the
     venv is read from the ambient environment too, so its bin dir still comes off PATH."""
-    from ddflow.services.gateenv import _without_active_venv
-
     ambient = {"VIRTUAL_ENV": "/ambient/.venv"}
     out = _without_active_venv({"PATH": "/ambient/.venv/bin" + os.pathsep + "/bin"}, ambient)
     assert "/ambient/.venv/bin" not in out["PATH"].split(os.pathsep)
