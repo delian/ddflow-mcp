@@ -86,7 +86,7 @@ def read_toml(path: Path) -> dict[str, Any]:
     """The TOML table in ``path``. Raises `ConfigConflict` when it holds merge-conflict
     markers (even where they sit inside a string and the text still parses), else whatever
     `TomlIo.loads` raises for a file that is merely malformed."""
-    text = Path(path).read_text("utf-8")
+    text = Path(path).read_text(encoding="utf-8")
     if has_conflict_markers(text):
         if _tolerate.get():
             return {}
@@ -130,7 +130,7 @@ def read_toml_lines(path: Path) -> dict[str, int]:
     A file that does not parse returns `{}`: the data read already raised or succeeded, and
     origin is advisory only.
     """
-    text = Path(path).read_text("utf-8")
+    text = Path(path).read_text(encoding="utf-8")
     if has_conflict_markers(text):
         if _tolerate.get():
             return {}
