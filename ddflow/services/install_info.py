@@ -244,6 +244,7 @@ __all__ = [
     "install_method",
     "installed_from_index",
     "is_own_dev_tree",
+    "named_launch_root",
     "named_on_pythonpath",
     "normalise_path",
     "own_distribution",
@@ -391,6 +392,23 @@ def named_on_pythonpath(root: Path, env: Env = ENV) -> bool:
         except OSError:
             continue
     return False
+
+
+def named_launch_root(root: Path, env: Env = ENV) -> bool:
+    """Whether ``DDFLOW_LAUNCH_ROOT`` explicitly names ``root``: the launcher declared THIS
+    tree the one to run, on purpose.
+
+    ``PYTHONPATH`` (``named_on_pythonpath``) is the subprocess signal; the same deliberate
+    launch can be declared for an import that came through ``sys.path`` instead — ddflow's own
+    test conftest imports the tree under test that way and names it with this variable, so a
+    test run from a linked worktree is not read as a foreign import (B7eac858333)."""
+    forced = (env.get(_paths.LAUNCH_ROOT_ENV) or "").strip()
+    if not forced:
+        return False
+    try:
+        return Path(forced).resolve() == root.resolve()
+    except OSError:
+        return False
 
 
 def in_checkout_family(start: Path, primary: Path) -> bool:

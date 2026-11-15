@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "constellation.default_name"
+new = "\"default\""
+why = "The constellation a member joins when none is named (CN-manifest); a project may belong to several constellations."
+impact = "additive"
