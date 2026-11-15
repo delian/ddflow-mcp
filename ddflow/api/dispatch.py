@@ -28,6 +28,7 @@ from ..services.swarm import score
 from ..services.swarm.score_config import Weights
 from ._base import _load
 from .briefing import agent_brief as _agent_brief
+from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
@@ -98,19 +99,21 @@ def dispatch(
         }
         for s in starts
     ]
+    lane_plan = lane_chains(st, cfg, p.ready)
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,
         "limit": parallel.limit,
         "starts": rows,
         "moves": move_rows,
-        "text": _render(rows, move_rows),
+        "chains": lane_plan,
+        "text": _render(rows, move_rows, lane_plan["chains"]),
     }
     if mode == "tick":
         log.append(
             "session.note",
             me or "swarm",
-            {"text": _render(rows, move_rows), "source": "dispatch"},
+            {"text": data["text"], "source": "dispatch"},
         )
     return O.ok("dispatch", **data)
 
@@ -123,12 +126,17 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
     return brief.data.get("brief") or "" if not brief.exit else ""
 
 
-def _render(rows: list[dict], moves: list[dict]) -> str:
-    """The human form: one line per start, in order, then the lanes to steer."""
+def _render(rows: list[dict], moves: list[dict], chain_rows: list[dict] | None = None) -> str:
+    """The human form: one line per start, in order, the lanes to steer, then each lane chain
+    of more than one item (`a > b > c`, with the chains it waits for)."""
     lines = [
         f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
         for i, r in enumerate(rows)
     ]
     if moves:
         lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
+    for c in chain_rows or []:
+        if len(c["items"]) > 1 or c["after"]:
+            wait = f"  (after {', '.join(c['after'])})" if c["after"] else ""
+            lines.append(f"chain {c['id']}: {' > '.join(c['items'])}{wait}")
     return "\n".join(lines) if lines else "nothing to start now"

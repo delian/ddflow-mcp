@@ -152,6 +152,17 @@ def instructions(agent: str, item: str, worktree: Path) -> str:
     )
 
 
+def write_instructions(home: Path, text: str) -> Path:
+    """Write the lane's private instruction file under ``home`` and return its path.
+
+    The one writer of that file: the opencode lane and the generic lane's prepare both call it,
+    so the managed-file name lives at this single site (r-reuse-core)."""
+    instr = Path(home) / "ddflow-lane" / "AGENTS.md"
+    instr.parent.mkdir(parents=True, exist_ok=True)
+    fsio.atomic_write(instr, text, mode=0o600)
+    return instr
+
+
 def mcp_entry(
     repo: Path,
     agent: str,
@@ -267,9 +278,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
         return ep
-    instr = home / "ddflow-lane" / "AGENTS.md"
-    instr.parent.mkdir(parents=True, exist_ok=True)
-    fsio.atomic_write(instr, instructions(agent, item, worktree), mode=0o600)
+    instr = write_instructions(home, instructions(agent, item, worktree))
     _merge_config(ep.config, mcp_entry(repo, agent, mcp_command, worktree=worktree), instr)
     opts = lane_options(cfg or Config())
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH

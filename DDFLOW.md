@@ -68,6 +68,12 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-everything-configurable**: No hard-coded tunables: every tunable value is a knob, settable four ways, logged
   - Globs: ddflow/**
   - Priority: 90
+- **r-feature-four-ways**: Every feature is configurable four ways by the user: prompt to the agent, one low-surface MCP command, CLI, config file
+  - Globs: ddflow/**
+  - Priority: 90
+- **r-precedence-configurable**: The order of authority between rules, decisions, goals, policies, agents and user prompts is configurable, tighten-only, and defaults to today's order
+  - Globs: ddflow/**
+  - Priority: 90
 
 ### Locking
 
@@ -116,6 +122,12 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-no-shell**: No shell needed: every command and acceptance works over MCP and chat; a shell-less server instructs the agent what to run
   - Globs: ddflow/**, integrations/**
   - Priority: 90
+- **r-prompt-only-operation**: The user may have no filesystem or shell: every interaction must be completable by prompt alone, asked ergonomically, never blocking the control loop
+  - Globs: ddflow/**, integrations/**
+  - Priority: 90
+- **r-remote-instructs-local**: ddflow may run remote or in a container with no filesystem: it instructs the agent to run the local toolkit, and there is one source of truth
+  - Globs: ddflow/**, integrations/**
+  - Priority: 90
 - **r-reuse-core**: Reuse the shared core: search before writing, never implement the same behaviour twice
   - Globs: ddflow/**, integrations/**
   - Priority: 90
@@ -140,6 +152,12 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-operator-attention**: Ask the operator once, with a recommended default, the exact approval text, and record the answer as a decision
   - Globs: ddflow/**
   - Priority: 100
+
+### Records
+
+- **r-record-parity**: Every record kind has the same capabilities through one core engine: create, edit, append, filter, modify, delete, search, expose, context
+  - Globs: ddflow/**
+  - Priority: 90
 
 ### Reimpl
 
@@ -185,3 +203,9 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 
 - **r-task-phase-needs-wave**: Every task has a phase, stated dependencies and a wave tag
   - Priority: 100
+
+### Verification
+
+- **r-never-trust-reports**: A report is a claim: verify it by an independent read of the state before relying on it or relaying it
+  - Globs: ddflow/**
+  - Priority: 95
