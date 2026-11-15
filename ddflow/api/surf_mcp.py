@@ -21,7 +21,6 @@ interpreter that has none.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import time
@@ -31,6 +30,7 @@ from typing import Any
 from ..config import Config
 from ..core import progress as PR
 from ..core.model import State, fold
+from ..infra import fsio
 from ..infra.log import EventLog
 from ..services import adopt as AD
 from ..services import companions as CO
@@ -83,11 +83,9 @@ def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> Non
     path = repo / ".ddflow" / "local" / "mcp_clients.jsonl"
     line = json.dumps(row, sort_keys=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+") as fh:  # the lock makes check-then-append one step across servers
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        fh.seek(0)
-        if line not in fh.read().splitlines():
-            fh.write(line + "\n")
+    with fsio.file_lock(fsio.lock_path_for(path), 5.0):  # check-then-append is one step
+        if not path.exists() or line not in path.read_text(encoding="utf-8").splitlines():
+            fsio.append_line(path, line)
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:
