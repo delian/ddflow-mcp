@@ -49,3 +49,4 @@
 {"agent":"foc-intake","data":{"by":"foc-intake","digest":"78f6d8c6e501c2a9aed0a967a2cf56ee39c4fcd7eeef46d7b5cbcf5b4e3bc2c6","id":"Q48c184bfb3","verb":"pins.regenerate"},"id":"e0132649a6fbd729d50443caa","kind":"ask.consumed","lamport":204309,"schema":1,"subject":"Q48c184bfb3","ts":"2026-11-15T09:49:04.105183Z"}
 {"agent":"foc-intake","data":{"at":1794736215.4264243,"holder":"foc-intake"},"id":"ecdc50a91809b5abeac641c4d","kind":"lease.renewed","lamport":204316,"schema":1,"subject":"FOC-intake-freeze","ts":"2026-11-15T09:50:15.637955Z"}
 {"agent":"foc-intake","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ebab672b3275e95d088a0bc99","kind":"cadence.ran","lamport":204317,"schema":1,"subject":"recall_recheck:FOC-intake-freeze","ts":"2026-11-15T09:50:22.183070Z"}
+{"agent":"foc-intake","data":{"gate":"ci"},"id":"e719685c1cabb69d6c5e9fd94","kind":"gate.started","lamport":204319,"schema":1,"subject":"FOC-intake-freeze","ts":"2026-11-15T09:50:48.276000Z"}
