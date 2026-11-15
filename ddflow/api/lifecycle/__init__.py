@@ -30,7 +30,7 @@ and cost something:
 from __future__ import annotations
 
 from .brief import brief
-from .checkpoint import checkpoint
+from .checkpoint import checkpoint  # noqa: F401
 from .claim import callers_tree, claim
 from .complete import abandon, block, complete, fold, remove, unblock  # noqa: F401
 from .heartbeat import heartbeat, release
