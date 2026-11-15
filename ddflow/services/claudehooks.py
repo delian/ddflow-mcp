@@ -306,22 +306,17 @@ def hook_drift_lines(repo: Path, adopted: set[str]) -> list[str]:
     A hook whose settings file could not be read is not counted as missing: it is unknown,
     which `harness doctor` reports separately. Empty when every managed hook is current."""
     running = running_version()
-    lines: list[str] = []
-    for agent in ("claude", "gemini"):
-        if agent not in adopted:
-            continue
-        drifted = [
-            h
-            for h in HOOKS
-            if h.agent == agent
-            and (state_spec(repo, h)[0] is False or stale(repo, h) or stale_stamp(repo, h))
-        ]
-        if drifted:
-            lines.append(
-                f"{len(drifted)} harness hook(s) older than ddflow {running} or missing "
-                f"(ddflow hooks install --harness {agent})"
-            )
-    return lines
+    drifted = [
+        h for h in HOOKS if h.agent in adopted and drift_state(repo, h) in ("older", "missing")
+    ]
+    counts: dict[str, int] = {}
+    for h in drifted:
+        counts[h.agent] = counts.get(h.agent, 0) + 1
+    return [
+        f"{n} harness hook(s) older than ddflow {running} or missing "
+        f"(ddflow hooks install --harness {agent})"
+        for agent, n in sorted(counts.items())
+    ]
 
 
 def stale(repo: Path, h: HookSpec) -> bool:
