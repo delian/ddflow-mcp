@@ -53,3 +53,12 @@ class CadenceConfig:
         doc="How many mid-work lesson re-scorings one item may cause before it goes quiet. 0 is no cap. A small number keeps the reminder occasional rather than a nag; the interval `recall_recheck_s` still bounds how fast it can run.",
         check=int_at_least(0),
     )
+    unproven_since: str = knob(
+        "2026-10-20",
+        doc="Phases created on or after this calendar date (YYYY-MM-DD) that have had zero completions in `unproven_window_days` are listed by `ddflow cadence` as unproven, each carrying a review-by date (created + `unproven_window_days`) so the operator reviews the list. The default is the baseline date of decision D-scope-focus-2026-11 at which new phases must prove themselves or come up for review. Report only: nothing is abandoned or merged by the listing.",
+    )
+    unproven_window_days: int = knob(
+        30,
+        doc="The trailing window in days in which zero completions under a phase marks it unproven (`ddflow cadence`), and the offset that sets its review-by date. A phase created after `unproven_since` with no task completed under it in this many days is listed, once per phase, with `review-by = created + unproven_window_days`.",
+        check=int_at_least(1),
+    )
