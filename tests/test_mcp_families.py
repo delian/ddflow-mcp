@@ -178,7 +178,9 @@ def test_the_whole_families_surface_is_much_smaller_than_the_flat_one():
     # description clause and enum value; the list measures 56,774 with them.
     # 59_000 (raised, B92ab2d8f54): the view family grew again (ddflow_perf joined);
     # the list measures 58,178 on main.
-    assert fams + singles < 59_000
+    # 60_000 (raised, CO-phase-close): ddflow_phase_close gained --base and --dry-run args
+    # (the worked door); the list measures 59,232 with them.
+    assert fams + singles < 60_000
 
 
 def _flat(tool):
