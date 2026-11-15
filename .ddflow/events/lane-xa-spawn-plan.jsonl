@@ -149,3 +149,4 @@
 {"agent":"lane-xa-spawn-plan","data":{"at":1794701470.3183227,"holder":"lane-xa-spawn-plan"},"id":"ef89e8a4fc6ced640da51ccf6","kind":"lease.renewed","lamport":202746,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T00:11:10.501485Z"}
 {"agent":"lane-xa-spawn-plan","data":{"at":1794701672.9100938,"holder":"lane-xa-spawn-plan"},"id":"ebd685987f8934506e990c2bf","kind":"lease.renewed","lamport":202761,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T00:14:33.362594Z"}
 {"agent":"lane-xa-spawn-plan","data":{"at":1794702044.805192,"holder":"lane-xa-spawn-plan"},"id":"e8b2e815052c842ef3f3c825e","kind":"lease.renewed","lamport":202779,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T00:20:44.987347Z"}
+{"agent":"lane-xa-spawn-plan","data":{"at":1794702574.1438208,"holder":"lane-xa-spawn-plan"},"id":"e1114baece263272bf5c31033","kind":"lease.renewed","lamport":202811,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T00:29:34.537347Z"}
