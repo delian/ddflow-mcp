@@ -314,6 +314,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             used,
             False,
             env_extra,
+            klass=klass,
         )
         return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
 
