@@ -1,0 +1,152 @@
+"""Suite-side watchdog: end the pytest session when its `ddflow ci run` owner is gone or past
+the run's overall deadline (DX-ci-suite-owner-watchdog).
+
+`ddflow ci run` runs the project's pytest in a child process. The child normally dies with its
+owner, but a suite orphaned by a watcher that could not start -- or a run that somehow outlives
+the process-group kill -- keeps running for hours and loads the host (`ddflow doctor` names it).
+The run hands the suite two facts in the environment:
+
+* ``DDFLOW_CI_OWNER_PID`` -- the pid of the `ddflow ci run` process;
+* ``DDFLOW_CI_DEADLINE`` -- a ``time.monotonic()`` instant past which the run is over.
+
+This module is also a pytest plugin (`tests/conftest.py` registers it). When BOTH variables are
+present it polls the pid and the deadline on a daemon thread and ends the session the moment the
+owner is gone or the deadline has passed. The per-test ``--timeout`` does not bound the whole
+run; the deadline does. Stdlib only, because it runs in whatever interpreter the project's tests
+use, and it does nothing without the handoff env: a plain ``pytest`` in a developer's shell is
+never subject to a deadline it was not given. The abort is ``os._exit`` after the reason is
+written to stderr: a graceful ``pytest.exit`` raised on the poll thread would die in that thread
+and leave the suite running, where ``os._exit`` cannot.
+
+``monotonic`` is the same steady clock across the processes of one boot, so the deadline the run
+writes and the instant the suite compares agree without any clock discipline between them.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+#: The pid of the `ddflow ci run` process that owns the suite.
+OWNER_PID_VAR = "DDFLOW_CI_OWNER_PID"
+#: The overall deadline as a ``time.monotonic()`` instant (same clock across a boot's processes).
+DEADLINE_VAR = "DDFLOW_CI_DEADLINE"
+#: Poll period of the watchdog thread: bounds how long an orphaned suite runs before it notices.
+POLL_S = 0.5
+#: The reason written for each trigger; a failing check's cause must be readable (never an exit
+#: code alone).
+OWNER_GONE = "the ddflow ci run that owns this suite is gone"
+DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
+#: The process's own stderr, dup'ed at import time (before pytest's `fd` capture redirects fd 2,
+#: when it would swallow the reason into a buffer a later ``os._exit`` discards before flushing).
+_STDERR = os.dup(2)
+
+
+def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
+    """The two environment variables that arm the suite's watchdog for one run.
+
+    ``deadline`` is a ``time.monotonic()`` instant; ``owner_pid`` defaults to this process's pid
+    (the `ddflow ci run` that hands the deadline over is the owner). ``repr`` of the float keeps
+    the value exact across the process boundary."""
+    return {
+        OWNER_PID_VAR: str(os.getpid() if owner_pid is None else owner_pid),
+        DEADLINE_VAR: repr(float(deadline)),
+    }
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with ``pid`` exists. `kill(pid, 0)` probes without signalling; the entry
+    a zombie keeps still answers it, which is right here -- reaped is what matters, not zombie."""
+    if pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def deadline_passed(deadline: float, now: float | None = None) -> bool:
+    """Whether the run's overall deadline has passed at ``now`` (default the monotonic now)."""
+    return (time.monotonic() if now is None else now) >= float(deadline)
+
+
+def abort_reason(owner_pid: int, deadline: float, now: float | None = None) -> str:
+    """Why the suite must end now: the owner gone, the deadline passed, or "" while it runs on."""
+    if not pid_alive(owner_pid):
+        return f"{OWNER_GONE} (pid {owner_pid})"
+    if deadline_passed(deadline, now):
+        return DEADLINE_PAST
+    return ""
+
+
+class _Watchdog:
+    """One armed session: the handoff it was given and the thread that keeps watching it."""
+
+    def __init__(self, owner_pid: int, deadline: float) -> None:
+        self.owner_pid = owner_pid
+        self.deadline = deadline
+        self._stop = threading.Event()
+
+    def run(self) -> None:
+        while not self._stop.wait(POLL_S):
+            if reason := abort_reason(self.owner_pid, self.deadline):
+                _abort(reason)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def _abort(reason: str) -> None:
+    """End the process now with the reason recorded: written to the fd ``_STDERR`` saved at import
+    time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
+    buffer ``os._exit`` would discard before pytest could flush it). The exit is abrupt on purpose
+    (see the module docstring): the suite cannot outlive this moment by one test."""
+    os.write(_STDERR, f"ddflow: {reason}\n".encode())
+    os._exit(1)
+
+
+def _handoff() -> _Watchdog | None:
+    """The watchdog the environment arms, or None: absent or unparseable is NOT an error, it is a
+    run ddflow did not hand this suite, and the suite goes unwatched rather than crash."""
+    raw_pid = os.environ.get(OWNER_PID_VAR)
+    raw_deadline = os.environ.get(DEADLINE_VAR)
+    if raw_pid is None or raw_deadline is None:
+        return None
+    try:
+        return _Watchdog(int(raw_pid), float(raw_deadline))
+    except ValueError:
+        return None
+
+
+#: The plugin's state: ``active`` is the armed session, or None; a session a test starts inside
+#: the armed session must not arm a second watchdog (the run's own already stands), and ``depth``
+#: is how the outer session's unconfigure knows to leave it alone. A mutable dict, not `global`,
+#: so the hooks mutate state without rebinding a module name.
+_state: dict = {"depth": 0, "active": None}
+
+
+def pytest_configure(config) -> None:
+    """Arm the watchdog when ddflow handed the suite to it; stand down otherwise and in any
+    nested session (a ``pytest.main`` a test of the run starts)."""
+    _state["depth"] += 1
+    if _state["active"] is not None:
+        return
+    watchdog = _handoff()
+    if watchdog is None:
+        return
+    if reason := abort_reason(watchdog.owner_pid, watchdog.deadline):
+        _abort(reason)  # already triggered at startup: end before one test runs
+    _state["active"] = watchdog
+    threading.Thread(target=watchdog.run, name="ddflow-owner-watchdog", daemon=True).start()
+
+
+def pytest_unconfigure(config) -> None:
+    """Stop the watchdog when its own session ends; a nested session's unconfigure leaves it."""
+    _state["depth"] = max(_state["depth"] - 1, 0)
+    if _state["depth"] == 0 and _state["active"] is not None:
+        _state["active"].stop()
+        _state["active"] = None
