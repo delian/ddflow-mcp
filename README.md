@@ -881,8 +881,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=28f6d93eb8a9 -->
-<details><summary>All 808 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=1a318dd41571 -->
+<details><summary>All 813 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1303,6 +1303,11 @@ long default is left to `ddflow config --explain`.
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
+| `mcp.shim_restart_max` | `3` |  |
+| `mcp.shim_restart_window_s` | `60.0` |  |
+| `mcp.shim_hello_timeout_s` | `30.0` |  |
+| `mcp.shim_drain_timeout_s` | `30.0` |  |
+| `mcp.shim_max_line_bytes` | `16777216` |  |
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
