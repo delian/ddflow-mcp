@@ -11,7 +11,7 @@ from typing import Any
 
 from ..config_sections import SECTION_MODULES  # noqa: F401 -- imports every section
 from ..config_sections._docs import KNOB_DOCS, RENAMED, SECTION_CLASSES
-from ..config_sections._layers import layer_path, read_toml
+from ..config_sections._layers import layer_path, read_toml, read_toml_lines
 from ..config_sections.export import _export_table_problem, export_table_keys
 from ..config_sections.schedule import ORDER_PIN, SIGNALS, merge_pin, merge_signals
 from ._coerce import _coerce_layer_knob
@@ -260,8 +260,6 @@ class Config(_SectionFields):
         The line map is READ-ONLY and lazy: it parses the file a second time with `tomlkit`
         only when origin output is asked for, so the fast data path stays on `tomllib`.
         """
-        from ..config_sections._layers import read_toml_lines
-
         for sec, line in read_toml_lines(path).items():
             self.origins[sec] = f"{path}:{line}"
 

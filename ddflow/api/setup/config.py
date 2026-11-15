@@ -118,6 +118,15 @@ def _default_layer(cfg, edit: ConfigEdit) -> str:
     return "local" if CW.machine_local_tables(_extra_keys(cfg), tables) else "file"
 
 
+def _with_origins(cfg, rows, origin: bool):
+    """``rows`` with each row's ``origin`` (file:line) added from ``cfg.origins``."""
+    if not origin:
+        return rows
+    for row in rows:
+        row["origin"] = cfg.origins.get(row["key"].partition(".")[0], "")
+    return rows
+
+
 def configure(
     repo: Path, edit: ConfigEdit | None = None, *, agent: str = "", approval: str = ""
 ) -> O.Outcome:
@@ -237,10 +246,7 @@ def configure(
     if edit.filter:
         explained = [(k, v, s, d) for k, v, s, d in explained if edit.filter in k]
     rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
-    if edit.origin:
-        for row in rows:
-            sec = row["key"].partition(".")[0]
-            row["origin"] = cfg.origins.get(sec, "")
+    rows = _with_origins(cfg, rows, edit.origin)
     out = O.ok(
         "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
     )
