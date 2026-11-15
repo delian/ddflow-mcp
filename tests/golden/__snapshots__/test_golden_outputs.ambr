@@ -2574,6 +2574,29 @@
           Seconds after which an entry of the registry whose owner is gone (a dead
           process) or whose shared result nobody can still be waiting for is removed.
           At least 1.
+      intake.freeze = 'warn'   [default]
+          What `phase add` does while `freeze_at` or more tasks are open (D-scope-
+          focus-2026-11): 'warn' adds the phase and names the count and how to end the
+          freeze, so the operator sees the intake is over the threshold without a day-
+          one refusal; 'enforce' refuses the phase, naming the next step (finish
+          enough open work to fall under `freeze_at`, or raise it); 'off' leaves the
+          check off. Ships in 'warn' (r-safe-by-{default} names the default in the
+          decision; the operator confirms enforce). Bugs and the Now list are not
+          phases, so `bug found` and `task add` are never frozen. An organisation can
+          lock it in its shared config. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'enforce', the
+          strictest (a phase is refused while open tasks are at or above the
+          threshold); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      intake.freeze_at = 1500   [default]
+          The number of open tasks at or above which `phase add` is refused (or
+          warned, per `freeze`): no new phases until fewer than this are open, each
+          phase still taking a named user, a falsifier and a kill date (D-scope-
+          focus-2026-11). Bugs and the Now list are excepted as `freeze` says. Default
+          1500. An organisation can override and lock the threshold for every clone; 0
+          is refused as invalid -- `freeze = 'off'` is how the check is turned off,
+          not a silent threshold.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
