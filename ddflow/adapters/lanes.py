@@ -118,6 +118,12 @@ class LaneStatus:
     detail: str = ""
 
 
+#: `LaneStatus.detail` when a lane ended by itself with exit 0 but never emitted a ``settled``
+#: event: an exit 0 that produced no result, not a success (Bda514554ae). Both drivers that build
+#: a ``LaneStatus`` set it, so the status can tell a settled success from silence.
+NO_RESULT_DETAIL = "exited 0 without a settled event"
+
+
 @runtime_checkable
 class LaneHandle(Protocol):
     id: str
