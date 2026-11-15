@@ -109,13 +109,85 @@ def diff_fence(diff: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+_HUNK_HEAD = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
+
+
+def _hunk_range(start: int, count: int) -> str:
+    """A git ``@@`` side: ``start`` alone when ``count`` is 1, else ``start,count``."""
+    return str(start) if count == 1 else f"{start},{count}"
+
+
+def _line_deltas(line: str) -> tuple[int, int]:
+    """(old, new) lines ``line`` counts in a hunk: an addition is new only, a removal old
+    only, a ``\\ No newline`` marker neither, and anything else (context) is one of each."""
+    first = line[:1]
+    if first == "+":
+        return 0, 1
+    if first == "-":
+        return 1, 0
+    if first == "\\":
+        return 0, 0
+    return 1, 1
+
+
+def _split_hunk(hunk: str, budget: int) -> list[str]:
+    """One hunk (its ``@@`` header line first) split at line boundaries into sub-hunks no
+    longer than ``budget`` chars, each carrying a recomputed ``@@`` range. A hunk whose
+    header is not a git range comes back whole: there is no correct way to renumber it.
+
+    A single hunk is the one shape `split_diff` could not make smaller: a new file of one
+    hunk, or one edit block larger than a chunk. Sending it whole let one 12 KB file
+    exhaust a reviewer's 64000 reasoning tokens (DX-reviewer-chunk-truncation).
+    """
+    if budget <= 0 or "\n" not in hunk:
+        return [hunk]
+    first, body = hunk.split("\n", 1)
+    m = _HUNK_HEAD.match(first.rstrip("\n"))
+    if not m:
+        return [hunk]
+    tail = m.group(5)
+    old_start = int(m.group(1))
+    new_start = int(m.group(3))
+    # Each sub-hunk's own ``@@`` header is paid out of the chunk budget, so a body split
+    # to this room stays under it once the header is prepended.
+    room = budget - len(first) - 8
+    lines = body.splitlines(keepends=True)
+    groups: list[list[str]] = [[]]
+    size = 0
+    for ln in lines:
+        if groups[-1] and size + len(ln) > room:
+            groups.append([])
+            size = 0
+        groups[-1].append(ln)
+        size += len(ln)
+    if len(groups) == 1:
+        return [hunk]
+    out: list[str] = []
+    old_used = new_used = 0
+    for group in groups:
+        old = new = 0
+        for ln in group:
+            oo, nn = _line_deltas(ln)
+            old += oo
+            new += nn
+        out.append(
+            f"@@ -{_hunk_range(old_start + old_used, old)} +{_hunk_range(new_start + new_used, new)}"
+            f" @@{tail}\n" + "".join(group)
+        )
+        old_used += old
+        new_used += new
+    return out
+
+
 def split_diff(diff: str, max_chars: int) -> list[str]:
     """Chunk a diff, **splitting by file first**.
 
     Hunk-splitting a multi-file diff produces parts missing their ``diff --git``
     preamble, which is a silently wrong diff rather than a smaller one -- the reviewer
     then reasons about a change to a file it cannot name. Only within one file's diff,
-    and only when that single file exceeds the budget, do we split by hunk.
+    and only when that single file exceeds the budget, do we split by hunk; a single
+    hunk larger than the budget is split by line, so no chunk outgrows what the model
+    can reason about.
     """
     if len(diff) <= max_chars:
         return [diff] if diff.strip() else []
@@ -136,13 +208,22 @@ def split_diff(diff: str, max_chars: int) -> list[str]:
         hunks = [h for h in re.split(r"(?m)^(?=@@ )", f[len(header) :]) if h]
         current = header
         for h in hunks:
+            if len(header) + len(h) > max_chars:
+                # A single hunk larger than a chunk on its own: split its body by line.
+                if current != header:
+                    pieces.append(current)
+                    current = header
+                pieces.extend(header + sub for sub in _split_hunk(h, max_chars - len(header)))
+                continue
             if current != header and len(current) + len(h) > max_chars:
                 pieces.append(current)
                 current = header
             current += h
-        # Always: with no hunk at all (a large rename or mode change) the section is
-        # sent whole -- it used to be dropped, unreviewed and unreported.
-        pieces.append(current)
+        # Sent whole when it grew beyond the bare header, or when there was no hunk at
+        # all (a large rename or mode change, once dropped and so unreviewed): a bare
+        # header must never go out alone (B779270c994).
+        if not hunks or current != header:
+            pieces.append(current)
 
     # Pack small pieces back up, so request count follows diff SIZE rather than file
     # count -- a change touching forty tiny files should not be forty requests.
