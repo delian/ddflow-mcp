@@ -1511,7 +1511,7 @@
   ],
   1,
   "",
-  "that edit would break the config: unknown config section [nosuch]. Known sections: adapters, agent, approvals, baseline, bugs, cadence, chore, ci, companions, constellation, dedupe, digest, docs, enforce, eta, evaluation, export, fasttrack, flow, gates, govern, grants, handoff, health, hooks, ids, importer, lanes, lease, lessons, locks, log, loops, mcp, memory, merge, merge_queue, metrics, naming, notify, output, perf_metrics, pins, plan, premerge, prices, prompts, quality, quota, rag, records, reinstruct, release, resultcache, review, roles, rules, schedule, self_assessment, sensitivity, session, slo, store, suites, swarm, triggers, upgrade, upstream_gh, verify, wait, waves, worktree\n"
+  "that edit would break the config: unknown config section [nosuch]. Known sections: adapters, agent, approvals, baseline, bugs, cadence, chore, ci, companions, constellation, dedupe, digest, docs, enforce, eta, evaluation, export, fasttrack, flow, gates, govern, grants, handoff, health, hooks, ids, importer, inflight, lanes, lease, lessons, locks, log, loops, mcp, memory, merge, merge_queue, metrics, naming, notify, output, perf_metrics, pins, plan, premerge, prices, prompts, quality, quota, rag, records, reinstruct, release, resultcache, review, roles, rules, schedule, self_assessment, sensitivity, session, slo, smoke, store, suites, swarm, triggers, upgrade, upstream_gh, verify, wait, waves, worktree\n"
  ],
  [
   [
@@ -1531,7 +1531,7 @@
   ],
   1,
   "",
-  "appending this would break the config: unknown config section [nosuch]. Known sections: adapters, agent, approvals, baseline, bugs, cadence, chore, ci, companions, constellation, dedupe, digest, docs, enforce, eta, evaluation, export, fasttrack, flow, gates, govern, grants, handoff, health, hooks, ids, importer, lanes, lease, lessons, locks, log, loops, mcp, memory, merge, merge_queue, metrics, naming, notify, output, perf_metrics, pins, plan, premerge, prices, prompts, quality, quota, rag, records, reinstruct, release, resultcache, review, roles, rules, schedule, self_assessment, sensitivity, session, slo, store, suites, swarm, triggers, upgrade, upstream_gh, verify, wait, waves, worktree\n"
+  "appending this would break the config: unknown config section [nosuch]. Known sections: adapters, agent, approvals, baseline, bugs, cadence, chore, ci, companions, constellation, dedupe, digest, docs, enforce, eta, evaluation, export, fasttrack, flow, gates, govern, grants, handoff, health, hooks, ids, importer, inflight, lanes, lease, lessons, locks, log, loops, mcp, memory, merge, merge_queue, metrics, naming, notify, output, perf_metrics, pins, plan, premerge, prices, prompts, quality, quota, rag, records, reinstruct, release, resultcache, review, roles, rules, schedule, self_assessment, sensitivity, session, slo, smoke, store, suites, swarm, triggers, upgrade, upstream_gh, verify, wait, waves, worktree\n"
  ],
  [
   [
