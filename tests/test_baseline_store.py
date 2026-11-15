@@ -147,29 +147,20 @@ def test_the_store_directory_is_git_ignored_local(tmp_path: Path) -> None:
     assert any(BS.store_dir(tmp_path).glob("*.json"))
 
 
-def test_the_config_entry_reads_the_keep_knob_and_takes_the_suite_lock(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_the_keep_knob_bounds_the_store(tmp_path: Path) -> None:
+    """`[baseline].keep` is what the gates pass as ``keep_days`` (GM-baseline-wire): the store
+    takes no suite lock of its own, the measuring run holds the slot through its command."""
     from ddflow.config import Config
-    from ddflow.services import suitelock
 
     cfg = Config()
     assert cfg.baseline.keep == 14
-    taken: list = []
-
-    @contextlib.contextmanager
-    def hold(c, holder, *a, **k):
-        taken.append(holder)
-        yield
-
-    monkeypatch.setattr(suitelock, "hold", hold)
     calls: list = []
-    BS.baseline_for_cfg(tmp_path, cfg, SHA, CMD, _measure(calls))
-    BS.baseline_for_cfg(tmp_path, cfg, SHA, CMD, _measure(calls))
-    assert len(calls) == 1 and taken == ["baseline-store"]
+    BS.baseline_for(tmp_path, SHA, CMD, _measure(calls), keep_days=cfg.baseline.keep)
+    BS.baseline_for(tmp_path, SHA, CMD, _measure(calls), keep_days=cfg.baseline.keep)
+    assert len(calls) == 1
     cfg.baseline.keep = 0
-    BS.baseline_for_cfg(tmp_path, cfg, OTHER, CMD, _measure(calls))
-    BS.baseline_for_cfg(tmp_path, cfg, OTHER, CMD, _measure(calls))
+    BS.baseline_for(tmp_path, OTHER, CMD, _measure(calls), keep_days=cfg.baseline.keep)
+    BS.baseline_for(tmp_path, OTHER, CMD, _measure(calls), keep_days=cfg.baseline.keep)
     assert len(calls) == 3
 
 

@@ -25,6 +25,7 @@ from ...services import leasekeep as LK
 from ...services import testscope as TSC
 from ...services import testselect as TS
 from ...services.gates import handrecord as HR
+from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
@@ -553,7 +554,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     )
     marker = run.pop("marker")
     try:
-        with RUN.terminating():
+        with RUN.terminating(KF.enabled(cfg)):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
         reason = f"the run was terminated by {stop.signame} before its command finished"
@@ -570,7 +571,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
             gate,
             "unavailable",
             reason=reason,
-            evidence={"started_tree_sha": started_on, "terminated_by": stop.signame},
+            evidence=KF.terminated_evidence(started_on, stop.signame, stop.facts),
             gates=gates,
             forced=forced,
         )
@@ -648,6 +649,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     if scope is not None:
         ev.update(scope.evidence())
     ev["started_tree_sha"] = started_on
+    ev.update(KF.child_kill_evidence(cfg, ev))
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:
         return O.refused("gate.run", stale, id=item, gate=gate, outcome="", evidence=ev)

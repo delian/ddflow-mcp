@@ -49,6 +49,17 @@ A tier hides schemas, never tools: every tool stays callable by name.
 A lane that needs another tier: `ddflow config --set mcp.lane_tools impl=standard,review=all` and `ddflow adopt`
 write `.ddflow/local/worker-mcp-<lane>.json` for each; start that lane with `--mcp-config=` on its file.
 
+## Rarely used tools stay out of the list
+
+`tools/list` is paid for on every session, so the tools a daily loop never reaches (the knob
+`[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths,
+archdeps, constellation, watch, render, correct) are left out of the flat `all` tier, and their optional arguments out of their family's schema.
+Nothing is removed: each is still callable by its own name and by its family action
+(`ddflow_view` with `action=perf`), and `[mcp].tools = full` lists them flat. To change the set, say it
+to the agent ("treat ddflow_wait as a rarely used tool", "list every tool, none rare") and it runs
+`ddflow config --set mcp.rare_tools '["ddflow_wait"]'` (`[]` for none) or the `ddflow_configure` MCP tool;
+restart the server, the set is read once at start.
+
 ## What to put in AGENTS.md / CLAUDE.md
 
 `ddflow adopt` writes this for you, as a managed block between

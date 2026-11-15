@@ -184,10 +184,27 @@ def test_a_faulty_worker_ends_in_a_recorded_status_and_leaks_nothing(row, driver
     assert st.state == row["state"], st
     assert st.exit_code == row["exit_code"]
     assert st.exit_meaning == row["exit_meaning"]
+    assert st.detail == row.get("detail", ""), st
     assert st.limit == row["limit"] and st.reset == row.get("reset", "")
     assert events == row["events"]
     assert st.skipped == row.get("skipped", 0) and st.dropped == 0
     assert driver.stop(h).ok
+    assert_no_leak(h, home)
+
+
+def test_exit_zero_without_a_result_is_not_reported_as_a_success(driver, tmp_path):
+    """A worker that exits 0 without ever emitting a `settled` event must not read as a
+    success: the status carries a no-result detail (Bda514554ae)."""
+    h = driver.start(spec(tmp_path, "no_result"))
+    assert not isinstance(h, L.Result)
+    home = Path(h.private[0])
+    events = [e.event for e in driver.events(h)]
+    st = settled(driver, h)
+    assert driver.stop(h).ok
+    assert "settled" not in events
+    assert not (st.state == "exited" and st.exit_code == 0 and not st.detail), (
+        f"status {st.state!r} exit {st.exit_code} detail {st.detail!r}: identical to a success"
+    )
     assert_no_leak(h, home)
 
 
