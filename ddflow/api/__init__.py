@@ -159,6 +159,7 @@ from .mergequeue_add import queue_add, queue_remove, queue_status
 from .mergequeue_run import queue_run
 from .metrics import run_metrics
 from .model_cmds import model_show
+from .model_view import model_list, model_resolve
 from .onboard import onboard as onboard_run
 from .operations import (
     cadence,
@@ -340,6 +341,8 @@ __all__ = [
     "memory_forget",
     "memory_list",
     "merge_item",
+    "model_list",
+    "model_resolve",
     "model_show",
     "next_item",
     "next_lane",
