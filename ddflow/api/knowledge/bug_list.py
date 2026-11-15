@@ -121,6 +121,73 @@ def finish_bug_list(repo: Path, out: O.Outcome, sort: str = "", severity: str = 
     return out
 
 
+def bug_search(repo: Path, text: str = "") -> O.Outcome:
+    """Case-insensitive full-text search of the bug store, the dedupe-before-filing read.
+
+    `ddflow bug list --match` matches only a bug's id or title; an agent deciding whether
+    to file a duplicate needs the BODY too, and the scope, globs and tags the bug was
+    filed with. `bug search <text>` full-text matches summary + title + scope + globs +
+    tags (case-insensitive), so "is there already a bug about this symptom?" is one read
+    rather than a guess -- which is how duplicates were filed (B86b90e25b4). Every bug is
+    searched, open and closed alike: a FIXED duplicate is as complete an answer as an
+    open one, and its record names the regression test that guards it. Read-only; no log
+    mutation. Rows come back newest change first (ties by id), each naming the fields
+    that held the needle under ``matched``.
+
+    ``text`` is a required parameter on both surfaces, so an empty one never reaches this
+    (the refusal is belt-and-braces for a caller that reaches it directly)."""
+    needle = " ".join((text or "").split()).lower()
+    if not needle:
+        return O.refused("bug.search", "bug search needs some text to match")
+    _log, _cfg, st = _load(repo)
+    rows = _bug_search_rows(st.bugs.values(), needle)
+    if not rows:
+        return O.nothing(
+            "bug.search", f"no bug matches {text!r}", query=text, rows=[], total=0
+        )
+    rows.sort(key=lambda r: r["id"])
+    rows.sort(key=lambda r: r["updated"], reverse=True)  # newest change first, id tiebreak
+    return O.ok("bug.search", query=text, rows=rows, total=len(rows))
+
+
+def _bug_search_matched(b, needle: str) -> list[str]:
+    """The fields of ``b`` whose text contains ``needle``, by name (empty when none). The
+    five fields `bug search` matches: the body, the title, and what a reporter can cite."""
+    fields = (
+        ("summary", b.summary),
+        ("title", b.title),
+        ("scope", b.scope),
+        ("globs", " ".join(b.globs)),
+        ("tags", " ".join(b.tags)),
+    )
+    return [name for name, value in fields if needle in value.lower()]
+
+
+def _bug_search_row(b, matched: list[str]) -> dict:
+    """One match row: what `bug search` shows per bug, plus the fields that held the needle."""
+    return {
+        "id": b.id,
+        "state": b.resolution or "open",
+        "title": b.title or b.summary,
+        "summary": b.summary,
+        "scope": b.scope,
+        "globs": list(b.globs),
+        "tags": list(b.tags),
+        "matched": matched,
+        "updated": b.fixed_at or b.invalid_at or b.found_at,
+    }
+
+
+def _bug_search_rows(bugs, needle: str) -> list[dict]:
+    """The match rows of ``bugs`` for ``needle``, in iteration order (the caller sorts)."""
+    rows: list[dict] = []
+    for b in bugs:
+        matched = _bug_search_matched(b, needle)
+        if matched:
+            rows.append(_bug_search_row(b, matched))
+    return rows
+
+
 def _unmet(fix, st) -> bool:
     """The fix task is blocked: its state says so, or a need is not finished (a need
     that is done or abandoned is met; a missing or removed one still blocks)."""

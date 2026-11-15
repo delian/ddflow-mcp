@@ -510,6 +510,18 @@
   
   '''
 # ---
+# name: test_help[ddflow bug search]
+  '''
+  usage: ddflow bug search [-h] text
+  
+  positional arguments:
+    text        text to find in a bug's summary, title, scope, globs or tags (case-insensitive)
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow bug show]
   '''
   usage: ddflow bug show [-h] id
@@ -547,11 +559,13 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
+      search              full-text search of bug text (summary, title, scope, globs, tags) to
+                          dedupe before filing
       dedupe              cluster near-duplicate OPEN bugs by symptom + root cause; --apply links
                           the younger ones onto each cluster's canonical
       status              how many open bugs: totals by severity and blocked vs unblocked
@@ -4109,6 +4123,7 @@
     'ddflow bug invalid',
     'ddflow bug list',
     'ddflow bug reopen',
+    'ddflow bug search',
     'ddflow bug show',
     'ddflow bug status',
     'ddflow bug tag',
