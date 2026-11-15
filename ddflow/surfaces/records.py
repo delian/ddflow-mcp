@@ -95,6 +95,7 @@ _TAKES: dict[str, tuple[str, ...]] = {
     "merge": ("ids", "into", "reason", "merged_text", "take", "allow_weaken"),
     "split": ("id", "part", "from_file", "reason"),
     "restore": ("id", "to_version", "reason"),
+    "ack": ("id",),
 }
 #: Verbs that carry the kind's fields.
 _WITH_FIELDS = frozenset({"add", "edit", "revise"})
@@ -107,6 +108,7 @@ _DONE = {
     "merge": "merged into",
     "split": "split",
     "restore": "restored",
+    "ack": "acknowledged",
 }
 _HELP = {
     "list": "List the {n} records, narrowed by --where field=value.",
@@ -121,6 +123,7 @@ _HELP = {
     "merge": "Fold {n}s into one: lists unioned, one unit, sources point at the target.",
     "split": "Replace a {n} by two or more parts, in one unit; the original is retired.",
     "restore": "Bring back a retired, superseded or merged {n} as an earlier version.",
+    "ack": "The operator acknowledges an agent's weakening of a {n}.",
 }
 
 
@@ -301,6 +304,7 @@ _NEEDS: dict[str, tuple[str, ...]] = {
     "merge": ("ids", "into", "reason"),
     "split": ("id", "reason"),
     "restore": ("id", "reason"),
+    "ack": ("id",),
 }
 
 
@@ -413,12 +417,17 @@ def _call_restore(repo: Any, kind: R.RecordKind, args: Mapping[str, Any], agent:
     )
 
 
+def _call_ack(repo: Any, kind: R.RecordKind, args: Mapping[str, Any], agent: str, _a: Any):
+    return R.record_ack(repo, kind, str(args["id"]), agent=agent)
+
+
 _CALLS: dict[str, Callable[..., O.Outcome]] = {
     "history": _call_history,
     "supersede": _call_supersede,
     "merge": _call_merge,
     "split": _call_split,
     "restore": _call_restore,
+    "ack": _call_ack,
     "list": _call_list,
     "search": _call_search,
     "show": _call_show,
@@ -507,6 +516,7 @@ def _history_text(data: Mapping[str, Any]) -> str:
         for key in (
             "session",
             "reason",
+            "weakening",
             "successor",
             "absorbed",
             "supersedes",
@@ -554,7 +564,10 @@ def _args_of(a: argparse.Namespace, kind: R.RecordKind, verb: str) -> dict[str, 
 
 def _handler(kind: R.RecordKind, verb: str) -> Callable[[argparse.Namespace, Ctx], int]:
     def handle(a: argparse.Namespace, c: Ctx) -> int:
-        agent = c.log.agent_id if getattr(c, "log", None) else ""
+        # The REQUESTED agent ("" for the operator at a terminal), not the resolved id: the
+        # operator/agent distinction behind `ack` and the weakening flag reads the marker, and
+        # passing the resolved id would make a person look like an agent that said so.
+        agent = c.requested_agent
         try:
             args = _args_of(a, kind, verb)
             if verb != "add":
