@@ -21,6 +21,7 @@ interpreter that has none.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -65,6 +66,26 @@ def profile_inputs(repo: Path, client_info: dict[str, Any]) -> tuple[int, tuple[
         cfg.mcp.profile_lean_budget_tokens,
         cfg.mcp.profile_mid_budget_tokens,
     )
+
+
+def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> None:
+    """Append the connecting client (name, version, capabilities) to `.ddflow/local/mcp_clients.jsonl`
+    once per distinct row, for lifecycle detection (P-agent-lifecycle.detect). Best effort."""
+    name = str(info.get("name", ""))[:200]
+    if not name or not (repo / ".ddflow").is_dir():  # a handshake adopts nothing
+        return
+    row = {
+        "name": name,
+        "version": str(info.get("version", ""))[:200],
+        "capabilities": {k: caps[k] for k in sorted(caps)},
+    }
+    path = repo / ".ddflow" / "local" / "mcp_clients.jsonl"
+    line = json.dumps(row, sort_keys=True)
+    if path.exists() and line in path.read_text().splitlines():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        fh.write(line + "\n")
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:
