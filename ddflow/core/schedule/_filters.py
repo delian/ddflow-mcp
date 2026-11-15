@@ -216,7 +216,7 @@ def _unlock_counts(state: State, cfg: Config) -> dict[str, int]:
     counts: dict[str, int] = {}
     for d in work:
         seen: set[str] = set()
-        stack = dependents.get(d.id, [])
+        stack = list(dependents.get(d.id, ()))  # copy: pop()/extend() would destroy the shared list
         while stack:  # iterative: the chain is operator-authored, so it can be deep
             nxt = stack.pop()
             if nxt in seen:
