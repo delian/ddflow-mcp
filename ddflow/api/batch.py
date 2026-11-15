@@ -184,11 +184,14 @@ def _stranded_after(st, plans, abandon) -> tuple[list[str], list[str]]:
             needs[it.id] = list(fields["needs"])
     stranded: list[str] = []
     drop_edges: list[str] = []
-    for aid in abandon:
+    seen: set[str] = set()
+    for aid in sorted(abandon):  # sorted: deterministic even if a caller passes a set of ids
         for dep, deps in needs.items():
-            if dep not in abandon and aid in deps:
-                stranded.append(dep)
-                drop_edges.append(drop_command(st, st.items[dep], aid))
+            if dep in abandon or aid not in deps or dep in seen:
+                continue
+            seen.add(dep)  # one row per stranded dependent, like `lifecycle.abandon`
+            stranded.append(dep)
+            drop_edges.append(drop_command(st, st.items[dep], aid))
     return stranded, drop_edges
 
 

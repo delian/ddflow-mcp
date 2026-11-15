@@ -213,3 +213,17 @@ def test_batch_abandon_records_stranded_dependents_and_drop_edges(repo):
     assert out.data.get("stranded") == ["D"]
     assert out.data.get("drop_edges") and "ddflow update D" in out.data["drop_edges"][0]
     assert _items(repo)["B"].state == "abandoned"
+
+
+def test_batch_abandon_dedups_a_dependent_stranded_on_two_abandoned_ids(repo):
+    from ddflow.api import batch
+
+    _setup(repo)
+    assert run_cli(repo, "update", "A", "--add-needs", "B")[0] == 0
+    assert run_cli(repo, "update", "A", "--add-needs", "C")[0] == 0
+    # A needs B and C and D needs B, both abandoned: A is ONE stranded dependent (named
+    # once though it needs two abandoned ids), and D is the other (roborev).
+    out = batch.apply(repo, [], abandon={"B": "gone", "C": "gone"}, agent="w")
+    assert out.exit == 0, out.reason
+    assert out.data.get("stranded") == ["A", "D"]
+    assert _items(repo)["A"].needs == ["B", "C"]
