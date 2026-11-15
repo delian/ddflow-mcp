@@ -21,6 +21,7 @@ interpreter that has none.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import time
@@ -81,11 +82,12 @@ def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> Non
     }
     path = repo / ".ddflow" / "local" / "mcp_clients.jsonl"
     line = json.dumps(row, sort_keys=True)
-    if path.exists() and line in path.read_text().splitlines():
-        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as fh:
-        fh.write(line + "\n")
+    with path.open("a+") as fh:  # the lock makes check-then-append one step across servers
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.seek(0)
+        if line not in fh.read().splitlines():
+            fh.write(line + "\n")
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:
