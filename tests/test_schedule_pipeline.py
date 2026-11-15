@@ -335,3 +335,18 @@ def test_the_chain_graph_has_no_cycle_even_when_two_chains_feed_each_other():
 
 def test_the_builders_default_cut_is_the_knobs_default():
     assert Budget().max_items == Config().lanes.chain_max_items == 6
+
+
+def test_chains_are_numbered_so_that_every_after_names_a_lower_number():
+    # v needs `a` (so it extends a's chain) and only overlaps `b` (so it waits for b's chain):
+    # a's chain, created first, ends up AFTER b's; the numbering puts b's chain first.
+    st = _state(
+        _it("a", globs=["x/a"]),
+        _it("b", globs=["y/b"]),
+        _it("v", needs=["a"], globs=["y/**"]),
+    )
+    plan = chains(st, Config())
+    assert _ids(plan) == [["b"], ["a", "v"]]
+    assert [c.after for c in plan.chains] == [[], ["c1"]]
+    first = plan.as_dict(limit=1)
+    assert [c["id"] for c in first["chains"]] == ["c1"] and first["chains_total"] == 2

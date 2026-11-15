@@ -50,8 +50,11 @@ Each chain is `{id, items, links, after, waits_on, startable, est_tokens}`; a li
 is in the ready set and nothing comes before the chain. The whole answer is returned for the ready set
 and what waits behind it (the open items that need those, transitively), not for the whole open queue:
 over thousands of open items hub globs join nearly all of them into one component. The list holds the
-first `[lanes].chain_max_rows` chains (20; 0 for all) and `chains_total` counts every one; a kept chain
-only ever names earlier chains in `after`, so a cut list is still consistent.
+first `[lanes].chain_max_rows` chains (20; 0 for all) and `chains_total` counts every one; chains are
+numbered so that `after` only ever names a lower number, so a cut list is still consistent. Cost: the
+surfaces chain the ready set and what waits behind it (about 0.3 s for 600 items on this repository's
+queue); `chains()` over the whole open queue is possible but slower, since every pair of overlapping
+globs is compared.
 
 ## The four ways to configure it
 

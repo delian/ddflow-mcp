@@ -170,14 +170,20 @@ def chains(
     for u, v in touching:
         pred[v].add(u)
 
-    segments, before = _paths(order, pred, needs, budget)
-    out = [Chain(id=f"c{n + 1}", items=list(seg)) for n, seg in enumerate(segments)]
-    direct = _reduce(before)
-    for n, c in enumerate(out):
+    segments, before, anc = _paths(order, pred, needs, budget)
+    # Chains numbered so that every `after` names a LOWER number: a prefix of the list (the
+    # row cap) is then closed under `after`. Fewer ancestors first; a chain's ancestors are
+    # all strictly fewer than its own, so this is a topological order, ties by creation.
+    rank = sorted(range(len(segments)), key=lambda c: (len(anc[c]), c))
+    new_of = {old: n for n, old in enumerate(rank)}
+    direct = _reduce(before, anc)
+    out = [Chain(id=f"c{n + 1}", items=list(segments[old])) for n, old in enumerate(rank)]
+    for n, old in enumerate(rank):
+        c = out[n]
         c.links = _links(c.items, needs, touching)
         c.waits_on = sorted({w for i in c.items for w in waits[i]})
         c.est_tokens = _est(c.items, budget)
-        c.after = [out[p].id for p in sorted(direct[n])]
+        c.after = [out[q].id for q in sorted(new_of[p] for p in direct[old])]
         c.startable = _startable(c, ready)
     return ChainPlan(out, cycles, budget)
 
@@ -365,9 +371,10 @@ def _paths(
     pred: Mapping[str, set[str]],
     needs: Mapping[str, set[str]],
     budget: Budget,
-) -> tuple[list[list[str]], list[set[int]]]:
-    """Cover the items with chains that are PATHS of the edge set, and the chain-level
-    ``before`` sets (chain -> chains with an item it follows).
+) -> tuple[list[list[str]], list[set[int]], list[set[int]]]:
+    """Cover the items with chains that are PATHS of the edge set; also the chain-level
+    ``before`` sets (chain -> chains holding an item it follows) and ``anc`` (those,
+    transitively).
 
     Items are placed in ``order``. An item extends a chain whose last item is one of its
     predecessors, the chain being within the budget, so each step has a direct reason; it
@@ -378,6 +385,8 @@ def _paths(
     segs: list[list[str]] = []
     spent: list[int] = []
     before: list[set[int]] = []
+    anc: list[set[int]] = []  # chain -> every chain that must finish first
+    desc: list[set[int]] = []  # chain -> every chain that must wait for it
     chain_of: dict[str, int] = {}
     pos = {i: n for n, i in enumerate(order)}
     for v in order:
@@ -390,45 +399,45 @@ def _paths(
                 continue
             if budget.max_est_tokens and spent[c] + cost > budget.max_est_tokens:
                 continue
-            if any(c in _ancestors(before, p) for p in waits_for - {c}):
-                continue  # that chain already waits for c: it cannot also be before it
+            if desc[c] & (waits_for - {c}):
+                continue  # a chain that already waits for c cannot also be before it
             key = (u in needs[v], pos[u])
             if best is None or key > best[0]:
                 best = (key, c)
         if best is None:
             c = len(segs)
-            segs.append([])
+            for table in (segs, before, anc, desc):
+                table.append([] if table is segs else set())
             spent.append(0)
-            before.append(set())
         else:
             c = best[1]
         segs[c].append(v)
         spent[c] += cost
         chain_of[v] = c
-        before[c] |= waits_for - {c}
-    return segs, before
+        for p in waits_for - {c}:
+            if p not in anc[c]:
+                _link_chains(anc, desc, p, c)
+            before[c].add(p)
+    return segs, before, anc
 
 
-def _ancestors(before: list[set[int]], start: int) -> set[int]:
-    """Every chain that must finish before chain ``start``, transitively."""
-    seen: set[int] = set()
-    todo = [start]
-    while todo:
-        for p in before[todo.pop()]:
-            if p not in seen:
-                seen.add(p)
-                todo.append(p)
-    return seen
+def _link_chains(anc: list[set[int]], desc: list[set[int]], p: int, c: int) -> None:
+    """Record that chain ``c`` waits for chain ``p``: everything that must finish before ``p``
+    (and ``p``) now precedes ``c`` and everything after ``c``."""
+    for a in {p, *anc[p]}:
+        for d in {c, *desc[c]}:
+            desc[a].add(d)
+            anc[d].add(a)
 
 
-def _reduce(before: list[set[int]]) -> list[set[int]]:
+def _reduce(before: list[set[int]], anc: list[set[int]]) -> list[set[int]]:
     """``before`` with every chain already reached through another dropped: the direct
     `after` edges."""
     out = []
     for ps in before:
         covered: set[int] = set()
         for p in ps:
-            covered |= _ancestors(before, p)
+            covered |= anc[p]
         out.append(ps - covered)
     return out
 
