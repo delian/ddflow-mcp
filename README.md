@@ -494,6 +494,7 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 
 - [Parallelism and coordination](docs/guide/parallelism.md#parallelism-and-coordination-1)
 - [Many agents, one server: identity, state and sharing](docs/guide/parallelism.md#many-agents-one-server-identity-state-and-sharing)
+- [Lane consolidation: release at enqueue, lane reuse and wake reasons](docs/ddflow/lane-consolidation.md)
 
 **[Gitflow, pull requests and tags](docs/guide/gitflow.md)**: Branches, pull requests, version tags, release lines and environment branches.
 
@@ -882,8 +883,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=ec1689bf925e -->
-<details><summary>All 817 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=e4037cab2f1c -->
+<details><summary>All 818 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1154,6 +1155,7 @@ long default is left to `ddflow config --explain`.
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
+| `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
 | `ids.bug` | `"{prefix}{hash}"` |  |
 | `ids.lesson` | `"{prefix}{hash}"` |  |
 | `ids.research` | `"{prefix}{hash}"` |  |
