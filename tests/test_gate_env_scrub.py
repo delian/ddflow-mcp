@@ -81,6 +81,21 @@ def test_every_path_shaped_key_is_stripped_of_the_venv_bin_dir():
     assert out["PATH"] == out["Path"] == out["path"] == "/usr/bin"
 
 
+def test_the_active_venv_scrub_is_case_insensitive():
+    """A Windows environment is case-insensitive and can hand the pin back with any casing;
+    `VIRTUAL_ENV` and PATH are matched case-blind so no lowercase variant survives."""
+    out = _without_active_venv(
+        {
+            "virtual_env": "C:\\venv",
+            "Path": "C:\\venv\\Scripts" + os.pathsep + "C:\\Windows",
+        },
+        {},
+    )
+    assert "virtual_env" not in out
+    assert "C:\\venv\\Scripts" not in out["Path"].split(os.pathsep)
+    assert out["Path"] == "C:\\Windows"
+
+
 def test_a_kept_active_venv_variable_is_still_scrubbed():
     """`keep_env` subtracts a kept name from the scrub set, never from the active-venv safety
     scrub: an explicitly kept `VIRTUAL_ENV` is still dropped, so a worktree's gate cannot

@@ -54,6 +54,8 @@ REPO_VARS = (
 #: next `ddflow` imports another lane's code (B682472298e). Removed from every gate child
 #: so `uv` resolves the worktree's own `.venv` (`W.isolate_venv`) instead; a gate that must
 #: run against a pin sets it in `gate.<id>.env` deliberately (set after `child_env`).
+#: Matched case-blind: a Windows environment is case-insensitive and can hand the pin back
+#: with any casing.
 ACTIVE_VENV_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT")
 
 #: The directory an activated venv prepends to PATH, per platform (`python -m venv` uses
@@ -92,10 +94,13 @@ def _without_active_venv(env: dict[str, str], ambient: Mapping[str, str]) -> dic
     PATH. This is applied to the already-kept/scrubbed ``env`` and is NOT subject to
     `keep_env`: `keep_env` subtracts a kept name from the scrub set, never from this safety
     scrub, so an explicitly kept active-venv variable is still dropped (see `child_env`)."""
-    out = {k: v for k, v in env.items() if k not in ACTIVE_VENV_VARS}
-    venv = env.get("VIRTUAL_ENV") or ambient.get("VIRTUAL_ENV", "")
+    out = {k: v for k, v in env.items() if k.upper() not in ACTIVE_VENV_VARS}
+    venv = next(
+        (v for k, v in env.items() if k.upper() == "VIRTUAL_ENV"),
+        ambient.get("VIRTUAL_ENV", ""),
+    )
     if venv:
-        for path_key in tuple(k for k in out if k in ("PATH", "Path", "path")):
+        for path_key in tuple(k for k in out if k.upper() == "PATH"):
             out[path_key] = _without_venv_bin(out[path_key], venv)
     return out
 
