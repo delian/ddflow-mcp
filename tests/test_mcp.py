@@ -73,8 +73,12 @@ def test_every_tool_has_a_valid_schema_and_a_real_description():
 
 
 def test_tools_list_matches_the_registry(proj):
+    """The flat `all` tier lists the registry less the rarely used tools (`[mcp].rare_tools`,
+    MTD-move-rare-tools-out-of-default); `tests/test_mcp_rare_tools.py` pins that `full` lists them."""
+    from ddflow.surfaces.tools.rare import RARE_TOOLS
+
     r = rpc(proj, [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
-    assert {t["name"] for t in r[0]["result"]["tools"]} == set(TOOLS)
+    assert {t["name"] for t in r[0]["result"]["tools"]} == set(TOOLS) - RARE_TOOLS
 
 
 def test_a_tool_call_returns_the_cli_result(proj):

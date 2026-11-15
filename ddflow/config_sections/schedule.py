@@ -143,6 +143,7 @@ ORDER_KEYS: tuple[str, ...] = (
     "waited",
     "phase_priority",
     "wave",
+    "unlock",
 )
 #: The knobs' dotted names.
 ORDER = "schedule.order"
@@ -287,7 +288,7 @@ class ScheduleConfig:
     )
     order: list[str] = knob(
         factory=lambda: list(DEFAULT_ORDER),
-        doc="The ordering keys the default optimizer ranks ready work by, left to right (default [recover_first, bugs_first, unphased_first, priority, id]: an interrupted item first, then bug fixes, then a task under no phase, then priority ascending, then id). Selectable keys: recover_first, bugs_first, unphased_first, priority, id, and the opt-in critical_path (on the longest dependency chain first), waited (filed longest ago first), phase_priority (the owning phase's priority ascending) and wave (wave:N ascending, unstamped last). `id` is the deterministic tie-break: it is always last (omitted, it is appended; anywhere else, refused). An unknown or repeated key is refused naming the known ones. `bugs_first = false` is the shortcut that makes the `bugs_first` key neutral. Keys `order_pin` names lead whatever is set here. `swarm-v1` ranks critical-path and longest-waiting first, then by these keys.",
+        doc="The ordering keys the default optimizer ranks ready work by, left to right (default [recover_first, bugs_first, unphased_first, priority, id]: an interrupted item first, then bug fixes, then a task under no phase, then priority ascending, then id). Selectable keys: recover_first, bugs_first, unphased_first, priority, id, and the opt-in critical_path (on the longest dependency chain first), waited (filed longest ago first), phase_priority (the owning phase's priority ascending), wave (wave:N ascending, unstamped last) and unlock (transitive unlock count descending: the item whose completion lets the most open tasks start ranks first). `id` is the deterministic tie-break: it is always last (omitted, it is appended; anywhere else, refused). An unknown or repeated key is refused naming the known ones. `bugs_first = false` is the shortcut that makes the `bugs_first` key neutral. Keys `order_pin` names lead whatever is set here. `swarm-v1` ranks critical-path and longest-waiting first, then by these keys.",
         check=_order_problem,
     )
     order_pin: list[str] = knob(

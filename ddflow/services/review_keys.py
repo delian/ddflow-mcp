@@ -161,7 +161,7 @@ def status(env_name: str, key_file: str = "") -> str:
         return "keyless"
     return (
         'missing: set the configured env var or add api_key_file = "~/path/to/key" (mode 600) '
-        f"to the local reviewers file"
+        "to the local reviewers file"
     )
 
 

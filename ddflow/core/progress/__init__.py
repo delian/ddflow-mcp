@@ -67,6 +67,11 @@ _SUBMODULE_OF = {
     "nested": "board",
     "new_reports_line": "board",
     "unphased": "board",
+    # phase_dag
+    "mutual_phase_pairs": "phase_dag",
+    "phase_cycles": "phase_dag",
+    "phase_edges": "phase_dag",
+    "phase_layers": "phase_dag",
 }
 
 _reexport.reexport(globals(), _SUBMODULE_OF, __name__)
