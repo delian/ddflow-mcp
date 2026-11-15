@@ -233,21 +233,18 @@ def configure(
             + _said(res.attributes_added),
         )
 
-    rows = [
-        {
-            "key": k,
-            "value": v,
-            "source": s,
-            "doc": d,
-            **(
-                {"origin": cfg.origins.get(k.partition(".")[0], "")}
-                if edit.origin
-                else {}
-            ),
-        }
-        for k, v, s, d in cfg.explain()
-        if not edit.filter or edit.filter in k
-    ]
+    if edit.origin:
+        rows = [
+            {"key": k, "value": v, "source": s, "doc": d, "origin": cfg.origins.get(k.partition(".")[0], "")}
+            for k, v, s, d in cfg.explain()
+            if not edit.filter or edit.filter in k
+        ]
+    else:
+        rows = [
+            {"key": k, "value": v, "source": s, "doc": d}
+            for k, v, s, d in cfg.explain()
+            if not edit.filter or edit.filter in k
+        ]
     out = O.ok("config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text="")
     out.data["text"] = human.render(out)
     return out
