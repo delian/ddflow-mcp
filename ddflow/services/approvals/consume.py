@@ -19,6 +19,7 @@ from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ...core.model import fold
+from ...infra import worktree as W
 from ..ask import engine as E
 from . import harness as H  # registers the level verifier of the harness channel
 from . import hints, sites
@@ -34,6 +35,26 @@ class Decision:
     #: What the effect event records: who approved, by which channel and level, the digest.
     stamp: dict[str, Any] = field(default_factory=dict)
     ask_id: str = ""
+
+
+def _route_repo(log) -> Path | None:
+    """The repo a refusal must name in its route, or None when the follow-up run from this
+    same location already reaches the log (Bce739b2ffe).
+
+    A request is filed in ``log.root``. The route's ``ddflow approvals ask/approve/attest``
+    commands re-resolve the repo from WHERE THE AGENT RUNS THEM. When that is this process's
+    own cwd (the normal agent harness, or a fixture that runs in its repo), naming ``--repo``
+    is noise; only when the log lives under a repo this cwd does not resolve to does the
+    follow-up need ``--repo <log.root>`` repeated (the ``cd /tmp; --repo WT`` repro)."""
+    root = getattr(log, "root", None)
+    if root is None:
+        return None
+    root = Path(root)
+    try:
+        here = W.repo_root(Path.cwd())
+    except W.GitError:
+        here = None  # run from outside any repo: the default reaches a different place
+    return root if here != root else None
 
 
 def route(
@@ -55,11 +76,11 @@ def route(
             "approval is not available and typed chat answers are not enabled on this host, or a "
             "layer forbids them); the operator does this themselves at their own terminal."
         )
+    approve_repo = (" --repo " + shlex.quote(str(repo))) if repo else ""
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow{' --repo ' + shlex.quote(str(repo)) if repo else ''} approvals approve {ask_id}` "
-        "(or answers it over a channel "
-        f"they use). " + hints.route(ask_id, repo=repo)
+        f"approves it with `ddflow approvals approve {ask_id}{approve_repo}` (or answers it over a "
+        f"channel they use). " + hints.route(ask_id, repo=repo)
     )
 
 
@@ -224,7 +245,7 @@ def operator_gate(
             canon,
             new=filed.new,
             chat=H.chat_t3(cfg),
-            repo=getattr(log, "root", None),
+            repo=_route_repo(log),
         ),
         ask_id=filed.id,
     )
