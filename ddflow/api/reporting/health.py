@@ -276,17 +276,25 @@ _SHARDS_NAMED = 3
 
 def _loose_shards(repo: Path) -> list[str]:
     """Event shards git has not committed: a clone or a pull gets an incomplete log
-    (Bcd3512c891)."""
+    (Bcd3512c891). Each shard is named by OWNER and AGE (DX-agent-end-commit): the agent
+    whose shard it is, and how long it has sat uncommitted. A loose blob carries no owner of
+    its own, so its path names it, as before."""
 
-    loose = EC.uncommitted_shards(repo)
-    if loose is None:
+    shards = EC.uncommitted_shards_named(repo)
+    if shards is None:
         return ["could not tell whether the event shards are committed: git status failed"]
-    if not (loose := [*loose, *EC.uncommitted_blobs(repo)]):
+    blobs = EC.uncommitted_blobs(repo)
+    if not shards and not blobs:
         return []
-    named = ", ".join(loose[:_SHARDS_NAMED]) + (", ..." if len(loose) > _SHARDS_NAMED else "")
+    names = [
+        n["owner"] if n["age_s"] is None else f"{n['owner']} ({n['age_s']}s)" for n in shards
+    ] + list(blobs)
+    total = len(shards) + len(blobs)
+    text = ", ".join(names[:_SHARDS_NAMED]) + (", ..." if total > _SHARDS_NAMED else "")
+    stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
-        f"{len(loose)} event shard(s) not committed ({named}): a clone or a pull gets an "
-        "incomplete log; `git add .ddflow/events && git commit -m 'events' -- .ddflow/events`"
+        f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "
+        f"incomplete log; `git add {stage} && git commit -m 'events' -- {stage}`"
     ]
 
 

@@ -27,7 +27,6 @@ UNOFFERED: dict[str, tuple[str, ...]] = {
         "history",
         "supersede",
         "split",
-        "search",
     ),
     "lesson": (
         "edit",
@@ -110,7 +109,13 @@ UNOFFERED: dict[str, tuple[str, ...]] = {
     ),
 }
 #: Verbs offered on some surface of a kind but not on a surface that could carry them.
-CROSS_SURFACE: set[tuple[str, str, str]] = {("decision", "search", "mcp")}
+#: `bug search` is CLI + MCP (`ddflow_bug_search` and the `ddflow_bug` family); the typed
+#: `ddflow.api` surface keeps its bug reads in the `knowledge` subpackage until the shared
+#: `ddflow/api/__init__.py` re-export is safe to widen.
+CROSS_SURFACE: set[tuple[str, str, str]] = {
+    ("decision", "search", "mcp"),
+    ("bug", "search", "api"),
+}
 
 
 def probe() -> M.Probe:
