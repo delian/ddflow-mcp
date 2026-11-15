@@ -10,8 +10,6 @@ the stdlib `tomllib` reader, and the origin text is scanned without importing `t
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ddflow.config import Config
 from ddflow.config_sections._layers import read_toml_lines
 
