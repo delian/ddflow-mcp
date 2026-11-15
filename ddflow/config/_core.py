@@ -207,7 +207,9 @@ class Config(_SectionFields):
 
     # -- loading ------------------------------------------------------------------
     @classmethod
-    def load(cls, root: Path | None = None, *, env: dict[str, str] | None = None) -> Config:
+    def load(
+        cls, root: Path | None = None, *, env: dict[str, str] | None = None, with_origin: bool = False
+    ) -> Config:
         cfg = cls()
         cfg.root = Path(root) if root is not None else None
         env = os.environ if env is None else env
@@ -225,14 +227,16 @@ class Config(_SectionFields):
                 # commit, so an unknown key can only be a typo -- and skipping it (with
                 # just a warning) was how 81a52e3 let a typo in the primary stand.
                 cfg._apply(data, "file", lenient=not _is_code_tree(Path(root)))
-                cfg._record_origins(path)
+                if with_origin:
+                    cfg._record_origins(path)
             # The MACHINE-LOCAL layer, read last: .ddflow/local/ is git-ignored, so what
             # belongs to whoever runs this checkout -- their services, their machine's
             # sizing -- overrides the committed, generic config without ever reaching git.
             local = layer_path(root, "local")
             if local.is_file():
                 cfg._apply(read_toml(local), "local")
-                cfg._record_origins(local)
+                if with_origin:
+                    cfg._record_origins(local)
 
         envdata: dict[str, dict[str, Any]] = {}
         for old in RENAMED:  # an old key's variable still works (D-compat); the new one wins

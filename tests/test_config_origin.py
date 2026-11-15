@@ -19,20 +19,36 @@ def test_origins_names_the_file_and_line_a_key_was_read_from(tmp_path):
     (tmp_path / ".ddflow" / "config.toml").write_text(
         "# this project\n[lease]\nttl_s = 90\n[approvals]\npolicy = []\n"
     )
-    cfg = Config.load(tmp_path)
+    cfg = Config.load(tmp_path, with_origin=True)
     assert cfg.sources["lease.ttl_s"] == "file"
     assert cfg.origins["lease"] == f"{tmp_path / '.ddflow' / 'config.toml'}:2"
     assert cfg.origins["approvals"] == f"{tmp_path / '.ddflow' / 'config.toml'}:4"
 
 
-def test_origin_lines_map_a_dotted_key_to_its_first_segment_line(tmp_path):
-    # `a.b = 1` at the top level reads as section `a`, key `b`; origin maps it to line 2.
+def test_origin_is_not_parsed_on_a_plain_load(tmp_path):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("[lease]\nttl_s = 9\n")
+    cfg = Config.load(tmp_path)
+    assert cfg.origins == {}  # origin is only line-scanned when requested
+
+
+def test_origin_lines_only_record_real_section_headers(tmp_path):
+    # `lease.ttl_s = 5` after `[none]` belongs to table `none` (TOML reads it there), so it
+    # records only `none`, never a phantom top-level `lease`.
     f = tmp_path / "config.toml"
     f.write_text("[none]\nlease.ttl_s = 5\n")
-    assert read_toml_lines(f) == {"none": 1, "lease": 2}
+    assert read_toml_lines(f) == {"none": 1}
 
 
 def test_origin_lines_do_not_trip_on_quoted_or_commented_lines(tmp_path):
     f = tmp_path / "config.toml"
     f.write_text('# key = "x"\n[lease]\nttl_s = 9\n')
     assert read_toml_lines(f) == {"lease": 2}
+
+
+def test_origin_lines_handle_replace_and_array_headers_and_multiline_strings(tmp_path):
+    f = tmp_path / "config.toml"
+    f.write_text(
+        'blob = """\n[decoy]\n"""\n[gate!]\nx = 1\n[[reviewer]]\nname = "r"\n'
+    )
+    assert read_toml_lines(f) == {"gate": 4, "reviewer": 6}

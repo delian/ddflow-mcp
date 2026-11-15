@@ -118,20 +118,26 @@ def _default_layer(cfg, edit: ConfigEdit) -> str:
     return "local" if CW.machine_local_tables(_extra_keys(cfg), tables) else "file"
 
 
-def _with_origins(cfg, rows, origin: bool):
-    """``rows`` with each row's ``origin`` (file:line) added from ``cfg.origins``."""
+def _with_origins(cfg, rows, origin: bool, *, root):
+    """``rows`` with each row's ``origin`` (file:line) added from ``cfg.origins``.
+
+    Origins are stamped on demand here, not in `Config.load`: the load path must not parse
+    the files a second time for a hook that never asks for origin (the load budget)."""
     if not origin:
         return rows
+    if not cfg.origins and root is not None:
+        cfg._record_origins(TC.layer_path(root, "file"))
+        cfg._record_origins(TC.layer_path(root, "local"))
     for row in rows:
         row["origin"] = cfg.origins.get(row["key"].partition(".")[0], "")
     return rows
 
 
-def _rows(cfg, explained, origin: bool):
+def _rows(cfg, explained, origin: bool, *, root):
     """The `config` read rows, with origin attached when asked (kept out of `configure`, whose
     complexity budget is already at its ceiling)."""
     rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
-    return _with_origins(cfg, rows, origin)
+    return _with_origins(cfg, rows, origin, root=root)
 
 
 def configure(
@@ -252,7 +258,7 @@ def configure(
     explained = cfg.explain()
     if edit.filter:
         explained = [(k, v, s, d) for k, v, s, d in explained if edit.filter in k]
-    rows = _rows(cfg, explained, edit.origin)
+    rows = _rows(cfg, explained, edit.origin, root=repo)
     out = O.ok(
         "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
     )
