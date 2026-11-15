@@ -39,6 +39,7 @@ VERBS = (
     "merge",
     "split",
     "restore",
+    "ack",
 )
 #: Rows a list or a search shows unless ``limit`` says otherwise, and the most it ever shows.
 DEFAULT_LIMIT = 25
@@ -136,6 +137,14 @@ class RecordKind:
     #: A verb the kind does not offer, with WHY (a proposal is never removed: reject and
     #: expire are its tombstones). B-rc-conformance requires one for every verb not offered.
     declined: Mapping[str, str] = field(default_factory=dict)
+    #: Verbs only the OPERATOR may call (``ack``): refused to an agent's call (over MCP an
+    #: explained exit 3). A kind that weakens a record by hook declares `("ack",)`; B-dec-manage's
+    #: `decision ack` is an instance of this verb, not a second mechanism.
+    operator_only: tuple[str, ...] = ()
+    #: ``readonly(record) -> reason|""``: why a record may not be MUTATED (its provenance
+    #: source is an org bundle) and the mutating verb must refuse it, or "". With none
+    #: registered nothing changes (B-org-kinds registers the provider).
+    readonly: Callable[[Any], str] | None = None
     # -- participation, DECLARED here and derived elsewhere: a kind that says so is found
     # by `ddflow search --kind <name>`, recalled under its label and read as an MCP resource
     # with no code of its own (RC1, RC4, RC7). The defaults are the ones a new kind wants.
@@ -176,6 +185,8 @@ class RecordKind:
             raise ValueError(f"record kind {self.name!r}: no such field(s) {', '.join(missing)}")
         if bad := [v for v in (*self.verbs, *self.ops, *self.declined) if v not in VERBS]:
             raise ValueError(f"record kind {self.name!r}: unknown verb {bad[0]!r}")
+        if bad := [v for v in self.operator_only if v not in self.verbs]:
+            raise ValueError(f"record kind {self.name!r}: operator_only {bad[0]!r} is not offered")
         self._check_declarations(set(names))
         if self.rules is not None and (
             bad := self.rules.declaration_problems(

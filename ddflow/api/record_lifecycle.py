@@ -38,7 +38,7 @@ from . import _dedupe as DD
 from . import defs as DEFS
 from . import records as R
 from ._base import _load
-from .records import RecordKind, _as, _event, _exists, _pre
+from .records import RecordKind, _as, _event, _exists, _pre, _readonly, _weakening
 
 #: Characters of one field value in a history diff.
 VALUE_MAX = 400
@@ -107,6 +107,7 @@ def _entries(chain: Sequence[Any], *, diff: bool) -> list[dict[str, Any]]:
             ("session", prov.get("session")),
             ("prompt", prov.get("prompt")),
             ("reason", d.get("reason")),
+            ("weakening", d.get("weakening")),
             ("digest", d.get("digest")),
             ("successor", d.get("successor")),
             ("split_into", d.get("split_into")),
@@ -186,6 +187,10 @@ def record_supersede(
         return pre
     if not (reason or "").strip():
         return O.failed(_event(kind, "supersede"), "superseding a record needs a reason", id=rid)
+    _log, _cfg, st = _load(repo, agent)
+    if (rec := _exists(st, kind, rid)) is not None:
+        if (refusal := _readonly(kind, rec, "supersede")) is not None:
+            return refusal
     out = DEFS.def_supersede(repo, kind.def_kind, rid, by, reason=reason, agent=agent)
     return _as(out, kind, "supersede", rid)
 
@@ -311,6 +316,8 @@ def record_merge(
         for src in sources:
             body = DEFS._envelope(cfg, kind.def_kind, src.id, src.source, None, log)
             body.update(digest=src.digest, successor=into, reason=reason.strip())
+            if weaker := _weakening(kind, src.fields, merged, agent):
+                body["weakening"] = weaker
             writes.append(("def.merged", D.key(kind.def_kind, src.id), body))
         log.append_many(writes)
     return O.ok(
@@ -342,6 +349,11 @@ def _plan_merge(
             return _as(refusal, kind, "merge", rid)
         recs.append(rec)
     target, sources = recs[0], recs[1:]
+    if (refusal := _readonly(kind, target, "merge")) is not None:
+        return refusal
+    for src in sources:
+        if (refusal := _readonly(kind, src, "merge")) is not None:
+            return refusal
     merged, why = _merged_fields(kind, target, sources, take, text)
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=into)
@@ -463,6 +475,8 @@ def record_split(
         orig, refusal = DEFS._live(st, kind.def_kind, rid, "def.retired")
         if refusal is not None:
             return _as(refusal, kind, "split", rid)
+        if (refusal := _readonly(kind, orig, "split")) is not None:
+            return refusal
         full, bad = _vet_parts(repo, log, cfg, st, kind, orig, given)
         if bad is not None:
             return bad
@@ -597,6 +611,8 @@ def record_restore(
             record_kind=kind.name,
             id=rid,
         )
+    if (refusal := _readonly(kind, rec, "restore")) is not None:
+        return refusal
     chosen, fields, why = _version(_chain(log, D.key(kind.def_kind, rid)), to)
     if why:
         return O.refused(ev, f"{kind.name} {rid!r}: {why}", record_kind=kind.name, id=rid)

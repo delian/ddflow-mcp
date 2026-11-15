@@ -113,11 +113,13 @@ def def_record(  # noqa: PLR0913 -- one keyword per facet of a definition, all k
     body: str = "",
     answer: DD.Answer | None = None,
     reason: str = "",
+    weakening: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """Record a WHOLE definition (`def.recorded`). Recording an id again replaces its
     fields and brings a retired, superseded or merged definition back. ``reason`` is kept
-    on the event (a restore says why)."""
+    on the event (a restore says why); ``weakening`` the reason it weaker (an agent's, for
+    the operator's ack)."""
     if bad := _bad(kind, rid) or _fields_problem(fields):
         return O.failed("def.recorded", bad, def_kind=kind, id=rid)
     log, cfg, st = _load(repo, agent)
@@ -144,6 +146,7 @@ def def_record(  # noqa: PLR0913 -- one keyword per facet of a definition, all k
         chk,
         replaced=prev is not None,
         reason=reason,
+        weakening=weakening,
     )
 
 
@@ -168,7 +171,7 @@ def def_record_unchecked(
     )
 
 
-def _write_record(
+def _write_record(  # noqa: PLR0913
     log,
     cfg,
     kind,
@@ -180,6 +183,7 @@ def _write_record(
     *,
     replaced: bool,
     reason: str = "",
+    weakening: str = "",
 ) -> O.Outcome:
     fields = DF.logged(fields, cfg, kind)
     digest = D.digest(fields)
@@ -187,6 +191,8 @@ def _write_record(
     data.update(fields=dict(fields), digest=digest, **chk.fields)
     if reason.strip():
         data["reason"] = reason.strip()
+    if weakening.strip():
+        data["weakening"] = weakening.strip()
     with log.transaction():
         log.append("def.recorded", D.key(kind, rid), data)
         DD.after_add(log, cfg, D.key(kind, rid), chk)
@@ -223,7 +229,14 @@ def _core(prov: dict[str, Any]) -> dict[str, Any]:
 
 
 def _update_data(
-    log, cfg, rec, fields: dict[str, Any], source: str | None, provenance: dict | None, reason: str
+    log,
+    cfg,
+    rec,
+    fields: dict[str, Any],
+    source: str | None,
+    provenance: dict | None,
+    reason: str,
+    weakening: str = "",
 ) -> dict[str, Any] | None:
     """The `def.updated` payload that applies ``fields`` to ``rec``, or None when the result
     is what is already recorded."""
@@ -243,6 +256,8 @@ def _update_data(
     data.update(fields=dict(fields), digest=digest)
     if reason.strip():
         data["reason"] = reason.strip()
+    if weakening.strip():
+        data["weakening"] = weakening.strip()
     return data
 
 
@@ -255,6 +270,7 @@ def def_update(
     source: str | None = None,
     provenance: dict[str, Any] | None = None,
     reason: str = "",
+    weakening: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """Change some fields of an ACTIVE definition (`def.updated`); a field set to None is
@@ -265,7 +281,7 @@ def def_update(
     rec, refusal = _live(st, kind, rid, "def.updated")
     if refusal is not None:
         return refusal
-    data = _update_data(log, cfg, rec, fields, source, provenance, reason)
+    data = _update_data(log, cfg, rec, fields, source, provenance, reason, weakening)
     if data is None:
         return O.nothing("def.updated", f"{kind} {rid}: nothing changed", def_kind=kind, id=rid)
     log.append("def.updated", D.key(kind, rid), data)
@@ -280,6 +296,7 @@ def def_retire(
     *,
     reason: str,
     split_into: list[str] | None = None,
+    weakening: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """Retire an ACTIVE definition (`def.retired`): kept, with its history, but no longer
@@ -294,6 +311,8 @@ def def_retire(
         return refusal
     data = _envelope(cfg, kind, rid, rec.source, None, log)
     data.update(digest=rec.digest, reason=reason.strip())
+    if weakening.strip():
+        data["weakening"] = weakening.strip()
     if split_into:
         data["split_into"] = list(split_into)
     log.append("def.retired", D.key(kind, rid), data)
@@ -301,7 +320,15 @@ def def_retire(
 
 
 def _replace(
-    repo: Path, event_kind: str, kind: str, rid: str, by: str, reason: str, agent: str
+    repo: Path,
+    event_kind: str,
+    kind: str,
+    rid: str,
+    by: str,
+    reason: str,
+    agent: str,
+    *,
+    weakening: str = "",
 ) -> O.Outcome:
     """`supersede` and `merge`: ``rid`` hands over to ``by``, another ACTIVE definition of
     the same kind."""
@@ -317,6 +344,8 @@ def _replace(
     data.update(digest=rec.digest, successor=by)
     if reason.strip():
         data["reason"] = reason.strip()
+    if weakening.strip():
+        data["weakening"] = weakening.strip()
     log.append(event_kind, D.key(kind, rid), data)
     return O.ok(event_kind, def_kind=kind, id=rid, successor=by)
 
@@ -334,6 +363,19 @@ def def_merge(
     """``rid`` is folded into ``into`` (`def.merged`): ``into`` lists it as merged from.
     Moving ``rid``'s content is the caller's: update ``into`` first."""
     return _replace(repo, "def.merged", kind, rid, into, reason, agent)
+
+
+def def_ack(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
+    """The operator acknowledges an agent's weakening of an ACTIVE definition (`def.acked`):
+    it is no longer awaiting acknowledgement. Changes no fields."""
+    log, cfg, st = _load(repo, agent)
+    rec, refusal = _live(st, kind, rid, "def.acked")
+    if refusal is not None:
+        return refusal
+    data = _envelope(cfg, kind, rid, None, None, log)
+    data.update(digest=rec.digest)
+    log.append("def.acked", D.key(kind, rid), data)
+    return O.ok("def.acked", def_kind=kind, id=rid)
 
 
 def _row(rec) -> dict[str, Any]:
@@ -363,6 +405,7 @@ def def_show(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
         provenance=rec.provenance,
         status_reason=rec.reason,
         merged_from=rec.merged_from,
+        weakening=rec.weakening,
         history=rec.history,
     )
 
