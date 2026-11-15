@@ -15,6 +15,7 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | `ddflow/services/harnessreg.py` | 6 | data | `[session] env` and `[hooks] style` vocabulary |
 | `ddflow/services/adopt/_adopt.py` | 1 | data | `[instructions] file` |
 | `ddflow/services/adopt/_docs.py` | 1 | data | `[instructions] file` |
+| `ddflow/config_sections/harness.py` | 1 | data | `[support] suspended` (the shipped default of `[harness].suspended` would move into the descriptor) |
 | `ddflow/services/swarm/lanehooks.py` | 3 | data | `[swarm] lanes` doors key |
 | `ddflow/surfaces/commands/setup.py` | 11 | compat | `--harness <id>` replaces the --claude/--gemini aliases |
 | `ddflow/services/claudehooks.py` | 6 | compat | `[hooks] file` plus the legacy identity kept byte for byte |
