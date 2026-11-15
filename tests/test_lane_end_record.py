@@ -273,3 +273,30 @@ def test_a_launched_lane_writes_its_end_record_once_from_the_driver():
     assert [(k, s) for k, s, _ in sink.calls] == [("lane.ended", "X-1")]
     assert data["class"] == "ok" and data["session"] == "s9" and data["cost_usd"] == 0.3
     assert (data["harness"], data["route"], data["model"]) == ("kilo", "r1", "m1")
+
+
+def test_an_own_exit_with_no_code_is_unchecked_not_a_crash():
+    assert EN.classify(st("exited")) == "unchecked"
+
+
+def test_the_ended_table_prints_tokens_and_a_bare_limit_without_none():
+    row = {
+        "lane": "l", "item": "X", "class": "ok", "exit_code": 0, "exit_meaning": "",
+        "limit": "", "reset": "", "tokens": {"total": 1500}, "cost_usd": 0.2,
+    }  # fmt: skip
+    text = LN.render_ended([row, {**row, "tokens": {"input": 5}, "limit": "x", "reset": ""}])
+    assert "1500" in text and "None" not in text
+
+
+def test_a_stopped_session_end_also_takes_the_class():
+    g = Log()
+    g.task("F-1", "f.py")
+    g.session("lane-q", "s1", T0, ended=T0 + 100, tool="kilo", model="m")
+    g.claim("lane-q", "F-1", T0 - 50, "f.py")
+    g.beat("lane-q", "F-1", T0 + 10)
+    g.add("lane.ended", "F-1", "supervisor", T0 + 120, **_ended("quota_limit"))
+    now = T0 + 200
+    st_, cfg, plan = build_inputs(g.events, now)
+    (ln,) = LN.build(g.events, st_, cfg, now, plan)
+    assert ln.state == S.STOPPED_ENDED and ln.end_class == "quota_limit"
+    assert "stopped (quota_limit, item unfinished)" in LN.render_ledger([ln], now)

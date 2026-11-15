@@ -197,7 +197,7 @@ def classify(
     status speaks: a limit or a ``limit`` exit meaning is ``quota_limit``; an ``auth`` meaning,
     ``auth``; an error event that reads like a missing model, ``model_unavailable``; exit 0
     without a settled event, ``no_result``; exit 0, ``ok``; any other end, ``crash``. A state
-    that is not an end is ``unchecked``."""
+    that is not an end, or an own exit whose code was not read, is ``unchecked``."""
     sig = set(signals)
     unknown = sig - set(SIGNALS)
     if unknown:
@@ -218,6 +218,8 @@ def classify(
     if getattr(status, "detail", "") == NO_RESULT_DETAIL:
         return NO_RESULT
     code = getattr(status, "exit_code", None)
+    if state == "exited" and code is None:
+        return UNCHECKED  # it ended by itself but its exit code was not read
     if state == "exited" and code == 0:
         return OK
     return CRASH

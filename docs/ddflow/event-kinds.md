@@ -50,8 +50,9 @@ temp dir is discovered without editing the former shared files.
 `ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
 `services/lanes/ended.py`) declares the records of a launched lane's run:
 
-- `lane.ended` — written ONCE when a lane supervisor sees a run end (`ended.record`, off with
-  `[lanes] end_record = false`). Payload: `lane`, `item` (also the event subject, so `ddflow
+- `lane.ended` — one record per run end, written through `Launched.end_record` /
+  `ended.record` (off with `[lanes] end_record = false`). No supervisor loop calls it yet
+  (`AD-launch-handle-guard`), so today a run that ends records nothing until one does. Payload: `lane`, `item` (also the event subject, so `ddflow
   metrics swarm` sums `cost_usd` per item), `harness`, `model`, `route`, `class`, `exit_code`
   and `exit_meaning`, `limit` and `reset`, `session`, `tokens`, `cost_usd`, and the counters
   `events`, `skipped`, `dropped`. `exit_code`, `tokens` and `cost_usd` are null when the lane
