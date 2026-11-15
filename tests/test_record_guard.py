@@ -104,6 +104,12 @@ def test_ack_refused_to_an_agent_with_an_explained_exit_3(repo, kind):
     assert "operator" in out.reason and "--agent kilo" in out.reason
 
 
+def test_ack_with_nothing_pending_is_a_no_op(repo, kind):
+    _add(repo, "n1", "low")
+    assert R.record_ack(repo, kind, "n1", agent="").exit == O.NOTHING
+    assert not any(e.kind == "def.acked" for e in _events(repo, "skill:n1"))
+
+
 def test_a_kind_without_a_weakening_hook_is_never_flagged(repo):
     _add(repo, "n1", "high")
     assert R.record_edit(repo, NOTE, "n1", {"level": "low"}, agent="kilo").exit == O.OK

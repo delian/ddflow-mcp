@@ -372,6 +372,10 @@ def def_ack(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
     rec, refusal = _live(st, kind, rid, "def.acked")
     if refusal is not None:
         return refusal
+    if not rec.weakening:
+        return O.nothing(
+            "def.acked", f"{kind} {rid}: nothing to acknowledge", def_kind=kind, id=rid
+        )
     data = _envelope(cfg, kind, rid, None, None, log)
     data.update(digest=rec.digest)
     log.append("def.acked", D.key(kind, rid), data)
