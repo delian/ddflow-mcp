@@ -20,3 +20,5 @@
 {"agent":"recover-2140","data":{"at":1794784075.0755782,"holder":"recover-2140"},"id":"e0550339634c46fcaed890e31","kind":"lease.renewed","lamport":208548,"schema":1,"subject":"B189","ts":"2026-11-15T23:07:55.535972Z"}
 {"agent":"recover-2140","data":{"at":1794784932.9268777,"holder":"recover-2140"},"id":"ed84f14916d7e45f3162a4edf","kind":"lease.renewed","lamport":208634,"schema":1,"subject":"B189","ts":"2026-11-15T23:22:13.137420Z"}
 {"agent":"recover-2140","data":{"at":1794784962.6805215,"holder":"recover-2140"},"id":"ecdb046ab6872e718392dfa19","kind":"lease.renewed","lamport":208636,"schema":1,"subject":"FOC-unproven-tag","ts":"2026-11-15T23:22:42.880400Z"}
+{"agent":"recover-2140","data":{"at":1794785895.979261,"holder":"recover-2140"},"id":"e657e042573f86ec72a05afa8","kind":"lease.renewed","lamport":208683,"schema":1,"subject":"B189","ts":"2026-11-15T23:38:16.625433Z"}
+{"agent":"recover-2140","data":{"at":1794786226.620183,"holder":"recover-2140"},"id":"e210e3c7d88f4839b16dff587","kind":"lease.renewed","lamport":208697,"schema":1,"subject":"B189","ts":"2026-11-15T23:43:46.807774Z"}
