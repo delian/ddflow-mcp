@@ -114,17 +114,17 @@ def _sync_remedy(item: str) -> str:
 
 
 def _committed_paths(here: Path) -> set[str] | None:
-    """The tracked paths this commit WRITES -- `git diff --cached` (the index vs HEAD), the
-    set `git commit` will turn into the new HEAD. That, not the whole dirty tree, is what
-    fixes the `git merge <base>` "local changes would be overwritten" refusal: an UNSTAGED
-    ("local") edit or an untracked file the base also changed is not committed by this
-    commit, so it leaves the merge refused, and counting it would exempt a commit that does
-    not advance the merge (rubber_duck on B50609aa611). None when git could not say, which is
-    NEVER read as "clean"."""
+    """The tracked paths this commit WRITES that it truly CLEANS: `git diff --cached` (the
+    index vs HEAD) minus `git diff` (the worktree vs index) -- a path staged AND further
+    edited unstaged is still dirty after the commit, so committing it does not clear the
+    `git merge <base>` "local changes would be overwritten" refusal, and counting it would
+    exempt a commit that does not advance the merge (rubber_duck/critic on B50609aa611).
+    None when git could not say, which is NEVER read as "clean"."""
     staged = W.git(here, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "HEAD")
-    if not staged.ok:
+    unstaged = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only")
+    if not staged.ok or not unstaged.ok:
         return None
-    return set(staged.out.splitlines())
+    return set(staged.out.splitlines()) - set(unstaged.out.splitlines())
 
 
 def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
