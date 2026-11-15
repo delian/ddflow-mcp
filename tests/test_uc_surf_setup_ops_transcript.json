@@ -1604,7 +1604,7 @@
   ],
   1,
   "",
-  "unknown help topic 'nosuch'. Known: cli, completion, config, customise, export, gates, import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers, workflow. `ddflow help` on its own lists them with a line each.\n"
+  "unknown help topic 'nosuch'. Known: cli, completion, config, constellation, customise, export, gates, import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers, workflow. `ddflow help` on its own lists them with a line each.\n"
  ],
  [
   [

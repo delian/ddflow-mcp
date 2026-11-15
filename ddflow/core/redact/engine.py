@@ -162,6 +162,7 @@ def redact_text(
     repo_root: str | None = None,
     secret_style: str = "marker",
     home_style: str = "marker",
+    keep_email: bool = False,
 ) -> Redacted:
     """Redact `text` for an upstream report. Returns the text and a count per kind.
 
@@ -175,6 +176,8 @@ def redact_text(
     Secrets use `secret_patterns` (the
     session `redact_patterns` and `redact_extra`; the services layer supplies them from the
     config, since `core` cannot read it).
+    `keep_email` skips ONLY the e-mail pass (a field a declared exemption names, see
+    `core.redact.log.LOG_EXEMPT_DEF_FIELDS`); secrets, paths, hosts and names are still masked.
     `secret_style` "mask" keeps the surrounding words (`api_key: [REDACTED]`, the event
     log's style); "marker" (the default) replaces the match by `[REDACTED:secret]`.
     `home_style` "resolvable" renders the machine's own home path as `$HOME` (keeping the
@@ -183,7 +186,8 @@ def redact_text(
     p = _Pass(_coerce(text))
     _secrets(p, secret_patterns, secret_style)
 
-    p.sub(_EMAIL, "email")
+    if not keep_email:
+        p.sub(_EMAIL, "email")
 
     root = _coerce(repo_root)
     home_dir = _coerce(home).rstrip("/")
