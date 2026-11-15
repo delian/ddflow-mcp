@@ -70,6 +70,15 @@ def test_a_cycle_places_the_cycle_and_what_waits_on_it_as_one_final_layer(repo):
     assert phase_layers(st) == [["P-a", "P-b", "P-c"]]
 
 
+def test_duplicate_needs_do_not_double_count_a_pair(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b,P-b")
+    run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
+    st = _state(repo)
+    assert phase_edges(st)["P-a"] == ["P-b"]
+    assert mutual_phase_pairs(st) == [("P-a", "P-b")]
+
+
 def test_an_edge_to_a_non_phase_id_is_dropped_from_the_dag(repo):
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P-a", "--title", "a")

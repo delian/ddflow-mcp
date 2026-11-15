@@ -23,12 +23,13 @@ def phase_edges(state: State) -> dict[str, list[str]]:
     """``phase id -> the live phases it needs``, needs to non-phase ids left out.
 
     The DAG's nodes are the live (non-removed) phases; only ``needs`` that point at
-    another live phase are edges here. A need on a task id (a stray ``B-gap-*``) or on
-    a removed phase sequences nothing at the phase level, so it is not an edge.
+    another live phase are edges here, de-duplicated. A need on a task id (a stray
+    ``B-gap-*``) or on a removed phase sequences nothing at the phase level, so it is
+    not an edge.
     """
     phases = {p.id for p in state.phases()}
     return {
-        pid: sorted(n for n in it.needs if n in phases)
+        pid: sorted({n for n in it.needs if n in phases})
         for pid, it in state.items.items()
         if it.kind == "phase" and not it.removed
     }
