@@ -2113,6 +2113,28 @@
   
   '''
 # ---
+# name: test_help[ddflow model list]
+  '''
+  usage: ddflow model list [-h] [--family FAMILY]
+  
+  options:
+    -h, --help       show this help message and exit
+    --family FAMILY  only this model family
+  
+  '''
+# ---
+# name: test_help[ddflow model resolve]
+  '''
+  usage: ddflow model resolve [-h] --harness HARNESS --route ROUTE [--model MODEL]
+  
+  options:
+    -h, --help         show this help message and exit
+    --harness HARNESS  a harness id (ddflow harness list)
+    --route ROUTE      a catalog route id (ddflow model list)
+    --model MODEL      the model (default: the route's served model)
+  
+  '''
+# ---
 # name: test_help[ddflow model show]
   '''
   usage: ddflow model show [-h] name
@@ -2127,14 +2149,17 @@
 # ---
 # name: test_help[ddflow model]
   '''
-  usage: ddflow model [-h] {show} ...
+  usage: ddflow model [-h] {show,list,resolve} ...
   
   positional arguments:
-    {show}
-      show      a model's facts with source and date, and what unknown gets
+    {show,list,resolve}
+      show               a model's facts with source and date, and what unknown gets
+      list               the catalog's models and routes (local ones marked), no addresses or keys
+      resolve            what a harness + route (+ model) mean: price, window, tool_call, key name,
+                         provider block, each fact with its source and date
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help           show this help message and exit
   
   '''
 # ---
@@ -4263,6 +4288,8 @@
     'ddflow merge',
     'ddflow metrics',
     'ddflow model',
+    'ddflow model list',
+    'ddflow model resolve',
     'ddflow model show',
     'ddflow next',
     'ddflow onboard',

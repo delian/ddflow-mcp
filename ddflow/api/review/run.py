@@ -31,6 +31,7 @@ from .context import (
 )
 from .delta import _head_of
 from .diff import diff_for
+from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun, _link_refuted
 from .gate import (
     _claim_or_refuse_twin,
@@ -373,6 +374,10 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
         return
     if extra_evidence is None:
         extra_evidence = {}
+    if r.name in (extra_evidence.get("failover") or {}).get("chain", ()):
+        # A priority-chain reviewer is governed by `[review].failover_cooldown_s` alone; a
+        # second, longer shed mark would stop the resolver from retrying it after that.
+        return
     extra_evidence.setdefault("review_degraded", []).append(
         {
             "reviewer": r.name,
@@ -712,10 +717,11 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # has one (B708761957b): a command reviewer must leave it as it found it, and only it
     # is watched -- the primary (repo) is the honest fallback for a review with no item.
     tree = _reviewed_tree(repo, cfg, st, it, called_from)
-    for r in revs:
+
+    def one(r):
         keep = keeps[r.name] = _ReplyFile(repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(diff)} chars from {how}")
-        res = RV.review(
+        return RV.review(
             r,
             diff,
             intent,
@@ -733,18 +739,14 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             chunk_max_tokens=cfg.review.chunk_max_tokens,
             split_rounds=cfg.review.split_rounds,
         )
-        if prior:
-            # An ERROR, or a cut that does not match, is refused WITHOUT recording: the
-            # record holds every other chunk's coverage, and a later --chunk needs it.
-            why = (
-                (res.reason or "the re-run errored")
-                if res.status == RV.ERROR
-                else RV.merge_rerun(prior, res)
-            )
-            if why:
-                return O.Outcome(
-                    kind="review", data={"id": item, "gate": gate}, exit=O.REFUSED, reason=why
-                )
+
+    extra_evidence = extra_evidence if extra_evidence is not None else {}
+    for r, res in _run_reviewers(
+        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior)
+    ):
+        refused = _rerun_refusal(prior, res, item, gate)
+        if refused is not None:
+            return refused
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
@@ -784,6 +786,22 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "text": "\n".join(transcript),
     }
     return _answer_outcome(identifying, data)
+
+
+def _rerun_refusal(prior, res, item: str, gate: str):
+    """The refusal for a re-run result, or None. An ERROR, or a cut that does not match, is
+    refused WITHOUT recording: the record holds every other chunk's coverage, and a later
+    --chunk needs it."""
+    if not prior:
+        return None
+    why = (
+        (res.reason or "the re-run errored")
+        if res.status == RV.ERROR
+        else RV.merge_rerun(prior, res)
+    )
+    if not why:
+        return None
+    return O.Outcome(kind="review", data={"id": item, "gate": gate}, exit=O.REFUSED, reason=why)
 
 
 def _answer_outcome(identifying, data: dict[str, Any]):
