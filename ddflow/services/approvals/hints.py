@@ -50,6 +50,12 @@ def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> 
     return dict(AB.split(text)).get(name, "").strip()
 
 
+#: A `` `ddflow ...` `` follow-up command in a route, matched only when it does not already
+#: carry its own ``--repo``: naming the resolved repo must not double a ``--repo`` a project
+#: override wrote, nor fight it.
+_CMD = re.compile(r"`ddflow (?![^`]*--repo(?:[ =]))")
+
+
 def _name_repo(text: str, repo: Path | str) -> str:
     """Name ``repo`` in every ``ddflow ...`` follow-up command the route tells an agent to run.
 
@@ -59,8 +65,9 @@ def _name_repo(text: str, repo: Path | str) -> str:
     MCP form needs no flag (the server is already bound to one repo). The repo is a path
     ddflow resolved, never agent free text, so it is inserted verbatim here and not through
     the validated template; it is still shell-quoted, because a root containing a space or a
-    shell metacharacter must not split the copyable command into extra arguments."""
-    return text.replace("`ddflow ", f"`ddflow --repo {shlex.quote(str(repo))} ")
+    shell metacharacter must not split the copyable command into extra arguments. A command
+    that already names a ``--repo`` is left as it is rather than given a second one."""
+    return _CMD.sub(f"`ddflow --repo {shlex.quote(str(repo))} ", text)
 
 
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever

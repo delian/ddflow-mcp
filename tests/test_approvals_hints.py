@@ -195,6 +195,13 @@ def test_the_route_shell_quotes_a_repo_root_with_a_space():
     assert "`ddflow --repo '/home/agent/My Repo' approvals ask " in text
 
 
+def test_a_route_that_already_names_a_repo_is_not_given_a_second_one():
+    """A project override may itself write `ddflow --repo <x>`; naming the resolved repo must not
+    prepend a second, conflicting `--repo` to that command."""
+    text = H._name_repo("`ddflow --repo /already/named approvals ask " + GOOD + "`", Path("/wt"))
+    assert text.count("--repo") == 1 and "--repo /already/named" in text
+
+
 def test_an_unreadable_shipped_template_falls_back_to_the_code_text(monkeypatch):
     def boom(*a, **k):
         raise OSError("gone")
