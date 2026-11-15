@@ -882,8 +882,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=286dd65de07d -->
-<details><summary>All 801 knobs across 75 sections</summary>
+<!-- ddflow:begin README/knobs sha=15796fa0c3d5 -->
+<details><summary>All 815 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1073,6 +1073,7 @@ long default is left to `ddflow config --explain`.
 | `flow.pr_body_cell_max` | `200` |  |
 | `flow.version_files` | `{}` |  |
 | `gates.max_run_timeout_s` | `21600` |  |
+| `gates.record_kill_facts` | `true` |  |
 | `gates.task_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_globs` | `["docs/**", "*.md", "**/*.md"]` |  |
@@ -1305,6 +1306,11 @@ long default is left to `ddflow config --explain`.
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
+| `mcp.shim_restart_max` | `3` |  |
+| `mcp.shim_restart_window_s` | `60.0` |  |
+| `mcp.shim_hello_timeout_s` | `30.0` |  |
+| `mcp.shim_drain_timeout_s` | `30.0` |  |
+| `mcp.shim_max_line_bytes` | `16777216` |  |
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
@@ -1575,6 +1581,14 @@ long default is left to `ddflow config --explain`.
 | `smoke.ruff_command` | `"ruff"` |  |
 | `smoke.bandit_command` | `"bandit -q -ll"` |  |
 | `smoke.test_command` | `"python -m pytest -q -x"` |  |
+| `spawn.route_order` | `["native", "process", "manual"]` |  |
+| `spawn.max_children` | `3` |  |
+| `spawn.max_depth` | `1` |  |
+| `spawn.default_profile` | `""` |  |
+| `spawn.require_model` | `true` |  |
+| `spawn.require_budget_cap` | `true` |  |
+| `spawn.where` | `"auto"` | `auto` \| `local` \| `remote` |
+| `spawn.brief_chars` | `4000` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
 | `suites.max_concurrent` | `0` |  |
