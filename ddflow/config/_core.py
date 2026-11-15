@@ -70,6 +70,7 @@ CONFIG_FORMAT = 1
 #: `Config` fields that are bookkeeping, not `[section]`s.
 _NOT_SECTIONS = (
     "sources",
+    "origins",
     "unknown_knobs",
     "ignored_members",
     "dropped_members",
@@ -164,6 +165,11 @@ class Config(_SectionFields):
     #: where each knob's final value came from -- "default" | "file" | "local" | "env",
     #: or "<layer> (strictest fallback)" for an enum value a file layer had wrong
     sources: dict[str, str] = field(default_factory=dict, repr=False)
+    #: Where each config layer's FILE lives per section, as `file:line` -- the per-key
+    #: origin `config show --origin` prints (CE-layer-stack). One entry per `[section]` a
+    #: file layer defined, its header's line. `sources` stays the layer NAME every consumer
+    #: already reads; this is the file-and-line half, stamped only when origin is asked for.
+    origins: dict[str, str] = field(default_factory=dict, repr=False)
     #: What a config FILE carried that this code does not know: a key -- "sec.knob", or
     #: "[sec]" for a whole section -- skipped, not fatal; or an enum value, whose note says
     #: the strictest value was APPLIED instead, or which later layer overrode it
@@ -219,12 +225,14 @@ class Config(_SectionFields):
                 # commit, so an unknown key can only be a typo -- and skipping it (with
                 # just a warning) was how 81a52e3 let a typo in the primary stand.
                 cfg._apply(data, "file", lenient=not _is_code_tree(Path(root)))
+                cfg._record_origins(path)
             # The MACHINE-LOCAL layer, read last: .ddflow/local/ is git-ignored, so what
             # belongs to whoever runs this checkout -- their services, their machine's
             # sizing -- overrides the committed, generic config without ever reaching git.
             local = layer_path(root, "local")
             if local.is_file():
                 cfg._apply(read_toml(local), "local")
+                cfg._record_origins(local)
 
         envdata: dict[str, dict[str, Any]] = {}
         for old in RENAMED:  # an old key's variable still works (D-compat); the new one wins
@@ -244,6 +252,18 @@ class Config(_SectionFields):
             )
             _warn_dropped(cfg.dropped_members, Path(root))
         return cfg
+
+    def _record_origins(self, path: Path) -> None:
+        """Stamp `origins["<section>"] = "<file>:<line>"` for each top-level table, for the
+        `file:line` half `config show --origin` prints (CE-layer-stack per-key origin).
+
+        The line map is READ-ONLY and lazy: it parses the file a second time with `tomlkit`
+        only when origin output is asked for, so the fast data path stays on `tomllib`.
+        """
+        from ..config_sections._layers import read_toml_lines
+
+        for sec, line in read_toml_lines(path).items():
+            self.origins[sec] = f"{path}:{line}"
 
     @classmethod
     def check(cls, data: dict[str, Any], *, written: Iterable[str] | None = None) -> None:
@@ -517,6 +537,7 @@ class Config(_SectionFields):
     def as_dict(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
         out.pop("sources", None)
+        out.pop("origins", None)
         out.pop("ignored_members", None)
         out.pop("dropped_members", None)
         out.pop("file_format", None)

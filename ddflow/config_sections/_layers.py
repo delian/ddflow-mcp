@@ -94,6 +94,37 @@ def read_toml(path: Path) -> dict[str, Any]:
     return TomlLibIo().loads(text)
 
 
+def read_toml_lines(path: Path) -> dict[str, int]:
+    """The line each first-level `[section]` of ``path`` starts on, for per-key origin.
+
+    Built by lining up the file (never tomlkit: `Config.load`'s fast path must not import
+    it, and its line attributes are unreliable) so ``config show --origin`` can print
+    ``file:line`` without paying anything on a plain load. A section written as one dotted
+    key (``[a]`` spreads into ``a``) maps to its table header; a bare dotted key ``a.b = 1```
+    at the top level maps to ``a`` at that line (TOML reads the two the same way). A file
+    that does not parse returns `{}` -- the data read already raised or succeeded, and origin
+    is advisory only.
+    """
+    text = Path(path).read_text("utf-8")
+    if has_conflict_markers(text):
+        if _tolerate.get():
+            return {}
+        raise ConfigConflict(path)
+    out: dict[str, int] = {}
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            head = stripped.split("]", 1)[0][1:]  # a.b.c, or a "with"."dots"
+            head = head.split(".")[0].strip()
+            out.setdefault(head, n)
+        elif "=" in stripped and not stripped.startswith("#"):
+            key = stripped.split("=", 1)[0].strip()
+            if "." in key and not key.startswith(('"', "'", "[")):
+                out.setdefault(key.split(".", 1)[0], n)
+    return out
+
+
 class DropinError(ValueError):
     """A drop-in directory cannot be read as one table: a file that does not parse (named,
     with the line the TOML parser gives) or a table two files both define."""
