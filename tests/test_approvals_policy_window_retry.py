@@ -204,3 +204,69 @@ def test_a_retry_answer_does_not_open_the_standing_window(proj, monkeypatch):
     assert got.ok and got.stamp["policy"] == "auto-after-retries"
     # the retry answer is COUNT-based and must never anchor the standing window for window rules
     assert PO.window_start(_state(proj), cfg) == 0.0
+
+
+def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
+    """B6e5e17ccda: ``window_start`` anchored ONLY on the latest policy fire, so once
+    ``standing_window_s`` passed with no fire the window was closed for good and no operator
+    action re-opened it. Answering with the standing-window choice (``approvals attest`` of the
+    window option) re-opens the window, so the operator can re-arm a lapsed window and the
+    standing rules fire again."""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    first = C.operator_gate(log, cfg, canon)
+    assert first.ok  # the opening fire opens the window, anchored now
+    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
+    after = C.operator_gate(log, cfg, canon)
+    assert not after.ok and after.ask_id  # lapsed: a person is asked
+
+    # The operator answers THAT ask with the standing-window choice: it re-opens the window,
+    # re-anchoring `window_start` so a later standing fire auto-approves again.
+    digest = asks_of(_state(proj))[after.ask_id]["digest"]
+    E.answer(
+        log,
+        cfg,
+        after.ask_id,
+        "approved",
+        actor=A.resolve_actor(cfg, "me"),
+        digest=digest,
+        window=True,
+    )
+    got = C.operator_gate(log, cfg, canon)
+    assert got.ok and got.stamp["via"] == "policy"  # the re-opened window auto-approves again
+
+
+def test_a_plain_approve_never_reopens_the_window(proj, monkeypatch):
+    """B6e5e17ccda: a plain approve (``window=False``) never re-anchors the window -- only the
+    standing-window choice does, so a lapsed window stays lapsed unless the operator re-opens it.
+    (The ``repo is not None`` gate on the window-choice answer lives in ``harness.attest``, which
+    owns WHEN the window may be re-opened; that path is covered by the harness tests.)"""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    first = C.operator_gate(log, cfg, canon)
+    assert first.ok
+    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
+    after = C.operator_gate(log, cfg, canon)
+    assert not after.ok and after.ask_id
+    digest = asks_of(_state(proj))[after.ask_id]["digest"]
+    E.answer(
+        log,
+        cfg,
+        after.ask_id,
+        "approved",
+        actor=A.resolve_actor(cfg, "me"),
+        digest=digest,
+        window=False,
+    )  # a plain approve never re-opens the window
+    got = C.operator_gate(log, cfg, canon)
+    assert not got.ok and got.ask_id  # still lapsed: a plain approve does not re-open
