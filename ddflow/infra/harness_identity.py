@@ -175,9 +175,20 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
             for old in d.iterdir():  # harnesses that have exited
                 if _gone(old.name):
                     old.unlink(missing_ok=True)
+        refused: list[str] = []
         for key in keys:
             f = d / key
             if agent:
+                # A record still here names a LIVE process (`_gone` above already
+                # removed the exited ones). If it names a DIFFERENT agent, it is another
+                # lane's declaration on this shared key: overwriting it would silently
+                # re-attribute that lane's leases to us and flag it "RUNNING with no live
+                # lease" (Bf80dab81b4). Refuse this key instead of clobbering it.
+                if f.exists():
+                    holder, _tags = _read(f)
+                    if holder and holder != agent:
+                        refused.append(f"{key} still identifies {holder!r}")
+                        continue
                 d.mkdir(exist_ok=True)
                 tag = scope_marker(scope) + "\n" if scope else ""
                 replace_text(f, agent + "\n" + tag, fsync=False)
@@ -185,6 +196,8 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
                 f.unlink(missing_ok=True)
     except OSError as exc:
         return f"not recorded for shell commands: {exc}"
+    if refused:
+        return "not recorded for some shell commands: " + "; ".join(refused)
     return ""
 
 

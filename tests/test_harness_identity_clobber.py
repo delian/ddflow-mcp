@@ -1,0 +1,51 @@
+"""`harness_identity.declare`: a second concurrent identify must not silently clobber a
+live agent's record (Bf80dab81b4).
+
+Two concurrent lanes in one checkout declare through a SHARED ancestor (the coordinator
+their shells both descend from), so `_harness` hands both the SAME record key. ``declare``
+used to `replace_text` over whatever was there, so the last writer won and every lane's
+shell — reading the shared record — misattributed its leases and was later flagged
+"RUNNING with no live lease". The fix refuses the overwrite instead of clobbering.
+"""
+
+from __future__ import annotations
+
+from ddflow.infra import harness_identity as HI
+
+
+def _shared_key(monkeypatch, key: str = "424242-99") -> None:
+    """Both agents resolve to the SAME record key and it is still live."""
+    monkeypatch.setattr(HI, "_harness", lambda pid: [key])
+    monkeypatch.setattr(HI, "_gone", lambda key: False)
+
+
+def test_a_second_declare_on_a_shared_key_does_not_clobber_a_live_agent(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "buglane1") == ""
+    assert HI._read(key_file)[0] == "buglane1"
+
+    # A different agent declaring on the same shared key reports why it was NOT recorded,
+    # instead of silently overwriting the live agent's record.
+    refused = HI.declare(repo, "buglane2")
+    assert refused
+    assert "buglane1" in refused
+    assert HI._read(key_file)[0] == "buglane1"
+
+
+def test_the_same_agent_may_redeclare_its_own_record(repo, monkeypatch):
+    _shared_key(monkeypatch)
+
+    assert HI.declare(repo, "buglane1") == ""
+    assert HI.declare(repo, "buglane1") == ""  # idempotent, no refusal
+
+
+def test_withdrawing_frees_the_key_for_another_agent(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "buglane1") == ""
+    HI.declare(repo, "")  # withdrawn: the key is removed
+    assert HI.declare(repo, "buglane2") == ""
+    assert HI._read(key_file)[0] == "buglane2"
