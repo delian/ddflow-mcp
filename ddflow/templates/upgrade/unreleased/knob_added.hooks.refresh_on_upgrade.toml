@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "hooks.refresh_on_upgrade"
+new = "propose"
+why = "Whether `ddflow upgrade` refreshes the managed harness hooks: `propose` (default) lists each older or missing hook and re-installs it on --apply, `apply` does it unconditionally, `off` leaves a stale or missing hook alone (WF-hooks-drift-doctor)."
+impact = "additive"
