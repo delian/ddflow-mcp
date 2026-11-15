@@ -26,17 +26,18 @@ from .fleet import fleet_view
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
+#: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
-    "state",
-    "brief",
-    "advise",
-    "fleet",
-    "resume",
-    "lead",
-    "approve",
-    "coordinator",
-    "lease",
     "ended",
+    "lease",
+    "coordinator",
+    "approve",
+    "lead",
+    "resume",
+    "fleet",
+    "advise",
+    "brief",
+    "state",
 )
 #: The agent the plan is computed for: nobody, so every live lease is another lane's.
 NOBODY = "\0lanes"

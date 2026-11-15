@@ -255,3 +255,21 @@ def test_the_ended_view_lists_records_newest_first_and_null_cost_prints_na():
 
 def test_the_ended_view_is_a_lanes_view():
     assert "ended" in lane_views.VIEWS
+
+
+def test_a_launched_lane_writes_its_end_record_once_from_the_driver():
+    from ddflow.services.lanes import launch as LC
+    from ddflow.services.lanes import launch_template as T
+
+    lane = FakeLane(
+        [("started", {"session": "s9"}), ("usage", {"cost": 0.3, "tokens": 10}), ("settled", {})]
+    )
+    h = lane.start(L.LaunchSpec(name="lane-z", argv=("x",)))
+    seen = list(lane.events(h))
+    tpl = T.Template(name="t", harness="kilo", route="r1", family="f", model="m1")
+    run = LC.Launched(tpl, h, None, lane, "{}")
+    sink = Sink()
+    data = run.end_record(sink, Config(), lane="lane-z", item="X-1", events=seen)
+    assert [(k, s) for k, s, _ in sink.calls] == [("lane.ended", "X-1")]
+    assert data["class"] == "ok" and data["session"] == "s9" and data["cost_usd"] == 0.3
+    assert (data["harness"], data["route"], data["model"]) == ("kilo", "r1", "m1")
