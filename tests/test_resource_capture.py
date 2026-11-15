@@ -147,16 +147,20 @@ def test_a_child_that_allocates_after_the_parent_freed_its_peak_keeps_its_own_pe
     held = _touch(300)
     assert _self_peak_kb() >= 250 * 1024, "premise: the parent's own peak really is raised"
     del held  # resident set drops to the interpreter's working set; the peak is monotonic
-    # The discriminator's premise: the resident mark the child inherits sits well below the
-    # peak, so a 150 MB own allocation is between the two and only a resident-set mask keeps
-    # it (a peak mask would over-mask it to None). This holds regardless of the worker's own
-    # base, because it compares the peak to the resident, not the resident to an absolute cap.
-    assert _self_peak_kb() - R.self_rss_kb() >= 200 * 1024, "premise: the peak exceeds the resident"
-    r = P.run_shell(f"{_PY} -c '{_BURN}'", timeout_s=60)
+    # The discriminator: the child allocates THIS process's resident set plus 150 MB of its
+    # own, which sits ABOVE the inherited mark but BELOW the still-raised peak. Only a mark
+    # caught by the resident set keeps it; the peak over-masks it to None (the bug): the child's
+    # own number above the resident set is above the resident set for ANY worker, not an absolute cap.
+    resident_mb = R.self_rss_kb() // 1024
+    line = (
+        f"{_PY} -c 'b = bytearray({resident_mb + 150} * 1024 * 1024)\n"
+        "for i in range(0, len(b), 4096): b[i] = 1'"
+    )
+    r = P.run_shell(line, timeout_s=60)
     assert r.ok, r.err
     res = r.resources
     assert res is not None and res.source == "wait4"
-    # The child allocated 150 MB of its own above the (now small) resident mark: reported.
+    # The child's own 150 MB above the inherited resident mark: reported, never None.
     assert res.maxrss_kb is not None and res.maxrss_kb >= 130 * 1024
 
 
