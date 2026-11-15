@@ -159,6 +159,24 @@ def test_the_cli_guard_allows_the_callers_own_tree(checkout, monkeypatch):
 
 
 @pytest.mark.real_foreign_guard
+def test_the_cli_guard_allows_the_callers_own_detached_tree(checkout, monkeypatch):
+    """A DETACHED linked worktree the caller stands IN is still their OWN tree: ``W.current``
+    refuses to name it (it has no branch to merge later) but that is no reason to read its own
+    code as another lane's (B8f627bb7fa — ``ddflow`` run from a detached worktree aborts as a
+    foreign import). The on-branch case ``W.current`` names directly; this one is the same
+    membership read from the resolved ancestor chain."""
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import OK
+
+    primary, _tree = checkout
+    lane = primary.parent / "detached-lane"
+    _git(primary, "worktree", "add", "-q", "--detach", str(lane), "HEAD")
+    monkeypatch.setattr(PATHS, "package_parent", lane.resolve)
+    monkeypatch.chdir(lane)
+    assert guard_foreign_launch() == OK
+
+
+@pytest.mark.real_foreign_guard
 def test_the_cli_guard_refuses_a_foreign_tree_and_heals_it(checkout, monkeypatch):
     """Standing in the PRIMARY while importing from a DIFFERENT linked worktree is the
     foreign case this bug records: the guard repoints and refuses instead of running it."""

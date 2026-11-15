@@ -24,6 +24,7 @@ from .._base import _load
 from .bug_list import (  # noqa: F401
     BUG_SEVERITIES,
     SEVERITY_RANK,
+    bug_search,
     bug_status,
     finish_bug_list,
     severity_rank,
