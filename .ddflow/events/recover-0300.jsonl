@@ -10,3 +10,4 @@
 {"agent":"recover-0300","data":{"at":1794722678.9964113,"branch":"ddflow/XA-spawn-plan","holder":"recover-0300","worktree":".ddflow/worktrees/XA-spawn-plan"},"id":"ec6da5643c29337994805ac44","kind":"lease.renewed","lamport":203387,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T06:04:41.022966Z"}
 {"agent":"recover-0300","data":{},"id":"e532a1e74d11f9332b0af6130","kind":"item.started","lamport":203388,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T06:04:41.454392Z"}
 {"agent":"recover-0300","data":{"at":1794723085.8183222,"holder":"recover-0300"},"id":"e9e456cd59f30b99d219f77a1","kind":"lease.renewed","lamport":203390,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T06:11:26.018429Z"}
+{"agent":"recover-0300","data":{"at":1794723359.5508168,"holder":"recover-0300"},"id":"e9f32bf69e618cf15359004e8","kind":"lease.renewed","lamport":203394,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T06:15:59.756521Z"}
