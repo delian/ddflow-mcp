@@ -224,7 +224,7 @@ def test_the_claim_lead_rides_the_answer_for_json_and_the_api(proj):
     assert code == 0, err
     assert f"Repro bundle of bug {bid}" in json.loads(outj)["guidance"]
     # `claim <bug id>` normalises to the fix task in the surface, then claims it: the lead
-    # resolves the SAME item and still carries the bundle (the reviewer's exact scenario).
+    # resolves the SAME item and still carries the bundle.
     code, outj, err = run_cli(proj, "--json", "claim", bid, agent="a1")
     assert code == 0, err
     assert f"Repro bundle of bug {bid}" in json.loads(outj)["guidance"]
