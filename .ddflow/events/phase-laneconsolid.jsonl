@@ -1,0 +1,2 @@
+{"agent":"phase-laneconsolid","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"e21ea98ba0ad5892d2ef84149","kind":"ddflow.seen","lamport":208174,"schema":1,"subject":"ddflow","ts":"2026-11-15T21:54:40.933011Z"}
+{"agent":"phase-laneconsolid","data":{"path":".ddflow/worktrees/DX-ci-suite-owner-watchdog"},"id":"eb589af0d458d28179d3929c4","kind":"worktree.removed","lamport":208175,"schema":1,"subject":"DX-ci-suite-owner-watchdog","ts":"2026-11-15T21:54:41.042548Z"}
