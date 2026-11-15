@@ -877,8 +877,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=aef21b29e08b -->
-<details><summary>All 774 knobs across 71 sections</summary>
+<!-- ddflow:begin README/knobs sha=8bdb602ae32b -->
+<details><summary>All 778 knobs across 71 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1195,6 +1195,10 @@ long default is left to `ddflow config --explain`.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_max_items` | `6` |  |
+| `lanes.chain_max_est_tokens` | `0` |  |
+| `lanes.chain_exclude_globs` | `[]` |  |
+| `lanes.chain_max_rows` | `20` |  |
 | `lease.ttl_s` | `1800` |  |
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |

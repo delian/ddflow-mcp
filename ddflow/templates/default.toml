@@ -369,6 +369,10 @@ release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_max_items = 6
+chain_max_est_tokens = 0
+chain_exclude_globs = []
+chain_max_rows = 20
 
 [lease]
 ttl_s = 1800
@@ -962,7 +966,7 @@ prompt = "An independent model judges whether what landed meets the requirement.
 title = "Coding standards"
 description = "Automated standards/architecture review (roborev, codeguide, linters)."
 evidence = true
-prompt = "Run the project's standards tools. Apply their FINDINGS; verify their FIXES by running the tests — a suggested fix reasoning from general language rules does not know your types' operator overloads. Review an EXPLICIT commit: `roborev review <sha>` with your branch head's sha, never `roborev review HEAD` from a worktree (it can enqueue the primary's HEAD), and record it with `gate record --reviewed-sha <sha>`: ddflow refuses a sha that is not your branch. On a loaded host review the COMBINED diff with a bounded wait: `python -m ddflow.services.roborev_branch` (one range job over the whole branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, and that is recorded `unavailable` WITH the reason and the job id; re-run it once the queue drains with `--job <id>`, a sha with a job is never enqueued twice)."
+prompt = "Run the project's standards tools. Apply their FINDINGS; verify their FIXES by running the tests — a suggested fix reasoning from general language rules does not know your types' operator overloads. Review an EXPLICIT commit: `roborev review <sha>` with your branch head's sha, never `roborev review HEAD` from a worktree (it can enqueue the primary's HEAD), and record it with `gate record --reviewed-sha <sha>`: ddflow refuses a sha that is not your branch. A `--branch` review from a worktree must name the base: `roborev review --branch --base main` (it auto-detects origin/main there, and that wrong base's sha is refused). On a loaded host review the COMBINED diff with a bounded wait: `python -m ddflow.services.roborev_branch` (one range job over the whole branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, and that is recorded `unavailable` WITH the reason and the job id; re-run it once the queue drains with `--job <id>`, a sha with a job is never enqueued twice)."
 
 [gate.ci]
 title = "CI parity"
