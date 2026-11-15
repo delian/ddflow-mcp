@@ -8,6 +8,7 @@ unchanged; these tests only ever answer as a person at a terminal.
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -104,7 +105,7 @@ def test_the_route_names_the_repo_the_request_was_filed_under(log):
     cfg = Config()
     first = C.operator_gate(log, cfg, _canon(), reason="r", now=T0)
     assert not first.ok and first.ask_id
-    assert f"ddflow --repo {log.root} approvals ask {first.ask_id}" in first.message
+    assert f"ddflow --repo {shlex.quote(str(log.root))} approvals ask {first.ask_id}" in first.message
     # a spend refusal (a real id already seen) names no route and no repo
     again = C.operator_gate(log, cfg, _canon(), approval_id=first.ask_id, now=T0 + 1)
     assert not again.ok and "not answered" in again.message

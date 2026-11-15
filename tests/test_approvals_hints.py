@@ -7,6 +7,7 @@ project template that drops the route is ignored, and the words grant nothing.""
 from __future__ import annotations
 
 import importlib
+import shlex
 from pathlib import Path
 
 import pytest
@@ -177,11 +178,12 @@ def test_the_route_names_the_repo_the_request_was_filed_under():
     `ddflow approvals ask` follow-up. Without it the agent re-runs the ask from its own
     checkout and gets `no ask Q` -- the request is filed in WT's own event log, reached only
     by repeating `--repo` (the shipped route named none)."""
-    wt = Path("/worktrees/WT")  # space-free, so the copyable command stays unquoted here
+    wt = Path("/worktrees/WT")
+    repo_arg = shlex.quote(str(wt))
     text = H.route(GOOD, repo=wt)
-    assert f"`ddflow --repo {wt} approvals ask {GOOD}`" in text
-    assert f"`ddflow --repo {wt} approvals attest {GOOD}`" in text
-    assert f"`ddflow --repo {wt} wait --approval {GOOD}`" in text
+    assert f"`ddflow --repo {repo_arg} approvals ask {GOOD}`" in text
+    assert f"`ddflow --repo {repo_arg} approvals attest {GOOD}`" in text
+    assert f"`ddflow --repo {repo_arg} wait --approval {GOOD}`" in text
     # without a repo the route keeps naming none: the default checkout needs no flag
     assert "--repo" not in H.route(GOOD)
 
