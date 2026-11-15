@@ -286,10 +286,11 @@ def _loose_shards(repo: Path) -> list[str]:
     blobs = EC.uncommitted_blobs(repo)
     if not shards and not blobs:
         return []
-    shown = [f"{n['owner']} ({n['age_s']}s)" for n in shards[:_SHARDS_NAMED]]
-    shown.extend(blobs[:_SHARDS_NAMED])
+    names = [
+        n["owner"] if n["age_s"] is None else f"{n['owner']} ({n['age_s']}s)" for n in shards
+    ] + list(blobs)
     total = len(shards) + len(blobs)
-    text = ", ".join(shown) + (", ..." if total > _SHARDS_NAMED else "")
+    text = ", ".join(names[:_SHARDS_NAMED]) + (", ..." if total > _SHARDS_NAMED else "")
     stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
         f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "

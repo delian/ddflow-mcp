@@ -63,8 +63,14 @@ def uncommitted_shards_named(repo: Path) -> list[dict[str, object]] | None:
         try:
             age = now - (Path(repo) / rel).stat().st_mtime
         except OSError:
-            age = 0.0
-        out.append({"shard": rel, "owner": shard_owner(rel), "age_s": max(0, int(age))})
+            age = None  # the shard is gone or unreadable: its age is not known, not "just now"
+        out.append(
+            {
+                "shard": rel,
+                "owner": shard_owner(rel),
+                "age_s": None if age is None else max(0, int(age)),
+            }
+        )
     return out
 
 
@@ -104,7 +110,9 @@ def dirty_files_note(repo: Path) -> str:
     named = ", ".join(listed[:_OTHER_NAMED]) + (
         ", ..." if len(listed) > _OTHER_NAMED else ""
     )
-    add = " ".join(shlex.quote(p) for p in listed)
+    # `:(literal)` before each path stops git's pathspec magic, so a file named with a glob
+    # char (`.ddflow/events*`) is not expanded to match another path (a shard) the note lists.
+    add = " ".join(shlex.quote(f":(literal){p}") for p in listed)
     return (
         f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
         f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
