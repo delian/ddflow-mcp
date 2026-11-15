@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.refresh_main_ttl_s"
+new = "7200"
+why = "How long the owner of `ddflow pins refresh-main` keeps the refresh of main's stale pins: one lane re-records them, a second caller is refused naming the owner, and ci's pins precheck names a pin stale on main apart from this item's."
