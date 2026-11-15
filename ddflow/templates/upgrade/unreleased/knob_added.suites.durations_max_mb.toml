@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "suites.durations_max_mb"
+new = '8.0'
+why = "SEG-durations-record: per-test and per-file durations are recorded after every ci run."
+impact = "additive"
