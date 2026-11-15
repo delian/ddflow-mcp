@@ -121,6 +121,16 @@ def test_byte_and_count_per_profile_are_reported():
         assert f"{name} {measured[name]['tools']} tools / {measured[name]['bytes']} bytes" in line
 
 
+def test_the_report_never_fails_on_its_own_measuring(monkeypatch):
+    """REPORT ONLY (D-mcp-budget-report): a broken measure is a said 'could not be measured',
+    never a crash of the caller that reports it."""
+    def boom(name):
+        raise RuntimeError("no registry")
+
+    monkeypatch.setattr(budget, "listing", boom)
+    assert budget.report() == "MCP tools/list: could not be measured (RuntimeError: no registry)"
+
+
 def test_shared_parameter_descriptions_are_not_repeated_in_full():
     long_ones = []
     for name, spec in TOOLS.items():

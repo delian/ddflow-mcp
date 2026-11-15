@@ -68,3 +68,12 @@ def reported_line(measured: dict[str, dict[str, int]]) -> str:
         f"{name} {m['tools']} tools / {m['bytes']} bytes" for name, m in measured.items()
     )
     return f"MCP tools/list: {bits}"
+
+
+def report() -> str:
+    """`reported_line(measure())`, or a said failure: a report-only number must never crash
+    the caller on its own measuring (D-mcp-budget-report)."""
+    try:
+        return reported_line(measure())
+    except Exception as exc:
+        return f"MCP tools/list: could not be measured ({type(exc).__name__}: {exc})"
