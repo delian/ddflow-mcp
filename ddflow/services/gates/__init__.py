@@ -48,7 +48,7 @@ from .baseline import (  # noqa: F401
     test_files_of,
     write_full,
 )
-from .baseline_red import bug_id, candidate_ids, on_base, reason_text  # noqa: F401
+from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
     GateDef,
