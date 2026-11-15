@@ -799,6 +799,15 @@ target_review_finding_rate = 0.6
 burn_rate_window_s = 2592000
 burn_rate_exhaust_s = 3600.0
 
+[smoke]
+enabled = true
+budget_s = 60
+on_unavailable = "unavailable"
+probe = true
+ruff_command = "ruff"
+bandit_command = "bandit -q -ll"
+test_command = "python -m pytest -q -x"
+
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0

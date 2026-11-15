@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "smoke.budget_s"
+new = "60"
+why = "The smoke gate (D-merge-smoke-gate-accepted-2026-11-11) runs a seconds-long import probe, ruff, bandit and the item's own tests before any full suite."
+impact = "additive"
