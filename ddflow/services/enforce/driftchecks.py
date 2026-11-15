@@ -10,6 +10,7 @@ from ...config import Config
 from ...core.outcome import FAIL, OK, Verdict
 from ...infra import worktree as W
 from .. import drift as D
+from .. import changes as CH
 from .hooks import MAX_LISTED_PATHS
 from .staged import _committing_tree
 from .views import _verdict
@@ -61,8 +62,9 @@ class Drift:
     #: of the `behind` commits, those touching code (outside `[worktree].behind_ignore_globs`,
     #: the event log by default); None = not measured, read as `behind`.
     code_behind: int | None = None
-    #: the paths `git diff HEAD <base>` differs on (what `git merge <base>` would write): the
-    #: files a local change to keeps that merge from starting with "would be overwritten".
+    #: the paths `git diff HEAD...<base>` differs on, i.e. what THE BASE changed since the
+    #: fork (not this branch's own edits): the files a local change to keeps `git merge
+    #: <base>` from starting with "would be overwritten".
     touched: tuple[str, ...] = ()
 
     @property
@@ -81,8 +83,10 @@ def drift(repo: Path, here: Path, base: str = "", cfg: Config | None = None) -> 
     rulebooks changed there since the fork. Any checkout, the primary included: the
     primary ON the base branch is simply 0 behind. The calculation is `drift.measure`."""
     r = D.measure(repo, here, base, cfg=cfg, rulebooks=rulebooks())
-    net = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only", "HEAD", f"{r.base}")
-    touched = tuple(net.out.splitlines()) if net.ok else ()
+    touched: tuple[str, ...] = ()
+    if r.behind:
+        got = CH.changed_paths(here, "HEAD", tip=r.base, include=("committed",))
+        touched = tuple(got) if got is not None else ()
     return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind, touched)
 
 
