@@ -43,7 +43,7 @@ def test_a_three_phase_ring_is_a_cycle_but_not_a_pair(repo):
     run_cli(repo, "phase", "add", "P-c", "--title", "c", "--needs", "P-b")
     st = _state(repo)
     assert mutual_phase_pairs(st) == []
-    assert ["P-a", "P-b", "P-c", "P-a"] in phase_cycles(st)
+    assert ["P-a", "P-c", "P-b", "P-a"] in phase_cycles(st)
 
 
 def test_an_acyclic_dag_layers_dependency_first(repo):
@@ -55,6 +55,18 @@ def test_an_acyclic_dag_layers_dependency_first(repo):
     st = _state(repo)
     assert phase_cycles(st) == []
     assert phase_layers(st) == [["P-a", "P-d"], ["P-b"], ["P-c"]]
+
+
+def test_a_cycle_places_the_cycle_and_what_waits_on_it_as_one_final_layer(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b")
+    run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
+    run_cli(repo, "phase", "add", "P-c", "--title", "c", "--needs", "P-a")
+    st = _state(repo)
+    # C is not on the P-a <-> P-b cycle, but it waits on P-a which can never finish, so
+    # nothing can proceed and all three land in one final layer (roadmap_calc.order's rule).
+    assert phase_cycles(st) == [["P-a", "P-b", "P-a"]]
+    assert phase_layers(st) == [["P-a", "P-b", "P-c"]]
 
 
 def test_an_edge_to_a_non_phase_id_is_dropped_from_the_dag(repo):

@@ -57,11 +57,17 @@ def phase_layers(state: State) -> list[list[str]]:
     """The phases in the order the DAG implies, one layer per rank.
 
     A layer holds the phases whose remaining ``needs`` are all satisfied by earlier
-    layers (or which need nothing): what can proceed now. Members of a cycle have no
-    such order, so they are emitted as the final layers when everything else is placed
-    — the same decision ``services.export.roadmap_calc.order`` makes — rather than
-    raising. Deterministic: phases are ``id``-sorted within a layer and layer membership
-    is stable across runs.
+    layers (or which need nothing): what can proceed now. When the graph is acyclic
+    every layer is concurrently executable against the ones before it (the ready
+    phase reads ``needs``, not ``layers``, so this is a report, not the scheduler).
+
+    A cycle has no such order, and neither does any phase downstream of one (it waits
+    on a member that can never finish). When nothing is left that can proceed — which
+    only happens when ``phase_cycles`` is non-empty — every remaining phase is either on
+    a cycle or downstream of one, so they are placed as one final layer rather than
+    raising. That is the same decision ``services.export.roadmap_calc.order`` makes.
+    Deterministic: phases are ``id``-sorted within a layer and layer membership is
+    stable across runs.
     """
     edges = phase_edges(state)
     left = sorted(edges)
@@ -69,7 +75,7 @@ def phase_layers(state: State) -> list[list[str]]:
     layers: list[list[str]] = []
     while left:
         ready = [pid for pid in left if not unmet[pid]]
-        if not ready:  # every remaining phase is on a cycle: place them as they are
+        if not ready:  # a cycle leaves nothing that can proceed: place the rest as one layer
             layers.append(left)
             break
         for pid in ready:
