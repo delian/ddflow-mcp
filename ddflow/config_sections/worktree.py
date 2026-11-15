@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from ._docs import declare, knob
 
 
+def _behind_ignore_globs_problem(v: object) -> str:
+    """`[worktree].behind_ignore_globs`: every entry must be a non-empty string, a path or
+    glob `drift.measure` can hand to `inside(path, glob)`. A scalar (`5`) or a non-string
+    element (`[1]`) used to load unchecked and crash `drift.measure` later (Be14f715766)."""
+    ok = isinstance(v, list) and all(isinstance(g, str) and g for g in v)
+    return "" if ok else "a list of non-empty path/glob strings"
+
+
 @declare("worktree")
 @dataclass
 class WorktreeConfig:
@@ -109,4 +117,5 @@ class WorktreeConfig:
     behind_ignore_globs: list[str] = knob(
         factory=lambda: [".ddflow/"],
         doc="Paths that do not make a tree 'behind' its base. A tree is behind in CODE when a commit it lacks touches a path outside this list: three quarters of main's commits touch only the event log (`.ddflow/`), so counting them made every worktree behind and every sync, queue re-merge, `max_behind` count and session hint act on a movement that carried no code. The total is still reported beside the code count (`behind by N commit(s) (K touch code)`); a rulebook change under an ignored path still counts as drift (`stale_rules`). Directories end in `/`, other entries are globs; an empty list counts every commit, as before.",
+        check=_behind_ignore_globs_problem,
     )
