@@ -104,7 +104,7 @@ def test_every_corpus_case_reads_without_crashing_and_is_reported():
             events = log.read_all()  # must not raise
             state = model.fold(events, strict=False)  # must not raise
             assert isinstance(events, list), name
-            assert log.verify() is not None, name  # doctor's own channel must not crash
+            assert isinstance(log.verify(), list), name  # doctor: a problem line per issue
             _assert_case(name, log, state, events, model)
 
 
