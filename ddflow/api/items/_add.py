@@ -47,7 +47,7 @@ def phase_close(repo: Path, item: str, *, imported: bool = False, agent: str = "
     return PC.close(log, item, imported=imported, agent=agent)
 
 
-def _intake_freeze(st, cfg, item: str) -> tuple["O.Outcome | None", str]:
+def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:
     """The intake-freeze verdict for a new phase (D-scope-focus-2026-11): the refusal to
     return verbatim (or `None` to proceed) and the warning to attach when it is only a
     warning. Bugs and the Now list are never checked here -- they are neither of them a new
