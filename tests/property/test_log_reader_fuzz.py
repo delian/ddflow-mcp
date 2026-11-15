@@ -41,7 +41,7 @@ def _valid_shard_bytes() -> bytes:
     return _event().to_json().encode("utf-8") + b"\n"
 
 
-#: Each case is (name, shard bytes, a predicate the READ must satisfy).
+#: Each case is (name, shard bytes). `_assert_case` pins what its loss REPORTS.
 def _corpus():
     ev = _event()
     good = ev.to_json()
@@ -59,20 +59,42 @@ def _corpus():
     nonutf8 = good.encode("utf-8")[:12] + b"\xff\xfe" + good.encode("utf-8")[14:] + b"\n"
     dup = line + line  # the same id twice: a merge brought one shard in twice
     return [
-        ("truncated_tail", truncated, None),
-        ("glued_line", glued, None),
-        ("unknown_kind", unknown, None),
-        ("huge_field", huge, None),
-        ("nul_byte", nul, None),
-        ("non_utf8", nonutf8, None),
-        ("duplicate_id", dup, None),
+        ("truncated_tail", truncated),
+        ("glued_line", glued),
+        ("unknown_kind", unknown),
+        ("huge_field", huge),
+        ("nul_byte", nul),
+        ("non_utf8", nonutf8),
+        ("duplicate_id", dup),
     ]
+
+
+def _assert_case(name, log, state, events, model):
+    if name in ("truncated_tail", "nul_byte", "non_utf8"):
+        assert log.skipped_lines >= 1, name
+    elif name == "glued_line":
+        # the glued event is recovered, the fragment still counted skipped
+        assert any(e.kind == "task.added" for e in events), name
+        assert log.skipped_lines >= 1, name
+    elif name == "unknown_kind":
+        assert state.skipped_kinds.get("mystery.no_handler") == 1, name
+        try:
+            model.fold(events, strict=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{name}: unknown kind must refuse the strict fold")
+    elif name == "huge_field":
+        assert len(events) == 1, name  # a huge field is valid: read, not lost
+    elif name == "duplicate_id":
+        ids = [e.id for e in events]
+        assert len(ids) == len(set(ids)), name  # one history, not two
 
 
 def test_every_corpus_case_reads_without_crashing_and_is_reported():
     from ddflow.core import model
 
-    for name, raw, _ in _corpus():
+    for name, raw in _corpus():
         with tempfile.TemporaryDirectory(prefix="ddflow-fuzz-") as tmp:
             root = Path(tmp)
             (root / ".ddflow" / "events").mkdir(parents=True)
@@ -83,29 +105,7 @@ def test_every_corpus_case_reads_without_crashing_and_is_reported():
             state = model.fold(events, strict=False)  # must not raise
             assert isinstance(events, list), name
             assert log.verify() is not None, name  # doctor's own channel must not crash
-            if name == "truncated_tail":
-                assert log.skipped_lines >= 1, name
-            elif name == "glued_line":
-                # the glued event is recovered, the fragment still counted skipped
-                assert any(e.kind == "task.added" for e in events), name
-                assert log.skipped_lines >= 1, name
-            elif name == "unknown_kind":
-                assert state.skipped_kinds.get("mystery.no_handler") == 1, name
-                try:
-                    model.fold(events, strict=True)
-                except ValueError:
-                    pass
-                else:
-                    raise AssertionError(f"{name}: unknown kind must refuse the strict fold")
-            elif name == "huge_field":
-                assert len(events) == 1, name  # a huge field is valid: read, not lost
-            elif name == "nul_byte":
-                assert log.skipped_lines >= 1, name
-            elif name == "non_utf8":
-                assert log.skipped_lines >= 1, name
-            elif name == "duplicate_id":
-                ids = [e.id for e in events]
-                assert len(ids) == len(set(ids)), name  # one history, not two
+            _assert_case(name, log, state, events, model)
 
 
 @SETTINGS
