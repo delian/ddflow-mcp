@@ -50,7 +50,18 @@ def test_a_same_named_agent_in_another_session_is_not_overwritten(repo, monkeypa
     refused = HI.declare(repo, "buglane57", scope="kilo:ses_b")
     assert refused
     assert "buglane57" in refused
-    assert HI._read(key_file)[0] == "buglane57"
+    assert HI._read(key_file) == ("buglane57", {"kilo:ses_a"})
+
+
+def test_an_untagged_record_is_not_reclaimed_by_a_scoped_declare(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "buglane57") == ""  # untagged: the shared namespace
+    # A scoped caller with the same name cannot prove it owns the untagged record.
+    refused = HI.declare(repo, "buglane57", scope="kilo:ses_b")
+    assert refused
+    assert HI._read(key_file) == ("buglane57", set())
 
 
 def test_withdrawing_frees_the_key_for_the_same_session_only(repo, monkeypatch):

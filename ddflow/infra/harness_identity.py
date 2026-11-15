@@ -104,6 +104,14 @@ def _matches(name: str, tags: set[str], scope: str) -> bool:
     return is_valid(name) and (not tags or (bool(scope) and scope in tags))
 
 
+def _mine(tags: set[str], scope: str) -> bool:
+    """A record carrying ``tags`` is THIS caller's to write or withdraw when it is scoped to
+    the same session, or when both are untagged (the shared namespace). Stricter than
+    `_matches`: a READER takes an untagged record, but a WRITER owns one only untagged too.
+    """
+    return scope in tags if scope else not tags
+
+
 def _gone(key: str) -> bool:
     """Has the process a record names DEFINITELY exited? Unsure is not gone."""
     pid, _, start = key.partition("-")
@@ -174,17 +182,13 @@ def _record(f: Path, key: str, agent: str, scope: str) -> str:
             holder, tags = _read(f)
             if holder and holder != agent:
                 return f"{key} still identifies {holder!r}"
-            if tags and scope not in tags:
+            if not _mine(tags, scope):
                 return f"{key} still identifies {holder!r}"
             replace_text(f, agent + "\n" + tag, fsync=False)
         return ""
     if f.exists():
         name, tags = _read(f)
-        # Provably mine to withdraw: a record scoped to MY session, or the untagged
-        # (shared) namespace an untagged record belongs to. A scoped withdrawer must not
-        # delete an untagged record, and neither deletes a differently-scoped one.
-        mine = scope in tags if tags else not scope
-        if name and not mine:
+        if name and not _mine(tags, scope):
             return f"{key} still identifies {name!r}"
     f.unlink(missing_ok=True)
     return ""
@@ -211,11 +215,14 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
         # One lock for the whole read-modify-write: concurrent lanes share this directory,
         # so a holder check plus the write (or delete) it decides on must be one atomic
         # step, else a racing declare/withdraw slips between them (Bf80dab81b4). The block
-        # is a few tiny file ops, so the lock is held for microseconds per call.
-        with file_lock(d / ".lock"):
+        # is a few tiny file ops, so the lock is held for microseconds per call. The lock
+        # file lives beside the records but is skipped by the sweep: it is the mutex, not a
+        # record.
+        lock = d / ".lock"
+        with file_lock(lock):
             if d.is_dir():
                 for old in d.iterdir():  # harnesses that have exited
-                    if _gone(old.name):
+                    if old.name != lock.name and _gone(old.name):
                         old.unlink(missing_ok=True)
             refused = []
             d.mkdir(exist_ok=True)
