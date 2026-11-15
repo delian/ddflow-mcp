@@ -30,6 +30,7 @@ from typing import Any
 
 from ..infra import tomlcfg
 from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_json
+from ..infra.log import running_version
 from .enforce import backup_edited, command_line
 
 #: What identifies OUR hook among the operator's: the subcommand it runs. Matched as a
@@ -229,6 +230,93 @@ def uninstall_spec(repo: Path, h: HookSpec) -> str:
 
 def state_spec(repo: Path, h: HookSpec) -> tuple[bool | None, str]:
     return state(repo, event=h.event, marker=h.marker, rel=h.file)
+
+
+def stale_stamp(repo: Path, h: HookSpec) -> bool:
+    """Is our hook there, but its managed region stamped with a ddflow OLDER than the running
+    one? The old unstamped command form ``stale()`` reports carries no region/stamp, so that is
+    NOT this: a stamp that is present but behind (a 0.2.4 PreToolUse block under a running
+    0.2.12)."""
+    path = settings_path(repo, h.file)
+    try:
+        data = _read(path)
+    except SettingsError:
+        return False
+    region = _region(h.marker)
+    for g in _groups(data, h.event):
+        for hook in _hooks_of(g, path):
+            if not _ours(hook, h.marker):
+                continue
+            try:
+                if region.state(str(hook.get("command", ""))) == "older":
+                    return True
+            except RegionError:
+                continue
+    return False
+
+
+def drift_state(repo: Path, h: HookSpec) -> str:
+    """How our ``h`` hook sits against the running ddflow, from its managed region's stamp:
+
+    * ``missing`` -- our hook is not in its settings file;
+    * ``older``   -- its region is stamped at an older version, or is the old unstamped
+      command form (both predate the running ddflow);
+    * ``newer``   -- a newer ddflow wrote it (upgrade ddflow, not this);
+    * ``edited``  -- the region body was changed by hand, or its markers are broken;
+    * ``current`` -- stamped for this ddflow;
+    * ``unknown`` -- the settings file could not be read.
+
+    `doctor`, the brief and `upgrade --plan` all read this one source so they cannot disagree
+    about which hooks drift."""
+    path = settings_path(repo, h.file)
+    try:
+        data = _read(path)
+    except SettingsError:
+        return "unknown"
+    region = _region(h.marker)
+    found = False
+    states: set[str] = set()
+    for g in _groups(data, h.event):
+        for hook in _hooks_of(g, path):
+            if not _ours(hook, h.marker):
+                continue
+            found = True
+            try:
+                states.add(region.state(str(hook.get("command", ""))))
+            except RegionError:
+                states.add("edited")
+    if not found:
+        return "missing"
+    if "newer" in states:
+        return "newer"
+    if "edited" in states:
+        return "edited"
+    if states & {"older", "absent"}:
+        return "older"
+    return "current"
+
+
+def hook_drift_lines(repo: Path, adopted: set[str]) -> list[str]:
+    """One line per adopted harness whose managed hooks are older than the running ddflow or
+    missing, for `ddflow doctor` and `ddflow brief`:
+
+        ``N harness hook(s) older than ddflow X or missing (ddflow hooks install
+        --harness claude)``
+
+    A hook whose settings file could not be read is not counted as missing: it is unknown,
+    which `harness doctor` reports separately. Empty when every managed hook is current."""
+    running = running_version()
+    drifted = [
+        h for h in HOOKS if h.agent in adopted and drift_state(repo, h) in ("older", "missing")
+    ]
+    counts: dict[str, int] = {}
+    for h in drifted:
+        counts[h.agent] = counts.get(h.agent, 0) + 1
+    return [
+        f"{n} harness hook(s) older than ddflow {running} or missing "
+        f"(ddflow hooks install --harness {agent})"
+        for agent, n in sorted(counts.items())
+    ]
 
 
 def stale(repo: Path, h: HookSpec) -> bool:
