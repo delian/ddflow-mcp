@@ -552,7 +552,8 @@ def reference_items(repo: Path) -> list[dict[str, Any]]:
     return out
 
 
-def hook_items(repo: Path) -> list[dict[str, Any]]:
+def hook_items(repo: Path, cfg: Config | None = None) -> list[dict[str, Any]]:
+    refresh = cfg.hooks.refresh_on_upgrade if cfg else "propose"
     out: list[dict[str, Any]] = []
     mcp = LA.check_mcp(repo)
     for d in LA.findings(repo):
@@ -574,6 +575,11 @@ def hook_items(repo: Path) -> list[dict[str, Any]]:
         if h.agent not in adopted:
             continue
         on, why = CH.state_spec(repo, h)
+        if refresh == "off" and on is not None:
+            # `[hooks].refresh_on_upgrade = off`: `ddflow upgrade` never touches a harness
+            # hook, whoever it would install or re-stamp. `doctor` and the brief still report
+            # the drift. `unknown` (could not be checked) stays a note in every policy.
+            continue
         if on is None:
             # Not "installed" and not "missing": the settings file could not be read, and
             # nobody looked. Said, so an empty hooks list never hides a check that did not run.
@@ -586,13 +592,14 @@ def hook_items(repo: Path) -> list[dict[str, Any]]:
                     "fix": "ddflow hooks status",
                 }
             )
-        elif on and CH.stale(repo, h):
+        elif on and (CH.stale(repo, h) or CH.stale_stamp(repo, h)):
             out.append(
                 {
                     "category": "hooks",
                     "id": f"hooks:stale:{h.agent}:{h.name}",
-                    "summary": f"{h.agent} {h.event} hook runs an old command line; "
-                    f"`hooks {h.run or h.name}` is the one every agent shares",
+                    "summary": f"{h.agent} {h.event} hook is older than ddflow "
+                    f"{running_version()}: `hooks {h.run or h.name}` is the one every agent "
+                    "shares",
                     "paths": [h.file],
                     "action": AGENT,
                     "fix": f"ddflow hooks install {h.flag}",
@@ -650,7 +657,7 @@ def build(
         "config": _unsettled(config_items(changes, cfg), settled),
         "instructions": instruction_items(repo, not baseline or is_older(baseline, running))
         + reference_items(repo),
-        "hooks": hook_items(repo),
+        "hooks": hook_items(repo, cfg),
         "mcp": mcp_items(repo),
         "features": _unsettled(feature_items(changes), settled),
     }
