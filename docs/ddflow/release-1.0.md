@@ -14,7 +14,10 @@ checklist (not the prose) names each decision item.
 Items 1–3 are **measured on one host** ("wall clock"); items 4–8 are **structural** and are
 proven by the named tests/decisions. A measured item with fewer than its minimum sample is
 `unavailable`, never `passed`; a structural item is `unavailable`, never `passed`, when its
-probe cannot run (r-agent-parity, r-evidence-over-assertion).
+probe cannot run (r-agent-parity, r-evidence-over-assertion). A `Verified by` cell names an
+executable probe (a test/script that runs) or, for the parts of item 4 that ship in 1.0, the
+decision that is their spec — the criterion is unsatisfied until that mechanism ships with its
+own passing test.
 
 ## Checklist
 

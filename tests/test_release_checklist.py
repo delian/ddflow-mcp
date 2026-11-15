@@ -17,20 +17,21 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "ddflow" / "release-1.0.md"
 
 #: The items release 1.0 must name in the checklist rows (decision D-scope-focus-2026-11 item 7).
+#: Each is a regex pinned to its row; numeric bounds are digit-bounded so "130 min" does not
+#: pass for "30 min", "15%" for "5%", "under 200" for "under 20", "124 h" for "24 h".
 REQUIRED_MARKERS = (
-    "30 min",  # 1 install + first task
-    "20 min",  # 2 median gate time
-    "5%",  # 2 forced completions
-    "2 s",  # 3 reads at 1M events
-    "1M events",  # 3
-    "company bundle",  # 4 company admin persona is IN 1.0
-    "three harnesses",  # 6 harness contract as data
-    "24 h",  # 7 no crashed worktree older than
-    "per mode",  # 8 remote operation documented per mode
+    (r"(?<!\d)30 min\b", "1"),  # 1 install + first task
+    (r"(?<!\d)20 min\b", "2"),  # 2 median gate time
+    (r"(?<![\w.])5%", "2"),  # 2 forced completions < 5%
+    (r"(?<!\d)2 s\b", "3"),  # 3 reads
+    (r"\b1M events\b", "3"),  # 3 at 1M events
+    (r"\bcompany bundle\b", "4"),  # 4 company admin persona is IN 1.0
+    (r"\bport\b", "5"),  # 5 every dependency behind a port
+    (r"\bthree harnesses\b", "6"),  # 6 harness contract as data
+    (r"\bunder 20\b", "7"),  # 7 open bugs numeric bound
+    (r"\b24 h\b", "7"),  # 7 no crashed worktree older than
+    (r"\bper mode\b", "8"),  # 8 remote operation documented per mode
 )
-
-#: A word-bound "port" (item 5): a bare substring matches "export"/"exported" too.
-_PORT = re.compile(r"\bport\b")
 
 #: A measurable criterion: a quantity with a unit, a bounded comparison, or a boolean probe.
 _QUANTITY = re.compile(
@@ -108,15 +109,12 @@ def test_every_named_artifact_exists():
 def test_the_checklist_rows_name_each_decision_item_and_the_company_admin_persona():
     text = DOC.read_text("utf-8")
     by_num = {num: crit for num, crit, _v in _checklist_rows(text)}
-    criteria = _criteria(text)
-    for marker in REQUIRED_MARKERS:
-        assert marker in criteria, (
-            f"checklist rows do not name release item marker {marker!r}: {criteria!r}"
+    for pattern, num in REQUIRED_MARKERS:
+        assert re.search(pattern, by_num[num]), (
+            f"checklist row {num} does not name {pattern!r}: {by_num[num]!r}"
         )
-    else:
-        assert _PORT.search(by_num["5"]), f"every dependency behind a port: {by_num['5']!r}"
-    # The numeric bound binds to the open-bugs row, not any row that happens to say "under 20".
-    assert "open bugs" in by_num["7"] and "under 20" in by_num["7"], by_num["7"]
+    # The open-bugs item in its own row: the name and its numeric bound are both present.
+    assert "open bugs" in by_num["7"], by_num["7"]
     # The company admin persona is IN 1.0, and it is an acceptance row, not deferred prose.
     assert "company admin persona" in by_num["4"]
     # No GUI or board.
