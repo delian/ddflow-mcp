@@ -33,7 +33,7 @@ def _seed(repo):
         "B1",
         "--no-task",
         "--title",
-        "gate runner",
+        "gate runner stall",
         "--scope",
         "ddflow",
         "--globs",
@@ -74,6 +74,16 @@ def test_bug_search_is_case_insensitive(repo):
     code, out, err = run_cli(repo, "bug", "search", "DEADLOCKS", "--json")
     assert code == 0, (out, err)
     assert "B1" in [r["id"] for r in json.loads(out)["rows"]]
+
+
+def test_bug_search_matches_a_title_only_term(repo):
+    """A term that lives ONLY in the title (not id, summary, scope, globs or tags) matches,
+    so the title field is part of the haystack like the other four."""
+    _seed(repo)
+    code, out, err = run_cli(repo, "bug", "search", "stall", "--json")
+    assert code == 0, (out, err)
+    b1 = next(r for r in json.loads(out)["rows"] if r["id"] == "B1")
+    assert "title" in b1["matched"]
 
 
 def test_bug_search_matches_scope_globs_and_tags(repo):
