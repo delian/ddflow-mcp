@@ -510,7 +510,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     problems += found
     notes += extra
     notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
-    notes += CH.hook_drift_lines(repo, set(AD.adopted_agents(repo)))  # stale or missing harness hooks
+    notes += CH.hook_drift_lines(
+        repo, set(AD.adopted_agents(repo))
+    )  # stale or missing harness hooks
     notes += AD.adopt_notes(repo, cfg)
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)
