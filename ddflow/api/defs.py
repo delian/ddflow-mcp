@@ -181,7 +181,7 @@ def _write_record(
     replaced: bool,
     reason: str = "",
 ) -> O.Outcome:
-    fields = DF.logged(fields, cfg)
+    fields = DF.logged(fields, cfg, kind)
     digest = D.digest(fields)
     data = _envelope(cfg, kind, rid, source, provenance, log)
     data.update(fields=dict(fields), digest=digest, **chk.fields)
@@ -227,7 +227,7 @@ def _update_data(
 ) -> dict[str, Any] | None:
     """The `def.updated` payload that applies ``fields`` to ``rec``, or None when the result
     is what is already recorded."""
-    merged = DF.logged({**rec.fields, **fields}, cfg)
+    merged = DF.logged({**rec.fields, **fields}, cfg, rec.kind)
     merged = {k: v for k, v in merged.items() if not (k in fields and fields[k] is None)}
     digest = D.digest(merged)
     # None keeps the recorded provenance (under this author); a mapping replaces it.

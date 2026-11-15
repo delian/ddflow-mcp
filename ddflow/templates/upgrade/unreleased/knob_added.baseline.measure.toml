@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "baseline.measure"
+new = '"auto"'
+why = "A gate that judged a failure on a sha with no record starts ONE detached run that records it (GM-baseline-wire); 'off' never starts one."
+impact = "additive"

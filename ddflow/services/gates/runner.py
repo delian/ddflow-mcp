@@ -24,7 +24,7 @@ from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
 from .. import workers as WK
-from ..ci_marker import parse_marker, parse_wait
+from ..ci_marker import failed_checks, parse_marker, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..perf import testtimes
@@ -260,7 +260,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
             # queue time as `ddflow-suite-wait` (B4f35548c0a). The queue wait is bounded by
             # `[ci].suite_wait_s` and never comes off the run budget, so the wrapping gate
             # timeout must ADD that wait to the budget it enforces: a run that queued near
-            # the gate's own limit was killed at 3600s before it started, and
+            # the gate's own limit was killed at 3600s before it started (B2efda94671), and
             # `[ci].suite_wait_s`/`DDFLOW_CI_SUITE_WAIT_S` was unreachable past that
             # (B83c7a5eb50). A `0`/negative budget stays unlimited; the wait is clamped to
             # 0 like the `SL.hold` consumer that applies it does, so a negative
@@ -291,6 +291,9 @@ def _run_evidence(
         **output_evidence(out),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
+        # Which non-test checks the run's hook report says Failed (B2efda94671): a lint
+        # failure beside red tests is a blocker, not a baseline.
+        **({"checks_failed": ck} if gdef.id == "ci" and (ck := failed_checks(out)) else {}),
         # How much of elapsed_s was queueing for the host suite lock or an admission slot,
         # not running (B1d51fb9da1); absent when the run waited for nothing it can name.
         **_wait_evidence(gdef, p, out, lock_wait),
