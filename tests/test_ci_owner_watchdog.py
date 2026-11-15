@@ -76,8 +76,9 @@ def test_abort_reason_names_the_gone_owner():
     owner = subprocess.Popen([sys.executable, "-c", ""])
     dead = _dead(owner)
     assert OW.pid_alive(os.getpid())
+    assert OW.pid_alive(1)  # pid 1 is init/launchd: a live process, not "no owner"
     assert not OW.pid_alive(dead)
-    assert OW.pid_alive(1) is False
+    assert OW.pid_alive(0) is False  # 0 is no process (kill(0, 0) probes the whole group)
     assert OW.abort_reason(dead, time.monotonic() + 60) == f"{OW.OWNER_GONE} (pid {dead})"
 
 
@@ -117,8 +118,8 @@ def test_the_owner_killed_mid_run_ends_the_suite_within_seconds(tmp_path):
     body = (
         "import time\n"
         "from pathlib import Path\n"
-        f"Path({str(marker)!r}).write_text('running')\n"
         "def test_slow():\n"
+        f"    Path({str(marker)!r}).write_text('running')\n"
         "    time.sleep(30)\n"
     )
     owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

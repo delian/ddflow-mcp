@@ -38,8 +38,11 @@ POLL_S = 0.5
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
-#: The process's own stderr, dup'ed at import time (before pytest's `fd` capture redirects fd 2,
-#: when it would swallow the reason into a buffer a later ``os._exit`` discards before flushing).
+#: The process's own stderr, dup'ed at import time. Loaded as a `-p` plugin this is before
+#: pytest's `fd` capture redirects fd 2, so the reason reaches the caller's stderr; loaded
+#: from a conftest (`pytest_plugins`) the dup is the capture temp file and the reason is dropped
+#: with it on the abrupt exit -- the exit code still ends the run, and the run's own timeout is
+#: the deadline anyway, so the suite stays bounded either way.
 _STDERR = os.dup(2)
 
 
@@ -56,17 +59,29 @@ def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
 
 
 def pid_alive(pid: int) -> bool:
-    """Whether a process with ``pid`` exists. `kill(pid, 0)` probes without signalling; the entry
-    a zombie keeps still answers it, which is right here -- reaped is what matters, not zombie."""
-    if pid <= 1:
+    """Whether the process with ``pid`` is alive. ``pid <= 0`` is no process (`kill(0, 0)`
+    probes the whole process group, and 0 is never an owner); a zombie -- a process that
+    exited and awaits reaping -- is GONE, so its /proc state is read, not just its entry."""
+    if pid <= 0:
         return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    return True
+        return True  # exists but hidden: not killable, and whether it is a zombie is untold
+    return not _is_zombie(pid)
+
+
+def _is_zombie(pid: int) -> bool:
+    """Whether ``pid``'s /proc state is ``Z`` (exited, un-reaped): ``kill(pid, 0)`` still sees
+    its entry, but the owner is gone. Without /proc (not Linux) it cannot be told: not a zombie."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            state = fh.read().rsplit(")", 1)[-1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state == "Z"
 
 
 def deadline_passed(deadline: float, now: float | None = None) -> bool:
@@ -101,11 +116,16 @@ class _Watchdog:
 
 
 def _abort(reason: str) -> None:
-    """End the process now with the reason recorded: written to the fd ``_STDERR`` saved at import
-    time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
-    buffer ``os._exit`` would discard before pytest could flush it). The exit is abrupt on purpose
-    (see the module docstring): the suite cannot outlive this moment by one test."""
-    os.write(_STDERR, f"ddflow: {reason}\n".encode())
+    """End the process now with the reason recorded: written to the fd ``_STDERR`` saved at
+    import time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same
+    redirected buffer ``os._exit`` would discard before pytest could flush it). The write must
+    not be able to fail before the exit -- a closed stderr pipe raises where a signal would not
+    -- so the ``os._exit`` below always runs. The exit is abrupt on purpose (see the module
+    docstring): the suite cannot outlive this moment by one test."""
+    try:
+        os.write(_STDERR, f"ddflow: {reason}\n".encode())
+    except OSError:
+        pass
     os._exit(1)
 
 
