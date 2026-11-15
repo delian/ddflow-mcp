@@ -26,7 +26,7 @@ def run_metrics(
     now: float | None = None,
     agent: str = "",
 ) -> O.Outcome:
-    """One of the metrics views (summary, forecast, retro, skips, lanes, stages, locks). Exit 2 when the
+    """One of the metrics views (`services.metrics.VIEWS`). Exit 2 when the
     log holds too little to compute a figure: never a zero standing in for one."""
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
@@ -40,7 +40,16 @@ def run_metrics(
         phase=phase or "",
         since=since or "",
         group_by=group_by or "",
-        probes=GitProbes(repo) if view == "locks" else None,
+        probes=(
+            GitProbes(
+                repo,
+                cfg.locks.probe_timeout_s,
+                cfg.locks.probe_merge_tree_min_git,
+                cfg.gates.doc_globs,
+            )
+            if view in ("locks", "suitewaste")
+            else None
+        ),
     )
     data = {
         "view": view or "summary",

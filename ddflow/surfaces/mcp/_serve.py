@@ -7,20 +7,24 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from ...adapters.mcp import StdioServer
+from ...api import cap_blas_threads
 from ...infra import proc as PROC
-from ...infra.worktree import repo_root
+from ...infra.worktree import observe_boot, repo_root
+from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_upgrade as _upgrade
 from ..mcp_protocol import SERVER_INFO
 from ..mcp_protocol import modern_check as _modern_check
 from ..mcp_protocol import modernize as _modernize
 from ._offload import _offload, _offloaded
 from ._server import Server
+from ._snapfast import write_after as _write_snapshot
 
 
 def serve(
@@ -42,6 +46,16 @@ def serve(
     """
     srv = Server(repo, called_from=called_from)
     _upgrade.adopt(srv)
+    # The boot record: remember the current boot id in `.ddflow/local/boot` (never an
+    # event, never committed), so the first health pass after this process started can
+    # tell it is newer than every pid recorded before it (orphan-recovery.md rows d/e).
+    # Best-effort only -- a machine without /proc reports "unknown", never a fake "no
+    # reboot", and a failure to write must never corrupt the protocol stream.
+    # An unadopted repository gets nothing written: a handshake is a read, and creating
+    # `.ddflow/local/` would also make the "is this project adopted?" check answer yes.
+    if (Path(repo) / ".ddflow").is_dir():
+        with contextlib.suppress(OSError):  # observe_boot swallows everything else itself
+            observe_boot(repo)
     # A real stdio session reads its own descriptor, so a re-exec loses no request.
     inp = stdin or _upgrade.stdio_lines()
     outp = stdout or sys.stdout
@@ -73,7 +87,12 @@ def serve(
         return True
 
     def after() -> None:
-        if srv.reexec_pending and _reexec_ready(inp, relays):
+        if srv.snapshot_due is not None:  # a live handshake was answered: cache it
+            text, srv.snapshot_due = srv.snapshot_due, None
+            _write_snapshot(srv, text)
+        if srv.kill_pending and _reexec_ready(inp, relays):
+            _lifecycle.exit_process()  # a kill (local) or a reboot (remote): never returns
+        elif srv.reexec_pending and _reexec_ready(inp, relays):
             _upgrade.execute(srv, PROC.replace_process)
 
     transport.serve(inp, srv.handle, intercept=intercept, after=after)
@@ -98,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     spawn servers from a fixed directory.
     """
 
+    cap_blas_threads()
     ap = argparse.ArgumentParser(
         prog="ddflow-mcp",
         description="ddflow MCP stdio server. Add to your agent's MCP config as:\n"

@@ -52,6 +52,31 @@ def test_gate_time_runs_from_started_to_verdict_else_the_reviews_own_time():
     assert rows["rubber_duck"]["n"] == 24 and rows["rubber_duck"]["p50_s"] == 250  # elapsed_s
 
 
+def test_gate_time_reports_outcomes_it_could_not_time():
+    """B28537b615d: a `ddflow ci run` outcome had no `gate.started` and no `elapsed_s`, so
+    the gate-time figure silently dropped it. The row names how many outcomes it dropped."""
+    log = Log()
+    log.task("C", "c.py")
+    log.claim("a1", "C", T0, "c.py")
+    log.add("gate.passed", "C", "a1", T0 + 100, gate="ci", by="a1", evidence={})  # untimed
+    log.add("gate.failed", "C", "a1", T0 + 200, gate="ci", by="a1", evidence={"elapsed_s": 50})
+    rows = {r["gate"]: r for r in run(log, knobs={"min_samples": 1}).metrics["gate_time"]}
+    assert rows["ci"]["untimed"] == 1, rows
+    assert rows["ci"]["n"] == 1 and rows["ci"]["p50_s"] == 50, rows
+
+
+def test_gate_time_names_a_gate_with_only_untimed_outcomes():
+    """B28537b615d: a gate whose runs were ALL hand/ci-run recorded (no started, no
+    elapsed_s) must still appear over its untimed count -- dropping the whole row was the
+    silent omission the bug is about."""
+    log = Log()
+    log.task("C", "c.py")
+    log.claim("a1", "C", T0, "c.py")
+    log.add("gate.passed", "C", "a1", T0 + 100, gate="ci", by="a1", evidence={})  # untimed
+    rows = {r["gate"]: r for r in run(log, knobs={"min_samples": 1}).metrics["gate_time"]}
+    assert rows["ci"]["untimed"] == 1 and rows["ci"]["n"] == 0, rows
+
+
 def test_outcome_rates_by_gate_and_by_reviewer():
     by_gate = {r["group"]: r for r in run(twelve()).metrics["outcomes"]}
     assert by_gate["rubber_duck"]["failed"] == 12 and by_gate["rubber_duck"]["failure_rate"] == 0.5
@@ -63,6 +88,29 @@ def test_outcome_rates_by_gate_and_by_reviewer():
 def test_unknown_group_by_is_a_failure_naming_the_choices():
     ans = run(twelve(), group_by="colour")
     assert ans.failed and "gate" in ans.reason and "reviewer" in ans.reason
+
+
+def test_a_censored_gate_reads_as_the_stable_placeholder_not_a_phantom_gate():
+    """B829400ae7e: a gate id the log censored (a redaction failure left
+    `[REDACTED:redaction-failed]` where the gate belonged) must not surface as a phantom
+    gate in the outcomes table: it collapses to the stable `[REDACTED]` marker."""
+    log = Log()
+    log.task("T1", globs="a.py")
+    log.claim("a1", "T1", NOW - 2 * H, globs="a.py")
+    log.add("gate.passed", "T1", "a1", NOW - H, gate="research", by="a1", evidence={})
+    log.add(
+        "gate.skipped",
+        "T1",
+        "a1",
+        NOW - 30,
+        gate="[REDACTED:redaction-failed]",
+        by="a1",
+        reason="trivial",
+    )
+    by_gate = {r["group"]: r for r in run(log).metrics["outcomes"]}
+    assert "[REDACTED:redaction-failed]" not in by_gate
+    assert by_gate["[REDACTED]"]["skipped"] == 1
+    assert "research" in by_gate
 
 
 def test_rework_is_a_bug_filed_after_the_completion():
@@ -356,7 +404,7 @@ def test_a_provider_adds_rows_and_the_minimum_sample_rule_covers_them(clean_regi
             {"metric": "m2", "group": "g", "n": 2, "value": 0.99},
         ],
     )
-    rows = run(twelve()).metrics["providers"]
+    rows = [r for r in run(twelve()).metrics["providers"] if r["provider"] == "x"]
     assert [(r["metric"], r["value"]) for r in rows] == [("m1", 0.25), ("m2", None)]
     assert "need 10" in rows[1]["unavailable"]
     with pytest.raises(ValueError):

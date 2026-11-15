@@ -95,6 +95,42 @@ def test_project_wide_decisions_apply_to_everything(proj):
     assert [d["title"] for d in out["project_wide"]] == ["Use UTC everywhere"]
 
 
+def test_an_item_with_no_globs_says_the_path_check_could_not_run(proj):
+    """B5279acad6f: a no-globs item matches nothing by path, so one project-wide row
+    reads as the complete governing set; the path check skipped must be said, while the
+    project-wide decision still applies. A path-scoped decision that governs the item's
+    files is unreachable the same way, and the note says so."""
+    run_cli(proj, "task", "add", "P1.T3", "--phase", "P1", "--title", "template")
+    _add(proj, title="Restart window", decision="restart the whole host nightly")
+    _add(
+        proj,
+        title="Engines share the harness",
+        decision="one harness for every engine",
+        globs="ddflow/**",
+        by="operator",
+    )
+    code, out, _ = run_cli(proj, "decision", "applicable", "P1.T3")
+    assert code == OK, code
+    assert "path matching could not run" in out, out
+    assert "Restart window" in out, out
+    # The path-scoped decision governs `ddflow/**` but cannot be matched against an
+    # empty glob set, so it is not listed as if it governed -- the note says why.
+    assert "Engines share the harness" not in out, out
+    # The note reaches the wire body too, so an MCP caller can tell "ran, nothing"
+    # from "could not run" (robereview finding on the JSON/MCP surface).
+    code, out, _ = run_cli(proj, "--json", "decision", "applicable", "P1.T3")
+    assert code == OK, code
+    assert json.loads(out)["path_matching"] == "unreachable", out
+
+
+def test_a_no_globs_item_with_no_project_wide_decision_still_reports_the_skip(proj):
+    run_cli(proj, "task", "add", "P1.T4", "--phase", "P1", "--title", "orphan")
+    code, out, _ = run_cli(proj, "decision", "applicable", "P1.T4")
+    assert code == NOTHING, code
+    assert "path matching could not run" in out, out
+    assert "no project-wide decisions recorded either" in out, out
+
+
 def test_the_brief_carries_the_governing_decisions(proj):
     _add(
         proj,
@@ -280,8 +316,11 @@ def test_status_answers_what_has_been_completed(proj):
 
 
 def test_status_surfaces_loops_and_recoverable_work(proj):
-    run_cli(proj, "task", "add", "A", "--title", "A fixture", "--phase", "P1", "--needs", "B")
-    run_cli(proj, "task", "add", "B", "--title", "B fixture", "--phase", "P1", "--needs", "A")
+    # B does not exist yet, and a dependency on an unknown id is refused without the flag.
+    for task, needs in (("A", ("B", "--allow-unknown-needs")), ("B", ("A",))):
+        add = ("task", "add", task, "--title", f"{task} fixture", "--phase", "P1", "--needs")
+        code, _, err = run_cli(proj, *add, *needs)
+        assert code == OK, err
     data = json.loads(run_cli(proj, "--json", "status")[1])
     assert any(f["kind"] == "dependency_cycle" for f in data["loops"])
     assert "⚠" in run_cli(proj, "status")[1]

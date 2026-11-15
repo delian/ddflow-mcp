@@ -27,6 +27,19 @@ def test_one_listing_per_family_and_none_for_singles():
     assert len(names) == 15
 
 
+def test_a_shared_choice_parameter_lists_every_actions_values():
+    """`view` belongs to `metrics` and `lanes` with different values; the union must say
+    each action's, not drop one for the longer (bug B-family-view-param-one-help)."""
+    view = FS.family_entry("ddflow_view")["inputSchema"]["properties"]["view"]["description"]
+    assert "metrics: summary" in view  # metrics' clause names its own first value
+    for value in ("forecast", "retro", "skips", "stages", "locks", "swarm"):
+        assert value in view
+    assert "skips, lanes, stages" in view  # `lanes` is a metrics view too, metrics' own run
+    assert "lanes: state" in view  # lanes' clause names its own first value
+    for value in ("brief", "advise", "fleet", "resume"):
+        assert value in view
+
+
 @pytest.mark.parametrize("family", FAMILY_NAMES)
 def test_schema_has_the_action_enum_and_the_union_of_the_members_arguments(family):
     entry = FS.family_entry(family)
@@ -37,13 +50,13 @@ def test_schema_has_the_action_enum_and_the_union_of_the_members_arguments(famil
     assert schema.get("required") == (None if family in TOOLS else ["action"])
     action = schema["properties"]["action"]
     assert action["type"] == "string"
-    assert action["enum"] == list(members)
+    assert action["enum"] == list(F.FAMILIES[family].actions())
     union = {n for t in members.values() for n in TOOLS[t]["properties"]}
     if "action" in union:
         union = (union - {"action"}) | {"op"}
     union |= {"as_agent"} if any(not TOOLS[t].get("identify") for t in members.values()) else set()
     assert set(schema["properties"]) == union | {"action"}
-    for action_name in members:
+    for action_name in F.FAMILIES[family].actions():
         assert action_name in entry["description"]
 
 
@@ -73,7 +86,9 @@ def test_route_resolves_the_member_and_drops_the_action():
 def test_a_members_own_action_argument_is_op_in_its_family():
     assert not {t for t in TOOLS if "op" in TOOLS[t]["properties"]}
     owners = {t: F.placement(t) for t in TOOLS if "action" in TOOLS[t]["properties"]}
-    assert len(owners) == 5
+    assert (
+        len(owners) == 6
+    )  # `ddflow_perf` (action=perf) joined the `view` family (fix-B92ab2d8f54)
     for tool, (family, action) in owners.items():
         props = FS.family_entry(family)["inputSchema"]["properties"]
         assert props["action"]["enum"] and "op" in props
@@ -117,12 +132,47 @@ def test_self_named_family_tools_without_an_action_are_the_legacy_tool():
     assert r.tool == "ddflow_doctor"
 
 
+def test_a_listed_argument_text_stays_short_and_says_when_it_was_cut():
+    """A family lists the union of its members' arguments, so a long text costs every session
+    that loads the family. The member keeps it whole; only the listing is cut."""
+    for family in FAMILY_NAMES:
+        for name, prop in FS.family_entry(family)["inputSchema"]["properties"].items():
+            if name != FS.OP and name not in FS._joined_params(F.FAMILIES[family]):
+                # `op` and a joined per-action parameter list one clause per member, each
+                # one needed
+                assert len(prop.get("description", "")) <= FS.LISTED_TEXT_MAX, (family, name)
+    full = FS.member_props("ddflow_lesson_add")["pattern"][1]
+    listed = FS.family_entry("ddflow_memory")["inputSchema"]["properties"]["pattern"]["description"]
+    assert len(full) > FS.LISTED_TEXT_MAX and listed.endswith(FS.CUT_MARK)
+    assert full.startswith(listed.removesuffix(FS.CUT_MARK))
+
+
+def test_a_short_text_is_listed_whole_and_a_sentence_end_is_where_a_long_one_stops():
+    assert FS._listed("Short enough.") == "Short enough."
+    long_tail = "x " * FS.LISTED_TEXT_MAX
+    assert FS._listed(f"First sentence. {long_tail}") == f"First sentence.{FS.CUT_MARK}"
+    room = FS.LISTED_TEXT_MAX - len(FS.CUT_MARK)
+    exact = "A " + "B" * (room - 3) + "."  # a sentence ending on the last character that fits
+    assert FS._listed(f"{exact} {long_tail}") == exact + FS.CUT_MARK
+    cut = FS._listed(long_tail)
+    assert cut.endswith(FS.CUT_MARK) and len(cut) <= FS.LISTED_TEXT_MAX
+
+
 def test_the_whole_families_surface_is_much_smaller_than_the_flat_one():
     flat = sum(len(json.dumps(_flat(t), separators=(",", ":")).encode()) for t in TOOLS)
     fams = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in FS.family_listing())
     singles = sum(len(json.dumps(_flat(t), separators=(",", ":")).encode()) for t in F.HOT_SINGLES)
     assert fams + singles < 0.6 * flat
-    assert fams + singles < 55_000  # measured 49,629 (the research estimated 53,312)
+    # measured 55,498 (the research estimated 53,312); the per-action `view` join grew the
+    # bounded tail, not the flat surface.
+    # 56_300 (raised, B470534f9fd): the `bug` family's pinned `reopen`/`tag` actions list two
+    # action clauses in the description and two enum values; the list measures 56,139 with them.
+    # 57_000 (raised, GM-surface-counts): the `suggest` (ddflow_lease), `lanes` (ddflow_view)
+    # and `research_add`/`research show` (ddflow_task) action clauses each add a per-action
+    # description clause and enum value; the list measures 56,774 with them.
+    # 59_000 (raised, B92ab2d8f54): the view family grew again (ddflow_perf joined);
+    # the list measures 58,178 on main.
+    assert fams + singles < 59_000
 
 
 def _flat(tool):
@@ -154,6 +204,29 @@ def test_bug_found_accepts_the_evidence_the_family_schema_advertises():
     assert not isinstance(r, str)
     assert r.tool == "ddflow_bug_found"
     assert r.args.get("evidence") == "probe"
+
+
+def test_bug_reopen_and_tag_are_offered_as_actions():
+    # B470534f9fd: the family advertised `reopen` and `reason` (from `bug invalid`) and
+    # `tag` (from `bug fixed`) in its union schema, but offered no `reopen` or `tag`
+    # ACTION, so a family-profile agent (the default `lean` profile) had no way to reopen
+    # or retag a bug through `ddflow_bug`.
+    actions = F.FAMILIES["ddflow_bug"].actions()
+    assert "reopen" in actions and "tag" in actions
+
+
+def test_action_reopen_routes_to_bug_invalid_with_the_selector_set():
+    r = FS.route("ddflow_bug", {"action": "reopen", "id": "Bx", "reason": "it was real"})
+    assert not isinstance(r, str)
+    assert r.tool == "ddflow_bug_invalid"
+    assert r.args == {"id": "Bx", "reason": "it was real", "reopen": True}
+
+
+def test_action_tag_routes_to_bug_fixed_with_the_selector_set():
+    r = FS.route("ddflow_bug", {"action": "tag", "id": "Bx", "add": "x"})
+    assert not isinstance(r, str)
+    assert r.tool == "ddflow_bug_fixed"
+    assert r.args == {"id": "Bx", "add": "x", "tag": True}
 
 
 def test_a_required_own_action_argument_is_listed_as_op_in_the_description(monkeypatch):

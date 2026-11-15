@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from ._docs import declare, knob
 
 
+def _behind_ignore_globs_problem(v: object) -> str:
+    """`[worktree].behind_ignore_globs`: every entry must be a non-empty string, a path or
+    glob `drift.measure` can hand to `inside(path, glob)`. A scalar (`5`) or a non-string
+    element (`[1]`) used to load unchecked and crash `drift.measure` later (Be14f715766)."""
+    ok = isinstance(v, list) and all(isinstance(g, str) and g for g in v)
+    return "" if ok else "a list of non-empty path/glob strings"
+
+
 @declare("worktree")
 @dataclass
 class WorktreeConfig:
@@ -29,6 +37,11 @@ class WorktreeConfig:
     base_ref: str = knob(
         "",
         doc="Branch new worktrees fork from. Empty means auto-detect the default branch (origin/HEAD, else main, else master) — hardcoding 'main' breaks every 'master' repo.",
+        check=lambda v: (
+            ""
+            if isinstance(v, str) and not v.startswith("-")
+            else "must be a branch name; a value starting with '-' is a CLI flag, not a ref"
+        ),
     )
     merge_strategy: str = knob(
         "no-ff",
@@ -53,6 +66,33 @@ class WorktreeConfig:
             else "must be an integer >= 0"
         ),
     )
+    sweep_interval_s: int = knob(
+        900,
+        doc="The most often the `brief` sweeps finished items' leftover worktrees (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on a project with 96 of them, which no session start should pay on every call. The time of the last sweep is a local stamp (`.ddflow/local/sweep-finished.last`); losing it only brings the next sweep forward. 0 sweeps on every brief, as before.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            else "must be an integer >= 0 (0 = sweep on every brief)"
+        ),
+    )
+    stash_retries: int = knob(
+        4,
+        doc="How many times a real merge into a tree with uncommitted tracked work is retried when git reports a transient pre-merge failure that merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read -- B-merge-stash-failed-transient). Each retry is the identical command; a merge already begun is never repeated.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            else "must be an integer >= 0"
+        ),
+    )
+    stash_retry_pause_s: float = knob(
+        0.25,
+        doc="The first pause (seconds) before retrying a transient pre-merge failure that merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            else "must be a number >= 0"
+        ),
+    )
     max_parallel: int = knob(
         0,
         doc="Ceiling on simultaneously active task worktrees. Guards disk and CPU; the scheduler queues beyond it rather than refusing. 0 (the default) means FOLLOW the schedule limit -- the adaptive or fixed number of items in flight (`schedule.parallel`) -- and is not unlimited: there is no unlimited setting, the schedule ceiling always bounds it. A nonzero value stays an independent hard cap on worktrees alone. Projects adopted before adaptive parallelism carry an explicit `max_parallel = 4`, which caps auto at 4 worktrees; `ddflow doctor` names it and the remedy `ddflow config --set worktree.max_parallel 0`.",
@@ -73,4 +113,9 @@ class WorktreeConfig:
     local_files: list[str] = knob(
         factory=list,
         doc="Git-IGNORED, machine-local files (repo-relative paths) copied from the primary checkout into every worktree a claim binds -- one it creates, the harness tree it adopts, or the item's own tree on a re-claim -- a tool config that must not be committed but is read from each checkout, like .roborev.toml. Never overwrites a file already in the worktree, and never copies a path git tracks (that one arrives with the checkout). A copy that fails is skipped, not raised.",
+    )
+    behind_ignore_globs: list[str] = knob(
+        factory=lambda: [".ddflow/"],
+        doc="Paths that do not make a tree 'behind' its base. A tree is behind in CODE when a commit it lacks touches a path outside this list: three quarters of main's commits touch only the event log (`.ddflow/`), so counting them made every worktree behind and every sync, queue re-merge, `max_behind` count and session hint act on a movement that carried no code. The total is still reported beside the code count (`behind by N commit(s) (K touch code)`); a rulebook change under an ignored path still counts as drift (`stale_rules`). Directories end in `/`, other entries are globs; an empty list counts every commit, as before.",
+        check=_behind_ignore_globs_problem,
     )

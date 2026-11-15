@@ -44,8 +44,8 @@ class ApprovalsConfig:
         doc="Accept an approval answered in the agent's own chat (default true; D-RA-Q5): the agent puts `ddflow approvals ask ID` to the person with AskUserQuestion and `ddflow approvals attest ID` reads the answer from the transcript the harness wrote, never from the agent's word. Tier T2 only. It cannot show that a person (not a script holding the session) answered or that the transcript was not edited by the agent's own user; `ddflow doctor` says so.",
     )
     transcript_dirs: list[str] = knob(
-        factory=lambda: ["~/.claude/projects"],
-        doc="Where the harness channel looks for session transcripts that hold the answer to an approval question (default ~/.claude/projects). Each entry is either a directory of Claude Code `*.jsonl` transcripts or a SQLite database file (Kilo's store); Kilo's own default store `~/.local/share/kilo/kilo.db` is also read when it exists. Only transcripts modified since the request was filed are read.",
+        factory=list,
+        doc="Extra session-transcript paths the harness channel reads for an approval answer, added to each harness descriptor's `[transcripts].root` (the directories of session transcripts and SQLite stores the harness writes; Kilo's default store is read when it exists). Only transcripts modified since the request was filed are read.",
     )
     expiry_warn_s: int = knob(
         600,
@@ -53,11 +53,15 @@ class ApprovalsConfig:
     )
     policy: list[str] = knob(
         factory=list,
-        doc="Standing auto-approval rules switched ON (default none; D-RA-Q8, D-RA-4). Each id names a rule registered in code (`ddflow approvals log` lists what fired): `skip_after_unavailable` (an agent may skip a failed review gate whose reviewer was recorded unavailable `policy_unavailable_runs` times), `accept_baseline_red` (an agent may accept a partial that ddflow measured baseline-red), `complete_unavailable` (an agent may complete an item whose unmet condition is an unavailable tool/gate) and `claim_unavailable` (an agent may claim an item held by a vanished holder). Every rule auto-approves only while the standing window `standing_window_s` is open, at most `policy_max_uses` times per item and target, and every use is recorded as an approval answered by `policy:<id>`, never by a person. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        doc="Standing auto-approval rules switched ON (default none; D-RA-Q8, D-RA-4). Each id names a rule registered in code (`ddflow approvals log` lists what fired): `skip_after_unavailable` (an agent may skip a failed review gate whose reviewer was recorded unavailable `policy_unavailable_runs` times), `accept_baseline_red` (an agent may accept a partial that ddflow measured baseline-red), `complete_unavailable` (an agent may complete an item whose unmet condition is an unavailable tool/gate) `claim_unavailable` (an agent may claim an item held by a vanished holder) and `pins_regenerate` (an agent may re-record ONE generated pin recipe named in `policy_pin_recipes`, once per recipe and work item; it also needs `pins.regenerate` in `standing_verbs`, which is off by default, and it never answers `--approval request`). Every rule auto-approves only while the standing window `standing_window_s` is open, at most `policy_max_uses` times per item and target, and every use is recorded as an approval answered by `policy:<id>`, never by a person. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
     )
     policy_max_uses: int = knob(
         1,
         doc="How many times one standing rule may approve the SAME item and target (default 1): the cap is counted per item+target, so a backlog of DISTINCT items is not limited by it -- each item gets its own use, and a completed item needs no more approvals (the standing `complete_unavailable` use completes it once and it is done). A rule past its cap falls back to asking a person. An explicit `--approval request` is ALWAYS reserved for a person (never answered by a standing rule, never counted against this cap), whatever the window or the cap say.",
+    )
+    policy_pin_recipes: list[str] = knob(
+        factory=lambda: ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"],
+        doc="The pin recipes the standing rule `pins_regenerate` may answer for (default the four generated-file recipes: readme-knobs, default-toml, golden-snapshots, result-schemas), by the name in `[pins].recipes_file`: an agent's `ddflow pins regenerate --only <recipe>` is then approved without a person, once per recipe and work item. Nothing else is covered: not a recipe missing here, not a bare `pins regenerate` (every recipe), not a recipe with a file outside `[lease].shared_globs`, not one whose definition in the working tree differs from the primary checkout's. Never list a recipe that rewrites hand-written files. The rule itself must be switched on (`policy`) and `pins.regenerate` added to `standing_verbs`, both by the operator in the machine-local layer; an agent's edit of this knob is a `config.set`, which needs a person's approval.",
     )
     policy_unavailable_runs: int = knob(
         3,
@@ -88,7 +92,7 @@ class ApprovalsConfig:
             "gate.skip.failed_review",
             "approve.partial",
         ],
-        doc="The generic T2 verbs the standing window pre-authorises (default the whole generic T2 class: complete.force, claim.force, gate.skip.failed_review, approve.partial). Scopes which verbs a standing rule may cover: a standing rule whose verb is not listed never fires. Every standing rule is window-gated -- `skip_after_unavailable`, `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all fire only while the window is outstanding, so auto-approval of the whole class stops the instant it lapses. A non-generic site has no standing rule, so listing one of its verbs here does nothing. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        doc="The generic T2 verbs the standing window pre-authorises (default the whole generic T2 class: complete.force, claim.force, gate.skip.failed_review, approve.partial). Scopes which verbs a standing rule may cover: a standing rule whose verb is not listed never fires. Every standing rule is window-gated -- `skip_after_unavailable`, `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all fire only while the window is outstanding, so auto-approval of the whole class stops the instant it lapses. `pins.regenerate` is also accepted here, off by default: it scopes the standing rule `pins_regenerate` (it has a standing window of its own: its uses never open or extend the window of the generic rules). A site without a standing rule has none, so listing one of its verbs here does nothing. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
     )
     accept_chat_for_t3: bool = knob(
         False,

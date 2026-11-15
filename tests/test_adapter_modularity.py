@@ -12,6 +12,7 @@ This test is the dry run: a throwaway family in a temporary package is found wit
 from __future__ import annotations
 
 import importlib
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -20,6 +21,11 @@ import pytest
 
 from ddflow.adapters import fakes as F
 from ddflow.adapters import ports as P
+
+#: A new family is a new module under `ddflow/adapters/` and is found by scanning that
+#: package at run time (`ports.discover`), so no import or name change reaches this test;
+#: it declares it governs the adapters tree instead (B-select-misses-adapter-discovery-tests).
+GOVERNS = ("ddflow/adapters/**",)
 
 ROOT = Path(__file__).resolve().parents[1]
 #: The four files that used to take an edit per port.
@@ -102,6 +108,12 @@ def test_discovery_order_is_the_sorted_module_names(tmp_path, monkeypatch):
             del sys.modules[name]
 
 
+def _families_named(names: set[str], text: str) -> list[str]:
+    """The names in `text`, each ending a word of an identifier: `Fs` is in `Fs,`, `FakeFs` and
+    `FsPort`, never in `Fsio`, which is another family."""
+    return sorted(n for n in names if re.search(rf"{re.escape(n)}(?![a-z0-9_])", text))
+
+
 def test_the_shared_files_name_no_family_that_has_its_own_files():
     """A family named in a shared file is a family that had to edit it."""
     import ddflow.adapters as A
@@ -112,8 +124,16 @@ def test_the_shared_files_name_no_family_that_has_its_own_files():
         text = (ROOT / rel).read_text("utf-8")
         # the baseline ceiling names the legacy ports; in prose "Git" is also just a word
         names = every - LEGACY if rel.endswith((".md", "test_ports_contract.py")) else every
-        named = sorted(n for n in names if n in text)
+        named = _families_named(names, text)
         assert not named, f"{rel} names {named}: it is a per-family file now, not a shared list"
+
+
+def test_a_family_named_in_a_shared_file_is_caught_and_a_longer_name_is_not():
+    """The guard still bites on the real ceiling file, and only `Fsio` does not count as `Fs`."""
+    text = (ROOT / "tests" / "test_ports_contract.py").read_text("utf-8")
+    assert "Fsio" in text and _families_named({"Fs"}, text) == []
+    for mention in ("Fs", "`Fs`", "from .fs import Fs\n", "FakeFs", "LocalFs", "FsPort", "(Fs)"):
+        assert _families_named({"Fs"}, text + mention) == ["Fs"], mention
 
 
 def test_every_family_has_its_four_per_family_homes():
@@ -125,7 +145,7 @@ def test_every_family_has_its_four_per_family_homes():
             f"{name}: write docs/ddflow/adapters/{family}.md (what it is, home, how to fake it)"
         )
         have_fake = name in F.FAKES
-        baseline = ROOT / "tests" / "ports_without_fake" / f"{name}.txt"
+        baseline = ROOT / "tests" / "guard_baselines" / "ports_without_fake" / f"{name}.txt"
         assert have_fake != baseline.is_file(), (
             f"{name}: exactly one of a fake in ddflow/adapters/fakes/ or a baseline file {baseline}"
         )

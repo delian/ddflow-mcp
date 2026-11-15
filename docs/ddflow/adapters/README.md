@@ -24,7 +24,7 @@ edits no shared file (ADP-modular-registry).
   `real` factory (monkeypatch to adapter), an optional `fake` factory and the `cases`; the
   one generic test runs the same cases against the adapter and its fake.
 - **Baseline**: a port that has no fake yet has one file in
-  `tests/ports_without_fake/`. The set only shrinks.
+  `tests/guard_baselines/ports_without_fake/`. The set only shrinks.
 - `adapters` is the bottom layer: it imports no other ddflow layer, and every layer may
   import it. Config for ddflow itself stays TOML only.
 
@@ -47,6 +47,18 @@ Take the port as an argument (or look it up in the family's registry), never imp
 adapter at the call site; in a test pass the fake. A module that migrates behind a port keeps
 a thin re-export at its old import path until its import-linter baseline is empty
 (ADP-migrate-homes): no behaviour change, and every baseline only shrinks (D-unify).
+
+## Configuration: `[adapters]`
+
+Which adapter serves a multi-adapter port is a config knob. A port with a dedicated section
+keeps its selector next to its reader -- `[flow].forge`, `[schedule].optimizer`,
+`[notify].channel` -- and the ports without one (`[adapters].platform`,
+`[adapters].lane_transport`) and the consent knobs of D-adapters-answers-2/3
+(`[adapters].network_consent`, `[adapters].managed_files_consent`,
+`[adapters].managed_files_backup`) live in `ddflow/config_sections/adapters.py`. The code
+that reads them is `ddflow.services.adapters` (the bottom `ddflow.adapters` layer cannot
+import config, r-core-pure); a caller that must pick a `Platform`, a `Transport`, or honour
+consent asks it, and never imports the adapter at the call site.
 
 ## Families planned in P-adapters
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import ddflow.services.lanes.states as S
+
 from ...core.clock import fmt_age
 from .advise import Move
 from .ledger import Lane
@@ -29,6 +31,7 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
         safe(ln.harness) or "-",
         safe(ln.model) or "-",
         safe(ln.item) or "-",
+        safe(ln.step) or "-",
         beat,
         ln.state,
         held,
@@ -36,13 +39,18 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
 
 
 def render_ledger(lanes: Sequence[Lane], now: float) -> str:
-    """One line per lane: name, harness, model, item, last heartbeat, state, how long."""
-    head = ("LANE", "HARNESS", "MODEL", "ITEM", "HEARTBEAT", "STATE", "FOR")
+    """One line per lane: name, harness, model, item, step, last heartbeat, state, how long."""
+    head = ("LANE", "HARNESS", "MODEL", "ITEM", "STEP", "HEARTBEAT", "STATE", "FOR")
     rows = [head, *(_row(ln, now) for ln in lanes)]
     widths = [max(len(r[i]) for r in rows) for i in range(len(head))]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows]
     for ln in lanes:
-        if ln.detail and ln.state not in ("working",):
+        if ln.state in S.STOPPED:
+            if ln.remedy:
+                lines.append(f"  {safe(ln.name)}: {safe(ln.remedy)}")
+            elif ln.detail:
+                lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
+        elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
     return "\n".join(lines) if lanes else "no lanes active in the window"

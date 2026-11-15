@@ -43,11 +43,10 @@ def _listed_alternatives() -> dict[str, tuple[str, ...]]:
     found: dict[str, tuple[str, ...]] = {}
     cls = None
     comment = ""  # the `#:` comment block above the next field
-    # The section classes live in `config_sections/` (B-split-config); read them all.
-    sources = [
-        Path(C.__file__),
-        *sorted(Path(C.__file__).with_name("config_sections").glob("*.py")),
-    ]
+    # The section classes live in `config_sections/` (B-split-config), beside the `config`
+    # package; read them all.
+    sections_dir = Path(C.__file__).parents[1] / "config_sections"
+    sources = [Path(C.__file__), *sorted(sections_dir.glob("*.py"))]
     for line in "\n".join(p.read_text("utf-8") for p in sources).splitlines():
         if m := re.match(r"class (\w+)", line):
             cls, comment = m.group(1), ""
@@ -391,6 +390,9 @@ def test_the_modules_that_use_an_enum_take_its_values_from_config() -> None:
     assert F.PORT_STRATEGIES is choices["flow.port_strategy"]
 
 
+_NOTIFY_OUTWARD = {"email", "n8n", "openclaw", "slack", "teams", "webhook"}
+
+
 def test_no_strictest_value_contacts_the_remote_or_the_forge() -> None:
     # Every enum knob answers the question, so a new one cannot skip it (roborev on
     # 573fe3d9: a test-side allowlist passed for a knob nobody added to it).
@@ -401,6 +403,8 @@ def test_no_strictest_value_contacts_the_remote_or_the_forge() -> None:
         "flow.integration": {"pr"},
         "flow.claims": {"remote"},
         "flow.pr_merge": {"on_approval", "auto"},
+        "notify.channel": _NOTIFY_OUTWARD,
+        "notify.ask_channel": _NOTIFY_OUTWARD,
     }
     for key, values in C.KNOB_OUTWARD.items():
         assert values <= set(C.KNOB_CHOICES[key]), key  # the table names real values

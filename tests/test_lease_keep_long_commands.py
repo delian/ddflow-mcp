@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _wait import scaled, wait_until
 from conftest import run_cli
+from test_pins_regenerate import approve
 
 from ddflow.api import lifecycle as LC
 from ddflow.config import Config
@@ -18,6 +19,29 @@ from ddflow.infra.log import EventLog
 from ddflow.services import leasebreak as LB
 from ddflow.services import leasekeep as LK
 from ddflow.services import pins as PN
+
+
+def test_run_cli_anchors_the_subprocess_in_the_repository_under_test(repo, monkeypatch):
+    """B93e00ef048: run_cli runs the CLI subprocess IN the repository under test, so a
+    deliberate launch of the tree under test is the explicit external launch the
+    foreign-launch guard allows, not a cross-lane run from inside the checkout family
+    (which the guard refuses). Pre-fix the subprocess inherited the caller's cwd."""
+    import subprocess
+
+    seen: dict = {}
+
+    class _Ran:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kwargs: seen.update(cwd=kwargs.get("cwd")) or _Ran(),
+    )
+    run_cli(repo, "status")
+    assert seen["cwd"] == str(Path(repo).resolve()), seen
 
 
 def _held(repo: Path, agent: str = "me"):
@@ -129,7 +153,7 @@ def _regenerate_until_renewed(repo, tmp_path, monkeypatch, renewals: int, first_
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
-    out = PF.pins_regenerate(repo, agent="me")
+    out = PF.pins_regenerate(repo, agent="me", approval=approve(repo, agent="me"))
     watcher.join(scaled(5))
     assert out.exit == 0, out.reason
     assert count() - before >= renewals, (before, count())

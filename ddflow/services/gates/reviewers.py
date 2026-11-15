@@ -13,6 +13,7 @@ from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import content_digest, hasher
 from ...core.model import State
 from ...infra import git as GIT
+from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
 
 
@@ -48,7 +49,11 @@ def _unapproved_reviewer(state: State, evidence: dict[str, Any]) -> str:
     if not dig or not evidence.get("reviewer"):
         return ""
     if dig in state.reviewer_writes and dig not in state.reviewer_approvals:
-        return str(evidence["reviewer"])
+        # The name is the `reviewer.configured` subject (kept verbatim); the evidence's
+        # own `reviewer` copy is redacted from the committed log (bug B8ef0d325ed).
+        wrote = state.reviewer_writes[dig]
+        name = wrote.get("name") if isinstance(wrote, dict) else ""
+        return str(name or evidence["reviewer"])
     return ""
 
 
@@ -56,6 +61,10 @@ def _unapproved_reviewer(state: State, evidence: dict[str, Any]) -> str:
 #: whose definition declares `reviewer = "different_family"` counts too (`reviewer_gates`).
 #: `standards` is here without declaring it: roborev records the model that reviewed.
 REVIEWER_GATES = ("rubber_duck", "critic", "standards")
+
+#: An author of a single (unknown) family is guaranteed one reviewer outside it once the
+#: recorded panel comes from this many distinct families (bug B1a30dc3303).
+_CROSS_FAMILY_PANEL = 2
 
 
 def is_reviewer_gate(gate: str, gdef: GateDef | None) -> bool:
@@ -130,6 +139,13 @@ def _reviewer_fams(
             anonymous.append(f"{gname}={m or 'no model'}")
             continue
         fams.append((gname, fam))
+        # A gate dispatched to several reviewers records only its identifying pass above;
+        # the panel's other families are carried in `reviewer_families` so a clean
+        # cross-family round is still visible (bug B1a30dc3303).
+        for f in rec.evidence.get("reviewer_families") or []:
+            ff = str(f).strip().lower()
+            if ff and ff != fam:
+                fams.append((gname, ff))
     return fams, anonymous, unapproved
 
 
@@ -301,8 +317,8 @@ def _no_reviewer_refusal(fams, anonymous, unapproved, author_desc: str) -> str:
             f"write a reviewer, so it cannot vouch for one. The operator reviews the "
             f"entry and runs "
             + " and ".join(f"`ddflow reviewers approve {shlex.quote(n)}`" for n in names)
-            + " from their own terminal, or an agent runs it with `--approval request` and the "
-            "operator approves in chat (an HTTP entry; a command reviewer is terminal only)."
+            + " at the host (a command reviewer can only be approved that way). "
+            "For an HTTP entry the operator can answer over chat instead: " + hints.route()
         )
     if not fams:
         if anonymous:
@@ -339,6 +355,19 @@ def independence_tier(
     routed, author_fam = _author_identity(author_model, cfg)
     fams, anonymous, unapproved = _reviewer_fams(state, it, gates, cfg)
     if why := _author_no_identity_refusal(author_model, routed, author_fam):
+        # An author with no resolvable family -- an empty model, or a name no map
+        # recognises -- still has exactly ONE family. Reviewers from TWO OR MORE distinct
+        # families therefore include one outside the author's family whatever it is, so a
+        # clean cross-family panel satisfies independence even though the author's own
+        # family cannot be named (bug B1a30dc3303). A router author (`routed` is not None)
+        # is a SET of families and is exempt: it may overlap every reviewer's family.
+        families = {f for _g, f in fams}
+        if routed is None and len(families) >= _CROSS_FAMILY_PANEL:
+            return (
+                "family",
+                f"reviewers from {len(families)} families ({', '.join(sorted(families))}) "
+                f"reviewed, so one is outside the author's single unknown family",
+            )
         return "none", why
     # `router_set` returns its members stripped and lowercased, so the router side is
     # case-blind too: `["Anthropic"]` against a reviewer resolved to 'anthropic' must

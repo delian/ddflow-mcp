@@ -30,6 +30,8 @@ from ..services import harnessreg as HR
 from ..services import harnessv2 as H2
 from ..services.engines import probe as EP
 from ..services.engines.safety import EngineError
+from ..services.parity import catalog as CAT
+from ..services.parity import gap_tasks as GT
 
 LOCAL_SUBDIR = Path(".ddflow") / "local" / "harnesses"
 CONFORMANCE_MODULE = "ddflow.services.driver_conformance"
@@ -83,6 +85,28 @@ def _local_dir(repo: Path) -> Path:
     return Path(repo) / LOCAL_SUBDIR
 
 
+def new_agent_gaps() -> list[Any]:
+    """The parity tasks a freshly scaffolded agent produces (PAR-new-agent-flow).
+
+    The skeleton leaves every fact out, so every catalog row that NAMES descriptor
+    fields is answered ``unverified`` -- a gap -- and a row that names none is a
+    ddflow-side knob answered ``none`` (never a gap). The plan is the field-bearing
+    rows in the gap filing's order (in-agent features before orchestrator features, see
+    ``gap_tasks``), one entry per feature, deduped. Derived, never guessed.
+    """
+    rows = [r for r in CAT.load().rows if r.axis in ("in_agent", "orchestrator")]
+    ordered = [r for r in rows if r.axis == "in_agent"] + [
+        r for r in rows if r.axis == "orchestrator"
+    ]
+    out: list[Any] = []
+    seen: set[str] = set()
+    for r in ordered:
+        if r.descriptor_fields and r.feature not in seen:
+            seen.add(r.feature)
+            out.append(r)
+    return out
+
+
 def _find(repo: Path, target: str) -> Path | None:
     if target.endswith(".toml") or "/" in target:
         p = Path(target)
@@ -112,8 +136,17 @@ def harness_add(
     rank = max((h.rank for h in HR.load()), default=0) + RANK_STEP
     text = skeleton(hid, rank, family or PLACEHOLDER, title or hid)
     fsio.atomic_write(path, text)
-    msg = f"wrote {path}: every fact left out; next: ddflow harness lint {hid}"
-    return O.ok("harness_add", id=hid, file=str(path), message=_clean(msg))
+    gaps = new_agent_gaps()
+    in_agent = sum(1 for r in gaps if r.axis == "in_agent")
+    plan = [{"feature": r.feature, "axis": r.axis, "title": r.title} for r in gaps]
+    msg = (
+        f"wrote {path}: every fact left out; {GT.phase(hid)} parity: {len(gaps)} task(s) "
+        f"({in_agent} in_agent, {len(gaps) - in_agent} orchestrator) in the gap filing's "
+        f"descriptor-first order; next: ddflow harness lint {hid}"
+    )
+    return O.ok(
+        "harness_add", id=hid, file=str(path), phase=GT.phase(hid), parity=plan, message=_clean(msg)
+    )
 
 
 def _unknown_keys(raw: dict[str, Any]) -> list[str]:
@@ -127,7 +160,7 @@ def _unknown_keys(raw: dict[str, Any]) -> list[str]:
     return out
 
 
-def _three_valued(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _three_valued(raw: dict[str, Any], *, shipped: bool = False) -> tuple[list[str], list[str]]:
     problems: list[str] = []
     warns: list[str] = []
     ver = raw.get("verified")
@@ -137,7 +170,12 @@ def _three_valued(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
         node = raw.get(s)
         if isinstance(node, dict) and node.get("none") is True and s in listed:
             problems.append(f"[{s}] says none = true but [verified].unverified lists it")
-        if node is None and s not in listed:
+        # A section left out entirely is the NOT VERIFIED third state (harnessfacts: absent
+        # sections are NOT VERIFIED and listed only on request). A SHIPPED descriptor leaves its
+        # later (v2) sections out until a vendor's docs verify them, so warn only while a local
+        # descriptor is being authored, where the nudge keeps [verified].unverified in sync
+        # (Bd5961564d8).
+        if node is None and s not in listed and not shipped:
             warns.append(f"[{s}] is left out but not listed under [verified].unverified")
     if raw.get("family") == PLACEHOLDER:
         warns.append(f"family is the placeholder {PLACEHOLDER!r}")
@@ -154,7 +192,8 @@ def harness_lint(repo: Path, target: str) -> O.Outcome:
     except tomllib.TOMLDecodeError as exc:
         return O.failed("harness_lint", _clean(f"{path.name}: {exc}"), problems=[str(exc)])
     problems = _unknown_keys(raw)
-    extra, warns = _three_valued(raw)
+    shipped = path.resolve().parent == HR.HARNESS_DIR.resolve()
+    extra, warns = _three_valued(raw, shipped=shipped)
     problems += extra
     if "mcp" not in raw:
         problems.append("[mcp] is required (path and shape)")

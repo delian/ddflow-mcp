@@ -41,12 +41,18 @@ descriptor gap (no template, no flag for a value asked, missing autonomy profile
   directory; only `[lanes].pass_env` names and the spec's own env reach the child. Telemetry-off
   literals (D-dsh-telemetry) go in `fixed_env`. A temporary home and any prompt file are removed by `stop` (call it after the lane ended too); a caller's
   is not.
+- Git identity: the private home hides the launcher's git config, so a lane whose `cwd` is a work
+  tree gets `user.name` and `user.email` as git resolves them there, passed as `GIT_AUTHOR_*` and
+  `GIT_COMMITTER_*` values, never the config file. A variable the spec already sets stays. With no
+  identity the launch refuses, naming what is missing; there is no placeholder, and git's own
+  `EMAIL` fallback does not count even if `pass_env` carries it. A lane with no `cwd`, or outside
+  any work tree, gets none.
 - Cleanup is one process-group kill (`infra.proc.kill_group`), optionally inside a systemd scope
   (`[lanes].scope = systemd`; unavailable, never silently dropped, where systemd-run is missing).
 - Bounded: stream lines over the engine limit are skipped; unread events drop oldest and count
   (`[lanes].event_buffer`).
 
-Knobs: `[lanes].stop_grace_s`, `event_buffer`, `scope`, `pass_env`.
+Knobs: `[lanes].stop_grace_s`, `event_buffer`, `scope`, `pass_env`, `stream_rules_dir`.
 
 ## Adding a transport
 
@@ -57,6 +63,18 @@ and list the module in `BUILTIN_TRANSPORTS` if it ships in the tree. Planned: `a
 `process-headless` has no `steer`: the prompt is its argv; a resumed session is a new `start`.
 Test a driver with a fake agent replaying recorded stdout and exit codes
 (`tests/fixtures/lane_driver/fake_agent.py`).
+
+## Runtime budget stop
+
+Admission (`launch`) is the estimate; the runtime half stops a runaway lane. When
+`[swarm].budget_stop_enabled` is on (default true), the lane supervisor sums a running lane's
+`usage` events (`part.cost`) and interrupts it once at the template's `budget_usd` — the cap a
+prompt such as "stop lane X at 2 USD" sets in the lane template — with a soft warn at
+`budget_warn_fraction` and a grace of `budget_stop_grace_s`; a lane whose usage cannot be read
+is reported cap-unenforced, never silently uncapped. Logic: `ddflow/services/lanes/budgetstop.py`
+(`enforce`), the one reader of a live lane's events beside `swarm/conformance.py`; it calls the
+adapter's `interrupt` capability (or the contract's `stop` where a transport has no `interrupt`),
+so the lane is stopped, not launched or watched by ddflow itself (D-sched-no-daemon).
 
 ## Model endpoints (SW-local-endpoint)
 
@@ -71,6 +89,45 @@ home)` renders `templates/harness/opencode/provider.json.j2` to `<home>/.config/
 the block lives only in the lane home. Facts about each harness: `models/routes/harness-provider.toml`
 (kilo 7.8.18 and opencode 1.19.0 verified offline with `debug config`; live tool-call probe unavailable until the
 operator consents). `ep.concurrency` is the cap the scheduler applies to lanes on that endpoint.
+
+## Any harness with a `[headless]` descriptor (XA-lane-generic-prepare)
+
+`lanes.launch` starts any harness whose descriptor (shipped, or a project override in
+`.ddflow/harnesses.d/<id>.toml`) carries a `[headless]` launch template: a descriptor with
+`[headless]` is launchable once it also names an `autonomy` profile and a way to hand over the MCP
+entry (`mcp_flag`). `ddflow/services/lanes/prepare.py` decides how: `resolve(harness)`
+returns a registered extension (opencode and kilo keep their provider block and hook plugin) or
+the generic one, or an `unavailable` Result that names the file and key to add. The generic
+`prepare()` builds the lane from the descriptor and nothing else:
+
+- **argv, model, effort, max turns, resume:** `spec_from_headless` renders `[headless].argv` plus
+  each flag the descriptor names. A value asked for with no flag is a refusal ("no flag for
+  model"), never a guess. The template may set `effort` and `max_turns`.
+- **permission mapping:** `[headless].autonomy` names a profile of `[autonomy].profiles`; its flags
+  are appended. A template may name another profile (`autonomy = "readonly"`); an unknown one, or
+  a descriptor with no autonomy profile (an unattended lane would stall at its first permission
+  prompt), refuses.
+- **MCP entry:** the ddflow server (spawned in the lane's worktree, with the lane's `DDFLOW_AGENT`)
+  is written in the descriptor's `[mcp].shape` (a JSON shape) to `<home>/ddflow-lane/mcp.json`
+  (0600) and handed over by `[headless].mcp_flag` (or a `{mcp_config}` argv element). No flag, no
+  launch: the lane could not reach the queue.
+- **private HOME and provider:** the lane runs under its own `HOME`; the template's route supplies
+  the served model and the key's environment NAME (the value is read live, never written to a
+  file). No provider block is written for a generic harness; one that needs it registers an
+  extension.
+- **hooks:** `swarm.lanehooks` installs what the descriptor can host (a `--settings` file for a
+  settings-arg harness, else the worktree's lease-checking git hook: level `detect`) and the
+  template's `min_hooks` is judged on it.
+- **instructions and prompt:** the lane's instruction text (identity, worktree, lease) goes in front
+  of the seed pack on the prompt channel (`{prompt_file}` or stdin).
+- **stream rules:** E5 rules come from `<[lanes].stream_rules_dir>/<harness>.toml` (`[[rule]]`
+  tables: `when`, `emit`, `fields`). No file: the lane launches with no events and the launch notes
+  it; conformance level 1 then cannot see `started`.
+
+`ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that
+execs `tests/fixtures/lane_driver/fake_agent.py`; `tests/test_lane_launch_generic.py` does so for a
+claude -p shaped descriptor. A template written before the new fields (`autonomy`, `effort`,
+`max_turns`) keeps its digest and its approval.
 
 ## opencode / kilo lane (SW-lane-opencode)
 

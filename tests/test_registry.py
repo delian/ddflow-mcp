@@ -192,11 +192,12 @@ EXPORT_KINDS = [
     "decisions",
     "roadmap",
     "rules",
+    "security",
     "sessions",
     "status",
     "worklog",
 ]
-TICKS = ["flow.sample", "merge_queue.integrator"]
+TICKS = ["flow.sample", "merge_queue.integrator", "swarm.launch"]
 SEARCH_SOURCES = [
     "records",
     "sessions",
@@ -212,7 +213,7 @@ ITEM_KINDS = ["task", "phase", "bug", "doc", "research", "job"]
 HARNESSES = [
     "claude", "gemini", "codex", "copilot", "vscode", "kilo", "cursor", "kimi", "opencode",
     "glm", "qwen", "antigravity", "devin", "qodo", "tabnine", "aider", "cline", "windsurf",
-    "replit", "openhands", "goose", "cody", "dsh", "grok",
+    "replit", "openhands", "goose", "cody", "dsh", "grok", "vibe",
 ]  # fmt: skip
 
 

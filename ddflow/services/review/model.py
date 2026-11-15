@@ -7,14 +7,17 @@ stage (D-unify kind-pipeline). No network or process I/O live here.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config, _is_code_tree, family_for
 from ...core.digest import content_digest
 from ...infra import tomlcfg
+from .. import modelreg as _modelreg
 from .. import review_keys
 
 REVIEWED, ERROR, UNAVAILABLE, PARTIAL = 0, 1, 2, 3
@@ -38,112 +41,12 @@ WELL_KNOWN_ENDPOINTS: tuple[tuple[str, str], ...] = (
 family_of = family_for
 
 
-#: Ready-made settings for the providers people actually use. `ddflow reviewers add
-#: --preset openai` writes the block; nothing here is required, it just saves an operator
-#: looking up a base_url and guessing which env var the key lives in.
-PRESETS: dict[str, dict[str, Any]] = {
-    # --- SaaS, OpenAI-compatible -----------------------------------------------------
-    "openai": {
-        "kind": "openai",
-        "base_url": "https://api.openai.com/v1",
-        "api_key_env": "OPENAI_API_KEY",
-        "model": "gpt-5",
-    },
-    "deepseek": {
-        "kind": "openai",
-        "base_url": "https://api.deepseek.com/v1",
-        "api_key_env": "DEEPSEEK_API_KEY",
-        "model": "deepseek-chat",
-    },
-    "groq": {
-        "kind": "openai",
-        "base_url": "https://api.groq.com/openai/v1",
-        "api_key_env": "GROQ_API_KEY",
-        "model": "llama-3.3-70b-versatile",
-    },
-    "together": {
-        "kind": "openai",
-        "base_url": "https://api.together.xyz/v1",
-        "api_key_env": "TOGETHER_API_KEY",
-    },
-    "fireworks": {
-        "kind": "openai",
-        "base_url": "https://api.fireworks.ai/inference/v1",
-        "api_key_env": "FIREWORKS_API_KEY",
-    },
-    "mistral": {
-        "kind": "openai",
-        "base_url": "https://api.mistral.ai/v1",
-        "api_key_env": "MISTRAL_API_KEY",
-        "model": "mistral-large-latest",
-    },
-    "openrouter": {
-        "kind": "openai",
-        "base_url": "https://openrouter.ai/api/v1",
-        "api_key_env": "OPENROUTER_API_KEY",
-    },
-    "xai": {
-        "kind": "openai",
-        "base_url": "https://api.x.ai/v1",
-        "api_key_env": "XAI_API_KEY",
-        "model": "grok-4",
-    },
-    # --- SaaS, native wire formats ---------------------------------------------------
-    "anthropic": {
-        "kind": "anthropic",
-        "base_url": "https://api.anthropic.com/v1",
-        "api_key_env": "ANTHROPIC_API_KEY",
-        "model": "claude-sonnet-5",
-    },
-    "gemini": {
-        "kind": "gemini",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "api_key_env": "GEMINI_API_KEY",
-        "model": "gemini-2.5-pro",
-    },
-    # --- Local servers ---------------------------------------------------------------
-    "ollama": {
-        "kind": "openai",
-        "base_url": "http://127.0.0.1:11434/v1",
-        "model": "qwen3:8b",
-        "launch": {"command": "ollama serve", "ready_url": "http://127.0.0.1:11434/v1/models"},
-    },
-    "llamacpp": {"kind": "openai", "base_url": "http://127.0.0.1:8080/v1"},
-    "lmstudio": {"kind": "openai", "base_url": "http://127.0.0.1:1234/v1"},
-    "vllm": {"kind": "openai", "base_url": "http://127.0.0.1:8000/v1"},
-    # --- Anything else, via its own CLI ----------------------------------------------
-    # The universal escape hatch: if a model can be reached by a command that reads a
-    # prompt on stdin and writes the reply to stdout, it can be a reviewer here. No SDK,
-    # no wire format, no dependency.
-    "claude-cli": {
-        "kind": "command",
-        "command": "claude -p --model {model}",
-        "model": "claude-sonnet-5",
-        "family": "anthropic",
-    },
-    "gemini-cli": {
-        "kind": "command",
-        "command": "gemini -m {model} -p",
-        "model": "gemini-2.5-pro",
-        "family": "google",
-    },
-    "codex-cli": {
-        "kind": "command",
-        "command": "codex exec -m {model} -",
-        "model": "gpt-5",
-        "family": "openai",
-    },
-    "llm-cli": {"kind": "command", "command": "llm -m {model}", "family": "unknown"},
-    "litellm": {
-        "kind": "openai",
-        "base_url": "http://127.0.0.1:4000/v1",
-        "api_key_env": "LITELLM_API_KEY",
-        "launch": {
-            "command": "litellm --model {model} --port 4000",
-            "ready_url": "http://127.0.0.1:4000/v1/models",
-        },
-    },
-}
+#: Ready-made settings for the providers people actually use, READ from the model catalog
+#: (`modelreg.presets`, DRV-model-catalog). `ddflow reviewers add --preset openai` writes the
+#: block; nothing here is required, it just saves an operator looking up a base_url and
+#: guessing which env var the key lives in. `modelreg.presets` returns the catalog's routes
+#: exactly as this table carried them (the parity test guards the drift).
+PRESETS: dict[str, dict[str, Any]] = _modelreg.presets(_modelreg.load())
 
 
 @dataclass
@@ -229,6 +132,16 @@ class Reviewer:
     extra_body: dict[str, Any] = field(default_factory=dict)
     #: Extra environment for a kind="command" reviewer (e.g. a per-reviewer API key).
     env: dict[str, str] = field(default_factory=dict)
+    #: Priority among the gate's reviewers: LOWER is served first -- the same convention
+    #: as an item's task priority (default 100, and `DEFAULT_PRIORITY` there). The gate
+    #: ranks its pool by cross-family tier FIRST and priority WITHIN it (`_order_cross_
+    #: family_first`): a reviewer outside the author's family still serves before a
+    #: same-family one whatever their priorities, and priority only orders reviewers of
+    #: the same tier, config order breaking ties. A higher-priority reviewer a quota wall
+    #: marked degraded is shed and re-probed after `[review].degraded_cooldown_s` by the
+    #: existing `_shed_degraded`/cooldown path, unchanged. Tuning it never re-approves an
+    #: entry (reviewer_trust.IDENTITY, which names the fields that change WHO reviews).
+    priority: int = 100
 
     def resolved_family(self) -> str:
         """Declared family wins over guessed. ``""`` means nobody has classified this
@@ -267,6 +180,115 @@ class Finding:
     chunk: int = 0
     #: Digest of the finding's FULL text; what a triage is keyed by (`finding_digest`).
     digest: str = ""
+    #: The reviewer that raised it, and its family: a panel record holds every heard
+    #: reviewer's findings, so `merge_rerun` must be able to tell a peer reviewer's
+    #: finding of a re-run chunk from the one being re-run (bug B-chunk-rerun-drops-
+    #: peer-findings).
+    reviewer: str = ""
+    family: str = ""
+    #: Non-empty when this is not a finding at all -- a location field holding the reviewer
+    #: thinking aloud instead of a citation -- so the gate records it for the operator but
+    #: does not count it against the outcome (B-review-finding-is-unfinished-reasoning). The
+    #: paragraph is not classified (that half of the bug is deliberately out of scope).
+    malformed: str = ""
+
+
+#: A reply or transport error that says the REVIEWER's own quota/exhaustion wall was hit --
+#: the account pays, not the diff's shape. Shedding sends the gate to a DIFFERENT endpoint
+#: (a different account), which fixing the chunk size, the timeout or the key cannot.
+#: Deliberately NOT the token-budget truncation `_truncated` (a chunk lost to its OWN size,
+#: retried in halves): that is the diff's shape, not the endpoint's account. Account walls
+#: are named: an HTTP 403/429 status code (with or without an `HTTP/1.1` prefix, e.g.
+#: httpx's bare ``403 Forbidden``), the word `quota` (a token, so "insufficient_quota" and
+#: "exceeded your quota" match but "quotation" does not), and a `rate`/`usage`/`request`/
+#: `concurrency` limit (space/tab/hyphen/underscore separator, the endpoint's account). A
+#: BARE "limit exceeded" is NOT a signal: a `max_tokens`/context limit is the chunk's own
+#: shape, not the endpoint.
+_EXHAUSTION_RE = re.compile(
+    r"HTTP(?:/\d\.\d)?\s*(?:403|429)\b|\b(?:403|429)\b|"
+    r"(?<![A-Za-z])quota(?![A-Za-z])|\b(?:rate|usage|request|concurrency)[ \t_-]?limits?(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+
+def classify_exhaustion(text: str) -> str:
+    """A non-empty reason when ``text`` says a REVIEWER hit its own quota/exhaustion wall.
+
+    ``"HTTP 403"``, ``"quota"``, ``"rate limit"``, ``"rate limit exceeded"`` -- the signal
+    that the endpoint's account (a 5-hour limit, an exhausted key) can no longer review,
+    which no chunk tuning fixes and a different reviewer endpoint might. This is the marker
+    the failover shed reads, and `doctor` reports, instead of the gate being silently
+    `unavailable`. ``""`` for anything else: a clipped reply, an off-contract answer, a
+    chunk too large for ``max_tokens`` -- a BARE "limit exceeded" counts as nothing, since
+    it cannot be told from the chunk's own ``max_tokens``/context limit.
+    """
+    m = _EXHAUSTION_RE.search(text or "")
+    if not m:
+        return ""
+    hit = m.group(0)
+    return hit.upper() if hit.upper().startswith("HTTP") else " ".join(hit.split()).lower()
+
+
+def degraded_marks(state: Any) -> dict[str, dict[str, Any]]:
+    """reviewer name -> its latest quota/exhaustion mark, from recorded review evidence.
+
+    The mark is written by ``api.review._review_gate`` into the gate record it appends
+    (the committed "approvals log" record) as ``review_degraded``, so it is derived from
+    the log, never a second store. One row per reviewer, newest last, so the LAST mark
+    for a name is the one in effect. Each row carries ``at`` (a ``time.time()`` epoch
+    second) so a mark can EXPIRE: a degraded reviewer is shed only while its mark is
+    younger than `[review].degraded_cooldown_s`, then re-probed (bug B066719c493).
+    """
+    marks: dict[str, dict[str, Any]] = {}
+    for item in getattr(state, "items", {}).values():
+        for run in getattr(item, "gate_history", ()) or ():
+            evidence = getattr(run, "evidence", None) or {}
+            for row in evidence.get("review_degraded", ()) or ():
+                if row.get("reviewer"):
+                    marks[row["reviewer"]] = row
+    return marks
+
+
+def active_degraded_marks(
+    state: Any, cooldown_s: float, now: float | None = None
+) -> dict[str, dict[str, Any]]:
+    """The degraded marks still in force: a reviewer's latest mark younger than
+    ``cooldown_s`` seconds. A mark AT or past the cooldown is expired -- the reviewer's
+    rate window is presumed reset, so it is re-eligible and must be re-attempted (and
+    re-marked if the wall is still up) rather than shed forever (bug B066719c493).
+    ``cooldown_s`` <= 0 re-probes on every review (no mark blocks a run). A mark with no
+    ``at`` (written before the fix carried a timestamp) is treated as EXPIRED, so a
+    reviewer already marked degraded before this fix is re-probed once and re-marked with
+    a timestamp if the wall is still up, instead of staying shed forever for lack of one.
+
+    ``now`` is the caller's clock; it defaults to ``time.time()`` so a test can freeze it.
+    """
+    if cooldown_s <= 0:
+        return {}
+    now = CLOCK.wall() if now is None else now
+    return {
+        name: row
+        for name, row in degraded_marks(state).items()
+        if row.get("at") is not None and now - row["at"] < cooldown_s
+    }
+
+
+def degraded_notes(state: Any, cooldown_s: float = 0.0) -> list[str]:
+    """The doctor notes for reviewers a quota/exhaustion wall marked degraded and shed.
+
+    Derived from ``review_degraded`` marks ``api.review`` recorded on gate results (the
+    committed "approvals log" record): one line per degraded reviewer naming what was hit,
+    so the operator sees the wall instead of a run of silently `unavailable` gates. Only a
+    mark still WITHIN `[review].degraded_cooldown_s` is reported as shed; an expired mark
+    is dropped, matching `active_degraded_marks` -- the reviewer is re-probed, not still
+    shed (bug B066719c493). ``cooldown_s`` 0 (the default) sheds for no duration, so it
+    reports nothing: the caller passes the live `[review].degraded_cooldown_s`.
+    """
+    return [
+        f"reviewer {name!r} is degraded ({row.get('reason') or 'quota/exhaustion'}): shed "
+        f"from its gates, re-probed when the mark expires"
+        for name, row in sorted(active_degraded_marks(state, cooldown_s).items())
+    ]
 
 
 def finding_digest(severity: str, location: str, title: str, detail: str) -> str:
@@ -294,21 +316,27 @@ def blocking_findings(
     """The findings of a review round that keep the gate open (the convergence floor).
 
     The FIRST full round blocks on every finding: the author has seen none of them yet, so a
-    MEDIUM or LOW one is still new information that must be looked at. A LATER FULL re-review
-    (``converged`` True, set by the caller only for a full re-review, bug Bf797745b5a) blocks
+    MEDIUM or LOW one is still new information that must be looked at. A LATER full re-review
+    (``converged`` True, set by the caller for a full re-review, bug Bf797745b5a) blocks
     only on findings at or above ``floor`` (`[review].converge_floor`): once the diff's
     material findings are fixed, a reviewer that keeps raising a new MEDIUM or LOW nit --
     often against a file unchanged since the last review, or a stale head -- does not
     re-open the gate. The below-floor findings are still recorded on the gate and triageable;
-    they just do not hold the pass on their own. A delta or fix round does not cite this
-    (it shows only NEW code, where any finding is a real defect), so it keeps blocking on
-    every finding.
+    they just do not hold the pass on their own. A delta round converges the same way
+    (bug B-review-delta-rounds-do-not-converge): its new below-floor finding is recorded but
+    not blocking, so a delta that keeps raising a new nit does not keep the gate failed
+    forever. A fix round shows only the fix's new code, where any finding is a real defect,
+    so it keeps blocking on every finding.
 
     ``known`` is the digests of the previous review's findings still standing (not refuted):
     a finding whose digest is in ``known`` is NOT a new nit, so the floor does not filter it
     -- an earlier below-floor finding the author neither fixed nor answered keeps blocking
     (bug B-floor-passes-repeated-untriaged-nit).
     """
+    # A malformed finding (marked at parse time) is recorded but never counts: it is the
+    # reviewer's reasoning, not a defect, so no round blocks on it and no later delta is
+    # held open by it (B-review-finding-is-unfinished-reasoning).
+    findings = [f for f in findings if not getattr(f, "malformed", "")]
     if not converged:
         return list(findings)
     limit = _SEVERITY_RANK.get((floor or "HIGH").upper(), _SEVERITY_RANK["HIGH"])
@@ -358,6 +386,11 @@ class ReviewResult:
     #: config). A re-review of chunk N merges only into a record of the SAME cut.
     diff_sha: str = ""
     max_chunk_chars: int = 0
+    #: Non-empty when the reviewer itself hit a quota/exhaustion wall (`classify_exhaustion`):
+    #: an HTTP 403/429, a vendor quota/rate-limit message. Not the diff's shape (a truncated
+    #: chunk, an off-contract reply), which is retried or absorbed -- this is the ENDPOINT's
+    #: account, which no chunk tuning fixes and a different reviewer's account might.
+    degraded: str = ""
 
     @property
     def label(self) -> str:
@@ -398,6 +431,9 @@ class ReviewResult:
                     "title": f.title,
                     "location": f.location,
                     "detail": f.detail[:FINDING_DETAIL_KEPT],
+                    "reviewer": f.reviewer,
+                    "family": f.family,
+                    "malformed": f.malformed,
                 }
                 for f in self.findings
             ],

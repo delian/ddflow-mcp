@@ -9,10 +9,13 @@ import time
 from pathlib import Path
 
 from ..core import outcome as O
-from ..infra import fsio
+from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
+from ..services.ci import admission as AD
+from ..services.ci import failed_first as FF
+from ..services.ci import outlog as OL
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates.handrecord import CI_RUN
@@ -73,13 +76,24 @@ def held_item(repo: Path, agent: str, where: Path | None) -> str:
     return held[0]
 
 
-def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from) -> str:
+def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from, data: dict) -> str:
     """Record the item's `ci` gate from this run, as `gate run ci` does. Returns "" when it
     was recorded, else why not (never raises: the run's own verdict stands)."""
     outcome = {"passed": "passed", "failed": "failed"}.get(res.status, "unavailable")
     note = f"ddflow ci run on {res.sha[:12] or 'the branch'}" + (
         f" merged with {res.merged_with}" if res.merged_with else ""
     )
+    if data.get("output_log"):
+        note += f"; full output: {data['output_log']}"
+    if data.get("corrections_unavailable"):
+        note += f"; ruff drift auto-fix unavailable: {data['corrections_unavailable']}"
+    elif corrections := data.get("corrections"):
+        fixed = ", ".join(corrections.get("reformatted", []) + corrections.get("fixed", []))
+        note += (
+            f"; ruff drift auto-corrected: {fixed}"
+            if fixed
+            else "; ruff drift not auto-correctable"
+        )
     out = record(
         repo,
         item,
@@ -91,12 +105,69 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from)
             command=res.command,
             exit_code={"passed": 0, "failed": 1}.get(res.status, 2),
             ci_scope=res.scope or None,
+            waited_s=res.waited_s,
+            elapsed_s=res.elapsed_s,
             ran_by=CI_RUN,
+            failing_ids=data.get("failing_ids"),
         ),
         agent=agent,
         called_from=called_from,
     )
     return "" if out.ok else out.reason
+
+
+def _keep_output(repo: Path, cfg, res: CI.Result, item: str, log_to: Path | None) -> str:
+    """The durable log of this run's whole output (`ci.outlog`), as a repo-relative path, or "":
+    the file ``log_to`` names (the merge queue's own, kept for a run that did not pass, empty
+    too: a log that says so) else the one `[ci].keep_log` asks for."""
+    if log_to is not None:
+        return "" if res.ok else OL.keep(repo, cfg, res.output, to=log_to)
+    if OL.wanted(cfg, res.ok, res.output):
+        return OL.keep(repo, cfg, res.output, subject=item)
+    return ""
+
+
+def output_logs(
+    repo: Path, *, ref: str = "", agent: str = "", where: Path | None = None
+) -> O.Outcome:
+    """The `ddflow_ci` action `log`: the newest kept ci output logs of an item (default the item
+    the caller holds, else the runs that belong to no item)."""
+    _log, cfg, st = _load(repo, agent)
+    item = ref if ref in st.items else ("" if ref else held_item(repo, agent, where))
+    if ref and not item and ref != OL.NO_ITEM:
+        return O.refused(
+            "ci.log", f"{ref!r} is no item: name an item id (none: the runs of no item)"
+        )
+    return O.ok("ci.log", item=item, keep_log=cfg.ci.keep_log, logs=OL.newest(repo, item))
+
+
+def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -> None:
+    """The `[ci].ruff_autofix` auto-correction (DX-ci-ruff-gate): when this failed item run's
+    failing checks are the pre-commit ruff hooks, run `ruff format` + `ruff check --fix` over
+    the changed Python files in the item's own worktree and record the corrections in ``data``."""
+    if not item or not cfg.ci.ruff_autofix:
+        return
+    ruff = CI.failing_ruff(res.checks)
+    if not ruff:
+        return
+    it = st.items.get(item)
+    if it is None or not getattr(it, "worktree", ""):
+        return
+    root = W.load_path(repo, it.worktree)
+    if not root.is_dir():
+        return
+    # Own edits only (three-dot, B-autoformat-stages-outside-lease) AND within the item's
+    # lease globs: a file ``sha`` edited outside its declared globs must not be reformatted.
+    owned = [
+        f
+        for f in CI.changed_python(repo, res.sha, res.merged_with, own=True)
+        if any(match(f, g) for g in it.globs)
+    ]
+    ready = CI.auto_fix(root, owned)
+    if ready.get("unavailable"):
+        data["corrections_unavailable"] = ready["unavailable"]
+    elif ready:
+        data["corrections"] = {"ruff": ruff, **ready}
 
 
 def _keep_failing_ids(repo: Path, res) -> dict:
@@ -108,13 +179,21 @@ def _keep_failing_ids(repo: Path, res) -> dict:
     out: dict = {}
     if len(everyone) > len(res.failures.get("failed_tests") or ()):
         out["failed_tests_total"] = len(everyone)
-    if not BL.only_tests_failed(res.checks):
-        names = ", ".join(c.id for c in res.checks if not c.ok)
-        out["failing_ids_note"] = f"not kept: a check other than the tests failed ({names})"
-    elif kept := BL.write_full(repo, res.sha, everyone):
-        out["failing_ids_file"] = kept
-    else:
-        out["failing_ids_note"] = f"not kept: no sha ({res.sha!r}) or no ids ({len(everyone)})"
+    # The failing test ids are kept aside even when a NON-TEST check (a lint, build or secrets
+    # check) failed beside red tests: the baseline_split must still measure those tests on the
+    # base to say "tests would be accepted" (Ba17fabe249). The non-test check is named in the
+    # note; it never stops the list from being kept.
+    non_test = [c.id for c in res.checks if not c.ok and not BL.test_check(c)]
+    kept = BL.write_full(repo, res.sha, everyone)
+    if kept:
+        out["failing_ids"] = kept
+    notes: list[str] = []
+    if non_test:
+        notes.append(f"a check other than the tests also failed ({', '.join(non_test)})")
+    if not kept:
+        notes.append(f"not kept: no sha ({res.sha!r}) or no ids ({len(everyone)})")
+    if notes:
+        out["failing_ids_note"] = "; ".join(notes)
     return out
 
 
@@ -129,6 +208,29 @@ def _item_ref(repo: Path, it) -> tuple[str, str]:
         return "", f"{it.id} merged as {it.merged_sha[:12]}, which this clone does not have"
     gone = f"its branch {it.branch!r} is gone" if it.branch else "it has no branch"
     return "", f"{it.id} is not merged and {gone}: name a commit with --ref"
+
+
+def _measured(log, cfg, full: bool, command: str) -> list[float]:
+    """What past runs measured, for a run that may be selected; the whole suite and a command
+    named here take no part in the suite-slot decision (`ci.admission`)."""
+    return [] if full or command else AD.measured_rates(log.read_all(), cfg)
+
+
+def _checked(repo: Path, cfg, st, log, item: str, ref: str, base: str, command: str,
+             timeout_s: int | None, full: bool) -> CI.Result:  # fmt: skip
+    """`CI.run` for ``ref``, with the item's previously failed tests ordered first
+    (`[suites].failed_first`; not for a named command) and what that showed -- the ids put first
+    and the time to the first failure -- added to the scope the evidence records."""
+    plan = FF.Plan() if command or not item else _failed_first_plan(repo, cfg, st, item, ref, base)
+    with FF.session(plan) as ff:
+        res = CI.run(
+            repo, cfg, ref=ref, base=base, command=command, timeout_s=timeout_s or 0,
+            for_item=True, full=full, tick=lease_tick(log, cfg, st, item),
+            rates=_measured(log, cfg, full, command), extra_env=ff.env,
+        )  # fmt: skip
+        if res.scope and (found := ff.outcome()):  # an item's run always plans a scope
+            res.scope = {**res.scope, **found}
+    return res
 
 
 def run(
@@ -168,19 +270,18 @@ def run(
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
-    res = CI.run(
-        repo, cfg, ref=ref, base=base, command=command, timeout_s=timeout_s or 0,
-        for_item=True, full=full, tick=lease_tick(log, cfg, st, item),
-    )  # fmt: skip
+    res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full)
+    if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
+        res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
+    if kept := _keep_output(repo, cfg, res, item, log_to):
+        data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
-    if log_to is not None and not res.ok:  # a pass keeps no log
-        log_to.parent.mkdir(parents=True, exist_ok=True)
-        fsio.atomic_write(log_to, res.output, fsync=False)  # empty too: a log that says so
+    _auto_fix_ruff(repo, cfg, st, item, res, data)
     if item and not command and os.environ.get(IN_GATE_ENV) != "ci":
-        why = _record_gate(repo, item, res, agent, called_from)
+        why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,
             "gate": "ci",
@@ -190,11 +291,53 @@ def run(
     if res.ok:
         if full:  # the periodic full-suite pass a phase close reads (schedule.phase_full_suite)
             log.append("cadence.ran", "integration_tests",
-                       {"result": "0", "evidence": {"note": f"ci run --full on {ref}"}})  # fmt: skip
+                       {"result": "0", "evidence": {"note": f"ci run --full on {ref}", "sha": res.sha}})  # fmt: skip
         return O.ok("ci.run", **data)
     if res.status == "failed":
         return O.Outcome(kind="ci.run", data=data, exit=O.FAIL, reason=res.reason)
     return O.nothing("ci.run", res.reason, **data)
+
+
+def _touched(repo: Path, cfg, ref: str, base: str) -> list[str]:
+    """The files the change under test touches: ``ref`` against ``base`` (default `[ci].base`,
+    else the repository's default branch), [] when git cannot say."""
+    sha = W.rev(repo, ref)
+    named = base or cfg.ci.base or W.default_branch(repo)
+    if not sha or not named:
+        return []
+    out = W.git(repo, "diff", "--name-only", f"{named}...{sha}")
+    return [ln for ln in out.out.splitlines() if ln.strip()] if out.ok else []
+
+
+def _failed_first_plan(repo: Path, cfg, st, item: str, ref: str, base: str) -> FF.Plan:
+    """What the next `ci run` of ``item`` puts first (`[suites].failed_first`): its last failed
+    ids, then the tests of the files its change touches."""
+    if not cfg.suites.failed_first:
+        return FF.Plan()
+    ids = FF.previous_failing_ids(
+        repo, st.items.get(item), cfg.suites.failed_first_max_ids, BL.read_full
+    )
+    return FF.Plan(ids=tuple(ids), files=tuple(_touched(repo, cfg, ref, base)))
+
+
+def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
+    """The `ddflow_ci` action `failed-first`: the test ids (and touched files) the next `ci run`
+    of ``ref`` (an item id; default the item the caller holds) would run first."""
+    _log, cfg, st = _load(repo, agent)
+    item = ref if ref in st.items else held_item(repo, agent, None)
+    if not item:
+        return O.nothing("ci.failed-first", "name an item id: no item is held here")
+    it = st.items[item]
+    sha = it.branch if it.branch and W.rev(repo, it.branch) else ""
+    plan = _failed_first_plan(repo, cfg, st, item, sha, "")
+    return O.ok(
+        "ci.failed-first",
+        item=item,
+        enabled=bool(cfg.suites.failed_first),
+        ids=list(plan.ids),
+        files=list(plan.files),
+        max_ids=cfg.suites.failed_first_max_ids,
+    )
 
 
 def ci_tool(
@@ -209,7 +352,7 @@ def ci_tool(
     full: bool = False,
     timeout_s: int | None = None,
 ) -> O.Outcome:
-    """The `ddflow_ci` tool: action run | status. ``ref`` empty is no ref (the held item's
+    """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
         if not ref:
@@ -224,8 +367,16 @@ def ci_tool(
             full=full,
             timeout_s=timeout_s,
         )
+    if action == "failed-first":
+        if base or command or full or timeout_s is not None:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return failed_first(repo, ref=ref, agent=agent)
+    if action == "log":
+        if base or command or full or timeout_s is not None:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return output_logs(repo, ref=ref, agent=agent, where=called_from)
     if action == "status":
         if base or command or ref not in ("", "HEAD") or timeout_s is not None:
             return O.refused("ci", "ref, base, command and timeout are for action=run")
         return status(repo, agent=agent)
-    return O.refused("ci", f"unknown action {action!r}: run | status")
+    return O.refused("ci", f"unknown action {action!r}: run | status | failed-first | log")

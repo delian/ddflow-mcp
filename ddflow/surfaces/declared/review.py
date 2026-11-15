@@ -21,7 +21,10 @@ _REVIEW_EPILOG = (
     "                                            record what became of one finding\n"
     "  ddflow review show <id> [--gate G]        list the recorded round's numbered findings\n"
     "--finding/--refuted/--confirmed/--probe belong to the second form only. It REQUIRES the\n"
-    "`triage` verb: without it they are refused, never run as a review."
+    "`triage` verb: without it they are refused, never run as a review.\n"
+    "--agent AGENT names who this review is recorded under (a global option, accepted before or\n"
+    "            after `review`); pass your `as_agent` so a run from a shell is not recorded\n"
+    "            under a derived {host}-{tree} identity (Bbf6e536827)."
 )
 
 COMMANDS: tuple[Command, ...] = (
@@ -151,6 +154,7 @@ COMMANDS: tuple[Command, ...] = (
             full=bool(a.get("full")),
             exclude=a.get("exclude", "") or "",
             include_pinned=bool(a.get("include_pinned")),
+            approval=a.get("approval", "") or "",
         ),
         # The TRANSCRIPT the run produced — findings already formatted with their
         # severities, which is what this tool has always returned.
@@ -173,7 +177,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "intent",
-                help="What the change is MEANT to do. The reviewer flags where the diff and the intent disagree, so without it there is nothing to disagree with. Defaults to the item's title and body.",
+                help="What the change is MEANT to do; the reviewer flags where the diff disagrees. Defaults to the item's title and body.",
                 cli_help="what the change is meant to do (defaults to the item's title/body)",
                 default="",
             ),
@@ -238,10 +242,16 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="run a full round past [review].max_rounds; needs --reason, recorded in the evidence",
+                help="run a round past [review].max_rounds (a delta with --delta); needs --reason, recorded in the evidence",
                 cli_only=True,
             ),
             Param("reason", help="why --force", default="", cli_only=True),
+            Param(
+                "approval",
+                help="an agent: 'request' files an operator approval to lift the review-round budget, then the approval id the refusal names (the route gate skip and merge have)",
+                cli_help="an agent: 'request' files an operator approval for lifting the review-round budget (the operator answers in chat), then the approval id",
+                default="",
+            ),
             Param(
                 "finding",
                 help="triage: the finding's number (#N) or a unique digest prefix (6+ hex)",
@@ -274,6 +284,7 @@ COMMANDS: tuple[Command, ...] = (
             "exclude",
             "include_pinned",
             "chunk",
+            "approval",
         ),
     ),
     Command(

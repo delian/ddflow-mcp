@@ -23,6 +23,7 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import gates as G
+from ddflow.services.gates import evidence as EV
 from ddflow.services.gates import outcomes
 
 
@@ -216,3 +217,43 @@ def test_is_tree_reads_both_spellings_and_nothing(adopted):
     _git(adopted, "commit", "-qm", "a")
     legacy_clean = _git(adopted, "rev-parse", "HEAD")[:12] + "+" + G.LEGACY_CLEAN
     assert G.is_tree(legacy_clean, adopted), "the pre-fix spelling of a clean tree"
+
+
+@pytest.mark.parametrize("fail", ["status", "diff"])
+def test_a_failed_status_or_diff_reads_as_failed_not_clean(adopted, monkeypatch, fail):
+    """B-dirt-parts-failed-diff-empty: a failed `git status` / `git diff` was folded into
+    "" — indistinguishable from no changes — so a damaged object store let a dirty tree
+    read as ``head+clean`` and a re-edit went unnoticed ("moved fp False id False"). A part
+    git could not produce must digest a marker, exactly as ``_untracked_digest`` returns
+    ``UNLISTED`` when the untracked listing cannot be read. Each part is pinned on its own,
+    so a regression in either fallback alone still fails the test."""
+    assert G.tree_identity(adopted).endswith("+clean")
+    real = EV.GIT.run
+
+    def bad_part(cwd: Path, *args: str):
+        if args and args[0] == fail:
+            return EV.GIT.GitResult(1, "", "corrupt object store")
+        return real(cwd, *args)
+
+    monkeypatch.setattr(EV.W, "git", bad_part)
+    assert not G.tree_identity(adopted).endswith("+clean"), "a failed status/diff read as clean"
+    assert not G.tree_fingerprint(adopted).endswith("+clean")
+    _, parts = EV._dirt_parts(adopted)
+    assert parts[0 if fail == "status" else 1] == EV.FAILED
+
+
+def test_a_re_edit_of_an_already_dirty_BINARY_moves_the_fingerprint(repo):
+    """R-B95-binary-reedit: `git diff` shows a binary as "Binary files ... differ", yet its
+    `index <old>..<new>` header carries the working copy's blob id, so the digest sees it.
+
+    Same size on purpose: only the bytes differ. The filed claim said this was invisible.
+    `tree_identity` has its own test above; this is the fingerprint, which reads the diff.
+    """
+    asset = repo / "asset.bin"
+    asset.write_bytes(b"\0\1\2base----" * 100)
+    _git(repo, "add", "asset.bin")
+    _git(repo, "commit", "-qm", "binary")
+    asset.write_bytes(b"\0\1\2edit-one" * 100)
+    first = G.tree_fingerprint(repo)
+    asset.write_bytes(b"\0\1\2edit-TWO" * 100)
+    assert G.tree_fingerprint(repo) != first, "a re-edited binary did not move the fingerprint"

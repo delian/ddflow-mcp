@@ -9,64 +9,25 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from ..config_sections._docs import KNOB_DOCS, RENAMED
+from ..config_sections import SECTION_MODULES  # noqa: F401 -- imports every section
+from ..config_sections._docs import KNOB_DOCS, RENAMED, SECTION_CLASSES
 from ..config_sections._layers import layer_path, read_toml
-from ..config_sections.agent import AgentConfig
-from ..config_sections.approvals import ApprovalsConfig
-from ..config_sections.bugs import BugsConfig
-from ..config_sections.cadence import CadenceConfig
-from ..config_sections.chore import ChoreConfig
-from ..config_sections.ci import CiConfig
-from ..config_sections.companions import CompanionsConfig
-from ..config_sections.dedupe import DedupeConfig
-from ..config_sections.digest import DigestConfig
-from ..config_sections.docs import DocsConfig
-from ..config_sections.enforce import EnforceConfig
-from ..config_sections.evaluation import EvaluationConfig
-from ..config_sections.export import ExportConfig, _export_table_problem, export_table_keys
-from ..config_sections.flow import FlowConfig
-from ..config_sections.gates import GatesConfig
-from ..config_sections.govern import GovernConfig
-from ..config_sections.grants import GrantsConfig
-from ..config_sections.handoff import HandoffConfig
-from ..config_sections.health import HealthConfig
-from ..config_sections.hooks import HooksConfig
-from ..config_sections.ids import IdsConfig
-from ..config_sections.imports import ImportConfig
-from ..config_sections.lanes import LanesConfig
-from ..config_sections.lease import LeaseConfig
-from ..config_sections.lessons import LessonsConfig
-from ..config_sections.locks import LocksConfig
-from ..config_sections.log import LogConfig
-from ..config_sections.loops import LoopsConfig
-from ..config_sections.mcp import McpConfig
-from ..config_sections.memory import MemoryConfig
-from ..config_sections.merge_queue import MergeQueueConfig
-from ..config_sections.metrics import MetricsConfig
-from ..config_sections.pins import PinsConfig
-from ..config_sections.plan import PlanConfig
-from ..config_sections.prompts import PromptsConfig
-from ..config_sections.quality import QualityConfig
-from ..config_sections.rag import RagConfig
-from ..config_sections.reinstruct import ReinstructConfig
-from ..config_sections.release import ReleaseConfig
-from ..config_sections.review import ReviewConfig
-from ..config_sections.rules import RulesConfig
-from ..config_sections.schedule import SIGNALS, ScheduleConfig, merge_signals
-from ..config_sections.self_assessment import SelfAssessmentConfig
-from ..config_sections.sensitivity import SensitivityConfig
-from ..config_sections.session import SessionConfig
-from ..config_sections.swarm import SwarmConfig
-from ..config_sections.triggers import TriggersConfig
-from ..config_sections.upgrade import UpgradeConfig
-from ..config_sections.waves import WavesConfig
-from ..config_sections.worktree import WorktreeConfig
+from ..config_sections.export import _export_table_problem, export_table_keys
+from ..config_sections.schedule import ORDER_PIN, SIGNALS, merge_pin, merge_signals
 from ._coerce import _coerce_layer_knob
 from ._compat import _migrate_renamed
-from ._decls import _KNOB_CHECKS, _MEMBER_FILTERS, _STRICT_FALLBACK, _TOLERANT_VALUES, strictest
+from ._decls import (
+    _KNOB_CHECKS,
+    _MEMBER_FILTERS,
+    _OPERATOR_ONLY,
+    _STRICT_FALLBACK,
+    _TOLERANT_VALUES,
+    strictest,
+)
 from ._errors import InvalidValue
+from ._packaged import apply_packaged
 from ._tree import _is_code_tree
-from ._warn import _warn_unknown
+from ._warn import _warn_dropped, _warn_unknown
 
 
 # Judged across sections, so it lives with `Config` rather than in `[schedule]`'s module.
@@ -111,6 +72,7 @@ _NOT_SECTIONS = (
     "sources",
     "unknown_knobs",
     "ignored_members",
+    "dropped_members",
     "file_format",
     "_fallback_notes",
     "_bad_values",
@@ -126,59 +88,79 @@ def _merge_budget_table(key: str, below: Any, value: Any) -> Any:
     return value
 
 
-@dataclass
-class Config:
-    lease: LeaseConfig = field(default_factory=LeaseConfig)
-    worktree: WorktreeConfig = field(default_factory=WorktreeConfig)
-    flow: FlowConfig = field(default_factory=FlowConfig)
-    gates: GatesConfig = field(default_factory=GatesConfig)
-    lessons: LessonsConfig = field(default_factory=LessonsConfig)
-    session: SessionConfig = field(default_factory=SessionConfig)
-    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
-    bugs: BugsConfig = field(default_factory=BugsConfig)
-    importer: ImportConfig = field(default_factory=ImportConfig)
-    memory: MemoryConfig = field(default_factory=MemoryConfig)
-    dedupe: DedupeConfig = field(default_factory=DedupeConfig)
-    evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
-    sensitivity: SensitivityConfig = field(default_factory=SensitivityConfig)
-    companions: CompanionsConfig = field(default_factory=CompanionsConfig)
-    cadence: CadenceConfig = field(default_factory=CadenceConfig)
-    reinstruct: ReinstructConfig = field(default_factory=ReinstructConfig)
-    enforce: EnforceConfig = field(default_factory=EnforceConfig)
-    loops: LoopsConfig = field(default_factory=LoopsConfig)
-    locks: LocksConfig = field(default_factory=LocksConfig)
-    lanes: LanesConfig = field(default_factory=LanesConfig)
-    health: HealthConfig = field(default_factory=HealthConfig)
-    govern: GovernConfig = field(default_factory=GovernConfig)
-    metrics: MetricsConfig = field(default_factory=MetricsConfig)
-    review: ReviewConfig = field(default_factory=ReviewConfig)
-    swarm: SwarmConfig = field(default_factory=SwarmConfig)
-    log: LogConfig = field(default_factory=LogConfig)
-    upgrade: UpgradeConfig = field(default_factory=UpgradeConfig)
-    pins: PinsConfig = field(default_factory=PinsConfig)
-    plan: PlanConfig = field(default_factory=PlanConfig)
-    quality: QualityConfig = field(default_factory=QualityConfig)
-    waves: WavesConfig = field(default_factory=WavesConfig)
-    merge_queue: MergeQueueConfig = field(default_factory=MergeQueueConfig)
-    chore: ChoreConfig = field(default_factory=ChoreConfig)
-    digest: DigestConfig = field(default_factory=DigestConfig)
-    grants: GrantsConfig = field(default_factory=GrantsConfig)
-    approvals: ApprovalsConfig = field(default_factory=ApprovalsConfig)
-    handoff: HandoffConfig = field(default_factory=HandoffConfig)
-    hooks: HooksConfig = field(default_factory=HooksConfig)
-    release: ReleaseConfig = field(default_factory=ReleaseConfig)
-    mcp: McpConfig = field(default_factory=McpConfig)
-    ci: CiConfig = field(default_factory=CiConfig)
-    prompts: PromptsConfig = field(default_factory=PromptsConfig)
-    export: ExportConfig = field(default_factory=ExportConfig)
-    rules: RulesConfig = field(default_factory=RulesConfig)
-    agent: AgentConfig = field(default_factory=AgentConfig)
-    ids: IdsConfig = field(default_factory=IdsConfig)
-    triggers: TriggersConfig = field(default_factory=TriggersConfig)
-    rag: RagConfig = field(default_factory=RagConfig)
-    docs: DocsConfig = field(default_factory=DocsConfig)
-    self_assessment: SelfAssessmentConfig = field(default_factory=SelfAssessmentConfig)
+def _merge_layer(key: str, below: Any, value: Any) -> Any:
+    """``value`` (one layer's) over ``below``, for the knobs whose layers merge: the signal
+    marks mark by mark (`merge_signals`), the order pin tighten-only (`merge_pin`), the
+    budget tables."""
+    if key == SIGNALS and isinstance(value, dict):
+        value = merge_signals(below, value)
+    elif key == ORDER_PIN and isinstance(value, list):
+        value = merge_pin(list(below), value)
+    return _merge_budget_table(key, below, value)
 
+
+def _dropped_list_entries(below: Any, value: Any) -> list[Any] | None:
+    """Entries ``value`` (a later layer's list) dropped that ``below`` (the accumulated,
+    higher layer's list) held: the entries whose set the lower layer replaced out of
+    existence (D-config-layer-order: lists replace). ``None`` when there is no list
+    replacement or nothing was dropped. Duplicates are dropped (``==``-based, so the
+    elements need not be hashable, and they are not always strings: `docs.extract` is
+    `list[dict]`)."""
+    if not isinstance(below, list) or not isinstance(value, list) or not below:
+        return None
+    dropped: list[Any] = []
+    for entry in below:
+        if entry in dropped or entry in value:
+            continue
+        dropped.append(entry)
+    return dropped or None
+
+
+def _operator_only_refusal(sec: str, knob: str, key: str) -> str:
+    """Why the committed ``file`` layer may not set ``key`` (never ``""`` for these).
+
+    The committed layer is visible to every clone, so a token holder who can land a commit
+    could widen its own role there (B-token-role-widened). Deciding case-by-case whether a
+    committed table *widens* a role would be glob-language containment over `agent.
+    capability_verbs` verb globs; the safe, simple rule is that these two operator tables may
+    not be set in the committed layer at all -- fail-closed (r-tighten-only). A tightening
+    belongs in the local layer, which still accepts it."""
+    return (
+        f"{key} is operator-only: the committed config cannot set it (a cloned project "
+        "must not widen a token's role). Set it in the local layer (`ddflow config --set "
+        f"{sec}.{knob} ... --local`), the environment, or `ddflow_configure`."
+    )
+
+
+class _SectionFields:
+    """Mixes every `[section]` dataclass into `Config` as a field, alphabetically by
+    section name (sorted discovery, r-extension-contract). `declare()` is the ONE place a
+    section name maps to a class (r-extension-contract, B-config-section-needs-hub-edit), so
+    `SECTION_CLASSES` is complete by the time `Config` is declared from it, and a new
+    section edits only its own file -- never this field list (there is none) and never
+    `ddflow/config/__init__.py`'s re-exports. `Config` is only ever built as `Config()`, so
+    the alphabetical field order has no positional caller."""
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        if hasattr(cls, "_section_fields_injected"):
+            # A subclass of `Config` inherits the section fields; this hook runs for it
+            # too (it is inherited), and re-adding the fields would make `@dataclass`
+            # treat them as shadowing and raise.
+            return
+        cls._section_fields_injected = True
+        # Prepend the section fields so they stay BEFORE the bookkeeping fields declared in
+        # the class body (a section was the first `fields(Config)` entry, never `sources`:
+        # `__init_subclass__` runs after the body, so appending would move `sources` first
+        # and reorder the positional `__init__`).
+        sections = dict(sorted(SECTION_CLASSES.items()))
+        cls.__annotations__ = {**sections, **cls.__annotations__}
+        for name in sections:
+            setattr(cls, name, field(default_factory=SECTION_CLASSES[name]))
+
+
+@dataclass
+class Config(_SectionFields):
     #: where each knob's final value came from -- "default" | "file" | "local" | "env",
     #: or "<layer> (strictest fallback)" for an enum value a file layer had wrong
     sources: dict[str, str] = field(default_factory=dict, repr=False)
@@ -191,6 +173,12 @@ class Config:
     #: not know (a newer release's `[dedupe].kinds` entry): ignored, the rest applied. One
     #: note each, for stderr and `doctor`; never a failure (D-compat 2).
     ignored_members: list[str] = field(default_factory=list, repr=False)
+    #: Entries of a list knob a LATER layer dropped when its list replaced the layer
+    #: above's (D-config-layer-order: lists replace). One note each, for stderr and
+    #: `doctor`; never a failure. r-tighten-only: a lower layer may tighten, never
+    #: silently loosen, so a local list that turns a higher layer's entries off is said
+    #: out loud, and each dropped entry is named rather than gone in silence.
+    dropped_members: list[str] = field(default_factory=list, repr=False)
     #: The `format = N` a file layer declared (0: none did); `CONFIG_FORMAT` is what this
     #: code reads. A newer one is reported by `doctor` and refuses writes.
     file_format: int = field(default=0, repr=False)
@@ -220,6 +208,7 @@ class Config:
         for sec in cfg._sections():
             for f in fields(getattr(cfg, sec)):
                 cfg.sources[f"{sec}.{f.name}"] = "default"
+        apply_packaged(cfg)  # the lowest layer; everything below reads over it
 
         if root is not None:
             path = layer_path(root, "file")
@@ -253,6 +242,7 @@ class Config:
             _warn_unknown(
                 cfg.unknown_knobs, Path(root), cfg.fallback_entries(), cfg.ignored_members
             )
+            _warn_dropped(cfg.dropped_members, Path(root))
         return cfg
 
     @classmethod
@@ -393,12 +383,12 @@ class Config:
         target = getattr(self, sec)
         key = f"{sec}.{knob}"
         typ = next(f.type for f in fields(target) if f.name == knob)
-        value = _coerce_layer_knob(sec, knob, raw, typ, lenient)
+        value = _coerce_layer_knob(sec, knob, raw, typ, lenient, source)
+        if key in _OPERATOR_ONLY and source == "file":
+            if why := _operator_only_refusal(sec, knob, key):
+                raise InvalidValue(why)
         written = value  # what THIS layer says, before any merge: what a note names
-        if key == SIGNALS and isinstance(value, dict):
-            # merged over the layers below, mark by mark (`merge_signals`)
-            value = merge_signals(getattr(target, knob), value)
-        value = _merge_budget_table(key, getattr(target, knob), value)
+        value = _merge_layer(key, getattr(target, knob), value)
         ignored: list[str] = []
         if lenient and key in _MEMBER_FILTERS:
             value, ignored = _MEMBER_FILTERS[key](value)
@@ -441,6 +431,7 @@ class Config:
                 self.sources[key] = f"{source} (strictest fallback)"
                 return
             raise InvalidValue(f"invalid {key} = {value!r}: {why}")
+        self._note_dropped(key, getattr(target, knob), value, source)
         self._forget_fallback(key, f"the {source} value {value!r}")
         setattr(target, knob, value)
         self.sources[key] = source
@@ -466,6 +457,26 @@ class Config:
         `by` names what overrode it -- and, when that is itself unknown, what runs."""
         for i, head in self._fallback_notes.get(key, []):
             self.unknown_knobs[i] = f"{head} (not a value this ddflow knows; overridden by {by})"
+
+    def _note_dropped(self, key: str, below: Any, value: Any, source: str) -> None:
+        """Record that ``source`` (a later config LAYER) replaced ``key``'s list and dropped
+        entries ``below`` (the accumulated, higher config layer's list) held, when the two
+        differ (D-config-layer-order: lists replace). The note names the dropped entries and
+        the layer that had set them, for `_warn_dropped` and `doctor` (r-tighten-only).
+
+        The packaged default is a BASELINE a project legitimately overrides, so it is not a
+        "layer" whose list a later config file may silently loosen: only a drop of what a
+        real config layer (file/local/env) had set is noted (roborev medium). A note is
+        POINT-IN-TIME: a still-lower layer may re-add an entry this note names, which does
+        not retract it (roborev low)."""
+        earlier = self.sources.get(key, "default")
+        if earlier == "default" or (dropped := _dropped_list_entries(below, value)) is None:
+            return
+        self.dropped_members.append(
+            f"{key}: the {source} layer replaced the list and dropped "
+            f"{', '.join(str(e) for e in dropped)} "
+            f"(set by the {earlier} layer)"
+        )
 
     def _apply_export_tables(
         self, values: dict[str, Any], soft: Callable[[str], bool], source: str
@@ -507,6 +518,7 @@ class Config:
         out = dataclasses.asdict(self)
         out.pop("sources", None)
         out.pop("ignored_members", None)
+        out.pop("dropped_members", None)
         out.pop("file_format", None)
         out.pop("_fallback_notes", None)
         out.pop("_bad_values", None)

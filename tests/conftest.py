@@ -34,6 +34,28 @@ def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _in_process_cli_runs_the_tree_under_test(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI refuses to run when its package came from a linked worktree that is not the
+    caller's own tree (``api.guard_launch``). An in-process ``cli.main`` call from a test that
+    ``chdir``s into a sandbox repository is exactly that from a lane's worktree (cwd is the
+    sandbox, the package is the lane's), though pytest imported the very tree under test on
+    purpose: the pins that record the CLI's output recorded the refusal itself, and the suite
+    went red in every lane (Bc28808f9c3, Bdc7cd5b259).
+
+    So the wrapper the CLI calls is stubbed here, and ONLY the wrapper: the guard itself
+    (``api.guard_launch.guard_foreign_launch``) and its subprocess behaviour are what
+    tests/test_foreign_worktree_import.py exercises, and a test that goes through the CLI
+    wrapper opts back in with ``@pytest.mark.real_foreign_guard``."""
+    if request.node.get_closest_marker("real_foreign_guard"):
+        return
+    from ddflow.surfaces import cli
+
+    monkeypatch.setattr(cli, "_guard_foreign_launch", lambda: cli.OK)
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_wave_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[waves].auto_stamp`` (default on) tags every open task with ``wave:N`` after a command
     that changed the graph; the many tests that read an item's ``tags`` back would each see
@@ -50,6 +72,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
+    a failure on a sha with no record; a test that fails a gate must not leave one running.
+    tests/test_gate_baseline_wire.py turns it back on with a fake starter."""
+    monkeypatch.setenv("DDFLOW_BASELINE_MEASURE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[merge_queue].auto_run`` (default on) starts a detached integrator when a release is
     accepted; the suite's release tests run ``queue run`` themselves and must not race a
@@ -63,6 +93,17 @@ def _no_release_check_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     from the suite; ``run_cli`` subprocesses inherit this. tests/test_upgrade_release_check.py
     turns it back on with a fake index."""
     monkeypatch.setenv("DDFLOW_NO_UPDATE_CHECK", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A harness's marker in the shell that runs the suite makes every call an agent's, so each
+    person-only path a test takes is refused, there and not on CI. `run_cli` subprocesses
+    inherit this too. A test of the marker sets it itself."""
+    from ddflow.services.identity import HARNESS_MARKERS
+
+    for var in HARNESS_MARKERS:
+        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture(autouse=True)

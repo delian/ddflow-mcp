@@ -23,6 +23,7 @@ def act6_the_guardrails(sc, alpha, repo):
             phase="PX",
             title=f"ring member {tid}",
             needs=needs,
+            allow_unknown_needs=True,
             globs=f"x/{tid}.py",
         )
     loops = alpha.jtool("ddflow_loops")
@@ -119,7 +120,9 @@ def act8_rebuild_from_the_log(sc, alpha, repo):
     for path in sorted(repo.rglob("*.py")):
         if ".ddflow" not in path.parts and ".git" not in path.parts:
             path.unlink()
-    remaining = [p for p in repo.rglob("*.py") if ".git" not in p.parts]
+    remaining = [
+        p for p in repo.rglob("*.py") if ".ddflow" not in p.parts and ".git" not in p.parts
+    ]
     sc.check("the code is genuinely gone", not remaining, str(remaining))
 
     sc.step("`replay` reconstructs the instruction history from the log alone")

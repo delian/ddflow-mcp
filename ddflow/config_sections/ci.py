@@ -6,12 +6,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_between, knob
 
 #: `[ci].on_merge`'s values.
 CI_ON_MERGE_MODES = ("off", "fast", "full")
 #: `[ci].tests_scope`'s values.
 CI_TESTS_SCOPES = ("selected", "full")
+#: The bounds of `[ci].tail_chars` and `[ci].log_max_bytes`: a knob that sizes output is bounded
+#: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
+CI_TAIL_CHARS_RANGE = (100, 200_000)
+CI_LOG_BYTES_RANGE = (1_000, 100_000_000)
+#: `[ci].keep_log`'s values.
+CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
 
 @declare("ci")
@@ -27,6 +33,10 @@ class CiConfig:
         "",
         doc="The branch merged into the task's branch before the checks run, so an interaction with what the base has become is tested (a parallel merge's effect). Empty (default): the repository's default branch.",
     )
+    ruff_autofix: bool = knob(
+        True,
+        doc="Whether the `ci` gate auto-corrects ruff lint/format drift it finds on an item's branch before it can merge. When a `ddflow ci run` for an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this is on, the run also runs `ruff check --fix` then `ruff format` over the changed Python files in the item's own worktree and records the corrections (``reformatted``/``fixed`` files) in the gate evidence; the gate stays failed until the agent commits them and re-runs, so a file with drift cannot reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when it is on PATH; with neither the correction is recorded unavailable. false: only report the failure.",
+    )
     pins_precheck: bool = knob(
         True,
         doc="Before the default CI command runs, check the project's pinned outputs (`ddflow pins regenerate --check`, the recipes in `[pins].recipes_file`) in the merge result. A pin that was current on the branch can be stale once the base moved (README tables, snapshots); the run then ends at once as failed, naming the stale pins and the fix (`ddflow pins regenerate`), instead of running the whole suite to a failure that does not say so. A pin that cannot be checked is skipped, never a failure. false: go straight to the command. A custom `--command` is never prechecked.",
@@ -34,6 +44,22 @@ class CiConfig:
     timeout_s: int = knob(
         3600,
         doc="Seconds the CI command may run before the gate records UNAVAILABLE. Default 3600: sized for the whole test suite (`ci run --full`, the merge queue's batch); an item's selected run is far shorter.",
+    )
+    keep_log: str = knob(
+        "failed",
+        doc="Whether a ci run keeps the COMPLETE output of its command in a durable log (B70792e9e7e): failed (default: a run that did not pass) | always | off. Without it only the last `tail_chars` characters survive, so the step of a multi-step command that failed first, before more output followed it, left no trace and the scratch tree it ran in was already deleted. The log is `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no item; `ci-merge-output-...` for the after-merge check; the merge queue keeps its own per entry), machine-local and never committed, written by the same writer as the gate run logs (so only the newest 10 per item and kind are kept), redacted like the other logs and bounded by `log_max_bytes`. Its path is in the failure message, the result (`output_log`), the `ci.result` event of the after-merge check and the ci gate's evidence note; `ddflow ci log` (MCP: `ddflow_ci` action `log`) lists the newest. Change it for the project (`ddflow config --set ci.keep_log always`), for this machine (add --local), per run (DDFLOW_CI_KEEP_LOG) or over MCP with `ddflow_configure`.",
+        choices=CI_KEEP_LOG_MODES,
+        strictest=("always", "every ci run keeps its whole output"),
+    )
+    log_max_bytes: int = knob(
+        5_000_000,
+        doc="The most bytes one ci output log keeps (`keep_log`), from 1000 to 100000000. A longer output keeps its first and its last half with a line between them saying how many bytes were left out: the failing step is at either end far more often than in the middle. The text is redacted before it is cut.",
+        check=int_between(*CI_LOG_BYTES_RANGE),
+    )
+    tail_chars: int = knob(
+        4000,
+        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
+        check=int_between(*CI_TAIL_CHARS_RANGE),
     )
     workers: str = knob(
         "auto",
@@ -53,11 +79,23 @@ class CiConfig:
     )
     max_concurrent_suites: int = knob(
         1,
-        doc="How many full test suites (the CI-parity run of `ddflow ci run --full`, the merge queue, the after-merge check and the `unit_tests` gate when its command names no test file) may run at once on this host, counted across every project and agent of the user through a lock in the user's state directory. A run over the limit waits `suite_wait_s`, then is UNAVAILABLE ('blocked on <holder> since <time>'), never a pass. A selected run queues only above `selected_lock_tests` test files.",
+        doc="How many full test suites (the CI-parity run of `ddflow ci run --full`, the merge queue, the after-merge check and the `unit_tests` gate when its command names no test file) may run at once on this host, counted across every project and agent of the user through a lock in the user's state directory. A run over the limit waits `suite_wait_s`, then is UNAVAILABLE ('blocked on <holder> since <time>'), never a pass. A selected run queues only when it is heavy: see `selected_lock_s`.",
     )
     selected_lock_tests: int = knob(
         20,
-        doc="A SELECTED `ddflow ci run` (tests_scope = selected) that runs more test files than this -- the selection plus the always-run guards -- queues for the host-wide full-suite slot like the whole suite does: a long selection is a full suite's load. Default 20; 0: a selected run never queues. Either way its pytest workers are the computed count (`[ci].workers`, at most `max_workers`, never above the files), not one per core (B1401457afd).",
+        doc="A SELECTED `ddflow ci run` (tests_scope = selected) that reaches more test files than this queues for the host-wide full-suite slot like the whole suite does, when too few measured runs exist for `selected_lock_s` to decide. The always-run guards are not counted: every item runs them, so they say nothing of the change. Default 20; 0: a selected run never queues, whatever is measured. Either way its pytest workers are the computed count (`[ci].workers`, at most `max_workers`, never above the files), not one per core (B1401457afd).",
+    )
+    selected_lock_s: int = knob(
+        600,
+        doc="A SELECTED `ddflow ci run` predicted to run longer than this many seconds queues for the host-wide full-suite slot. The prediction is the median worker-seconds per selected test file of past `ci` gates (their run time without the queue wait and the always-run guards), times the selected files, over the workers `[ci].workers` computes now: a loaded host grants fewer workers, so the same selection predicts longer. Default 600. The gate evidence records the decision as `admission`: `basis` is `measured` only when past runs gave the prediction, else `file_count`. 0: only `selected_lock_tests` decides.",
+    )
+    selected_lock_min_runs: int = knob(
+        5,
+        doc="The fewest measured `ci` runs `selected_lock_s` needs; with fewer, `selected_lock_tests` decides. A run measures only when it ended in a verdict, its selected tests ran, and it recorded its seconds and worker count. At least 1.",
+    )
+    selected_lock_runs: int = knob(
+        50,
+        doc="How many of the newest measured `ci` runs the prediction of `selected_lock_s` takes its median from, which also bounds the search of the log. At least 1.",
     )
     suite_wait_s: int = knob(
         1800,

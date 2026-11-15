@@ -14,11 +14,11 @@ from ._base import _load
 
 
 def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
-    """The exact AskUserQuestion input for a waiting request."""
+    """The exact AskUserQuestion input for a waiting request or question."""
     _log, cfg, st = _load(repo, agent)
     row = asks_of(st).get(ask_id)
-    if row is None or not row["verb"]:
-        return O.failed("approvals.ask", f"no approval request {ask_id}")
+    if row is None:
+        return O.failed("approvals.ask", f"no ask {ask_id}")
     if not cfg.approvals.accept_harness:
         return O.refused("approvals.ask", "the harness channel is off ([approvals].accept_harness)")
     if row["min_level"] > H.LEVEL:
@@ -36,7 +36,7 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
                 f"{ask_id}`. An AskUserQuestion answer is not accepted for this act."
             ),
         )
-    body = H.payload(row, cfg)
+    body = H.payload(row, cfg, state=st)
     text = (
         f"Put this to the person with AskUserQuestion, unaltered (the question text carries the "
         f"request id and digest), then run `ddflow approvals attest {ask_id}`. The person may instead "
@@ -55,3 +55,32 @@ def approvals_attest(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     if message.startswith(H.WAITING):  # not answered yet: come back, not a refusal
         return O.nothing("approvals.attest", message, id=ask_id)
     return O.refused("approvals.attest", message)
+
+
+def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
+    """Auto-attest every pending request with a transcript answer (B3068414423): the chat
+    answer alone approves each one, with no terminal. Run after the operator answers."""
+    log, cfg, _st = _load(repo, agent)
+    results = H.attest_pending(log, cfg, repo=repo)
+    attested = [r["id"] for r in results if r["ok"]]
+    refused = [r for r in results if not r["ok"] and not r["message"].startswith(H.WAITING)]
+    lines = [r["message"] for r in results if r["ok"]]
+    if refused:
+        # A refusal among the answered requests is not dropped behind a success: `attest` said
+        # no to one request, and `--all` reports it (a mix is not an overall success).
+        why = "; ".join(r["message"] for r in refused)
+        return O.refused(
+            "approvals.attest",
+            f"{len(attested)} attested; {len(refused)} refused — {why}",
+            id=attested,
+            refused=[{"id": r["id"], "reason": r["message"]} for r in refused],
+            text="\n".join(lines),
+        )
+    if attested:
+        return O.ok("approvals.attest", id=attested, text="\n".join(lines))
+    return O.nothing(
+        "approvals.attest",
+        "no pending request has an answer yet, or none is pending: put `ddflow approvals ask "
+        "<id>` to the person with AskUserQuestion first, then run this again",
+        id=[],
+    )

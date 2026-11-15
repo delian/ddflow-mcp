@@ -22,15 +22,11 @@ PKG = Path(__file__).resolve().parents[1] / "ddflow"
 #: file (relative to the repo) -> (sites, why they are not descriptor reads)
 BASELINE: dict[str, tuple[int, str]] = {
     "ddflow/mcpshim/clients.py": (
-        30,
+        31,
         "the shim's own stdlib table: the clientInfo.name strings clients send (kilo, opencode, "
-        "cline, goose... coincide with descriptor ids) and the `harness` join column; the shim "
-        "must not import the descriptor loader (follow-up SU-client-table-descriptors)",
-    ),
-    "ddflow/services/hookio.py": (
-        20,
-        "the dialect names: keys of NORMALIZERS and EMITTERS, which the descriptors' "
-        "[hooks] normalizer/emitter name",
+        "cline, goose... coincide with descriptor ids) and the `harness` join column, one site "
+        "for each agent with a row, so grok.toml's row adds one; the shim must not import the "
+        "descriptor loader (follow-up SU-client-table-descriptors)",
     ),
     "ddflow/surfaces/commands/setup.py": (
         11,
@@ -38,7 +34,7 @@ BASELINE: dict[str, tuple[int, str]] = {
         "`hooks` subcommands, kept until 1.0 (D-compat-r2)",
     ),
     "ddflow/services/claudehooks.py": (
-        9,
+        6,
         "the legacy hook table: the identities of hook entries already written into "
         "operators' settings files, kept byte for byte",
     ),
@@ -46,16 +42,9 @@ BASELINE: dict[str, tuple[int, str]] = {
         6,
         "the hook-style vocabulary, the legacy session variables and the title doc",
     ),
-    "ddflow/services/compat_refs.py": (
-        5,
-        "the reference checker's table of known agent paths; read by `doctor`",
-    ),
-    "ddflow/services/review/model.py": (2, "reviewer provider kinds (gemini) are not harnesses"),
-    "ddflow/services/review/engine.py": (1, "reviewer provider kinds (gemini) are not harnesses"),
-    "ddflow/config_sections/approvals.py": (
-        2,
-        "the default transcript root ~/.claude/projects and its doc: a path the claude "
-        "harness writes, not a descriptor read (RA-channel-harness)",
+    "ddflow/adapters/reviewer_clients.py": (
+        1,
+        "the reviewer wire kind `gemini` (a route `kind`) is not a harness",
     ),
     "ddflow/services/leanagents.py": (
         1,
@@ -69,10 +58,6 @@ BASELINE: dict[str, tuple[int, str]] = {
     "ddflow/services/adopt/_docs.py": (
         1,
         "the CLAUDE.md pointer written when claude is adopted",
-    ),
-    "ddflow/services/lanes/launch_template.py": (
-        2,
-        "the harness process lanes the shipped launch can start (opencode, kilo)",
     ),
     "ddflow/services/lanes/opencode.py": (2, "the opencode/kilo binaries in preference order"),
     "ddflow/services/swarm/lanehooks.py": (
@@ -91,6 +76,18 @@ BASELINE: dict[str, tuple[int, str]] = {
     "ddflow/services/harness.py": (1, "Claude-only onboarding, replaced by B-hx-onboard-generic"),
     "ddflow/services/legacy.py": (1, "the legacy command-file glob an import reads"),
     "ddflow/surfaces/parsers/workflow.py": (1, "the default of `hooks run --harness` (compat)"),
+    "ddflow/surfaces/declared/capflags.py": (
+        1,
+        "the `cursor` field name of capped reads (the paging cursor), not the Cursor harness",
+    ),
+    "ddflow/views/output_caps.py": (
+        2,
+        "the `cursor` key/flag of capped reads (the paging cursor), not the Cursor harness",
+    ),
+    "ddflow/services/export/kind_security.py": (
+        1,
+        "the `.github/SECURITY.md` path the security export names, not a descriptor read",
+    ),
 }
 
 
@@ -251,6 +248,19 @@ def test_shadowed_family_hints_is_not_exempt():
     assert "grok" in ids
     source = 'def f():\n    FAMILY_HINTS = {"grok": "x"}\n    return FAMILY_HINTS\n'
     assert sites(source, ids, _roots(), skip_vendor_keys=True) == [2]
+
+
+def test_the_moved_tables_are_no_longer_agent_literal_sites():
+    # The hook dialects (hookio), the known agent paths (compat_refs) and the transcript
+    # root (approvals) moved to descriptor data; none of the files that held them still
+    # names an agent, so the ratchet no longer counts a single site in them.
+    counts = _counts()
+    for gone in (
+        "ddflow/services/hookio.py",
+        "ddflow/services/compat_refs.py",
+        "ddflow/config_sections/approvals.py",
+    ):
+        assert counts.get(gone, 0) == 0, gone
 
 
 #: A selected `ddflow ci run` runs this file for EVERY item (B93f74bc125): it scans the whole

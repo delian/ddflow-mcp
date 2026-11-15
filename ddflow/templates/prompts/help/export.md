@@ -21,8 +21,23 @@ ddflow will not overwrite it) or `missing`.
     decisions  DECISIONS.md    since limit status         an index of decisions
     rules      RULES.md        limit tag                  decisions in force, lessons, enforced workflow
     changelog  CHANGELOG.md    tag (--version)            Keep a Changelog, from items, bugs and version tags
+    security   SECURITY.md     (none)                     supported versions and known issues, in named regions
 
 Replay is not a kind: it carries paths and addresses. Imported rulebooks are not exported.
+The security document writes three regions of SECURITY.md (or of an existing .github/ or docs/
+copy): the version lines from the tags and `[export.security]` `supported_lines` and
+`deprecated_lines`, known issues from bugs tagged `security` or `secbug`, and the reporting
+section. A row shows id and severity; `disclose` (`ids`, `fixed`, `all`) adds titles. The
+reporting region carries `[export].security_contact` (an address or URL, published as written
+and not redacted by the export) and `security_response_days`. ddflow never invents a contact: while none is
+set the region says so and `ddflow doctor` notes it. Set it by file, CLI or a prompt:
+
+    ddflow config --set export.security_contact security@example.org
+    ddflow config --set export.security_response_days 5
+    ddflow export security --update       (or ask the agent: "set our security contact to ...")
+
+A file with no markers needs the operator's forced update (the regions are appended).
+
 The changelog files each finished item by (1) the `--changelog "Added: ..."` line given to
 `ddflow complete` or `ddflow bug fixed` (`skip` leaves it out), (2) the Conventional Commit
 type of its landing commit, (3) its tags (breaking, feature, bug, hotfix), (4) a
@@ -80,10 +95,13 @@ outside the repo, symlinks, `.git` and `.ddflow` are refused. Every selected tar
 An agent may enable a document without approval, but never silently: the result names the
 agent and the stop command (`ddflow export disable <doc>`), `ddflow export` lists who
 enabled each document and when, `brief` shows one `Export:` line and `doctor` a note until
-`ddflow export ack` (or `ddflow export` at a terminal). After `disable --lock` an agent's
-enable exits 3 (locked by the operator); locking, acknowledging and unlocking
-(`ddflow export enable <doc>` at a terminal) are refused under `--agent`, `DDFLOW_AGENT` or a
-harness's shell. The events are `export.enabled`, `export.disabled`, `export.acknowledged`.
+`ddflow export ack` (or `ddflow export` at a terminal). An agent may also lock a document
+(`disable --lock`): the event records its id, and another agent's enable exits 3 (locked by
+agent <id>); only that agent or the operator lifts it. After the operator's own `disable --lock`
+every agent's enable exits 3 (locked by the operator). Acknowledging and unlocking an
+operator's lock (`ddflow export enable <doc>` at a terminal) are refused under `--agent`,
+`DDFLOW_AGENT` or a harness's shell; the operator can always unlock, and an agent's lock never
+overrides the operator's lock or unlock. The events are `export.enabled`, `export.disabled`, `export.acknowledged`.
 
 ## Templates
 

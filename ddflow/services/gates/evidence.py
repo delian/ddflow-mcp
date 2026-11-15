@@ -39,6 +39,11 @@ FINGERPRINT_EXCLUDE: tuple[str, ...] = STATE_EXCLUDE
 UNLISTED = "unlisted"
 
 
+#: A tracked-change part (`git status`/`git diff`) git could not produce digs this, never
+#: "", so a damaged store cannot make a dirty tree read as clean. Mirrors `UNLISTED`.
+FAILED = "failed"
+
+
 def _untracked_listing(cwd: Path) -> list[str] | None:
     """Untracked, non-ignored paths, excluding ddflow's own state; None when git could
     not list them. ONE spelling.
@@ -210,11 +215,10 @@ def tree_fingerprint(cwd: Path) -> str:
     with the fingerprint unmoved. `git hash-object` without `-w` computes the ids and
     writes nothing, so the observer still does not change what it observes.
 
-    **Known limit, stated rather than papered over:** `git diff` renders a TRACKED
-    binary file as "Binary files ... differ" with no content, so a re-edit of an
-    already-modified tracked binary is invisible. Untracked binaries are covered (they
-    are hashed bytewise). The fix for the remaining case -- `--binary`, base85-encoding
-    whole blobs into the digest -- costs far more than it buys here. Filed as B95.
+    A TRACKED binary is covered too, though `git diff` renders it as "Binary files ...
+    differ": the `index <old>..<new>` header above that line names the working copy's
+    blob, abbreviated, so a re-edit moves the digest without `--binary` (B95 said it did
+    not; R-B95-binary-reedit refuted it). Untracked binaries are hashed bytewise.
 
     **This is no longer what a gate records** (B-uni-tree-identity): `tree_identity` is,
     and it names the tree by its content manifest (every path's mode and blob id), not by
@@ -243,7 +247,7 @@ def _dirt_parts(cwd: Path) -> tuple[str, list[str]]:
     # `HEAD` and not `--cached`: staged and unstaged changes are equally "not what is
     # committed", and a gate cares about the files on disk it just ran against.
     diff = W.git(cwd, "diff", "HEAD", "--", ".", *FINGERPRINT_EXCLUDE)
-    parts = [status.out if status.ok else "", diff.out if diff.ok else ""]
+    parts = [status.out if status.ok else FAILED, diff.out if diff.ok else FAILED]
     parts.append(_untracked_digest(cwd))
     return head.out.strip()[:12], parts
 
@@ -299,19 +303,19 @@ def superseded_by(
     other: its outcome describes source that has since moved on (B27a236a534). Unknown
     commits, or ones neither of which descends from the other, are not superseded.
 
-    ``paths`` (the item's globs) scope it to content: commits that touch none of them -- other
-    agents' merges moving a shared checkout's HEAD -- leave the run's verdict standing
-    (B-e47bb1cade). Empty/None: ancestry alone. Git unable to list the diff: superseded."""
+    ``paths`` (globs) scope it to content: commits touching none leave the verdict standing
+    (B-e47bb1cade). Empty/None (a phase): superseded only by a source-file change; one touching
+    only `.ddflow/` does not (tree_identity leaves it out; B267a6b0b5e). An unlistable diff supersedes."""
     a, b = head_of(started_on), head_of(newer)
     if not a or not b or a == b:
         return False
     if _is_ancestor(cwd, a, b) is not True:
         return False
-    if not paths:
-        return True
     changed = W.git(cwd, "diff", "--name-only", "-z", a, b)
     if not changed.ok:
         return True
+    if not paths:
+        return any(f for f in changed.out.split("\0") if f and not is_state(f))
     return any(globs.match(f, g) for f in changed.out.split("\0") if f for g in paths)
 
 

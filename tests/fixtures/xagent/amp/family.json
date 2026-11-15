@@ -1,0 +1,111 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the amp execute-mode doc (amp -x --stream-json); not a capture"
+  },
+  "family": "amp",
+  "framing": "jsonl",
+  "launch_hint": "amp -x --stream-json --mode rush",
+  "requested_model": "",
+  "rules": [
+    {
+      "when": {
+        "path": "subtype",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id",
+        "model": "model"
+      }
+    },
+    {
+      "when": {
+        "path": "message.content.0.name",
+        "exists": true
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "message.content.0.name",
+        "path": "message.content.0.input.path"
+      }
+    },
+    {
+      "when": {
+        "path": "message.usage.output_tokens",
+        "exists": true
+      },
+      "emit": "usage",
+      "fields": {
+        "tokens_in": "message.usage.input_tokens",
+        "tokens_out": "message.usage.output_tokens"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "subtype",
+        "text": "result"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "success"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "delta",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "T-amp-1"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "edit_file",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "usage",
+        {
+          "tokens_in": 420,
+          "tokens_out": 18
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "success",
+          "text": "Edited src/a.py; tests pass."
+        }
+      ]
+    ],
+    "skipped": 2,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": 438,
+      "tokens_in": 420,
+      "tokens_out": 18,
+      "basis": "tokens_only"
+    },
+    "model_served": "unknown",
+    "hidden_model": true,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  },
+  "notes": "The tool-use message also carries usage (310 in, 45 out); the first matching rule is the tool rule, so that usage is not counted. A rule tests one path and a line gives one event."
+}

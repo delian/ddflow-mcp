@@ -418,7 +418,9 @@ def _release(path: Path, t: Tick, claimed_at: float) -> None:
 
 
 def _flow_enabled(ctx: TickCtx) -> bool:
-    return getattr(getattr(ctx.cfg, "schedule", None), "parallel", "") == "auto"
+    # Sampled in auto AND fixed: a fixed cap is the ceiling the signals may still lower
+    # under load (Bd07c080a0c), so the ring has to keep up in fixed mode too.
+    return getattr(getattr(ctx.cfg, "schedule", None), "parallel", "") in ("auto", "fixed")
 
 
 def flow_sample(ctx: TickCtx) -> str | None:
@@ -457,5 +459,22 @@ register(
         budget_s=20.0,
         target="ddflow.api.mergequeue_start:integrator_tick",
         enabled=_integrator_enabled,
+    )
+)
+
+
+def _swarm_launch_enabled(ctx: TickCtx) -> bool:
+    """The launch tick applies only while the scheduler may start lanes itself. Off by
+    default: a lane then starts only when a person or an explicit command asks (B5c8139e564)."""
+    return bool(getattr(getattr(ctx.cfg, "swarm", None), "launch_enabled", False))
+
+
+register(
+    Tick(
+        "swarm.launch",
+        every_s=30,
+        budget_s=15.0,
+        target="ddflow.api.lifecycle.pull:_launch_due",
+        enabled=_swarm_launch_enabled,
     )
 )

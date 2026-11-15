@@ -17,8 +17,10 @@ and there is no signal that would let ddflow work it out for them.
     ddflow claim <id>              lease + worktree; exit 3 = refused, with the reason
     ddflow claim <id> --no-worktree   for work that edits nothing
 
-`claim` refuses when another agent holds the item, when a dependency is unmet, when the
-item's globs overlap something already in flight, or when the parallelism caps are full.
+`claim` refuses when another agent holds the item, when a dependency is unmet, or when
+the item's globs overlap something already in flight. The parallelism cap does NOT hold
+a claim for a NAMED item: `claim <id>` grants it whatever the cap says. The cap decides
+only which items `next` OFFERS in the ready list, and names the rest as held by the cap.
 **The refusal is the feature** — it names the conflicting item and its holder, so the
 answer is "take a different one", not "wait and hope".
 
@@ -53,6 +55,12 @@ limit -- it is not unlimited -- and a number is an independent cap. A claim that
 tree does not count against it. Both are counted across the WHOLE queue, not the slice you
 asked about.
 
+`schedule.reserved_slots` (default 0) keeps that many slots of the limit for bug fixes and
+tasks tagged `schedule.reserved_tags` (default `ddflow-gap`): ordinary work holds at most the
+limit minus it, a reserved slot with no such work stays free, and reserved work may also use
+any ordinary slot. One slot of a cap always stays ordinary. `next`, `status` and `brief` say
+how many are reserved and for what.
+
 `ddflow status` and `ddflow brief` print the limit in force on one line: `parallel: 6
 (auto: ceiling 8; limited by load per core)` or `parallel: 4 (fixed)`. "limited by
 independent work" means every ready item that can run beside what is in flight is already
@@ -75,6 +83,23 @@ When the ready set is larger than the free slots, **bug fixes get them first**
 `flow.hotfix_tags`, or named by an open bug record, is offered before any feature, and
 priority orders each group. `bugs_first = false` orders by priority alone.
 
+## Whole suites queue, and wait for load
+
+Full test suites share one host-wide lock (`[ci].suite_wait_s` is how long a run waits). The
+number that may run at once is `[suites].max_concurrent`; 0 (default) derives it from the cores
+(`[suites].cores_per_suite` each, never under `[ci].max_concurrent_suites`). A second suite is
+also held while the host load is over `[suites].load_ceiling_per_core` (a lone suite never is),
+and the wait says why and shows the load. The wait is queue time: the per-test timeout starts
+when the suite is admitted, never before.
+
+The queue is not plain first in, first out: a fix of red main and the merge-queue integrator go
+first, then a phase's closing run, then an item's run, then a baseline measurement; within a class
+the shortest predicted run (the median of the measured runs of its kind) goes first. A run that has
+waited `[suites].max_wait_factor` times its own cost goes first whatever arrives, and one agent
+leads at most `[suites].agent_share` of the waiting runs. The wait line reads `you are #4 in the
+queue, estimated wait 14m (3 ahead, predicted 31m)`. A class is read from the holder label by
+`[suites].class_patterns` unless the caller names one.
+
 ## The log never conflicts
 
 Each agent appends to its own shard, so two agents writing at the same moment produce no
@@ -86,3 +111,51 @@ wrongly.
 
 Its lease expires and its worktree is still there, with its work in it. See
 `ddflow help recovery` — nothing is stolen, and nothing is thrown away.
+
+## A gate result is reused for the same tree
+
+A `ci` or `unit_tests` command gate that already ran on the same code tree, command and
+environment is not run again: it is recorded with the same outcome and the evidence `cached from
+run <key> of <time>` (`cached: true`, the original seconds in `cached_elapsed_s`). The key is the
+tracked files minus `.ddflow/` and `[gates].doc_globs` documents (a dirty tree by its content),
+the gate, the command, the Python version, the dependency lock files and `[resultcache].env_vars`;
+any change misses. Only `passed` and `failed` are stored, never `unavailable` or `partial`; a
+stored `failed` is served only with `[resultcache].reuse_failed` (a rerun is how a flake is told
+from a failure); an entry that does not read back whole is a miss. The cache is per project under
+`.ddflow/local/resultcache`, bounded by `[resultcache].keep_days` and `max_mb`;
+`[resultcache].enabled = false` turns it off.
+
+## A full pass survives main moving when the move reaches no test
+
+A phase closes on a full-suite pass newer than its last merge. When main moved since the pass (it
+records the commit it ran on), `ddflow complete` asks `revalidate.assess`: the paths that differ,
+minus `.ddflow/` and documents, are looked up in the test closure. None reached: the pass still
+counts, recorded as a pass with the note `unchanged by delta`. Some reached with no hub: only those
+tests are needed, recorded as `full on A plus selected on delta B` (partial when the selection
+fell back, never a silent pass). A hub or test infrastructure in the delta, or git or the selector
+unable to say: the full run is needed.
+
+## A rerun runs the tests that failed last time first
+
+After a failed `ci` gate, the next `ddflow ci run` of the item runs its previously failing test
+ids first (then the tests of the files your diff touches), so a test that is still broken fails
+in seconds, and the gate evidence records `ran_failed_first` and `first_failure_at_s` in
+`ci_scope`. To see the ids: `ddflow ci failed-first --ref <item>` (MCP: `ddflow_ci` with
+`action=failed-first`, `ref=<item>`). Off: `ddflow config --set suites.failed_first false`; the
+count is `suites.failed_first_max_ids` (default 50). A missing ids file is the ordinary order.
+
+## Refreshing main's pins (one lane)
+
+When main moves, several pin files go stale together. The refresh is one lane's job:
+
+    ddflow pins refresh-main [--only RECIPE] [--approval ID]   (MCP: ddflow_pins document=refresh-main)
+    ddflow pins refresh-main --check                           who owns it, and what is stale
+
+It takes a machine-local owner record, finds the stale pins, re-records them one recipe after
+another through `pins regenerate` (an agent still needs each recipe's approval: `--approval`
+answers the first one re-recorded; a refused recipe stops the refresh and the lane keeps the
+record while it waits), and releases the record when nothing is left stale. A second caller is
+refused with the owner named (exit 3) and re-records nothing. Commit the files through the
+normal merge. ci's pins precheck reads the record: a pin stale on main is reported as main's,
+with the owner, apart from a pin the item itself made stale. `[pins].refresh_main_ttl_s`
+(default 7200) is how long a lane keeps the record before another may take it.

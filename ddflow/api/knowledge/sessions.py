@@ -78,7 +78,7 @@ def session_note(
     log, cfg, _st = _load(repo, agent)
     sid, how = S.resolve(log, session)
     S.note(log, cfg, sid, text, item=item)
-    return O.ok("session.note", session=sid, how=how)
+    return O.ok("session.note", session=sid, how=how, item=item or "")
 
 
 def session_message(
@@ -101,6 +101,16 @@ def session_message(
     if msg is None:
         return O.failed("session.message", why, to=to, sent=False)
     return O.ok("session.message", to=to, sent=True, wake=msg.reason, id=msg.id)
+
+
+def session_inbox(repo: Path, *, agent: str = "") -> O.Outcome:
+    """The lane's retained delivered messages, fenced as untrusted data, oldest first. The
+    read verb of bug B-inbox-message-gone-after-heartbeat: `ddflow heartbeat` delivers and
+    retains a message (`[lease].inbox_retain_s`), and this re-reads it after a piped
+    heartbeat lost the text."""
+    log, cfg, _st = _load(repo, agent)
+    msgs = IB.delivered(repo, cfg.agent.id or log.agent_id, retain_s=cfg.lease.inbox_retain_s)
+    return O.ok("session.inbox", messages=IB.view(msgs), count=len(msgs))
 
 
 def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:

@@ -1,7 +1,8 @@
 """Family tool schemas and routing (MTD-family-schema, D-mcp-tool-families).
 
 A family is ONE advertised tool with an ``action`` enum. Its ``inputSchema`` is the union of
-its members' arguments, each name once (the longest description wins), ``as_agent`` once, and
+its members' arguments, each name once (the longest description wins, cut to `LISTED_TEXT_MAX`),
+``as_agent`` once, and
 only ``action`` required: what an action needs is checked per action, by the member's own
 declaration, with errors that name the action (`route`, then the engine's `_check_call`). The
 description lists the actions and the arguments each one requires, so a model reads the
@@ -11,11 +12,13 @@ per-action shape without the union's noise. Everything is derived from `TOOLS` a
 
 from __future__ import annotations
 
+import re
 from typing import Any, NamedTuple
 
 from ..registry import AS_AGENT, AS_AGENT_SPEC, Param, params_schema
-from . import TOOLS
-from .families import FAMILIES, Family
+from ..vocabulary import provide
+from . import DECLARED, TOOLS
+from .families import FAMILIES, Family, named_tools
 
 __all__ = (
     "family_entry",
@@ -30,6 +33,12 @@ ACTION = "action"
 #: A member that has an argument of its own called ``action`` (queue, ci, prompts, hooks,
 #: export) is given it as ``op`` in its family, where ``action`` picks the member.
 OP = "op"
+#: The longest argument text a family lists. A family's schema is the union of its members'
+#: arguments, paid for by every session that loads it, so the listing keeps the opening of a
+#: long text; the member, its `--help` and the flat profile keep all of it.
+LISTED_TEXT_MAX = 120
+CUT_MARK = " ..."
+_SENTENCE_END = re.compile(r"[.;](?=\s)")
 
 #: One clause per family, after the action list.
 _BLURB = {
@@ -70,7 +79,11 @@ def _union(family: Family) -> dict[str, tuple[set[str], str]]:
     """``{argument: (types, description)}`` over the members, the longest description kept.
 
     A member's own ``action`` argument is ``op`` here, its description naming the action it
-    belongs to (the members' meanings differ, so they are joined, not picked between)."""
+    belongs to (the members' meanings differ, so they are joined, not picked between). A
+    parameter whose bounded values differ per action (`_joined_params`) is joined the same
+    way, so each action is told its own values instead of the union keeping one (`view` in
+    `metrics` versus `lanes`: bug B-family-view-param-one-help)."""
+    joined = _joined_params(family)
     union: dict[str, tuple[set[str], str]] = {}
     for act, tool in family.members.items():
         for arg, (kind, text, _req) in member_props(tool).items():
@@ -79,8 +92,38 @@ def _union(family: Family) -> dict[str, tuple[set[str], str]]:
                 union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
                 continue
             types, best = union.get(arg, (set(), ""))
-            union[arg] = (types | {kind}, text if len(text) > len(best) else best)
+            if arg in joined:
+                union[arg] = (types | {kind}, f"{best} {act}: {text}".strip())
+            else:
+                union[arg] = (types | {kind}, text if len(text) > len(best) else best)
     return union
+
+
+def _joined_params(family: Family) -> set[str]:
+    """Parameters whose bounded ``choices`` differ between members, joined per action in the
+    union rather than 'the longest description wins' (bug B-family-view-param-one-help). A
+    member that declares the name without ``choices`` is free-form there, counted as its own
+    value shape, so a parameter bounded in one action and free-form in another is joined too."""
+    values: dict[str, set[tuple[str, ...] | None]] = {}
+    for tool in family.members.values():
+        cmd = DECLARED.get(tool)
+        if cmd is None:
+            continue
+        for p in cmd.params:
+            values.setdefault(p.name, set()).add(tuple(p.choices) if p.choices else None)
+    return {n for n, seen in values.items() if len(seen) > 1}
+
+
+def _listed(text: str) -> str:
+    """``text`` as a family lists it: whole when short, else cut at the last sentence end that
+    fits, or at a word, and marked as cut."""
+    if len(text) <= LISTED_TEXT_MAX:
+        return text
+    room = LISTED_TEXT_MAX - len(CUT_MARK)
+    # one past ``room``: the whitespace after a sentence that ends exactly at the limit
+    ends = [m.end() for m in _SENTENCE_END.finditer(text, 0, room + 1)]
+    head = text[: ends[-1]] if ends else text[:room].rsplit(" ", 1)[0]
+    return head + CUT_MARK
 
 
 def _requires(tool: str) -> list[str]:
@@ -109,7 +152,7 @@ def missing_required(routed: Routed) -> list[str]:
 
 def _description(family: Family) -> str:
     acts = ", ".join(
-        f"{a}({','.join(r)})" if (r := _requires(t)) else a for a, t in family.members.items()
+        f"{a}({','.join(r)})" if (r := _requires(t)) else a for a, t in family.actions().items()
     )
     noun = family.name.removeprefix("ddflow_")
     return f"{_BLURB[noun]}. Set `action`; required arguments in brackets: {acts}."
@@ -119,8 +162,13 @@ def family_entry(name: str) -> dict[str, Any]:
     """The ``tools/list`` entry of family ``name``."""
     family = FAMILIES[name]
     union = _union(family)
+    joined = _joined_params(family)
     params = tuple(
-        Param(n, type="string" if len(types) > 1 else next(iter(types)), help=text)
+        Param(
+            n,
+            type="string" if len(types) > 1 else next(iter(types)),
+            help=_listed(text) if n not in (OP, *joined) else text,
+        )
         for n, (types, text) in union.items()
     )
     schema = params_schema(params)
@@ -129,7 +177,7 @@ def family_entry(name: str) -> dict[str, Any]:
             schema["properties"][n]["type"] = sorted(types)
     schema["properties"][ACTION] = {
         "type": "string",
-        "enum": list(family.members),
+        "enum": list(family.actions()),
         "description": "What to do; see the tool description for each action's arguments.",
     }
     if name in TOOLS:
@@ -152,7 +200,7 @@ def member_of(name: str, args: Any) -> str:
     action = args.get(ACTION) if isinstance(args, dict) else None
     if family is None or family.single or not isinstance(action, str):
         return name
-    return family.members.get(action, name)
+    return family.actions().get(action, name)
 
 
 def route(name: str, args: dict[str, Any]) -> Routed | str | None:
@@ -170,32 +218,40 @@ def route(name: str, args: dict[str, Any]) -> Routed | str | None:
     action = args.get(ACTION)
     if ACTION not in args and name in TOOLS:
         return None
-    acts = ", ".join(family.members)
+    acts = ", ".join(family.actions())
     if action in (None, ""):
         return f"{name}: missing required argument: action. Actions: {acts}"
     if not isinstance(action, str):
         return f"{name}: action must be one of: {acts}"
-    tool = family.members.get(action)
+    tool = family.actions().get(action)
     if tool is None:
         return f"{name}: unknown action {action!r}. Actions: {acts}"
     rest = {k: v for k, v in args.items() if k != ACTION}
     if OP in rest and ACTION in TOOLS[tool]["properties"]:
         rest[ACTION] = rest.pop(OP)
+    if (pinned := family.pinned.get(action)) is not None:
+        rest[pinned[1]] = True
     routed = Routed(tool, rest, f"{name} action={action}")
-    return _problem(routed) or routed
+    return _problem(routed, family) or routed
 
 
-def _problem(routed: Routed) -> str:
+def _problem(routed: Routed, family: Family) -> str:
     """Why the routed call lacks what its member needs ("" when it has it): a required argument
-    missing, or one the member does not take, each said with the action it was asked of."""
+    missing, or one NO action of the family takes (an argument some other action advertises is
+    not unknown -- the union schema offered it, so refusing it here would teach the caller to
+    distrust the schema; B34e7a7001f), each said with the action it was asked of."""
     if missing := missing_required(routed):
         return f"{routed.display}: missing required argument(s): {', '.join(missing)}"
     known = set(member_props(routed.tool))
     known |= set(TOOLS[routed.tool].get("deprecated") or {})
     known |= set(TOOLS[routed.tool].get("arg_aliases") or {})
+    known |= set(_union(family)) - {OP}  # B34e7a7001f: an argument ANY action advertises is known
     if unknown := sorted(set(routed.args) - known):
         return (
             f"{routed.display}: unknown argument(s): {', '.join(unknown)}. "
             f"Known: {', '.join(sorted(OP if k == ACTION else k for k in known))}"
         )
     return ""
+
+
+provide(tools=named_tools(TOOLS))  # what `doctor` checks tool names against

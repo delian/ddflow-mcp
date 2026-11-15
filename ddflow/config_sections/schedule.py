@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..adapters.optimizer import OPTIMIZERS
+from ..adapters.schedule_keys import DEFAULT_ORDER
 from ._docs import declare, int_at_least, knob
 
 #: Every signal the adaptive flow controller can read: the host ones
@@ -130,6 +131,53 @@ def _signals_problem(v: Any) -> str:
     return ""
 
 
+#: Every ordering key a `[schedule].order` may name, spelled out because `config` imports
+#: nothing; tests/test_schedule_order_knob.py holds it together with `core.schedule.KEYS`.
+ORDER_KEYS: tuple[str, ...] = (
+    "recover_first",
+    "bugs_first",
+    "unphased_first",
+    "priority",
+    "id",
+    "critical_path",
+    "waited",
+    "phase_priority",
+    "wave",
+)
+#: The knobs' dotted names.
+ORDER = "schedule.order"
+ORDER_PIN = "schedule.order_pin"
+
+
+def _keys_problem(v: Any, *, last_id: bool) -> str:
+    known = ", ".join(ORDER_KEYS)
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        return f"must be a list of ordering keys drawn from {known}"
+    if bad := [x for x in v if x not in ORDER_KEYS]:
+        return f"unknown ordering key {bad[0]!r}; the keys are {known}"
+    if dup := [x for n, x in enumerate(v) if x in v[:n]]:
+        return f"duplicate ordering key {dup[0]!r}; the keys are {known}"
+    if last_id and "id" in v and v[-1] != "id":
+        return f"`id` is the deterministic tie-break and must come last; the keys are {known}"
+    return ""
+
+
+def _order_problem(v: Any) -> str:
+    return _keys_problem(v, last_id=True)
+
+
+def _pin_problem(v: Any) -> str:
+    if isinstance(v, list) and "id" in v:
+        return "`id` is the deterministic tie-break and cannot be pinned; `order` holds it last"
+    return _keys_problem(v, last_id=False)
+
+
+def merge_pin(base: list[str], layer: list[str]) -> list[str]:
+    """`order_pin` across layers, tighten-only: a layer's keys LEAD (a later layer is the
+    more senior) and every key a lower layer pinned stays, so no layer can unpin."""
+    return [*layer, *(k for k in base if k not in layer)]
+
+
 def _optimizer_problem(name: Any) -> str:
     return (
         ""
@@ -146,22 +194,22 @@ class ScheduleConfig:
     #: auto | fixed: whether the number of items in flight adapts (D-adaptive-flow-accepted)
     parallel: str = knob(
         "auto",
-        doc="'auto' (default) or 'fixed'. 'auto': the number of items in flight adapts between `max_parallel_min` and `max_parallel_max`, starting at `max_parallel_tasks` -- raised by one after `adapt_up_after_s` of healthy samples while the limit was binding, lowered by a quarter when a signal is bad on 3 of the last 4 samples -- and the limit is derived on this machine, never committed. 'fixed': `max_parallel_tasks` is the number, exactly as before adaptive parallelism. A shrink never touches a running lease; it only stops new admissions.",
+        doc="'auto' (default) or 'fixed'. 'auto': the number of items in flight adapts between `max_parallel_min` and `max_parallel_max`, starting at `max_parallel_tasks` -- raised by one after `adapt_up_after_s` of healthy samples while the limit was binding, lowered by a quarter when a signal is bad on 3 of the last 4 samples -- and the limit is derived on this machine, never committed. 'fixed': `max_parallel_tasks` is the ceiling the signals may LOWER (down to `max_parallel_min`) under load, memory, disk, reviewer-latency or gate-failure pressure, and restore when calm -- never exceeding the fixed number. A shrink never touches a running lease; it only stops new admissions.",
         choices=("auto", "fixed"),
         strictest=(
             "fixed",
-            "no safety dimension; changes least -- max_parallel_tasks is the number, nothing adapts",
+            "changes least -- max_parallel_tasks caps, and the signals only lower it under load, never raise it above the number",
         ),
     )
-    #: the START value in auto, the number itself in fixed
+    #: the START value in auto, the ceiling in fixed
     max_parallel_tasks: int = knob(
         4,
-        doc="How many items may be in flight at once, counted across the whole queue. Every live lease counts, worktree or not -- a review task occupies an agent just as a coding task does. In `parallel = 'auto'` (the default) this is the START value the adaptive limit begins from and returns to; in 'fixed' it is the limit itself. Distinct from worktree.max_parallel, which caps only the leases that made a tree.",
+        doc="How many items may be in flight at once, counted across the whole queue. Every live lease counts, worktree or not -- a review task occupies an agent just as a coding task does. In `parallel = 'auto'` (the default) this is the START value the adaptive limit begins from and returns to; in 'fixed' it is the CEILING the signals may lower (to `max_parallel_min`) under load and restore, never exceed. Distinct from worktree.max_parallel, which caps only the leases that made a tree.",
         check=int_at_least(1),
     )
     max_parallel_min: int = knob(
         2,
-        doc="The floor of the adaptive limit (default 2, at least 1): however bad the signals, auto never offers fewer slots than this. Must not exceed `max_parallel_tasks` in auto.",
+        doc="The floor of the adaptive limit (default 2, at least 1): however bad the signals, auto and fixed never offer fewer slots than this. Must not exceed `max_parallel_tasks` in auto.",
         check=int_at_least(1),
     )
     max_parallel_max: int = knob(
@@ -234,12 +282,31 @@ class ScheduleConfig:
     )
     optimizer: str = knob(
         "greedy-v1",
-        doc="Which optimizer orders the ready set and cuts it to the free slots (default `greedy-v1`: the order keys bugs first, priority, id, and a greedy cut that never offers two overlapping items). An unknown name is refused with the names known. An optimizer only reorders and cuts: hard constraints stay `needs` and `globs`.",
+        doc="Which optimizer orders the ready set and cuts it to the free slots (default `greedy-v1`: ranks by the `order` keys, then a greedy cut that never offers two overlapping items). An unknown name is refused with the names known. An optimizer only reorders and cuts: hard constraints stay `needs` and `globs`.",
         check=_optimizer_problem,
+    )
+    order: list[str] = knob(
+        factory=lambda: list(DEFAULT_ORDER),
+        doc="The ordering keys the default optimizer ranks ready work by, left to right (default [recover_first, bugs_first, unphased_first, priority, id]: an interrupted item first, then bug fixes, then a task under no phase, then priority ascending, then id). Selectable keys: recover_first, bugs_first, unphased_first, priority, id, and the opt-in critical_path (on the longest dependency chain first), waited (filed longest ago first), phase_priority (the owning phase's priority ascending) and wave (wave:N ascending, unstamped last). `id` is the deterministic tie-break: it is always last (omitted, it is appended; anywhere else, refused). An unknown or repeated key is refused naming the known ones. `bugs_first = false` is the shortcut that makes the `bugs_first` key neutral. Keys `order_pin` names lead whatever is set here. `swarm-v1` ranks critical-path and longest-waiting first, then by these keys.",
+        check=_order_problem,
+    )
+    order_pin: list[str] = knob(
+        factory=list,
+        doc="Ordering keys pinned to the HEAD of the order (default none), in this order, ahead of whatever `order` says. Tighten-only across layers: a layer's keys lead and what a lower layer pinned stays, so no layer can REMOVE a lower layer's pin -- but a more-senior layer that pins a different key leads it, so a company floor keeps `bugs_first` pinned, not necessarily first. Same names as `order`, minus `id` (the tie-break is always last and cannot be pinned).",
+        check=_pin_problem,
     )
     bugs_first: bool = knob(
         True,
-        doc="Offer bug fixes before features (default true). A task is a bug fix when it carries one of `[flow] bugfix_tags` or `hotfix_tags`, or an OPEN bug record names it (`ddflow bug found --item`). Priority still orders bugs among themselves and features among themselves, and the parallelism cap hands its slots to bugs first -- so a standing bug is fixed before more features are built on it. `false` orders by priority alone.",
+        doc="Offer bug fixes before features (default true). A task is a bug fix when it carries one of `[flow] bugfix_tags` or `hotfix_tags`, or an OPEN bug record names it (`ddflow bug found --item`). Priority still orders bugs among themselves and features among themselves, and the parallelism cap hands its slots to bugs first -- so a standing bug is fixed before more features are built on it. `false` makes the `bugs_first` key neutral (`order` still ranks `recover_first` and `unphased_first` ahead of it).",
+    )
+    reserved_slots: int = knob(
+        0,
+        doc="How many slots of the parallelism limit only reserved work may take (default 0): bug fixes (as `bugs_first` defines them, whether or not it is on) and tasks tagged `reserved_tags`. Ordinary work holds at most limit minus this; a reserved slot with no such work stays free, and reserved work may also use any ordinary slot. `worktree.max_parallel` keeps the same share. One slot of a cap always stays ordinary. `next`, `status` and `brief` say what is reserved.",
+        check=int_at_least(0),
+    )
+    reserved_tags: list[str] = knob(
+        factory=lambda: ["ddflow-gap"],
+        doc='Tags that make a task reserved work for `reserved_slots`, beside bug fixes (default ["ddflow-gap"]).',
     )
     dx_priority: int = knob(
         8,

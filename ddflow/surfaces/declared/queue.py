@@ -60,6 +60,7 @@ def item_edit(a: dict):
         landed_paths=_raw_globs(a, "landed_paths"),
         parent=_parent_of(a),
         kind=a.get("kind"),
+        set=_list_or_none(a, "set"),
     )
 
 
@@ -380,9 +381,9 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("update",),
-        summary="change an item's fields",
+        summary="change the fields of any record (task, phase, bug, lesson, research, decision, memory, session, rule, schedule, trigger ...)",
         tool="ddflow_update",
-        description="Change an item's fields. MOST IMPORTANT USE: widening `globs` when your "
+        description="Change a record's fields; id may be kind:id. MOST IMPORTANT USE: widening `globs` when your "
         "work turns out to touch files outside what you claimed. Do that BEFORE "
         "writing them: the conflict detector and commit hook work from the declared "
         "globs, so an undeclared file is unprotected and the commit is refused.",
@@ -449,7 +450,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("line", help="Move it to another release line.", cli_help=""),
             Param(
                 "resources",
-                help="Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. `next` withholds and `claim` refuses while live claims use up the capacity ([schedule] resources). Declare for a GPU job, model server or long run. Empty clears.",
+                help="Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. `next` withholds and `claim` refuses while live claims use up the capacity ([schedule] resources). Empty clears.",
                 cli_help="",
             ),
             Param(
@@ -495,7 +496,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "landed_paths",
-                help="With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work that landed in a MIXED commit. Each is verified inside the item's declared globs and inside the landing's changed files; the pipeline is then judged on those paths alone.",
+                help="With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work that landed in a MIXED commit. Verified inside its declared globs and the landing's changed files; the pipeline judges those alone.",
                 cli_help="restrict the recorded landing to the item's own paths (comma-separated globs, verified inside the item's declared globs and the landing's changed files), so a commit that also changed code does not force the code pipeline on a docs-only item",
                 action=_Globs,
             ),
@@ -516,8 +517,15 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="change the work kind: task, doc, research or job (the gate pipeline [gates].kind_pipelines gives it)",
             ),
             Param(
+                "set",
+                type="array",
+                repeat=True,
+                help="field=value items for a record that is not a task: its own fields (lesson why, bug severity, ...) and add_tags / remove_tags / add_globs / remove_globs / add_needs / remove_needs. `id` may be kind:id.",
+                cli_help="field=value, repeatable: the record's own fields (lesson why, bug severity ...); the fields each kind has are listed by `ddflow help update`",
+            ),
+            Param(
                 "worktree",
-                help="Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way out of a wrong-tree binding, since re-claiming keeps the recorded tree and merge lands that tree's branch.",
+                help="Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way out of a wrong-tree binding.",
                 cli_help="rebind the item (and your live lease on it) to this linked worktree and the branch checked out there -- the way out of a binding to the wrong tree",
             ),
         ),
@@ -547,6 +555,7 @@ COMMANDS: tuple[Command, ...] = (
             "landed_paths",
             "parent",
             "kind",
+            "set",
             "worktree",
         ),
     ),

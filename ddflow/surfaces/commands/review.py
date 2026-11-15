@@ -202,7 +202,7 @@ def _relaunch_argv(raw: list[str]) -> list[str]:
 
 
 def _detach_argv(raw: list[str], agent: str) -> list[str]:
-    """`_relaunch_argv`, with the RESOLVED identity re-declared as `--agent <agent>` so the
+    """`_relaunch_argv`, with the RESOLVED identity re-declared as `--agent=<agent>` so the
     detached review runs -- and therefore heartbeats -- as the lease's HOLDER, not as a
     freshly derived id that holds no lease to renew (bug B-lease-ttl-expires-during-review:
     a 90-minute TTL lapsed during four long rounds, and the agent lost its claim because the
@@ -211,7 +211,8 @@ def _detach_argv(raw: list[str], agent: str) -> list[str]:
     guard reads `_relaunch_argv`'s answer, exactly the pre-fix empty test. An already-typed
     `--agent` (either the `--agent <v>` pair or the `--agent=<v>` form) is replaced by the
     resolved id; a positional `--detach` or `--agent` past `--` is an item name, not a flag,
-    and stays."""
+    and stays. The value is attached because an identity may start with a dash: as a separate
+    token argparse reads it as an option and the relaunch dies before reviewing anything."""
     stripped = _relaunch_argv(raw)
     if not stripped:  # nothing to relaunch: only the `--detach` flag was typed
         return []
@@ -229,7 +230,32 @@ def _detach_argv(raw: list[str], agent: str) -> list[str]:
             continue
         if t != "--detach":
             kept.append(t)
-    return ["--agent", agent, *kept, *raw[cut:]]
+    return ["--agent=" + agent, *kept, *raw[cut:]]
+
+
+def _detach_stop(pid: int) -> str:
+    """The shell command that stops the WHOLE detached review: `kill -TERM -{pid}`.
+
+    `pid` is the detached SESSION leader the job launcher reported -- a `/bin/sh -c` wrapper
+    under `setsid` (bug B-review-detach-prints-launcher-pid). A plain `kill <pid>` stops only
+    that wrapper and leaves the python review running; killing the process GROUP (a negative
+    pid, signal named so `--` is not needed and no shell reads `-{pid}` as an option) reaches
+    the review itself. The group kill is correct only on the `setsid` path (the Linux this
+    project runs on); `services/jobs._LAUNCH` falls back to `nohup` where `setsid` is absent,
+    and there the reported pid leads no group, so a group kill would stop nothing.
+    """
+    return f"kill -TERM -{pid}"
+
+
+def _detach_note(pid: int, log: str) -> str:
+    """What `--detach` tells the operator: how to STOP the review, not just a pid to `kill`."""
+    return (
+        f"review detached as process group {pid}; it runs in its own session and outlives "
+        f"this command\n"
+        f"  stop it: {_detach_stop(pid)}   (kills the whole detached review, not just its "
+        f"/bin/sh launcher)\n"
+        f"  its progress streams to {log}  (read it: tail -f {log})"
+    )
 
 
 def _detach(a, c: Ctx) -> int:
@@ -258,9 +284,8 @@ def _detach(a, c: Ctx) -> int:
         return out.exit
     pid, log = out.data["pid"], out.data["log"]
     c.out(
-        f"review detached as pid {pid}; it runs in its own session and outlives this command\n"
-        f"  its progress streams to {log}  (read it: tail -f {log})",
-        {"id": out.data["id"], "pid": pid, "log": log},
+        _detach_note(pid, log),
+        {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid)},
     )
     return OK
 
@@ -290,7 +315,7 @@ def cmd_review(a, c: Ctx) -> int:
         base=a.base or "",
         commit=a.commit or "",
         branch=a.branch or "",
-        called_from=c.called_from,
+        called_from=c._start,
         # Streamed as it happens. Silence for two minutes reads as a hang, and an agent
         # watching a hung tool kills it.
         on_progress=lambda line: print(line, file=_progress_stream(c), flush=True),
@@ -302,6 +327,7 @@ def cmd_review(a, c: Ctx) -> int:
         include_pinned=bool(getattr(a, "include_pinned", False)),
         force=bool(a.force),
         reason=a.reason or "",
+        approval=getattr(a, "approval", "") or "",
     )
     _report_refusal(a, c, out)
     return out.exit

@@ -9,6 +9,14 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
     ddflow lanes brief <lane>    that lane's whole first prompt: objective, assignment, lease and
                                  worktree, previous run (every agent-written text fenced as data)
     ddflow lanes advise          concrete moves, most urgent first, with the line to run
+    ddflow lanes fleet           every agent the log has seen, past the lane window: role, harness,
+                                 model, items, lease, stop reason; lost and live work first
+    ddflow lanes resume <lane>   how to resume a stopped lane, or who took its item over; read-only
+    ddflow lanes --coordinator   the coordinator's screen: running suites, lease holders (idle ones
+                                 flagged after lanes.idle_s), pending approvals with their commands,
+                                 ready work per phase and, with `--item ID`, that item's blocked-by
+                                 chain; each section is cut at lanes.coordinator_max_rows
+    ddflow lease                 the lease holders table alone (the same holders)
 
 States:
 
@@ -26,3 +34,57 @@ blocked by a named lane's globs, lanes idle beside ready work, and more working 
 the parallelism limit. Over MCP it is `ddflow_lanes` with `view` = `state`, `brief` or
 `advise`. Exit 2 means nothing to show. The `[lanes]` knobs tune the window, the stale
 threshold, the watch interval and the size of advice and briefs.
+
+## Launching a lane of any harness
+
+A lane template (`.ddflow/local/lane-templates.toml`, approved by a person with
+`ddflow lanes approve NAME`; over MCP `ddflow_lanes` with `view` = `approve`) may name any
+harness whose descriptor has a `[headless]` launch template; opencode and kilo keep their own path.
+Optional fields pick the permission profile, effort and turn cap:
+
+    [template.claude-fix]
+    harness = "claude"
+    route = "my-route"
+    family = "claude"
+    budget_usd = 2.0
+    autonomy = "readonly"      # a profile of the descriptor's [autonomy]; default [headless].autonomy
+    max_turns = 40
+
+A harness the launch cannot start is refused with the call that fixes it (for example add
+`[headless]` or `mcp_flag` to `.ddflow/harnesses.d/<id>.toml`). Stream rules for its events live in
+the directory `lanes.stream_rules_dir` (default `.ddflow/streams.d`, one `<harness>.toml` inside it). Example prompt: "approve the
+claude-fix lane template and show me what it would run".
+
+## Lane chains: what to put in one lane
+
+Items that depend on each other, or that write the same files, run one after another in the
+SAME lane; everything else runs in parallel lanes. `ddflow next --json` and `ddflow dispatch --json`
+return that as `chains`: each chain is an ordered list of items (`C > B > A`) with, for every step,
+why it follows (`needs:C`, `globs:src/a.py<>src/**`), the chains it must wait for (`after`),
+what it waits on outside the chains (`waits_on`) and whether its head can start now (`startable`).
+A dependent that is not ready yet is included after the item it waits on. Over MCP it is
+`ddflow_view` with `action` = `dispatch`. Nothing is started or claimed: the chains are advice.
+
+Four `[lanes]` knobs shape it, set in `.ddflow/config.toml`, by `ddflow config`, or over MCP by
+`ddflow_configure` (`set` and `value`):
+
+    chain_max_items = 6          a longer run is cut into consecutive chains (a later one is `after` the earlier)
+    chain_max_est_tokens = 0     the lane's token budget; 0 is unset (no estimates exist yet), and an item
+                                 with no estimate then counts as the whole budget: unknown is not unlimited
+    chain_exclude_globs = []     globs that never join two items (a changelog, a hub module)
+    chain_max_rows = 20          most chains returned (earliest first); `chains_total` counts them all
+
+Example prompts: "cut the lane chains at 4 items" (`ddflow config lanes.chain_max_items 4`),
+"stop docs/** from chaining items into one lane" (`ddflow config lanes.chain_exclude_globs
+'["docs/**"]'`), "show me the lane chains" (`ddflow dispatch`).
+
+## Role packs
+
+`ddflow brief --role phase-closer|fixer|researcher|reviewer [--phase ID | --item ID]` prints the
+project's standing rules for that role (tests first, ratchet offenders by name, the detached
+suite recipe with the maximum timeout, the approvals relay protocol, one pins recipe per
+approval, the docs-wave stop, no push), so a coordinator sends one line instead of retyping
+them. The packs are `[roles]` config (`phase_closer_rules` and the like, one line each; a line
+`rule:<id>` is rendered from that rule record), overridable in any config layer and cut at
+`[roles].budget_tokens`. An unknown role refuses and lists the roles. `brief --for-agent NAME
+ITEM --role R` appends the pack to the launch brief; over MCP it is `ddflow_brief` with `role`.

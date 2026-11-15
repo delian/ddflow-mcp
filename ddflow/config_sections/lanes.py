@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from ._docs import declare, knob
 
 
+def _whole(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    return "" if ok else "a whole number of zero or more"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -22,6 +27,40 @@ class LanesConfig:
         0,
         doc="Seconds without a heartbeat after which a lane that still holds its lease is reported `stale` instead of `working`. 0 (the default) uses lease.ttl_s, the moment the lease itself is due to lapse.",
     )
+    fleet_window_s: int = knob(
+        0,
+        doc="How far back an agent's last event may be for `ddflow lanes fleet` to list it. 0 (the default) lists every agent the log has ever seen: the fleet registry is durable history, unlike the lane ledger's window_s.",
+        check=_whole,
+    )
+    fleet_max_rows: int = knob(
+        18,
+        doc="Most agents `ddflow lanes fleet` lists: lost work first, then live work, then the most recently heard from. The cut says how many more there are. 0 lists every one.",
+        check=_whole,
+    )
+    fleet_items: int = knob(
+        5,
+        doc="Items each agent's row in `ddflow lanes fleet` names, newest first; `items_total` still counts them all. 0 names none.",
+        check=_whole,
+    )
+    fleet_failed_patterns: list[str] = knob(
+        factory=lambda: [
+            r"\b429\b",
+            r"rate.?limit",
+            r"spend.?limit",
+            r"quota",
+            r"overloaded",
+            r"context (window|length|exhaust)",
+            r"max.?tokens",
+            r"crash",
+            r"\bOOM\b",
+        ],
+        doc="Case-insensitive regular expressions: an agent that stopped with its item unfinished and whose recorded stop reason (session summary, lease expiry reason or release note) matches one is classed `failed` in `ddflow lanes fleet`; any other stop is `stalled`. A pattern that does not compile is skipped.",
+    )
+    fleet_reason_chars: int = knob(
+        120,
+        doc="Characters of a stop reason `ddflow lanes fleet` keeps and prints (made safe to print first). 0 prints none. The cut is for display only: failure patterns match the whole recorded reason.",
+        check=_whole,
+    )
     watch_interval_s: int = knob(
         5,
         doc="Seconds between redraws of `ddflow lanes --watch` when the log has not changed; a change in the log redraws at once. The watch only reads the log: it starts no daemon and spawns nothing.",
@@ -29,6 +68,16 @@ class LanesConfig:
     advise_max: int = knob(
         10,
         doc="How many moves `ddflow lanes advise` prints, most urgent first (stopped lanes with unfinished work, then glob stalls, then idle lanes beside ready work).",
+    )
+    idle_s: int = knob(
+        1800,
+        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags none.",
+        check=_whole,
+    )
+    coordinator_max_rows: int = knob(
+        15,
+        doc="Most rows each section of `ddflow lanes --coordinator` (suites, holders, approvals, ready phases, chain) prints; the cut says how many more there are. 0 prints every row.",
+        check=_whole,
     )
     brief_notes: int = knob(
         3,
@@ -59,6 +108,10 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    stream_rules_dir: str = knob(
+        ".ddflow/streams.d",
+        doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
+    )
     endpoint_slots: int = knob(
         1,
         doc="Lanes a local endpoint serves at once when its route declares no `concurrency` fact and `[schedule] resources` names no capacity for it (pool `ep-<route>`). The scheduler never plans more lanes than this on one endpoint, and a launched lane takes one flock slot of it.",
@@ -71,11 +124,7 @@ class LanesConfig:
     slot_wait_s: int = knob(
         600,
         doc="Seconds a launched lane waits for a free endpoint or GPU slot before giving up with a report (it holds no lease while it waits and starts no daemon). 0 tries each slot once.",
-        check=lambda v: (
-            ""
-            if isinstance(v, int) and not isinstance(v, bool) and v >= 0
-            else "a whole number of zero or more"
-        ),
+        check=_whole,
     )
     release_mode: str = knob(
         "flag",
@@ -102,4 +151,27 @@ class LanesConfig:
     release_machine_gates: list[str] = knob(
         factory=lambda: ["standards"],
         doc="Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that the integrator runs itself for a released item when they carry no passed outcome. Every other gate must carry an outcome before release.",
+    )
+    chain_max_items: int = knob(
+        6,
+        doc="Most items one lane chain holds (`ddflow next` / `ddflow dispatch` `chains`). Items that depend on each other, or write the same files, are placed one after another in the same lane; a longer run is cut here into consecutive chains, the later one carrying an `after` edge to the earlier. The operator's answer is 6 (D-autodrive-answers).",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1
+            else "a whole number of one or more"
+        ),
+    )
+    chain_max_est_tokens: int = knob(
+        0,
+        doc="Estimated tokens one lane chain may hold, the lane's budget; a chain is cut where the next item would pass it. 0 (the default) is unset: no token cut, because nothing estimates an item yet. With a budget set an item with no estimate counts as the whole budget and stands alone: unknown is not unlimited.",
+        check=_whole,
+    )
+    chain_exclude_globs: list[str] = knob(
+        factory=list,
+        doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
+    )
+    chain_max_rows: int = knob(
+        20,
+        doc="Most chains `ddflow next --json` and `ddflow dispatch --json` return under `chains`, the earliest first (a chain's `after` edges only name earlier chains, so the cut list stays consistent); `chains_total` says how many there are. 0 returns every chain.",
+        check=_whole,
     )

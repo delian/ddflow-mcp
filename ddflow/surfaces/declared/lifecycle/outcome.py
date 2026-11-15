@@ -39,6 +39,7 @@ COMMANDS: tuple[Command, ...] = (
             shell_cwd=shell_cwd,
             agent=agent,
             approval=a.get("approval", "") or "",
+            check=bool(a.get("check")),
         ),
         payload=(
             *L.COMPLETE_BODY[:10],
@@ -82,6 +83,12 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
             ),
             Param(
+                "check",
+                type="boolean",
+                help="Read-only: print the unmet conditions, approvals needed and what policy would grant; never completes. Exit 0 nothing unmet, 1 unmet, 2 could not run.",
+                cli_help="read-only: print the unmet conditions and what policy would grant; never completes (exit 1 = unmet, 2 = could not run)",
+            ),
+            Param(
                 "changelog",
                 help="Optional 'Added|Changed|Deprecated|Removed|Fixed|Security: text', or skip.",
                 cli_help="'Added: text' (Added|Changed|Deprecated|Removed|Fixed|Security), or skip / internal to keep it out of the changelog; optional",
@@ -112,6 +119,7 @@ COMMANDS: tuple[Command, ...] = (
             *MUTATION_ORDER,
             "force",
             "approval",
+            "check",
         ),
     ),
     Command(
@@ -129,6 +137,7 @@ COMMANDS: tuple[Command, ...] = (
             reason=a.get("reason", "") or "",
             force=bool(a.get("force")),
             repoint_to=a.get("repoint_to", "") or "",
+            drop_edges=bool(a.get("drop_edges")),
             called_from=called_from,
             shell_cwd=shell_cwd,
             agent=agent,
@@ -159,6 +168,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="Re-point every live item that needs this one to need this id instead (cycles refused), so none is left waiting on an abandoned item.",
                 cli_help="re-point the items that need this one to need ID instead",
                 default="",
+            ),
+            Param(
+                "drop_edges",
+                type="boolean",
+                help="Drop the edge to this item from every live item that needs it, so none is left waiting on an abandoned item (otherwise the abandon is refused, naming this and --repoint-to).",
+                cli_help="drop the items that need this one from its needs",
             ),
         ),
     ),
@@ -296,6 +311,18 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="land a branch with no commits ahead of its target (refused by default: it would record the item merged with nothing landed)",
             ),
             Param(
+                "force",
+                type="boolean",
+                help="With [merge].require_gates = refuse: land although required gates are unsettled; recorded as a merge.forced event naming them. An agent also needs `approval`.",
+                cli_help="with [merge].require_gates = refuse: land although required gates are unsettled (recorded as merge.forced). An agent also passes --approval",
+            ),
+            Param(
+                "approval",
+                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (bound to this exact merge, single-use, not spent by a refused call).",
+                cli_help="an agent: 'request' files an approval request for forcing this merge (the operator answers in chat), then the approval id",
+                default="",
+            ),
+            Param(
                 "branch",
                 help="no_worktree items: the branch to land (default: the one checked out where this runs). Changes outside the item's globs come back as outside_globs.",
                 cli_help="for an item claimed without a worktree: the branch to land (default: the one checked out in the worktree you are standing in)",
@@ -316,6 +343,8 @@ COMMANDS: tuple[Command, ...] = (
             "model",
             "allow_dirty",
             "allow_empty",
+            "force",
+            "approval",
             "branch",
         ),
     ),

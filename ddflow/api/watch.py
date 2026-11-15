@@ -147,7 +147,7 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
             "watch", "timeout must be a finite number >= 0 and poll a finite number > 0 seconds"
         )
     log, cfg, st = _load(repo, agent)
-    cap = float(cfg.lease.wait_cap_s)
+    cap = min(float(cfg.wait.max_call_seconds), float(cfg.lease.wait_cap_s))
     if timeout > cap:
         (on_progress or (lambda _m: None))(
             f"watching at most {cap:g}s at a time; resume with the token"
@@ -163,7 +163,9 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
     def done(extra: dict[str, Any], reason: str = "") -> dict[str, Any]:
         """The wire body, with the wake: why this returned, the resume token, and whatever
         the lane's inbox held (delivered here, fenced)."""
-        got = IB.wake(repo, me, ttl_s=cfg.lease.inbox_ttl_s) or {}
+        got = (
+            IB.wake(repo, me, ttl_s=cfg.lease.inbox_ttl_s, retain_s=cfg.lease.inbox_retain_s) or {}
+        )
         why = reason if reason == "ready" else (got.get("reason") or reason)
         body = _report(t, started, missed, extra)
         body["wake"] = {"reason": why, "token": body["token"], "messages": got.get("messages", [])}

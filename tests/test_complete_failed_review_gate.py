@@ -28,8 +28,9 @@ def _setup(repo: Path, tmp_path: Path) -> None:
     cli = tmp_path / "fake-reviewer"
     cli.write_text(
         "#!/bin/sh\nin=$(cat | grep '^+')\n"
-        'case "$in" in *FINDME-B*) printf \'FINDING MEDIUM y.py:1\\nsecond problem\\n\\n'
+        'case "$in" in *FINDME-H*) printf \'FINDING HIGH z.py:1\\nnew high problem\\n\\n'
         "STATUS: FINDINGS 1\\n';; "
+        "*FINDME-B*) printf 'FINDING MEDIUM y.py:1\\nsecond problem\\n\\nSTATUS: FINDINGS 1\\n';; "
         "*FINDME*) printf 'FINDING HIGH x.py:1\\nbad\\n\\nSTATUS: FINDINGS 1\\n';; "
         "*) echo 'STATUS: NO FINDINGS';; esac\n"
     )
@@ -83,19 +84,19 @@ def test_failed_gate_with_confirmed_findings_and_no_delta_round_is_refused(repo,
 def test_a_delta_round_that_did_not_raise_the_finding_again_clears_it(repo, tmp_path):
     _setup(repo, tmp_path)
     _failed_and_confirmed(repo)
-    # fix #1, and the next change draws a NEW finding: the gate stays failed, #1 is answered
+    # fix #1, and the next change draws a NEW HIGH finding: the gate stays failed, #1 is answered
     _commit(repo, "x.py", "x = 1\n")
-    _commit(repo, "y.py", "y = 1  # FINDME-B\n")
+    _commit(repo, "z.py", "z = 1  # FINDME-H\n")
     out = api.review(repo, gate="critic", item="T1", branch="feat")
     assert out.data["outcome"] == "failed", out.data
     ev = fold(EventLog(repo).read_all(), strict=False).items["T1"].gates["critic"].evidence
     assert len(ev["delta_raised"]) == 1 and ev["findings"] == 2, ev
-    t = api.triage(repo, "T1", gate="critic", finding=2, verdict="confirmed", probe="y.py is wrong")
+    t = api.triage(repo, "T1", gate="critic", finding=2, verdict="confirmed", probe="z.py is wrong")
     assert t.exit == 0, t.reason
     _, text = _complete(repo)
     assert BLOCKER in text and "confirmed finding(s) " in text, text
     # the second finding gets its own delta round that does not raise it
-    _commit(repo, "y.py", "y = 1\n")
+    _commit(repo, "z.py", "z = 1\n")
     api.review(repo, gate="critic", item="T1", branch="feat")
     _, text = _complete(repo)
     assert BLOCKER not in text, text
@@ -173,6 +174,51 @@ def test_a_confirmed_finding_a_later_full_round_dropped_still_needs_a_delta(repo
     t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="y.py is fine")
     assert t.exit == 0, t.reason
     assert BLOCKER in _complete(repo)[1]
+
+
+def test_a_delta_that_is_empty_because_the_fix_is_at_the_reviewed_head_settles_it(repo, tmp_path):
+    """Bug B-tk-delta-round-empty: the fix for a confirmed finding IS the reviewed head
+    (R2, a full re-review, reviewed the tip that already carries the fix), so a `--delta`
+    re-checks nothing (`_unchanged_delta`). It used to answer "stays failed" and merge
+    refused forever: a delta round that would re-check the fix is impossible because the
+    delta is empty. The reviewed head already covers the tip, so the finding is settled."""
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)  # R1 raises #1, confirmed
+    _commit(repo, "x.py", "x = 1\n")  # the fix
+    _commit(repo, "y.py", "y = 1  # FINDME-B\n")  # a MEDIUM nit: below the HIGH floor
+    out = api.review(
+        repo, gate="critic", item="T1", branch="feat", full=True
+    )  # R2: reviewed head = fix
+    assert out.data["outcome"] == "failed", out.data  # confirmed #1 still has no delta round
+    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="the nit is fine")
+    assert t.exit == 0, t.reason
+    assert BLOCKER in _complete(repo)[1]
+    out2 = api.review(repo, gate="critic", item="T1", branch="feat")  # delta_default -> empty delta
+    assert BLOCKER not in _complete(repo)[1], out2.data
+
+
+def test_a_mix_of_one_dropped_and_one_carried_confirmed_finding_releases_nothing(repo, tmp_path):
+    """The robustness the reviewers found on B-tk-delta-round-empty: `_dropped_unrechecked`
+    must release the gate only when EVERY unrechecked confirmed finding was dropped by the
+    latest record; a mix (one dropped, another still carried) releases nothing or an unfixed
+    defect would merge."""
+    import ddflow.api.review.triaging as TR
+
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)  # R1 raises #1, confirmed at x.py
+    _commit(repo, "x.py", "x = 1\n")  # fixes #1
+    _commit(repo, "y.py", "y = 1  # FINDME-B\n")  # a new MEDIUM below the HIGH floor
+    out = api.review(
+        repo, gate="critic", item="T1", branch="feat", full=True
+    )  # drops #1, raises #B
+    assert out.data["outcome"] == "failed", out.data
+    # the new finding is confirmed too (its fix is not made): still carried by the latest record
+    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="to fix y.py")
+    assert t.exit == 0, t.reason
+    st = fold(EventLog(repo).read_all(), strict=False)
+    assert TR._dropped_unrechecked(st.items["T1"], "critic") == [], (
+        "one confirmed dropped, another still carried: nothing releases"
+    )
 
 
 def test_any_gate_with_a_reviewer_counts_not_only_different_family_ones(repo, tmp_path):
@@ -278,6 +324,58 @@ def test_findings_that_cannot_be_read_back_are_not_no_findings(repo, tmp_path, m
         FR.LB, "full", lambda ev: {"chunk_findings": B.Unavailable("abc", "is missing")}
     )
     assert "cannot be read back" in FR.unresolved_review_failure(it, "critic", confirmed_only=True)
+
+
+def test_the_merge_refusal_does_not_promise_a_free_fix_round_when_the_knob_is_off(repo, tmp_path):
+    """B-merge-refusal-says-delta-is-free-of-max-rounds: `review.fix_round_free = false`
+    counts a fix round like any round, so the refusal must not call a fix round
+    "free of max_rounds"."""
+    from ddflow.config import Config
+    from ddflow.services.gates import failed_review_blockers
+
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
+    cfg_path = repo / ".ddflow" / "config.toml"
+    cfg_path.write_text(
+        cfg_path.read_text().replace(
+            "delta_default = true", "fix_round_free = false\ndelta_default = true", 1
+        )
+    )
+    st = fold(EventLog(repo).read_all(), strict=False)
+    blocks = failed_review_blockers(st, Config.load(repo), "T1", None)
+    assert blocks, "a confirmed finding with no clearing delta must still block"
+    assert not any("free of max_rounds" in b for b in blocks), blocks
+    assert any("--force --reason" in b for b in blocks), blocks
+
+
+def test_the_merge_refusal_names_a_fix_round_free_when_the_knob_is_on(repo, tmp_path):
+    """The default `review.fix_round_free = true` keeps the fix-round hint, and the re-run it
+    names is the forced one (`--force --reason`), never the plain re-run review refuses past
+    the cap."""
+    from ddflow.config import Config
+    from ddflow.services.gates import failed_review_blockers
+
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
+    st = fold(EventLog(repo).read_all(), strict=False)
+    blocks = failed_review_blockers(st, Config.load(repo), "T1", None)
+    assert any(
+        "a fix round that addresses every finding is free of max_rounds" in b for b in blocks
+    ), blocks
+    assert any("--force --reason" in b for b in blocks), blocks
+
+
+def test_no_unresolved_failure_returns_no_blocker(repo, tmp_path):
+    """B-merge-refusal-says-delta-is-free-of-max-rounds review: with no unresolved review
+    failure the function must return no blocker (the ``rows == []`` guard)."""
+    from ddflow.config import Config
+    from ddflow.services.gates import failed_review_blockers
+
+    _setup(repo, tmp_path)
+    assert api.review(repo, gate="critic", item="T1", branch="feat").data["outcome"] == "failed"
+    api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    st = fold(EventLog(repo).read_all(), strict=False)
+    assert failed_review_blockers(st, Config.load(repo), "T1", None) == []
 
 
 def test_a_request_merged_by_a_person_over_a_failed_review_gate_is_not_completed(

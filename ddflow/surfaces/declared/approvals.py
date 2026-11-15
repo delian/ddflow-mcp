@@ -165,7 +165,15 @@ COMMANDS: tuple[Command, ...] = (
         summary="record the person's answer from the harness transcript (never from your word)",
         tool="",
         reason="CLI-only with the rest of `approvals`",
-        params=(Param("id", required=True, positional=True, cli_help="the request id"),),
+        params=(
+            Param("id", positional=True, nargs="?", default="", cli_help="the request id"),
+            Param(
+                "all",
+                type="boolean",
+                default=False,
+                cli_help="auto-attest every pending request whose canonical question is answered (a chat answer alone approves each)",
+            ),
+        ),
     ),
     Command(
         path=("approvals", "approve"),
@@ -202,6 +210,20 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param("id", required=True, positional=True, cli_help="the request id"),
             _DIGEST,
+        ),
+    ),
+    Command(
+        path=("approvals", "answer"),
+        summary="a PERSON answers a question ask: free text, or one of its options",
+        tool="",
+        reason="a person's act: refused for every agent identity, so no tool carries it",
+        params=(
+            Param("id", required=True, positional=True, cli_help="the question id"),
+            Param(
+                "text",
+                default="",
+                cli_help="the answer: one of the question's options, or the free text",
+            ),
         ),
     ),
     Command(
