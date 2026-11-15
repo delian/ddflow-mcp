@@ -13,6 +13,7 @@ from ...core import flow as F
 from ...core import globspec as GS
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
+from ...core.model import fold
 from ...services import choices as CH
 from ...services import items as IT
 from ...services import leases as L
@@ -51,17 +52,19 @@ def phase_close(
     (or a landing equivalent is recorded), then records `item.completed` with the evidence --
     `--dry-run` prints the same check without writing.
     """
-    log, cfg, st = _items._load(repo, agent)
+    log, cfg, _st = _items._load(repo, agent)
     if imported and dry_run:
         return O.refused(
             "phase.close",
             "`--dry-run` is the worked door's; the imported door closes directly -- drop "
-            f"`--dry-run` or drop `--imported`",
+            "`--dry-run` or drop `--imported`",
             id=item,
         )
     if imported:
         return PC.close(log, item, imported=True, agent=agent)
-    return PC.close_worked(log, st, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent)
+    with log.transaction():
+        now = fold(log.read_all(), strict=False)
+        return PC.close_worked(log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent)
 
 
 def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:
