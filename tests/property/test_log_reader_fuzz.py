@@ -82,6 +82,7 @@ def test_every_corpus_case_reads_without_crashing_and_is_reported():
             events = log.read_all()  # must not raise
             state = model.fold(events, strict=False)  # must not raise
             assert isinstance(events, list), name
+            assert log.verify() is not None, name  # doctor's own channel must not crash
             if name == "truncated_tail":
                 assert log.skipped_lines >= 1, name
             elif name == "glued_line":
@@ -96,9 +97,15 @@ def test_every_corpus_case_reads_without_crashing_and_is_reported():
                     pass
                 else:
                     raise AssertionError(f"{name}: unknown kind must refuse the strict fold")
+            elif name == "huge_field":
+                assert len(events) == 1, name  # a huge field is valid: read, not lost
+            elif name == "nul_byte":
+                assert log.skipped_lines >= 1, name
+            elif name == "non_utf8":
+                assert log.skipped_lines >= 1, name
             elif name == "duplicate_id":
-                assert [e.id for e in events].count(next(e.id for e in events)) == 1, name
-            # huge_field / nul_byte / non_utf8: the "never crash" assert above is the pin.
+                ids = [e.id for e in events]
+                assert len(ids) == len(set(ids)), name  # one history, not two
 
 
 @SETTINGS
