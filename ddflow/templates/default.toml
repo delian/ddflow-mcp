@@ -372,6 +372,10 @@ release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_max_items = 6
+chain_max_est_tokens = 0
+chain_exclude_globs = []
+chain_max_rows = 20
 
 [lease]
 ttl_s = 1800

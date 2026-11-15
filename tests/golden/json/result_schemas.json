@@ -2905,6 +2905,7 @@
    "limit",
    "starts",
    "moves",
+   "chains",
    "text"
   ],
   "output_schema": {
@@ -2918,6 +2919,7 @@
     "limit": {},
     "starts": {},
     "moves": {},
+    "chains": {},
     "text": {},
     "export_refresh": {},
     "ci": {},
