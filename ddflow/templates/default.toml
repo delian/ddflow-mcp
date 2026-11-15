@@ -79,6 +79,8 @@ max_missed = 1
 every_days = []
 recall_recheck_s = 1800
 recall_recheck_max = 3
+unproven_since = "2026-10-20"
+unproven_window_days = 30
 
 [chore]
 globs = [".ddflow/rules/**", ".mailmap", "DDFLOW.md", "docs/ddflow/decisions/**", "docs/ddflow/QUEUE.md", "docs/ddflow/LESSONS.md", "docs/ddflow/LESSONS-SUMMARY.md"]

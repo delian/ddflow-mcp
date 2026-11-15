@@ -4,22 +4,21 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from ._docs import declare, int_at_least, knob
 
+_DATE_RE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])")
+
 
 def _calendar_date(v: Any) -> str:
-    """ "" for a `YYYY-MM-DD` calendar date (or an ISO time, which parses the same), else
-    why not -- an invalid date in the file is refused at load instead of reaching `ddflow
-    cadence` (AU-config-types)."""
-    if not isinstance(v, str) or not v:
-        return "must be a calendar date YYYY-MM-DD"
-    try:
-        datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
+    """"" for a `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file is
+    refused at load instead of reaching `ddflow cadence` (AU-config-types). A plain field
+    check with no datetime parse: the shared date parser lives in `core.clock`, which this
+    layer may not import."""
+    if not isinstance(v, str) or not _DATE_RE.fullmatch(v):
         return "must be a calendar date YYYY-MM-DD"
     return ""
 
@@ -70,11 +69,11 @@ class CadenceConfig:
     )
     unproven_since: str = knob(
         "2026-10-20",
-        doc="Phases created on or after this calendar date (YYYY-MM-DD) that have had zero completions in `unproven_window_days` are listed by `ddflow cadence` as unproven, each carrying a review-by date (created + `unproven_window_days`) so the operator reviews the list. The default is the baseline date of decision D-scope-focus-2026-11 at which new phases must prove themselves or come up for review. Report only: nothing is abandoned or merged by the listing.",
+        doc="Phases created on or after this date (YYYY-MM-DD) that have had zero completions in `unproven_window_days` are listed by `ddflow cadence` as unproven with a review-by date. Report only.",
         check=_calendar_date,
     )
     unproven_window_days: int = knob(
         30,
-        doc="The trailing window in days in which zero completions under a phase marks it unproven (`ddflow cadence`), and the offset that sets its review-by date. A phase created after `unproven_since` with no task completed under it in this many days is listed, once per phase, with `review-by = created + unproven_window_days`.",
+        doc="Days with zero completed tasks under a phase (created after `unproven_since`) that make `ddflow cadence` list it as unproven; review-by = created + this many days.",
         check=int_at_least(1),
     )
