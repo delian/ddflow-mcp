@@ -309,3 +309,11 @@ def test_a_record_with_no_limit_or_meaning_prints_dashes_not_none():
     assert row["limit"] == "" and row["exit_meaning"] == "" and row["exit_code"] is None
     text = LN.render_ended([row])
     assert "None" not in text
+
+
+def test_a_malformed_record_is_skipped_not_printed():
+    g = Log()
+    g.add("lane.ended", "X", "sup", T0, lane=["l"], **{"class": "ok"})
+    g.add("lane.ended", "X", "sup", T0 + 1, lane="l", **{"class": ["ok"]})
+    g.add("lane.ended", "X", "sup", T0 + 2)
+    assert EN.rows(g.events) == [] and EN.ended_by_lane(g.events) == {}

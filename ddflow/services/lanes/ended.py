@@ -66,7 +66,10 @@ CLASSES = (
 #: What each class means for the next move (``ddflow lanes advise``): the sentence and the call.
 #: ``{lane}`` and ``{reset}`` are filled in; nothing here runs.
 MOVES: dict[str, tuple[str, str]] = {
-    OK: ("it finished", "ddflow lanes brief {lane}"),
+    OK: (
+        "its run ended ok but the item is unfinished: check its worktree and the item before resuming",
+        "ddflow lanes brief {lane}",
+    ),
     LAUNCH_FAILED: (
         "it never started (a binary or key is missing): fix that, then start it again",
         "ddflow lanes brief {lane}",
@@ -286,8 +289,10 @@ def ended_by_lane(events: Iterable[Any]) -> dict[str, tuple[str, dict[str, Any]]
     for e in events:
         if e.kind != EVENT or not isinstance(e.data, dict):
             continue
-        lane = str(e.data.get("lane") or "")
-        if lane and e.ts >= out.get(lane, ("", {}))[0]:
+        lane = e.data.get("lane")
+        if e.data.get("class") not in CLASSES:
+            continue
+        if isinstance(lane, str) and lane and e.ts >= out.get(lane, ("", {}))[0]:
             out[lane] = (e.ts, e.data)
     return out
 
@@ -306,7 +311,7 @@ def rows(events: Iterable[Any], limit: int = 0) -> list[dict[str, Any]]:
     out = []
     for e in sorted((e for e in events if e.kind == EVENT), key=lambda e: e.ts, reverse=True):
         d = e.data if isinstance(e.data, dict) else {}
-        if not d.get("lane") or d.get("class") not in CLASSES:
+        if not isinstance(d.get("lane"), str) or not d["lane"] or d.get("class") not in CLASSES:
             continue
         out.append(
             {
