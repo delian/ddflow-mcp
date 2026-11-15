@@ -172,12 +172,12 @@ def test_the_reviewer_refusal_keeps_a_command_reviewer_off_the_chat_route():
     )
 
 
-def test_the_route_names_the_repo_the_request_was_filed_under(tmp_path):
+def test_the_route_names_the_repo_the_request_was_filed_under():
     """Bce739b2ffe: a refusal produced under `--repo WT` must repeat that repo in the
     `ddflow approvals ask` follow-up. Without it the agent re-runs the ask from its own
     checkout and gets `no ask Q` -- the request is filed in WT's own event log, reached only
     by repeating `--repo` (the shipped route named none)."""
-    wt = tmp_path / "WT"
+    wt = Path("/worktrees/WT")  # space-free, so the copyable command stays unquoted here
     text = H.route(GOOD, repo=wt)
     assert f"`ddflow --repo {wt} approvals ask {GOOD}`" in text
     assert f"`ddflow --repo {wt} approvals attest {GOOD}`" in text
