@@ -10,6 +10,7 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,8 @@ def route(
         )
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow approvals approve {ask_id}` (or answers it over a channel "
+        f"approves it with `ddflow{' --repo ' + shlex.quote(str(repo)) if repo else ''} approvals approve {ask_id}` "
+        "(or answers it over a channel "
         f"they use). " + hints.route(ask_id, repo=repo)
     )
 
