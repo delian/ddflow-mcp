@@ -4,21 +4,33 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import calendar
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from ._docs import declare, int_at_least, knob
 
-_DATE_RE = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])")
+_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 
 def _calendar_date(v: Any) -> str:
-    """"" for a `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file is
-    refused at load instead of reaching `ddflow cadence` (AU-config-types). A plain field
-    check with no datetime parse: the shared date parser lives in `core.clock`, which this
-    layer may not import."""
-    if not isinstance(v, str) or not _DATE_RE.fullmatch(v):
+    """"" for a real `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file
+    is refused at load instead of reaching `ddflow cadence` (AU-config-types). The month/day
+    ranges come from `calendar.monthrange`, not a datetime parse: the shared timestamp parser
+    lives in `core.clock`, which this layer may not import."""
+    if not isinstance(v, str):
+        return "must be a calendar date YYYY-MM-DD"
+    m = _DATE_RE.fullmatch(v)
+    if not m:
+        return "must be a calendar date YYYY-MM-DD"
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    day_ok = False
+    try:  # monthrange raises for a month outside 1..12
+        day_ok = 1 <= day <= calendar.monthrange(year, month)[1]
+    except ValueError:
+        pass
+    if not day_ok:
         return "must be a calendar date YYYY-MM-DD"
     return ""
 

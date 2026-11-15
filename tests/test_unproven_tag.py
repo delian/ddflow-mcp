@@ -169,8 +169,9 @@ def test_the_unproven_since_knob_refuses_a_non_date_at_load(tmp_path):
     from ddflow.config._errors import InvalidValue
 
     (tmp_path / ".ddflow").mkdir()
-    (tmp_path / ".ddflow" / "config.toml").write_text(
-        '[cadence]\nunproven_since = "2026-13-01"\n', encoding="utf-8"
-    )
-    with pytest.raises(InvalidValue, match=r"cadence\.unproven_since"):
-        Config.load(tmp_path, env={})
+    for bad in ("2026-13-01", "2026-1-1", "2026-02-30", "oops"):
+        (tmp_path / ".ddflow" / "config.toml").write_text(
+            f'[cadence]\nunproven_since = "{bad}"\n', encoding="utf-8"
+        )
+        with pytest.raises(InvalidValue, match=r"cadence\.unproven_since"):
+            Config.load(tmp_path, env={})
