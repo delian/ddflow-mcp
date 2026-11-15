@@ -83,6 +83,26 @@ def test_a_future_completed_at_does_not_count_as_a_completion_in_the_window():
     assert [d["phase"] for d in due] == ["P-future"]
 
 
+def test_a_done_task_with_no_readable_completed_at_does_not_prove_the_phase():
+    # A DONE task whose completed_at is missing or unparseable is not a completion in the
+    # window: a 0.0 sentinel would collide with the real Unix epoch when the window spans
+    # it, so the parse must read NaN (no comparison reaches it).
+    due = unproven_phases(
+        _ctx(
+            _phase("P-nostamp", "2026-10-25T00:00:00Z"),
+            Item(
+                id="P-nostamp.T1",
+                kind="task",
+                parent="P-nostamp",
+                state="done",
+                completed_at="",
+                created_at="2026-09-01T00:00:00Z",
+            ),
+        )
+    )
+    assert [d["phase"] for d in due] == ["P-nostamp"]
+
+
 def test_skips_a_phase_created_before_the_cutoff():
     due = unproven_phases(
         _ctx(

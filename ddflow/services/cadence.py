@@ -235,7 +235,11 @@ def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:
         if created <= 0.0 or created < cutoff:
             continue
         if any(
-            t.state == DONE and since <= clock.epoch(t.completed_at, default=0.0) <= now
+            # A DONE task with a missing or unparseable `completed_at` parses to NaN, which
+            # no comparison reaches -- so it is NOT a completion in the window (a 0.0
+            # sentinel would collide with the real epoch when the window spans 1970, and a
+            # future stamp is bounded out by `<= now`).
+            t.state == DONE and since <= clock.epoch(t.completed_at, default=float("nan")) <= now
             for t in ctx.st.tasks(phase.id)
         ):
             continue
