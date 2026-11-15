@@ -115,10 +115,11 @@ def _holder(repo: Path, agent: str, rel: str) -> str:
 def _lazy(repo: Path, agent: str) -> tuple[str, list[str], list[str], list[str]] | None:
     """(item id, held files, shared globs, new-file globs) of the agent's live LAZY lease,
     or None when it holds none (a declared lease, or none at all: the declared path judges it).
-    Raises `SnapshotUnusable` when the snapshot cannot be trusted."""
+    A snapshot that cannot be trusted returns None, never raises: the declared path's own
+    snapshot handling is the fail-open, and the declared (default) judgement must still run."""
     snap = hooksnap.read(repo)
     if snap.status != hooksnap.OK:
-        raise SnapshotUnusable(snap.note)
+        return None
     now = CLOCK.wall()
     for item_id, lz in snap.leases.items():
         if lz.get("holder") != agent or lz.get("mode") != "lazy":
