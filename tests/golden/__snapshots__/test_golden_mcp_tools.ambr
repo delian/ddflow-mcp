@@ -1220,7 +1220,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, spawn(worker), stacks, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1404,90 +1404,6 @@
           "type": "string",
           "description": "check: a git base; report only the extracted surface added since it."
          },
-         "interfaces": {
-          "type": "string",
-          "description": "Census the interfaces that are not imports: 'all' or one kind (program, protocol, managed-file, env, network): ..."
-         },
-         "baseline": {
-          "type": "boolean",
-          "description": "With interfaces: print the ratchet baseline text instead of the report."
-         },
-         "tick": {
-          "type": "boolean",
-          "description": "Record the plan as one audit note (advise + audit)."
-         },
-         "cmd": {
-          "type": "string",
-          "description": "with action=run: the command to measure. CLI: `ddflow perf run --cmd 'pytest -q'`."
-         },
-         "line": {
-          "type": "string",
-          "description": "with action=ingest: the wrapper's one JSON line to accept."
-         },
-         "window": {
-          "type": "string",
-          "description": "with action=report: the time window, a duration back (7d, 12h) or a date YYYY-MM-DD."
-         },
-         "filters": {
-          "type": "string",
-          "description": "with action=report: comma-separated report filters; only phase=<id>."
-         },
-         "format": {
-          "type": "string",
-          "description": "with action=report: text (default), md, json, svg or html."
-         },
-         "ask": {
-          "type": "string",
-          "description": "One entry id (kind:key) to render alone, as the ask to put to the person."
-         },
-         "plan": {
-          "type": "boolean",
-          "description": "Plan only (the only mode: no worker is started)."
-         },
-         "worker": {
-          "type": "string",
-          "description": "Worker harness id (ddflow harness list)."
-         },
-         "master": {
-          "type": "string",
-          "description": "Caller: a harness id, person, or auto (default)."
-         },
-         "model": {
-          "type": "string",
-          "description": "Worker model id."
-         },
-         "route": {
-          "type": "string",
-          "description": "Model-catalog route (provider endpoint)."
-         },
-         "effort": {
-          "type": "string",
-          "description": "Effort level the worker harness supports."
-         },
-         "permissions": {
-          "type": "string",
-          "description": "The worker harness's permissions profile."
-         },
-         "budget_usd": {
-          "type": "number",
-          "description": "Spend cap in USD."
-         },
-         "worktree": {
-          "type": "string",
-          "description": "new (default), adopt the item's, or none."
-         },
-         "task": {
-          "type": "string",
-          "description": "Task text for the brief."
-         },
-         "remote": {
-          "type": "boolean",
-          "description": "ddflow cannot touch the caller's shell: only instruct."
-         },
-         "depth": {
-          "type": "integer",
-          "description": "Caller's spawn depth (0 = top)."
-         },
          "stamp": {
           "type": "boolean",
           "description": "Write the derived wave:N tags."
@@ -1516,7 +1432,6 @@
            "perf",
            "digest",
            "rules_inventory",
-           "spawn",
            "stacks",
            "waves"
           ],
