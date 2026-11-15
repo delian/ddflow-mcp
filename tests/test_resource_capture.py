@@ -147,6 +147,9 @@ def test_a_child_that_allocates_after_the_parent_freed_its_peak_keeps_its_own_pe
     held = _touch(300)
     assert _self_peak_kb() >= 250 * 1024, "premise: the parent's own peak really is raised"
     del held  # resident set drops to the interpreter's working set; the peak is monotonic
+    # The discriminator's premise: the resident mark the child inherits is well below the
+    # child's own 150 MB burn, so the child's ru_maxrss is the child's own, not the mark.
+    assert R.self_rss_kb() < 100 * 1024, "premise: the resident set really dropped below the burn"
     r = P.run_shell(f"{_PY} -c '{_BURN}'", timeout_s=60)
     assert r.ok, r.err
     res = r.resources
