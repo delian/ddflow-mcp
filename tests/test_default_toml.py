@@ -359,7 +359,9 @@ def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
     assert shown and whole.startswith(shown)  # the file's own head, not a tail
     assert whole[len(shown)] == "\n"  # cut on a line boundary: the kept head ends at a line end
     assert len(shown) > 15_000  # near the budget, not a tiny slice
-    assert "more line(s) not shown" in text
+    not_shown = text.split("[...] ", 1)[1].split(" more line(s) not shown", 1)[0]
+    assert not_shown.isdigit()
+    assert int(not_shown) == len(whole.splitlines()) - len(shown.splitlines())
     assert "ddflow config defaults" in text
 
 
