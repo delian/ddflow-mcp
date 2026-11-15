@@ -18,9 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import signal
-import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -28,15 +26,19 @@ from ...core import clock
 from ...infra import fsio
 from ...infra import hostinfo as H
 from ..jobs import alive, proc_start
+from .kill_facts import Watch, capturing
 from .runner import RUNS_DIR
 
 
 class RunTerminated(KeyboardInterrupt):
     """The run's process was asked to end (SIGTERM, SIGHUP) before its command finished."""
 
-    def __init__(self, signame: str):
+    def __init__(self, signame: str, facts: dict | None = None):
         super().__init__(signame)
         self.signame = signame
+        #: The kill's facts (sender, ancestry, elapsed: `kill_facts.Watch.facts`), or None
+        #: when `[gates].record_kill_facts` is off.
+        self.facts = facts
 
 
 @dataclass
@@ -220,24 +222,14 @@ def start_lock(repo: Path, item: str, gate: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def terminating() -> Iterator[None]:
-    """While active, SIGTERM and SIGHUP raise `RunTerminated` in the main thread instead
-    of ending the process unrecorded. A no-op off the main thread (signals cannot be set
-    there) and where the signals do not exist."""
-    names = [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
-    if threading.current_thread() is not threading.main_thread() or not names:
-        yield
-        return
+def terminating(record_facts: bool | Callable[[], bool] = True) -> Iterator[None]:
+    """While active, SIGTERM, SIGHUP and SIGINT raise `RunTerminated` in the main thread
+    instead of ending the process unrecorded. With ``record_facts`` the signals are read with
+    ``sigtimedwait`` so the exception names the sender (`kill_facts`, KL-kill-cause). A no-op
+    off the main thread (signals cannot be set there) and where the signals do not exist."""
 
-    def handler(signum, _frame):
-        raise RunTerminated(signal.Signals(signum).name)
+    def build(watch: Watch, signame: str) -> BaseException:
+        return RunTerminated(signame, watch.facts(signame) if watch.record else None)
 
-    saved = {}
-    try:
-        for n in names:
-            saved[n] = signal.signal(getattr(signal, n), handler)
+    with capturing(build, record_facts):
         yield
-    finally:
-        for n, old in saved.items():
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(getattr(signal, n), old)
