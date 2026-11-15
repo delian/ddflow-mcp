@@ -99,10 +99,16 @@ def test_bug_search_returns_an_empty_answer_when_no_bug_matches(repo):
     assert body["rows"] == []
 
 
-def test_bug_search_resolves_whitespace_the_same_way_in_needle_and_fields():
-    """The NEEDLE is whitespace-normalized (`" ".join(text.split())`); each field must be
-    too, or a text whose words span a newline/several spaces is missed. `bug found`
-    normalizes a summary at filing, so the helper is exercised directly."""
+def test_bug_search_normalizes_whitespace_in_needle_and_fields(repo):
+    """Whitespace collapses the SAME way on both sides, so neither a messy query nor a
+    messy stored field misses: the needle is normalized in `bug_search` (exercised through
+    the CLI), and each field is normalized in `_bug_search_matched` (a newline/many-space
+    field still matches a normalised needle)."""
+    _seed(repo)
+    code, out, err = run_cli(repo, "bug", "search", "orchestrator   deadlocks", "--json")
+    assert code == 0, (out, err)
+    assert "B1" in [r["id"] for r in json.loads(out)["rows"]]
+
     from types import SimpleNamespace as _NS
 
     from ddflow.api.knowledge.bug_list import _bug_search_matched
