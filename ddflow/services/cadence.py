@@ -231,8 +231,10 @@ def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:
     for phase in sorted(ctx.st.phases(), key=lambda p: p.id):
         if phase.terminal:
             continue
-        created = clock.epoch(phase.created_at, default=0.0)
-        if created <= 0.0 or created < cutoff:
+        # A phase with no readable `created_at` parses to NaN (no comparison reaches it) and
+        # is skipped; a 0.0 sentinel would skip a phase legitimately created at the Unix epoch.
+        created = clock.epoch(phase.created_at, default=float("nan"))
+        if not created >= cutoff:
             continue
         if any(
             # A DONE task with a missing or unparseable `completed_at` parses to NaN, which

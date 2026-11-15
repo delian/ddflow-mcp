@@ -84,23 +84,40 @@ def test_a_future_completed_at_does_not_count_as_a_completion_in_the_window():
 
 
 def test_a_done_task_with_no_readable_completed_at_does_not_prove_the_phase():
-    # A DONE task whose completed_at is missing or unparseable is not a completion in the
-    # window: a 0.0 sentinel would collide with the real Unix epoch when the window spans
-    # it, so the parse must read NaN (no comparison reaches it).
+    # The window SPANS the Unix epoch (now in Jan 1970, 30-day window, so `since` < 0): if a
+    # missing completed_at parsed to a 0.0 sentinel it would land inside [since, now] and
+    # wrongly prove the phase. NaN (no comparison reaches it) keeps the phase unproven.
     due = unproven_phases(
         _ctx(
-            _phase("P-nostamp", "2026-10-25T00:00:00Z"),
+            _phase("P-nostamp", "1970-01-05T00:00:00Z"),
             Item(
                 id="P-nostamp.T1",
                 kind="task",
                 parent="P-nostamp",
                 state="done",
                 completed_at="",
-                created_at="2026-09-01T00:00:00Z",
+                created_at="1970-01-05T00:00:00Z",
             ),
+            now=clock.epoch("1970-01-15T00:00:00Z"),
+            unproven_since="1970-01-01",
+            unproven_window_days=30,
         )
     )
     assert [d["phase"] for d in due] == ["P-nostamp"]
+
+
+def test_a_phase_created_at_the_cutoff_is_still_eligible():
+    # The created_at guard must not skip a phase created exactly at the cutoff (a 0.0
+    # sentinel would make the Unix-epoch cutoff unreadable; NaN + `>= cutoff` keeps it).
+    due = unproven_phases(
+        _ctx(
+            _phase("P-epoch", "1970-01-01T00:00:00Z"),
+            now=clock.epoch("1970-01-15T00:00:00Z"),
+            unproven_since="1970-01-01",
+            unproven_window_days=30,
+        )
+    )
+    assert [d["phase"] for d in due] == ["P-epoch"]
 
 
 def test_skips_a_phase_created_before_the_cutoff():
@@ -143,3 +160,12 @@ def test_it_is_registered_in_the_cadence_due_list():
     from ddflow.services.cadence import evaluators
 
     assert "unproven" in evaluators()
+
+
+def test_the_unproven_since_knob_refuses_a_non_date_at_load():
+    from ddflow.config_sections.cadence import _calendar_date
+
+    assert _calendar_date("2026-10-20") == ""
+    assert _calendar_date("2026-13-01") != ""
+    assert _calendar_date("oops") != ""
+    assert _calendar_date("") != ""
