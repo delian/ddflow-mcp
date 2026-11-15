@@ -258,9 +258,15 @@ def test_the_expiry_window_is_not_a_parameter_of_capability():
 
 def test_no_caller_can_widen_the_expiry_window():
     with pytest.raises(TypeError):
-        C.capability({"name": "opencode"}, today=date(2027, 6, 1), max_age_days=999999)
+        C.capability({"name": "opencode"}, today=date(2027, 6, 1), **{"max_age_days": 999999})
     with pytest.raises(TypeError):
-        C.effective(C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"max_age_days": 999999})
+<<<<<<< HEAD
+        C.effective(
+            C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"max_age_days": 999999}
+        )
+=======
+        C.effective(C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"__forbidden_kw__": 999999})
+>>>>>>> 4d0ae64f0e12e33c682a304f392e9c8e81697976
     assert C.effective(C.lookup({"name": "opencode"}), "", date(2027, 6, 1)) == "unknown"
 
 

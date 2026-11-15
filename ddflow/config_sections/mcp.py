@@ -16,7 +16,30 @@ MCP_TOOL_TIERS = ("core", "standard", "all")
 
 #: What `[mcp].tools` accepts: the profiles of `surfaces/tools/profiles.py` (`auto` is the lean
 #: core unless the client table names another) and the flat tiers above.
-MCP_TOOL_CHOICES = ("auto", "lean", "families", "hot+families", *MCP_TOOL_TIERS)
+MCP_TOOL_CHOICES = ("auto", "lean", "families", "hot+families", *MCP_TOOL_TIERS, "full")
+#: The default of `[mcp].rare_tools`: the tools an agent's daily loop never reaches, measured
+#: (MTD-move-rare-tools-out-of-default: one MCP call (metrics) of 5,826 in 1,335 Claude Code transcripts and, by
+#: the CLI, a handful to a few hundred against thousands for the loop's own verbs). The first three
+#: are 7 KB of the flat list on their own.
+MCP_RARE_TOOLS = (
+    "ddflow_hooks",
+    "ddflow_metrics",
+    "ddflow_perf",
+    "ddflow_vigil",
+    "ddflow_digest",
+    "ddflow_dispatch",
+    "ddflow_restart",
+    "ddflow_kill",
+    "ddflow_bug_duplicate",
+    "ddflow_paths",
+    "ddflow_archdeps",
+    "ddflow_constellation",
+    "ddflow_watch",
+    "ddflow_render",
+    "ddflow_correct",
+)
+#: A tool name of `[mcp].rare_tools`, with or without the `ddflow_` prefix.
+_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: `[mcp].next_hints`: how many next-step hints a state-changing result may carry.
 MCP_NEXT_HINTS = ("off", "on", "1", "2", "3")
 #: `[mcp].output_schemas`.
@@ -58,6 +81,14 @@ def _lane_tools_problem(v: object) -> str:
     return ""
 
 
+def _rare_tools_problem(v: object) -> str:
+    """The `check` of `[mcp].rare_tools`: empty when it is a list of tool names."""
+    if not isinstance(v, list):
+        return "must be a list of tool names"
+    bad = [n for n in v if not isinstance(n, str) or not _TOOL_NAME.fullmatch(n.strip().lower())]
+    return f"not a tool name: {bad[0]!r}" if bad else ""
+
+
 @declare("mcp")
 @dataclass
 class McpConfig:
@@ -65,9 +96,15 @@ class McpConfig:
 
     tools: str = knob(
         "auto",
-        doc="Which tools `tools/list` advertises. `auto` (default) is `lean`, the 9 hot single tools plus the gate, bug, session, task, view and memory families (15 tools, about 30 KB), unless the client table names another profile for the connecting client. `families` is every family (24 tools), `hot+families` adds the 12 most-called direct tools (36). A family is ONE tool with an `action` (`ddflow_gate` with `action=record`); nothing is removed by a profile: every tool, every family action and every old tool name stays callable, and `ddflow_help` names what a profile hides. The flat tiers: `core` (the ~30 tools of the daily loop: brief, next, claim, gates, complete, merge, recall, bugs, lessons, decisions, sessions, setup, help), `standard` (core plus the commonly used rest) or `all` (every tool). A tool outside the tier is NOT removed: it stays callable by name, and `ddflow_help` and the connection instructions name what the tier hides. Read once at server start, so change it and restart the server; `listChanged` stays false. Set it to cut the ~90 KB tool list a client without deferred tool search pays in context every session (core is under 40 KB). A newer release's tier in a config file is tolerated (see below).",
+        doc="Which tools `tools/list` advertises. `auto` (default) is `lean`, the 9 hot single tools plus the gate, bug, session, task, view and memory families (15 tools, about 30 KB), unless the client table names another profile for the connecting client. `families` is every family (24 tools), `hot+families` adds the 12 most-called direct tools (36). A family is ONE tool with an `action` (`ddflow_gate` with `action=record`); nothing is removed by a profile: every tool, every family action and every old tool name stays callable, and `ddflow_help` names what a profile hides. The flat tiers: `core` (the ~30 tools of the daily loop: brief, next, claim, gates, complete, merge, recall, bugs, lessons, decisions, sessions, setup, help), `standard` (core plus the commonly used rest) `all` (every tool except the rarely used ones, `[mcp].rare_tools`) or `full` (every tool, the rarely used ones included). A tool outside the tier is NOT removed: it stays callable by name, and `ddflow_help` and the connection instructions name what the tier hides. Read once at server start, so change it and restart the server; `listChanged` stays false. Set it to cut the ~90 KB tool list a client without deferred tool search pays in context every session (core is under 40 KB). A newer release's tier in a config file is tolerated (see below).",
         choices=MCP_TOOL_CHOICES,
-        strictest=("all", "no safety dimension; every tool advertised, as without the knob"),
+        strictest=("full", "no safety dimension; every tool advertised, as without the knob"),
+    )
+
+    rare_tools: list[str] = knob(
+        factory=lambda: list(MCP_RARE_TOOLS),
+        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
+        check=_rare_tools_problem,
     )
 
     worker_tools: str = knob(
