@@ -153,6 +153,35 @@ def _harness(pid: int) -> list[str]:
     return keys
 
 
+def _record(f: Path, key: str, agent: str, scope: str) -> str:
+    """Write ``agent`` on one record `d/key`, or (``agent`` "") withdraw it. "" when it did,
+    else a refusal naming the key and the agent still on it (Bf80dab81b4).
+
+    A record still present names a LIVE process (`declare` already removed the exited
+    ones). A fresh record is created exclusively, so the FIRST of two racing declares on
+    one key atomically wins (check and create are one step); an existing record naming a
+    DIFFERENT agent is another lane's live declaration on this shared key, and overwriting
+    it would silently re-attribute that lane's leases and flag it "RUNNING with no live
+    lease". Withdrawing removes only a record this caller could own: a differently-scoped
+    record on the shared key is the same clobber through the delete path."""
+    tag = scope_marker(scope) + "\n" if scope else ""
+    if agent:
+        try:
+            atomic_write(f, agent + "\n" + tag, exclusive=True, fsync=False)
+        except FileExistsError:
+            holder, _tags = _read(f)
+            if holder and holder != agent:
+                return f"{key} still identifies {holder!r}"
+            replace_text(f, agent + "\n" + tag, fsync=False)
+        return ""
+    if f.exists():
+        name, tags = _read(f)
+        if tags and scope not in tags:
+            return f"{key} still identifies {name!r}"
+    f.unlink(missing_ok=True)
+    return ""
+
+
 def declare(repo: Path | str, agent: str, scope: str = "") -> str:
     """Record `agent` for this process's harness; "" withdraws it. Never raises.
 
@@ -175,37 +204,11 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
             for old in d.iterdir():  # harnesses that have exited
                 if _gone(old.name):
                     old.unlink(missing_ok=True)
-        refused: list[str] = []
+        refused = []
+        d.mkdir(exist_ok=True)
         for key in keys:
-            f = d / key
-            if agent:
-                # A record still here names a LIVE process (`_gone` above already removed
-                # the exited ones). A fresh record is created exclusively, so the FIRST of
-                # two racing declares on one key atomically wins (check and create are one
-                # step). An existing record that names a DIFFERENT agent is another lane's
-                # live declaration on this shared key: overwriting it would silently
-                # re-attribute that lane's leases and flag it "RUNNING with no live lease"
-                # (Bf80dab81b4). Refuse either case instead of clobbering it.
-                d.mkdir(exist_ok=True)
-                tag = scope_marker(scope) + "\n" if scope else ""
-                try:
-                    atomic_write(f, agent + "\n" + tag, exclusive=True, fsync=False)
-                except FileExistsError:
-                    holder, _tags = _read(f)
-                    if holder and holder != agent:
-                        refused.append(f"{key} still identifies {holder!r}")
-                        continue
-                    replace_text(f, agent + "\n" + tag, fsync=False)
-            else:
-                # Withdrawing removes THIS caller's record only: on a shared key the record
-                # may be a DIFFERENT session's, and unlinking it is the same clobber through
-                # the delete path. The scope check a reader uses says whose it is (Bf80dab81b4).
-                if f.exists():
-                    _name, tags = _read(f)
-                    if tags and scope not in tags:
-                        refused.append(f"{key} still identifies {_name!r}")
-                        continue
-                f.unlink(missing_ok=True)
+            if why := _record(d / key, key, agent, scope):
+                refused.append(why)
     except OSError as exc:
         return f"not recorded for shell commands: {exc}"
     if refused:
