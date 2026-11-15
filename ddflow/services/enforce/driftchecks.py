@@ -61,6 +61,9 @@ class Drift:
     #: of the `behind` commits, those touching code (outside `[worktree].behind_ignore_globs`,
     #: the event log by default); None = not measured, read as `behind`.
     code_behind: int | None = None
+    #: every path a `behind` commit touched (deduped): the files `git merge <base>` would
+    #: write, so a local change to one is what makes that merge refuse a dirty index.
+    touched: tuple[str, ...] = ()
 
     @property
     def code(self) -> int | None:
@@ -78,7 +81,8 @@ def drift(repo: Path, here: Path, base: str = "", cfg: Config | None = None) -> 
     rulebooks changed there since the fork. Any checkout, the primary included: the
     primary ON the base branch is simply 0 behind. The calculation is `drift.measure`."""
     r = D.measure(repo, here, base, cfg=cfg, rulebooks=rulebooks())
-    return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind)
+    touched = tuple(sorted({p for c in r.commits for p in c.paths}))
+    return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind, touched)
 
 
 def _concludes_merge_of(here: Path, base: str) -> bool:
@@ -107,6 +111,33 @@ def _sync_remedy(item: str) -> str:
     """`    ddflow sync {item} --keep-local`, the stale-rules remedy: it names the item when
     ``here`` is its worktree (`ddflow sync <id>` works from anywhere), else is bare."""
     return f"    ddflow sync {item} --keep-local" if item else "    ddflow sync --keep-local"
+
+
+def _local_dirty(here: Path) -> set[str] | None:
+    """The paths whose working copy or index differs from HEAD -- the local state `git merge
+    <base>` refuses to overwrite -- plus the untracked files it would clobber. None when git
+    could not say, which is NEVER read as "clean": a dirty index we cannot see does not make
+    the merge possible."""
+    mod = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only", "HEAD")
+    new = W.git(here, "ls-files", "--others", "--exclude-standard")
+    if not mod.ok or not new.ok:
+        return None
+    return {p for p in (*mod.out.splitlines(), *new.out.splitlines()) if p}
+
+
+def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
+    """The local paths that keep `git merge <d.base>` from STARTING: uncommitted changes to
+    files the base changed since this branch forked (`d.touched`). Git refuses those before
+    judging the branch ("local changes would be overwritten by merge"), so the merge's dirty-
+    tree refusal and this block deadlock: committing them is the only path INTO the merge the
+    block names, and refusing it would make the refusal impossible to clear (B50609aa611).
+
+    () when git could not tell, which is never read as "the merge could start": the block
+    then stays, as a gate that refuses on missing evidence should."""
+    local = _local_dirty(here)
+    if not local or not d.touched:
+        return ()
+    return tuple(sorted(local & set(d.touched)))
 
 
 def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -> Verdict:
@@ -148,6 +179,22 @@ def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -
                 ]
             ),
         )
+    if policy == "block":
+        blocked = _merging_blocked(here, d)
+        if blocked:
+            return Verdict(
+                OK,
+                "\n".join(
+                    [
+                        *lines,
+                        "",
+                        "(warning only: this commit clears the change(s) to "
+                        f"{len(blocked)} path(s) that `git merge {shlex.quote(d.base)}` "
+                        "refuses to overwrite; once it lands, run the merge above, then "
+                        "re-read the rulebooks)",
+                    ]
+                ),
+            )
     return _verdict(policy, lines, "stale_rules")
 
 

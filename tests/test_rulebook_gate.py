@@ -478,3 +478,28 @@ def test_a_reclaimed_salvage_commit_is_not_blocked_for_stale_rules(repo):
     _land(wt, "src/work.py", "y = 2\n")
     code, msg = E.check_drift(repo, _cfg(), here=wt)
     assert code == 1 and "re-claimed" not in msg, msg
+
+
+def test_a_commit_that_frees_a_dirty_index_the_merge_refuses_to_overwrite_is_not_refused(forked):
+    """B50609aa611: the stale-rules block refused the very commit that clears the staged
+    work `git merge main` refuses to overwrite, so a committed WIP before the base merge
+    was impossible without bypassing the hook. A local change to a file the base ALSO
+    changed since the fork keeps `git merge main` from starting ("local changes would be
+    overwritten"), so committing it is the path INTO the merge the block names; that
+    commit must land with a warning, not a refusal. FAILS before the fix: code 1."""
+    repo, wt = forked
+    # The agent stages a file the base will also change, then main changes that same file
+    # AND a rulebook: stale rules, and a dirty index the merge refuses to overwrite.
+    _write(wt, "src/app.py", "x = 'feat'\n")
+    _git(wt, "add", "src/app.py")
+    _land(repo, "src/app.py", "x = 'main'\n")
+    _land(repo, "AGENTS.md", "# rules v2\n")
+    merge = _git(wt, "merge", "main")
+    assert merge.returncode != 0 and "overwritten" in merge.stdout + merge.stderr, (
+        "precondition: the dirty index must refuse the base merge"
+    )
+    code, msg = E.check_drift(repo, _cfg(), here=wt)
+    assert code == 0 and "warning only" in msg, msg
+    # ...and through the real hook the WIP commit lands, so the merge can then run.
+    r = _git(wt, "commit", "-m", "wip")
+    assert r.returncode == 0, f"the WIP that frees the merge was refused: {r.stderr}"
