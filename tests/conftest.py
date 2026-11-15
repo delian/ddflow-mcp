@@ -22,6 +22,10 @@ from ddflow.infra.log import EventLog
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
 
+# The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
+# inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
+pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
 
 @pytest.fixture(autouse=True)
 def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

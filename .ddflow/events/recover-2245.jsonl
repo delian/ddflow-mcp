@@ -1,0 +1,2 @@
+{"agent":"recover-2245","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"e38c9316666de1af2ce0f8009","kind":"ddflow.seen","lamport":208452,"schema":1,"subject":"ddflow","ts":"2026-11-15T22:51:44.683268Z"}
+{"agent":"recover-2245","data":{"by":"recover-2245","event":"eee3f461dd1c533244e0c30bd","holder":"recover-1920","note":"salvaged: already merged as 85d29704279b into main; worktree removed"},"id":"e1bbfde85cc2853d10f1db9dc","kind":"lease.released","lamport":208453,"schema":1,"subject":"DX-reviewer-failover","ts":"2026-11-15T22:51:44.772568Z"}
