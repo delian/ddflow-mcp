@@ -87,10 +87,15 @@ _OTHER_NAMED = 3
 
 
 def dirty_files_note(repo: Path) -> str:
-    """The end-of-run note to a finished agent whose working tree still holds files no door
-    commits (its config edits): names them and the exact command to commit them, or "" when
-    there are none. A git refusal is a note, never "". The command is scoped to the listed
-    paths, never `git add -A`: a bare add would stage another agent's shard or edit."""
+    """The end-of-run note a finished agent sees when the primary working tree still holds
+    files no door commits (its config edits, whatever agent left them): names each file and
+    the exact command to commit it, or "" when there are none. A git refusal is a note, never
+    "".
+
+    It WARNS, it never commits: who left a shared primary file dirty is not known here (a
+    `.ddflow/config.toml` edit has no owner), so the note names the working tree's dirt and
+    the command to commit IT, scoped to exactly those paths -- never `git add -A`, which
+    would also stage a path outside the list (another agent's shard, a tag not shown)."""
     listed = dirty_other(repo)
     if listed is None:
         return "could not tell whether the working tree holds uncommitted files: git status failed"
