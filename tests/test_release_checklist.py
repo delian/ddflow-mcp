@@ -28,7 +28,7 @@ REQUIRED_MARKERS = (
     (r"\bcompany bundle\b", "4"),  # 4 company admin persona is IN 1.0
     (r"\bport\b", "5"),  # 5 every dependency behind a port
     (r"\bthree harnesses\b", "6"),  # 6 harness contract as data
-    (r"\bunder 20\b", "7"),  # 7 open bugs numeric bound
+    (r"\bunder\s+20(?![\d,])", "7"),  # 7 open bugs numeric bound
     (r"\b24 h\b", "7"),  # 7 no crashed worktree older than
     (r"\bper mode\b", "8"),  # 8 remote operation documented per mode
 )
