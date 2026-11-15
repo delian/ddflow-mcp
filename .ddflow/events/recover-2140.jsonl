@@ -1,0 +1,2 @@
+{"agent":"recover-2140","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"e629ff050340fa21d144afcdc","kind":"ddflow.seen","lamport":208072,"schema":1,"subject":"ddflow","ts":"2026-11-15T21:25:31.077632Z"}
+{"agent":"recover-2140","data":{"by":"recover-2140","event":"e30dfb8afc105df3860d8b6d2","holder":"recover-1900","note":"salvaged"},"id":"eeb5aef1a9a7fce2372029785","kind":"lease.released","lamport":208073,"schema":1,"subject":"B189","ts":"2026-11-15T21:25:31.184236Z"}
