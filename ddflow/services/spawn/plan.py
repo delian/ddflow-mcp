@@ -49,6 +49,7 @@ class Spec:
     worktree: str = "new"  #: new | adopt | none
     task: str = ""  #: free text added to the item's brief (the whole brief without an item)
     depth: int = 0  #: how deep the caller itself is (0 = the top; a spawned worker is 1)
+    master: str = ""  #: the caller's harness as the caller wrote it ("" = not given: auto)
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class Inputs:
     budget_ceiling: float
     master_run_with: str = ""
     worker_known: bool = True
+    brief_problem: str = ""  #: why the item's lane brief could not be rendered, "" = it was
 
 
 @dataclass
@@ -133,6 +135,7 @@ def _again(spec: Spec, **change: Any) -> str:
     """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
     parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
     given = {
+        "master": spec.master,
         "model": spec.model,
         "route": spec.route,
         "effort": spec.effort,
@@ -219,6 +222,14 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
         )
     if spec.item and inp.item is None:
         _refuse(p, "item_unknown", f"no item {spec.item!r}", "ddflow list")
+    if inp.brief_problem:
+        _refuse(
+            p,
+            "brief_failed",
+            f"the lane brief for {spec.item!r} could not be rendered: {inp.brief_problem}",
+            f"ddflow brief --for-agent {agent_name(spec)} {spec.item}  (read why), then repeat "
+            f"{_again(spec)}",
+        )
     if spec.worktree == "adopt" and not (inp.item and inp.item.worktree):
         _refuse(
             p,
@@ -244,7 +255,11 @@ def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
         )
     if profile and profile not in f.permissions:
         have = list(f.permissions)
-        from_knob = not spec.permissions
+        from_knob = not spec.permissions or (
+            inp.spawn.default_profile not in ("", spec.permissions)
+            and inp.spawn.default_profile not in f.permissions
+            and not have
+        )
         nxt = (
             f"ddflow config spawn.default_profile {have[0] if have else shlex.quote('')}  "
             "(the profile comes from that knob), or pass --permissions"
@@ -338,7 +353,7 @@ def _consider(spec: Spec, inp: Inputs) -> list[dict[str, Any]]:
                     "why": "headless argv known" if ok else f"no headless facts for {spec.worker}",
                 }
             )
-        else:
+        elif r == "manual":
             out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
     return out
 
@@ -385,8 +400,13 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
                 "why": "no descriptor [headless] and no spawn facts: a printed brief only",
             }
         )
-        for what, asked in (("effort", spec.effort), ("permissions profile", spec.permissions)):
-            if asked:
+        for what, asked in (
+            ("effort", spec.effort),
+            ("permissions profile", spec.permissions or inp.spawn.default_profile),
+            ("model", model),
+            ("budget cap", spec.budget_usd),
+        ):
+            if asked not in ("", None):
                 add({"fact": f"{what} {asked!r} for {spec.worker}", "why": "no facts: not passed"})
         return
     for s in f.unverified:

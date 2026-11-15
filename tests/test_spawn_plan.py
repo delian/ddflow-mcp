@@ -438,7 +438,7 @@ def test_the_unverified_budget_line_follows_the_budget_flag_not_the_table_text()
     assert got.budget_flag and not any("no budget flag" in u for u in got.unverified)
 
 
-def test_the_remote_key_is_unverified_even_for_a_worker_with_no_facts():
+def test_the_remote_key_is_unverified_for_a_worker_with_facts():
     route = P.RouteInfo(id="x", model_arg="p/m", key_env="FOO_KEY", key_ok=False)
     plan = P.plan(
         _spec("codex", route="x"),
@@ -454,3 +454,36 @@ def test_the_worker_guard_sees_a_binary_followed_by_a_shell_metacharacter():
     assert (
         named.search("kilo; true") and named.search("sh -c (claude)") and not named.search("kilox")
     )
+
+
+def test_a_failed_lane_brief_is_a_refusal_with_its_reason_not_an_empty_brief():
+    plan = P.plan(
+        _spec("kilo"),
+        _inputs("kilo", item=P.ItemInfo("X1", ""), brief="", brief_problem="the renderer refused"),
+    )
+    r = plan.refused[0]
+    assert r["code"] == "brief_failed" and "the renderer refused" in r["reason"]
+
+
+def test_the_next_call_keeps_an_explicit_master():
+    plan = P.plan(_spec("claude", master="claude", permissions="bad"), _inputs("claude"))
+    assert "--master claude" in plan.refused[0]["next"]
+
+
+def test_an_unknown_route_order_entry_is_never_chosen():
+    cfg = SpawnConfig(route_order=["other", "manual"])
+    plan = P.plan(_spec("claude"), _inputs("claude", master="kilo", spawn=cfg))
+    assert plan.route == "manual"
+
+
+def test_a_no_facts_plan_lists_the_model_and_the_budget_it_cannot_pass():
+    cfg = SpawnConfig(route_order=["manual"], require_budget_cap=False)
+    plan = P.plan(_spec("codex", budget_usd=1.0), _inputs("codex", facts=None, spawn=cfg))
+    facts = " ".join(u["fact"] for u in plan.unverified)
+    assert "model" in facts and "budget cap" in facts
+
+
+def test_the_cut_reports_what_it_really_hid():
+    from ddflow.services.spawn import render as R
+
+    assert R._cut("a  b", 2) == "a ... [3 more]"

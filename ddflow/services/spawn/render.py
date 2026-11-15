@@ -8,9 +8,10 @@ from typing import Any
 def _cut(text: str, limit: int) -> str:
     if limit <= 0:
         return ""
-    return (
-        text if len(text) <= limit else text[:limit].rstrip() + f" ... [{len(text) - limit} more]"
-    )
+    if len(text) <= limit:
+        return text
+    kept = text[:limit].rstrip()
+    return kept + f" ... [{len(text) - len(kept)} more]"
 
 
 def refusals(plan: dict[str, Any]) -> str:
@@ -41,7 +42,7 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         c = ins["native_call"]
         lines += [f"make this call from your session: {c['tool']}"]
         lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
-    elif ins.get("manual_brief") is not None:
+    elif ins.get("manual_brief"):
         lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
     if plan["claim"]:
         lines.append(f"worker claims first: {' '.join(plan['claim']['argv'])}")
@@ -63,7 +64,7 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     lines.append(f"identity: DDFLOW_AGENT={plan['identity']['agent']}")
     lines += [f"note: {n}" for n in plan["notes"]]
     lines += [f"unverified: {u['fact']} ({u['why']})" for u in plan["unverified"]]
-    manual = ins.get("manual_brief") is not None
+    manual = bool(ins.get("manual_brief"))
     if not manual and plan["brief"] and (shown := _cut(plan["brief"], brief_chars)):
         lines += ["brief:", shown]
     return "\n".join(lines)

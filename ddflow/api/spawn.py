@@ -58,23 +58,29 @@ def _route(repo: Path, spec: P.Spec) -> P.RouteInfo | None:
     return P.RouteInfo(spec.route, E.model_arg(ep), ep.api_key_env, key_ok)
 
 
-def _item_and_brief(repo: Path, st: Any, spec: P.Spec, agent: str) -> tuple[P.ItemInfo | None, str]:
+def _item_and_brief(
+    repo: Path, st: Any, spec: P.Spec, agent: str
+) -> tuple[P.ItemInfo | None, str, str]:
+    """(the item, its lane brief, why the brief could not be rendered or "")."""
     if not spec.item:
-        return None, spec.task
+        return None, spec.task, ""
     it = st.items.get(spec.item)
     if it is None or it.removed:
-        return None, spec.task
+        return None, spec.task, ""
     got = agent_brief(
         repo, item=spec.item, for_agent=P.agent_name(spec), note=spec.task, agent=agent
     )
-    return P.ItemInfo(spec.item, it.worktree or ""), ("" if got.exit else got.data.get("brief", ""))
+    item = P.ItemInfo(spec.item, it.worktree or "")
+    if got.exit:
+        return item, "", got.reason or "the brief renderer refused"
+    return item, got.data.get("brief", ""), ""
 
 
 def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> P.Inputs:
     _log, cfg, st = _load(repo, agent)
     who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
-    item, brief = _item_and_brief(repo, st, spec, agent)
+    item, brief, why = _item_and_brief(repo, st, spec, agent)
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),
@@ -89,6 +95,7 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
         budget_ceiling=cfg.swarm.launch_max_budget_usd,
         master_run_with=F.run_with(who) if who else "",
         worker_known=F.known(spec.worker),
+        brief_problem=why,
     )
 
 
@@ -119,8 +126,9 @@ def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
             plan=None,
             text=f"spawn only plans yet; next call: {nxt}",
         )
+    given = "" if master in ("", AUTO) else master
     spec = P.Spec(
-        worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth
+        worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth, given
     )
     inp = _inputs(Path(repo), spec, master, remote, agent)
     plan_ = P.plan(spec, inp)
