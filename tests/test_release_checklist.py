@@ -1,9 +1,11 @@
 """Release 1.0 is a testable acceptance checklist (`docs/ddflow/release-1.0.md`).
 
 The falsifier for the definition is "an item of the checklist is not testable"
-(D-scope-focus-2026-11 item 7). This test holds that falsifier: every checklist row must
-carry a measurable criterion and every repo artifact it names must exist, so a vague or
-dangling item fails here instead of shipping in a release that cannot itself be verified.
+(D-scope-focus-2026-11 item 7). This test holds that falsifier three ways: every checklist
+row must carry a measurable criterion, every repo artifact it names must exist, and the
+checklist rows themselves — not the surrounding prose — must name each of the decision's
+eight items and the company admin persona. A vague or dangling item fails here instead of
+shipping in a release that cannot itself be verified.
 """
 
 from __future__ import annotations
@@ -14,24 +16,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "ddflow" / "release-1.0.md"
 
-#: The eight items release 1.0 must name, one marker phrase each (decision D-scope-focus-2026-11).
+#: The items release 1.0 must name in the checklist rows (decision D-scope-focus-2026-11 item 7).
 REQUIRED_MARKERS = (
-    "30 min",  # install + first task
-    "20 min",  # median gate time
-    "5%",  # forced completions
-    "2 s",  # reads at 1M events
-    "company bundle",  # company admin persona is IN 1.0
-    "port",  # every dependency behind a port
-    "three harnesses",  # harness contract as data
-    "24 h",  # crashed worktree age
-    "per mode",  # remote operation documented per mode
+    "30 min",  # 1 install + first task
+    "20 min",  # 2 median gate time
+    "5%",  # 2 forced completions
+    "2 s",  # 3 reads at 1M events
+    "1M events",  # 3
+    "company bundle",  # 4 company admin persona is IN 1.0
+    "port",  # 5 every dependency behind a port
+    "three harnesses",  # 6 harness contract as data
+    "open bugs",  # 7 under 20
+    "24 h",  # 7 no crashed worktree older than
+    "per mode",  # 8 remote operation documented per mode
 )
 
-#: A measurable criterion: a quantity with a unit, or a modest set of boolean probes.
+#: A measurable criterion: a quantity with a unit, a bounded comparison, or a boolean probe.
 _QUANTITY = re.compile(
-    r"(?:\d+\s*(?:min|s\b|%|M\b|hours?|days?|events))"
-    r"|(?:under\s+30\b|fewer than|at least three|faster than|every|one layer|three-valued"
-    r"|written down)"
+    r"\d[\d,]*(?:\s*(?:min|s\b|%|M\b|h\b|hours?|days?|events))"
+    r"|(?:under\s+\d|at\s+most\s+\d|at\s+least\s+(?:\d+|three)|fewer\s+than\s+\d+)"
+    r"|(?:every\s|each\s|per mode|one layer|three-valued|written down|three harnesses"
+    r"|open bugs)"
 )
 
 #: A repo artifact token: a path under a top-level dir ending in a code/doc extension or `/`.
@@ -71,6 +76,10 @@ def _artifacts(cell: str) -> list[str]:
     return out
 
 
+def _criteria(text: str) -> str:
+    return " ".join(c for _n, c, _v in _checklist_rows(text))
+
+
 def test_the_checklist_has_eight_testable_items():
     text = DOC.read_text("utf-8")
 
@@ -93,11 +102,14 @@ def test_every_named_artifact_exists():
             assert (ROOT / art).exists(), f"item {num}: named artifact does not exist: {art}"
 
 
-def test_the_checklist_names_each_decision_item_and_the_company_admin_persona():
+def test_the_checklist_rows_name_each_decision_item_and_the_company_admin_persona():
     text = DOC.read_text("utf-8")
-    criteria = " ".join(c for _n, c, _v in _checklist_rows(text))
+    criteria = _criteria(text)
     for marker in REQUIRED_MARKERS:
-        assert marker in text, f"checklist does not name release item marker {marker!r}"
-    # The company admin persona is IN 1.0, not deferred.
-    assert "company admin persona" in text
+        assert marker in criteria, (
+            f"checklist rows do not name release item marker {marker!r}: {criteria!r}"
+        )
+    # The company admin persona is IN 1.0, and it is an acceptance row, not deferred prose.
+    assert "company admin persona" in criteria
+    # No GUI or board.
     assert "No GUI and no board" in text
