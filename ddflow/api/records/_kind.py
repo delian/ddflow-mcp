@@ -183,10 +183,7 @@ class RecordKind:
         wanted = {self.title, *self.text, *self.columns, *self.filters}
         if missing := sorted(wanted - set(names)):
             raise ValueError(f"record kind {self.name!r}: no such field(s) {', '.join(missing)}")
-        if bad := [v for v in (*self.verbs, *self.ops, *self.declined) if v not in VERBS]:
-            raise ValueError(f"record kind {self.name!r}: unknown verb {bad[0]!r}")
-        if bad := [v for v in self.operator_only if v not in self.verbs]:
-            raise ValueError(f"record kind {self.name!r}: operator_only {bad[0]!r} is not offered")
+        self._check_verbs()
         self._check_declarations(set(names))
         if self.rules is not None and (
             bad := self.rules.declaration_problems(
@@ -194,12 +191,20 @@ class RecordKind:
             )
         ):
             raise ValueError(f"record kind {self.name!r}: {bad[0]}")
+        if not self.ops and self.def_kind not in D.DEF_KINDS:
+            raise ValueError(f"record kind {self.name!r}: {self.def_kind!r} is not a def kind")
+
+    def _check_verbs(self) -> None:
+        """Every verb named by ``verbs``, ``ops``, ``declined`` and ``operator_only`` is a real
+        verb; an ``ops`` verb is one the kind offers; an ``operator_only`` verb is offered."""
+        if bad := [v for v in (*self.verbs, *self.ops, *self.declined) if v not in VERBS]:
+            raise ValueError(f"record kind {self.name!r}: unknown verb {bad[0]!r}")
+        if bad := [v for v in self.operator_only if v not in self.verbs]:
+            raise ValueError(f"record kind {self.name!r}: operator_only {bad[0]!r} is not offered")
         if self.ops and not self.ops.keys() <= set(self.verbs):
             raise ValueError(f"record kind {self.name!r}: ops for a verb that is not offered")
         if bad := [v for v, why in self.declined.items() if not str(why).strip()]:
             raise ValueError(f"record kind {self.name!r}: declining {bad[0]!r} needs a reason")
-        if not self.ops and self.def_kind not in D.DEF_KINDS:
-            raise ValueError(f"record kind {self.name!r}: {self.def_kind!r} is not a def kind")
 
     def _check_declarations(self, names: set[str]) -> None:
         """A name in ``applies``, ``export`` or ``feed`` that is not a field (or ``id`` /
