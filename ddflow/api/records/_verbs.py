@@ -389,9 +389,9 @@ def record_remove(
     if (rec := _exists(st, kind, rid)) is not None:
         if (refusal := _readonly(kind, rec, "remove")) is not None:
             return refusal
-        # a remove keeps the fields (it retires the record), so a FIELD-level hook answers ""
-        # unless its fields change; the hook is still consulted so the write path stamps it.
-        weakening = _weakening(kind, rec.fields, rec.fields, agent)
+        # a remove retires the record: the post-remove state is gone, so the hook compares the
+        # fields against an empty mapping and can flag "enforcement removed" if it chooses.
+        weakening = _weakening(kind, rec.fields, {}, agent)
     return _as(
         DEFS.def_retire(repo, kind.def_kind, rid, reason=reason, weakening=weakening, agent=agent),
         kind,
