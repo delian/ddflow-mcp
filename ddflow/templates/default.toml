@@ -319,6 +319,7 @@ forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --
 allowed_commands = ["ddflow review --force --reason"]
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
+refresh_on_upgrade = "propose"
 
 [ids]
 bug = "{prefix}{hash}"
