@@ -107,9 +107,7 @@ def dirty_files_note(repo: Path) -> str:
         return "could not tell whether the working tree holds uncommitted files: git status failed"
     if not listed:
         return ""
-    named = ", ".join(listed[:_OTHER_NAMED]) + (
-        ", ..." if len(listed) > _OTHER_NAMED else ""
-    )
+    named = ", ".join(listed[:_OTHER_NAMED]) + (", ..." if len(listed) > _OTHER_NAMED else "")
     # `:(literal)` before each path stops git's pathspec magic, so a file named with a glob
     # char (`.ddflow/events*`) is not expanded to match another path (a shard) the note lists.
     add = " ".join(shlex.quote(f":(literal){p}") for p in listed)

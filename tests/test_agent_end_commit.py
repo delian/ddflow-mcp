@@ -78,7 +78,7 @@ def test_a_fixture_agent_that_stops_mid_way_commits_its_shard_and_names_its_dirt
 def test_dirty_other_does_not_count_the_event_shards(repo):
     from ddflow.services import eventcommit as EC
 
-    agent = _fixture_agent(repo)
+    _fixture_agent(repo)
     other = EC.dirty_other(repo)
     assert other == [".ddflow/config.toml"], other
     assert not any(p.startswith(".ddflow/events/") for p in other)
