@@ -63,9 +63,10 @@ def test_bug_search_is_case_insensitive(repo):
 
 
 def test_bug_search_matches_scope_globs_and_tags(repo):
-    """The fields `--match` never reads: a tag-only and a glob-only term both match, each
-    row saying which fields held the needle."""
+    """The fields `--match` never reads: a tag-only, a glob-only and a scope-only term all
+    match, each row saying which fields held the needle."""
     _seed(repo)
+
     code, out, err = run_cli(repo, "bug", "search", "flaky", "--json")
     assert code == 0, (out, err)
     b1 = next(r for r in json.loads(out)["rows"] if r["id"] == "B1")
@@ -75,6 +76,14 @@ def test_bug_search_matches_scope_globs_and_tags(repo):
     assert code == 0, (out, err)
     b1 = next(r for r in json.loads(out)["rows"] if r["id"] == "B1")
     assert "globs" in b1["matched"]
+
+    # scope-only: "project" is B2's default scope, and is in none of B1's fields
+    # (B1 is filed --scope ddflow and its globs spell only the runner path).
+    code, out, err = run_cli(repo, "bug", "search", "project", "--json")
+    assert code == 0, (out, err)
+    b2 = next(r for r in json.loads(out)["rows"] if r["id"] == "B2")
+    assert "scope" in b2["matched"]
+    assert "B1" not in [r["id"] for r in json.loads(out)["rows"]]
 
 
 def test_bug_search_returns_an_empty_answer_when_no_bug_matches(repo):
@@ -90,10 +99,10 @@ def test_bug_search_returns_an_empty_answer_when_no_bug_matches(repo):
     assert body["rows"] == []
 
 
-def test_bug_search_normalizes_field_whitespace_like_the_needle():
+def test_bug_search_resolves_whitespace_the_same_way_in_needle_and_fields():
     """The NEEDLE is whitespace-normalized (`" ".join(text.split())`); each field must be
-    too, or a text whose words span a newline/several spaces is missed (rubber_duck LOW).
-    `bug found` normalizes a summary at filing, so the helper is exercised directly."""
+    too, or a text whose words span a newline/several spaces is missed. `bug found`
+    normalizes a summary at filing, so the helper is exercised directly."""
     from types import SimpleNamespace as _NS
 
     from ddflow.api.knowledge.bug_list import _bug_search_matched
