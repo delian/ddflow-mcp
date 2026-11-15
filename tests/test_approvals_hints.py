@@ -202,6 +202,13 @@ def test_a_route_that_already_names_a_repo_is_not_given_a_second_one():
     assert text.count("--repo") == 1 and "--repo /already/named" in text
 
 
+def test_a_repo_root_containing_a_backslash_is_not_mangled_by_re_sub():
+    """`re.sub` would read a backslash-bearing replacement for escapes; a repo root with a
+    backslash must reach the command as its literal text, never as `\b`/`\r`/`\1`."""
+    text = H._name_repo(f"`ddflow approvals ask {GOOD}`", Path(r"C:\repo"))
+    assert r"C:\repo" in text and "\b" not in text
+
+
 def test_an_unreadable_shipped_template_falls_back_to_the_code_text(monkeypatch):
     def boom(*a, **k):
         raise OSError("gone")

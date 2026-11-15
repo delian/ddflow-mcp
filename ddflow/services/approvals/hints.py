@@ -67,7 +67,10 @@ def _name_repo(text: str, repo: Path | str) -> str:
     the validated template; it is still shell-quoted, because a root containing a space or a
     shell metacharacter must not split the copyable command into extra arguments. A command
     that already names a ``--repo`` is left as it is rather than given a second one."""
-    return _CMD.sub(f"`ddflow --repo {shlex.quote(str(repo))} ", text)
+    quoted = shlex.quote(str(repo))
+    # A callable replacement: a string here would be read by `re.sub` for ``\g``/``\1``/
+    # backslash escapes, and a repo root containing a backslash would corrupt the command.
+    return _CMD.sub(lambda _m: f"`ddflow --repo {quoted} ", text)
 
 
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever
