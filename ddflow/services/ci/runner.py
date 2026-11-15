@@ -31,6 +31,7 @@ from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from .owner_watchdog import owner_env
 from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
 from .scratch import merge_tree
 from .shell import scope_to_diff, tool_missing
@@ -262,7 +263,14 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    env_extra = {**_merged_range_env(repo, changed_from), **(extra_env or {})}
+    # The suite-side watchdog handoff: every test stage gets the owner pid and the OVERALL
+    # deadline (start + budget), so a pytest session ends when its run is gone or over even
+    # where this process's own timeout could not reach it (DX-ci-suite-owner-watchdog).
+    env_extra = {
+        **_merged_range_env(repo, changed_from),
+        **(extra_env or {}),
+        **owner_env(CLOCK.monotonic() + budget),
+    }
 
     def plan(tree):
         return _plan(
