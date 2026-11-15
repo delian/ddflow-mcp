@@ -597,9 +597,9 @@ def hook_items(repo: Path, cfg: Config | None = None) -> list[dict[str, Any]]:
                 {
                     "category": "hooks",
                     "id": f"hooks:stale:{h.agent}:{h.name}",
-                    "summary": f"{h.agent} {h.event} hook is older than ddflow "
-                    f"{running_version()}: `hooks {h.run or h.name}` is the one every agent "
-                    "shares",
+                    "summary": f"{h.agent} {h.event} hook predates the running ddflow "
+                    f"({running_version()}): its stamp or command line is older; "
+                    f"`hooks {h.run or h.name}` is the form every agent shares",
                     "paths": [h.file],
                     "action": AGENT,
                     "fix": f"ddflow hooks install {h.flag}",
