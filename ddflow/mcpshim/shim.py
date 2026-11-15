@@ -1,0 +1,395 @@
+"""The `ddflow-mcp` shim (SU-shim): holds the client's stdio connection while a worker serves it.
+
+    ddflow-mcp [--repo PATH] [--version]            (DDFLOW_MCP_SHIM=0: the previous in-process entry)
+
+The shim is stdlib only (plus `ddflow.mcpshim` and the package version) and small on purpose: it
+owns line framing, JSON-RPC routing and the worker child, so a worker can die or be replaced
+under a live connection. It answers `ping` itself, and `initialize`, `tools/list` and
+`prompts/list` from the interface snapshot (`mcpshim.snapshot`) when that is fresh, written for
+this client and the newest protocol, without starting a worker. Everything else is forwarded to
+a worker over `mcpshim.proto` frames with the connection's state attached; the client's JSON-RPC
+id rides inside the message untouched and only the frame id is the shim's own, so ids can never
+collide. A worker that exits, hangs at its hello, speaks another protocol major or sends an
+oversize line costs the calls it was serving a TYPED error (`error.data.ddflow.code`), never the
+connection; restarts are bounded by `restart_max` per `restart_window_s`.
+
+Limits come from the snapshot's `limits` (the worker writes the `[mcp]` knobs there), clamped to
+`CEILINGS`; `DEFAULTS` are only the fallback before any snapshot exists. Nothing a client or a
+worker sends is ever written to the log: it says what happened, never what was in the message.
+Modern-era (`_meta` protocol version) requests and `server/discover` always go to the worker.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from .. import __version__
+from . import proto as WP
+from . import snapshot as S
+from .child import Worker
+from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
+from .wire import (  # noqa: F401
+    INCOMPATIBLE,
+    OVERSIZE_PENDING,
+    WORKER_LOST,
+    WORKER_UNAVAILABLE,
+    discard_line,
+    fail,
+    find_repo,
+    log,
+    lost,
+    read_line,
+)
+
+FALLBACK_ENV = "DDFLOW_MCP_SHIM"  # "0": run the previous entry (`ddflow.surfaces.mcp`) instead
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+class Shim:
+    def __init__(
+        self,
+        repo: Path,
+        worker_argv: list[str],
+        *,
+        limits: Mapping[str, Any] | None = None,
+        env: Mapping[str, str] | None = None,
+        called_from: Path | None = None,
+    ):
+        self.repo, self.argv, self.env = Path(repo), worker_argv, env
+        self.lim = {**DEFAULTS, **clamp(dict(limits or {}))}
+        self.called_from = Path(called_from) if called_from else self.repo
+        self.lock = threading.RLock()
+        self.cv = threading.Condition(self.lock)
+        self.spawn_lock = threading.Lock()
+        self.out_lock = threading.Lock()
+        self.out: Any = None
+        self.gone = False
+        self.worker: Worker | None = None
+        self.starts: deque[float] = deque()
+        self.fatal: dict[str, Any] | None = None  # sticky: the worker's protocol is not ours
+        self.pending: dict[int, tuple[Any, bool, str, Worker]] = {}
+        self.next_rid = 1
+        self.protocol = ""
+        self.client_info: dict[str, str] = {}
+        self.snapshot: dict[str, Any] | None = None
+
+    # -- the client side ---------------------------------------------------------------------------
+
+    def write(self, obj: dict[str, Any]) -> None:
+        with self.out_lock:
+            if self.gone:
+                return
+            try:
+                try:
+                    text = json.dumps(obj, separators=(",", ":"), allow_nan=False)
+                except ValueError:  # NaN or Infinity cannot be said in JSON: say that instead
+                    rid = obj.get("id")
+                    rid = None if isinstance(rid, float) and not math.isfinite(rid) else rid
+                    text = json.dumps(fail(rid, -32603, "unencodable reply", "unencodable"))
+                self.out.write(text + "\n")
+                self.out.flush()
+            except (OSError, ValueError):
+                self.gone = True
+
+    def run(self, stdin: Any, stdout: Any) -> int:
+        self.out = stdout
+        try:
+            while not self.gone:
+                line, big = read_line(stdin, self.lim["max_line_bytes"])
+                if line is None:
+                    break
+                if big:  # say so at once, then skip the rest of that line
+                    self.write(fail(None, -32600, "frame too large", "frame_too_large"))
+                    if big == OVERSIZE_PENDING:
+                        discard_line(stdin)
+                elif line.strip():
+                    try:
+                        self.handle(line)
+                    except Exception as exc:  # never the connection: say what kind, not what
+                        log(f"internal error ({type(exc).__name__})")
+        finally:
+            self.shutdown()
+        return 0
+
+    def decode(self, line: str) -> dict[str, Any] | None:
+        """The request or notification in `line`, or None (a refusal was written if one is owed)."""
+        try:
+            msg = json.loads(line, parse_constant=_no_constant)
+        except (ValueError, RecursionError):
+            self.write(fail(None, -32700, "parse error", "parse_error"))
+            return None
+        if isinstance(msg, dict) and isinstance(msg.get("method"), str):
+            rid = msg.get("id")
+            if "id" not in msg or not (
+                isinstance(rid, (dict, list, bool))
+                or (isinstance(rid, float) and not math.isfinite(rid))
+            ):
+                return msg
+            self.write(fail(None, -32600, "invalid request id", "invalid_request"))
+        elif not (isinstance(msg, dict) and ("result" in msg or "error" in msg)):
+            self.write(fail(None, -32600, "invalid request", "invalid_request"))
+        return None  # (a client's own answer is dropped: this server asks it nothing)
+
+    def handle(self, line: str) -> None:
+        msg = self.decode(line)
+        if msg is None:
+            return
+        try:
+            self.route(msg)
+        except Exception as exc:  # the caller is owed an answer: say what kind, never what
+            log(f"internal error ({type(exc).__name__})")
+            if "id" in msg:
+                self.write(fail(msg["id"], -32603, "internal error in the ddflow shim", "internal"))
+
+    def route(self, msg: dict[str, Any]) -> None:
+        method, has_id, cid, params = msg["method"], "id" in msg, msg.get("id"), msg.get("params")
+        meta = params.get("_meta") if isinstance(params, dict) else None
+        modern = isinstance(meta, dict) and META_VERSION in meta
+        if method in ("notifications/cancelled", "notifications/initialized") and not has_id:
+            return self.cancel(params) if method.endswith("cancelled") else None
+        if method == "ping" and has_id:
+            return self.write({"jsonrpc": "2.0", "id": cid, "result": {}})
+        if method == "initialize" and has_id and isinstance(params, dict) and not modern:
+            return self.initialize(msg, params)
+        if method in ("tools/list", "prompts/list") and has_id and self.snapshot and not modern:
+            reply = S.tools_list_result if method == "tools/list" else S.prompts_list_result
+            return self.write({"jsonrpc": "2.0", "id": cid, "result": reply(self.snapshot)})
+        self.forward(msg, cid, has_id, method)
+
+    def cancel(self, params: Any) -> None:
+        """The client cancelled a request: its late answer is not sent (the worker runs on)."""
+        want = params.get("requestId") if isinstance(params, dict) else None
+        with self.lock:
+            for rid, (cid, has_id, _m, _w) in list(self.pending.items()):
+                if has_id and cid == want and not isinstance(want, bool):
+                    self.pending[rid] = (cid, False, _m, _w)  # answered by nobody
+
+    def initialize(self, msg: dict[str, Any], params: dict[str, Any]) -> None:
+        info = params.get("clientInfo")
+        self.client_info = {
+            k: v[:200]
+            for k, v in (info if isinstance(info, dict) else {}).items()
+            if k in ("name", "version", "title") and isinstance(v, str)
+        }
+        self.snapshot = None
+        want = params.get("protocolVersion")
+        data = self.servable(want)
+        if data is None:
+            return self.forward(msg, msg["id"], True, "initialize")
+        self.snapshot = data
+        reply = S.initialize_result(data, want)
+        self.protocol = reply["protocolVersion"]
+        self.write({"jsonrpc": "2.0", "id": msg["id"], "result": reply})
+
+    def servable(self, want: Any) -> dict[str, Any] | None:
+        """The snapshot this connection may be answered from, or None (ask a worker)."""
+        data = S.read(self.repo)
+        if data is None or not S.fresh(data, __version__):
+            return None
+        name = self.client_info.get("name", "")
+        if not name or data.get("client") != name:
+            return None  # the tier (and so the tool list) was chosen for another client
+        age_cap = {**self.lim, **clamp(data.get("limits"))}["init_max_age_s"]
+        written = data.get("written_at")
+        if isinstance(written, bool) or not isinstance(written, (int, float)):
+            return None
+        if age_cap <= 0 or not 0 <= time.time() - written <= age_cap:
+            return None
+        # `tools` were built for the newest protocol: a connection on an older one asks a worker.
+        return (
+            data
+            if S.initialize_result(data, want)["protocolVersion"] == data["protocols"][0]
+            else None
+        )
+
+    # -- the worker side ----------------------------------------------------------------------------
+
+    def ensure_worker(self) -> tuple[Worker | None, dict[str, Any] | None]:
+        """A ready worker, or `(None, (code, message, ddflow code, extras))` as a typed error."""
+        with self.spawn_lock:
+            if self.fatal:
+                return None, self.fatal
+            w = self.worker
+            if w is not None and not w.dead:
+                return w, None
+            now = time.monotonic()
+            while self.starts and now - self.starts[0] > self.lim["restart_window_s"]:
+                self.starts.popleft()
+            if len(self.starts) >= self.lim["restart_max"] + 1:
+                return None, fail(
+                    None,
+                    WORKER_UNAVAILABLE,
+                    "ddflow's worker keeps stopping, so it is not restarted again for now: "
+                    "retry later or restart your agent",
+                    "worker_unavailable",
+                    retry=False,
+                )
+            self.starts.append(now)
+            try:
+                w = Worker(self, self.argv, self.env)
+            except OSError as exc:
+                log(f"could not start a worker ({type(exc).__name__})")
+                return None, fail(
+                    None,
+                    WORKER_UNAVAILABLE,
+                    "ddflow's worker could not be started",
+                    "worker_unavailable",
+                    retry=False,
+                )
+            log("worker started")
+            with self.lock:
+                self.worker = w
+            w.send(WP.hello())
+            if not w.ready.wait(self.lim["hello_timeout_s"]) or w.dead:
+                w.kill()
+                return None, fail(
+                    None,
+                    WORKER_UNAVAILABLE,
+                    "ddflow's worker did not become ready: retry the call",
+                    "worker_unavailable",
+                    retry=True,
+                )
+            if w.worker_proto != WP.PROTO_MAJOR:
+                w.kill()
+                self.fatal = fail(
+                    None,
+                    INCOMPATIBLE,
+                    "ddflow was upgraded under this session and its worker speaks another "
+                    "protocol: restart your agent",
+                    "incompatible_worker_proto",
+                    restart_agent=True,
+                )
+                return None, self.fatal
+            return w, None
+
+    def conn(self) -> dict[str, Any]:
+        return {
+            "protocol": self.protocol,
+            "client_info": dict(self.client_info),
+            "agent": "",
+            "called_from": str(self.called_from),
+        }
+
+    def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
+        w, bad = self.ensure_worker()
+        if bad is not None:
+            if has_id:
+                self.write({**bad, "id": cid})
+            return
+        with self.lock:
+            if w.dead:  # it died between `ensure_worker` and here: nobody will answer
+                if has_id:
+                    self.write(lost(cid))
+                return
+            rid, self.next_rid = self.next_rid, self.next_rid + 1
+            self.pending[rid] = (cid, has_id, method, w)
+        if not w.send(WP.request(rid, msg, self.conn())):
+            w.kill()  # its reader sees EOF and answers whatever is pending
+
+    def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
+        kind = frame["t"]
+        if kind == "hello":
+            w.worker_proto = frame.get("worker_proto")
+            w.ready.set()
+        elif kind == "note":
+            msg = frame["msg"]
+            if isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
+                self.write(msg)
+            else:
+                log("dropped a worker note that was not a notification")
+        elif kind in ("res", "error"):
+            with self.cv:
+                entry = self.pending.get(frame.get("id"))
+                if entry is None or entry[3] is not w:
+                    log(f"dropped a worker {kind} for an unknown request")
+                    return
+                del self.pending[frame["id"]]
+                self.cv.notify_all()
+            cid, has_id, method, _ = entry
+            if kind == "error":
+                reply = fail(
+                    cid,
+                    -32603,
+                    "ddflow's worker refused the call",
+                    "worker_error",
+                    worker_code=str(frame.get("code"))[:64],
+                    retry=True,
+                )
+            elif frame["msg"] is None:
+                reply = fail(cid, -32603, "ddflow's worker gave no answer", "no_answer")
+            else:
+                reply = {**frame["msg"], "id": cid}  # the id is the client's, whatever it says
+                result = reply.get("result")
+                if method == "initialize" and isinstance(result, dict):
+                    self.protocol = str(result.get("protocolVersion") or self.protocol)
+            if has_id:
+                self.write(reply)
+
+    def on_exit(self, w: Worker) -> None:
+        with self.cv:
+            w.dead = True
+            if self.worker is w:
+                self.worker = None
+            orphans = [(r, e) for r, e in self.pending.items() if e[3] is w]
+            for rid, _ in orphans:
+                del self.pending[rid]
+            self.cv.notify_all()
+        w.ready.set()
+        for _, (cid, has_id, _m, _w) in orphans:
+            if has_id:
+                self.write(lost(cid))
+
+    def shutdown(self) -> None:
+        """EOF: let the worker finish what it runs and drain, bounded; then reap it."""
+        w = self.worker
+        if w is None:
+            return
+        if not w.dead and w.send(WP.drain()):
+            with self.cv:
+                self.cv.wait_for(lambda: w.dead, timeout=self.lim["drain_timeout_s"])
+        if not w.dead:
+            w.kill()
+            w.reader.join(5)
+        w.reap()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if os.environ.get(FALLBACK_ENV) == "0":  # one-line fallback to the previous entry
+        os.execv(sys.executable, [sys.executable, "-m", "ddflow.surfaces.mcp", *args])
+        return 1
+    if "--version" in args:
+        print(__version__)
+        return 0
+    if "--repo" in args and args.index("--repo") == len(args) - 1:
+        print("ddflow-mcp: --repo needs a path", file=sys.stderr)
+        return 2
+    repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+    env = dict(os.environ)
+    start = Path(repo_arg or env.get("DDFLOW_REPO") or Path.cwd())
+    repo = find_repo(start, {"DDFLOW_REPO": str(start)})
+    argv_w = [sys.executable, "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
+    shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start)
+    return shim.run(sys.stdin, sys.stdout)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
