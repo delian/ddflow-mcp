@@ -100,7 +100,7 @@ class _Handlers:
         return _ok(msg.get("id"), {})
 
     def _m_tools_list(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
-        advertised = tier_tools(self.tier)
+        advertised = tier_tools(self.tier, self.rare)
         tools = [
             {
                 "name": n,
@@ -112,7 +112,9 @@ class _Handlers:
             if n in advertised
         ]
         if self.tier in _PROFILES.PROFILES:  # the family tools are not in `TOOLS`
-            tools = sorted((*tools, *_PROFILES.family_entries(self.tier)), key=lambda t: t["name"])
+            tools = sorted(
+                (*tools, *_PROFILES.family_entries(self.tier, self.rare)), key=lambda t: t["name"]
+            )
         return _ok(msg.get("id"), {"tools": tools})
 
     def _resolve(self, asked: str, args: dict[str, Any]):
@@ -341,7 +343,11 @@ class _Handlers:
             structured=self._structured(call.modern)
             and "outputSchema" in _result_declaration(name, spec),
             hint=(
-                (lambda body: _NEXT.hints(name, args, body, self.tier, limit=self._next_limit))
+                (
+                    lambda body: _NEXT.hints(
+                        name, args, body, self.tier, limit=self._next_limit, rare=self.rare
+                    )
+                )
                 if self._next_limit
                 else None
             ),
@@ -349,7 +355,7 @@ class _Handlers:
         # The footer goes on LAST, after the reason block, so it never comes between
         # a caller and the answer it asked for — `content[0]` is still the body and
         # `jtool`-style consumers are untouched.
-        if name == "ddflow_help" and (tiered := tier_note(self.tier)):
+        if name == "ddflow_help" and (tiered := tier_note(self.tier, rare=self.rare)):
             out["content"].append({"type": "text", "text": tiered})
         if call.retired:
             out["content"].append({"type": "text", "text": deprecation_note(name, call.retired)})

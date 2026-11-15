@@ -108,6 +108,21 @@ def item_id(repo: Path, here: Path, cfg: Config | None = None) -> str:
     return it.id if it is not None else ""
 
 
+def item_reclaimed(repo: Path, here: Path, cfg: Config | None = None) -> bool:
+    """Whether ``here`` is an item's worktree whose lease was taken over from a PRIOR
+    holder -- a re-claim of a crashed agent's (or an earlier claim's) tree, the recovery
+    resume/salvage case -- told apart from a FRESH claim by the lease's ``prior_holder``
+    being set.
+
+    ``stale_rules`` blocks a commit on a branch whose base moved its rules, because a
+    session loads rules once and the holder would be following the old ones. A re-claim
+    is not that: it preserves work the prior holder already wrote, so the salvage commit
+    must be allowed to land without first forcing a full base merge (B972b7282ce). Read
+    only in the drift gate's rare refused path, off ``_tree_item``'s existing fold."""
+    it = _tree_item(repo, here, cfg)
+    return bool(it is not None and it.lease is not None and it.lease.prior_holder)
+
+
 def base_of(repo: Path, tree: Path, cfg: Config | None = None) -> str:
     """The branch ``tree``'s work merges into: its item's recorded base, else the default
     branch. Not literal `main`: a stacked or gitflow task forks from its dependency's

@@ -15,3 +15,10 @@ status **accepted** · decided by operator · recorded by hy-commit-events
 **Alternatives rejected.** Written disabled until the operator enables; meters only; lane backends only; not supported.
 
 Governs: `docs/ddflow/decisions/platform-mcp.md`, `ddflow/**`
+
+**Reconciled by** `D-platform-mcp-enabled-in-reviewed-plan` (accepted): "enabled by
+default" is narrowed — the platform MCP entry (Kilo and similar) is written **enabled
+inside the onboarding/import plan the operator reviews and approves**, never applied
+without that approval. This settles the roadmap-review round-2 contradiction (#9) between
+"D-platform-mcp enabled by default" and "D-agent-lifecycle ask-first": the reviewed plan is
+the controlling step, and no entry is auto-applied.

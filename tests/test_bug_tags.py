@@ -75,6 +75,9 @@ def test_bug_show_carries_tags(repo):
     code, out, err = run_cli(repo, "--json", "bug", "show", "B1")
     assert code == 0, (out, err)
     assert json.loads(out)["tags"] == ["security"]
+    code, out, err = run_cli(repo, "bug", "show", "B1")
+    assert code == 0, (out, err)
+    assert "tags security" in out
 
 
 def test_get_set_pair_is_the_carrier(repo):

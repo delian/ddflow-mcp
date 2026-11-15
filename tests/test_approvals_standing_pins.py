@@ -266,7 +266,40 @@ def test_the_door_refuses_while_off_and_answers_itself_when_switched_on(proj, mo
     assert on.data["approval"]["via"] == "policy"
     assert on.data["approval"]["approved_by"] == f"policy:{RULE}"
     again = _door(proj, monkeypatch)
-    assert again.exit == 3, again  # one use per recipe and item
+    assert again.exit == 0, again  # nothing was re-recorded: the use is not spent (Bebbcb8261c)
+
+
+def test_a_refused_regen_leaves_the_standing_use_available(proj, monkeypatch):
+    """Bebbcb8261c: a recipe that refuses to record (its regen fails) must not spend the
+    standing rule's single use, so the retry re-answers instead of filing a new request."""
+    from ddflow.api import pin_files as PF
+    from ddflow.services import install_info as I
+
+    monkeypatch.setattr(I, "foreign_launch_root", lambda: None)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    (proj / ".ddflow" / "pins.toml").write_text(
+        '[[pin]]\nname = "readme-knobs"\nfiles = ["knobs.md"]\n'
+        'check = ["{python}", "-c", "import sys; sys.exit(1)"]\n'
+        'regen = ["{python}", "-c", "import sys; sys.exit(1)"]\n'
+    )
+    subprocess.run(["git", "-C", str(proj), "add", ".ddflow/pins.toml"], check=True)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qm", "a recipe that refuses"], check=True)
+    d = proj / ".ddflow" / "local"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "config.toml").write_text(
+        f'[approvals]\npolicy = ["{RULE}"]\nstanding_verbs = ["{VERB}"]\n'
+        '[lease]\nshared_globs = ["knobs.md"]\n'
+    )
+    out = PF.pins_regenerate(proj, only="readme-knobs", agent="bot", start=proj)
+    assert out.exit != 0, out  # the recipe refused to record
+    subj = _canon("readme-knobs", args={"only": "readme-knobs"}).subject()
+    assert PO.used(_state(proj), RULE, subj, "T1") == 0  # no use spent
+    again = PF.pins_regenerate(proj, only="readme-knobs", agent="bot", start=proj)
+    assert again.exit != 0, again  # still refused to record, and no person was asked
+    answers = list(asks_of(_state(proj)).values())
+    assert answers and all(r["policy"] for r in answers), answers  # the rule re-answered
+    assert not any(r["human"] for r in answers), answers  # no person was asked (Bebbcb8261c)
+    assert PO.used(_state(proj), RULE, subj, "T1") == 0
 
 
 def test_a_recipe_the_tree_changed_is_a_persons(proj, monkeypatch):
