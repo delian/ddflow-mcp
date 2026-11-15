@@ -449,7 +449,9 @@ def record_ack(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O.
     ev = _event(kind, "ack")
     if (pre := _pre(kind, "ack", repo, id=rid, agent=agent)) is not None:
         return pre
-    if "ack" in kind.operator_only and (why := ID.agent_marker(agent)):
+    # `ack` is always the operator's act (an agent cannot acknowledge its own weakening); the
+    # kind declares it in `operator_only`, and an agent's call is refused here (exit 3).
+    if why := ID.agent_marker(agent):
         return O.refused(
             ev,
             f"{kind.name} ack is the operator's act, and this call is an agent's ({why}); "

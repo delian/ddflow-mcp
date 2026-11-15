@@ -317,7 +317,12 @@ def record_merge(
         writes: list[tuple[str, str, dict[str, Any]]] = []
         change = {k: v for k, v in merged.items() if target.fields.get(k) != v}
         change.update({k: None for k in target.fields if k not in merged})
-        data = DEFS._update_data(log, cfg, target, change, None, None, reason) if change else None
+        # the TARGET can weaken too (a `take` that folds a weaker field in): flag that on the
+        # target's `def.updated` the same way the sources are flagged.
+        target_weak = _weakening(kind, target.fields, merged, agent)
+        data = (
+            DEFS._update_data(log, cfg, target, change, None, None, reason, target_weak) if change else None
+        )
         if data is not None:
             writes.append(("def.updated", key, data))
         for src in sources:

@@ -144,6 +144,7 @@ def test_an_org_sourced_record_refuses_every_mutating_verb_naming_the_source(rep
             repo, kind, "org1", {"title": "x", "body": "", "tags": [], "level": "low"}, reason="r"
         ),
         "merge": lambda: LC.record_merge(repo, kind, ["org1"], into="n1", reason="r"),
+        "supersede": lambda: LC.record_supersede(repo, kind, "org1", by="n1", reason="r"),
         "ack": lambda: R.record_ack(repo, kind, "org1", agent=""),
     }
     # add a normal target so merge has somewhere to fold into
