@@ -49,6 +49,18 @@ def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> 
     return dict(AB.split(text)).get(name, "").strip()
 
 
+def _name_repo(text: str, repo: Path | str) -> str:
+    """Name ``repo`` in every ``ddflow ...`` follow-up command the route tells an agent to run.
+
+    A request is filed in the event log of the repo its command ran under, and ``approvals
+    ask``/``attest``/``wait`` reach it only when repeated with the same ``--repo``: re-run
+    without one, from the agent's own checkout, they answer ``no ask ID`` (Bce739b2ffe). The
+    MCP form needs no flag (the server is already bound to one repo). The repo is a path
+    ddflow resolved, never agent free text, so it is inserted verbatim here and not through
+    the validated template."""
+    return text.replace("`ddflow ", f"`ddflow --repo {repo} ")
+
+
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever
 #: wrote the template. (The words grant nothing; this keeps them from pointing the wrong way.)
 _FORBIDDEN = ("approvals approve", "ddflow approve", "self-approve", "yourself", "approve it")
@@ -113,7 +125,7 @@ def route(
     ask = clean_id(ask_id)
     # No ask yet: the way to file one is `--approval request`, so the text says that.
     section = "route" if ask != PLACEHOLDER else "route_new"
-    return _render(
+    text = _render(
         section,
         repo,
         overrides,
@@ -121,6 +133,7 @@ def route(
         need="request" if section == "route_new" else ask,
         ask_id=ask,
     ) or _FALLBACK.format(id=ask)
+    return _name_repo(text, repo) if repo is not None else text
 
 
 def driver_line(repo: Path | None = None, overrides: dict[str, str] | None = None) -> str:

@@ -11,6 +11,7 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ...config import Config
@@ -34,7 +35,9 @@ class Decision:
     ask_id: str = ""
 
 
-def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
+def route(
+    ask_id: str, canon: Canon, *, new: bool, chat: bool = False, repo: Path | str | None = None
+) -> str:
     s = canon.site
     state = "requested" if new else "is still waiting"
     head = f"approval {ask_id} {state} for '{canon.verb}'"
@@ -54,7 +57,7 @@ def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
         f"approves it with `ddflow approvals approve {ask_id}` (or answers it over a channel "
-        f"they use). " + hints.route(ask_id)
+        f"they use). " + hints.route(ask_id, repo=repo)
     )
 
 
@@ -213,6 +216,13 @@ def operator_gate(
         )
     return Decision(
         False,
-        "refusing: " + route(filed.id, canon, new=filed.new, chat=H.chat_t3(cfg)),
+        "refusing: "
+        + route(
+            filed.id,
+            canon,
+            new=filed.new,
+            chat=H.chat_t3(cfg),
+            repo=getattr(log, "root", None),
+        ),
         ask_id=filed.id,
     )
