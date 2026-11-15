@@ -127,6 +127,13 @@ def _with_origins(cfg, rows, origin: bool):
     return rows
 
 
+def _rows(cfg, explained, origin: bool):
+    """The `config` read rows, with origin attached when asked (kept out of `configure`, whose
+    complexity budget is already at its ceiling)."""
+    rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
+    return _with_origins(cfg, rows, origin)
+
+
 def configure(
     repo: Path, edit: ConfigEdit | None = None, *, agent: str = "", approval: str = ""
 ) -> O.Outcome:
@@ -245,8 +252,7 @@ def configure(
     explained = cfg.explain()
     if edit.filter:
         explained = [(k, v, s, d) for k, v, s, d in explained if edit.filter in k]
-    rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
-    rows = _with_origins(cfg, rows, edit.origin)
+    rows = _rows(cfg, explained, edit.origin)
     out = O.ok(
         "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
     )
