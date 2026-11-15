@@ -495,9 +495,10 @@ def claim_via_bug(repo, a: dict, agent: str, called_from=None):
 
 
 def claim_text(out, a, ctx) -> str:
-    # a claim of a bug's fix task starts from how the bug was seen (DX-bug-repro-bundle)
+    # A claim of a bug's fix task already leads with its repro bundle in `out.data["guidance"]`
+    # (wired in `api/lifecycle/claim.py`, so MCP and --json claims carry it too: DX-bug-repro-gate-and-mcp).
     item = out.data["item"]  # `claim <bug id>` claims the bug's fix task
-    d = _api().knowledge.repro_lead(ctx.repo, out, ctx.log.read_all(), item).data
+    d = out.data
     msg = _claimed_line(item, d)
     for b in d.get("broke") or []:
         msg += (

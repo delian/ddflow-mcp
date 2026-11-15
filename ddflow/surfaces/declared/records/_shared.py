@@ -92,3 +92,17 @@ def _bug_status_render(out, a):
         f"{d['open']} open bugs: {counts}\n"
         f"blocked {d['blocked']}  unblocked {d['unblocked']}  no fix task {d['no_fix_task']}"
     )
+
+
+def _bug_search_render(out, a):
+    """`bug search` for a person: one line per matching bug, naming the fields that held
+    the needle. A `nothing` outcome has no rows and returns "" so the executor prints the
+    reason."""
+    lines = []
+    for r in out.data.get("rows") or []:
+        title = " ".join((r.get("title") or "").split())
+        line = f"{r['id']}  {r.get('state') or 'open':<8}  {title}"
+        if r.get("matched"):
+            line += f"  [matched: {', '.join(r['matched'])}]"
+        lines.append(line)
+    return "\n".join(lines)
