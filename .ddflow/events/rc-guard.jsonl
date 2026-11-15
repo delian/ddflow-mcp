@@ -54,3 +54,5 @@
 {"agent":"rc-guard","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"eb89793cc0f2b9d195a502bb8","kind":"cadence.ran","lamport":205020,"schema":1,"subject":"recall_recheck:B-rc-lifecycle-guard","ts":"2026-11-15T12:14:33.436035Z"}
 {"agent":"rc-guard","data":{"gate":"ci"},"id":"ebbe9200a6b91e0c8e72a3e9b","kind":"gate.started","lamport":205022,"schema":1,"subject":"B-rc-lifecycle-guard","ts":"2026-11-15T12:14:51.901787Z"}
 {"agent":"rc-guard","data":{"at":1794745565.313625,"holder":"rc-guard"},"id":"e2c12848b159556add1b64ac9","kind":"lease.renewed","lamport":205052,"schema":1,"subject":"B-rc-lifecycle-guard","ts":"2026-11-15T12:26:05.526439Z"}
+{"agent":"rc-guard","data":{"at":1794745794.7961142,"holder":"rc-guard"},"id":"e8d82a0e77886fc757129c723","kind":"lease.renewed","lamport":205063,"schema":1,"subject":"B-rc-lifecycle-guard","ts":"2026-11-15T12:29:55.125631Z"}
+{"agent":"rc-guard","data":{"at":1794746097.6522977,"holder":"rc-guard"},"id":"ef06d27044cfffc26bd7ce232","kind":"lease.renewed","lamport":205105,"schema":1,"subject":"B-rc-lifecycle-guard","ts":"2026-11-15T12:34:57.831330Z"}
