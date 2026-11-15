@@ -2553,6 +2553,50 @@
           trustworthy, because whether a box is work is a property of what the
           operator intends. Matched against repo-relative paths; the files must also
           be read by `todo_globs` (or its defaults).
+      inflight.enabled = True   [default]
+          Whether a `ci` or `unit_tests` command gate whose result key (the
+          `[resultcache]` key: code tree, gate, command, Python, lock files,
+          `env_vars`) is already RUNNING waits for that run and takes its result,
+          instead of starting a duplicate suite. The result is shared only when the
+          key matches exactly, never across trees or projects. The first run's failure
+          is not hidden: every waiter is told `failed` with the same evidence, however
+          `[resultcache].reuse_failed` is set. The owner is an flock, so a killed
+          owner frees it and the next waiter runs the gate itself. false: every
+          request runs.
+      inflight.wait_s = 3600   [default]
+          Seconds a request waits for the run already in flight before it gives up on
+          sharing (the gate is then recorded `unavailable` with the holder named,
+          never `passed`). At least 1.
+      inflight.poll_s = 0.5   [default]
+          Seconds between two looks of a waiting request at the run in flight. Above
+          0.
+      inflight.stale_s = 86400   [default]
+          Seconds after which an entry of the registry whose owner is gone (a dead
+          process) or whose shared result nobody can still be waiting for is removed.
+          At least 1.
+      intake.freeze = 'warn'   [default]
+          What `phase add` does while `freeze_at` or more tasks are open (D-scope-
+          focus-2026-11): 'warn' adds the phase and names the count and how to end the
+          freeze, so the operator sees the intake is over the threshold without a day-
+          one refusal; 'enforce' refuses the phase, naming the next step (finish
+          enough open work to fall under `freeze_at`, or raise it); 'off' leaves the
+          check off. Ships in 'warn' (r-safe-by-{default} names the default in the
+          decision; the operator confirms enforce). Bugs and the Now list are not
+          phases, so `bug found` and `task add` are never frozen. An organisation can
+          lock it in its shared config. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'enforce', the
+          strictest (a phase is refused while open tasks are at or above the
+          threshold); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      intake.freeze_at = 1500   [default]
+          The number of open tasks at or above which `phase add` is refused (or
+          warned, per `freeze`): no new phases until fewer than this are open, each
+          phase still taking a named user, a falsifier and a kill date (D-scope-
+          focus-2026-11). Bugs and the Now list are excepted as `freeze` says. Default
+          1500. An organisation can override and lock the threshold for every clone; 0
+          is refused as invalid -- `freeze = 'off'` is how the check is turned off,
+          not a silent threshold.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
@@ -4965,6 +5009,21 @@
           anything else is an item run). Classes go first in that order: a fix of red
           main and the merge-queue integrator, then a phase's closing run, then an
           item's run, then a baseline measurement.
+      suites.record_durations = True   [default]
+          Record per-test and per-file durations after every `ci` run (SEG-durations-
+          record): the run's pytest writes a junit report next to its other output,
+          and its seconds per test id and per test file are folded into
+          `.ddflow/local/durations.json`. They feed test tiers, shard balance and the
+          queue's cost prediction. false: nothing is added to the test command's
+          environment and nothing is recorded. A run that yields no readable report
+          records `unavailable`, never a zero.
+      suites.durations_keep = 5   [default]
+          How many of the newest measured runs of one test id or one test file
+          `durations.json` keeps; the median of them is its duration. At least 1.
+      suites.durations_max_mb = 8.0   [default]
+          The most megabytes `.ddflow/local/durations.json` may take. Over it, the ids
+          and files that were measured longest ago go first, so the newest always
+          stay. Must be above 0.
       swarm.w_critical = 3.0   [default]
           Weight of the critical-path term in the dispatch score: an item on the
           longest dependency chain is offered before one with slack. Zero ignores the
