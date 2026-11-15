@@ -76,7 +76,8 @@ def test_the_default_rare_set_is_the_knob_default_and_names_the_measured_tail():
     from ddflow.config import Config
 
     assert RARE_TOOLS == frozenset(Config().mcp.rare_tools)
-    assert "ddflow_archdeps" in RARE_TOOLS
+    assert {"ddflow_archdeps", "ddflow_constellation", "ddflow_watch"} <= RARE_TOOLS
+    assert {"ddflow_render", "ddflow_correct"} <= RARE_TOOLS
 
 
 def test_the_rare_set_is_settable_by_file_and_an_empty_one_lists_everything(repo, monkeypatch):

@@ -203,7 +203,7 @@ claim, heartbeat, gates, complete, merge, status, show, recall, bugs, lessons, d
 sessions, identify, task add/update, wait, review, help, pr sync, similar, setup), `standard`
 is 66 KB (core plus the commonly used rest), `all` is every tool except the rarely used
 ones (the knob `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart,
-kill, bug_duplicate, paths, archdeps, the tail the daily loop never reaches; measured as one
+kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, the tail the daily loop never reaches; measured as one
 MCP call of 5,826 in the Claude Code transcripts of this repository), and `full` is every tool,
 those included. The same set keeps the OPTIONAL arguments of those tools out of their family's
 union schema (a family action still takes them, and the tool's own `--help` lists them), which holds the lean `tools/list`
