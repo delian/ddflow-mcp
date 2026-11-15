@@ -81,6 +81,16 @@ def metered(base: type) -> type:
 
     class MeteredPopen(base):  # type: ignore[valid-type, misc]
         rusage: Any = None
+        #: This process's own ``RUSAGE_SELF`` peak AT FORK, for telling a child's inherited
+        #: high-water mark from its own (Bd36ace0ccb). Sampled here, not by the caller, because
+        #: the caller's snapshot can be a parent-side allocation (Popen's own setup) behind the
+        #: fork's inherited peak.
+        spawn_self_kb: int | None = None
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            if _resource is not None:
+                self.spawn_self_kb = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
 
         def _try_wait(self, wait_flags):  # type: ignore[no-untyped-def]
             wait4 = getattr(os, "wait4", None)
@@ -124,12 +134,25 @@ def _delta(before: Any, after: Any, platform: str | None = None) -> Resources:
     return replace(got, maxrss_kb=None)
 
 
+def _owned_peak(res: Resources, spawn_self_kb: int | None) -> Resources:
+    """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
+    fork child shares the parent's address space until exec, and the kernel folds the parent's
+    high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
+    ddflow's own peak as if it were the command's. The mark is inherited AT FORK, so the
+    comparison is against this process's peak captured at spawn by ``MeteredPopen`` (a number at
+    or below it is unknown (None), never a number that could be another process's)."""
+    if res.maxrss_kb is None or spawn_self_kb is None:
+        return res
+    return replace(res, maxrss_kb=None) if res.maxrss_kb <= spawn_self_kb else res
+
+
 def measure(p: Any, before: Any) -> Resources:
-    """The cost of the reaped child ``p``: its wait4 rusage, else the delta since ``before``
-    (a `children_snapshot` taken before it started), else unavailable."""
+    """The cost of the reaped child ``p``: its wait4 rusage (peak rss masked where the child's
+    number is really this process's own at spawn), else the delta since ``before`` (a
+    `children_snapshot` taken before it started), else unavailable."""
     ru = getattr(p, "rusage", None)
     if ru is not None:
-        return from_rusage(ru)
+        return _owned_peak(from_rusage(ru), getattr(p, "spawn_self_kb", None))
     after = children_snapshot()
     if before is not None and after is not None:
         return _delta(before, after)

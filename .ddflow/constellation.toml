@@ -1,0 +1,4 @@
+# The constellation manifest: the sibling projects this one works with.
+# One [[member]] each: name, remote, role (provider, consumer, both, spec-only) and
+# trust (own, org, external). Change it with `ddflow constellation add|edit|remove`,
+# or by hand and then `ddflow constellation sync`. It holds pointers, never content.

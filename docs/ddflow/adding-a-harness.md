@@ -253,6 +253,13 @@ which is hard. `scripts/ci/mcp-client-probe row <id>` finds out for an agent who
 
 ## Checklist
 
+`ddflow harness add <id>` scaffolds the descriptor and, in the same step, prints the
+**generated parity tasks**: the `P-<id>` phase — one task per catalog row the skeleton left
+unverified, ordered descriptor-first (in-agent features, then orchestrator, deduped) — the
+checklist below, filed as tasks instead of ticked by hand. Answering those tasks (the
+descriptor-first order: `descriptor`, `probe`, `hooks`, `mcp`, `skills`, `driver`, `parity`)
+is what fills the descriptor in:
+
 - [ ] `ddflow/harnesses/<id>.toml`, id equal to the file name, `[verified]` filled
 - [ ] `tests/fixtures/harness/<id>/<event>.json` for each hooked event
 - [ ] `ddflow/templates/drivers/deltas/<delta>`

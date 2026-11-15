@@ -806,6 +806,8 @@ def merge_notes(out, a, ctx) -> Iterator[str]:
         yield f"  ci on {d['base']}: {said}" + (
             f": {', '.join(ci['failed'])}" if ci.get("failed") else ""
         )
+        if ci.get("output_log"):
+            yield f"    full output: {ci['output_log']}"
         for bug in ci.get("bugs", []):
             task = ci.get("fix_tasks", {}).get(bug)
             yield f"    bug {bug} filed" + (f" ({task} is queued)" if task else "")

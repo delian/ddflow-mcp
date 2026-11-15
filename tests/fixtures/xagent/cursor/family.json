@@ -1,0 +1,93 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the cursor headless doc (cursor-agent -p --output-format stream-json); not a capture"
+  },
+  "family": "cursor",
+  "framing": "jsonl",
+  "launch_hint": "cursor-agent -p --output-format stream-json --model {model}",
+  "requested_model": "",
+  "rules": [
+    {
+      "when": {
+        "path": "subtype",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id",
+        "model": "model"
+      }
+    },
+    {
+      "when": {
+        "path": "subtype",
+        "equals": "started"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "type",
+        "path": "tool_call.writeToolCall.args.path"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "subtype",
+        "text": "result"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "success"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "cu-sess-1",
+          "model": "Auto"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "tool_call",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "success",
+          "text": "Edited src/a.py; tests pass."
+        }
+      ]
+    ],
+    "skipped": 3,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": null,
+      "tokens_in": null,
+      "tokens_out": null,
+      "basis": "unavailable"
+    },
+    "model_served": "Auto",
+    "hidden_model": true,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}
