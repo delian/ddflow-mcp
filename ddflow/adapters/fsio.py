@@ -65,12 +65,13 @@ class LockTimeout(TimeoutError):
 
 def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
-    `perm` (less the umask). The name is unique per call: a FIXED name is shared by
-    concurrent writers, and one renames the other's half-written file into place."""
+    owner-only permissions (less the umask). The name is unique per call: a FIXED name is
+    shared by concurrent writers, and one renames the other's half-written file into place."""
+    safe_perm = (perm & (stat.S_IRUSR | stat.S_IWUSR)) | stat.S_IRUSR | stat.S_IWUSR
     while True:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
-            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, perm), tmp
+            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, safe_perm), tmp
         except FileExistsError:  # pragma: no cover - 48 random bits colliding
             continue
 
@@ -281,7 +282,7 @@ def _link_exclusive(
         raise
     except OSError:
         pass
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if want is not None else 0o666)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
@@ -341,7 +342,7 @@ def file_lock(
     lock = Path(lock)
     if create:
         lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o644)
+    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o600)
     try:
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)

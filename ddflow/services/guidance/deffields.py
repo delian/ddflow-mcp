@@ -127,10 +127,12 @@ def render(rid: str, fields: dict[str, Any], provenance: dict[str, Any], spec: K
     return fileformat.render(from_fields(rid, fields, provenance, spec), spec)
 
 
-def logged(fields: dict[str, Any], cfg: Config) -> dict[str, Any]:
+def logged(fields: dict[str, Any], cfg: Config, def_kind: str = "") -> dict[str, Any]:
     """``fields`` as the committed log holds them (the ``log`` redaction profile), so a
-    digest compared with a recorded one is of the same thing."""
-    return R.redact_leaves(dict(fields), redactor("log", cfg))  # type: ignore[return-value]
+    digest compared with a recorded one is of the same thing. ``def_kind`` names the
+    definition kind: a field it has in `core.redact.LOG_EXEMPT_DEF_FIELDS` keeps its e-mail
+    shaped text, as the log writer keeps it."""
+    return R.redact_def_fields(def_kind, fields, redactor("log", cfg))
 
 
 def digest_of(fields: dict[str, Any], cfg: Config) -> str:

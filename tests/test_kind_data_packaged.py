@@ -10,13 +10,20 @@ import ddflow.core.defs as D
 
 DATA_KINDS = (
     "assumption attention attestation commlog contract fitness proposal requirement risk "
-    "stakeholder vendor evalfixture"
+    "stakeholder vendor evalfixture constellation_member"
 ).split()
 #: Minimal valid fields, and a record each links to, per kind.
 MIN = {
     "requirement": {"title": "t", "source": "https://x/y"},
     "contract": {"title": "t", "vendor": "acme", "document": "d"},
     "evalfixture": {"title": "t", "workflow": "wf"},
+    "constellation_member": {
+        "name": "t",
+        "constellation": "c",
+        "remote": "r",
+        "role": "both",
+        "trust": "own",
+    },
     "attestation": {"title": "t", "attester": "ann", "evidence": "e"},
 }
 
@@ -40,10 +47,10 @@ def test_a_data_kind_adds_shows_edits_and_removes(name, repo):
     fields = MIN.get(name, {"title": "t"})
     assert R.record_add(repo, kind, "x1", fields).exit == 0
     shown = R.record_show(repo, kind, "x1").data
-    assert shown["fields"]["title"] == "t"
+    assert shown["fields"][kind.title] == "t"
     if kind.rules and kind.rules.lifecycle:
         assert shown["fields"][kind.rules.lifecycle.field] == kind.rules.lifecycle.initial
-    assert R.record_edit(repo, kind, "x1", {"title": "t2"}).exit == 0
+    assert R.record_edit(repo, kind, "x1", {kind.title: "t2"}).exit == 0
     if "remove" in kind.verbs:
         assert R.record_remove(repo, kind, "x1", reason="done").exit == 0
     else:

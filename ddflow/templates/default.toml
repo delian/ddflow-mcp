@@ -52,6 +52,8 @@ require_approval = []
 
 [baseline]
 keep = 14
+source = "recorded"
+measure = "auto"
 
 [bugs]
 file_task = true
@@ -88,6 +90,9 @@ base = ""
 ruff_autofix = true
 pins_precheck = true
 timeout_s = 3600
+keep_log = "failed"
+log_max_bytes = 5000000
+tail_chars = 4000
 workers = "auto"
 min_workers = 1
 suite_min_workers = 8
@@ -109,6 +114,12 @@ always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "t
 probe_cache_ttl_s = 300
 tool_probe_timeout_s = 20.0
 tool_run_timeout_s = 300.0
+
+[constellation]
+manifest = ".ddflow/constellation.toml"
+default_name = "default"
+default_trust = "external"
+max_members = 100
 
 [dedupe]
 on_match = "ask"
@@ -364,6 +375,10 @@ release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_max_items = 6
+chain_max_est_tokens = 0
+chain_exclude_globs = []
+chain_max_rows = 20
 
 [lease]
 ttl_s = 1800
@@ -578,6 +593,7 @@ after_merge = "amend"
 parallel = 4
 progress_s = 30
 merge_check = "fast"
+refresh_main_ttl_s = 7200
 baseline_globs = []
 mergiraf = false
 mergiraf_globs = ["*.py"]
@@ -956,7 +972,7 @@ prompt = "An independent model judges whether what landed meets the requirement.
 title = "Coding standards"
 description = "Automated standards/architecture review (roborev, codeguide, linters)."
 evidence = true
-prompt = "Run the project's standards tools. Apply their FINDINGS; verify their FIXES by running the tests — a suggested fix reasoning from general language rules does not know your types' operator overloads. Review an EXPLICIT commit: `roborev review <sha>` with your branch head's sha, never `roborev review HEAD` from a worktree (it can enqueue the primary's HEAD), and record it with `gate record --reviewed-sha <sha>`: ddflow refuses a sha that is not your branch. On a loaded host review the COMBINED diff with a bounded wait: `python -m ddflow.services.roborev_branch` (one range job over the whole branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, and that is recorded `unavailable` WITH the reason and the job id; re-run it once the queue drains with `--job <id>`, a sha with a job is never enqueued twice)."
+prompt = "Run the project's standards tools. Apply their FINDINGS; verify their FIXES by running the tests — a suggested fix reasoning from general language rules does not know your types' operator overloads. Review an EXPLICIT commit: `roborev review <sha>` with your branch head's sha, never `roborev review HEAD` from a worktree (it can enqueue the primary's HEAD), and record it with `gate record --reviewed-sha <sha>`: ddflow refuses a sha that is not your branch. A `--branch` review from a worktree must name the base: `roborev review --branch --base main` (it auto-detects origin/main there, and that wrong base's sha is refused). On a loaded host review the COMBINED diff with a bounded wait: `python -m ddflow.services.roborev_branch` (one range job over the whole branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, and that is recorded `unavailable` WITH the reason and the job id; re-run it once the queue drains with `--job <id>`, a sha with a job is never enqueued twice)."
 
 [gate.ci]
 title = "CI parity"
