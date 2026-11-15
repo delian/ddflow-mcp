@@ -21,8 +21,9 @@ def test_the_help_topic_is_listed_and_resolves():
 
 
 def test_every_flag_the_topic_names_is_a_real_verify_flag():
-    # `--sha` is `complete`'s flag, named in the topic; every other flag is verify's own.
-    named = set(re.findall(r"(?<![\w-])--[a-z][a-z_-]*", HELP)) - {"--sha"}
+    # `--sha` is `complete`'s flag, named in the topic; `--locked` is cargo's, in the topic's
+    # example of a project's own build command; every other flag is verify's own.
+    named = set(re.findall(r"(?<![\w-])--[a-z][a-z_-]*", HELP)) - {"--sha", "--locked"}
     _code, out, _ = run_cli(ROOT, "verify", "--help")
     real = set(re.findall(r"(?<![\w-])--[a-z][a-z_-]*", out))
     assert named <= real, f"help verify names flags verify does not have: {sorted(named - real)}"
