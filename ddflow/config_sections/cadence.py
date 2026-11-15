@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from ._docs import declare, int_at_least, knob
+from ._docs import declare, int_at_least, int_between, knob
 
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
@@ -87,5 +87,5 @@ class CadenceConfig:
     unproven_window_days: int = knob(
         30,
         doc="Days with zero completed tasks under a phase (created after `unproven_since`) that make `ddflow cadence` list it as unproven; review-by = created + this many days.",
-        check=int_at_least(1),
+        check=int_between(1, 36500),
     )

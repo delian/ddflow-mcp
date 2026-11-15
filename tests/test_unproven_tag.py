@@ -162,6 +162,20 @@ def test_it_is_registered_in_the_cadence_due_list():
     assert "unproven" in evaluators()
 
 
+def test_the_unproven_window_knob_refuses_an_unbounded_day_count_at_load(tmp_path):
+    import pytest
+
+    from ddflow.config import Config
+    from ddflow.config._errors import InvalidValue
+
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text(
+        '[cadence]\nunproven_window_days = 1000000000\n', encoding="utf-8"
+    )
+    with pytest.raises(InvalidValue, match=r"cadence\.unproven_window_days"):
+        Config.load(tmp_path, env={})
+
+
 def test_the_unproven_since_knob_refuses_a_non_date_at_load(tmp_path):
     import pytest
 
