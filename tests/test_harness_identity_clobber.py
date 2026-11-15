@@ -85,7 +85,7 @@ def test_a_withdraw_from_another_session_does_not_delete_its_record(repo, monkey
     refused = HI.declare(repo, "", scope="kilo:ses_b")
     assert refused
     assert "lane-x" in refused
-    assert HI._read(key_file)[0] == "lane-x"
+    assert HI._read(key_file) == ("lane-x", {"kilo:ses_a"})
 
 
 def test_a_scoped_withdraw_does_not_delete_an_untagged_record(repo, monkeypatch):
@@ -97,4 +97,4 @@ def test_a_scoped_withdraw_does_not_delete_an_untagged_record(repo, monkeypatch)
     refused = HI.declare(repo, "", scope="kilo:ses_b")
     assert refused
     assert "buglane57" in refused
-    assert HI._read(key_file)[0] == "buglane57"
+    assert HI._read(key_file) == ("buglane57", set())
