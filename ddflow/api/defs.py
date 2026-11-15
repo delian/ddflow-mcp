@@ -366,12 +366,13 @@ def def_merge(
 
 
 def def_ack(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
-    """The operator acknowledges an agent's weakening of an ACTIVE definition (`def.acked`):
-    it is no longer awaiting acknowledgement. Changes no fields."""
+    """The operator acknowledges an agent's weakening of a definition (`def.acked`): it is no
+    longer awaiting acknowledgement. Works whatever the record's status (a superseded or merged
+    record can carry a pending weakening too). Changes no fields."""
     log, cfg, st = _load(repo, agent)
-    rec, refusal = _live(st, kind, rid, "def.acked")
-    if refusal is not None:
-        return refusal
+    rec = st.defs.get(D.key(kind, rid))
+    if rec is None:
+        return O.refused("def.acked", f"no {kind} definition {rid!r}", def_kind=kind, id=rid)
     if not rec.weakening:
         return O.nothing(
             "def.acked", f"{kind} {rid}: nothing to acknowledge", def_kind=kind, id=rid

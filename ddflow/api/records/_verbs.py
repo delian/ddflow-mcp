@@ -352,13 +352,17 @@ def record_edit(
         return pre
     if not fields:
         return O.nothing(ev, f"{kind.name} {rid}: no field given to change", id=rid)
+    # the readonly guard is consulted BEFORE field validation: an org-sourced record is refused
+    # (exit 3, naming source and revision) whatever the edit asks, so the RC9 refusal is not
+    # masked by a malformed field.
+    _log, _cfg, st = _load(repo, agent)
+    rec = _exists(st, kind, rid)
+    if rec is not None and (refusal := _readonly(kind, rec, "edit")) is not None:
+        return refusal
     stored, why = RR.checked(repo, kind, rid, *_checked(kind, fields, whole=False), agent=agent)
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=rid)
-    _log, _cfg, st = _load(repo, agent)
-    if (rec := _exists(st, kind, rid)) is not None:
-        if (refusal := _readonly(kind, rec, "edit")) is not None:
-            return refusal
+    if rec is not None:
         # the post-edit record: the ORIGINAL's fields under the changed ones, minus a field the
         # edit removed (set to None). `after` must be the WHOLE record, not only the named
         # fields, so a weakening hook can compare every field it reads.
