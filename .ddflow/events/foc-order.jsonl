@@ -32,3 +32,4 @@
 {"agent":"foc-order","data":{"gate":"ci"},"id":"ea195fbf89e1dd18600cc5730","kind":"gate.started","lamport":204122,"schema":1,"subject":"FOC-phase-order","ts":"2026-11-15T09:07:42.585541Z"}
 {"agent":"foc-order","data":{"by":"foc-order","evidence":{"started_tree_sha":"4337cbf9589c+clean","terminated_by":"SIGTERM"},"gate":"ci","reason":"the run was terminated by SIGTERM before its command finished"},"id":"ed01ddebf9f6370bd37dce114","kind":"gate.unavailable","lamport":204139,"schema":1,"subject":"FOC-phase-order","ts":"2026-11-15T09:09:34.724459Z"}
 {"agent":"foc-order","data":{"gate":"ci"},"id":"e9ebf25c2c9af1f5867fd9f9f","kind":"gate.started","lamport":204144,"schema":1,"subject":"FOC-phase-order","ts":"2026-11-15T09:11:30.847959Z"}
+{"agent":"foc-order","data":{"at":1794734793.8376868,"holder":"foc-order"},"id":"ec8035bfd26905e1b150cbf27","kind":"lease.renewed","lamport":204217,"schema":1,"subject":"FOC-phase-order","ts":"2026-11-15T09:26:34.292558Z"}
