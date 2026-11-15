@@ -409,6 +409,29 @@ def test_a_bounded_tee_counts_what_it_evicts_so_an_audit_is_never_called_whole()
     assert (tee.lost, list(tee.seen)) == (3, [3, 4])
 
 
+def test_a_looped_last_line_without_a_newline_is_still_one_line_each(tmp_path):
+    import os
+    import select
+    import subprocess
+
+    rec = tmp_path / "rec.jsonl"
+    rec.write_text('{"x": 1}')  # no trailing newline
+    agent = XA.parent / "lane_driver" / "fake_agent.py"
+    proc = subprocess.Popen(
+        [sys.executable, str(agent), str(rec), "--loop"], stdout=subprocess.PIPE
+    )
+    got = b""
+    try:
+        deadline = time.monotonic() + 10  # a hang is a failure, not a stuck suite
+        while len(got) < 27 and time.monotonic() < deadline:
+            if select.select([proc.stdout], [], [], 0.2)[0]:
+                got += os.read(proc.stdout.fileno(), 64)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert got.startswith(b'{"x": 1}\n{"x": 1}\n{"x": 1}\n')
+
+
 @EVERY
 def test_a_firehose_is_stopped_by_the_wall_cap(name, control, tmp_path):
     d = run(control, name, "flood", tmp_path)

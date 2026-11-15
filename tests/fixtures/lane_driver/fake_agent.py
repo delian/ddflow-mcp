@@ -61,7 +61,9 @@ for raw in open(rec):
     sys.stdout.write(line)
     sys.stdout.flush()
 if "--loop" in a:
-    line = line if line.endswith("\n") else line + "\n"
+    if not line.endswith("\n"):  # end the last replayed line before repeating it
+        sys.stdout.write("\n")
+        line += "\n"
     while True:  # until the control stops it
         sys.stdout.write(line)
         sys.stdout.flush()
