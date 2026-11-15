@@ -12,6 +12,7 @@ proceed stays in ``consume.py`` and the ask engine.
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 from .. import agent_brief as AB
@@ -47,6 +48,35 @@ def clean_id(ask_id: str | None) -> str:
 def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> str:
     text = P.resolve(NAME, repo, overrides).text
     return dict(AB.split(text)).get(name, "").strip()
+
+
+#: A `` `ddflow ...` `` follow-up command in a route (the verbatim line the agent re-runs),
+#: matched only when it never carries a ``--repo``: a command that already names one keeps it.
+_CMD = re.compile(r"`ddflow [^`]*`")
+
+
+def _name_repo(text: str, repo: Path | str) -> str:
+    """Name ``repo`` in every ``ddflow ...`` follow-up command the route tells an agent to run.
+
+    A request is filed in the event log of the repo its command ran under, and ``approvals
+    ask``/``attest``/``wait`` reach it only when repeated with the same ``--repo``: re-run
+    without one, from the agent's own checkout, they answer ``no ask ID`` (Bce739b2ffe). The
+    MCP form needs no flag (the server is already bound to one repo). The repo flag is
+    appended at the END of the command, so the subcommand the caller names (``ddflow approvals
+    ask`` and friends) stays reading as itself; it is shell-quoted (a root with a space or a
+    metacharacter must not split the copyable command) and inserted from a ``Path`` ddflow
+    resolved, never from agent free text."""
+    quoted = shlex.quote(str(repo))
+
+    # A callable replacement: a string here would be read by `re.sub` for ``\g``/``\1``/
+    # backslash escapes, and a repo root containing a backslash would corrupt the command.
+    def _add(m: re.Match[str]) -> str:
+        span = m.group(0)
+        if "--repo" in span:
+            return span
+        return span[:-1] + f" --repo {quoted}`"
+
+    return _CMD.sub(_add, text)
 
 
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever
@@ -113,7 +143,7 @@ def route(
     ask = clean_id(ask_id)
     # No ask yet: the way to file one is `--approval request`, so the text says that.
     section = "route" if ask != PLACEHOLDER else "route_new"
-    return _render(
+    text = _render(
         section,
         repo,
         overrides,
@@ -121,6 +151,7 @@ def route(
         need="request" if section == "route_new" else ask,
         ask_id=ask,
     ) or _FALLBACK.format(id=ask)
+    return _name_repo(text, repo) if repo is not None else text
 
 
 def driver_line(repo: Path | None = None, overrides: dict[str, str] | None = None) -> str:

@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "line shapes composed from docs/ddflow/research/swarm-smoke.md, which read kilo 7.8.18 run --format json live; these lines are not a capture"
+  },
+  "family": "opencode-run",
+  "framing": "jsonl",
+  "launch_hint": "opencode run --format json (the shipped lane, ddflow.services.lanes.opencode)",
+  "requested_model": "deepseek-v4-pro",
+  "rules_from": "ddflow.services.lanes.opencode:STREAM_RULES",
+  "exit_codes": {},
+  "success_statuses": [],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "delta",
+  "write_paths": false,
+  "terminal": "usage",
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "ses_or1"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "edit",
+          "output": "ok",
+          "status": "completed"
+        }
+      ],
+      [
+        "usage",
+        {
+          "tokens": 1234,
+          "cost": 0.0042
+        }
+      ]
+    ],
+    "skipped": 1,
+    "status": "merged-ready",
+    "usage": {
+      "cost": 0.0042,
+      "tokens": 1234,
+      "tokens_in": null,
+      "tokens_out": null,
+      "basis": "reported"
+    },
+    "model_served": "unknown",
+    "hidden_model": true,
+    "cap_verdict": "under_budget",
+    "write_audit": "unobservable"
+  }
+}

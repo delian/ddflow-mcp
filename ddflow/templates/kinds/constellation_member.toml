@@ -1,0 +1,43 @@
+# A constellation member: a sibling project this one works with. Its home is
+# .ddflow/constellation.toml; the record carries the history of every change.
+name = "constellation_member"
+title = "name"
+summary = "a constellation member: a sibling project with its remote, role and trust"
+text = ["remote", "notes"]
+columns = ["constellation", "name", "role", "trust"]
+filters = ["constellation", "role", "trust"]
+render = "{id} [{role}, {trust}] {remote}"
+stamp = 1
+[[validator]]
+field = "name"
+pattern = "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+message = "letters, digits, '_' and '-' only"
+[[validator]]
+field = "constellation"
+pattern = "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+message = "letters, digits, '_' and '-' only"
+[[field]]
+name = "name"
+required = true
+help = "The member project's name."
+[[field]]
+name = "constellation"
+required = true
+help = "The constellation it belongs to; a project may be in several."
+[[field]]
+name = "remote"
+required = true
+help = "Where its repository lives (a git remote or a path); never with a credential."
+[[field]]
+name = "role"
+required = true
+choices = ["provider", "consumer", "both", "spec-only"]
+help = "What it does for the others."
+[[field]]
+name = "trust"
+required = true
+choices = ["own", "org", "external"]
+help = "How far its content is believed."
+[[field]]
+name = "notes"
+default = ""

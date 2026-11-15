@@ -125,7 +125,10 @@ def content_digest(
     size: int | None = None,
 ) -> str:
     """The hex digest of `data` (text is UTF-8 encoded with `errors`), cut to `length`
-    characters when given; ``size`` is blake2's ``digest_size`` (see `hasher`)."""
+    characters when given; ``size`` is blake2's ``digest_size`` (see `hasher`). `sha1`/`md5`
+    are identity/storage algorithms (git's blob ids, short ids), never secrets: `hasher` hashes
+    them with ``usedforsecurity=False``, and a strong algorithm is the caller's job where the
+    input is a secret (see ``services.approval.token_hash``)."""
     raw = data.encode("utf-8", errors) if isinstance(data, str) else data
     hexed = hasher(raw, algo, size=size).hexdigest()
     return hexed[:length] if length is not None else hexed
