@@ -34,7 +34,9 @@ def _phase(id: str, created: str, state: str = "open") -> Item:
     return Item(id=id, kind="phase", state=state, created_at=created)
 
 
-def _task(id: str, phase: str, completed_at: str = "", created_at: str = "2026-09-01T00:00:00Z") -> Item:
+def _task(
+    id: str, phase: str, completed_at: str = "", created_at: str = "2026-09-01T00:00:00Z"
+) -> Item:
     # A task created BEFORE the trailing window (the phase itself is created inside it), so
     # the completion test proves the evaluator filters on completed_at, not created_at: a
     # wrong evaluator that reads created_at sees the task as created outside the window.
@@ -53,9 +55,7 @@ def _ids(due) -> list[str]:
 
 
 def test_lists_a_phase_with_zero_completions_and_a_review_by_date():
-    due = unproven_phases(
-        _ctx(_phase("P-new-open", "2026-10-25T00:00:00Z"))
-    )
+    due = unproven_phases(_ctx(_phase("P-new-open", "2026-10-25T00:00:00Z")))
     assert [d["phase"] for d in due] == ["P-new-open"]
     assert due[0]["review_by"][:10] == "2026-11-24"
 
