@@ -1,0 +1,8 @@
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false},"agentInfo":{"name":"acp-agent","version":"0.0.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"acp-sess-1","models":{"currentModelId":"deepseek-v4-pro"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Edit a.py","kind":"edit","status":"pending","locations":[{"path":"/work/lane/src/a.py"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Edited src/a.py; "}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"tests pass."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":1530,"size":200000}}}
+{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}

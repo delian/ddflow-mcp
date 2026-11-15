@@ -19,6 +19,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..adapters.lanes import NO_RESULT_DETAIL
 from ..infra import fsio, proc
 from ..infra import git as G
 from .engines import limit_detect, render_argv, stream_map
@@ -326,6 +327,7 @@ class ProcessHeadless:
                 if code is None
                 else ("stopped" if h.stopped else "exited" if code == 0 else "failed")
             )
+            no_result = state == "exited" and "settled" not in h.seen
             hit = None
             if code is not None and h.spec.limit is not None:
                 hit = limit_detect.detect(
@@ -343,6 +345,7 @@ class ProcessHeadless:
                 skipped=h.skipped,
                 dropped=h.dropped,
                 capabilities=h.capabilities,
+                detail=NO_RESULT_DETAIL if no_result else "",
             )
 
     @staticmethod
