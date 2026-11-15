@@ -6,14 +6,14 @@
 from __future__ import annotations
 
 import shlex
-import sys
-import time
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import notify as N
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import clock
 from ...core import outcome as O
 from ...core import progress as PR
@@ -336,26 +336,28 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
 _GATE_START_LOCK_RETRY_S = 300.0
 
 
+def _notice(text: str) -> None:
+    """A live diagnostic for the person at the terminal, through the human-channel port."""
+    N.TerminalChannel(person="", attempts=1, timeout_s=0.0).notify(text, N.WARNING)
+
+
 def _record_gate_started(log, item, gate, forced) -> str | None:
     """Append `gate.started`, re-trying while the events.lock is held by another lane past
     one acquire window. Returns None once it is recorded, else a non-empty reason to stop
     cleanly: a run must not die with a raw `TimeoutError` before its command starts
     (B-gate-run-dies-on-events-lock)."""
-    deadline = time.monotonic() + _GATE_START_LOCK_RETRY_S
+    deadline = CLOCK.monotonic() + _GATE_START_LOCK_RETRY_S
     while True:
         try:
             log.append("gate.started", item, {"gate": gate, **({"forced": True} if forced else {})})
             return None
         except TimeoutError as exc:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - CLOCK.monotonic()
             if remaining <= 0:
                 return str(exc) or "the events.lock stayed held past the retry bound"
-            print(
-                f"ddflow gate run: waiting to record the run start -- {exc}; retrying",
-                file=sys.stderr,
-            )
-            time.sleep(min(5.0, remaining))
-            if time.monotonic() >= deadline:
+            _notice(f"ddflow gate run: waiting to record the run start -- {exc}; retrying")
+            CLOCK.sleep(min(5.0, remaining))
+            if CLOCK.monotonic() >= deadline:
                 return "the events.lock stayed held past the retry bound"
 
 
@@ -539,7 +541,7 @@ def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gat
             return True
         except TimeoutError:
             if attempt < _RECORD_LOCK_RETRIES:
-                time.sleep(_RECORD_LOCK_RETRY_S)
+                CLOCK.sleep(_RECORD_LOCK_RETRY_S)
     return False
 
 

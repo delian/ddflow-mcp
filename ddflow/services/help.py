@@ -53,6 +53,7 @@ TOPICS: dict[str, str] = {
     "viewers": "list and show: tasks, phases, bugs, research, sessions and the log, on CLI and MCP",
     "update": "ddflow update: the same edit operations on every record kind, from one catalogue",
     "upgrade": "newer releases, upgrading it and the project, watching and resuming an upgrade",
+    "hooks": "what the commit and harness hooks enforce, and who refreshes them on upgrade",
 }
 
 #: Tool-name prefix -> the group it is printed under. Ordered: the first match wins, so
