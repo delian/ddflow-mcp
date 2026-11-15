@@ -326,6 +326,7 @@ def _regenerate_tail(
     out = _regenerate_outcome(rep, check, attr_actions)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
+        _spend_deferred(primary, agent, stamp, out)
         out.data["approval"] = stamp
     return out
 
@@ -381,7 +382,9 @@ def _regenerate_approval(
     primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
-    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person."""
+    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. The
+    standing rule's answer is deferred: the use is spent only once the recipe has actually
+    re-recorded (Bebbcb8261c)."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
@@ -398,10 +401,26 @@ def _regenerate_approval(
         args={"only": only},
         state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
+    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
     return decision.stamp
+
+
+def _spend_deferred(primary: Path, agent: str, stamp: dict, out: O.Outcome) -> None:
+    """Spend a deferred pins `stamp` (`_regenerate_approval` answers the standing rule without
+    spending it) only once a recipe has ACTUALLY re-recorded: a current pin or a refused/failed
+    recipe re-records nothing, so the single use stays available for the retry (Bebbcb8261c). A
+    person's approval is not deferred: it was spent by `operator_gate` the way every other
+    approval is."""
+    if not stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
+        return
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log, stamp["ask"], agent=log.agent_id, verb=PO.PINS_VERB, digest=stamp["digest"]
+    )
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:
