@@ -115,6 +115,12 @@ probe_cache_ttl_s = 300
 tool_probe_timeout_s = 20.0
 tool_run_timeout_s = 300.0
 
+[constellation]
+manifest = ".ddflow/constellation.toml"
+default_name = "default"
+default_trust = "external"
+max_members = 100
+
 [dedupe]
 on_match = "ask"
 show_floor = 0.35
