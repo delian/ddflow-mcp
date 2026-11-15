@@ -12,6 +12,7 @@ from pathlib import Path
 from ddflow.config import MCP_TOOL_TIERS
 from ddflow.surfaces import mcp as mcp_module
 from ddflow.surfaces.mcp import ADD_TOOLS, TOOLS, Server, _schema
+from ddflow.surfaces.tools import budget
 
 #: Compact `tools/list` bytes. Raise only with a reason in the commit; lowering is welcome.
 # 93_500: ddflow_export (B-export-surfaces) is ~1.4 KB, 15 arguments because the CLI/MCP flag
@@ -98,6 +99,25 @@ def test_tools_list_bytes_per_tier_are_reported(repo, monkeypatch):
     for w in warns:
         warnings.warn(w, stacklevel=1)
     assert not fails, fails
+
+
+def test_byte_and_count_per_profile_are_reported(repo):
+    """The reported number is a byte AND count per profile (D-mcp-budget-report): the profiles'
+    counts come from `advertised_names`, the byte order is lean < families < hot+families, and
+    the one doctored line states both for every profile. REPORT ONLY: no line here fails anything."""
+    measured = budget.measure(repo)
+    assert tuple(measured) == budget.REPORTED
+    from ddflow.surfaces.tools import profiles
+
+    for name in ("lean", "families", "hot+families"):
+        assert measured[name]["tools"] == len(profiles.advertised_names(name)), name
+    assert (
+        measured["lean"]["bytes"] < measured["families"]["bytes"] < measured["hot+families"]["bytes"]
+    )
+    assert measured["core"]["bytes"] < measured["standard"]["bytes"] < measured["all"]["bytes"]
+    line = budget.reported_line(measured)
+    for name in ("lean", "families", "hot+families"):
+        assert f"{name} {measured[name]['tools']} tools / {measured[name]['bytes']} bytes" in line
 
 
 def test_shared_parameter_descriptions_are_not_repeated_in_full():
