@@ -87,7 +87,7 @@ def test_gate_apply_names_the_leak_and_is_not_baseline_red(repo, monkeypatch) ->
     from ddflow.services.gates.defs import GateDef
 
     _project(repo)  # the base fails test_a: so would the (leaked) branch
-    monkeypatch.setattr(os, "environ", {**os.environ, "PYTHONPATH": str(repo)})
+    monkeypatch.setitem(os.environ, "PYTHONPATH", str(repo))
     cfg = SimpleNamespace(gates=SimpleNamespace(baseline_cache_ttl_s=0, baseline_red_auto="on"))
     ev: dict = {"failed_tests": [ID]}
     gdef = GateDef(id="unit_tests", command="pytest -q tests/")
