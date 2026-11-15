@@ -21,7 +21,7 @@ from ..clock import epoch
 from ..model import Item, Lease, State
 from ._chain import critical_path
 from ._colocate import wave_of
-from ._readiness import Blocked, plan_blocker
+from ._readiness import Blocked, inherited_deps, plan_blocker
 from ._resources import capacities, interrupted, resource_shortfall
 
 
@@ -44,6 +44,8 @@ class PlanCtx:
     globs: list[str] | None = None
     #: Ids on the critical path, computed on first use by the `critical_path` key.
     chain: frozenset[str] | None = None
+    #: `id -> transitive unlock count`, computed on first use by the `unlock` key.
+    unlock: dict[str, int] | None = None
 
 
 #: A readiness filter answers "why can this item not start?" -- a `Blocked` carrying the
@@ -199,11 +201,46 @@ def _waited(ctx: PlanCtx, it: Item) -> float:
     return epoch(it.created_at) if it.created_at else float("inf")
 
 
+def _unlock_counts(state: State, cfg: Config) -> dict[str, int]:
+    """`item id -> open work items that transitively wait on it` (its transitive unlock
+    count). A hub whose completion lets N open tasks start ranks ahead of a leaf. Counted
+    over the EFFECTIVE needs graph — `inherited_deps` (a task's own `needs` plus its
+    ancestors'), closed transitively — so a phase-level edge propagates to every task
+    under it, and a chain ``hub -> mid -> leaf`` credits the hub with the leaf too.
+    """
+    dependents: dict[str, list[str]] = {}
+    work = [i for i in state.items.values() if i.is_work and not i.removed and not i.terminal]
+    for d in work:
+        for _owner, dep in inherited_deps(state, d, cfg):
+            dependents.setdefault(dep, []).append(d.id)
+    counts: dict[str, int] = {}
+    for d in work:
+        seen: set[str] = set()
+        stack = dependents.get(d.id, [])
+        while stack:  # iterative: the chain is operator-authored, so it can be deep
+            nxt = stack.pop()
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            stack.extend(dependents.get(nxt, ()))
+        counts[d.id] = len(seen)
+    return counts
+
+
+def _unlock(ctx: PlanCtx, it: Item) -> int:
+    """Transitive unlock count, negated: the keys sort ascending, so a higher count sorts
+    first (``-N`` under a leaf's ``0``). Computed once per plan, like `critical_path`."""
+    if ctx.unlock is None:
+        ctx.unlock = _unlock_counts(ctx.state, ctx.cfg)
+    return -ctx.unlock.get(it.id, 0)
+
+
 # Selectable through `[schedule].order`, not in the default order.
 register_key("critical_path", _critical, listed=False)
 register_key("waited", _waited, listed=False)
 register_key("phase_priority", _phase_priority, listed=False)
 register_key("wave", _wave, listed=False)
+register_key("unlock", _unlock, listed=False)
 
 
 def item_blocker(
