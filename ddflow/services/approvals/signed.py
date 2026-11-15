@@ -24,13 +24,13 @@ channel is ``unavailable``, never ``passed`` (r-unavailable-not-pass).
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fs as FS
+from ...adapters import fsio as FSIO
+from ...adapters import proc as PROC
 from ...config import Config
 from ...core.model import fold
 from ..actors import resolve_actor
@@ -64,7 +64,7 @@ class Result:
 
 def tool() -> str | None:
     """``ssh-keygen`` on PATH, or None (then the channel is unavailable)."""
-    return shutil.which("ssh-keygen")
+    return FS.which("ssh-keygen")
 
 
 def payload_text(ask_id: str, digest: str, outcome: str, expires_at: str) -> str:
@@ -91,7 +91,7 @@ def _read_lines(path: str | Path | None) -> list[str]:
         return []
     p = Path(path)
     try:
-        return [ln.rstrip("\n") for ln in p.read_text().splitlines() if ln.strip()]
+        return [ln.rstrip("\n") for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
     except OSError:
         return []
 
@@ -99,17 +99,14 @@ def _read_lines(path: str | Path | None) -> list[str]:
 def _git_allowed_signers(repo: str | Path | None) -> Path | None:
     """The commit allowed-signers file git config names (``gpg.ssh.allowedSignersFile``), the
     COMMIT signing list the approvals fall back to (D-RA-Q4-r2), or None."""
-    git = shutil.which("git")
+    git = FS.which("git")
     if not git:
         return None
-    cmd = [git, "config", "--get", "gpg.ssh.allowedSignersFile"]
+    argv = [git, "config", "--get", "gpg.ssh.allowedSignersFile"]
     if repo is not None:
-        cmd = [git, "-C", str(repo), "config", "--get", "gpg.ssh.allowedSignersFile"]
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    val = out.stdout.strip()
+        argv = [git, "-C", str(repo), "config", "--get", "gpg.ssh.allowedSignersFile"]
+    done = PROC.capture(argv, timeout=10)
+    val = (done.stdout or "").strip()
     return _expand(val, repo) if val else None
 
 
@@ -124,11 +121,11 @@ def signers_entries(cfg: Config | None, repo: str | Path | None = None) -> list[
     return _read_lines(_git_allowed_signers(repo))
 
 
-def _run(cmd: list[str], *, payload: str) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, input=payload, capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ChannelUnavailable(f"ssh-keygen could not run: {exc}") from exc
+def _run(cmd: list[str], *, payload: str) -> Any:
+    done = PROC.capture(cmd, timeout=15, input=payload)
+    if done.error is not None:
+        raise ChannelUnavailable(f"ssh-keygen could not run: {done.error}")
+    return done
 
 
 def verify_signature(
@@ -163,11 +160,11 @@ def verify_signature(
             "no approval signers are configured: set [approvals].signers (or the commit "
             "allowed-signers file); the signed channel is unavailable (never 'passed')"
         )
-    with tempfile.TemporaryDirectory(prefix="ddflow-ra-signed-") as td:
+    with FSIO.TemporaryDirectory(prefix="ddflow-ra-signed-") as td:
         sig_path = Path(td) / "answer.sig"
-        sig_path.write_text(sig + "\n")
+        FSIO.write_in_place(sig_path, sig + "\n")
         signer_path = Path(td) / "allowed_signers"
-        signer_path.write_text("\n".join(entries) + "\n")
+        FSIO.write_in_place(signer_path, "\n".join(entries) + "\n")
         found = _run(
             [exe, "-Y", "find-principals", "-f", str(signer_path), "-s", str(sig_path)],
             payload="",
