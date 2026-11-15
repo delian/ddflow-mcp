@@ -41,6 +41,18 @@ def test_the_same_agent_may_redeclare_its_own_record(repo, monkeypatch):
     assert HI.declare(repo, "buglane1") == ""  # idempotent, no refusal
 
 
+def test_a_same_named_agent_in_another_session_is_not_overwritten(repo, monkeypatch):
+    _shared_key(monkeypatch)
+    key_file = HI._dir(repo) / "424242-99"
+
+    assert HI.declare(repo, "buglane57", scope="kilo:ses_a") == ""
+    # Same name, different session: refreshing the tag would steal session A's record.
+    refused = HI.declare(repo, "buglane57", scope="kilo:ses_b")
+    assert refused
+    assert "buglane57" in refused
+    assert HI._read(key_file)[0] == "buglane57"
+
+
 def test_withdrawing_frees_the_key_for_the_same_session_only(repo, monkeypatch):
     _shared_key(monkeypatch)
     key_file = HI._dir(repo) / "424242-99"

@@ -171,8 +171,10 @@ def _record(f: Path, key: str, agent: str, scope: str) -> str:
         try:
             atomic_write(f, agent + "\n" + tag, exclusive=True, fsync=False)
         except FileExistsError:
-            holder, _tags = _read(f)
+            holder, tags = _read(f)
             if holder and holder != agent:
+                return f"{key} still identifies {holder!r}"
+            if tags and scope not in tags:
                 return f"{key} still identifies {holder!r}"
             replace_text(f, agent + "\n" + tag, fsync=False)
         return ""
