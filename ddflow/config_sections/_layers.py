@@ -94,6 +94,25 @@ def read_toml(path: Path) -> dict[str, Any]:
     return TomlLibIo().loads(text)
 
 
+def _track_multiline(in_string: str | None, raw: str) -> str | None:
+    """A line's contribution to multi-line state: the triple quote open past this line, or None."""
+    if in_string is not None:
+        return None if in_string in raw else in_string
+    dq = '"""'
+    sq = "\x27\x27\x27"
+    if dq in raw or sq in raw:
+        q = dq if dq in raw else sq
+        return q if raw.count(q) < 2 else None
+    return None
+
+
+def _array_depth(previous: int, value: str) -> int:
+    """Multi-line array brace depth after a `knob = [ ...` value line."""
+    if "]" not in value:
+        return previous + value.count("[")
+    return previous + value.count("[") - value.count("]")
+
+
 def read_toml_lines(path: Path) -> dict[str, int]:
     """Per-key origin: the line each key's winning value sits on, keyed by the dotted key.
 
@@ -119,7 +138,7 @@ def read_toml_lines(path: Path) -> dict[str, int]:
     out: dict[str, int] = {}
     section: str | None = None
     in_string: str | None = None
-    in_array: int = 0  # brace depth of a multi-line array value
+    in_array: int = 0
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if in_string is not None:
@@ -130,37 +149,29 @@ def read_toml_lines(path: Path) -> dict[str, int]:
         sq = "\x27\x27\x27"
         if dq in raw or sq in raw:
             q = dq if dq in raw else sq
-            if raw.count(q) >= 2:
-                pass  # opened and closed here
-            else:
+            if raw.count(q) < 2:
                 in_string = q
                 continue
         if in_array:
-            in_array += line.count("[") - line.count("]")
-            if "]" not in line:
-                in_array = 0  # last line of the array
-            continue
+            in_array = _array_depth(in_array, line)
+            if "]" in line:
+                continue
         if line.startswith("#") or not line:
             continue
         if line.startswith("[["):
-            name = line.strip("[]").split("#", 1)[0].strip().replace("!", "")
-            section = name.split(".", 1)[0]
+            section = line.strip("[]").split("#", 1)[0].strip().replace("!", "").split(".", 1)[0]
             out.setdefault(section, n)
-            continue
-        if line.startswith("["):
+        elif line.startswith("["):
             section = line[1 : line.find("]")].replace("!", "").strip()
             out.setdefault(section, n)
-            continue
-        if "=" in line:
+        elif "=" in line:
             key = line.split("=", 1)[0].strip()
             value = line.split("=", 1)[1].strip()
             if key:
-                dotted = key
-                if section:
-                    dotted = f"{section}.{key}"
+                dotted = f"{section}.{key}" if section else key
                 out.setdefault(dotted, n)
                 if value.startswith("["):
-                    in_array = value.count("[") - value.count("]")
+                    in_array = _array_depth(0, value)
     return out
 
 
