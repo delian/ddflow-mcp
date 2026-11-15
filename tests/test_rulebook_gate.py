@@ -499,7 +499,13 @@ def test_a_commit_that_frees_a_dirty_index_the_merge_refuses_to_overwrite_is_not
         "precondition: the dirty index must refuse the base merge"
     )
     code, msg = E.check_drift(repo, _cfg(), here=wt)
-    assert code == 0 and "warning only" in msg, msg
-    # ...and through the real hook the WIP commit lands, so the merge can then run.
+    assert code == 0 and "warning only" in msg and "src/app.py" in msg, msg
+    # ...and through the real hook the WIP commit lands, so the base merge can then START
+    # (it reaches the conflict rather than the "would be overwritten" refusal).
     r = _git(wt, "commit", "-m", "wip")
     assert r.returncode == 0, f"the WIP that frees the merge was refused: {r.stderr}"
+    merge = _git(wt, "merge", "main")
+    assert "overwritten" not in merge.stdout + merge.stderr, (
+        "after the WIP commit the index is free, so the base merge must start: "
+        f"{merge.stdout}{merge.stderr}"
+    )

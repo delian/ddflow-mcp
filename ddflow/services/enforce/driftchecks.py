@@ -113,24 +113,27 @@ def _sync_remedy(item: str) -> str:
     return f"    ddflow sync {item} --keep-local" if item else "    ddflow sync --keep-local"
 
 
-def _local_dirty(here: Path) -> set[str] | None:
-    """The paths whose working copy or index differs from HEAD -- the local state `git merge
-    <base>` refuses to overwrite -- plus the untracked files it would clobber. None when git
-    could not say, which is NEVER read as "clean": a dirty index we cannot see does not make
-    the merge possible."""
-    mod = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only", "HEAD")
-    new = W.git(here, "ls-files", "--others", "--exclude-standard")
-    if not mod.ok or not new.ok:
+def _committed_paths(here: Path) -> set[str] | None:
+    """The tracked paths this commit WRITES -- `git diff --cached` (the index vs HEAD), the
+    set `git commit` will turn into the new HEAD. That, not the whole dirty tree, is what
+    fixes the `git merge <base>` "local changes would be overwritten" refusal: an UNSTAGED
+    ("local") edit or an untracked file the base also changed is not committed by this
+    commit, so it leaves the merge refused, and counting it would exempt a commit that does
+    not advance the merge (rubber_duck on B50609aa611). None when git could not say, which is
+    NEVER read as "clean"."""
+    staged = W.git(here, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "HEAD")
+    if not staged.ok:
         return None
-    return {p for p in (*mod.out.splitlines(), *new.out.splitlines()) if p}
+    return set(staged.out.splitlines())
 
 
 def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
-    """The local paths that keep `git merge <d.base>` from STARTING: uncommitted changes to
-    files the base changed since this branch forked (`d.touched`). Git refuses those before
-    judging the branch ("local changes would be overwritten by merge"), so the merge's dirty-
-    tree refusal and this block deadlock: committing them is the only path INTO the merge the
-    block names, and refusing it would make the refusal impossible to clear (B50609aa611).
+    """The committed paths that keep `git merge <d.base>` from STARTING, and that this commit
+    clears: this commit writes (`_committed_paths`) files the base changed since this branch
+    forked (`d.touched`). Git refuses those before judging the branch ("local changes would
+    be overwritten by merge"), so the merge's dirty-tree refusal and this block deadlock:
+    committing them is the only path INTO the merge the block names, and refusing it would
+    make the refusal impossible to clear (B50609aa611).
 
     () when git could not tell, which is never read as "the merge could start": the block
     then stays, as a gate that refuses on missing evidence should. A merge already underway
@@ -139,10 +142,10 @@ def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
     exemption."""
     if W.git(here, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
         return ()
-    local = _local_dirty(here)
-    if not local or not d.touched:
+    committed = _committed_paths(here)
+    if not committed or not d.touched:
         return ()
-    return tuple(sorted(local & set(d.touched)))
+    return tuple(sorted(committed & set(d.touched)))
 
 
 def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -> Verdict:
@@ -193,10 +196,11 @@ def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -
                     [
                         *lines,
                         "",
-                        "(warning only: this commit clears the change(s) to "
-                        f"{len(blocked)} path(s) that `git merge {shlex.quote(d.base)}` "
-                        "refuses to overwrite; once it lands, run the merge above, then "
-                        "re-read the rulebooks)",
+                        "(warning only: this commit clears the staged change(s) below that "
+                        f"`git merge {shlex.quote(d.base)}` refuses to overwrite, so it is "
+                        "the path into the merge the block names; once it lands, run that",
+                        "merge and re-read the rulebooks)",
+                        *(f"  {p}" for p in blocked[:MAX_LISTED_PATHS]),
                     ]
                 ),
             )
