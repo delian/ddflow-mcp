@@ -1788,6 +1788,15 @@
           editing the shared `[ci].timeout_s` / gate timeout; a larger request is
           refused (exit 3) naming this knob, so one agent cannot hold the host suite
           lock for days.
+      gates.record_kill_facts = True   [default]
+          A gate run or review ended by SIGTERM, SIGHUP or SIGINT records WHO sent the
+          signal in its `unavailable`/`partial` evidence (`kill`: signal, sender_pid,
+          sender_comm, sender_ancestry up to five names, owner_alive, elapsed_s,
+          lost_s; `sender: unknown` when it cannot be read), taking the signals with
+          `sigtimedwait` on a watcher thread instead of a Python handler (Linux;
+          elsewhere the plain handler runs and the sender is `unknown`). `ddflow
+          metrics killed --since 7d` groups the kills by sender and gate. Off keeps
+          only `terminated_by` and the plain handler.
       gates.task_pipeline = ['research', 'rules', 'implement', 'rubber_duck', 'critic', 'standards', 'unit_tests', 'bug_hunt', 'dedupe', 'merge']   [default]
           Ordered gate ids every TASK passes through. Reorder or trim per project; ids
           must exist in [gate.*] definitions.
