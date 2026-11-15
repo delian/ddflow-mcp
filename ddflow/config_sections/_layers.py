@@ -145,19 +145,29 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             if in_string in raw:
                 in_string = None
             continue
+        if line.startswith("#") or not line:
+            continue
         dq = '"""'
         sq = "\x27\x27\x27"
+        if "=" in line:
+            key = line.split("=", 1)[0].strip()
+            value = line.split("=", 1)[1].strip()
+            if key:
+                dotted = f"{section}.{key}" if section else key
+                out.setdefault(dotted, n)
+                if dq in value or sq in value:
+                    q = dq if dq in value else sq
+                    if value.count(q) < 2:
+                        in_string = q
+                elif value.startswith("["):
+                    in_array = _array_depth(0, value)
+            continue
         if dq in raw or sq in raw:
-            q = dq if dq in raw else sq
-            if raw.count(q) < 2:
-                in_string = q
-                continue
+            continue
         if in_array:
             in_array = _array_depth(in_array, line)
             if "]" in line:
                 continue
-        if line.startswith("#") or not line:
-            continue
         if line.startswith("[["):
             right = line.find("]]")
             section = line[2:right].replace("!", "").strip()
@@ -165,14 +175,6 @@ def read_toml_lines(path: Path) -> dict[str, int]:
         elif line.startswith("["):
             section = line[1 : line.find("]")].replace("!", "").strip()
             out.setdefault(section, n)
-        elif "=" in line:
-            key = line.split("=", 1)[0].strip()
-            value = line.split("=", 1)[1].strip()
-            if key:
-                dotted = f"{section}.{key}" if section else key
-                out.setdefault(dotted, n)
-                if value.startswith("["):
-                    in_array = _array_depth(0, value)
     return out
 
 
