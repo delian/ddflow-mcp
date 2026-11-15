@@ -27,17 +27,31 @@ def _seed(repo):
     run_cli(repo, "init")
     run_cli(
         repo,
-        "bug", "found", "--id", "B1", "--no-task",
-        "--title", "gate runner",
-        "--scope", "ddflow",
-        "--globs", "ddflow/services/gates/runner.py",
-        "--tags", "ci,flaky",
-        "--summary", "the orchestrator deadlocks on an inbound claim under load",
+        "bug",
+        "found",
+        "--id",
+        "B1",
+        "--no-task",
+        "--title",
+        "gate runner",
+        "--scope",
+        "ddflow",
+        "--globs",
+        "ddflow/services/gates/runner.py",
+        "--tags",
+        "ci,flaky",
+        "--summary",
+        "the orchestrator deadlocks on an inbound claim under load",
     )
     run_cli(
         repo,
-        "bug", "found", "--id", "B2", "--no-task",
-        "--summary", "unrelated plain bug",
+        "bug",
+        "found",
+        "--id",
+        "B2",
+        "--no-task",
+        "--summary",
+        "unrelated plain bug",
     )
 
 
