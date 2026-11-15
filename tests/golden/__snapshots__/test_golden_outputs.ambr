@@ -1796,6 +1796,15 @@
           editing the shared `[ci].timeout_s` / gate timeout; a larger request is
           refused (exit 3) naming this knob, so one agent cannot hold the host suite
           lock for days.
+      gates.record_kill_facts = True   [default]
+          A gate run or review ended by SIGTERM, SIGHUP or SIGINT records WHO sent the
+          signal in its `unavailable`/`partial` evidence (`kill`: signal, sender_pid,
+          sender_comm, sender_ancestry up to five names, owner_alive, elapsed_s,
+          lost_s; `sender: unknown` when it cannot be read), taking the signals with
+          `sigtimedwait` on a watcher thread instead of a Python handler (Linux;
+          elsewhere the plain handler runs and the sender is `unknown`). `ddflow
+          metrics killed --since 7d` groups the kills by sender and gate. Off keeps
+          only `terminated_by` and the plain handler.
       gates.task_pipeline = ['research', 'rules', 'implement', 'rubber_duck', 'critic', 'standards', 'unit_tests', 'bug_hunt', 'dedupe', 'merge']   [default]
           Ordered gate ids every TASK passes through. Reorder or trim per project; ids
           must exist in [gate.*] definitions.
@@ -4948,6 +4957,53 @@
       smoke.test_command = 'python -m pytest -q -x'   [default]
           The command run with the changed or new test files of the item appended. No
           such file: the check is skipped, not passed.
+      spawn.route_order = ['native', 'process', 'manual']   [default]
+          The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
+          caller's own harness starts a subagent with its built-in call), `process`
+          (an argv run as a separate process, through the shell tool of the caller or
+          by ddflow itself), `manual` (a printed brief a person carries to the
+          worker). A route left out is never chosen. `manual` is the last resort a
+          plan may always fall back to.
+      spawn.max_children = 3   [default]
+          Most workers one master may have running at once. The plan states the cap in
+          force; it cannot count workers started by hand, which no record names (that
+          count is `unverified` in the plan). 0 refuses every spawn.
+      spawn.max_depth = 1   [default]
+          Deepest chain of spawns: a caller that is itself a worker at this depth may
+          not spawn another (1: a worker never spawns). The plan refuses when the
+          depth the caller reports is at the cap. 0 refuses every spawn.
+      spawn.default_profile = ''   [default]
+          The permissions profile a plan uses when the caller names none (`ddflow
+          spawn --plan --permissions`), such as `auto` for a harness that has one.
+          Empty (the default): no permission flag is passed, so the worker's own
+          default applies, which is the most restrictive a headless run has. A name
+          the worker's harness has no profile for is refused by the plan.
+      spawn.require_model = True   [default]
+          Refuse a plan that names no model: a worker whose model the harness chooses
+          is a hidden model, and its cost and quality cannot be told afterwards. false
+          lets the harness's default model run, which the plan then lists as
+          `unverified`.
+      spawn.require_budget_cap = True   [default]
+          Refuse a plan that asks for a budget (`--budget-usd`) on a harness with no
+          budget flag, because ddflow cannot yet stop a spawned process on cost and a
+          cap nobody enforces is not a cap. false accepts it and lists the cap as
+          `unverified` in the plan.
+      spawn.where = 'auto'   [default]
+          Where ddflow runs relative to the caller's machine. `local`: the same
+          machine, so the plan may say ddflow could run the worker itself. `remote`: a
+          remote server or a container with no access to the caller's shell and files,
+          so the plan only instructs (the exact argv, cwd and expected outcome for the
+          caller to run, then the call that records the result as `agent_reported`).
+          `auto` (the default) is `remote` inside a container and `local` elsewhere.
+          `ddflow spawn --plan --remote` forces `remote` for one call. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'remote', the strictest (ddflow runs nothing itself and only instructs
+          the caller); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      spawn.brief_chars = 4000   [default]
+          Characters of the task brief a plan quotes in its text form (the JSON form
+          carries it whole). 0 quotes none.
       store.stale_index_days = 7.0   [default]
           How long an index built by OTHER code (a different fingerprint, or the pre-
           fingerprint `index.db`) is kept after its last write before a rebuild

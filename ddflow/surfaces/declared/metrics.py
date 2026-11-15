@@ -48,6 +48,10 @@ COMMANDS: tuple[Command, ...] = (
             "view=suitewaste: why whole-suite runs happen (first run on a code tree, reruns on an "
             "equal tree, after a baseline-red verdict, unplaced) with runs, suite and queue minutes "
             "and the avoidable share. "
+            "view=killed: gate runs and reviews cut off by a signal (SIGTERM/SIGHUP/SIGINT or a "
+            "command killed by one), grouped by the sender's process name and by gate, with the "
+            "hours of work lost; kills recorded before sender facts are counted as unknown, never "
+            "dropped ([gates].record_kill_facts). Use since to bound the window. "
             "A figure under [metrics].min_samples is n/a, never 0; exit 2 = not enough data."
         ),
         call=lambda repo, a, agent: _api().run_metrics(
@@ -64,8 +68,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste.",
-                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste",
+                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste or killed.",
+                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste or killed",
                 positional=True,
                 nargs="?",
                 choices=VIEWS,

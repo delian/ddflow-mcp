@@ -230,6 +230,7 @@ version_files = {}
 
 [gates]
 max_run_timeout_s = 21600
+record_kill_facts = true
 task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "standards", "unit_tests", "bug_hunt", "dedupe", "merge"]
 doc_pipeline = ["rules", "implement", "standards", "dedupe", "merge"]
 doc_globs = ["docs/**", "*.md", "**/*.md"]
@@ -492,6 +493,11 @@ on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
 init_snapshot_max_age_s = 300.0
+shim_restart_max = 3
+shim_restart_window_s = 60.0
+shim_hello_timeout_s = 30.0
+shim_drain_timeout_s = 30.0
+shim_max_line_bytes = 16777216
 
 [memory]
 max_chars = 280
@@ -820,6 +826,16 @@ probe = true
 ruff_command = "ruff"
 bandit_command = "bandit -q -ll"
 test_command = "python -m pytest -q -x"
+
+[spawn]
+route_order = ["native", "process", "manual"]
+max_children = 3
+max_depth = 1
+default_profile = ""
+require_model = true
+require_budget_cap = true
+where = "auto"
+brief_chars = 4000
 
 [store]
 stale_index_days = 7.0

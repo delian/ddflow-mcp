@@ -38,7 +38,7 @@ from . import _dedupe as DD
 from . import defs as DEFS
 from . import records as R
 from ._base import _load
-from .records import RecordKind, _as, _event, _exists, _pre
+from .records import RecordKind, _as, _event, _exists, _pre, _readonly, _weakening
 
 #: Characters of one field value in a history diff.
 VALUE_MAX = 400
@@ -107,6 +107,7 @@ def _entries(chain: Sequence[Any], *, diff: bool) -> list[dict[str, Any]]:
             ("session", prov.get("session")),
             ("prompt", prov.get("prompt")),
             ("reason", d.get("reason")),
+            ("weakening", d.get("weakening")),
             ("digest", d.get("digest")),
             ("successor", d.get("successor")),
             ("split_into", d.get("split_into")),
@@ -184,9 +185,22 @@ def record_supersede(
         pre := _pre(kind, "supersede", repo, id=rid, by=by, reason=reason, agent=agent)
     ) is not None:
         return pre
+    # the readonly guard is consulted BEFORE the reason check: an org-sourced record is refused
+    # (exit 3, naming source) however the supersede is asked.
+    _log, _cfg, st = _load(repo, agent)
+    rec = _exists(st, kind, rid)
+    if rec is not None and (refusal := _readonly(kind, rec, "supersede")) is not None:
+        return refusal
     if not (reason or "").strip():
         return O.failed(_event(kind, "supersede"), "superseding a record needs a reason", id=rid)
-    out = DEFS.def_supersede(repo, kind.def_kind, rid, by, reason=reason, agent=agent)
+    weakening = ""
+    if rec is not None:
+        # a supersede keeps the record's fields (it hands over to a successor): a FIELD-level
+        # hook answers "" unless a field changes; the hook is still consulted and forwarded.
+        weakening = _weakening(kind, rec.fields, rec.fields, agent)
+    out = DEFS.def_supersede(
+        repo, kind.def_kind, rid, by, reason=reason, weakening=weakening, agent=agent
+    )
     return _as(out, kind, "supersede", rid)
 
 
@@ -305,12 +319,21 @@ def record_merge(
         writes: list[tuple[str, str, dict[str, Any]]] = []
         change = {k: v for k, v in merged.items() if target.fields.get(k) != v}
         change.update({k: None for k in target.fields if k not in merged})
-        data = DEFS._update_data(log, cfg, target, change, None, None, reason) if change else None
+        # the TARGET can weaken too (a `take` that folds a weaker field in): flag that on the
+        # target's `def.updated` the same way the sources are flagged.
+        target_weak = _weakening(kind, target.fields, merged, agent)
+        data = (
+            DEFS._update_data(log, cfg, target, change, None, None, reason, target_weak)
+            if change
+            else None
+        )
         if data is not None:
             writes.append(("def.updated", key, data))
         for src in sources:
             body = DEFS._envelope(cfg, kind.def_kind, src.id, src.source, None, log)
             body.update(digest=src.digest, successor=into, reason=reason.strip())
+            if weaker := _weakening(kind, src.fields, merged, agent):
+                body["weakening"] = weaker
             writes.append(("def.merged", D.key(kind.def_kind, src.id), body))
         log.append_many(writes)
     return O.ok(
@@ -342,6 +365,11 @@ def _plan_merge(
             return _as(refusal, kind, "merge", rid)
         recs.append(rec)
     target, sources = recs[0], recs[1:]
+    if (refusal := _readonly(kind, target, "merge")) is not None:
+        return refusal
+    for src in sources:
+        if (refusal := _readonly(kind, src, "merge")) is not None:
+            return refusal
     merged, why = _merged_fields(kind, target, sources, take, text)
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=into)
@@ -463,6 +491,8 @@ def record_split(
         orig, refusal = DEFS._live(st, kind.def_kind, rid, "def.retired")
         if refusal is not None:
             return _as(refusal, kind, "split", rid)
+        if (refusal := _readonly(kind, orig, "split")) is not None:
+            return refusal
         full, bad = _vet_parts(repo, log, cfg, st, kind, orig, given)
         if bad is not None:
             return bad
@@ -597,6 +627,8 @@ def record_restore(
             record_kind=kind.name,
             id=rid,
         )
+    if (refusal := _readonly(kind, rec, "restore")) is not None:
+        return refusal
     chosen, fields, why = _version(_chain(log, D.key(kind.def_kind, rid)), to)
     if why:
         return O.refused(ev, f"{kind.name} {rid!r}: {why}", record_kind=kind.name, id=rid)

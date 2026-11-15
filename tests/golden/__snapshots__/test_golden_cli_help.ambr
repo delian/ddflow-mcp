@@ -510,6 +510,18 @@
   
   '''
 # ---
+# name: test_help[ddflow bug search]
+  '''
+  usage: ddflow bug search [-h] text
+  
+  positional arguments:
+    text        text to find in a bug's summary, title, scope, globs or tags (case-insensitive)
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow bug show]
   '''
   usage: ddflow bug show [-h] id
@@ -547,11 +559,13 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
+      search              full-text search of bug text (summary, title, scope, globs, tags) to
+                          dedupe before filing
       dedupe              cluster near-duplicate OPEN bugs by symptom + root cause; --apply links
                           the younger ones onto each cluster's canonical
       status              how many open bugs: totals by severity and blocked vs unblocked
@@ -2072,12 +2086,12 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch or suitewaste
+                          tiny, paths, variants, swarm, slo, batch, suitewaste or killed
     item                  with retro: the item id
   
   options:
@@ -3309,6 +3323,32 @@
   
   '''
 # ---
+# name: test_help[ddflow spawn]
+  '''
+  usage: ddflow spawn [-h] [--plan] --worker WORKER [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH]
+  
+  options:
+    -h, --help            show this help message and exit
+    --plan                Plan only (the only mode: no worker is started).
+    --worker WORKER       the worker's harness id (ddflow harness list)
+    --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
+                          environment)
+    --model MODEL         Worker model id.
+    --route ROUTE         Model-catalog route (provider endpoint).
+    --effort EFFORT       Effort level the worker harness supports.
+    --permissions PERMISSIONS
+                          The worker harness's permissions profile.
+    --budget-usd BUDGET_USD
+                          Spend cap in USD.
+    --item ITEM           Item the worker takes.
+    --worktree {new,adopt,none}
+                          new (default), adopt the item's, or none.
+    --task TASK           Task text for the brief.
+    --remote              ddflow cannot touch the caller's shell: only instruct.
+    --depth DEPTH         Caller's spawn depth (0 = top).
+  
+  '''
+# ---
 # name: test_help[ddflow split]
   '''
   usage: ddflow split [-h] [--into INTO] [--globs GLOBS] [--needs NEEDS] id
@@ -3906,13 +3946,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4052,6 +4092,8 @@
       digest              the operator queue: what waits on a person, as askable entries
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
+      spawn               plan how a caller starts a worker agent (harness, model, effort,
+                          permissions, budget): exact argv or native call; starts nothing
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       sync                merge the item's recorded base into its branch when that is safe; --check
@@ -4110,6 +4152,7 @@
     'ddflow bug invalid',
     'ddflow bug list',
     'ddflow bug reopen',
+    'ddflow bug search',
     'ddflow bug show',
     'ddflow bug status',
     'ddflow bug tag',
@@ -4286,6 +4329,7 @@
     'ddflow session start',
     'ddflow show',
     'ddflow similar',
+    'ddflow spawn',
     'ddflow split',
     'ddflow stacks',
     'ddflow status',
