@@ -347,6 +347,23 @@ def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check:
     return O.ok("pins", note=note)
 
 
+def _approval_snapshot(
+    repo: Path, cfg, *, only: str, before: dict[str, str | None]
+) -> dict[str, str | None]:
+    """The snapshot a `pins.regenerate` approval binds: the ``only`` recipe's own files when
+    ``only`` names one (re-recording ANOTHER recipe then leaves this approval valid — B0609df6367),
+    else the whole pin-file set a bare regenerate re-records. ``before`` is that whole set as
+    recorded by the caller, kept verbatim for a bare run so a hand-filed request and the door
+    agree byte for byte; the recipe's own files are re-snapshotted here for a named one."""
+    if not only:
+        return before
+    try:
+        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
+    except ValueError:
+        chosen = None
+    return PW.snapshot(repo, chosen.files) if chosen is not None else before
+
+
 def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
     """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
     unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
@@ -379,7 +396,7 @@ def _regenerate_approval(
         agent=log.agent_id,
         item=only,
         args={"only": only},
-        state=APCS.pins_state(before),
+        state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
     if not decision.ok:
