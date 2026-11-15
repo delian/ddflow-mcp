@@ -473,6 +473,7 @@ on_detect = "warn"
 
 [mcp]
 tools = "auto"
+rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct"]
 worker_tools = "core"
 lane_tools = ""
 profile_lean_budget_tokens = 16000
@@ -803,6 +804,15 @@ target_review_finding_rate = 0.6
 burn_rate_window_s = 2592000
 burn_rate_exhaust_s = 3600.0
 
+[smoke]
+enabled = true
+budget_s = 60
+on_unavailable = "unavailable"
+probe = true
+ruff_command = "ruff"
+bandit_command = "bandit -q -ll"
+test_command = "python -m pytest -q -x"
+
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0
@@ -819,6 +829,9 @@ cost_runs = 20
 failed_first = true
 failed_first_max_ids = 50
 class_patterns = {red_main = ["fix-Bmain-red", "main-red", "red-main"], integrator = ["merge[ _-]?queue", "queue run", "integrator"], phase = ["^P-", "phase[ _-]?(close|suite)"], baseline = ["baseline"]}
+record_durations = true
+durations_keep = 5
+durations_max_mb = 8.0
 
 [swarm]
 w_critical = 3.0

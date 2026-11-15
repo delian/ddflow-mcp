@@ -51,7 +51,13 @@ def test_schema_has_the_action_enum_and_the_union_of_the_members_arguments(famil
     action = schema["properties"]["action"]
     assert action["type"] == "string"
     assert action["enum"] == list(F.FAMILIES[family].actions())
-    union = {n for t in members.values() for n in TOOLS[t]["properties"]}
+    # D-mtd-narrow-families-test-edit: an optional argument of a rarely used tool is not listed
+    union = {
+        n
+        for t in members.values()
+        for n, (_kind, _text, req) in TOOLS[t]["properties"].items()
+        if not FS.unlisted_arg(t, n, req)
+    }
     if "action" in union:
         union = (union - {"action"}) | {"op"}
     union |= {"as_agent"} if any(not TOOLS[t].get("identify") for t in members.values()) else set()

@@ -13,6 +13,7 @@ from .. import git as G
 from .. import proc as P
 from .. import worktree as _W
 from ..container import default_worktree_root
+from ._basecheck import behind_note, unrelated
 from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
 from ._merge import merging
@@ -133,6 +134,12 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     _ignore_inside(root, wt_root)
 
     have_branch = _W.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").ok
+    base_note = ""
+    if have_branch:
+        refusal = unrelated(root, branch, base)
+        if refusal:
+            raise G.GitError(refusal)
+        base_note = behind_note(root, branch, base)
     args = ["worktree", "add"]
     if have_branch:
         args += [str(path), branch]
@@ -151,6 +158,8 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
         r = sync(wt, cfg)
         if not r.ok:
             wt.sync_note = _abandon_broken_sync(wt, r)
+    if base_note and not wt.sync_note:
+        wt.sync_note = base_note
     isolate_venv(root, path)
     wt.local_files = copy_local_files(root, path, cfg.worktree.local_files)
     return wt
