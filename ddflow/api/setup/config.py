@@ -241,7 +241,9 @@ def configure(
         for row in rows:
             sec = row["key"].partition(".")[0]
             row["origin"] = cfg.origins.get(sec, "")
-    out = O.ok("config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text="")
+    out = O.ok(
+        "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
+    )
     out.data["text"] = human.render(out)
     return out
 
