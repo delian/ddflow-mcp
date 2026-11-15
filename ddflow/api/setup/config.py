@@ -43,6 +43,7 @@ class ConfigEdit:
     append_toml: str = ""
     filter: str = ""
     explain: bool = False
+    origin: bool = False
     local: bool = False
     defaults: bool = False
     write: bool = False
@@ -233,11 +234,21 @@ def configure(
         )
 
     rows = [
-        {"key": k, "value": v, "source": s, "doc": d}
+        {
+            "key": k,
+            "value": v,
+            "source": s,
+            "doc": d,
+            **(
+                {"origin": cfg.origins.get(k.partition(".")[0], "")}
+                if edit.origin
+                else {}
+            ),
+        }
         for k, v, s, d in cfg.explain()
         if not edit.filter or edit.filter in k
     ]
-    out = O.ok("config", rows=rows, explain=edit.explain, filter=edit.filter, text="")
+    out = O.ok("config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text="")
     out.data["text"] = human.render(out)
     return out
 
