@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -42,7 +43,7 @@ def self_rss_kb() -> int:
     below the peak (the full-suite pytest worker). The resident set is read from
     ``/proc/self/statm`` on Linux and falls back to the peak where it cannot be read."""
     try:
-        with open("/proc/self/statm", "rb") as f:  # pragma: no cover - Linux procfs only
+        with Path("/proc/self/statm").open("rb") as f:  # pragma: no cover - Linux procfs only
             pages = f.read().split()
         return int(pages[1]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
     except (OSError, IndexError, ValueError):  # no /proc (non-Linux): the peak is the stand-in
