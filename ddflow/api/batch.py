@@ -17,6 +17,7 @@ from typing import Any
 from ..config import csv_list
 from ..core import outcome as O
 from ..core.graph import find_cycles
+from ..core.stuck import drop_command
 from ..services import leases as L
 from ._base import _load
 from .items import ItemEdit, plan_edit
@@ -97,21 +98,37 @@ def _plan(cfg, st, entries, abandon, kind):
     return plans, unchanged
 
 
+def _cyclic_nodes(needs: dict[str, list[str]]) -> set[str]:
+    """Every node on at least one cycle -- a node that can reach itself."""
+    return {n for c in _cycles(needs) for n in c}
+
+
 def _cycle_refusal(st, plans, abandon, kind) -> O.Outcome | None:
-    """The refusal when the planned needs would create a dependency cycle that is not there now."""
+    """The refusal when the planned needs would create a dependency cycle that is not there now.
+
+    Compared PER NODE, not by the reported cycle tuples: `find_cycles` rotates each cycle to
+    its smallest id and re-names every item on a cycle none of its back edges passed through,
+    so an unrelated edge in an ALREADY cyclic graph can change which tuples it reports and
+    refuse a batch that creates none. A batch creates a cycle only when some node that could
+    not reach itself before can after (roborev).
+    """
     needs = {i: list(x.needs) for i, x in st.live_by_id().items()}
-    before = _cycles(needs)
+    before = _cyclic_nodes(needs)
     for it, fields in plans:
         if "needs" in fields and it.id in needs:
             needs[it.id] = list(fields["needs"])
     # An abandoned item stays in the live graph (the scheduler's cycle check sees it), so it
     # stays a node here with its edges (roborev).
-    new = sorted(c for c in _cycles(needs) if c not in before)
-    if not new:
+    after = _cycles(needs)
+    created = sorted(_cyclic_nodes(needs) - before)
+    if not created:
         return None
+    new = [c for c in after if any(n in created for n in c)]
     shown = "; ".join(" -> ".join(c) for c in new[:3])
     return O.refused(
-        kind, f"the batch would create a dependency cycle: {shown}", cycles=[list(c) for c in new]
+        kind,
+        f"the batch would create a dependency cycle: {shown}",
+        cycles=[list(c) for c in new],
     )
 
 
@@ -150,6 +167,29 @@ def _record(log, cfg, st, plans, abandon, kind, result, retargets) -> O.Outcome:
     for iid, why in abandon.items():
         log.append("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
     return O.ok(kind, **result)
+
+
+def _stranded_after(st, plans, abandon) -> tuple[list[str], list[str]]:
+    """``(stranded, drop_edges)`` the abandon leaves behind, the two facts
+    `lifecycle.abandon` records and a plain `apply(abandon=)` did not: the live dependents
+    whose needs -- AFTER the batch's own needs edits -- still name an abandoned id, and the
+    command that drops each such edge."""
+    if not abandon:
+        return [], []
+    needs = {
+        iid: list(it.needs) for iid, it in st.items.items() if not it.removed and not it.terminal
+    }
+    for it, fields in plans:
+        if "needs" in fields:
+            needs[it.id] = list(fields["needs"])
+    stranded: list[str] = []
+    drop_edges: list[str] = []
+    for aid in abandon:
+        for dep, deps in needs.items():
+            if dep not in abandon and aid in deps:
+                stranded.append(dep)
+                drop_edges.append(drop_command(st, st.items[dep], aid))
+    return stranded, drop_edges
 
 
 def apply(
@@ -200,6 +240,7 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome
         "unchanged": unchanged,
         "abandoned": sorted(abandon),
     }
+    result["stranded"], result["drop_edges"] = _stranded_after(st, plans, abandon)
     # The lease check runs on a dry run too: it must not promise what the real run refuses.
     retargets, refusal = _retargets(log, cfg, plans, kind)
     if refusal is not None:
