@@ -879,8 +879,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=f403c8fbb7b6 -->
-<details><summary>All 799 knobs across 75 sections</summary>
+<!-- ddflow:begin README/knobs sha=286dd65de07d -->
+<details><summary>All 801 knobs across 75 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1190,6 +1190,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.fleet_items` | `5` |  |
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
+| `lanes.end_record` | `true` |  |
+| `lanes.end_model_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.watch_interval_s` | `5` |  |
 | `lanes.advise_max` | `10` |  |
 | `lanes.idle_s` | `1800` |  |
