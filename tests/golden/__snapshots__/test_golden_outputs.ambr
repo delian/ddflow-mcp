@@ -4505,13 +4505,14 @@
           priority ascending, then id). Selectable keys: recover_first, bugs_first,
           unphased_first, priority, id, and the opt-in critical_path (on the longest
           dependency chain first), waited (filed longest ago first), phase_priority
-          (the owning phase's priority ascending) and wave (wave:N ascending,
-          unstamped last). `id` is the deterministic tie-break: it is always last
-          (omitted, it is appended; anywhere else, refused). An unknown or repeated
-          key is refused naming the known ones. `bugs_first = false` is the shortcut
-          that makes the `bugs_first` key neutral. Keys `order_pin` names lead
-          whatever is set here. `swarm-v1` ranks critical-path and longest-waiting
-          first, then by these keys.
+          (the owning phase's priority ascending), wave (wave:N ascending, unstamped
+          last) and unlock (transitive unlock count descending: the item whose
+          completion lets the most open tasks start ranks first). `id` is the
+          deterministic tie-break: it is always last (omitted, it is appended;
+          anywhere else, refused). An unknown or repeated key is refused naming the
+          known ones. `bugs_first = false` is the shortcut that makes the `bugs_first`
+          key neutral. Keys `order_pin` names lead whatever is set here. `swarm-v1`
+          ranks critical-path and longest-waiting first, then by these keys.
       schedule.order_pin = []   [default]
           Ordering keys pinned to the HEAD of the order (default none), in this order,
           ahead of whatever `order` says. Tighten-only across layers: a layer's keys
