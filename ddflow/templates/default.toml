@@ -350,6 +350,12 @@ journal_globs = []
 memory_globs = []
 archive_globs = []
 
+[inflight]
+enabled = true
+wait_s = 3600
+poll_s = 0.5
+stale_s = 86400
+
 [lanes]
 window_s = 86400
 stale_after_s = 0

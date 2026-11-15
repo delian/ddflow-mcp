@@ -12,12 +12,14 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core.clock import compact_at
 from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import inflight as INF
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -354,6 +356,32 @@ def run_command_gate(
             **RC.hit_evidence(hit, rc_key or ""),
             "tree_sha": tree_identity(cwd),
         }
+    who = ENV.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
+    tree_at_request = tree_identity(cwd) if rc_key else ""  # the tree the key was made of
+    with INF.enter(
+        cwd, rc_key, conf, who=who, on_tick=on_tick if tick_s > 0 else None
+    ) as ticket:  # a run of this key in flight is shared
+        if ticket.state == "shared":
+            ev = INF.shared_evidence(ticket)
+            return ticket.shared["outcome"], {**ev, "tree_sha": tree_at_request}
+        if ticket.state == "timeout":
+            return "unavailable", {
+                "reason": f"{gdef.id}: {ticket.holder_note}; not shared, not run",
+                "command": gdef.command,
+                "waited_s": round(ticket.waited_s, 1),
+                "tree_sha": tree_at_request,
+            }
+        outcome, ev = _run_command_gate_uncached(
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+        )
+        ticket.publish(outcome, ev)  # the waiters take it, a failure included
+        return outcome, ev
+
+
+def _run_command_gate_uncached(
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+):
+    """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
     # No bytecode cache in either direction. CPython invalidates a `.pyc` on the
     # source's mtime and SIZE -- and an agent editing in a loop produces same-second,
     # same-size edits by accident, which leaves a stale cache that looks valid. The run
