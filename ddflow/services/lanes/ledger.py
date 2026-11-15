@@ -19,7 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
-from . import ended as EN
+from .ended import CLASSES, ended_by_lane, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -203,7 +203,7 @@ def remedy_for(lane: Lane) -> str:
     """
     item, name = safe(lane.item), safe(lane.name)
     if lane.end_class and lane.state in S.UNFINISHED:
-        sentence, _ = EN.move_for(lane.end_class, name, lane.end_reset)
+        sentence, _ = move_for(lane.end_class, name, lane.end_reset)
         return f"{lane.end_class}: {sentence}; resume with: ddflow claim {item}"
     if lane.state == S.STOPPED_ENDED:
         mid = f" (mid-{safe(lane.mid_gate)})" if lane.mid_gate else ""
@@ -322,7 +322,7 @@ def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]]) -> Lane:
     if lane.heartbeat and epoch(ts) < lane.heartbeat:
         return lane
     klass = str(data.get("class") or "")
-    if klass not in EN.CLASSES:
+    if klass not in CLASSES:
         return lane
     lane = replace(
         lane,
@@ -370,7 +370,7 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
     """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
-    ends = EN.ended_by_lane(events)
+    ends = ended_by_lane(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():

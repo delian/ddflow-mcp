@@ -9,7 +9,7 @@ from typing import Any
 import ddflow.services.lanes.states as S
 
 from ...core.flowcontrol import Decision
-from . import ended as EN
+from .ended import move_for
 from .ledger import Lane
 from .safe import safe
 
@@ -33,7 +33,7 @@ class Move:
 def _classed(lane: Lane) -> Move:
     """The move for a lane whose run left a `lane.ended` record: the class names the move."""
     name, item, tree = safe(lane.name), safe(lane.item), safe(lane.worktree)
-    sentence, command = EN.move_for(lane.end_class, name, safe(lane.end_reset))
+    sentence, command = move_for(lane.end_class, name, safe(lane.end_reset))
     return Move(
         "resume",
         f"lane {name} stopped ({lane.end_class}) with {item} unfinished"
