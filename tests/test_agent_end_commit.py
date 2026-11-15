@@ -62,10 +62,16 @@ def test_a_fixture_agent_that_stops_mid_way_commits_its_shard_and_names_its_dirt
 
     assert out.data.get("events_committed"), out.data
     assert EC.uncommitted_shards(repo) == [], "the agent's shard is committed at the stop door"
+    # The commit names the session.ended event this very stop wrote: `S.end` appends it
+    # BEFORE `end_of_run` commits (end_of_run is evaluated after S.end), so the stop's own
+    # event is not left uncommitted (critic/rubber_duck #1, twice refuted).
+    shard = f".ddflow/events/{agent}.jsonl"
+    assert '"session.ended"' in _git(repo, "show", f"HEAD:{shard}"), "its stop event is committed"
     note = out.data.get("dirty_files", "")
     assert ".ddflow/config.toml" in note, note  # the exact file, by name
-    assert "git add --" in note and ":(literal).ddflow/config.toml" in note, note  # literal pathspec
-    assert "git commit -m 'WIP' --" in note, note  # the commit is scoped too
+    # The scoped command is asserted IN FULL: the literal pathspec follows `git commit -m 'WIP' --`.
+    assert "git add -- ':(literal).ddflow/config.toml'" in note, note
+    assert "git commit -m 'WIP' -- ':(literal).ddflow/config.toml'" in note, note
     assert _git(repo, "diff", "--cached", "--name-only") == "", "left staging clean"
 
 
