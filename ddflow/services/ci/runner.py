@@ -21,6 +21,7 @@ from ...config import Config
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import ci_scope as CS
+from .. import durations as DU
 from .. import suitelock as SL
 from .. import workers as WK
 from ..cmdrunner import TIMEOUT, CommandRunner, Declared
@@ -177,22 +178,23 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     base, refused = _merge_base(repo, cfg, base, cmd, sha)
     if refused is not None:
         return refused
-    return _settle(
-        cfg,
-        repo,
-        sha,
-        base,
-        cmd,
-        command=command,
-        ref=ref,
-        timeout_s=timeout_s,
-        tick=tick,
-        changed_from=changed_from,
-        full=full,
-        for_item=for_item,
-        rates=rates,
-        extra_env=extra_env,
-    )
+    with DU.capturing(repo, cfg, gate="ci"):  # SEG-durations-record: the stages' junit is folded in
+        return _settle(
+            cfg,
+            repo,
+            sha,
+            base,
+            cmd,
+            command=command,
+            ref=ref,
+            timeout_s=timeout_s,
+            tick=tick,
+            changed_from=changed_from,
+            full=full,
+            for_item=for_item,
+            rates=rates,
+            extra_env=extra_env,
+        )
 
 
 def _busy_result(cmd: str, sha: str, busy) -> Result:
@@ -633,6 +635,7 @@ def _run_stages(
             **child_env(cfg, ci=True),
             **(env_extra or {}),
             **({"SKIP": scope.skip} if selected else {}),
+            **DU.stage_env(),
         },
         timeout_s=budget,
         check_installed=False,  # checked before the scratch worktree was made
@@ -682,7 +685,7 @@ def _run_test_stages(
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env={**child_env(cfg, ci=True), **(env_extra or {})},
+            env={**child_env(cfg, ci=True), **(env_extra or {}), **DU.stage_env()},
             timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
