@@ -19,6 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
+from . import ended as EN
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -63,6 +64,12 @@ class Lane:
     #: unsatisfied gate of the held item, else the last event kind. The STEP column of
     #: ``ddflow lanes`` state.
     step: str = ""
+    #: How its run ended, from its newest ``lane.ended`` record (``ended.CLASSES``), else "": the
+    #: class replaces "reason unknown" and `advise` maps it to the move. ``end_limit`` and
+    #: ``end_reset`` are the limit that fired and its reset text.
+    end_class: str = ""
+    end_limit: str = ""
+    end_reset: str = ""
     #: The per-cause remedy for a stopped lane: what to do, and which step killed it.
     remedy: str = ""
     worktree: str = ""
@@ -195,6 +202,9 @@ def remedy_for(lane: Lane) -> str:
     advice no longer falls back to "reason unknown" when the log recorded a step.
     """
     item, name = safe(lane.item), safe(lane.name)
+    if lane.end_class and lane.state in S.UNFINISHED:
+        sentence, _ = EN.move_for(lane.end_class, name, lane.end_reset)
+        return f"{lane.end_class}: {sentence}; resume with: ddflow claim {item}"
     if lane.state == S.STOPPED_ENDED:
         mid = f" (mid-{safe(lane.mid_gate)})" if lane.mid_gate else ""
         return f"its session ended with {item} unfinished{mid}; resume with: ddflow claim {item}"
@@ -302,6 +312,27 @@ def _lane(
     return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
 
 
+def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]]) -> Lane:
+    """``lane`` with how its newest run ended, when a ``lane.ended`` record is newer than its
+    last heartbeat (an older one belongs to an earlier run of the same name)."""
+    got = ends.get(lane.name)
+    if got is None or lane.state not in S.STOPPED:
+        return lane
+    ts, data = got
+    if lane.heartbeat and epoch(ts) < lane.heartbeat:
+        return lane
+    klass = str(data.get("class") or "")
+    if klass not in EN.CLASSES:
+        return lane
+    lane = replace(
+        lane,
+        end_class=klass,
+        end_limit=str(data.get("limit") or ""),
+        end_reset=str(data.get("reset") or ""),
+    )
+    return replace(lane, remedy=remedy_for(lane))
+
+
 def _with_session(
     lane: Lane, f: _Facts, st: State, cfg: Config, held: Item | None, mid_gate: str
 ) -> Lane:
@@ -339,6 +370,7 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
     """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
+    ends = EN.ended_by_lane(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():
@@ -349,7 +381,8 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            lanes.append(_with_waits(_lane(name, f, st, cfg, now, plan, mid_gates), wait_rows))
+            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates), ends)
+            lanes.append(_with_waits(lane, wait_rows))
     return sorted(lanes, key=lambda ln: ln.name)
 
 

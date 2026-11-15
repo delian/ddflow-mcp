@@ -1,0 +1,31 @@
+# Event kinds owned by the lane run record: how a launched lane ended, and its budget records.
+
+[[kind]]
+name = "lane.ended"
+doc = "A launched lane's run ended: its class, exit meaning, limit, usage and cost (null when unavailable)."
+fields = { "class" = ["str"], "cost_usd" = ["float", "null"], "detail" = ["str"], "dropped" = ["int"], "events" = ["int"], "exit_code" = ["int", "null"], "exit_meaning" = ["str"], "harness" = ["str"], "item" = ["str"], "lane" = ["str"], "limit" = ["str"], "model" = ["str"], "reset" = ["str"], "route" = ["str"], "session" = ["str"], "skipped" = ["int"], "tokens" = ["dict", "null"] }
+text = ["detail", "reset"]
+lookup = { "class" = "a word of the closed end-class vocabulary", "harness" = "a harness id", "item" = "an item id", "lane" = "a lane (agent) id compared with the ledger's", "model" = "a model id", "route" = "a route id", "session" = "the agent's own session id" }
+exempt = "a machine record of a run's end: classes, counters and ids; the free text is the harness's own reset and detail line"
+
+[[kind]]
+name = "lane.budget_warned"
+doc = "A running lane's usage reached the soft-warn share of its template budget."
+fields = { "cap" = ["float"], "fraction" = ["float"], "lane" = ["str"], "source" = ["str"], "spent" = ["float"] }
+lookup = { "lane" = "a lane (agent) id", "source" = "the enforcing component's name" }
+exempt = "a machine record of a budget figure: numbers and ids, no authored text"
+
+[[kind]]
+name = "lane.budget_stopped"
+doc = "A running lane was interrupted once its usage reached its template budget."
+fields = { "cap" = ["float"], "lane" = ["str"], "source" = ["str"], "spent" = ["float"] }
+lookup = { "lane" = "a lane (agent) id", "source" = "the enforcing component's name" }
+exempt = "a machine record of a budget figure: numbers and ids, no authored text"
+
+[[kind]]
+name = "lane.cap_unenforced"
+doc = "A lane's budget cap could not be enforced because its usage could not be read."
+fields = { "cap" = ["float"], "lane" = ["str"], "reason" = ["str"], "source" = ["str"], "spent" = ["float"] }
+text = ["reason"]
+lookup = { "lane" = "a lane (agent) id", "source" = "the enforcing component's name" }
+exempt = "a machine record of an unenforced cap: numbers, ids and the enforcer's own reason line"

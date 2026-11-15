@@ -17,6 +17,7 @@ from ..services import fleet as FR
 from ..services import flowstate as FL
 from ..services import lanes as LN
 from ..services import suitelock as SL
+from ..services.lanes import ended as EN
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes.redraw import watch as _watch
@@ -25,7 +26,18 @@ from .fleet import fleet_view
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
-VIEWS = ("state", "brief", "advise", "fleet", "resume", "lead", "approve", "coordinator", "lease")
+VIEWS = (
+    "state",
+    "brief",
+    "advise",
+    "fleet",
+    "resume",
+    "lead",
+    "approve",
+    "coordinator",
+    "lease",
+    "ended",
+)
 #: The agent the plan is computed for: nobody, so every live lease is another lane's.
 NOBODY = "\0lanes"
 
@@ -140,6 +152,7 @@ def lanes(
         "fleet_total": 0,
         "resume": {},
         "coordinator": {},
+        "ended": [],
     }
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)
@@ -147,6 +160,12 @@ def lanes(
         return fleet_view(
             data, view=view, lane=lane, events=events, st=st, cfg=cfg, now=at, plan=offer
         )
+    if view == "ended":
+        data["ended"] = EN.rows(events, int(cfg.lanes.fleet_max_rows))
+        data["text"] = LN.render_ended(data["ended"])
+        if not data["ended"]:
+            return O.nothing("lanes", "no lane run has ended on record", **data)
+        return O.ok("lanes", **data)
     if view == "brief":
         found = LN.find(ledger, lane) if lane else None
         if found is None and lane:  # `lanes resume` offers this for an agent past the window

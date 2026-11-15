@@ -44,3 +44,27 @@ fields are members of `fields` (the example's `reason` is declared in `fields` a
 The contract is pinned by `tests/test_event_kind_discovery.py`: the fixture, the redaction tables
 and the classification regenerate from the declarations byte-identically, and a throwaway kind in a
 temp dir is discovered without editing the former shared files.
+
+## Lane run records
+
+`ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
+`services/lanes/ended.py`) declares the records of a launched lane's run:
+
+- `lane.ended` — written ONCE when a lane supervisor sees a run end (`ended.record`, off with
+  `[lanes] end_record = false`). Payload: `lane`, `item` (also the event subject, so `ddflow
+  metrics swarm` sums `cost_usd` per item), `harness`, `model`, `route`, `class`, `exit_code`
+  and `exit_meaning`, `limit` and `reset`, `session`, `tokens`, `cost_usd`, and the counters
+  `events`, `skipped`, `dropped`. `exit_code`, `tokens` and `cost_usd` are null when the lane
+  reported none: unavailable is never 0.
+- `lane.budget_warned`, `lane.budget_stopped`, `lane.cap_unenforced` — the records the runtime
+  budget stop (`services/lanes/budgetstop.py`) hands its `record` callback.
+
+The `class` is a closed vocabulary (`ended.CLASSES`): `ok`, `launch_failed` (binary or key
+missing), `refused` (admission said no), `auth`, `quota_limit` (limit and reset text kept),
+`model_unavailable` (an error event matching `[lanes] end_model_patterns`, e.g. a 404), `crash`,
+`idle_timeout`, `lease_lost`, `budget_stopped`, `permission_stall`, `operator_stopped`,
+`no_result` (exit 0 with no settled event) and `unchecked` (the end could not be read). The
+supervisor-only classes arrive as `signals` to `ended.classify`; the rest come from the status.
+`ddflow lanes` shows `stopped (<class>)` instead of "reason unknown" and `ddflow lanes advise`
+maps the class to the move; `ddflow lanes ended` (MCP `ddflow_lanes`, `view=ended`) lists the
+records, newest first.
