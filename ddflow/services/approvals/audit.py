@@ -48,6 +48,7 @@ def rows(
                 "verb": r["verb"],
                 "agent": r["requested_by"],
                 "requested_at": r["requested_at"],
+                "answered_at": r["answered_at"] if r["state"] == ANSWERED else "",
                 "status": E.status(r, now),
                 "tier": r["tier"],
                 "min_level": r["min_level"],

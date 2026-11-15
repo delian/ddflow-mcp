@@ -1,0 +1,16 @@
+: opencode serve, GET /event
+
+data: {"type":"server.connected","properties":{}}
+
+data: {"type":"session.created","properties":{"info":{"id":"ses_oc1","directory":"/work/lane"}}}
+
+data: {"type":"message.part.updated","properties":{"part":{"id":"p1","sessionID":"ses_oc1","messageID":"m1","type":"tool","tool":"edit","state":{"status":"completed","input":{"filePath":"/work/lane/src/a.py"},"output":"ok"}}}}
+
+data: {"type":"message.updated","properties":{"info":{"id":"m1","sessionID":"ses_oc1","role":"assistant","providerID":"deepseek","modelID":"deepseek-v4-pro","cost":0.0031,"tokens":{"input":900,"output":60,"reasoning":0,"cache":{"read":0,"write":0}}}}}
+
+data: {"type":"message.part.updated","properties":{"part":{"id":"p2","sessionID":"ses_oc1","messageID":"m2","type":"text","text":"Edited src/a.py; tests pass."}}}
+
+data: {"type":"message.updated","properties":{"info":{"id":"m2","sessionID":"ses_oc1","role":"assistant","providerID":"deepseek","modelID":"deepseek-v4-pro","cost":0.0012,"tokens":{"input":1100,"output":30,"reasoning":0,"cache":{"read":0,"write":0}}}}}
+
+data: {"type":"session.idle","properties":{"sessionID":"ses_oc1"}}
+

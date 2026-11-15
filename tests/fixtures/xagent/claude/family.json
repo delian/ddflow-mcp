@@ -1,0 +1,101 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the headless docs (claude -p --output-format stream-json --verbose); not a capture"
+  },
+  "family": "claude",
+  "framing": "jsonl",
+  "launch_hint": "claude -p --bare --output-format stream-json --verbose --model {model} --max-budget-usd {cap}",
+  "requested_model": "claude-sonnet-4-5",
+  "rules": [
+    {
+      "when": {
+        "path": "subtype",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id",
+        "model": "model"
+      }
+    },
+    {
+      "when": {
+        "path": "message.content.0.name",
+        "exists": true
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "message.content.0.name",
+        "path": "message.content.0.input.file_path"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "subtype",
+        "text": "result",
+        "cost": "total_cost_usd",
+        "tokens_in": "usage.input_tokens",
+        "tokens_out": "usage.output_tokens"
+      }
+    }
+  ],
+  "exit_codes": {
+    "143": "terminated"
+  },
+  "success_statuses": [
+    "success"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "c-sess-1",
+          "model": "claude-sonnet-4-5"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "Edit",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "success",
+          "text": "Edited src/a.py; tests pass.",
+          "cost": 0.0123,
+          "tokens_in": 280,
+          "tokens_out": 52
+        }
+      ]
+    ],
+    "skipped": 2,
+    "status": "merged-ready",
+    "usage": {
+      "cost": 0.0123,
+      "tokens": 332,
+      "tokens_in": 280,
+      "tokens_out": 52,
+      "basis": "reported"
+    },
+    "model_served": "claude-sonnet-4-5",
+    "hidden_model": false,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}
