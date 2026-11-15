@@ -879,8 +879,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=8ae8712e11c7 -->
-<details><summary>All 782 knobs across 72 sections</summary>
+<!-- ddflow:begin README/knobs sha=e96070a98fa3 -->
+<details><summary>All 790 knobs across 73 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -978,6 +978,10 @@ long default is left to `ddflow config --explain`.
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
 | `companions.tool_run_timeout_s` | `300.0` |  |
+| `constellation.manifest` | `".ddflow/constellation.toml"` |  |
+| `constellation.default_name` | `"default"` |  |
+| `constellation.default_trust` | `"external"` | `own` \| `org` \| `external` |
+| `constellation.max_members` | `100` |  |
 | `dedupe.on_match` | `"ask"` | `ask` \| `warn` \| `off` |
 | `dedupe.show_floor` | `0.35` |  |
 | `dedupe.ask_threshold` | `0.55` |  |
@@ -1197,6 +1201,10 @@ long default is left to `ddflow config --explain`.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_max_items` | `6` |  |
+| `lanes.chain_max_est_tokens` | `0` |  |
+| `lanes.chain_exclude_globs` | `[]` |  |
+| `lanes.chain_max_rows` | `20` |  |
 | `lease.ttl_s` | `1800` |  |
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
