@@ -101,11 +101,12 @@ def test_tools_list_bytes_per_tier_are_reported(repo, monkeypatch):
     assert not fails, fails
 
 
-def test_byte_and_count_per_profile_are_reported(repo):
-    """The reported number is a byte AND count per profile (D-mcp-budget-report): the profiles'
-    counts come from `advertised_names`, the byte order is lean < families < hot+families, and
-    the one doctored line states both for every profile. REPORT ONLY: no line here fails anything."""
-    measured = budget.measure(repo)
+def test_byte_and_count_per_profile_are_reported():
+    """The reported number is a byte AND count per profile and tier (D-mcp-budget-report): the
+    profiles' counts come from `advertised_names`, byte order is lean < families < hot+families
+    (and core < standard < all), and the one doctored line states BOTH numbers for every
+    reported name. REPORT ONLY: no line here fails anything."""
+    measured = budget.measure()
     assert tuple(measured) == budget.REPORTED
     from ddflow.surfaces.tools import profiles
 
@@ -116,7 +117,7 @@ def test_byte_and_count_per_profile_are_reported(repo):
     )
     assert measured["core"]["bytes"] < measured["standard"]["bytes"] < measured["all"]["bytes"]
     line = budget.reported_line(measured)
-    for name in ("lean", "families", "hot+families"):
+    for name in ("lean", "families", "hot+families", "core", "standard", "all"):
         assert f"{name} {measured[name]['tools']} tools / {measured[name]['bytes']} bytes" in line
 
 

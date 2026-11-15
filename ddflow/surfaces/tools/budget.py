@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import importlib
 import json
-from pathlib import Path
 from typing import Any
 
 #: Reported in this order: the three profiles (the diet surface) then the three flat tiers.
@@ -28,7 +27,7 @@ def _tiers():
     return importlib.import_module("ddflow.surfaces.tools.tiers")
 
 
-def listing(repo: Path, name: str) -> list[dict[str, Any]]:
+def listing(name: str) -> list[dict[str, Any]]:
     """The `tools/list` entries ``name`` advertises, as the server serves them with output
     schemas off (the default), byte-for-byte the list a client loads."""
     mcp = importlib.import_module("ddflow.surfaces.mcp")
@@ -48,13 +47,19 @@ def listing(repo: Path, name: str) -> list[dict[str, Any]]:
 
 
 def cost(tools: list[dict[str, Any]]) -> dict[str, int]:
-    """`{"tools": N, "bytes": M}`: the count and the compact-JSON byte size of a list."""
-    return {"tools": len(tools), "bytes": len(json.dumps({"tools": tools}, separators=(",", ":")))}
+    """`{"tools": N, "bytes": M}`: the tool count and the UTF-8 byte size of the compact JSON."""
+    return {
+        "tools": len(tools),
+        "bytes": len(json.dumps({"tools": tools}, separators=(",", ":")).encode("utf-8")),
+    }
 
 
-def measure(repo: Path) -> dict[str, dict[str, int]]:
-    """`name -> {"tools": N, "bytes": M}` for every reported profile and tier."""
-    return {name: cost(listing(repo, name)) for name in REPORTED}
+def measure() -> dict[str, dict[str, int]]:
+    """`name -> {"tools": N, "bytes": M}` for every reported profile and tier.
+
+    Built from the live registry the same way `tools/list` is, so the reported bytes are the
+    bytes a client actually loads (all-ASCII descriptions today: a code point is a byte)."""
+    return {name: cost(listing(name)) for name in REPORTED}
 
 
 def reported_line(measured: dict[str, dict[str, int]]) -> str:
@@ -63,12 +68,3 @@ def reported_line(measured: dict[str, dict[str, int]]) -> str:
         f"{name} {m['tools']} tools / {m['bytes']} bytes" for name, m in measured.items()
     )
     return f"MCP tools/list: {bits}"
-
-
-def doctor_notes(repo: Path) -> list[str]:
-    """The report-only note `ddflow doctor` shows, or a said failure (a report must never
-    fail on its own measuring)."""
-    try:
-        return [reported_line(measure(repo))]
-    except Exception as exc:
-        return [f"MCP tools/list: could not be measured ({type(exc).__name__}: {exc})"]
