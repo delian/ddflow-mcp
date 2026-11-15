@@ -162,10 +162,15 @@ def test_it_is_registered_in_the_cadence_due_list():
     assert "unproven" in evaluators()
 
 
-def test_the_unproven_since_knob_refuses_a_non_date_at_load():
-    from ddflow.config_sections.cadence import _calendar_date
+def test_the_unproven_since_knob_refuses_a_non_date_at_load(tmp_path):
+    import pytest
 
-    assert _calendar_date("2026-10-20") == ""
-    assert _calendar_date("2026-13-01") != ""
-    assert _calendar_date("oops") != ""
-    assert _calendar_date("") != ""
+    from ddflow.config import Config
+    from ddflow.config._errors import InvalidValue
+
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text(
+        '[cadence]\nunproven_since = "2026-13-01"\n', encoding="utf-8"
+    )
+    with pytest.raises(InvalidValue, match=r"cadence\.unproven_since"):
+        Config.load(tmp_path, env={})
