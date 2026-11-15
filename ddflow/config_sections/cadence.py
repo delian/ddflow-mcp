@@ -15,7 +15,7 @@ _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 
 def _calendar_date(v: Any) -> str:
-    """"" for a real `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file
+    """'' for a real `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file
     is refused at load instead of reaching `ddflow cadence` (AU-config-types). The month/day
     ranges come from `calendar.monthrange`, not a datetime parse: the shared timestamp parser
     lives in `core.clock`, which this layer may not import."""
