@@ -784,7 +784,7 @@
 # ---
 # name: test_help[ddflow config]
   '''
-  usage: ddflow config [-h] [--explain] [--filter FILTER] [--set SET] [--write] [--append-toml APPEND_TOML] [--local] [--approval APPROVAL] [value ...]
+  usage: ddflow config [-h] [--explain] [--filter FILTER] [--origin] [--set SET] [--write] [--append-toml APPEND_TOML] [--local] [--approval APPROVAL] [value ...]
   
   positional arguments:
     value                 the value, when --set is used; or `KEY VALUE` with no --set (ddflow config
@@ -795,6 +795,7 @@
     -h, --help            show this help message and exit
     --explain
     --filter FILTER
+    --origin
     --set SET             edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'
     --write               with `defaults`: regenerate the packaged default.toml in ddflow's own
                           source tree
