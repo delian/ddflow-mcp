@@ -18,18 +18,18 @@ from ..services import install_info as I
 
 
 def _deliberate_outside_launch(foreign: I.ForeignLaunch) -> bool:
-    """A launcher put the tree on PYTHONPATH itself and the caller stands outside this
-    checkout's family: the code was chosen on purpose and no lane of this checkout is running
-    it by accident (a test's sandbox runs the tree under test from its own temp repository).
+    """A launcher put the tree on PYTHONPATH (or named it ``DDFLOW_LAUNCH_ROOT``) itself and
+    the caller stands outside this checkout's family: the code was chosen on purpose and no
+    lane of this checkout is running it by accident (a test's sandbox runs the tree under test
+    from its own temp repository).
 
     Both halves are needed. A tree that came through the shared editable install is the
     redirect this guard exists for, and a caller inside the checkout (the primary, any lane)
     running another lane's tree by PYTHONPATH is still running another lane's code.
     """
     try:
-        return I.named_on_pythonpath(foreign.worktree) and not I.in_checkout_family(
-            Path.cwd(), foreign.primary
-        )
+        named = I.named_on_pythonpath(foreign.worktree) or I.named_launch_root(foreign.worktree)
+        return named and not I.in_checkout_family(Path.cwd(), foreign.primary)
     except OSError:
         return False
 
