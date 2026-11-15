@@ -133,7 +133,12 @@ def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
     block names, and refusing it would make the refusal impossible to clear (B50609aa611).
 
     () when git could not tell, which is never read as "the merge could start": the block
-    then stays, as a gate that refuses on missing evidence should."""
+    then stays, as a gate that refuses on missing evidence should. A merge already underway
+    (a MERGE_HEAD exists) is not this: the commit is then a merge CONCLUDING, governed by
+    `_concludes_merge_of` above -- a side branch the base already merged must not open the
+    exemption."""
+    if W.git(here, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
+        return ()
     local = _local_dirty(here)
     if not local or not d.touched:
         return ()
