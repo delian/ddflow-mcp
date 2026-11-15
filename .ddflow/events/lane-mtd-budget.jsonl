@@ -135,3 +135,4 @@
 {"agent":"lane-mtd-budget","data":{"at":1794727434.1780348,"holder":"lane-mtd-budget"},"id":"e76cb629543da7d530512713e","kind":"lease.renewed","lamport":203567,"schema":1,"subject":"MTD-move-rare-tools-out-of-default","ts":"2026-11-15T07:23:54.347365Z"}
 {"agent":"lane-mtd-budget","data":{"gate":"ci"},"id":"e28eed21454d564a0d5e9bdcd","kind":"gate.started","lamport":203569,"schema":1,"subject":"MTD-move-rare-tools-out-of-default","ts":"2026-11-15T07:25:40.976782Z"}
 {"agent":"lane-mtd-budget","data":{"at":1794728148.7702544,"holder":"lane-mtd-budget"},"id":"ed0785e3357f1ab8114f7f0a1","kind":"lease.renewed","lamport":203606,"schema":1,"subject":"MTD-move-rare-tools-out-of-default","ts":"2026-11-15T07:35:49.079390Z"}
+{"agent":"lane-mtd-budget","data":{"at":1794728444.1659966,"holder":"lane-mtd-budget"},"id":"e5390d14e3d8e07725b3998d5","kind":"lease.renewed","lamport":203608,"schema":1,"subject":"MTD-move-rare-tools-out-of-default","ts":"2026-11-15T07:40:44.385599Z"}
