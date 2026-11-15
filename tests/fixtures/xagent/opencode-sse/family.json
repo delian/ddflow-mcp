@@ -1,0 +1,146 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the opencode server doc (opencode serve, GET /event server-sent events); not a capture"
+  },
+  "family": "opencode-sse",
+  "framing": "sse",
+  "launch_hint": "opencode serve (HTTP + SSE); the SSE reader is the future HTTP transport",
+  "requested_model": "deepseek-v4-pro",
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "session.created"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "properties.info.id"
+      }
+    },
+    {
+      "when": {
+        "path": "properties.part.tool",
+        "exists": true
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "properties.part.tool",
+        "path": "properties.part.state.input.filePath"
+      }
+    },
+    {
+      "when": {
+        "path": "properties.part.text",
+        "exists": true
+      },
+      "emit": "settled",
+      "fields": {
+        "text": "properties.part.text"
+      }
+    },
+    {
+      "when": {
+        "path": "properties.info.cost",
+        "exists": true
+      },
+      "emit": "usage",
+      "fields": {
+        "cost": "properties.info.cost",
+        "tokens_in": "properties.info.tokens.input",
+        "tokens_out": "properties.info.tokens.output",
+        "model": "properties.info.modelID"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "session.idle"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "type"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "session.error"
+      },
+      "emit": "error",
+      "fields": {
+        "message": "properties.error.data.message"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "session.idle"
+  ],
+  "needs_input_statuses": [],
+  "text_mode": "last",
+  "usage_mode": "delta",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "ses_oc1"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "edit",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "usage",
+        {
+          "cost": 0.0031,
+          "tokens_in": 900,
+          "tokens_out": 60,
+          "model": "deepseek-v4-pro"
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "Edited src/a.py; tests pass."
+        }
+      ],
+      [
+        "usage",
+        {
+          "cost": 0.0012,
+          "tokens_in": 1100,
+          "tokens_out": 30,
+          "model": "deepseek-v4-pro"
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "session.idle"
+        }
+      ]
+    ],
+    "skipped": 1,
+    "status": "merged-ready",
+    "usage": {
+      "cost": 0.0043,
+      "tokens": 2090,
+      "tokens_in": 2000,
+      "tokens_out": 90,
+      "basis": "reported"
+    },
+    "model_served": "deepseek-v4-pro",
+    "hidden_model": false,
+    "cap_verdict": "under_budget",
+    "write_audit": "paths"
+  }
+}

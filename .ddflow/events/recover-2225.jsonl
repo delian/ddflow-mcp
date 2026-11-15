@@ -1,0 +1,4 @@
+{"agent":"recover-2225","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"e818c06edde61a9b688280bd5","kind":"ddflow.seen","lamport":208372,"schema":1,"subject":"ddflow","ts":"2026-11-15T22:40:30.225803Z"}
+{"agent":"recover-2225","data":{"path":".ddflow/worktrees/DX-ci-suite-cgroup-scope"},"id":"e7716cffdd50c75dd677973ab","kind":"worktree.removed","lamport":208373,"schema":1,"subject":"DX-ci-suite-cgroup-scope","ts":"2026-11-15T22:40:30.409192Z"}
+{"agent":"recover-2225","data":{"path":".ddflow/worktrees/DX-claim-guards-consumers"},"id":"ea222c8915137c9a53d01314d","kind":"worktree.removed","lamport":208374,"schema":1,"subject":"DX-claim-guards-consumers","ts":"2026-11-15T22:40:39.534385Z"}
+{"agent":"recover-2225","data":{"path":".ddflow/worktrees/DX-compat-schema"},"id":"e76c4643145943b5e816f0128","kind":"worktree.removed","lamport":208376,"schema":1,"subject":"DX-compat-schema","ts":"2026-11-15T22:40:47.701395Z"}

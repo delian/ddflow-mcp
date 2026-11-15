@@ -95,7 +95,7 @@ COMMANDS: tuple[Command, ...] = (
             agent=agent,
             allow_unknown_needs=bool(a.get("allow_unknown_needs")),
         ),
-        payload=("id",),
+        payload=("id", "warning"),
         params=(
             Param("id", help="Short stable id, e.g. 'P2' or 'auth'.", cli_help="", positional=True),
             Param("title", help="One-line description.", cli_help="", default=""),

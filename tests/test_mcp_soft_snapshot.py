@@ -213,7 +213,8 @@ def test_write_then_read_round_trips(tmp_path):
 
     repo = _git(tmp_path / "r")
     srv = _server(repo)
-    assert ifacesnap.write(srv, instructions="x") is True
+    wrote = ifacesnap.write(srv, instructions="x")
+    assert wrote is True
     got = S.read(repo)
     assert got == ifacesnap.build(srv, instructions="x") | {"written_at": got["written_at"]}
     assert (repo / ".ddflow" / "local" / ".gitignore").read_text().strip().endswith("*")
@@ -454,3 +455,53 @@ def test_the_discover_reply_has_exactly_the_fields_the_live_one_has():
             "instructions",
         }
     )
+
+
+# ---- who it was written for and the shim's limits (SU-shim) ------------------------------------
+
+
+def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
+    from ddflow.surfaces import ifacesnap
+
+    srv = _server(_git(tmp_path / "r"))
+    srv.client_info = {"name": "some-client", "version": "1"}
+    snap = ifacesnap.build(srv, instructions="x")
+    assert snap["client"] == "some-client"
+    assert set(snap["limits"]) == {
+        "restart_max",
+        "restart_window_s",
+        "hello_timeout_s",
+        "drain_timeout_s",
+        "max_line_bytes",
+        "init_max_age_s",
+    }
+    assert S.problems(snap) == []
+
+
+def test_a_connection_without_a_client_name_records_an_empty_client(tmp_path):
+    from ddflow.surfaces import ifacesnap
+
+    srv = _server(_git(tmp_path / "r"))
+    assert ifacesnap.build(srv, instructions="x")["client"] == ""
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [{"client": 3}, {"limits": []}, {"limits": "x"}],
+    ids=["client", "limits-list", "limits-str"],
+)
+def test_a_malformed_client_or_limits_is_a_problem(edit):
+    assert S.problems(sample(**edit))
+
+
+def test_a_snapshot_without_client_and_limits_is_still_valid():
+    assert S.problems(sample()) == []
+
+
+@pytest.mark.parametrize("info", ["a string", ["x"], 5, None, {"name": 3}, {"name": ["a"]}])
+def test_a_client_info_of_any_shape_builds_a_snapshot(tmp_path, info):
+    from ddflow.surfaces import ifacesnap
+
+    srv = _server(_git(tmp_path / "r"))
+    srv.client_info = info
+    assert ifacesnap.build(srv, instructions="x")["client"] == ""

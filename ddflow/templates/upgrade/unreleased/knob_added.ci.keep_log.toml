@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.keep_log"
+new = '"failed"'
+why = "A ci run keeps the complete output of a failed run in .ddflow/runs/<item>/ci-output-*.log (redacted, bounded, the newest 10 kept) and names the path in its failure message, so the step that failed first can be read after the 4000-character tail has lost it (B70792e9e7e)."
+impact = "additive"

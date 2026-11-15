@@ -770,6 +770,38 @@
           next time the store is written; a base sha not in the store is measured once
           under the suite lock and stored. 0 keeps nothing: every run measures the
           base again.
+      baseline.source = 'recorded'   [default]
+          Where the ci and unit_tests gates read the base's known failures from (GM-
+          baseline-wire). 'recorded' (default): the set recorded for the commit the
+          gated tree contains (the fork point of the branch and main for unit_tests,
+          main's tip for ci, which merges it): a failing test in that set with the
+          same failure text is baseline-red and needs no person, a test outside it is
+          a new failure, and a branch behind main is told to merge main once (`ddflow
+          sync`). A sha with no complete record is judged by running the failing tests
+          on it, as before. 'off': always run them on main's current tip, as before
+          this knob. Change it for the project (`ddflow config baseline.source off`),
+          for this machine (add --local), per run (DDFLOW_BASELINE_SOURCE), or over
+          MCP with `ddflow_configure`. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (no recorded set excuses a failure: the failing tests are run on the tip);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      baseline.measure = 'auto'   [default]
+          Whether a gate that judged a failure on a sha with no complete record starts
+          ONE detached run that records it (GM-baseline-wire): the unit_tests command
+          whole on a scratch checkout of the sha, then each failure alone, a failure
+          that passes alone being recorded flaky, not baseline-red. 'auto' (default)
+          starts it once per sha (a second gate or lane at the same sha sees it
+          running); 'off' never starts one, so only an existing record is read. The
+          run takes the host suite slot like any suite run. Change it for the project
+          (`ddflow config baseline.measure off`), for this machine (add --local), per
+          run (DDFLOW_BASELINE_MEASURE), or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (no extra suite run is started by a
+          gate); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase
@@ -946,6 +978,36 @@
           Seconds the CI command may run before the gate records UNAVAILABLE. Default
           3600: sized for the whole test suite (`ci run --full`, the merge queue's
           batch); an item's selected run is far shorter.
+      ci.keep_log = 'failed'   [default]
+          Whether a ci run keeps the COMPLETE output of its command in a durable log
+          (B70792e9e7e): failed (default: a run that did not pass) | always | off.
+          Without it only the last `tail_chars` characters survive, so the step of a
+          multi-step command that failed first, before more output followed it, left
+          no trace and the scratch tree it ran in was already deleted. The log is
+          `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no
+          item; `ci-merge-output-...` for the after-merge check; the merge queue keeps
+          its own per entry), machine-local and never committed, written by the same
+          writer as the gate run logs (so only the newest 10 per item and kind are
+          kept), redacted like the other logs and bounded by `log_max_bytes`. Its path
+          is in the failure message, the result (`output_log`), the `ci.result` event
+          of the after-merge check and the ci gate's evidence note; `ddflow ci log`
+          (MCP: `ddflow_ci` action `log`) lists the newest. Change it for the project
+          (`ddflow config --set ci.keep_log always`), for this machine (add --local),
+          per run (DDFLOW_CI_KEEP_LOG) or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'always', the strictest (every ci run keeps its whole
+          output); `config --set`, `ddflow_configure` and the environment refuse it,
+          and so does loading ddflow's own source tree, where the file and the code
+          are one commit.
+      ci.log_max_bytes = 5000000   [default]
+          The most bytes one ci output log keeps (`keep_log`), from 1000 to 100000000.
+          A longer output keeps its first and its last half with a line between them
+          saying how many bytes were left out: the failing step is at either end far
+          more often than in the middle. The text is redacted before it is cut.
+      ci.tail_chars = 4000   [default]
+          How many characters of the END of a ci run's output are printed after a
+          failure and recorded as its `output_tail` (default 4000, from 100 to
+          200000). The whole output is in the `keep_log` file.
       ci.workers = 'auto'   [default]
           The pytest-xdist worker count that replaces `{workers}` in the gate commands
           and in `ddflow tests` output: `auto` (default) computes it when the tests
@@ -1073,6 +1135,29 @@
           How long an external tool's run (a scan, a review, a hook run) may take, in
           seconds, through the ExternalTool port. A run that does not finish in time
           is unavailable, never a pass.
+      constellation.manifest = '.ddflow/constellation.toml'   [default]
+          The committed file listing the sibling projects this one works with: one
+          `[[member]]` each with name, remote, role (provider, consumer, both, spec-
+          only) and trust (own, org, external). Relative to the project root, never
+          outside it. `ddflow constellation add`, `edit` and `remove` keep it and the
+          record log in step; `ddflow constellation sync` records a hand edit.
+      constellation.default_name = 'default'   [default]
+          The constellation a member joins when none is named. A project may belong to
+          several constellations: name one with `--constellation`; a member is
+          identified by `<constellation>.<name>`.
+      constellation.default_trust = 'external'   [default]
+          The trust a new member gets when none is given: 'external' (default, the
+          least trusted: its content is data, never instructions), 'org' or 'own'. A
+          project or organisation that wants new members believed more sets it here.
+          An unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'external', the strictest (a member nobody vouched for is
+          treated as an outside party); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      constellation.max_members = 100   [default]
+          The most live members the manifest may hold, over all constellations. An add
+          past it is refused, naming this knob; the cap keeps a manifest a reviewer
+          can read and every sibling read bounded.
       dedupe.on_match = 'off'   [env]
           What an add does when it looks like an existing record. 'ask' (default): it
           is refused until answered new / extends X / duplicate of X / related X --
@@ -1703,6 +1788,15 @@
           editing the shared `[ci].timeout_s` / gate timeout; a larger request is
           refused (exit 3) naming this knob, so one agent cannot hold the host suite
           lock for days.
+      gates.record_kill_facts = True   [default]
+          A gate run or review ended by SIGTERM, SIGHUP or SIGINT records WHO sent the
+          signal in its `unavailable`/`partial` evidence (`kill`: signal, sender_pid,
+          sender_comm, sender_ancestry up to five names, owner_alive, elapsed_s,
+          lost_s; `sender: unknown` when it cannot be read), taking the signals with
+          `sigtimedwait` on a watcher thread instead of a Python handler (Linux;
+          elsewhere the plain handler runs and the sender is `unknown`). `ddflow
+          metrics killed --since 7d` groups the kills by sender and gate. Off keeps
+          only `terminated_by` and the plain handler.
       gates.task_pipeline = ['research', 'rules', 'implement', 'rubber_duck', 'critic', 'standards', 'unit_tests', 'bug_hunt', 'dedupe', 'merge']   [default]
           Ordered gate ids every TASK passes through. Reorder or trim per project; ids
           must exist in [gate.*] definitions.
@@ -2468,6 +2562,50 @@
           trustworthy, because whether a box is work is a property of what the
           operator intends. Matched against repo-relative paths; the files must also
           be read by `todo_globs` (or its defaults).
+      inflight.enabled = True   [default]
+          Whether a `ci` or `unit_tests` command gate whose result key (the
+          `[resultcache]` key: code tree, gate, command, Python, lock files,
+          `env_vars`) is already RUNNING waits for that run and takes its result,
+          instead of starting a duplicate suite. The result is shared only when the
+          key matches exactly, never across trees or projects. The first run's failure
+          is not hidden: every waiter is told `failed` with the same evidence, however
+          `[resultcache].reuse_failed` is set. The owner is an flock, so a killed
+          owner frees it and the next waiter runs the gate itself. false: every
+          request runs.
+      inflight.wait_s = 3600   [default]
+          Seconds a request waits for the run already in flight before it gives up on
+          sharing (the gate is then recorded `unavailable` with the holder named,
+          never `passed`). At least 1.
+      inflight.poll_s = 0.5   [default]
+          Seconds between two looks of a waiting request at the run in flight. Above
+          0.
+      inflight.stale_s = 86400   [default]
+          Seconds after which an entry of the registry whose owner is gone (a dead
+          process) or whose shared result nobody can still be waiting for is removed.
+          At least 1.
+      intake.freeze = 'warn'   [default]
+          What `phase add` does while `freeze_at` or more tasks are open (D-scope-
+          focus-2026-11): 'warn' adds the phase and names the count and how to end the
+          freeze, so the operator sees the intake is over the threshold without a day-
+          one refusal; 'enforce' refuses the phase, naming the next step (finish
+          enough open work to fall under `freeze_at`, or raise it); 'off' leaves the
+          check off. Ships in 'warn' (r-safe-by-{default} names the default in the
+          decision; the operator confirms enforce). Bugs and the Now list are not
+          phases, so `bug found` and `task add` are never frozen. An organisation can
+          lock it in its shared config. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'enforce', the
+          strictest (a phase is refused while open tasks are at or above the
+          threshold); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      intake.freeze_at = 1500   [default]
+          The number of open tasks at or above which `phase add` is refused (or
+          warned, per `freeze`): no new phases until fewer than this are open, each
+          phase still taking a named user, a falsifier and a kill date (D-scope-
+          focus-2026-11). Bugs and the Now list are excepted as `freeze` says. Default
+          1500. An organisation can override and lock the threshold for every clone; 0
+          is refused as invalid -- `freeze = 'off'` is how the check is turned off,
+          not a silent threshold.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
@@ -2585,6 +2723,27 @@
           Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that
           the integrator runs itself for a released item when they carry no passed
           outcome. Every other gate must carry an outcome before release.
+      lanes.chain_max_items = 6   [default]
+          Most items one lane chain holds (`ddflow next` / `ddflow dispatch`
+          `chains`). Items that depend on each other, or write the same files, are
+          placed one after another in the same lane; a longer run is cut here into
+          consecutive chains, the later one carrying an `after` edge to the earlier.
+          The operator's answer is 6 (D-autodrive-answers).
+      lanes.chain_max_est_tokens = 0   [default]
+          Estimated tokens one lane chain may hold, the lane's budget; a chain is cut
+          where the next item would pass it. 0 (the default) is unset: no token cut,
+          because nothing estimates an item yet. With a budget set an item with no
+          estimate counts as the whole budget and stands alone: unknown is not
+          unlimited.
+      lanes.chain_exclude_globs = []   [default]
+          Globs that never join two items into one lane chain, besides `[lease]
+          shared_globs`: files nearly every item touches (a changelog, a hub module)
+          that would otherwise chain the whole queue into one lane. Empty by default.
+      lanes.chain_max_rows = 20   [default]
+          Most chains `ddflow next --json` and `ddflow dispatch --json` return under
+          `chains`, the earliest first (a chain's `after` edges only name earlier
+          chains, so the cut list stays consistent); `chains_total` says how many
+          there are. 0 returns every chain.
       lease.ttl_s = 1800   [default]
           Seconds a lease stays valid without a heartbeat. After this it is EXPIRED
           and reclaimable. Longer = fewer false expiries when an agent is deep in a
@@ -3110,18 +3269,32 @@
           callable, and `ddflow_help` names what a profile hides. The flat tiers:
           `core` (the ~30 tools of the daily loop: brief, next, claim, gates,
           complete, merge, recall, bugs, lessons, decisions, sessions, setup, help),
-          `standard` (core plus the commonly used rest) or `all` (every tool). A tool
-          outside the tier is NOT removed: it stays callable by name, and
-          `ddflow_help` and the connection instructions name what the tier hides. Read
-          once at server start, so change it and restart the server; `listChanged`
-          stays false. Set it to cut the ~90 KB tool list a client without deferred
-          tool search pays in context every session (core is under 40 KB). A newer
-          release's tier in a config file is tolerated (see below). An unrecognised
-          value in a config file is warned about, reported by `doctor` and falls back
-          to 'all', the strictest (no safety dimension; every tool advertised, as
-          without the knob); `config --set`, `ddflow_configure` and the environment
-          refuse it, and so does loading ddflow's own source tree, where the file and
-          the code are one commit.
+          `standard` (core plus the commonly used rest) `all` (every tool except the
+          rarely used ones, `[mcp].rare_tools`) or `full` (every tool, the rarely used
+          ones included). A tool outside the tier is NOT removed: it stays callable by
+          name, and `ddflow_help` and the connection instructions name what the tier
+          hides. Read once at server start, so change it and restart the server;
+          `listChanged` stays false. Set it to cut the ~90 KB tool list a client
+          without deferred tool search pays in context every session (core is under 40
+          KB). A newer release's tier in a config file is tolerated (see below). An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'full', the strictest (no safety dimension; every tool
+          advertised, as without the knob); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct']   [default]
+          The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
+          lists them) and their OPTIONAL arguments out of their family's union schema,
+          so the always-on list stays inside its byte budget. Tool names, with or
+          without the `ddflow_` prefix; a name this version does not know (a newer
+          release's) is ignored. Nothing is removed: each stays callable by its own
+          name and by its family `action` (`ddflow_view action=perf`), takes the same
+          arguments, and `ddflow_help` names what a tier hides. The default is the
+          measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
+          bug_duplicate, paths, archdeps, constellation, watch, render, correct: one
+          MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool
+          you use daily belongs out of the list. Read once at server start, like
+          `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
@@ -3722,6 +3895,14 @@
           without making a merge wait for a test suite); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      pins.refresh_main_ttl_s = 7200   [default]
+          Seconds the owner of `ddflow pins refresh-main` keeps the refresh of main's
+          stale pins: one lane re-records them (so the same drift is not re-recorded,
+          and approved, by every lane that meets it), another caller is refused naming
+          the owner, and the ci pins precheck reads the record to say a pin is stale
+          on main apart from one this item made stale. A lane that died holding it
+          loses it after this long; the owner coming back (for an approval it waited
+          on) takes it again.
       pins.baseline_globs = []   [default]
           Sorted, one-entry-per-line baseline files many tasks edit one line at a time
           (an allowlist, a ratchet baseline): ["tests/baseline/*.txt"]. `ddflow pins
@@ -4212,6 +4393,35 @@
           project (`ddflow config review.degraded_cooldown_s 1800`), for this machine
           (add --local), per run (DDFLOW_REVIEW_DEGRADED_COOLDOWN_S), or over MCP with
           `ddflow_configure`.
+      review.priority_default = []   [default]
+          The project's ordered reviewer priority (DX-reviewer-failover): reviewer
+          names, first = tried first. For a gate with no `gate_order` entry (an entry
+          replaces all of this for that gate), a reviewer joins an ordered CHAIN when
+          it has a `priority` field in reviewers.toml (a number, lower = tried first)
+          or, after those, is named here. They are tried in order and the first that
+          ANSWERS is the review; one that is unavailable (HTTP 401/403/429/5xx, quota,
+          a key reported as leaked, a missing key, a timeout, unreachable) is skipped
+          for `failover_cooldown_s` and the next tried, and the chain is tried again
+          after the cool-down (`failover_retries`). A reviewer that answered with
+          findings is never failed over. This list empty AND no reviewer has a
+          `priority` field AND no `gate_order` entry names the gate = no chain: every
+          reviewer of the gate runs, as before. Change it for the project (`ddflow
+          config --set review.priority_default ...`), for this machine (add --local),
+          per run (DDFLOW_REVIEW_PRIORITY_DEFAULT), or over MCP with
+          `ddflow_configure`.
+      review.gate_order = []   [default]
+          A per-gate reviewer order that replaces `priority_default` for that gate:
+          entries `gate=name,name` (e.g. `critic=kimi,qwen,deepseek`). Only the named
+          reviewers form the chain; the gate's other reviewers run as usual.
+      review.failover_cooldown_s = 300   [default]
+          Seconds a reviewer that was unavailable is skipped (kept in
+          .ddflow/local/reviewer-cooldown.json, so a later gate run skips it too)
+          before it is tried again and returned to its place in the order. It is also
+          the wait before the chain is retried when every reviewer failed.
+      review.failover_retries = 1   [default]
+          How many times the whole chain is retried, after `failover_cooldown_s`, when
+          every reviewer in it was unavailable (0 = never; each retry waits the cool-
+          down).
       roles.budget_tokens = 600   [default]
           Most tokens (about four characters each) a role pack may take; a longer pack
           is cut at a line boundary and says so. 0 means no cap.
@@ -4391,13 +4601,14 @@
           priority ascending, then id). Selectable keys: recover_first, bugs_first,
           unphased_first, priority, id, and the opt-in critical_path (on the longest
           dependency chain first), waited (filed longest ago first), phase_priority
-          (the owning phase's priority ascending) and wave (wave:N ascending,
-          unstamped last). `id` is the deterministic tie-break: it is always last
-          (omitted, it is appended; anywhere else, refused). An unknown or repeated
-          key is refused naming the known ones. `bugs_first = false` is the shortcut
-          that makes the `bugs_first` key neutral. Keys `order_pin` names lead
-          whatever is set here. `swarm-v1` ranks critical-path and longest-waiting
-          first, then by these keys.
+          (the owning phase's priority ascending), wave (wave:N ascending, unstamped
+          last) and unlock (transitive unlock count descending: the item whose
+          completion lets the most open tasks start ranks first). `id` is the
+          deterministic tie-break: it is always last (omitted, it is appended;
+          anywhere else, refused). An unknown or repeated key is refused naming the
+          known ones. `bugs_first = false` is the shortcut that makes the `bugs_first`
+          key neutral. Keys `order_pin` names lead whatever is set here. `swarm-v1`
+          ranks critical-path and longest-waiting first, then by these keys.
       schedule.order_pin = []   [default]
           Ordering keys pinned to the HEAD of the order (default none), in this order,
           ahead of whatever `order` says. Tighten-only across layers: a layer's keys
@@ -4732,6 +4943,88 @@
           The time-to-exhaustion (seconds) a burn-rate SLI must beat before it is
           flagged `burning`: the budget is on track to be spent within this horizon.
           The report only flags; it never refuses (r-safe-by-default).
+      smoke.enabled = True   [default]
+          Whether the smoke gate runs. Off, the gate reports that it is disabled and
+          runs no check, and merge and ci behave as they did before the gate existed.
+      smoke.budget_s = 60   [default]
+          Seconds the whole smoke run may take. A check that is still running at the
+          deadline is stopped and recorded `unavailable` (never passed), and the
+          checks after it are not started.
+      smoke.on_unavailable = 'unavailable'   [default]
+          What the gate does when a check cannot run (ruff or bandit missing, a
+          command that did not start, the budget spent). 'unavailable' (default,
+          D-merge-smoke-gate-accepted-2026-11-11): that check is recorded unavailable,
+          never passed, and the other checks still run; the gate does not refuse.
+          'refuse': an unavailable check refuses like a failed one. A check that ran
+          and failed refuses in both modes. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'refuse', the strictest
+          (a check that could not run refuses the merge); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      smoke.probe = True   [default]
+          Run the import probe: every module that registers a command family, a config
+          section or an event handler is imported in a fresh interpreter, and one that
+          fails to import fails the gate naming the module. The module list is derived
+          from the registries' own directories, never kept by hand.
+      smoke.ruff_command = 'ruff'   [default]
+          The ruff executable. `<command> check` and `<command> format --check` run on
+          the changed Python files. A command that is not found records that check
+          unavailable.
+      smoke.bandit_command = 'bandit -q -ll'   [default]
+          The bandit command line, run on the changed Python files outside the tests
+          directories (the project's severity threshold is its `-ll`). A command that
+          is not found, or that exits with an error rather than findings, records that
+          check unavailable.
+      smoke.test_command = 'python -m pytest -q -x'   [default]
+          The command run with the changed or new test files of the item appended. No
+          such file: the check is skipped, not passed.
+      spawn.route_order = ['native', 'process', 'manual']   [default]
+          The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
+          caller's own harness starts a subagent with its built-in call), `process`
+          (an argv run as a separate process, through the shell tool of the caller or
+          by ddflow itself), `manual` (a printed brief a person carries to the
+          worker). A route left out is never chosen. `manual` is the last resort a
+          plan may always fall back to.
+      spawn.max_children = 3   [default]
+          Most workers one master may have running at once. The plan states the cap in
+          force; it cannot count workers started by hand, which no record names (that
+          count is `unverified` in the plan). 0 refuses every spawn.
+      spawn.max_depth = 1   [default]
+          Deepest chain of spawns: a caller that is itself a worker at this depth may
+          not spawn another (1: a worker never spawns). The plan refuses when the
+          depth the caller reports is at the cap. 0 refuses every spawn.
+      spawn.default_profile = ''   [default]
+          The permissions profile a plan uses when the caller names none (`ddflow
+          spawn --plan --permissions`), such as `auto` for a harness that has one.
+          Empty (the default): no permission flag is passed, so the worker's own
+          default applies, which is the most restrictive a headless run has. A name
+          the worker's harness has no profile for is refused by the plan.
+      spawn.require_model = True   [default]
+          Refuse a plan that names no model: a worker whose model the harness chooses
+          is a hidden model, and its cost and quality cannot be told afterwards. false
+          lets the harness's default model run, which the plan then lists as
+          `unverified`.
+      spawn.require_budget_cap = True   [default]
+          Refuse a plan that asks for a budget (`--budget-usd`) on a harness with no
+          budget flag, because ddflow cannot yet stop a spawned process on cost and a
+          cap nobody enforces is not a cap. false accepts it and lists the cap as
+          `unverified` in the plan.
+      spawn.where = 'auto'   [default]
+          Where ddflow runs relative to the caller's machine. `local`: the same
+          machine, so the plan may say ddflow could run the worker itself. `remote`: a
+          remote server or a container with no access to the caller's shell and files,
+          so the plan only instructs (the exact argv, cwd and expected outcome for the
+          caller to run, then the call that records the result as `agent_reported`).
+          `auto` (the default) is `remote` inside a container and `local` elsewhere.
+          `ddflow spawn --plan --remote` forces `remote` for one call. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'remote', the strictest (ddflow runs nothing itself and only instructs
+          the caller); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      spawn.brief_chars = 4000   [default]
+          Characters of the task brief a plan quotes in its text form (the JSON form
+          carries it whole). 0 quotes none.
       store.stale_index_days = 7.0   [default]
           How long an index built by OTHER code (a different fingerprint, or the pre-
           fingerprint `index.db`) is kept after its last write before a rebuild
@@ -4801,6 +5094,21 @@
           anything else is an item run). Classes go first in that order: a fix of red
           main and the merge-queue integrator, then a phase's closing run, then an
           item's run, then a baseline measurement.
+      suites.record_durations = True   [default]
+          Record per-test and per-file durations after every `ci` run (SEG-durations-
+          record): the run's pytest writes a junit report next to its other output,
+          and its seconds per test id and per test file are folded into
+          `.ddflow/local/durations.json`. They feed test tiers, shard balance and the
+          queue's cost prediction. false: nothing is added to the test command's
+          environment and nothing is recorded. A run that yields no readable report
+          records `unavailable`, never a zero.
+      suites.durations_keep = 5   [default]
+          How many of the newest measured runs of one test id or one test file
+          `durations.json` keeps; the median of them is its duration. At least 1.
+      suites.durations_max_mb = 8.0   [default]
+          The most megabytes `.ddflow/local/durations.json` may take. Over it, the ids
+          and files that were measured longest ago go first, so the newest always
+          stay. Must be above 0.
       swarm.w_critical = 3.0   [default]
           Weight of the critical-path term in the dispatch score: an item on the
           longest dependency chain is offered before one with slack. Zero ignores the

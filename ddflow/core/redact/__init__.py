@@ -61,6 +61,7 @@ _SUBMODULE_OF = {
     "Redactor": "profiles",
     "redact_argv": "profiles",
     # log
+    "LOG_EXEMPT_DEF_FIELDS": "log",
     "LOG_NO_NETWORK_FIELDS": "log",
     "LOG_TEXT_FIELDS": "log",
     "LOG_TEXT_NAMES": "log",
@@ -68,6 +69,7 @@ _SUBMODULE_OF = {
     "LOG_VERBATIM_NAMES": "log",
     "_map_leaves": "log",
     "network_leaves": "log",
+    "redact_def_fields": "log",
     "redact_event_data": "log",
     "redact_leaves": "log",
     "redact_network": "log",

@@ -1,0 +1,430 @@
+"""ci and unit_tests judge a failure against the base's RECORDED known-red set (GM-baseline-wire).
+
+A branch on an older main is judged against the recorded set of the commit it contains, not
+against main's moved tip (B1c1e1c9213); a failing id outside the set is new; an expired entry is
+not read; a failure that passes alone on the base is recorded flaky; one detached run records a
+sha, once.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from ddflow.api import gate_baseline as GB
+from ddflow.services import baseline_measure as BM
+from ddflow.services import baseline_store as BS
+from ddflow.services import baseline_wire as BW
+from ddflow.services.gates.defs import GateDef
+
+A = "tests/test_x.py::test_a"
+B = "tests/test_x.py::test_b"
+TEXT = "assert 1 == 2"
+CMD = "pytest -q tests/"
+GDEF = GateDef(id="unit_tests", command=CMD)
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _cfg(source: str = "recorded", measure: str = "off", keep: int = 14) -> SimpleNamespace:
+    return SimpleNamespace(
+        baseline=SimpleNamespace(source=source, measure=measure, keep=keep),
+        gates=SimpleNamespace(
+            baseline_cache_ttl_s=0,
+            baseline_red_auto="off",
+            unit_tests_max_files=100,
+            unit_tests_hub_importers=100,
+            unit_tests_max_hops=2,
+            unit_tests_name_max_tests=30,
+        ),
+    )
+
+
+@pytest.fixture
+def lagging(repo: Path, tmp_path: Path):
+    """main moved on after the branch forked: ``(fork sha, tip sha, the branch's worktree)``."""
+    fork = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "branch", "feat")
+    (repo / "later.txt").write_text("main moved\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main moves")
+    tip = _git(repo, "rev-parse", "HEAD")
+    tree = tmp_path / "feat-tree"
+    _git(repo, "worktree", "add", "-q", str(tree), "feat")
+    return fork, tip, tree
+
+
+def _never_run(g, where=None):
+    raise AssertionError("the base was run: the recorded set should have answered")
+
+
+def _record(repo: Path, sha: str, failing: dict[str, str], *, now: float | None = None, flaky=()):
+    return BS.baseline_for(
+        repo,
+        sha,
+        CMD,
+        lambda: BS.Measured(failures=failing, flaky=frozenset(flaky)),
+        keep_days=14,
+        now=now,
+    )
+
+
+def _compare(repo, cfg, tree, ids, run=_never_run, gate="unit_tests", before=None):
+    return BW.compare(
+        repo,
+        cfg,
+        gate,
+        "main",
+        GDEF,
+        lambda: GDEF,
+        ids,
+        run,
+        tree,
+        before or dict.fromkeys(ids, TEXT),
+    )
+
+
+def test_a_branch_on_an_older_base_is_judged_against_that_bases_recorded_set(repo, lagging) -> None:
+    fork, tip, tree = lagging
+    _record(repo, fork, {A: TEXT})  # main was red on A when the branch forked
+    found = _compare(repo, _cfg(), tree, [A])
+    assert found["red"] is True and found["recorded"] is True, found
+    assert found["base_sha"] == fork != tip
+
+
+def test_off_keeps_the_comparison_with_the_tip(repo, lagging) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT})
+
+    def passes_on_the_tip(g, where=None):
+        return "passed", {"exit": 0, "summary": ["1 passed in 0.1s"], "failed_tests": []}
+
+    found = _compare(repo, _cfg(source="off"), tree, [A], run=passes_on_the_tip)
+    assert found["red"] is False and "recorded" not in found, found
+
+
+def test_a_new_failing_id_outside_the_recorded_set_is_not_red(repo, lagging) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT})
+    found = _compare(repo, _cfg(), tree, [A, B])
+    assert found["red"] is False
+    assert found["still_failing"] == [A] and found["unmeasured"] == []
+
+
+def test_a_stale_branch_is_told_the_exact_next_call(repo, lagging) -> None:
+    fork, tip, tree = lagging
+    _record(repo, fork, {A: TEXT})
+    found = _compare(repo, _cfg(), tree, [B])
+    assert found["stale"]["behind"] == 1 and found["stale"]["tip"] == tip
+    said = BW.stale_text(found, "main")
+    assert "`ddflow sync`" in said and "1 commit(s) behind main" in said, said
+
+
+def test_a_current_branch_is_not_told_it_is_stale(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    _record(repo, sha, {A: TEXT})
+    found = _compare(repo, _cfg(), repo, [B])
+    assert "stale" not in found and BW.stale_text(found, "main") == ""
+
+
+def test_an_expired_entry_is_not_read(repo, lagging) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT}, now=1.0)  # measured at the epoch: far past [baseline].keep
+    ran: list = []
+
+    def passes(g, where=None):
+        ran.append(where)
+        return "passed", {"exit": 0, "summary": ["1 passed in 0.1s"], "failed_tests": []}
+
+    found = _compare(repo, _cfg(), tree, [A], run=passes)
+    assert ran and found["red"] is False and found["recorded"] is False, found
+
+
+def test_ci_is_judged_at_the_tip_it_merges_and_unit_tests_at_the_fork(repo, lagging) -> None:
+    fork, tip, tree = lagging
+    assert BW.base_of("ci", repo, tree, "main")[0] == tip
+    assert BW.base_of("unit_tests", repo, tree, "main")[0] == fork
+
+
+def test_a_text_that_differs_from_the_record_is_settled_on_the_base(repo, lagging) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: "assert 1 == 2"})
+    asked: list = []
+
+    def base_fails_with_the_branchs_text(g, where=None):
+        asked.append(g.command)
+        return (
+            "failed",
+            {
+                "exit": 1,
+                "summary": ["1 failed in 0.1s"],
+                "failed_tests": [A],
+                "failed_reasons": {A: "assert 1 == 3"},
+            },
+        )
+
+    found = _compare(
+        repo, _cfg(), tree, [A], run=base_fails_with_the_branchs_text, before={A: "assert 1 == 3"}
+    )
+    assert asked, "a differing digest is settled by running the id on the base"
+    assert found["red"] is True and found["different"] == [], found
+
+
+def test_a_failure_that_passes_alone_is_recorded_flaky_not_baseline_red(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    runs: list[str] = []
+
+    def run(g, where=None):
+        runs.append(g.command)
+        if g.command != "pytest -q":  # the failures re-run apart from the whole suite: B passes
+            return "failed", {
+                "exit": 1,
+                "summary": ["1 failed, 1 passed in 0.1s"],
+                "failed_tests": [A],
+                "failed_reasons": {A: TEXT},
+            }
+        return "failed", {  # the whole run: both fail under load
+            "exit": 1,
+            "summary": ["2 failed in 0.1s"],
+            "failed_tests": [A, B],
+            "failed_reasons": {A: TEXT, B: "timeout"},
+        }
+
+    got = BM.measure_on(repo, sha, GateDef(id="unit_tests", command="pytest -q"), run)
+    assert set(got.failures) == {A} and got.flaky == {B}, got
+    held = BS.baseline_for(repo, sha, "pytest -q", lambda: got, keep_days=14)
+    assert held.flaky == (B,) and list(held.failing) == [A]
+    found = BW.judge(held, [B], {B: "timeout"})
+    assert found["red"] is False and found["base_flaky"] == [B]
+
+
+def test_one_detached_run_records_a_sha_once(repo, monkeypatch) -> None:
+    import os
+
+    sha = _git(repo, "rev-parse", "HEAD")
+    launched: list[str] = []
+
+    def launch(command, cwd, log):
+        launched.append(command)
+        return os.getpid()  # a pid that is alive
+
+    monkeypatch.setattr(BW.jobs, "launch", launch)
+    first = BW.start_measure(repo, sha, CMD, 14)
+    second = BW.start_measure(repo, sha, CMD, 14)
+    assert first["state"] == "started" and second["state"] == "running", (first, second)
+    assert len(launched) == 1 and "baseline_measure" in launched[0]
+    _record(repo, sha, {})
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
+
+
+def test_a_miss_starts_the_measure_when_auto_and_never_when_off(repo, lagging, monkeypatch) -> None:
+    fork, _tip, tree = lagging
+    started: list = []
+    monkeypatch.setattr(BW, "start_measure", lambda r, s, c, k: started.append(s) or {"state": "x"})
+
+    def fails(g, where=None):
+        return "failed", {"exit": 1, "summary": ["1 failed"], "failed_tests": [A]}
+
+    off = _compare(repo, _cfg(measure="off"), tree, [A], run=fails)
+    assert not started and "measure" not in off
+    auto = _compare(repo, _cfg(measure="auto"), tree, [A], run=fails)
+    assert started == [fork] and auto["measure"] == {"state": "x"}, auto
+
+
+def test_the_gate_reason_for_a_new_failure_on_a_stale_branch_names_the_sync(
+    repo, lagging, monkeypatch
+) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT})
+    monkeypatch.setattr(GB, "_unit_tests_def", lambda r, c: GDEF)
+    ev: dict = {"failed_tests": [B], "failed_reasons": {B: TEXT}}
+    it = SimpleNamespace(id="T1", base="main")
+    outcome, why = GB.apply(
+        repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, _never_run, False, tree
+    )
+    assert outcome == "failed", why
+    assert f"not failing on main ({fork[:8]})" in why and "`ddflow sync`" in why, why
+
+
+def test_the_knobs_are_declared_with_the_documented_defaults() -> None:
+    from ddflow.config import Config
+
+    cfg = Config.load(env={})
+    assert (cfg.baseline.source, cfg.baseline.measure) == ("recorded", "auto")
+
+
+def test_the_detached_run_records_the_base_it_is_asked_for(repo) -> None:
+    """`python -m ddflow.services.baseline_measure`: the command whole on a scratch checkout of
+    the sha, each failure again apart, a complete record stored, the single-flight marker gone."""
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    (repo / "bin").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_x.py").write_text("def test_a():\n    pass\n")
+    script = repo / "bin" / "pytest"
+    script.write_text(
+        "#!/bin/sh\n"
+        "printf '____ test_a ____\\nE assert 1 == 2\\n=== short test summary info ===\\n"
+        f"FAILED {A} - assert 1 == 2\\n1 failed in 0.1s\\n'; exit 1\n"
+    )
+    script.chmod(0o755)
+    command = "./bin/pytest -q tests/"
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f'[gate.unit_tests]\ncommand = "{command}"\ncwd = "repo"\n'
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "project")
+    sha = _git(repo, "rev-parse", "HEAD")
+    marker = BW.marker(repo, sha, command)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}")
+    assert BM.main([str(repo), sha, command]) == 0
+    held = BS.load(repo, sha, command, keep_days=14)
+    assert held is not None and held.complete and list(held.failing) == [A], held
+    assert not marker.exists()
+    assert BM.main([str(repo), sha, "another command"]) == 2
+
+
+def test_an_id_in_both_failures_and_flaky_is_stored_flaky_only(tmp_path: Path) -> None:
+    got = BS.baseline_for(
+        tmp_path,
+        "c" * 40,
+        CMD,
+        lambda: BS.Measured(failures={A: TEXT, B: "timeout"}, flaky=frozenset({B})),
+        keep_days=14,
+    )
+    assert list(got.failing) == [A] and got.flaky == (B,)
+    again = BS.load(tmp_path, "c" * 40, CMD, keep_days=14)
+    assert again is not None and list(again.failing) == [A] and again.flaky == (B,)
+
+
+def test_concurrent_callers_start_one_run_and_a_dead_claim_is_replaced(repo, monkeypatch) -> None:
+    """Starting a run is serialised: two lanes at one sha (even both finding the same dead claim)
+    start one run; a claim whose run is gone is replaced; a young claim without a pid is a launch
+    in progress."""
+    import os
+    import threading
+    import time
+
+    sha = _git(repo, "rev-parse", "HEAD")
+    launched: list[str] = []
+
+    def launch(command, cwd, log):
+        launched.append(command)
+        time.sleep(0.3)  # long enough for the other caller to arrive mid-launch
+        return os.getpid()
+
+    monkeypatch.setattr(BW.jobs, "launch", launch)
+    marker = BW.marker(repo, sha, CMD)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text('{"pid": 2147483646}')  # a run that is gone: both callers see it
+    got: list[dict] = []
+    threads = [
+        threading.Thread(target=lambda: got.append(BW.start_measure(repo, sha, CMD, 14)))
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(g["state"] for g in got) == ["running", "started"], got
+    assert len(launched) == 1
+    marker.write_text("{}")  # a claim with no pid yet, just made: a launch is in progress
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "running" and len(launched) == 1
+
+
+def test_a_launch_that_fails_leaves_no_claim(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+
+    def launch(command, cwd, log):
+        raise RuntimeError("no setsid")
+
+    monkeypatch.setattr(BW.jobs, "launch", launch)
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "failed"
+    assert not BW.marker(repo, sha, CMD).exists()
+
+
+def test_the_detached_run_clears_the_marker_when_it_stops_early(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    marker = BW.marker(repo, sha, CMD)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}")
+    assert BM.main([str(repo), sha, CMD]) == 2  # no unit_tests gate has this command
+    assert not marker.exists()
+
+
+def test_an_entry_written_before_flaky_was_kept_is_measured_again(tmp_path: Path) -> None:
+    sha = "d" * 40
+    path = BS._path(tmp_path, sha, CMD)
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"sha": sha, "complete": True, "measured_at": 1e12, "tests": {A: "x"}}),
+        encoding="utf-8",
+    )
+    assert BS.load(tmp_path, sha, CMD, keep_days=10**9, now=1e12) is None
+
+
+def test_a_caller_that_waited_for_the_lock_finds_what_the_run_recorded(repo, monkeypatch) -> None:
+    """The record is read under the lock: a run that finished while a caller waited is not run
+    again."""
+    sha = _git(repo, "rev-parse", "HEAD")
+    launched: list[str] = []
+    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: launched.append(c) or 1)
+    real = BW._exclusive
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def waited(path):
+        with real(path):
+            _record(repo, sha, {A: TEXT})  # the other caller's run recorded it meanwhile
+            yield
+
+    monkeypatch.setattr(BW, "_exclusive", waited)
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
+    assert not launched
+
+
+def test_a_recorded_sha_needs_no_lock(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    _record(repo, sha, {A: TEXT})
+
+    def never(path):
+        raise AssertionError("the lock was asked for although the record exists")
+
+    monkeypatch.setattr(BW, "_exclusive", never)
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "recorded"
+
+
+def test_an_unreadable_record_is_not_a_crash_and_is_measured(repo, monkeypatch) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    BS._path(repo, sha, CMD).mkdir(parents=True)  # reading it raises an OSError
+    monkeypatch.setattr(BW.jobs, "launch", lambda c, w, log: 1)
+    assert BW.start_measure(repo, sha, CMD, 14)["state"] == "started"
+
+
+def test_a_record_older_than_keep_is_measured_again_not_called_recorded(repo) -> None:
+    sha = _git(repo, "rev-parse", "HEAD")
+    _record(repo, sha, {A: TEXT}, now=1.0)  # far older than [baseline].keep
+    assert BW._recorded(repo, sha, CMD, 14) is False
+
+
+def test_a_new_failure_that_is_flaky_on_the_base_says_so(repo, lagging, monkeypatch) -> None:
+    fork, _tip, tree = lagging
+    _record(repo, fork, {A: TEXT}, flaky=[B])
+    monkeypatch.setattr(GB, "_unit_tests_def", lambda r, c: GDEF)
+    ev: dict = {"failed_tests": [B], "failed_reasons": {B: "timeout"}}
+    it = SimpleNamespace(id="T1", base="main")
+    outcome, why = GB.apply(
+        repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, _never_run, False, tree
+    )
+    assert outcome == "failed" and "recorded flaky" in why and B in why, why
