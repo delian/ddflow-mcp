@@ -173,16 +173,20 @@ def operator_gate(
     reason: str = "",
     now: float | None = None,
     auto: bool = True,
+    defer: bool = False,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
-    file no request unless the agent says `--approval request`."""
+    file no request unless the agent says `--approval request`. ``defer`` True records a standing
+    rule's answer without its spend (the pins rule: the recipe re-records later; Bebbcb8261c)."""
     if approval_id and approval_id != REQUEST:
         return spend(log, canon, approval_id, now=now, cfg=cfg)
     state = fold(log.read_all(), strict=False)
     # `--approval request` is the agent deciding to ask a person: a standing auto-approval
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
-    if approval_id != REQUEST and (stamp := PO.apply(log, cfg, state, canon, reason=reason)):
+    if approval_id != REQUEST and (
+        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer)
+    ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
         # `operator_gate` owns the 'refusing: ' prefix on EVERY refusal, this steering
