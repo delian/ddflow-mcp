@@ -207,6 +207,23 @@ def test_cli_flags_and_claiming_the_fix_task_prints_the_bundle(proj):
     assert "Repro bundle of bug BX1" in out
 
 
+def test_the_claim_lead_rides_the_answer_for_json_and_the_api(proj):
+    # DX-bug-repro-gate-and-mcp: RB.lead_with is wired into `api/lifecycle/claim.py`, so the
+    # repro lead is part of the claim ANSWER's guidance -- `--json` and the MCP tool carry it,
+    # not just the pretty CLI text that used to add it in `lifecycle_cli.claim_text`.
+    from ddflow.api import lifecycle as LC
+
+    out = K.bug_found(proj, summary="boom", item="T1", agent="a1", repro_capture="basic")
+    assert out.ok, out.reason
+    fix = out.data["fix_task"]
+    claimed = LC.claim(proj, fix, agent="a1")
+    assert claimed.exit == 0, claimed.reason
+    assert f"Repro bundle of bug {out.data['id']}" in claimed.data["guidance"]
+    code, outj, err = run_cli(proj, "--json", "claim", fix, agent="a1")
+    assert code == 0, err
+    assert f"Repro bundle of bug {out.data['id']}" in json.loads(outj)["guidance"]
+
+
 def test_an_unknown_mode_is_refused_not_degraded_to_basic(proj):
     from ddflow.config import Config
 
