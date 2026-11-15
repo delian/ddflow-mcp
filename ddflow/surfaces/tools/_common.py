@@ -166,6 +166,17 @@ def _configure_reported(repo, a, agent):
         local=bool(a.get("local")),
         defaults=bool(a.get("defaults")),
     )
+    if edit.defaults and (edit.set or edit.append_toml):
+        # As the CLI refuses `defaults` beside the flags it cannot honour (`test_a_flag_...`),
+        # so over MCP the same combination is refused rather than having the `set`/`toml`
+        # silently dropped by `configure`'s `defaults` short-circuit.
+        return O.refused(
+            "config",
+            "`defaults` prints the packaged file instead of the knobs: give `set` or `toml` "
+            "without it",
+            rows=[],
+            text="",
+        )
     out = report_budget_change(repo, edit, _api().configure(repo, edit, agent=agent), agent=agent)
     if edit.defaults and out.exit == O.OK and isinstance(out.data.get("text"), str):
         out.data["text"] = _cut_defaults(out.data["text"])

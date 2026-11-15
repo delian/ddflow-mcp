@@ -356,9 +356,19 @@ def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
     assert text != whole  # the file is over the ceiling: the answer must be cut
     assert len(text) < 20_000, len(text)
     shown = text.split("[...]")[0].rstrip("\n")
-    assert shown and whole.startswith(shown)  # the leading lines, on a line boundary
-    assert "ddflow config defaults" in text
+    assert shown and whole.startswith(shown)  # the file's own head, not a tail
+    assert whole[len(shown)] == "\n"  # cut on a line boundary: the kept head ends at a line end
+    assert len(shown) > 15_000  # near the budget, not a tiny slice
     assert "more line(s) not shown" in text
+    assert "ddflow config defaults" in text
+
+
+def test_configure_defaults_with_set_is_refused_not_dropped(tmp_path):
+    """`defaults` prints the file instead of the knobs: a `set` beside it is refused (as the
+    CLI refuses the flags `defaults` cannot honour), never silently dropped."""
+    r = _mcp_configure(_project(tmp_path), defaults=True, set="lease.ttl_s", value="9")
+    assert r["_meta"]["exit"] == 3
+    assert "defaults" in r["content"][0]["text"] and "set" in r["content"][0]["text"]
 
 
 def test_write_is_refused_outside_the_tree_the_code_came_from(tmp_path):
