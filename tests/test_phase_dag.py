@@ -64,7 +64,8 @@ def test_a_cycle_places_the_cycle_and_what_waits_on_it_as_one_final_layer(repo):
     run_cli(repo, "phase", "add", "P-c", "--title", "c", "--needs", "P-a")
     st = _state(repo)
     # C is not on the P-a <-> P-b cycle, but it waits on P-a which can never finish, so
-    # nothing can proceed and all three land in one final layer (roadmap_calc.order's rule).
+    # nothing has an order: the trailing layer is the cyclic remainder (not a proceed-now
+    # rank), and phase_cycles names the cycle a caller checks first.
     assert phase_cycles(st) == [["P-a", "P-b", "P-a"]]
     assert phase_layers(st) == [["P-a", "P-b", "P-c"]]
 
