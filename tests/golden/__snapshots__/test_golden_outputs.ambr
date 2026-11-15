@@ -3216,18 +3216,32 @@
           callable, and `ddflow_help` names what a profile hides. The flat tiers:
           `core` (the ~30 tools of the daily loop: brief, next, claim, gates,
           complete, merge, recall, bugs, lessons, decisions, sessions, setup, help),
-          `standard` (core plus the commonly used rest) or `all` (every tool). A tool
-          outside the tier is NOT removed: it stays callable by name, and
-          `ddflow_help` and the connection instructions name what the tier hides. Read
-          once at server start, so change it and restart the server; `listChanged`
-          stays false. Set it to cut the ~90 KB tool list a client without deferred
-          tool search pays in context every session (core is under 40 KB). A newer
-          release's tier in a config file is tolerated (see below). An unrecognised
-          value in a config file is warned about, reported by `doctor` and falls back
-          to 'all', the strictest (no safety dimension; every tool advertised, as
-          without the knob); `config --set`, `ddflow_configure` and the environment
-          refuse it, and so does loading ddflow's own source tree, where the file and
-          the code are one commit.
+          `standard` (core plus the commonly used rest) `all` (every tool except the
+          rarely used ones, `[mcp].rare_tools`) or `full` (every tool, the rarely used
+          ones included). A tool outside the tier is NOT removed: it stays callable by
+          name, and `ddflow_help` and the connection instructions name what the tier
+          hides. Read once at server start, so change it and restart the server;
+          `listChanged` stays false. Set it to cut the ~90 KB tool list a client
+          without deferred tool search pays in context every session (core is under 40
+          KB). A newer release's tier in a config file is tolerated (see below). An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'full', the strictest (no safety dimension; every tool
+          advertised, as without the knob); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct']   [default]
+          The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
+          lists them) and their OPTIONAL arguments out of their family's union schema,
+          so the always-on list stays inside its byte budget. Tool names, with or
+          without the `ddflow_` prefix; a name this version does not know (a newer
+          release's) is ignored. Nothing is removed: each stays callable by its own
+          name and by its family `action` (`ddflow_view action=perf`), takes the same
+          arguments, and `ddflow_help` names what a tier hides. The default is the
+          measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
+          bug_duplicate, paths, archdeps, constellation, watch, render, correct: one
+          MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool
+          you use daily belongs out of the list. Read once at server start, like
+          `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
