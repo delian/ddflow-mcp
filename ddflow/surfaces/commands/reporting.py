@@ -386,6 +386,8 @@ def _bug_opening(b: dict) -> list[str]:
     if marks:
         lines.append(f"  {'; '.join(marks)}")
     lines.append(f"  {found}")
+    if b.get("tags"):
+        lines.append(f"  tags {', '.join(b['tags'])}")
     if b.get("upstream_sent_at"):
         where = b.get("upstream_url") or b.get("upstream_delivery") or "upstream"
         lines.append(f"  reported upstream {b['upstream_sent_at']}: {where}")
