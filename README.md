@@ -494,6 +494,7 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 
 - [Parallelism and coordination](docs/guide/parallelism.md#parallelism-and-coordination-1)
 - [Many agents, one server: identity, state and sharing](docs/guide/parallelism.md#many-agents-one-server-identity-state-and-sharing)
+- [Lane consolidation: release at enqueue, lane reuse and wake reasons](docs/ddflow/lane-consolidation.md)
 
 **[Gitflow, pull requests and tags](docs/guide/gitflow.md)**: Branches, pull requests, version tags, release lines and environment branches.
 
