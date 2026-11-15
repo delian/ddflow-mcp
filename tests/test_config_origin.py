@@ -48,9 +48,7 @@ def test_origin_lines_do_not_trip_on_quoted_or_commented_lines(tmp_path):
 
 def test_origin_lines_handle_replace_and_array_headers_and_multiline_strings(tmp_path):
     f = tmp_path / "config.toml"
-    f.write_text(
-        'blob = """\n[decoy]\n"""\n[gate!]\nx = 1\n[[reviewer]]\nname = "r"\n'
-    )
+    f.write_text('blob = """\n[decoy]\n"""\n[gate!]\nx = 1\n[[reviewer]]\nname = "r"\n')
     assert read_toml_lines(f) == {
         "blob": 1,  # a key whose value is a multiline string still records its own line
         "gate": 4,
