@@ -159,7 +159,8 @@ def read_toml_lines(path: Path) -> dict[str, int]:
         if line.startswith("#") or not line:
             continue
         if line.startswith("[["):
-            section = line.strip("[]").split("#", 1)[0].strip().replace("!", "").strip()
+            right = line.find("]]")
+            section = line[2:right].replace("!", "").strip()
             out.setdefault(section, n)
         elif line.startswith("["):
             section = line[1 : line.find("]")].replace("!", "").strip()
