@@ -95,22 +95,23 @@ def read_toml(path: Path) -> dict[str, Any]:
 
 
 def read_toml_lines(path: Path) -> dict[str, int]:
-    """The line each first-level `[section]` of ``path`` starts on, for per-key origin.
+    """Per-key origin: ``key -> line`` for `[section]` and `section.knob` lines, read by scan.
 
-    A line scan, never `tomlkit` (`Config.load`'s fast path must not import it): "origin" is
-    advisory, and the section a dotted key or `[table]` header records is only the FIRST
-    segment. Three line shapes a section name can take are handled, the way TOML reads them:
+    Never `tomlkit` (`Config.load`'s fast path must not import it): "origin" is advisory. The
+    returned keys are what `Config` records -- a `[section]` header maps section names to the
+    header's line, and a `knob = value` line maps `section.knob` to its line, so `config show
+    --origin` can say the line the WINNING value sits on, not only its section. Four line
+    shapes are recognised, the way TOML reads them:
 
-    * ``[section]`` (or ``[a.b]``) records ``section`` at that line;
-    * ``[table!]`` (`[a.b!]`, the CE-layer-stack replace form) records ``table`` -- the
-      ``!`` is the REPLACE marker, never part of the name;
-    * ``[[table]]`` (an array of tables) records ``table`` -- the extra ``[`` is the array
-      marker, never part of the name.
+    * ``[section]`` / ``[a.b]`` records ``section`` at that line, and every key line after it
+      records ``section.knob`` (the source of a its value);
+    * ``[table!]`` (CE-layer-stack replace form) records ``table`` -- ``!`` is the marker;
+    * ``[[table]]`` records ``table`` (an array of tables) -- the extra ``[`` is the marker;
+    * a ``#`` comment trailing an array header is ignored before the name is read.
 
-    A dotted KEY line (`gate.x = 1` at the top level) records its first segment, TOML reads
-    it as `gate`. Lines inside a triple-quoted multi-line string are ignored -- they may look
-    like a section but are string content. A file that does not parse returns `{}`: the data
-    read already raised or succeeded, and origin is advisory only.
+    Lines inside a triple-quoted multi-line string are content, never a section or key.
+    A file that does not parse returns `{}`: the data read already raised or succeeded, and
+    origin is advisory only.
     """
     text = Path(path).read_text("utf-8")
     if has_conflict_markers(text):
@@ -118,27 +119,39 @@ def read_toml_lines(path: Path) -> dict[str, int]:
             return {}
         raise ConfigConflict(path)
     out: dict[str, int] = {}
-    in_string: bool = False
-    triple: str = ""
-    for n, line in enumerate(text.splitlines(), 1):
-        if not in_string and '"""' in line:
-            if line.count('"""') >= 2:
-                continue  # opening AND closing on one line: the content is line-local
-            in_string = True
-            triple = '"""'
+    section: str | None = None
+    in_string: str | None = None
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if in_string is not None:
+            if in_string in raw:
+                in_string = None  # a triple quote that began here closes it
             continue
-        if in_string and triple in line:
-            in_string = False
-        if in_string:
+        dq = '"""'
+        sq = "\x27\x27\x27"
+        if dq in raw or sq in raw:
+            q = dq if dq in raw else sq
+            if raw.count(q) >= 2:
+                pass  # opened and closed on this line: nothing to skip
+            else:
+                in_string = q
+                continue
+        if line.startswith("#"):
             continue
-        stripped = line.strip()
-        if stripped.startswith("[["):
-            head = stripped.lstrip("[").rstrip("]").replace("!", "")
-            head = head.lstrip("[").split(".", 1)[0].strip()
-            out.setdefault(head, n)
-        elif stripped.startswith("["):
-            head = stripped.lstrip("[").split("]", 1)[0].replace("!", "").split(".", 1)[0].strip()
-            out.setdefault(head, n)
+        if line.startswith("[["):
+            name = line.strip("[]").replace("!", "").split(".", 1)[0].strip()
+            out.setdefault(name, n)
+            section = name
+        elif line.startswith("["):
+            right = line.find("]")
+            name = line[1:right].replace("!", "").split(".", 1)[0].strip()
+            out.setdefault(name, n)
+            section = name
+        elif "=" in line:
+            key = line.split("=", 1)[0].strip()
+            if "." in key:
+                sec = section or key.split(".", 1)[0]
+                out.setdefault(f"{sec}.{key.split('.', 1)[1]}", n)
     return out
 
 

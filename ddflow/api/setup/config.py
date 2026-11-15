@@ -129,7 +129,9 @@ def _with_origins(cfg, rows, origin: bool, *, root):
         cfg._record_origins(TC.layer_path(root, "file"))
         cfg._record_origins(TC.layer_path(root, "local"))
     for row in rows:
-        row["origin"] = cfg.origins.get(row["key"].partition(".")[0], "")
+        row["origin"] = cfg.origins.get(
+            row["key"], cfg.origins.get(row["key"].partition(".")[0], "")
+        )
     return rows
 
 
