@@ -808,6 +808,29 @@
   
   '''
 # ---
+# name: test_help[ddflow constellation]
+  '''
+  usage: ddflow constellation [-h] [--remote REMOTE] [--role {provider,consumer,both,spec-only}] [--trust {own,org,external}] [--constellation CONSTELLATION] [--notes NOTES] [--reason REASON] [{list,add,edit,remove,history,sync}] [name]
+  
+  positional arguments:
+    {list,add,edit,remove,history,sync}
+                          One of list, add, edit, remove, history, sync.
+    name                  Member name.
+  
+  options:
+    -h, --help            show this help message and exit
+    --remote REMOTE       Its repository (no credential).
+    --role {provider,consumer,both,spec-only}
+                          provider consumer both spec-only.
+    --trust {own,org,external}
+                          own org external (default external).
+    --constellation CONSTELLATION
+                          Constellation (default: the knob).
+    --notes NOTES         Free text.
+    --reason REASON       remove: why.
+  
+  '''
+# ---
 # name: test_help[ddflow correct]
   '''
   usage: ddflow correct [-h] --field FIELD [--text TEXT | --from-file FROM_FILE] --reason REASON [--kind KIND] [--secret] [--approval APPROVAL] id
@@ -1489,9 +1512,9 @@
   usage: ddflow help [-h] [topic]
   
   positional arguments:
-    topic       one of: cli, completion, config, customise, export, gates, import, lanes, manual,
-                mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers,
-                workflow. Omit for the overview.
+    topic       one of: cli, completion, config, constellation, customise, export, gates, import,
+                lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade,
+                verify, viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -3882,13 +3905,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4009,6 +4032,7 @@
                           `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
+      constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
       suggest             send a bounded change to the lease holder of an item, as a suggestion
@@ -4101,6 +4125,7 @@
     'ddflow complete',
     'ddflow completion',
     'ddflow config',
+    'ddflow constellation',
     'ddflow correct',
     'ddflow decide',
     'ddflow decision',
