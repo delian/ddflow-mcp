@@ -89,8 +89,8 @@ def test_unlock_counts_do_not_alias_the_dependents_list(log):
 
 def test_unlock_ranks_the_hub_ahead_of_a_leaf(log):
     _chain(log)
-    # Default (id) order puts the leaf first; selecting `unlock` promotes the hub.
-    assert _ready(log) == ["ALeaf", "ZHub"]
+    # The shipped default (id) order puts the leaf first; selecting `unlock` promotes the hub.
+    assert _ready(log, order=list(DEFAULT_ORDER)) == ["ALeaf", "ZHub"]
     assert _ready(log, order=["unlock", "id"]) == ["ZHub", "ALeaf"]
 
 
