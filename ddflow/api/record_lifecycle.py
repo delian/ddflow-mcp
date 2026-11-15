@@ -188,10 +188,14 @@ def record_supersede(
     if not (reason or "").strip():
         return O.failed(_event(kind, "supersede"), "superseding a record needs a reason", id=rid)
     _log, _cfg, st = _load(repo, agent)
+    weakening = ""
     if (rec := _exists(st, kind, rid)) is not None:
         if (refusal := _readonly(kind, rec, "supersede")) is not None:
             return refusal
-    out = DEFS.def_supersede(repo, kind.def_kind, rid, by, reason=reason, agent=agent)
+        # a supersede keeps the record's fields (it hands over to a successor): a FIELD-level
+        # hook answers "" unless a field changes; the hook is still consulted and forwarded.
+        weakening = _weakening(kind, rec.fields, rec.fields, agent)
+    out = DEFS.def_supersede(repo, kind.def_kind, rid, by, reason=reason, weakening=weakening, agent=agent)
     return _as(out, kind, "supersede", rid)
 
 

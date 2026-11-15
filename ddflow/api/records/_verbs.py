@@ -359,7 +359,10 @@ def record_edit(
     if (rec := _exists(st, kind, rid)) is not None:
         if (refusal := _readonly(kind, rec, "edit")) is not None:
             return refusal
-        after = {k: v for k, v in {**rec.fields, **stored}.items() if stored.get(k) is not None}
+        # the post-edit record: the ORIGINAL's fields under the changed ones, minus a field the
+        # edit removed (set to None). `after` must be the WHOLE record, not only the named
+        # fields, so a weakening hook can compare every field it reads.
+        after = {k: v for k, v in {**rec.fields, **stored}.items() if v is not None}
         weakening = _weakening(kind, rec.fields, after, agent)
     else:
         weakening = ""
@@ -378,11 +381,18 @@ def record_remove(
     if (pre := _pre(kind, "remove", repo, id=rid, reason=reason, agent=agent)) is not None:
         return pre
     _log, _cfg, st = _load(repo, agent)
+    weakening = ""
     if (rec := _exists(st, kind, rid)) is not None:
         if (refusal := _readonly(kind, rec, "remove")) is not None:
             return refusal
+        # a remove keeps the fields (it retires the record), so a FIELD-level hook answers ""
+        # unless its fields change; the hook is still consulted so the write path stamps it.
+        weakening = _weakening(kind, rec.fields, rec.fields, agent)
     return _as(
-        DEFS.def_retire(repo, kind.def_kind, rid, reason=reason, agent=agent), kind, "remove", rid
+        DEFS.def_retire(repo, kind.def_kind, rid, reason=reason, weakening=weakening, agent=agent),
+        kind,
+        "remove",
+        rid,
     )
 
 

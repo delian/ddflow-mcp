@@ -351,18 +351,18 @@ def _replace(
 
 
 def def_supersede(
-    repo: Path, kind: str, rid: str, by: str, *, reason: str = "", agent: str = ""
+    repo: Path, kind: str, rid: str, by: str, *, reason: str = "", weakening: str = "", agent: str = ""
 ) -> O.Outcome:
     """``rid`` is replaced by ``by`` (`def.superseded`); both stay, ``rid`` names it."""
-    return _replace(repo, "def.superseded", kind, rid, by, reason, agent)
+    return _replace(repo, "def.superseded", kind, rid, by, reason, agent, weakening=weakening)
 
 
 def def_merge(
-    repo: Path, kind: str, rid: str, into: str, *, reason: str = "", agent: str = ""
+    repo: Path, kind: str, rid: str, into: str, *, reason: str = "", weakening: str = "", agent: str = ""
 ) -> O.Outcome:
     """``rid`` is folded into ``into`` (`def.merged`): ``into`` lists it as merged from.
     Moving ``rid``'s content is the caller's: update ``into`` first."""
-    return _replace(repo, "def.merged", kind, rid, into, reason, agent)
+    return _replace(repo, "def.merged", kind, rid, into, reason, agent, weakening=weakening)
 
 
 def def_ack(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
@@ -377,7 +377,7 @@ def def_ack(repo: Path, kind: str, rid: str, *, agent: str = "") -> O.Outcome:
             "def.acked", f"{kind} {rid}: nothing to acknowledge", def_kind=kind, id=rid
         )
     data = _envelope(cfg, kind, rid, None, None, log)
-    data.update(digest=rec.digest)
+    data.update(digest=rec.digest, by=log.agent_id)
     log.append("def.acked", D.key(kind, rid), data)
     return O.ok("def.acked", def_kind=kind, id=rid)
 

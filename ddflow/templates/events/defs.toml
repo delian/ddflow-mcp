@@ -3,9 +3,9 @@
 [[kind]]
 name = "def.acked"
 doc = "The operator acknowledged an agent's weakening of a managed definition."
-fields = { "digest" = ["str"], "id" = ["str"], "kind" = ["str"], "provenance" = ["dict"] }
+fields = { "by" = ["str"], "digest" = ["str"], "id" = ["str"], "kind" = ["str"], "provenance" = ["dict"] }
 text = []
-lookup = { "kind" = "a kind word", "provenance" = "ids of origin" }
+lookup = { "by" = "the acknowledging operator", "kind" = "a kind word", "provenance" = "ids of origin" }
 exempt = "acknowledges an existing record (same id); the add was checked"
 
 [[kind]]

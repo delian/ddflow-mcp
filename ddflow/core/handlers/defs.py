@@ -119,8 +119,8 @@ def h_retired(st: State, ev: Event) -> None:
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
     into = ev.data.get("split_into")
-    _note(rec, ev, reason=rec.reason, split_into=list(into) if isinstance(into, list) else [])
-    _weaken(rec, ev)
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=rec.reason, split_into=list(into) if isinstance(into, list) else [], weakening=weak)
 
 
 def h_superseded(st: State, ev: Event) -> None:
@@ -130,8 +130,8 @@ def h_superseded(st: State, ev: Event) -> None:
     rec.successor = str(ev.data.get("successor") or "")
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
-    _note(rec, ev, reason=rec.reason, successor=rec.successor)
-    _weaken(rec, ev)
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=rec.reason, successor=rec.successor, weakening=weak)
 
 
 def h_merged(st: State, ev: Event) -> None:
@@ -141,8 +141,8 @@ def h_merged(st: State, ev: Event) -> None:
     rec.successor = str(ev.data.get("successor") or "")
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
-    _note(rec, ev, reason=rec.reason, successor=rec.successor)
-    _weaken(rec, ev)
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=rec.reason, successor=rec.successor, weakening=weak)
     into = st.defs.get(key(rec.kind, rec.successor))
     if into is not None and rec.id not in into.merged_from:
         into.merged_from.append(rec.id)

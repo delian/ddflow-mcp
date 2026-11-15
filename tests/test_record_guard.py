@@ -183,16 +183,24 @@ def test_a_record_without_a_readonly_provider_is_not_refused(repo):
 
 
 def test_ack_gives_the_same_body_on_the_cli_and_the_tool(repo, kind, capsys):
+    # two weakened records, one acked on each surface, so both comparisons are a REAL ack
     _add(repo, "n1", "high")
     R.record_edit(repo, kind, "n1", {"level": "low"}, agent="kilo")
+    _add(repo, "n2", "high")
+    R.record_edit(repo, kind, "n2", {"level": "low"}, agent="kilo")
     tool = S.record_commands(kind)[0]
 
     a = _parser(kind).parse_args(["--repo", str(repo), "--json", "note", "ack", "n1"])
     code = a.fn(a, __import__("ddflow.surfaces.context", fromlist=["Ctx"]).Ctx(a))
-    body = json.loads(capsys.readouterr().out)
+    cli_body = json.loads(capsys.readouterr().out)
     assert code == O.OK
-    via_tool = tool.call(repo, {"verb": "ack", "id": "n1"}, "")
-    assert body == json.loads(json.dumps(via_tool.body()))
+    via_tool = tool.call(repo, {"verb": "ack", "id": "n2"}, "")
+    assert via_tool.exit == O.OK
+    # the two acks are of different records, so drop the id and compare the SHAPE
+    cli_body.pop("id", None)
+    tool_body = via_tool.body()
+    tool_body.pop("id", None)
+    assert cli_body == json.loads(json.dumps(tool_body))
 
 
 def test_ack_is_refused_over_the_tool(repo, kind):

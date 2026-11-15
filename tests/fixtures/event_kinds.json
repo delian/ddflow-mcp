@@ -304,6 +304,7 @@
   },
   "def.acked": {
    "fields": {
+    "by": ["str"],
     "digest": ["str"],
     "id": ["str"],
     "kind": ["str"],
