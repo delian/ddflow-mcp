@@ -107,7 +107,7 @@ def dirty_files_note(repo: Path) -> str:
     add = " ".join(shlex.quote(p) for p in listed)
     return (
         f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
-        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP'`"
+        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
     )
 
 

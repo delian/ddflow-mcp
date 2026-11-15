@@ -290,10 +290,10 @@ def _loose_shards(repo: Path) -> list[str]:
     shown.extend(blobs[:_SHARDS_NAMED])
     total = len(shards) + len(blobs)
     text = ", ".join(shown) + (", ..." if total > _SHARDS_NAMED else "")
+    stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
         f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "
-        "incomplete log; `git add .ddflow/events .ddflow/blobs && git commit -m 'events' -- "
-        ".ddflow/events .ddflow/blobs`"
+        f"incomplete log; `git add {stage} && git commit -m 'events' -- {stage}`"
     ]
 
 
