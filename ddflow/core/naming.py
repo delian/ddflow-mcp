@@ -216,6 +216,8 @@ def generate(
             rand=draw_rand(n.rand_length, draw) if uses_rand else "",
             seq=attempt if "{seq}" in n.template else 0,
         )
+        if problem := name_problem(name, max_length=n.max_length):
+            raise NameRefused(f"the generated name {name!r} {problem}: change [naming].template")
         if fold(name) not in used:
             return Resolved(name, GENERATED)
         if n.on_collision == "refuse":

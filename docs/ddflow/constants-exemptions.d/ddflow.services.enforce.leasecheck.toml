@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/enforce/leasecheck.py:_MERGE_FILE_TAIL_CHARS" = "git's own mkstemp suffix length: git merge writes exactly six random ASCII characters, a fact of git's file naming and not a setting"

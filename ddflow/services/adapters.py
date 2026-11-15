@@ -11,7 +11,7 @@ managed-file consent asks this module; it never imports `ddflow.adapters.platfor
 
 from __future__ import annotations
 
-import os
+import sys
 from typing import TYPE_CHECKING
 
 from ddflow.adapters.platform import Platform, Posix, Windows
@@ -34,7 +34,7 @@ def selected_platform(cfg: Config) -> Platform:
     and for 'auto' (the default) this host's OS -- Posix here, `Windows` (unavailable) on an
     unsupported OS, per D-adapters-answers-3. A value outside the two is already refused by
     the enum check (config falls back to its strictest, 'posix')."""
-    if cfg.adapters.platform == "posix" or os.name == "posix":
+    if cfg.adapters.platform == "posix" or not sys.platform.startswith("win"):
         return Posix()
     return Windows()
 

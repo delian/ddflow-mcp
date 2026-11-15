@@ -1,0 +1,4 @@
+{"type":"init","session_id":"ag-sess-1"}
+{"type":"tool_use","tool_name":"edit_file","tool_id":"e-1","parameters":{"path":"/work/lane/src/a.py"}}
+{"type":"message","role":"assistant","content":"Edited src/a.py; tests pass."}
+{"type":"result","status":"success","stats":{"total_tokens":2100}}

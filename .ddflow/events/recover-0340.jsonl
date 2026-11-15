@@ -1,0 +1,3 @@
+{"agent":"recover-0340","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"ef3c05abb41d5f1d52f387e13","kind":"ddflow.seen","lamport":203246,"schema":1,"subject":"ddflow","ts":"2026-11-15T03:42:26.149101Z"}
+{"agent":"recover-0340","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":"kilo"},"id":"e80ab6518d0ac7ea1cf8e0446","kind":"session.started","lamport":203247,"schema":1,"subject":"s20261115T034225-3741934","ts":"2026-11-15T03:42:26.251590Z"}
+{"agent":"recover-0340","data":{"by":"recover-0340","event":"ea7b17171cdd9a3f0cd84ab47","holder":"lane-xa-spawn-plan","note":"salvaged"},"id":"e00b68005b956ca0afdd6187f","kind":"lease.released","lamport":203255,"schema":1,"subject":"XA-spawn-plan","ts":"2026-11-15T03:48:15.040251Z"}
