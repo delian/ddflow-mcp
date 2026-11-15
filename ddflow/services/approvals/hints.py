@@ -50,10 +50,9 @@ def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> 
     return dict(AB.split(text)).get(name, "").strip()
 
 
-#: A `` `ddflow ...` `` follow-up command in a route, matched only when it does not already
-#: carry its own ``--repo``: naming the resolved repo must not double a ``--repo`` a project
-#: override wrote, nor fight it.
-_CMD = re.compile(r"`ddflow (?![^`]*--repo(?:[ =]))")
+#: A `` `ddflow ...` `` follow-up command in a route (the verbatim line the agent re-runs),
+#: matched only when it never carries a ``--repo``: a command that already names one keeps it.
+_CMD = re.compile(r"`ddflow [^`]*`")
 
 
 def _name_repo(text: str, repo: Path | str) -> str:
@@ -62,15 +61,22 @@ def _name_repo(text: str, repo: Path | str) -> str:
     A request is filed in the event log of the repo its command ran under, and ``approvals
     ask``/``attest``/``wait`` reach it only when repeated with the same ``--repo``: re-run
     without one, from the agent's own checkout, they answer ``no ask ID`` (Bce739b2ffe). The
-    MCP form needs no flag (the server is already bound to one repo). The repo is a path
-    ddflow resolved, never agent free text, so it is inserted verbatim here and not through
-    the validated template; it is still shell-quoted, because a root containing a space or a
-    shell metacharacter must not split the copyable command into extra arguments. A command
-    that already names a ``--repo`` is left as it is rather than given a second one."""
+    MCP form needs no flag (the server is already bound to one repo). The repo flag is
+    appended at the END of the command, so the subcommand the caller names (``ddflow approvals
+    ask`` and friends) stays reading as itself; it is shell-quoted (a root with a space or a
+    metacharacter must not split the copyable command) and inserted from a ``Path`` ddflow
+    resolved, never from agent free text."""
     quoted = shlex.quote(str(repo))
+
     # A callable replacement: a string here would be read by `re.sub` for ``\g``/``\1``/
     # backslash escapes, and a repo root containing a backslash would corrupt the command.
-    return _CMD.sub(lambda _m: f"`ddflow --repo {quoted} ", text)
+    def _add(m: re.Match[str]) -> str:
+        span = m.group(0)
+        if "--repo" in span:
+            return span
+        return span[:-1] + f" --repo {quoted}`"
+
+    return _CMD.sub(_add, text)
 
 
 #: Wording that tells a reader to answer the request themselves: never in a route, whoever

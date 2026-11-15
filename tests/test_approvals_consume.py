@@ -106,11 +106,11 @@ def test_the_route_names_the_repo_the_request_was_filed_under(log):
     first = C.operator_gate(log, cfg, _canon(), reason="r", now=T0)
     assert not first.ok and first.ask_id
     assert (
-        f"ddflow --repo {shlex.quote(str(log.root))} approvals ask {first.ask_id}" in first.message
+        f"ddflow approvals approve {first.ask_id} --repo {shlex.quote(str(log.root))}"
+        in first.message
     )
     assert (
-        f"ddflow --repo {shlex.quote(str(log.root))} approvals approve {first.ask_id}"
-        in first.message
+        f"ddflow approvals ask {first.ask_id} --repo {shlex.quote(str(log.root))}" in first.message
     )
     # a spend refusal (a real id already seen) names no route and no repo
     again = C.operator_gate(log, cfg, _canon(), approval_id=first.ask_id, now=T0 + 1)

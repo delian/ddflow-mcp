@@ -181,9 +181,9 @@ def test_the_route_names_the_repo_the_request_was_filed_under():
     wt = Path("/worktrees/WT")
     repo_arg = shlex.quote(str(wt))
     text = H.route(GOOD, repo=wt)
-    assert f"`ddflow --repo {repo_arg} approvals ask {GOOD}`" in text
-    assert f"`ddflow --repo {repo_arg} approvals attest {GOOD}`" in text
-    assert f"`ddflow --repo {repo_arg} wait --approval {GOOD}`" in text
+    assert f"`ddflow approvals ask {GOOD} --repo {repo_arg}`" in text
+    assert f"`ddflow approvals attest {GOOD} --repo {repo_arg}`" in text
+    assert f"`ddflow wait --approval {GOOD} --repo {repo_arg}`" in text
     # without a repo the route keeps naming none: the default checkout needs no flag
     assert "--repo" not in H.route(GOOD)
 
@@ -192,7 +192,7 @@ def test_the_route_shell_quotes_a_repo_root_with_a_space():
     """The repo is copied into a command the agent re-runs verbatim: a root containing a space
     must be quoted or the command parses the second word as a stray argument."""
     text = H.route(GOOD, repo=Path("/home/agent/My Repo"))
-    assert "`ddflow --repo '/home/agent/My Repo' approvals ask " in text
+    assert f"`ddflow approvals ask {GOOD} --repo '/home/agent/My Repo'`" in text
 
 
 def test_a_route_that_already_names_a_repo_is_not_given_a_second_one():
