@@ -193,7 +193,15 @@ def test_check(c) -> bool:
     as the tests when its name says so (the hook "unit tests + end-to-end scenarios") or it is
     the run's own exit -- asked of a failed check alone in ``only_tests_failed`` too, so the two
     stay one heuristic in one place (Ba17fabe249)."""
-    return c.id == "command" or "test" in c.id.lower()
+    return c.id == "command" or _is_test_check_name(c.id)
+
+
+def _is_test_check_name(name: str) -> bool:
+    """Does hook/check name ``name`` say it runs the tests (`unit tests + end-to-end scenarios`,
+    `pytest`, `py.test`) rather than a lint, build or secrets check? The test word is matched
+    whole: `attest` is one word, not "a test", so a lint/build name cannot hide behind a "test"
+    inside a longer word. One heuristic in one place (Ba17fabe249)."""
+    return bool(re.search(r"(?<![a-z])(?:py)?tests?(?![a-z])", name, re.I))
 
 
 def only_tests_failed(checks) -> bool:
@@ -206,7 +214,7 @@ def check_split(failed: list[str], tests: int) -> dict[str, Any]:
     """The split of a red ci run whose failed checks are not all the tests (B51e4b4df46): the
     non-test checks that BLOCK, the test checks judged apart (baseline-red), and a note. {} when
     only tests failed (or nothing did): there is nothing to split."""
-    test_checks = [c for c in failed if re.search(r"(?<![a-z])(?:py)?tests?(?![a-z])", c, re.I)]
+    test_checks = [c for c in failed if _is_test_check_name(c)]
     blocking = [c for c in failed if c not in test_checks]
     if not blocking:
         return {}

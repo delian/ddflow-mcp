@@ -256,14 +256,14 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
             # never takes it: `_runs_whole_suite` leaves `ci` alone, and taking it here too
             # would wait on ourselves) and budgets the run after the wait alone, printing its
             # queue time as `ddflow-suite-wait` (B4f35548c0a). The queue wait is bounded by
-            # `[ci].suite_wait_s` or its `--timeout N` override, and never comes off the run
-            # budget, so the wrapping gate timeout must ADD that wait to the budget it enforces:
-            # a run that queued near the gate's own limit was killed at 3600s before it started
-            # (B2efda94671), and `[ci].suite_wait_s`/`DDFLOW_CI_SUITE_WAIT_S` was unreachable
-            # past that (B83c7a5eb50). A `0`/negative budget stays unlimited; the wait is clamped
-            # to 0 like the `SL.hold` consumer that applies it does, so a negative
+            # `[ci].suite_wait_s` and never comes off the run budget, so the wrapping gate
+            # timeout must ADD that wait to the budget it enforces: a run that queued near
+            # the gate's own limit was killed at 3600s before it started (B2efda94671), and
+            # `[ci].suite_wait_s`/`DDFLOW_CI_SUITE_WAIT_S` was unreachable past that
+            # (B83c7a5eb50). A `0`/negative budget stays unlimited; the wait is clamped to
+            # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
-            timeout_s += max(0, WK.queue_budget_s(command, cfg))
+            timeout_s += max(0, int(cfg.ci.suite_wait_s))
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,

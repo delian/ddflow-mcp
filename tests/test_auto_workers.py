@@ -183,21 +183,12 @@ def test_the_scaling_is_bounded_by_max_run_timeout_s_not_unbounded():
     assert cut.n < 48 and WK.timeout_for(3600, cut, c) == 10800
 
 
-def test_a_ci_run_gets_a_queue_budget_on_top_of_its_run_timeout():
-    """B2efda94671: `ddflow ci run --timeout N` queues up to N for the suite lock inside the
-    gate's own timer; the queue wait must not eat the run's N seconds."""
-    from ddflow.config import Config
+def test_the_gate_runner_adds_the_suite_wait_budget_to_a_ddflow_ci_command(monkeypatch, tmp_path):
+    """B2efda94671: the queue wait for the host suite lock (`[ci].suite_wait_s`) comes ON TOP of
+    the run's own budget in the wrapping gate's timer, so a run that queued near the gate's limit
+    is not killed before it starts. `--timeout` on the `ddflow ci run` command is the RUN budget
+    (cirun bounds a per-run timeout with it), not the queue wait, so it is never added twice."""
 
-    c = Config()
-    c.ci.suite_wait_s = 1800
-    assert WK.queue_budget_s("ddflow ci run --timeout 3600", c) == 3600
-    assert WK.queue_budget_s("uv run ddflow ci run --timeout=900 --full", c) == 900
-    assert WK.queue_budget_s("ddflow ci run", c) == 1800  # no override: the knob decides
-    # a `--timeout` after the bare `--` belongs to the command it wraps, not to ci
-    assert WK.queue_budget_s("ddflow ci run -- pytest --timeout 120", c) == 1800
-
-
-def test_the_gate_runner_adds_the_queue_budget_to_a_ddflow_ci_command(monkeypatch, tmp_path):
     from ddflow.config import Config
     from ddflow.services import cmdrunner
     from ddflow.services.gates import runner as R
@@ -216,5 +207,5 @@ def test_the_gate_runner_adds_the_queue_budget_to_a_ddflow_ci_command(monkeypatc
     pt = GateDef(id="unit_tests", command="pytest -q tests/test_x.py", timeout_s=3600)
     for g in (ci, pt):
         R._run_holding_the_suite_lock(g, tmp_path, c, {}, None, 0)
-    assert seen["ddflow ci run --timeout 3600"] == 7200  # run 3600 + queue 3600
+    assert seen["ddflow ci run --timeout 3600"] == 5400  # run 3600 + suite wait 1800
     assert seen["pytest -q tests/test_x.py"] == 3600  # not a ci run: unchanged
