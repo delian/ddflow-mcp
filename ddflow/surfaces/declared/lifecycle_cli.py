@@ -71,7 +71,7 @@ def heartbeat_text(out, a) -> str:
     item = out.data.get("id") or a["id"]
     waiters = out.data.get("waiters", [])
     return (
-        (f"renewed {item}" if out.data["renewed"] else out.reason)
+        (f"renewed {item}" if out.data["renewed"] else out.data.get("note") or out.reason)
         + waiting(
             waiters,
             f"{len(waiters)} agent(s) are waiting on {item}. Finishing, narrowing its "
@@ -614,11 +614,20 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
 
 
 def complete_body(out, a) -> Any:
+    if out.data.get("check_only"):
+        return out.body()
     return out.body(COMPLETE_BODY + tuple(k for k in COMPLETE_OPTIONAL if k in out.data))
 
 
 def complete_text(out, a, ctx) -> str:
     data = out.data
+    if data.get("check_only"):
+        blockers = data.get("blockers", [])
+        if not blockers:
+            return f"{a['id']} may complete (0 unmet conditions)."
+        return f"{len(blockers)} unmet condition(s) for {a['id']}:" + "".join(
+            f"\n  - {b}" for b in blockers
+        )
     blockers = data["blockers"]
     return (
         (f"NOTE: {data['note']}\n" if data["note"] else "")
@@ -797,6 +806,8 @@ def merge_notes(out, a, ctx) -> Iterator[str]:
         yield f"  ci on {d['base']}: {said}" + (
             f": {', '.join(ci['failed'])}" if ci.get("failed") else ""
         )
+        if ci.get("output_log"):
+            yield f"    full output: {ci['output_log']}"
         for bug in ci.get("bugs", []):
             task = ci.get("fix_tasks", {}).get(bug)
             yield f"    bug {bug} filed" + (f" ({task} is queued)" if task else "")

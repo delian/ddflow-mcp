@@ -48,9 +48,12 @@ from .handlers.exports import (
 from .handlers.flow import (  # noqa: F401
     _PR_FIELDS,
     _h_back_merge_recorded,
+    _h_branch_synced,
     _h_deploy_recorded,
     _h_flow_chosen,
+    _h_merge_forced,
     _h_merge_reconciled,
+    _h_path_moved,
     _h_port_applied,
     _h_pr_changes_requested,
     _h_pr_closed,
@@ -217,18 +220,6 @@ from .upcasters import NewerPayload, upcast
 # ---------------------------------------------------------------------------------
 
 
-def _h_merge_forced(st: State, ev: Event) -> None:
-    """`merge.forced`: the record of a merge landed over unsettled required gates. It changes no
-    state: `worktree.merged` is what moved the item; this names the gates and the approval."""
-
-
-def _h_branch_synced(st: State, ev: Event) -> None:
-    """`branch.synced`: the record of `ddflow sync` merging an item's base into its branch. It
-    changes no state: the merge moved git refs; this names the base sha, the commits merged, the
-    relevant count and the gate outcomes still valid or stale, so the drift notice and the report
-    can read them."""
-
-
 HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "phase.added": _linking(lambda st, ev: _h_added(st, ev, "phase")),
     "task.added": _linking(lambda st, ev: _h_added(st, ev, work_kind(ev.data))),
@@ -263,6 +254,7 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "merge.forced": _h_merge_forced,
     "merge.reconciled": _h_merge_reconciled,
     "branch.synced": _h_branch_synced,
+    "path.moved": _h_path_moved,
     "worktree.removed": _h_worktree_removed,
     "pr.opened": _h_pr_opened,
     "pr.synced": _h_pr_synced,

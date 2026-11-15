@@ -65,12 +65,13 @@ class LockTimeout(TimeoutError):
 
 def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
-    `perm` (less the umask). The name is unique per call: a FIXED name is shared by
-    concurrent writers, and one renames the other's half-written file into place."""
+    owner-only permissions (less the umask). The name is unique per call: a FIXED name is
+    shared by concurrent writers, and one renames the other's half-written file into place."""
+    safe_perm = (perm & (stat.S_IRUSR | stat.S_IWUSR)) | stat.S_IRUSR | stat.S_IWUSR
     while True:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
-            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, perm), tmp
+            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, safe_perm), tmp
         except FileExistsError:  # pragma: no cover - 48 random bits colliding
             continue
 
@@ -281,7 +282,7 @@ def _link_exclusive(
         raise
     except OSError:
         pass
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if want is not None else 0o666)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
@@ -295,6 +296,24 @@ def _link_exclusive(
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+
+
+def append_line(path: Path | str, line: str) -> None:
+    """One whole line appended to an O_APPEND descriptor (parents created); a short write is
+    retried so a torn tail cannot glue onto the next line."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+    try:
+        data = (line + "\n").encode("utf-8")
+        written = 0
+        while written < len(data):
+            n = os.write(fd, data[written:])
+            if n <= 0:
+                break
+            written += n
+    finally:
+        os.close(fd)
 
 
 def lock_path_for(path: Path | str) -> Path:
@@ -323,7 +342,7 @@ def file_lock(
     lock = Path(lock)
     if create:
         lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o644)
+    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o600)
     try:
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)

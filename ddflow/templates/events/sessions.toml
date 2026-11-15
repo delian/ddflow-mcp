@@ -3,9 +3,9 @@
 [[kind]]
 name = "ci.result"
 doc = "The result of a CI stage on a commit."
-fields = { "checks" = ["list"], "ok" = ["bool"], "sha" = ["str"], "stage" = ["str"], "status" = ["str"] }
+fields = { "checks" = ["list"], "ok" = ["bool"], "output_log" = ["str"], "sha" = ["str"], "stage" = ["str"], "status" = ["str"] }
 text = ["checks"]
-lookup = { "stage" = "a stage word", "status" = "a status word" }
+lookup = { "output_log" = "a repo-relative log path", "stage" = "a stage word", "status" = "a status word" }
 exempt = "a machine observation or run record, not authored text"
 
 [[kind]]

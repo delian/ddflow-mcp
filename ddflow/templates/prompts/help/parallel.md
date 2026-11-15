@@ -140,3 +140,28 @@ counts, recorded as a pass with the note `unchanged by delta`. Some reached with
 tests are needed, recorded as `full on A plus selected on delta B` (partial when the selection
 fell back, never a silent pass). A hub or test infrastructure in the delta, or git or the selector
 unable to say: the full run is needed.
+
+## A rerun runs the tests that failed last time first
+
+After a failed `ci` gate, the next `ddflow ci run` of the item runs its previously failing test
+ids first (then the tests of the files your diff touches), so a test that is still broken fails
+in seconds, and the gate evidence records `ran_failed_first` and `first_failure_at_s` in
+`ci_scope`. To see the ids: `ddflow ci failed-first --ref <item>` (MCP: `ddflow_ci` with
+`action=failed-first`, `ref=<item>`). Off: `ddflow config --set suites.failed_first false`; the
+count is `suites.failed_first_max_ids` (default 50). A missing ids file is the ordinary order.
+
+## Refreshing main's pins (one lane)
+
+When main moves, several pin files go stale together. The refresh is one lane's job:
+
+    ddflow pins refresh-main [--only RECIPE] [--approval ID]   (MCP: ddflow_pins document=refresh-main)
+    ddflow pins refresh-main --check                           who owns it, and what is stale
+
+It takes a machine-local owner record, finds the stale pins, re-records them one recipe after
+another through `pins regenerate` (an agent still needs each recipe's approval: `--approval`
+answers the first one re-recorded; a refused recipe stops the refresh and the lane keeps the
+record while it waits), and releases the record when nothing is left stale. A second caller is
+refused with the owner named (exit 3) and re-records nothing. Commit the files through the
+normal merge. ci's pins precheck reads the record: a pin stale on main is reported as main's,
+with the owner, apart from a pin the item itself made stale. `[pins].refresh_main_ttl_s`
+(default 7200) is how long a lane keeps the record before another may take it.

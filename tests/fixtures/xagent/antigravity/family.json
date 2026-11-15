@@ -1,0 +1,110 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "shape ASSUMED from the gemini-cli stream-json; the antigravity headless doc names -p and --output-format only"
+  },
+  "family": "antigravity",
+  "framing": "jsonl",
+  "launch_hint": "agy -p --output-format stream-json --print-timeout {wall}",
+  "requested_model": "",
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id",
+        "model": "model"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "tool_use"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "tool_name",
+        "path": "parameters.path"
+      }
+    },
+    {
+      "when": {
+        "path": "role",
+        "equals": "assistant"
+      },
+      "emit": "settled",
+      "fields": {
+        "text": "content"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "status",
+        "tokens": "stats.total_tokens"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "success"
+  ],
+  "needs_input_statuses": [
+    "permission_denied"
+  ],
+  "text_mode": "last",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "ag-sess-1"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "edit_file",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "Edited src/a.py; tests pass."
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "success",
+          "tokens": 2100
+        }
+      ]
+    ],
+    "skipped": 0,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": 2100,
+      "tokens_in": null,
+      "tokens_out": null,
+      "basis": "tokens_only"
+    },
+    "model_served": "unknown",
+    "hidden_model": true,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}

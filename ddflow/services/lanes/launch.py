@@ -6,12 +6,19 @@ One call, in a fixed order, and a refusal at any step starts nothing:
 3. a PERSON approved the template at its current digest; 4. the scheduler's hard constraints
 (``score.refusals``: needs, glob overlap, ``max_lanes``, ``family_cap``, trust, independence)
 and the estimated cost against the template's budget; 5. the Tier-0 seed pack
-(``seedpack.Knobs.from_config`` and ``from_state``) becomes the lane's prompt; 6. the opencode/kilo
-lane is prepared in its private home (the plugin's own consent is asked there) and its hook level
-must reach the template's ``min_hooks``; 7. the Lane contract's ``start``; 8. one audit note.
+(``seedpack.Knobs.from_config`` and ``from_state``) becomes the lane's prompt; 6. the lane is
+prepared in its private home (``prepare.resolve``: a registered extension such as opencode/kilo,
+else any harness whose descriptor has a [headless] launch template; a hook plugin's own consent is
+asked there) and its hook level must reach the template's ``min_hooks``; 7. the Lane contract's
+``start``; 8. one audit note.
 
 No daemon: the scheduler tick calls this. No model is reached here; ``binary`` and the driver are
 injectable so a test runs a stub. Approval is only ever read (``launch_template.approved``).
+
+Admission is the ESTIMATE only: nothing here stops the lane afterwards. That is the runtime half
+(``ddflow.services.lanes.budgetstop``): the supervisor interrupts a launched lane once its usage
+events reach ``budget_usd``, gated on ``[swarm] budget_stop_enabled`` (which this audit note
+records so the launch itself says whether the cap will be enforced).
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ from . import capacity as CAPACITY
 from . import endpoint as EP
 from . import launch_template as T
 from . import opencode as OC
+from . import prepare as PR
 
 NOTE_SOURCE = "lane-launch"
 
@@ -52,7 +60,7 @@ class Refused:
 class Launched:
     template: T.Template
     handle: LaneHandle
-    prep: OC.LanePrep
+    prep: Any  #: ``opencode.LanePrep`` or ``prepare.Prep``: binary, spec, hooks, home, level
     driver: Any
     decision_note: str
     seed_dropped: tuple[str, ...] = ()
@@ -87,8 +95,8 @@ class Request:
     log: Any = None  #: an event log to write the audit note to; None writes none
 
 
-def _check_template(t: T.Template, cfg: Config) -> list[str]:
-    out = T.problems(t)
+def _check_template(t: T.Template, cfg: Config, root: Path | None = None) -> list[str]:
+    out = T.problems(t, root)
     cap = cfg.swarm.launch_max_budget_usd
     if cap > 0 and t.budget_usd > cap:
         out.append(f"template budget_usd {t.budget_usd} is above launch_max_budget_usd {cap}")
@@ -200,11 +208,52 @@ def _audit(req: Request, text: str) -> None:
         )
 
 
+def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) -> Any:
+    """The lane prepared in its private home, or ``Refused`` (the files written are removed).
+
+    A route whose tool_call is only `unverified` must still launch: refusing it here leaves the
+    operator-run probe that verifies tool calling (endpoint.probe_plan) with no lane to set up
+    (Bc64f9048f5). The prepare resolves the route with ``require_tools=False``: it only means "do
+    not require tool calling to be VERIFIED"; the route still renders with tool_call off until
+    that probe records the fact, so it never pilots an unproven tool call."""
+    t = req.template
+    prep = ext.prepare(
+        PR.PrepareRequest(
+            harness=t.harness,
+            cat=req.cat,
+            route=t.route,
+            repo=req.repo,
+            worktree=req.worktree,
+            home=req.home,
+            agent=req.agent,
+            prompt=prompt,
+            item=req.item,
+            state=req.state,
+            model=t.model,
+            cfg=req.cfg,
+            binary=binary,
+            template=t,
+        )
+    )
+    if isinstance(prep, LH.Consent):
+        ext.cleanup(req.home)
+        return Refused((f"the lane's hook plugin needs a person's approval: {prep.how}",), prep)
+    if isinstance(prep, Result):
+        ext.cleanup(req.home)
+        return Refused((f"{prep.status}: {prep.detail}",))
+    if T.HOOK_LEVELS.index(prep.level) < T.HOOK_LEVELS.index(t.min_hooks):
+        ext.cleanup(req.home)
+        return Refused(
+            (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
+        )
+    return prep
+
+
 def launch(req: Request) -> Launched | Refused:
     t, cfg = req.template, req.cfg
     if not cfg.swarm.launch_enabled:
         return Refused(("lane launching is off: set [swarm] launch_enabled",))
-    if bad := _check_template(t, cfg):
+    if bad := _check_template(t, cfg, req.repo):
         return Refused(tuple(f"template {t.name}: {b}" for b in bad))
     verdict = T.approved(req.state, t)
     if not verdict.ok:
@@ -213,7 +262,10 @@ def launch(req: Request) -> Launched | Refused:
         return Refused((f"no such item {req.item!r}",))
     if why := _constraints(req, Weights.from_config(cfg)):
         return Refused(tuple(why))
-    binary = req.binary if req.binary is not None else OC.select((t.harness,))
+    ext = PR.resolve(t.harness, req.repo)
+    if isinstance(ext, Result):
+        return Refused((f"{ext.status}: {ext.detail}",))
+    binary = req.binary if req.binary is not None else ext.select(t.harness, req.repo)
     if isinstance(binary, Result):
         return Refused((f"{binary.status}: {binary.detail}",))
     if binary.name != t.harness:
@@ -226,42 +278,12 @@ def launch(req: Request) -> Launched | Refused:
         ),
         SP.Knobs.from_config(cfg),
     )
-    # A route whose tool_call is only `unverified` must still launch: refusing it here
-    # leaves the operator-run probe that verifies tool calling (endpoint.probe_plan) with
-    # no lane to set up (Bc64f9048f5). `require_tools=False` only means "do not require
-    # tool calling to be VERIFIED": the route still renders with tool_call off until that
-    # probe records the fact, so it never pilots an unproven tool call. The slot checks
-    # above already resolve the endpoint with require_tools=False; prepare() must not
-    # refuse the same route on its require_tools=True default.
-    prep = OC.prepare(
-        req.cat,
-        t.route,
-        repo=req.repo,
-        worktree=req.worktree,
-        home=req.home,
-        agent=req.agent,
-        prompt=SP.render(seed),
-        item=req.item,
-        state=req.state,
-        model=t.model,
-        binary=binary,
-        require_tools=False,
-        cfg=cfg,
-    )
-    if isinstance(prep, LH.Consent):
-        OC.cleanup(req.home)
-        return Refused((f"the lane's hook plugin needs a person's approval: {prep.how}",), prep)
-    if isinstance(prep, Result):
-        OC.cleanup(req.home)
-        return Refused((f"{prep.status}: {prep.detail}",))
-    if T.HOOK_LEVELS.index(prep.level) < T.HOOK_LEVELS.index(t.min_hooks):
-        OC.cleanup(req.home)
-        return Refused(
-            (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
-        )
-    drv = driver_for(OC.TRANSPORT)
+    prep = _prepare(req, ext, binary, SP.render(seed))
+    if isinstance(prep, Refused):
+        return prep
+    drv = driver_for(ext.transport)
     if isinstance(drv, Result):
-        OC.cleanup(req.home)
+        ext.cleanup(req.home)
         return Refused((f"{drv.status}: {drv.detail}",))
     # hold the endpoint's slots for the lane's lifetime: the slot locks the scheduler probes
     # are held while the lane runs (until the caller closes ``Launched.slots`` after the lane
@@ -270,11 +292,11 @@ def launch(req: Request) -> Launched | Refused:
     try:
         h, slots = _start(req, t, drv, prep.spec)
     except TimeoutError as e:  # the endpoint pool could not fit this lane before the wait
-        OC.cleanup(req.home)
+        ext.cleanup(req.home)
         return Refused((f"endpoint slot: {e}",))
     if isinstance(h, Result):
         slots.close()
-        OC.cleanup(req.home)
+        ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
     note = json.dumps(
         {
@@ -285,7 +307,9 @@ def launch(req: Request) -> Launched | Refused:
             "agent": req.agent,
             "hooks": prep.level,
             "budget_usd": t.budget_usd,
+            "budget_stop_enabled": cfg.swarm.budget_stop_enabled,
             "seed_dropped": list(seed.dropped),
+            **({"prep_notes": list(prep.notes)} if getattr(prep, "notes", ()) else {}),
         },
         sort_keys=True,
     )

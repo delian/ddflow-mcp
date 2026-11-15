@@ -5,11 +5,11 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 from __future__ import annotations
 
 import difflib
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core import progress as PR
 from ...core.defaults import DEFAULT_NEXT_KIND
@@ -29,6 +29,7 @@ from ...services import flow as FS
 from ...services import leases as LS
 from ...services import promotions as PM
 from .._base import _load
+from ..lane_chains import lane_chains
 from .planning import plan_for_offer
 from .reservations import WAITABLE
 
@@ -111,6 +112,7 @@ def next_(
         "held_by_cap": _ready_rows(held),
         "needs_complete": [i.id for i in merged],
         "co_location_hints": co_location_hints(p.ready),
+        "chains": lane_chains(st, cfg, p.ready),
         "excluded_leased": [plain(b) for b in excluded],
         "blocking_deps": _blocking_dep_rows(p.blocking_deps),
         "blocked": [plain(b) for b in p.blocked],
@@ -245,7 +247,7 @@ def _drop_leased_overlap(items, st, cfg, agent):
     WITHOUT changing the project's policy. Kept live here, not in the plan, because
     `Plan` holds only its offers -- a lease the caller must judge is a caller concern.
     """
-    live = st.active_leases(time.time(), cfg.lease.grace_s)
+    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
     kept: list = []
     dropped: list[Blocked] = []
     for it in items:
