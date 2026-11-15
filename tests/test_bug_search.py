@@ -77,15 +77,29 @@ def test_bug_search_matches_scope_globs_and_tags(repo):
     assert "globs" in b1["matched"]
 
 
-def test_bug_search_returns_nothing_when_no_bug_matches(repo):
-    """A miss is exit 2 (nothing to do), never a silent success, and carries the empty row
-    shape so a `--json` reader can branch on it."""
+def test_bug_search_returns_an_empty_answer_when_no_bug_matches(repo):
+    """A miss is a successful empty answer (exit 0), never 'nothing to do': the dedupe
+    answer is 'no duplicate', and the empty row shape is what a `--json` caller branches
+    on. An agent that exits on a non-zero code would otherwise re-fail the very loop this
+    command closes."""
     _seed(repo)
     code, out, err = run_cli(repo, "bug", "search", "zebra-nope", "--json")
-    assert code == 2, (out, err)
+    assert code == 0, (out, err)
     body = json.loads(out)
     assert body["total"] == 0
     assert body["rows"] == []
+
+
+def test_bug_search_normalizes_field_whitespace_like_the_needle():
+    """The NEEDLE is whitespace-normalized (`" ".join(text.split())`); each field must be
+    too, or a text whose words span a newline/several spaces is missed (rubber_duck LOW).
+    `bug found` normalizes a summary at filing, so the helper is exercised directly."""
+    from types import SimpleNamespace as _NS
+
+    from ddflow.api.knowledge.bug_list import _bug_search_matched
+
+    b = _NS(summary="foo\nbar   baz", title="", scope="project", globs=[], tags=[])
+    assert _bug_search_matched(b, "foo bar baz") == ["summary"]
 
 
 def test_bug_search_api_exposes_the_same_read(repo):

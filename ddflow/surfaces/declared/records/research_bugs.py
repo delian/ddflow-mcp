@@ -256,7 +256,8 @@ COMMANDS: tuple[Command, ...] = (
         "only a bug's id or title, so a term that lives in the body alone was invisible and "
         "an agent guessed, which is how duplicates got filed (B86b90e25b4). Each match names "
         "the fields that held the text under `matched`. Every bug is searched, open and "
-        "closed: a fixed duplicate is as complete an answer as an open one. Nothing matches: exit 2.",
+        "closed: a fixed duplicate is as complete an answer as an open one. Nothing "
+        "matching is the empty answer (exit 0, `rows` []), not 'nothing to do'.",
         call=lambda repo, a, agent: importlib.import_module("ddflow.api.knowledge").bug_search(
             repo, a.get("text", "") or ""
         ),

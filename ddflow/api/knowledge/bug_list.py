@@ -132,7 +132,10 @@ def bug_search(repo: Path, text: str = "") -> O.Outcome:
     searched, open and closed alike: a FIXED duplicate is as complete an answer as an
     open one, and its record names the regression test that guards it. Read-only; no log
     mutation. Rows come back newest change first (ties by id), each naming the fields
-    that held the needle under ``matched``.
+    that held the needle under ``matched``. Nothing matching is a successful empty answer
+    (exit 0, `rows` []): for the dedupe-before-filing read the ANSWER is "no duplicate",
+    not "nothing to do", so a caller reading the empty list is not told the search did
+    not run.
 
     ``text`` is a required parameter on both surfaces, so an empty one never reaches this
     (the refusal is belt-and-braces for a caller that reaches it directly)."""
@@ -141,10 +144,6 @@ def bug_search(repo: Path, text: str = "") -> O.Outcome:
         return O.refused("bug.search", "bug search needs some text to match")
     _log, _cfg, st = _load(repo)
     rows = _bug_search_rows(st.bugs.values(), needle)
-    if not rows:
-        return O.nothing(
-            "bug.search", f"no bug matches {text!r}", query=text, rows=[], total=0
-        )
     rows.sort(key=lambda r: r["id"])
     rows.sort(key=lambda r: r["updated"], reverse=True)  # newest change first, id tiebreak
     return O.ok("bug.search", query=text, rows=rows, total=len(rows))
@@ -152,7 +151,9 @@ def bug_search(repo: Path, text: str = "") -> O.Outcome:
 
 def _bug_search_matched(b, needle: str) -> list[str]:
     """The fields of ``b`` whose text contains ``needle``, by name (empty when none). The
-    five fields `bug search` matches: the body, the title, and what a reporter can cite."""
+    five fields `bug search` matches: the body, the title, and what a reporter can cite.
+    Each value is whitespace-normalized the same way the needle is, so a text that holds
+    the words across a newline or several spaces still matches."""
     fields = (
         ("summary", b.summary),
         ("title", b.title),
@@ -160,7 +161,7 @@ def _bug_search_matched(b, needle: str) -> list[str]:
         ("globs", " ".join(b.globs)),
         ("tags", " ".join(b.tags)),
     )
-    return [name for name, value in fields if needle in value.lower()]
+    return [name for name, value in fields if needle in " ".join(value.split()).lower()]
 
 
 def _bug_search_row(b, matched: list[str]) -> dict:
