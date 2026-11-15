@@ -458,7 +458,10 @@ def record_ack(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O.
             id=rid,
         )
     _log, _cfg, st = _load(repo, agent)
-    if (rec := _exists(st, kind, rid)) is not None and (refusal := _readonly(kind, rec, "ack")) is not None:
+    rec = _exists(st, kind, rid)
+    if rec is None:
+        return O.refused(ev, f"no {kind.name} {rid!r}", record_kind=kind.name, id=rid)
+    if (refusal := _readonly(kind, rec, "ack")) is not None:
         return refusal
     return _as(DEFS.def_ack(repo, kind.def_kind, rid, agent=agent), kind, "ack", rid)
 
