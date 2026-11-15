@@ -66,7 +66,9 @@ def hinted_family_tools() -> list[dict[str, Any]]:
             if arg not in params["properties"]:
                 # Only a rare tool's optional argument may be left out of the union
                 # (`[mcp].rare_tools`); any other missing argument is a malformed family.
-                assert owners[arg] <= RARE_TOOLS, f"{name}: {arg} is missing from the union"
+                assert arg != "op" and owners[arg] <= RARE_TOOLS, (
+                    f"{name}: {arg} is missing from the union"
+                )
                 continue
             prop = params["properties"][arg]
             if len(acts) < len(fam.members):
