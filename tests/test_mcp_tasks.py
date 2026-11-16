@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "compat" / "mcp"))
-from stdio_wire import META_CAPS, META_VERSION, Wire, init_repo  # noqa: E402
+from stdio_wire import META_CAPS, META_VERSION, Wire, init_repo
 
-from ddflow.surfaces import mcp_tasks as T  # noqa: E402
+from ddflow.surfaces import mcp_tasks as T
 
 REV = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
@@ -135,7 +135,10 @@ def test_tasks_cancel_stops_the_run_and_get_says_cancelled(tmp_path):
     try:
         task = T.launch_task(repo, "", "sleep 60", agent="t")
         assert _poll(w, task, _meta(), ("working",))["status"] == "working"
-        assert w.request("tasks/cancel", {"taskId": task}, meta=_meta())["result"]["resultType"] == "complete"
+        assert (
+            w.request("tasks/cancel", {"taskId": task}, meta=_meta())["result"]["resultType"]
+            == "complete"
+        )
         got = _poll(w, task, _meta(), ("cancelled",), tries=20)
         assert got["status"] == "cancelled"
     finally:
@@ -164,7 +167,11 @@ def test_register_is_one_line_per_operation():
 
 
 def test_a_task_result_carries_no_secret(tmp_path):
-    text = json.dumps(T.redacted_result({"content": [{"type": "text", "text": "key sk-ant-api03-" + "a" * 40}]}, None))
+    text = json.dumps(
+        T.redacted_result(
+            {"content": [{"type": "text", "text": "key sk-ant-api03-" + "a" * 40}]}, None
+        )
+    )
     assert "sk-ant-api03" not in text
 
 
@@ -173,7 +180,11 @@ def test_a_job_run_reply_becomes_a_task_over_its_job(tmp_path):
 
     repo = _repo(tmp_path)
     jid = T.launch_task(repo, "", "true", agent="t")
-    reply = {"jsonrpc": "2.0", "id": 5, "result": {"content": [{"type": "text", "text": json.dumps({"id": jid})}]}}
+    reply = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {"content": [{"type": "text", "text": json.dumps({"id": jid})}]},
+    }
     out = T.job_reply(SimpleNamespace(repo=repo), reply, "t")
     assert out["result"]["resultType"] == "task" and out["result"]["taskId"] == jid
     refused = {"jsonrpc": "2.0", "id": 5, "result": {"isError": True, "content": []}}

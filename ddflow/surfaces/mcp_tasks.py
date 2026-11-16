@@ -129,9 +129,7 @@ def launch_task(repo: Path, item: str, command: str, *, agent: str = "", cwd: st
     """Start `command` as a detached job marked as a task; the job id is the task id."""
     from ..api import jobs as JA
 
-    out = JA.job_detach(
-        repo, item, f"{command}\n# {MARK}", cwd=cwd or str(repo), agent=agent
-    )
+    out = JA.job_detach(repo, item, f"{command}\n# {MARK}", cwd=cwd or str(repo), agent=agent)
     if out.exit != 0 or not out.data.get("id"):
         raise RuntimeError(out.reason or "the task could not be started")
     return str(out.data["id"])
@@ -304,7 +302,7 @@ def redacted_result(result: dict[str, Any], cfg: Any) -> dict[str, Any]:
             text, _n = redact_secrets(block["text"], cfg)
             if len(text) > RESULT_MAX_CHARS:
                 text = text[:RESULT_MAX_CHARS] + "\n[truncated: the run's record has the rest]"
-            block = {**block, "text": text}
+            block = {**block, "text": text}  # noqa: PLW2901
         blocks.append(block)
     if "content" in out:
         out["content"] = blocks
@@ -332,9 +330,7 @@ def _plain_outcome(cfg: Any, job: Any, code: int | None) -> tuple[str, dict[str,
     if code == 0:
         text = f"job {job.id} exited 0; its output is in {job.log}"
         return "completed", {"result": {"content": [{"type": "text", "text": text}]}}
-    return "failed", {
-        "error": {"code": -32603, "message": f"job {job.id} ended with exit {code}"}
-    }
+    return "failed", {"error": {"code": -32603, "message": f"job {job.id} ended with exit {code}"}}
 
 
 def get(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
@@ -390,7 +386,7 @@ def cancel(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
     from ..api import jobs as JA
     from ..services import jobs as J
 
-    log, _cfg, st = _state(repo, agent)
+    _log, _cfg, st = _state(repo, agent)
     job = st.jobs.get(task_id) if isinstance(task_id, str) else None
     if job is None:
         raise ValueError(f"unknown task {task_id!r}")

@@ -22,9 +22,9 @@ from ...infra.log import EventLog
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
+from .. import mcp_tasks as _TASKS
 from .. import projectkinds as PK
 from .. import registry as _REGISTRY
-from .. import mcp_tasks as _TASKS
 from ..mcp_protocol import SUPPORTED_PROTOCOLS
 from ..mcp_protocol import err as _err
 from ..mcp_protocol import modern_check as _modern_check
