@@ -2326,6 +2326,22 @@
           `ddflow harness record` keeps an MCP reply in session/mcp.json up to this
           many bytes, after redaction. A longer reply is replaced by `_truncated` with
           its size and this cap, so a fixture never reads as complete when it is not.
+      hooks.refresh_on_upgrade = 'propose'   [default]
+          Whether `ddflow upgrade` refreshes the managed harness hooks
+          (`.claude/settings.json`, `.gemini/settings.json`): a hook the descriptor
+          expects but the settings lack, or one whose `ddflow:begin` stamp is older
+          than the running ddflow. `propose` (default): the plan lists each older or
+          missing hook and `ddflow upgrade --apply` re-installs it, backing the file
+          up first (the same consent the other managed files get). `apply`: the same
+          re-install; it is the explicit "always" this project chose. `off`: `ddflow
+          upgrade` never touches a harness hook, so an `--apply` leaves a stale or
+          missing one alone. The doctor note and the brief line still report the drift
+          whatever the policy; the fix is `ddflow hooks install --harness <id>`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'propose', the strictest (a bad value still proposes each
+          refresh but applies none without --apply); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       ids.bug = '{prefix}{hash}'   [default]
           Bug ids. Default {prefix}{hash}: B and ten hex digits, as ever
           (B9c56de9d58). Tokens: {prefix} (the kind's letter), {seq} (next free
@@ -2985,31 +3001,6 @@
           another agent's lease covers is refused, not logged); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      locks.acquire = 'declared'   [default]
-          How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-
-          acquire): 'declared' (today) acquires the whole declaring globs as exclusive
-          leases at claim and refuses on prefix overlap; 'lazy' records the globs as
-          ADVISORY intent only and the pre-edit hook acquires a lease on the EXACT
-          files at first write, when the file is free (shared and new-file globs stay
-          exempt), queuing or refusing with the holder named when not. The exact files
-          are released when the item merges or the lease lapses. Change it for the
-          project (`ddflow config locks.acquire ...`), for this machine (add --local),
-          per run (DDFLOW_LOCKS_ACQUIRE), or over MCP with `ddflow_configure`; an
-          organisation locks it in its shared config. An unrecognised value in a
-          config file is warned about, reported by `doctor` and falls back to
-          'declared', the strictest (a claim takes its declared globs as exclusive
-          leases (lazy releases them early)); `config --set`, `ddflow_configure` and
-          the environment refuse it, and so does loading ddflow's own source tree,
-          where the file and the code are one commit.
-      locks.hot_files = []   [default]
-          Whole-directory leases over these globs are prone to stall many waiters at
-          once (a hot file measured by lease-wait, LK-measure). A claim whose declared
-          glob is a directory over one warns and proposes the file-level alternative;
-          a claim whose glob covers every hot file is warned with the list of hot
-          files it would hold. Populated by `LK-measure`; empty means no hot-file
-          advice. Change it for the project (`ddflow config locks.hot_files ...`), for
-          this machine (add --local), per run (DDFLOW_LOCKS_HOT_FILES), or over MCP
-          with `ddflow_configure`; an organisation locks it in its shared config.
       locks.undeclared_write = 'warn'   [default]
           What `gate status`, `brief` and `complete` do about a task whose diff has
           files in none of its lease globs (measured: 45% of the files tasks touch are
@@ -3157,6 +3148,18 @@
       log.commit_events_message = 'events: {reason}'   [default]
           The commit message of an event-log commit; `{reason}` is the door and item,
           e.g. `complete T1`. Keep it short.
+      log.checkpoint_push = False   [default]
+          Let `ddflow checkpoint --push` push the checkpoint commit. Off by default:
+          pushing is the operator's word, so with it off the verb only commits the
+          event shards and says it did not push. On, the push goes to
+          `checkpoint_remote` and never to the project's default branch unless
+          `checkpoint_push_main` is on too. Never forced.
+      log.checkpoint_push_main = False   [default]
+          Let `ddflow checkpoint --push` push when the checked-out branch is the
+          project's default branch (needs `checkpoint_push`). Off by default: nothing
+          goes to main without the operator's explicit word.
+      log.checkpoint_remote = 'origin'   [default]
+          The remote `ddflow checkpoint --push` pushes to (needs `checkpoint_push`).
       log.pre_push_events = 'warn'   [default]
           What scripts/ci/pre-push does when event shards in the primary checkout are
           not committed, so the push leaves them out: `warn` (default) names them,

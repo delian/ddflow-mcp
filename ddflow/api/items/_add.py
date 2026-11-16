@@ -13,6 +13,7 @@ from ...core import flow as F
 from ...core import globspec as GS
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
+from ...core.model import fold
 from ...services import choices as CH
 from ...services import items as IT
 from ...services import leases as L
@@ -34,17 +35,38 @@ def phase_complete(repo: Path, item: str, *, approval: str = "", agent: str = ""
     return PCC.complete(log, cfg, item, approval=approval, agent=agent)
 
 
-def phase_close(repo: Path, item: str, *, imported: bool = False, agent: str = "") -> O.Outcome:
-    """Close an IMPORTED phase whose work predates ddflow, without a phase gate pipeline.
+def phase_close(
+    repo: Path,
+    item: str,
+    *,
+    imported: bool = False,
+    base: str = "main",
+    dry_run: bool = False,
+    agent: str = "",
+) -> O.Outcome:
+    """Close a phase whose every task is done or abandoned, without a phase gate pipeline.
 
-    For a phase `ddflow import` created whose every task is done or abandoned: it records
-    `item.completed` with the evidence, exactly as the importer does for the work it closes
-    on the way in, so `brief` stops nagging "finished but still open" about work that cannot
-    run this project's pipeline. `imported` must be True: the flag is the authority being
-    used, and it is what marks this apart from running the phase's own pipeline.
+    Two doors, one verb (CO-phase-close). ``imported`` is the door for a phase `ddflow
+    import` created (its imported source is the evidence). The default is the WORKED door:
+    `ddflow phase close ID` checks every task's recorded merge sha is an ancestor of ``base``
+    (or a landing equivalent is recorded), then records `item.completed` with the evidence --
+    `--dry-run` prints the same check without writing.
     """
-    log, _cfg, _st = _items._load(repo, agent)
-    return PC.close(log, item, imported=imported, agent=agent)
+    log, cfg, _st = _items._load(repo, agent)
+    if imported and dry_run:
+        return O.refused(
+            "phase.close",
+            "`--dry-run` is the worked door's; the imported door closes directly -- drop "
+            "`--dry-run` or drop `--imported`",
+            id=item,
+        )
+    if imported:
+        return PC.close(log, item, imported=True, agent=agent)
+    with log.transaction():
+        now = fold(log.read_all(), strict=False)
+        return PC.close_worked(
+            log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent
+        )
 
 
 def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:

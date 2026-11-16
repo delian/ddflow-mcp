@@ -18,6 +18,7 @@ from ...core.model import DONE, REVIEW, Item, Lease, State
 from ...infra import worktree as W
 from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
+from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
 from .common import _fold
@@ -469,6 +470,18 @@ def _measure_past_cap(
     )
 
 
+def _note_stale_backlog(rec: Recovery, repo, wt, base, cfg) -> None:
+    """Fill ``rec.behind``/``rec.code_behind`` (DX-orphan-auto-abandon): the behind vs
+    code_behind split the abandon policy keys off. Asked only when the branch holds no
+    merge-ready commits -- a merge-ready tree are never abandoned, and `drift.measure`
+    counts the cheap `behind` with one rev-list before it ever lists commits, so a
+    non-candidate never pays for the scan."""
+    if rec.unmerged_commits == 0:
+        rep = DRIFT.measure(repo, wt, base, cfg=cfg)
+        rec.behind = rep.behind
+        rec.code_behind = rep.code_behind
+
+
 def _measure(
     rec: Recovery,
     repo: Path,
@@ -517,6 +530,7 @@ def _measure(
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
+    _note_stale_backlog(rec, repo, wt, base, cfg)
     if rec.salvageable:
         rec.advice = (
             f"INSPECT FIRST — {rec.dirty_files} uncommitted file(s), "
