@@ -108,6 +108,7 @@ suite_queue_grace_s = 120
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+suite_scope = "auto"
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -958,6 +959,13 @@ test_cmd = ""
 
 [wait]
 max_call_seconds = 240
+
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+steer = ""
+max_payload_chars = 2000
 
 [waves]
 auto_stamp = true
