@@ -76,20 +76,26 @@ def _row(e: CF.Entry) -> dict[str, Any]:
     }
 
 
-def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], bool]:
-    """``(changes, delivering)`` for the arguments: ``delivering`` is true when the reader's
-    cursor is the base (so the caller moves it)."""
-    reader = log.agent_id
-    mark, date = _since(str(args.get("since") or ("0" if args.get("all") else "last")))
-    kinds = [k for k in str(args.get("kind") or "").split(",") if k]
-    # A filtered or limited read delivers only part of what is pending, so it must not move the cursor.
-    delivering = (
+def _delivers(args: dict, mark: int | None, kinds: list[str]) -> bool:
+    """Whether this read is the reader's own cursor read (so it moves the cursor): not a
+    mark or date read, ``--all``, or a filtered or limited one, which shows only part of what
+    is pending."""
+    return (
         mark is None
         and not args.get("all")
         and not kinds
         and not args.get("mine")
         and not int(args.get("limit") or 0)
     )
+
+
+def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], bool]:
+    """``(changes, delivering)`` for the arguments: ``delivering`` is true when the reader's
+    cursor is the base (so the caller moves it)."""
+    reader = log.agent_id
+    mark, date = _since(str(args.get("since") or ("0" if args.get("all") else "last")))
+    kinds = [k for k in str(args.get("kind") or "").split(",") if k]
+    delivering = _delivers(args, mark, kinds)
     cur = SN.read(repo, reader)
     # A reader that never looked starts now (as the brief does): `--all` reads the history.
     base = (HD._mark_of(events) if cur.fresh else int(cur.mark or 0)) if mark is None else mark
