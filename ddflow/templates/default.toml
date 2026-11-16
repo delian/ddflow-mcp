@@ -743,6 +743,12 @@ max_size_bytes = 50000
 tags_allowed = []
 scopes_allowed = ["project", "phase", "task"]
 
+[safeguards]
+default_trigger = "session_start"
+max_text_chars = 600
+door_max_chars = 2000
+agent_actions = ["inject", "consult", "require_ack"]
+
 [schedule]
 parallel = "auto"
 max_parallel_tasks = 4
