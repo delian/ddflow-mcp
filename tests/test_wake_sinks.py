@@ -52,7 +52,9 @@ def test_the_payload_is_bounded_and_free_of_secrets(repo, tmp_path):
     seen = tmp_path / "seen"
     cfg = _cfg(repo, sink="command", command=f"cat > {seen}", max_payload=10)
     log = EventLog(repo, "agent")
-    out = WS.wake(log, cfg, repo, "T1", "done", "x" * 100)
+    secret = "sk-abcdef0123456789abcdef0123456789"  # matches [session].redact_patterns
+    out = WS.wake(log, cfg, repo, "T1", "done", f"token={secret} " + "x" * 100)
     assert out.exit == 0, out.reason
-    assert len(seen.read_text()) <= 10  # bounded
-    assert "x" * 100 not in seen.read_text()
+    got = seen.read_text()
+    assert len(got) <= 10  # bounded
+    assert secret not in got  # the secret is redacted, not merely cut
