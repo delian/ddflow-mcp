@@ -275,76 +275,94 @@ def build(
     return pack
 
 
+def _more(pack: dict[str, Any], name: str, label: str) -> list[str]:
+    n = pack.get("partial", {}).get(name)
+    return [f"  ({n} more {label} not shown; [handoff_pack] max_rows)"] if n else []
+
+
+def _sec_queue(pack: dict[str, Any], now: float) -> list[str]:
+    q = pack["queue"]
+    out = [f"  ready {ph}: {n}" for ph, n in q["ready"].items()] or ["  nothing ready"]
+    out += _more(pack, "queue.ready", "ready phases")
+    out += [
+        f"  holds {LN.safe(h['lane'])} {LN.safe(h['item'])} {h['state']}"
+        + (" (quiet)" if h["idle"] else "")
+        for h in q["holders"]
+    ]
+    return out + _more(pack, "queue.holders", "holders")
+
+
+def _sec_fleet(pack: dict[str, Any], now: float) -> list[str]:
+    return [_fleet_lines(pack, now), *_more(pack, "fleet", "agents")]
+
+
+def _sec_resume(pack: dict[str, Any], now: float) -> list[str]:
+    out = [
+        f"  {r['lane']} [{r['class']}] {r['item']}: {r['command']}"
+        + (f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else "")
+        for r in pack["resume"]
+    ] or ["  nothing to resume"]
+    return out + _more(pack, "resume", "resumes")
+
+
+def _sec_asks(pack: dict[str, Any], now: float) -> list[str]:
+    out = [
+        f"  {a['id']} {fmt_age(a['age_s'], 'm')} {LN.safe(a['by'])}: {a['command']} -> {a['form']}"
+        for a in pack["asks"]
+    ] or ["  none pending"]
+    return out + _more(pack, "asks", "asks")
+
+
+def _sec_schedules(pack: dict[str, Any], now: float) -> list[str]:
+    out = [
+        f"  {s['id']} {'on' if s['enabled'] else 'off'} {s['cadence']} {s['title']}"
+        for s in pack["schedules"]
+    ] or ["  none"]
+    return out + _more(pack, "schedules", "schedules")
+
+
+def _rows_of(name: str):
+    def section(pack: dict[str, Any], now: float) -> list[str]:
+        out = []
+        for row in pack[name]:
+            who = f"{row['by']} " if row.get("by") else ""
+            to = f"-> {row['target']} " if row.get("target") else ""
+            out.append(f"  {row.get('at', '')} {who}{to}{row['fenced']}")
+        return (out or ["  none"]) + _more(pack, name, name)
+
+    return section
+
+
+def _sec_machine(pack: dict[str, Any], now: float) -> list[str]:
+    return ["  " + ", ".join(f"{k} {v}" for k, v in pack["machine"].items())]
+
+
+def _sec_risks(pack: dict[str, Any], now: float) -> list[str]:
+    return [f"  {r}" for r in pack["risks"]] or ["  none seen"]
+
+
+_RENDER = {
+    "queue": _sec_queue,
+    "fleet": _sec_fleet,
+    "resume": _sec_resume,
+    "asks": _sec_asks,
+    "schedules": _sec_schedules,
+    "directives": _rows_of("directives"),
+    "reports": _rows_of("reports"),
+    "preferences": _rows_of("preferences"),
+    "machine": _sec_machine,
+    "risks": _sec_risks,
+}
+
+
 def render(pack: dict[str, Any]) -> str:
     """The pack as one screen of text; a cut section says how many rows it left out."""
-    part = pack.get("partial", {})
     now = float(pack.get("generated_at") or 0)
     out: list[str] = [PV.DATA_RULE]
-
-    def head(title: str, name: str = "") -> None:
-        out.append(title)
-
-    def more(name: str, label: str) -> None:
-        if name in part:
-            out.append(f"  ({part[name]} more {label} not shown; [handoff_pack] max_rows)")
-
-    if "queue" in pack:
-        q = pack["queue"]
-        head("QUEUE")
-        out += [f"  ready {ph}: {n}" for ph, n in q["ready"].items()] or ["  nothing ready"]
-        more("queue.ready", "ready phases")
-        out += [
-            f"  holds {LN.safe(h['lane'])} {LN.safe(h['item'])} {h['state']}"
-            + (" (quiet)" if h["idle"] else "")
-            for h in q["holders"]
-        ]
-        more("queue.holders", "holders")
-    if "fleet" in pack:
-        head("FLEET")
-        out.append(_fleet_lines(pack, now))
-        more("fleet", "agents")
-    if "resume" in pack:
-        head("RESUME")
-        out += [
-            f"  {r['lane']} [{r['class']}] {r['item']}: {r['command']}"
-            + (f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else "")
-            for r in pack["resume"]
-        ] or ["  nothing to resume"]
-        more("resume", "resumes")
-    if "asks" in pack:
-        head("ASKS")
-        out += [
-            f"  {a['id']} {fmt_age(a['age_s'], 'm')} {LN.safe(a['by'])}: {a['command']} -> {a['form']}"
-            for a in pack["asks"]
-        ] or ["  none pending"]
-        more("asks", "asks")
-    if "schedules" in pack:
-        head("SCHEDULES")
-        out += [
-            f"  {s['id']} {'on' if s['enabled'] else 'off'} {s['cadence']} {s['title']}"
-            for s in pack["schedules"]
-        ] or ["  none"]
-        more("schedules", "schedules")
-    for name, label in (
-        ("directives", "DIRECTIVES"),
-        ("reports", "REPORTS"),
-        ("preferences", "PREFERENCES"),
-    ):
+    for name in SECTIONS:
         if name in pack:
-            head(label)
-            for row in pack[name]:
-                who = f"{row['by']} " if row.get("by") else ""
-                to = f"-> {row['target']} " if row.get("target") else ""
-                out.append(f"  {row.get('at', '')} {who}{to}{row['fenced']}")
-            if not pack[name]:
-                out.append("  none")
-            more(name, name)
-    if "machine" in pack:
-        head("MACHINE")
-        out.append("  " + ", ".join(f"{k} {v}" for k, v in pack["machine"].items()))
-    if "risks" in pack:
-        head("RISKS")
-        out += [f"  {r}" for r in pack["risks"]] or ["  none seen"]
+            out.append(name.upper())
+            out += _RENDER[name](pack, now)
     return "\n".join(out)
 
 
