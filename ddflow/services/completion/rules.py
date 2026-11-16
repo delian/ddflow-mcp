@@ -358,6 +358,20 @@ def _push_reconciled_blocker(cfg: Config, it: Item, blockers: list[str]) -> None
         blockers.append(blocker)
 
 
+def _inert_requirement_blockers(cfg) -> list[str]:
+    """The blocker for a `[gates].required` name no pipeline runs, [] when none. Extracted so
+    `verdict` stays under the complexity limit."""
+    inert = G.inert_requirements(cfg)
+    if not inert:
+        return []
+    return [
+        f"[gates].required names {', '.join(inert)}, which no pipeline runs — "
+        f"so that requirement enforces nothing. Add it to a pipeline (task_pipeline, "
+        f"phase_pipeline, or promotion_pipeline with flow.environments set), or drop "
+        f"it from required."
+    ]
+
+
 def verdict(
     state: State,
     cfg: Config,
@@ -475,14 +489,7 @@ def verdict(
     elif not landing:
         v.blockers += _own_branch_unmerged(state, cfg, it, repo)
 
-    inert = G.inert_requirements(cfg)
-    if inert:
-        v.blockers.append(
-            f"[gates].required names {', '.join(inert)}, which no pipeline runs — "
-            f"so that requirement enforces nothing. Add it to a pipeline (task_pipeline, "
-            f"phase_pipeline, or promotion_pipeline with flow.environments set), or drop "
-            f"it from required."
-        )
+    v.blockers += _inert_requirement_blockers(cfg)
 
     if blocker := _coverage_gap_blocker(cfg, v.coverage_gaps):
         v.blockers.append(blocker)
