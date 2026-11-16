@@ -81,7 +81,8 @@ def test_unknown_stays_unknown_and_a_read_fact_is_sourced(agent):
         if value == "unknown":
             assert node["s"] == "unverified", f"{agent}.{key}: unknown but {node['s']}"
         elif node["s"] in ("verified", "documented"):
-            assert node["src"] and node["d"] == node["d"].strip(), (agent, key)
+            assert node["src"], (agent, key)
+            assert len(node["d"]) == 10 and node["d"][4] == "-", (agent, key, node["d"])
         if node["s"] == "verified":
             assert node.get("probe"), f"{agent}.{key}: verified without the probe that read it"
             assert node.get("ver"), f"{agent}.{key}: verified without a tool version"
