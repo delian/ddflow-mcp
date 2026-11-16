@@ -168,6 +168,24 @@ def test_a_stale_lock_costs_a_bounded_wait_not_a_hang(tmp_path):
     (tmp_path / "mcp-clients.json.lock").mkdir()  # a crashed writer left it
     A.Observations(store(tmp_path)).refetched(INFO)
     assert A.Observations(store(tmp_path)).state(INFO) == "honours"
+    assert not (tmp_path / "mcp-clients.json.lock").exists(), "taken over, then released"
+
+
+def test_a_writer_that_never_held_the_lock_does_not_remove_it(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    lock = tmp_path / "mcp-clients.json.lock"
+    lock.mkdir()
+    monkeypatch.setattr(CS, "LOCK_TRIES", 1)
+    monkeypatch.setattr(Path, "rmdir", lambda self: (_ for _ in ()).throw(OSError("busy")))
+    with s.locked():  # cannot take it over: the rmdir fails
+        pass
+    assert lock.exists(), "another writer's lock is left alone"
+
+
+def test_the_store_keeps_the_standard_mapping_update(tmp_path):
+    s = store(tmp_path)
+    s.update({"k": {"state": "honours", "basis": "observed", "sessions": []}})
+    assert list(s) == ["k"]
 
 
 # -- end to end: two shim processes ------------------------------------------------------------

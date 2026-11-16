@@ -84,12 +84,12 @@ class Observations:
 
     def _update(self, info: Any, change: Any) -> None:
         """`change(current row)` -> the new row (or None to leave it), atomically when the store
-        can (`FileStore.update`: under its lock, so two sessions' silences both count)."""
+        can (`FileStore.mutate`: under its lock, so two sessions' silences both count)."""
         key = self.key(info)
         if not key:
             return
         if isinstance(self.store, CS.FileStore):
-            self.store.update(key, change)
+            self.store.mutate(key, change)
         elif (new := change(dict(self.store.get(key) or {}))) is not None:
             self.store[key] = new
 

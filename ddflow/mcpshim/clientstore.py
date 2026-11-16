@@ -142,7 +142,7 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
     def locked(self) -> Iterator[None]:
         """One writer at a time across processes: a lock DIRECTORY next to the file (`mkdir` is
         atomic). A holder that crashed leaves it behind, so after a bounded wait it is taken over
-        (the worst case is the lost update the lock prevents, never a hang)."""
+        (best effort: a live holder slower than the wait can still lose an update, never a hang)."""
         lock = self.file.with_name(self.file.name + ".lock")
         held = False
         try:
@@ -154,20 +154,26 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
                     break
                 except FileExistsError:
                     threading.Event().wait(LOCK_WAIT_S)
-            else:
+            else:  # too long: assume a crashed holder, take the lock over once
                 log("the client store lock was held too long and is taken over")
+                try:
+                    lock.rmdir()
+                    lock.mkdir()
+                    held = True
+                except OSError:
+                    log("the client store lock could not be taken over; writing without it")
         except OSError as exc:
             log(f"could not lock the client store ({type(exc).__name__})")
         try:
             yield
         finally:
-            try:
-                lock.rmdir()  # also a taken-over one: it is ours now
-            except OSError:
-                if held:
+            if held:  # only ever remove a lock this writer holds
+                try:
+                    lock.rmdir()
+                except OSError:
                     log("could not release the client store lock")
 
-    def update(self, key: str, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
+    def mutate(self, key: str, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
         """Read-modify-write of one row under the lock: `change(current row or {})` returns the
         new row, or None to leave it. What `Observations` uses, so no session's silence is lost."""
         if not isinstance(key, str) or not key or len(key) > MAX_KEY_LEN:
@@ -189,7 +195,7 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
         row = _row(value, self.today())
         if not isinstance(key, str) or not key or len(key) > MAX_KEY_LEN or row is None:
             return
-        self.update(key, lambda _cur: row)
+        self.mutate(key, lambda _cur: row)
 
     def __delitem__(self, key: str) -> None:
         with self.locked():
