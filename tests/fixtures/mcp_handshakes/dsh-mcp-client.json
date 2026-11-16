@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "recorded": true,
+    "source": "tests/fixtures/dsh_probe/mcp_handshake.ndjson",
+    "client": "dsh-mcp-client",
+    "version": "0.0.1",
+    "date": "2026-10"
+  },
+  "requests": [
+    {
+      "jsonrpc": "2.0",
+      "id": "server-discover-probe-1",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "dsh-mcp-client",
+            "version": "0.0.1"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    },
+    {
+      "method": "tools/list",
+      "jsonrpc": "2.0",
+      "id": 0,
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "dsh-mcp-client",
+            "version": "0.0.1"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      }
+    },
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "ddflow_brief",
+        "arguments": {},
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "dsh-mcp-client",
+            "version": "0.0.1"
+          },
+          "io.modelcontextprotocol/clientCapabilities": {}
+        }
+      },
+      "jsonrpc": "2.0",
+      "id": 1
+    }
+  ]
+}

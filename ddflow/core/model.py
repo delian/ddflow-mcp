@@ -122,6 +122,7 @@ from .handlers.knowledge import (
     _h_memory_redacted,
     _h_research,
 )
+from .handlers.lane import LANE_HANDLERS
 from .handlers.lanerelease import LANERELEASE_HANDLERS
 from .handlers.leases import (  # noqa: F401
     _displace,
@@ -166,6 +167,7 @@ from .handlers.sessions import (  # noqa: F401
 from .handlers.suggestions import SUGGESTION_HANDLERS
 from .handlers.tokens import TOKEN_HANDLERS
 from .handlers.waiting import WAITING_HANDLERS
+from .handlers.wake import WAKE_HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
@@ -308,7 +310,9 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     # first writer: services/handoff/events.py (propose, then the moves)
     **SUGGESTION_HANDLERS,
     # first writer: api/mergequeue_add.py (`queue add --release`)
+    **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
+    **WAKE_HANDLERS,
     # first writer: services/batchgate.py (the batch record of batched gates)
     **BATCH_HANDLERS,
     # first writer: services/installmanifest.py (an onboarding writer's run)

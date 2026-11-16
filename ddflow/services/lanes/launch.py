@@ -40,6 +40,7 @@ from ..swarm import score
 from ..swarm import seedpack as SP
 from ..swarm.score_config import Weights
 from . import capacity as CAPACITY
+from . import ended as EN
 from . import endpoint as EP
 from . import launch_template as T
 from . import opencode as OC
@@ -68,6 +69,34 @@ class Launched:
     #: the endpoint slots held for the lane's lifetime: open while the lane runs. The caller
     #: closes it (``Launched.release()``) after the lane stops, which frees the endpoint for
     #: the next lane; nothing here closes it and it never releases on garbage collection.
+
+    def end_record(
+        self,
+        append: Any,
+        cfg: Config,
+        *,
+        lane: str,
+        item: str,
+        events: Any = (),
+        signals: Any = (),
+    ) -> dict[str, Any] | None:
+        """Write the run's ONE ``lane.ended`` event (``append(kind, subject, data)`` is the
+        log's), from the driver's status and the canonical ``events`` the supervisor read;
+        ``signals`` are what only it knows (``ended.SIGNALS``). None when ``[lanes] end_record``
+        is off. Call it once, after the lane stopped."""
+        t = self.template
+        return EN.record(
+            append,
+            cfg,
+            lane=lane,
+            item=item,
+            status=self.driver.status(self.handle),
+            harness=t.harness,
+            model=t.model,
+            route=t.route,
+            usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
+            signals=signals,
+        )
 
     def release(self) -> None:
         """Free the held endpoint slots (idempotent). Call after the lane stops and its

@@ -108,6 +108,7 @@ suite_queue_grace_s = 120
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+suite_scope = "auto"
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -370,6 +371,8 @@ fleet_max_rows = 18
 fleet_items = 5
 fleet_failed_patterns = ["\\b429\\b", "rate.?limit", "spend.?limit", "quota", "overloaded", "context (window|length|exhaust)", "max.?tokens", "crash", "\\bOOM\\b"]
 fleet_reason_chars = 120
+end_record = true
+end_model_patterns = ["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]
 watch_interval_s = 5
 advise_max = 10
 idle_s = 1800
@@ -436,6 +439,8 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+acquire = "declared"
+hot_files = []
 undeclared_write = "warn"
 suggest_globs = true
 suggest_history = 30
@@ -954,6 +959,14 @@ test_cmd = ""
 
 [wait]
 max_call_seconds = 240
+
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+steer = ""
+max_payload_chars = 2000
+subscriptions = {}
 
 [waves]
 auto_stamp = true

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "mcp.client_compat"
+why = "The MCP server learns the client's name and capabilities from the `_meta` of a modern request (Claude sends `server/discover`, never `initialize`), so an `auto` tool profile settles for it, each client is recorded once in `.ddflow/local/mcp_clients.jsonl`, and elicitation is used where the client offers it."
+effect = "Nothing to configure: a client that opens with server/discover now gets the same tool profile and first-call note as one that sends initialize; the file is local and git-ignored."
+impact = "additive"
