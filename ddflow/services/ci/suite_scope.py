@@ -23,12 +23,11 @@ and keeps its owner watch as the outer guard (the scope is the inner, cgroup-lev
 
 from __future__ import annotations
 
-import os
 import secrets
-import shutil
 from typing import Any
 
 from ...adapters import proc as _proc
+from ...adapters.fs import which as _which
 from ...config_sections.ci import CI_SUITE_SCOPES
 
 #: The systemd-run executable a scope goes through.
@@ -44,7 +43,7 @@ def systemd_available() -> bool:
     stale) must NOT take a scope in `auto` mode: the run would name the scope then fail its
     whole suite instead of falling back (rubber_duck #1). A probe `true` proves the user
     manager can run a transient scope, which is exactly the capability the wrapper needs."""
-    if shutil.which(SYSTEMD_RUN) is None:
+    if _which(SYSTEMD_RUN) is None:
         return False
     probe_unit = f"ddflow-probe-{unit('ci')}"
     probe = _proc.capture(
@@ -65,7 +64,7 @@ def systemd_available() -> bool:
 
 def unit(owner: str, pid: int | None = None) -> str:
     """The transient scope unit name the run records and `systemctl` addresses."""
-    return f"ddflow-ci-{owner}-{os.getpid() if pid is None else pid}-{secrets.token_hex(3)}"
+    return f"ddflow-ci-{owner}-{_proc.current_pid() if pid is None else pid}-{secrets.token_hex(3)}"
 
 
 class ScopePlan:

@@ -15,13 +15,13 @@ not seen by this cursor; `ddflow changes --since <lamport>` reads from any mark.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.digest import content_digest
 from ..infra.localstore import LocalStore, StoreUnreadable
 
 _SCHEMA = 1
@@ -55,7 +55,7 @@ def _name(reader: str) -> str:
     plain = _SAFE.sub("_", reader).strip("._")
     if plain == reader and len(plain) <= _NAME_MAX:
         return plain + ".json"
-    tag = hashlib.sha256(reader.encode("utf-8", "replace")).hexdigest()[:8]
+    tag = content_digest(reader, errors="replace", length=8)
     return f"{(plain or 'reader')[: _NAME_MAX - 9]}-{tag}.json"
 
 

@@ -5,13 +5,14 @@ the wire (what a client declared, the `CreateTaskResult`, which operations answe
 
 from __future__ import annotations
 
+import io
 import json
-import os
 import signal
-import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters import proc as PROC
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..services import jobs as J
 from ..services.approvals import view as V
@@ -108,7 +109,7 @@ def _frame(log_path: str) -> dict[str, Any] | None:
     """The worker's answer frame in a task's log (its last line that is one), or None."""
     try:
         with Path(log_path).open("rb") as fh:
-            fh.seek(0, os.SEEK_END)
+            fh.seek(0, io.SEEK_END)
             size = fh.tell()
             fh.seek(max(0, size - LOG_TAIL_BYTES))
             tail = fh.read().decode("utf-8", "replace")
@@ -242,16 +243,10 @@ def cancel(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
         return {"resultType": "complete"}
     if job.proc_start and J.proc_start(job.pid) != job.proc_start:
         return {"resultType": "complete"}  # the pid is another process now: never signal it
-    try:
-        os.killpg(job.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            os.kill(job.pid, signal.SIGTERM)
-        except OSError:
-            pass
-    deadline = time.monotonic() + CANCEL_WAIT_S
-    while time.monotonic() < deadline and J.alive(job.pid):
-        time.sleep(0.05)
+    PROC.signal_pid(job.pid, signal.SIGTERM, group=True)
+    deadline = CLOCK.monotonic() + CANCEL_WAIT_S
+    while CLOCK.monotonic() < deadline and J.alive(job.pid):
+        CLOCK.sleep(0.05)
     if not J.alive(job.pid):  # still running past the wait: it stays `working` until it ends
         JA.job_end(repo, task_id, note=CANCEL_NOTE, agent=agent)
     return {"resultType": "complete"}

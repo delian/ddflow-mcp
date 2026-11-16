@@ -8,9 +8,9 @@ commit of its own."""
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import flow as FL
 from ..infra import worktree as W
 
@@ -38,7 +38,7 @@ def unpushed(repo: Path, st, cfg) -> list[tuple[str, str, int]]:
     if not remotes:
         return []
     found = []
-    for iid in sorted(st.active_leases(time.time(), cfg.lease.grace_s)):
+    for iid in sorted(st.active_leases(CLOCK.wall(), cfg.lease.grace_s)):
         it = st.items.get(iid)
         if it is None or it.removed:
             continue

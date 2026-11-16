@@ -130,7 +130,7 @@ def apply(repo: Path, cfg: Config) -> list[str]:
     acts: list[str] = []
     attrs = Path(repo) / ".gitattributes"
     if p.attrs:
-        text = attrs.read_text("utf-8") if attrs.exists() else ""
+        text = attrs.read_text(encoding="utf-8") if attrs.exists() else ""
         tail = "" if not text or text.endswith("\n") else "\n"
         replace_text(attrs, text + tail + "\n".join(p.attrs) + "\n")
         acts += [f"added '{a}' to .gitattributes" for a in p.attrs]
@@ -207,7 +207,7 @@ def duplicate_merge_attributes(repo: Path) -> list[str]:
     turns into the wrong driver. One sentence per pattern naming the lines and the remedy."""
     f = Path(repo) / ".gitattributes"
     try:
-        lines = f.read_text("utf-8").splitlines() if f.is_file() else []
+        lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
     except OSError:
         return []
     seen: dict[str, list[tuple[int, str]]] = {}

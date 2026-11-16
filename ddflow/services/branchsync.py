@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..infra import git as G
+from ..adapters import git as G
 from ..infra import worktree as W
 from . import drift as D
 from .enforce.driftchecks import rulebooks
