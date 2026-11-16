@@ -34,6 +34,7 @@ class Worker:
         self.dead = False
         self.ready = threading.Event()
         self.worker_proto: Any = None
+        self.digest = ""  # the interface digest its hello named
         self.wlock = threading.Lock()
         self.reader = threading.Thread(target=self._read, name="ddflow-shim-reader", daemon=True)
         self.reader.start()
