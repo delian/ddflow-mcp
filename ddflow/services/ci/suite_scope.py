@@ -54,7 +54,7 @@ def resolve_and_wrap(command: str, timeout_s: float | None, unit_name: str = "")
             "--scope",
             "--quiet",
             f"--unit={unit_name or unit('ci')}",
-            f"--property={RUNTIME_MAX}={max(1, int(timeout_s or 0))}",
+            f"--property={RUNTIME_MAX}={'infinity' if timeout_s is None else max(1, int(timeout_s))}",
             "--property=KillMode=control-group",
             "--",
             "sh",

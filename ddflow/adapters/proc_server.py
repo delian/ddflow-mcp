@@ -381,7 +381,7 @@ def _spawn(command: str, scope: str | None, timeout: float | None) -> tuple:
             "--scope",
             "--quiet",
             f"--unit={scope}",
-            f"--property=RuntimeMaxSec={max(1, int(timeout or 0))}",
+            f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, int(timeout))}",
             "--property=KillMode=control-group",
             "--",
             "sh",

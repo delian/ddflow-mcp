@@ -68,6 +68,13 @@ def test_the_scope_is_a_scope_wrapper_with_a_hard_runtime_cap():
     assert "--property=KillMode=control-group" in line
 
 
+def test_no_timeout_is_not_a_one_second_cap():
+    """A run the caller gave NO timeout to must not get a 1-second wall-clock cap: systemd's
+    'infinity' is the property for "no limit" (the direct child's timeout still bounds it)."""
+    line = S.resolve_and_wrap("sleep 2", None, unit_name="ddflow-ci-test")
+    assert "--property=RuntimeMaxSec=infinity" in line
+
+
 def test_the_command_line_stays_shell_quoted(monkeypatch):
     line = S.resolve_and_wrap("sleep '1 2' && true", 60, unit_name="ddflow-ci-test")
     # The line's own quoting survives shell-quoting verbatim (the `sh -c` word is one word).
