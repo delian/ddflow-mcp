@@ -1,9 +1,0 @@
-# One unreleased change; cutting a version folds it into that release.
-
-[[change]]
-kind = "knob_changed"
-key = "wake.command"
-old = "placeholders {target}, {reason}, {payload} replaced by shell-quoted text"
-new = "placeholders replaced by quoted references to DDFLOW_WAKE_TARGET, DDFLOW_WAKE_REASON, DDFLOW_WAKE_PAYLOAD"
-why = "The values were pasted into a line run with shell=True, so a payload could break out of a template that wrapped a placeholder in quotes and run as a command (Bb3db52beba, bandit B602). They now reach the command as environment variables and never pass through the shell's parser."
-effect = "Templates keep working, including placeholders inside single or double quotes; a command can also read the DDFLOW_WAKE_* variables. Nothing needs changing."
