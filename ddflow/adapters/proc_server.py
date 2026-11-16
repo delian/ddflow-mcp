@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -331,9 +332,9 @@ def _shell_group(
         kwargs["stdin"] = _proc.PIPE
     watcher = _start_watcher()
     before = R.children_snapshot()
-    spawn, shell = _spawn(command, scope, timeout)
+    spawn = _spawn(command, scope, timeout)
     try:
-        p = _proc.popen(spawn, cls=_proc.MeteredPopen, shell=shell, **kwargs)  # nosec B604 - the operator's line, or its systemd scope
+        p = _proc.popen(spawn, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
     except BaseException:
         _arm_watcher(watcher, None)
         raise
@@ -366,28 +367,30 @@ def _shell_group(
         raise
 
 
-def _spawn(command: str, scope: str | None, timeout: float | None) -> tuple:
-    """(what `_shell_group` hands `popen`, whether the shell parses it): the argv of one run.
-    With ``scope`` (a transient systemd USER scope's unit name) it is a `systemd-run --scope`
-    argv with a hard `RuntimeMaxSec` and `kill-on-owner-exit` (`KillMode=control-group`), the
-    operator's line as the scope's single ``sh -c`` word, and no `shell=True`; without it the
-    line runs as a shell line as before."""
+def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
+    """The shell line of one run. With ``scope`` (a transient systemd USER scope's unit name)
+    it is a `systemd-run --user --scope` line with a hard `RuntimeMaxSec` wall-clock cap and
+    `kill-on-owner-exit` (`KillMode=control-group`), the operator's line as its single
+    `sh -c` word; `run_shell`'s own `shell=True` (and the outer watch) is unchanged."""
     if scope:
-        argv = [
-            "systemd-run",
-            "--user",
-            "--scope",
-            "--quiet",
-            f"--unit={scope}",
-            f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, int(timeout))}",
-            "--property=KillMode=control-group",
-            "--",
-            "sh",
-            "-c",
-            command,
-        ]
-        return argv, False
-    return command, True  # nosec B604 - the operator's line
+        wrapped = " ".join(
+            shlex.quote(w)
+            for w in (
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                f"--unit={scope}",
+                f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, int(timeout))}",
+                "--property=KillMode=control-group",
+                "--",
+                "sh",
+                "-c",
+                command,
+            )
+        )
+        return wrapped
+    return command
 
 
 def _note_cost(cost: list[R.Resources] | None, p: subprocess.Popen, before: Any) -> None:
