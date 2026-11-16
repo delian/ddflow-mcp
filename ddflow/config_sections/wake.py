@@ -26,7 +26,11 @@ class WakeConfig:
     )
     command: str = knob(
         "",
-        doc="The shell command the 'command' sink runs, with `{target}`, `{reason}` and `{payload}` substituted. Empty: a wake with sink 'command' records `wake.failed`.",
+        doc="The shell command the 'command' sink runs, with `{target}`, `{reason}` and `{payload}` substituted. The values never pass through the shell's parser: each placeholder becomes a reference to the environment variable `DDFLOW_WAKE_TARGET`, `DDFLOW_WAKE_REASON` or `DDFLOW_WAKE_PAYLOAD` (quoted for you, also inside the template's own quotes), so a value with `$(...)`, backticks, `;` or newlines is data and is never executed; a script may read those variables itself. Empty: a wake with sink 'command' records `wake.failed`.",
+    )
+    command_timeout_s: float = knob(
+        30.0,
+        doc="The longest the 'command' sink's command may run, in seconds; the run is killed and the wake records `wake.failed` ('timed out'). Its output is redacted and never recorded.",
     )
     steer: str = knob(
         "",

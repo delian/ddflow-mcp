@@ -52,10 +52,63 @@ def test_the_payload_is_bounded_and_free_of_secrets(repo, tmp_path):
     seen = tmp_path / "seen"
     cfg = _cfg(repo, sink="command", command=f"cat > {seen}", max_payload=100)
     log = EventLog(repo, "agent")
-    secret = "sk-abcdef0123456789abcdef0123456789"  # matches [session].redact_patterns, fits under 100
+    secret = (
+        "sk-abcdef0123456789abcdef0123456789"  # matches [session].redact_patterns, fits under 100
+    )
     out = WS.wake(log, cfg, repo, "T1", "done", f"token={secret} " + "y" * 200)
     assert out.exit == 0, out.reason
     got = seen.read_text()
     assert secret not in got  # redacted: fits the cap, so truncation alone would have kept it
     assert "sk-" not in got  # no truncated fragment leaks
     assert len(got) <= 100  # bounded
+
+
+_HOSTILE = "x$(touch {m}1); touch {m}2 `touch {m}3`\ntouch {m}4 ' \" \\ ${{IFS}}"
+
+
+def test_hostile_wake_data_is_data_never_a_command(repo, tmp_path):
+    """Bb3db52beba: target, reason and payload reach the command as data in its environment;
+    the shell never parses them, however they are quoted in the operator's template."""
+    m = str(tmp_path / "pwned")
+    got = tmp_path / "got"
+    hostile = _HOSTILE.format(m=m)
+    template = (
+        f"printf '%s|%s|%s' {{target}} \"{{reason}}\" '{{payload}}' > {got}; "
+        f"printf '%s' \"$DDFLOW_WAKE_PAYLOAD\" > {got}.env"
+    )
+    cfg = _cfg(repo, command=template)
+    out = WS.wake(EventLog(repo, "agent"), cfg, repo, hostile, hostile, hostile)
+    assert out.exit == 0, out.reason
+    assert not list(tmp_path.glob("pwned*")), "a hostile value was executed"
+    assert got.read_text() == f"{hostile}|{hostile}|{hostile}"
+    assert Path(f"{got}.env").read_text() == hostile
+
+
+def test_a_wake_command_is_bounded_by_its_timeout(repo):
+    cfg = _cfg(repo, command="sleep 30")
+    cfg.wake.command_timeout_s = 1
+    out = WS.wake(EventLog(repo, "agent"), cfg, repo, "T1", "done", "x")
+    assert out.exit == 1, out
+    assert "timed out" in out.reason
+
+
+def test_the_sink_has_no_bandit_finding():
+    """Bb3db52beba / the CI bandit hook: no shell=True site is left in the wake sink."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    uv = shutil.which("uv")
+    if not uv:
+        pytest.skip("uv is not installed: bandit cannot run")
+    path = Path(WS.__file__)
+    r = subprocess.run(  # nosec B603
+        [uv, "run", "--no-project", "--with", "bandit", "bandit", "-q", "-ll", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if r.returncode != 0 and "Issue:" not in r.stdout:
+        pytest.skip(f"bandit could not run (offline?): {r.stderr[-200:]}")
+    assert r.returncode == 0, r.stdout[-800:]

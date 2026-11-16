@@ -496,6 +496,10 @@ profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
 next_hints = "off"
+tasks = "off"
+task_ttl_s = 3600
+task_poll_ms = 2000
+task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
@@ -743,6 +747,12 @@ max_size_bytes = 50000
 tags_allowed = []
 scopes_allowed = ["project", "phase", "task"]
 
+[safeguards]
+default_trigger = "session_start"
+max_text_chars = 600
+door_max_chars = 2000
+agent_actions = ["inject", "consult", "require_ack"]
+
 [schedule]
 parallel = "auto"
 max_parallel_tasks = 4
@@ -968,6 +978,7 @@ max_call_seconds = 240
 sink = ""
 inbox_agent = ""
 command = ""
+command_timeout_s = 30.0
 steer = ""
 max_payload_chars = 2000
 subscriptions = {}
