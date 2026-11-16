@@ -56,8 +56,10 @@ def _decision_text(out, a) -> str:
     from ...views.markdown.report import correction_lines
 
     d = out.data["decision"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
     if d.get("contested"):
-        return _contested_decision_text(d)
+        base = _contested_decision_text(d)
+        return "\n".join([base, *corr]) if corr else base
     head = f"{d['id']} — {d['title']}\n  status {d['status']}"
     if d.get("superseded_by"):
         head += f" (superseded by {d['superseded_by']})"
@@ -69,7 +71,7 @@ def _decision_text(out, a) -> str:
             lines.append(f"\n{label}:\n  {d[key]}")
     if d.get("globs"):
         lines.append(f"\nGoverns: {', '.join(d['globs'])}")
-    lines += correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
+    lines += corr
     return "\n".join(lines)
 
 
@@ -115,8 +117,10 @@ def _lesson_text(out, a) -> str:
     from ...views.markdown.report import correction_lines
 
     lesson = out.data["lesson"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
     if lesson.get("contested"):
-        return _contested_record_text(lesson, _LESSON_FIELDS)
+        base = _contested_record_text(lesson, _LESSON_FIELDS)
+        return "\n".join([base, *corr]) if corr else base
     head = f"{lesson['id']} — {lesson['title']}"
     if lesson.get("superseded_by"):
         head += f" (superseded by {lesson['superseded_by']})"
@@ -136,7 +140,7 @@ def _lesson_text(out, a) -> str:
         lines.append(f"\nGlobs: {', '.join(lesson['globs'])}")
     if lesson.get("sites"):
         lines.append(f"\nSites: {', '.join(lesson['sites'])}")
-    lines += correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
+    lines += corr
     return "\n".join(lines)
 
 
