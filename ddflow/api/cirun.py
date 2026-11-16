@@ -216,8 +216,27 @@ def _measured(log, cfg, full: bool, command: str) -> list[float]:
     return [] if full or command else AD.measured_rates(log.read_all(), cfg)
 
 
-def _checked(repo: Path, cfg, st, log, item: str, ref: str, base: str, command: str,
-             timeout_s: int | None, full: bool) -> CI.Result:  # fmt: skip
+def _suite_class(st, item: str) -> str | None:
+    """The priority class a ci run of ``item`` names explicitly, or None for the default: the
+    holder label by `[suites].class_patterns`, or a surrounding `suite_class("integrator")`
+    block, which must still win for an item's run (DX-suite-queue-callers-pass-class)."""
+    it = st.items.get(item) if item else None
+    return "phase" if it is not None and it.kind == "phase" else None
+
+
+def _checked(  # noqa: PLR0913, PLR0917 -- `CI.run`'s keyword list, threaded as-is
+    repo: Path,
+    cfg,
+    st,
+    log,
+    item: str,
+    ref: str,
+    base: str,
+    command: str,
+    timeout_s: int | None,
+    full: bool,
+    klass: str | None = None,
+) -> CI.Result:
     """`CI.run` for ``ref``, with the item's previously failed tests ordered first
     (`[suites].failed_first`; not for a named command) and what that showed -- the ids put first
     and the time to the first failure -- added to the scope the evidence records."""
@@ -226,7 +245,7 @@ def _checked(repo: Path, cfg, st, log, item: str, ref: str, base: str, command: 
         res = CI.run(
             repo, cfg, ref=ref, base=base, command=command, timeout_s=timeout_s or 0,
             for_item=True, full=full, tick=lease_tick(log, cfg, st, item),
-            rates=_measured(log, cfg, full, command), extra_env=ff.env,
+            rates=_measured(log, cfg, full, command), extra_env=ff.env, klass=klass,
         )  # fmt: skip
         if res.scope and (found := ff.outcome()):  # an item's run always plans a scope
             res.scope = {**res.scope, **found}
@@ -270,7 +289,8 @@ def run(
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
-    res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full)
+    res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
+                   klass=_suite_class(st, item))  # fmt: skip
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()

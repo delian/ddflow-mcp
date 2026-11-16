@@ -2334,6 +2334,22 @@
           `ddflow harness record` keeps an MCP reply in session/mcp.json up to this
           many bytes, after redaction. A longer reply is replaced by `_truncated` with
           its size and this cap, so a fixture never reads as complete when it is not.
+      hooks.refresh_on_upgrade = 'propose'   [default]
+          Whether `ddflow upgrade` refreshes the managed harness hooks
+          (`.claude/settings.json`, `.gemini/settings.json`): a hook the descriptor
+          expects but the settings lack, or one whose `ddflow:begin` stamp is older
+          than the running ddflow. `propose` (default): the plan lists each older or
+          missing hook and `ddflow upgrade --apply` re-installs it, backing the file
+          up first (the same consent the other managed files get). `apply`: the same
+          re-install; it is the explicit "always" this project chose. `off`: `ddflow
+          upgrade` never touches a harness hook, so an `--apply` leaves a stale or
+          missing one alone. The doctor note and the brief line still report the drift
+          whatever the policy; the fix is `ddflow hooks install --harness <id>`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'propose', the strictest (a bad value still proposes each
+          refresh but applies none without --apply); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       ids.bug = '{prefix}{hash}'   [default]
           Bug ids. Default {prefix}{hash}: B and ten hex digits, as ever
           (B9c56de9d58). Tokens: {prefix} (the kind's letter), {seq} (next free
@@ -3140,6 +3156,18 @@
       log.commit_events_message = 'events: {reason}'   [default]
           The commit message of an event-log commit; `{reason}` is the door and item,
           e.g. `complete T1`. Keep it short.
+      log.checkpoint_push = False   [default]
+          Let `ddflow checkpoint --push` push the checkpoint commit. Off by default:
+          pushing is the operator's word, so with it off the verb only commits the
+          event shards and says it did not push. On, the push goes to
+          `checkpoint_remote` and never to the project's default branch unless
+          `checkpoint_push_main` is on too. Never forced.
+      log.checkpoint_push_main = False   [default]
+          Let `ddflow checkpoint --push` push when the checked-out branch is the
+          project's default branch (needs `checkpoint_push`). Off by default: nothing
+          goes to main without the operator's explicit word.
+      log.checkpoint_remote = 'origin'   [default]
+          The remote `ddflow checkpoint --push` pushes to (needs `checkpoint_push`).
       log.pre_push_events = 'warn'   [default]
           What scripts/ci/pre-push does when event shards in the primary checkout are
           not committed, so the push leaves them out: `warn` (default) names them,

@@ -688,7 +688,7 @@
   ],
   2,
   "",
-  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version]\n              [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...\nddflow: error: unrecognized arguments: nosuchpreset\n"
+  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version]\n              [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,checkpoint,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...\nddflow: error: unrecognized arguments: nosuchpreset\n"
  ],
  [
   [
@@ -1604,7 +1604,7 @@
   ],
   1,
   "",
-  "unknown help topic 'nosuch'. Known: cli, completion, config, constellation, customise, export, gates, import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers, workflow. `ddflow help` on its own lists them with a line each.\n"
+  "unknown help topic 'nosuch'. Known: cli, completion, config, constellation, customise, export, gates, hooks, import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers, workflow. `ddflow help` on its own lists them with a line each.\n"
  ],
  [
   [

@@ -2602,7 +2602,9 @@
    "id",
    "evidence",
    "tasks",
-   "done"
+   "done",
+   "dry_run",
+   "problems"
   ],
   "output_schema": {
    "type": "object",
@@ -2614,6 +2616,8 @@
     "evidence": {},
     "tasks": {},
     "done": {},
+    "dry_run": {},
+    "problems": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2886,6 +2890,37 @@
     "repointed": {},
     "dry_run": {},
     "released_parent_lease": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_checkpoint": {
+  "command": "checkpoint",
+  "schema": "checkpoint@1",
+  "shape": "object",
+  "payload": [
+   "committed",
+   "note",
+   "pushed",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "checkpoint@1"
+    },
+    "committed": {},
+    "note": {},
+    "pushed": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

@@ -992,7 +992,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id,imported), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1161,15 +1161,19 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Required: closes an IMPORTED phase; its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+         },
+         "base": {
+          "type": "string",
+          "description": "The base ref a worked phase's merge shas must be ancestors of."
+         },
+         "dry_run": {
+          "type": "boolean",
+          "description": "Run the worked-door checks and print the result, writing nothing."
          },
          "edits": {
           "type": "string",
           "description": "JSON array of edit objects, each with an 'id'."
-         },
-         "dry_run": {
-          "type": "boolean",
-          "description": "Plan and show the diff; record nothing."
          },
          "dup": {
           "type": "string",
