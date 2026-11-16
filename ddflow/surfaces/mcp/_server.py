@@ -111,6 +111,9 @@ class Server(_Handlers):
         #: every subagent of one harness reports the same `clientInfo.name`, so using
         #: it as an id would reproduce the exact collapse above while looking specific.
         self.client_info: dict[str, Any] = {}
+        #: What it declared it can answer (`roots`, `elicitation`, `sampling`), same source.
+        self.client_caps: dict[str, Any] = {}
+        self._client_learned = False
         #: The session-start preamble rides on the first call only (`_first_call_note`).
         self._first_call_done = False
         #: Set when a handshake was answered from the interface snapshot (`_snapfast`): the
@@ -300,6 +303,7 @@ class Server(_Handlers):
             return None
         if isinstance(era, dict):
             return era
+        self._learn_client(msg)
         if method == "server/discover":
             reply: dict[str, Any] | None = _ok(msg.get("id"), self._discover())
         else:
