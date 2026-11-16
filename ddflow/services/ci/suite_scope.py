@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import os
 import secrets
-import shlex
 import shutil
 from typing import Any
 
@@ -36,32 +35,6 @@ from ...config_sections.ci import CI_SUITE_SCOPES
 SYSTEMD_RUN = "systemd-run"
 #: The RuntimeMax property name: a wall-clock cap the whole scope must obey.
 RUNTIME_MAX = "RuntimeMaxSec"
-
-
-def resolve_and_wrap(command: str, timeout_s: float | None, unit_name: str = "") -> str:
-    """``command`` as a shell line through `systemd-run --user --scope` carrying the hard cap --
-    UNLESS ``unit_name`` is empty (the caller resolved no scope; do not call a second probe here,
-    ``require`` mode's never-fall-back is the caller's). The caller probes availability ONCE,
-    in `plan`, and this only shapes the words the same `_shell_group` rebuilds; the libc behind
-    `subprocess` is asserted by the tests."""
-    if not unit_name:
-        return command
-    return " ".join(
-        shlex.quote(w)
-        for w in (
-            SYSTEMD_RUN,
-            "--user",
-            "--scope",
-            "--quiet",
-            f"--unit={unit_name or unit('ci')}",
-            f"--property={RUNTIME_MAX}={'infinity' if timeout_s is None else max(1, int(timeout_s))}",
-            "--property=KillMode=control-group",
-            "--",
-            "sh",
-            "-c",
-            command,
-        )
-    )
 
 
 def systemd_available() -> bool:
@@ -88,15 +61,6 @@ def systemd_available() -> bool:
         timeout=_proc.TIMEOUTS["probe"],
     )
     return probe.ran and probe.returncode == 0
-
-
-def resolve(cfg: Any, *, owner: str = "ci") -> str:
-    """The scope unit for this run, or "" (the watcher only), from `[ci].suite_scope`.
-
-    ``auto`` returns "" where systemd is not available; ``off`` always ""; ``required`` also
-    returns "" here -- the REFUSAL is the caller's to surface (the caller knows whether this run
-    is a suite the scope must contain). Callers ask `plan` instead; this is the narrow read."""
-    return plan(cfg, owner=owner).unit
 
 
 def unit(owner: str, pid: int | None = None) -> str:

@@ -17,6 +17,7 @@ import sys
 
 import pytest
 
+from ddflow.adapters.proc_server import _spawn
 from ddflow.config import Config
 from ddflow.services.ci import suite_scope as S
 
@@ -61,7 +62,7 @@ def test_required_without_systemd_refuses_instead_of_falling_back(monkeypatch):
 def test_the_scope_is_a_scope_wrapper_with_a_hard_runtime_cap():
     """The wrapper is `systemd-run --user --scope` carrying RuntimeMaxSec: the hard wall-clock
     cap the process-group watcher has no equivalent of."""
-    line = S.resolve_and_wrap("sleep 100", 60, unit_name="ddflow-ci-test")
+    line = _spawn("sleep 100", "ddflow-ci-test", 60)
     assert line.startswith("systemd-run --user --scope --quiet")
     assert "--unit=ddflow-ci-test" in line
     assert "--property=RuntimeMaxSec=60" in line
@@ -71,12 +72,12 @@ def test_the_scope_is_a_scope_wrapper_with_a_hard_runtime_cap():
 def test_no_timeout_is_not_a_one_second_cap():
     """A run the caller gave NO timeout to must not get a 1-second wall-clock cap: systemd's
     'infinity' is the property for "no limit" (the direct child's timeout still bounds it)."""
-    line = S.resolve_and_wrap("sleep 2", None, unit_name="ddflow-ci-test")
+    line = _spawn("sleep 2", "ddflow-ci-test", None)
     assert "--property=RuntimeMaxSec=infinity" in line
 
 
 def test_the_command_line_stays_shell_quoted(monkeypatch):
-    line = S.resolve_and_wrap("sleep '1 2' && true", 60, unit_name="ddflow-ci-test")
+    line = _spawn("sleep '1 2' && true", "ddflow-ci-test", 60)
     # The line's own quoting survives shell-quoting verbatim (the `sh -c` word is one word).
     assert "sleep" in line and "&&" in line and "true" in line
 
@@ -94,7 +95,7 @@ def test_a_scoped_true_runs_through_systemd_run_real():
     runs it (the process-group watcher path), which the two decision tests above already prove."""
     if not S.systemd_available():
         pytest.skip("no usable systemd user scope on this host")
-    line = S.resolve_and_wrap("echo scoped-ok; true", 60)
+    line = _spawn("echo scoped-ok; true", "ddflow-ci-real", 60)
     out = subprocess.run(  # nosec B603 - a fixed command string
         ["sh", "-c", line], capture_output=True, text=True, timeout=30
     )
