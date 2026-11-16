@@ -1299,7 +1299,7 @@
          },
          "since": {
           "type": "string",
-          "description": "Changed at/after this ISO date. changes: last (default), a Lamport mark, or a date."
+          "description": "Changed at/after this ISO date."
          },
          "item": {
           "type": "string",
@@ -1412,22 +1412,6 @@
          "diff": {
           "type": "string",
           "description": "check: a git base; report only the extracted surface added since it."
-         },
-         "mine": {
-          "type": "boolean",
-          "description": "Only my own changes."
-         },
-         "others": {
-          "type": "boolean",
-          "description": "Only other readers' changes."
-         },
-         "ack": {
-          "type": "boolean",
-          "description": "Mark everything seen without reading it."
-         },
-         "weakening": {
-          "type": "boolean",
-          "description": "Agent weakenings awaiting the operator."
          },
          "stamp": {
           "type": "boolean",

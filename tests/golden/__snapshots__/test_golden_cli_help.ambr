@@ -598,15 +598,14 @@
   
   options:
     -h, --help     show this help message and exit
-    --since SINCE  Changed at/after this ISO date. changes: last (default), a Lamport mark, or a
-                   date.
-    --kind KIND    Comma-separated record kinds: rule, decision, lesson.
+    --since SINCE  Changed at/after this ISO date.
+    --kind KIND    Kinds.
     --mine         Only my own changes.
     --others       Only other readers' changes.
-    --all          Every change in the log; the cursor stays.
-    --ack          Mark everything seen without reading it.
-    --weakening    Agent weakenings awaiting the operator.
-    --limit LIMIT  Newest N entries (0 = all).
+    --all          All.
+    --ack          Mark everything seen unread.
+    --weakening    Agent changes awaiting the operator.
+    --limit LIMIT  Newest.
   
   '''
 # ---
