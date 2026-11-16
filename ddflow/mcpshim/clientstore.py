@@ -40,9 +40,11 @@ MAX_SESSIONS = 20
 MAX_SESSION_LEN = 16
 MAX_KEY_LEN = 200
 MAX_BYTES = 256 * 1024
-#: A writer waits for another's lock at most LOCK_TRIES * LOCK_WAIT_S seconds, then takes it over.
+#: A writer waits for another's lock at most LOCK_TRIES * LOCK_WAIT_S seconds, then writes without it.
 LOCK_TRIES = 50
 LOCK_WAIT_S = 0.02
+#: A lock directory untouched this many days is a crashed writer's and is cleared.
+STALE_DAYS = 1
 
 
 def path(repo: Path | str) -> Path:
@@ -138,11 +140,21 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
             except OSError:
                 log("could not remove a temporary client store file")
 
+    def _stale(self, lock: Path) -> bool:
+        """Was the lock last touched before yesterday? A live writer holds it for milliseconds."""
+        try:
+            return date.fromtimestamp(lock.stat().st_mtime).toordinal() < self.today() - STALE_DAYS
+        except (OSError, ValueError, OverflowError):
+            return False
+
     @contextmanager
     def locked(self) -> Iterator[None]:
         """One writer at a time across processes: a lock DIRECTORY next to the file (`mkdir` is
-        atomic). A holder that crashed leaves it behind, so after a bounded wait it is taken over
-        (best effort: a live holder slower than the wait can still lose an update, never a hang)."""
+        atomic). A writer that cannot get it within a bounded wait writes WITHOUT it and never
+        touches the holder's lock (a live holder is not robbed of its exclusion; the worst case is
+        one lost update, never a hang); a lock untouched for a day is a crashed writer's and is
+        cleared.
+        """
         lock = self.file.with_name(self.file.name + ".lock")
         held = False
         try:
@@ -154,14 +166,15 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
                     break
                 except FileExistsError:
                     threading.Event().wait(LOCK_WAIT_S)
-            else:  # too long: assume a crashed holder, take the lock over once
-                log("the client store lock was held too long and is taken over")
-                try:
-                    lock.rmdir()
-                    lock.mkdir()
-                    held = True
-                except OSError:
-                    log("the client store lock could not be taken over; writing without it")
+            else:  # too long: write without the lock, never touching the holder's
+                log("the client store lock is busy; writing without it")
+                if self._stale(lock):
+                    try:
+                        lock.rmdir()  # a holder that crashed days ago
+                        lock.mkdir()
+                        held = True
+                    except OSError:
+                        log("could not clear a stale client store lock")
         except OSError as exc:
             log(f"could not lock the client store ({type(exc).__name__})")
         try:

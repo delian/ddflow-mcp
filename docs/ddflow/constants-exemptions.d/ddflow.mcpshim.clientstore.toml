@@ -4,3 +4,4 @@
 "ddflow/mcpshim/clientstore.py:MAX_KEY_LEN" = 'a structural bound on a stored client key, name plus version (r-bounded-everything), not a workload setting'
 "ddflow/mcpshim/clientstore.py:MAX_BYTES" = 'a structural read bound on the cache file (r-bounded-everything); a larger file is ignored, not a workload setting'
 "ddflow/mcpshim/clientstore.py:LOCK_WAIT_S" = 'the pause between two lock retries of the cache writer (with LOCK_TRIES it bounds the wait to one second), not a workload setting'
+"ddflow/mcpshim/clientstore.py:STALE_DAYS" = 'days untouched after which a cache lock directory counts as left by a crashed writer (a live holder keeps it for milliseconds); a structural bound, not a workload setting'

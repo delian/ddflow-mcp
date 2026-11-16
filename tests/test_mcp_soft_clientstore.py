@@ -164,22 +164,23 @@ def test_concurrent_sessions_do_not_lose_each_others_observations(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["mcp-clients.json"], "the lock is released"
 
 
-def test_a_stale_lock_costs_a_bounded_wait_not_a_hang(tmp_path):
-    (tmp_path / "mcp-clients.json.lock").mkdir()  # a crashed writer left it
-    A.Observations(store(tmp_path)).refetched(INFO)
-    assert A.Observations(store(tmp_path)).state(INFO) == "honours"
-    assert not (tmp_path / "mcp-clients.json.lock").exists(), "taken over, then released"
-
-
-def test_a_writer_that_never_held_the_lock_does_not_remove_it(tmp_path, monkeypatch):
-    s = store(tmp_path)
+def test_a_lock_left_by_a_crashed_writer_is_cleared_after_a_day(tmp_path):
     lock = tmp_path / "mcp-clients.json.lock"
     lock.mkdir()
-    monkeypatch.setattr(CS, "LOCK_TRIES", 1)
-    monkeypatch.setattr(Path, "rmdir", lambda self: (_ for _ in ()).throw(OSError("busy")))
-    with s.locked():  # cannot take it over: the rmdir fails
-        pass
-    assert lock.exists(), "another writer's lock is left alone"
+    old = time.time() - 3 * 86400
+    os.utime(lock, (old, old))
+    A.Observations(store(tmp_path)).refetched(INFO)
+    assert A.Observations(store(tmp_path)).state(INFO) == "honours"
+    assert not lock.exists(), "cleared, taken, then released"
+
+
+def test_a_busy_lock_costs_a_bounded_wait_and_is_never_removed(tmp_path, monkeypatch):
+    lock = tmp_path / "mcp-clients.json.lock"
+    lock.mkdir()  # a live writer's lock: fresh
+    monkeypatch.setattr(CS, "LOCK_TRIES", 2)
+    A.Observations(store(tmp_path)).refetched(INFO)  # writes without the lock
+    assert A.Observations(store(tmp_path)).state(INFO) == "honours"
+    assert lock.exists(), "a live holder's lock is not robbed or removed by a waiter"
 
 
 def test_the_store_keeps_the_standard_mapping_update(tmp_path):
