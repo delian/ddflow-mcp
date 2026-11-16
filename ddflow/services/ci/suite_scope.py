@@ -39,13 +39,12 @@ RUNTIME_MAX = "RuntimeMaxSec"
 
 
 def resolve_and_wrap(command: str, timeout_s: float | None, unit_name: str = "") -> str:
-    """``command`` as a shell line through `systemd-run --user --scope` carrying the hard cap.
-
-    The tests assert this directly (the wrapper, not the libc behind `subprocess`), and
-    `_shell_group` rebuilds the same words itself -- the module owns the scope's shape.
-    ``unit_name`` lets a caller (and the test) pin the scope's name; the empty unit names a
-    fresh ``ddflow-ci-ci-...`` for this run."""
-    if not systemd_available():
+    """``command`` as a shell line through `systemd-run --user --scope` carrying the hard cap --
+    UNLESS ``unit_name`` is empty (the caller resolved no scope; do not call a second probe here,
+    ``require`` mode's never-fall-back is the caller's). The caller probes availability ONCE,
+    in `plan`, and this only shapes the words the same `_shell_group` rebuilds; the libc behind
+    `subprocess` is asserted by the tests."""
+    if not unit_name:
         return command
     return " ".join(
         shlex.quote(w)
