@@ -29,8 +29,8 @@ import shlex
 import shutil
 from typing import Any
 
+from ...adapters import proc as _proc
 from ...config_sections.ci import CI_SUITE_SCOPES
-from ...infra import proc as _proc
 
 #: The systemd-run executable a scope goes through.
 SYSTEMD_RUN = "systemd-run"
