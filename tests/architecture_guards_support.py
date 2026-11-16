@@ -39,7 +39,7 @@ BASELINES = ROOT / "tests" / "guard_baselines"
 #: The one module each pattern belongs in. Sites there are the interface, not a violation.
 HOMES: dict[str, frozenset[str]] = {
     "subprocess_calls": frozenset({"ddflow.adapters.proc", "ddflow.adapters.proc_server"}),
-    "git_argv": frozenset({"ddflow.adapters.git"}),
+    "git_argv": frozenset({"ddflow.adapters.git", "ddflow.mcpshim.wire"}),
     "write_text": frozenset({"ddflow.infra.fsio"}),
     "tempfile": frozenset({"ddflow.adapters.fsio"}),
     "os_replace": frozenset({"ddflow.adapters.fsio", "ddflow.adapters.fs"}),

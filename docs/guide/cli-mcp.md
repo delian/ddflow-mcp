@@ -134,7 +134,9 @@ declared in its capabilities) and a sealed `requestState` that the client echoes
 retry. The state is HMAC-bound to the method, the request's name/arguments/uri, the
 `ddflow/agent` caller and a 10-minute expiry, for the life of the server process. A retry
 whose `requestState` is forged, tampered with, presented on another request or expired is
-refused with `-32602`. No tool asks for input yet. CI replays every reply against the
+refused with `-32602`. No tool asks for input yet, but `Server.ask_operator` builds the elicitation (a form request carrying the question) for a client that declared `elicitation`, and returns nothing for one that did not, so the caller says the question in its reply text.
+
+**What the server learns from a client.** A client that opens with `server/discover` (Claude does, and never sends `initialize`) names itself and its capabilities in the `_meta` of every request (`io.modelcontextprotocol/clientInfo`, `.../clientCapabilities`); a legacy client does it in `initialize`. Both are read the same way: the name settles an `auto` tool profile, the capabilities (`roots`, `elicitation`, `sampling`) say what may be asked of the client, and each distinct name, version and capability set is appended once to the git-ignored `.ddflow/local/mcp_clients.jsonl` (only in a repository that already has `.ddflow/`). Recorded handshakes of Claude Code and the dsh client live in `tests/fixtures/mcp_handshakes/` and are replayed by `tests/test_mcp_client_compat.py`; an unknown method is answered `-32601`, never left waiting. CI replays every reply against the
 official `schema.json` of each revision served (`tests/fixtures/mcp-schema/`, the upstream
 files pinned by commit and sha256).
 
