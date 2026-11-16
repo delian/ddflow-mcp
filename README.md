@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=896ff6abd290 -->
-<details><summary>All 841 knobs across 77 sections</summary>
+<!-- ddflow:begin README/knobs sha=13ed96a717c3 -->
+<details><summary>All 849 knobs across 78 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1312,6 +1312,10 @@ long default is left to `ddflow config --explain`.
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
+| `mcp.tasks` | `"off"` | `off` \| `auto` |
+| `mcp.task_ttl_s` | `3600` |  |
+| `mcp.task_poll_ms` | `2000` |  |
+| `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
@@ -1512,6 +1516,10 @@ long default is left to `ddflow config --explain`.
 | `rules.max_size_bytes` | `50000` |  |
 | `rules.tags_allowed` | `[]` |  |
 | `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
+| `safeguards.default_trigger` | `"session_start"` |  |
+| `safeguards.max_text_chars` | `600` |  |
+| `safeguards.door_max_chars` | `2000` |  |
+| `safeguards.agent_actions` | `["inject", "consult", "require_ack"]` |  |
 | `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
 | `schedule.max_parallel_tasks` | `4` |  |
 | `schedule.max_parallel_min` | `2` |  |

@@ -18,6 +18,7 @@ from ...api import cap_blas_threads
 from ...infra import proc as PROC
 from ...infra.worktree import observe_boot, repo_root
 from .. import mcp_lifecycle as _lifecycle
+from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
 from ..mcp_protocol import SERVER_INFO
 from ..mcp_protocol import modern_check as _modern_check
@@ -72,7 +73,7 @@ def serve(
 
     def intercept(msg: dict[str, Any], send: Any) -> bool:
         nonlocal relays
-        if not (offload and _offloaded(msg)):
+        if not (offload and _offloaded(msg)) or _TASKS.wants_worker_task(srv, msg):
             return False
         era = _modern_check(msg)
         if isinstance(era, dict):  # refused before a worker is spent on it
