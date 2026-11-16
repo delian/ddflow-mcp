@@ -11,8 +11,8 @@ list may be stale:
 
 A client known to ignore `list_changed` is not announced to: the verdict is `hard` and the restart
 notice (`mcpshim.notice`) is the way to say so. An UNKNOWN client is announced to, because that is
-the only way to observe it. Bursts are debounced and coalesced (`DEBOUNCE`: Cline 300 ms / 2 s,
-opencode 100 ms) so a client that restarts its session on a notification gets one.
+the only way to observe it. Bursts are debounced and coalesced (the client table's `debounce`:
+Cline 300 ms / 2 s, opencode 100 ms) so a client that restarts its session on a notification gets one.
 
 The capability is learned by `Observations` (D-soft-upgrade-capability): unknown -> honours after
 ONE `tools/list` re-fetch within `observe_timeout_s` of the notification; unknown -> ignores only
@@ -48,18 +48,15 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_INFO = "io.modelcontextprotocol/clientInfo"
 PROBE_SILENT = "probe-silent"
 MAX_SUBSCRIPTIONS = 8
-#: (quiet seconds, longest seconds a burst may be held) by lower-cased client name.
-DEBOUNCE = {"cline": (0.3, 2.0), "opencode": (0.1, 1.0)}
 DEFAULT_DEBOUNCE = (0.1, 1.0)
 _TRUSTED = ("verified", "source")
 
 
-def debounce_for(name: Any) -> tuple[float, float]:
-    return (
-        DEBOUNCE.get(name.strip().lower(), DEFAULT_DEBOUNCE)
-        if isinstance(name, str)
-        else DEFAULT_DEBOUNCE
-    )
+def debounce_for(info: Any) -> tuple[float, float]:
+    """(quiet seconds, longest hold) for the client: its table row's, else the default. A client
+    that restarts its session on a notification (Cline: 0.3 s / 2 s) wants one."""
+    row = C.lookup(info)
+    return row.debounce if row and row.debounce else DEFAULT_DEBOUNCE
 
 
 class Observations:
@@ -247,7 +244,7 @@ class Announcer:
 
     def request(self) -> None:
         """Ask for a notification; the quiet timer restarts per request, the cap does not."""
-        quiet, longest = debounce_for(self.client_info().get("name"))
+        quiet, longest = debounce_for(self.client_info())
         with self.lock:
             if self.quiet is not None:
                 self.quiet.cancel()

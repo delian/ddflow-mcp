@@ -250,9 +250,9 @@ def test_a_burst_of_swaps_is_one_notification_per_type(conn):
 
 
 def test_debounce_knowledge_per_client():
-    assert A.debounce_for("Cline") == (0.3, 2.0)
-    assert A.debounce_for("opencode")[0] == 0.1
-    assert A.debounce_for("anything-else") == A.DEFAULT_DEBOUNCE
+    assert A.debounce_for({"name": "Cline"}) == (0.3, 2.0)
+    assert A.debounce_for({"name": "opencode"})[0] == 0.1
+    assert A.debounce_for({"name": "anything-else"}) == A.DEFAULT_DEBOUNCE
     assert A.debounce_for(None) == A.DEFAULT_DEBOUNCE
 
 
