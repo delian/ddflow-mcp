@@ -961,6 +961,13 @@ test_cmd = ""
 [wait]
 max_call_seconds = 240
 
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+steer = ""
+max_payload_chars = 2000
+
 [waves]
 auto_stamp = true
 
