@@ -242,3 +242,12 @@ def test_a_worker_error_frame_is_redacted_and_bounded(tmp_path):
     assert status == "failed"
     assert secret not in body["error"]["message"]
     assert len(body["error"]["message"]) <= TJ.RESULT_MAX_CHARS
+
+
+def test_a_boolean_error_code_in_a_worker_frame_is_not_passed_on(tmp_path):
+    from types import SimpleNamespace
+
+    log = tmp_path / "t.log"
+    log.write_text(json.dumps({"id": "task", "error": {"code": True, "message": "boom"}}) + "\n")
+    _status, body = TJ._worker_outcome(None, SimpleNamespace(log=str(log)), 0)
+    assert body["error"]["code"] == -32603 and type(body["error"]["code"]) is int

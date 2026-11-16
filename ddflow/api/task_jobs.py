@@ -156,7 +156,7 @@ def _worker_outcome(cfg: Any, job: Any, code: int | None) -> tuple[str, dict[str
         code_ = err.get("code")
         return "failed", {
             "error": {
-                "code": code_ if isinstance(code_, int) else -32603,
+                "code": code_ if type(code_) is int else -32603,
                 "message": message[:RESULT_MAX_CHARS],
             }
         }
