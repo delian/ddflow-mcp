@@ -545,3 +545,17 @@ def test_the_new_knobs_are_declared_with_safe_defaults() -> None:
 
     cfg = Config.load(env={})
     assert (cfg.baseline.max_behind, cfg.baseline.single_flight) == (150, "on")
+
+
+def test_a_live_run_of_the_same_sha_under_another_command_also_holds_the_flight(
+    repo, history, monkeypatch
+) -> None:
+    import os
+
+    launched: list[str] = []
+    monkeypatch.setattr(
+        BW.jobs, "launch", lambda command, cwd, log: launched.append(command) or os.getpid()
+    )
+    assert BW.start_measure(repo, history[2], "other-cmd", 14)["state"] == "started"
+    assert BW.start_measure(repo, history[2], CMD, 14)["state"] == "running"
+    assert len(launched) == 1

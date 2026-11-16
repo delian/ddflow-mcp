@@ -277,11 +277,11 @@ def _exclusive(path: Path) -> contextlib.AbstractContextManager[None]:
     return fsio.file_lock(path, LOCK_WAIT_S)
 
 
-def _alive_elsewhere(repo: Path, sha: str) -> dict[str, Any] | None:
-    """The live claim of a measurement of ANOTHER sha, or None; a claim whose run is gone is
+def _alive_elsewhere(repo: Path, own: Path) -> dict[str, Any] | None:
+    """The live claim of any OTHER measurement (another sha or another command), or None; a claim whose run is gone is
     removed here (a stale lock of a dead pid is cleared)."""
     for path in sorted(BS.store_dir(repo).glob(f"*{RUNNING}")):
-        if path.name.startswith(sha[:40]):
+        if path == own:  # this sha and command: the caller has just looked at it
             continue
         if _held(path):
             return {"state": "running", "pid": _marker_pid(path), "sha": path.name.split(".")[0]}
@@ -311,7 +311,7 @@ def start_measure(
                 return {"state": "recorded"}  # while we waited recorded it
             if path.exists() and _held(path):
                 return {"state": "running", "pid": _marker_pid(path), "sha": sha}
-            if single and (other := _alive_elsewhere(repo, sha)):
+            if single and (other := _alive_elsewhere(repo, path)):
                 return other
             atomic_write(path, "{}")  # the claim, before the launch
             try:
