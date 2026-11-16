@@ -64,3 +64,77 @@ sources = ["https://cursor.com/docs/hooks"]
 record = "R-hx-cursor"
 unverified = ["CLI hook coverage", "MCP instructions"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "Task"
+"native.blocking" = "yes"
+"native.background" = "yes"
+"native.steer" = "unknown"
+"native.resume" = "yes"
+"native.abort" = "unknown"
+"native.result" = "a final message to the parent; a failure returns an error status"
+"native.depth" = "2"
+"native.isolation" = "shared checkout by default; optional git worktree or cloud VM per subagent"
+
+[facts."spawn.native.tool"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "parallel when several Task calls are sent in one message"
+
+[facts."spawn.native.blocking"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "a foreground subagent blocks until it completes; is_background: true runs it without blocking the parent"
+
+[facts."spawn.native.background"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "is_background in the agent file; background output is written under ~/.cursor/subagents/"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not covered by the page"
+
+[facts."spawn.native.resume"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "each run returns an agent id; passing it resumes with the full context, also after a background run completes"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not covered by the page"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "background progress is read from the output files"
+
+[facts."spawn.native.depth"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "since Cursor 2.5 a subagent may launch a child subagent; that child cannot launch further"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://cursor.com/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents sharing a checkout can overwrite each other's changes"
