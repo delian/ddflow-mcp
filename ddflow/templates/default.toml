@@ -964,6 +964,7 @@ inbox_agent = ""
 command = ""
 steer = ""
 max_payload_chars = 2000
+subscriptions = {}
 
 [waves]
 auto_stamp = true
