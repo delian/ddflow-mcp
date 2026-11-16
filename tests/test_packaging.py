@@ -91,6 +91,7 @@ ALLOWED_RUNTIME_DEPS = {
     "jinja2",
     "tomlkit",
     "argcomplete",
+    "pyyaml",  # skills only (D-unify-deps-r2), imported lazily
 }  # argcomplete: the CLI completion engine
 
 
@@ -155,14 +156,14 @@ def test_the_declared_dependency_is_actually_installed_by_the_wheel(wheel, tmp_p
         [
             str(venv / "bin" / "python"),
             "-c",
-            "import jinja2, tomlkit; print(jinja2.__version__, tomlkit.__version__)",
+            "import jinja2, tomlkit, yaml; print(jinja2.__version__, tomlkit.__version__, yaml.__version__)",
         ],
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert got.returncode == 0, (
-        f"installing the wheel did not bring Jinja2 and tomlkit with it: {got.stderr.strip()}"
+        f"installing the wheel did not bring Jinja2, tomlkit and PyYAML with it: {got.stderr.strip()}"
     )
 
 
