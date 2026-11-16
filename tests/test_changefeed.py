@@ -231,3 +231,60 @@ def test_a_filtered_changes_read_does_not_move_the_cursor(repo, clock):
     assert out.data["total"] == 0 and SN.read(repo, "agent-b").mark == start
     out = API.report(repo, {}, "agent-b")
     assert out.data["total"] == 1 and SN.read(repo, "agent-b").mark > start
+
+
+def test_mine_and_others_together_is_a_usage_error(repo):
+    from ddflow.api import changes as API
+
+    out = API.report(repo, {"mine": True, "others": True}, "agent-b")
+    assert out.exit == 1 and "not both" in out.reason
+    assert API.report(repo, {"scope": "x", "op": "mine"}, "agent-b").exit == 0
+
+
+# -- documented limits of slice 1: each is a strict xfail until B-rc-changes-polish fixes it --
+
+
+@pytest.mark.xfail(
+    strict=True, reason="B-rc-changes-polish: seen._name is lossy (a/b and a_b share a file)"
+)
+def test_polish_two_readers_whose_names_differ_only_in_punctuation_keep_separate_cursors(repo):
+    SN.advance(repo, "a/b", 5, ())
+    assert SN.read(repo, "a_b").fresh
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="B-rc-changes-polish: an event below the mark (a merged shard) is never delivered",
+)
+def test_polish_an_event_merged_in_below_the_mark_is_still_delivered(repo):
+    a, _b = _two(repo)
+    _rule(a, "r-one", enforcement="block")
+    found = CF.changes(a.read_all(), a.read_all()[-1].lamport, exclude_agent="agent-b")
+    assert [e.id for e in found] == ["r-one"]
+
+
+@pytest.mark.xfail(
+    strict=True, reason="B-rc-changes-polish: --weakening lists definitions only, not decisions"
+)
+def test_polish_a_decision_weakening_is_listed_for_the_operator(repo):
+    from ddflow.api import changes as API
+
+    a, _b = _two(repo)
+    a.append("decision.updated", "D1", {"title": "d", "weakening": "scope narrowed"})
+    assert API.report(repo, {"weakening": True}, "agent-b").data["total"] == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="B-rc-changes-polish: --limit advances the cursor past entries it did not show",
+)
+def test_polish_a_limited_read_leaves_the_unshown_entries_pending(repo, clock):
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    HD.push(repo, b, cfg, "agent-b")
+    _rule(a, "r-one", enforcement="block")
+    _rule(a, "r-two", enforcement="block")
+    API.report(repo, {"limit": 1}, "agent-b")
+    assert API.report(repo, {}, "agent-b").data["total"] == 1

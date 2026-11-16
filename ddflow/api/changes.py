@@ -108,6 +108,8 @@ def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
         **args,
         **{n: args.get(n) or scope == n for n in ("mine", "others", "ack", "weakening")},
     }
+    if args.get("mine") and args.get("others"):
+        return O.failed(KIND, "give --mine or --others, not both (they select opposite sets)")
     reader = log.agent_id
     events = log.read_all()
     limit = int(args.get("limit") or 0)
