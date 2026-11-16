@@ -511,8 +511,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=1a92fac7846c -->
-<details><summary>All 112 commands</summary>
+<!-- ddflow:begin README/commands sha=9974366ab292 -->
+<details><summary>All 113 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -614,6 +614,7 @@ needs a line written by hand here.
 | `ddflow constellation` | the manifest of sibling projects: list, add, edit, remove, history, sync |
 | `ddflow dispatch` | the dispatcher's plan: what to start now, in order, on which lane (advise only) |
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
+| `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
 | `ddflow lease` | the lease holders and how long each has been quiet (idle ones flagged); the holders of `lanes --coordinator` |
 | `ddflow restart` | soft upgrade: reload this MCP server's code and re-bind its tools, keeping the connection |
 | `ddflow kill` | hard upgrade: end this MCP server's process so your client respawns it fresh |
@@ -623,7 +624,7 @@ needs a line written by hand here.
 | `ddflow digest` | the operator queue: what waits on a person, as askable entries |
 | `ddflow pair` | a PERSON mints a one-time code for a named client with a role (`tokens redeem` spends it) |
 | `ddflow tokens` | see `ddflow tokens --help` |
-| `ddflow spawn` | plan how a caller starts a worker agent (harness, model, effort, permissions, budget): exact argv or native… |
+| `ddflow spawn` | plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run)… |
 | `ddflow stacks` | show the stack this repository resolves to and its build, smoke, lock-check and test commands |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
 | `ddflow watch` | wait for a job, a file line, a process or a gate, renewing your leases; exit 2 = not yet (resume with the… |
