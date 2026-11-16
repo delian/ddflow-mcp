@@ -42,6 +42,7 @@ def _prompt(repo: Path, harness: str, agent: str = "agent-b"):
 def test_prompt_hook_injects_one_fenced_line_for_an_injecting_harness(repo):
     a = EventLog(repo, "agent-a")
     _rule(a, "r-one")
+    (repo / ".ddflow" / "config.toml").write_text("[changes]\nmin_interval_s = 0\n", "utf-8")
     first = _prompt(repo, "claude")  # starts the reader's cursor: nothing to say yet
     assert "r-one" not in first.data["stdout"]
     _rule(a, "r-one", "def.updated")

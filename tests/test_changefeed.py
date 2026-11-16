@@ -288,3 +288,34 @@ def test_polish_a_limited_read_leaves_the_unshown_entries_pending(repo, clock):
     _rule(a, "r-two", enforcement="block")
     API.report(repo, {"limit": 1}, "agent-b")
     assert API.report(repo, {}, "agent-b").data["total"] == 1
+
+
+def test_a_retired_rule_is_binding_news_whatever_its_enforcement(repo):
+    a, _b = _two(repo)
+    ev = a.append(
+        "def.retired", "rule:r-one", {"kind": "rule", "id": "r-one", "reason": "obsolete"}
+    )
+    entry = CF.entry_of(ev)
+    assert entry is not None and entry.verb == "retired" and entry.binding
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="B-rc-changes-polish: a def.acked does not settle the earlier weakening entry",
+)
+def test_polish_an_acknowledged_weakening_stops_being_binding(repo):
+    a, _b = _two(repo)
+    w = a.append(
+        "def.updated", "rule:r-one", {"kind": "rule", "id": "r-one", "weakening": "lowered"}
+    )
+    a.append("def.acked", "rule:r-one", {"kind": "rule", "id": "r-one", "digest": "d"})
+    found = CF.changes(a.read_all(), 0)
+    assert [e.binding for e in found if e.lamport == w.lamport] == [False]
+
+
+def test_the_release_notes_do_not_promise_doors_slice_1_does_not_ship():
+    root = Path(__file__).resolve().parent.parent
+    note = (root / "ddflow/templates/upgrade/unreleased/knob_added.changes.enabled.toml").read_text(
+        "utf-8"
+    )
+    assert "follow in a later change" in note
