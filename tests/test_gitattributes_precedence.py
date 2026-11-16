@@ -46,6 +46,13 @@ def test_the_last_line_wins_in_git(tmp_path: Path) -> None:
 
 def test_this_repos_gitattributes_has_one_merge_attribute_per_path() -> None:
     assert MD.duplicate_merge_attributes(ROOT) == []
+    out = subprocess.run(
+        ["git", "-C", str(ROOT), "check-attr", "merge", "README.md"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.strip().endswith("pinsregen")  # the survivor is the pin driver, not merge=text
 
 
 def test_same_line_and_tab_separated_duplicates_are_flagged(tmp_path: Path) -> None:
@@ -80,3 +87,13 @@ def test_check_attributes_names_the_missing_driver_config_and_attribute(tmp_path
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def test_a_pin_file_without_the_driver_attribute_is_flagged(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "other.md merge=union\n")
+    (repo / ".ddflow").mkdir()
+    (repo / ".ddflow" / "pins.toml").write_text(
+        '[[pin]]\nname = "r"\nfiles = ["README.md"]\ncheck = ["true"]\nregen = ["true"]\n'
+    )
+    found = MD.check_attributes(repo, Config.load(repo))
+    assert any("no merge=pinsregen attribute for README.md" in f for f in found), found
