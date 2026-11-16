@@ -42,12 +42,13 @@ def write_shim(tree: Path) -> Path | None:
     # code first, then `runpy` runs `ddflow` without `-c` taking over argv[0]. The caller's
     # cwd is untouched and PYTHONPATH is never written (Bce40f8487c).
     script = (
-        "import runpy, sys; sys.path.insert(0, " + repr(str(tree)) +
-        '); runpy.run_module("ddflow", run_name="__main__")'
+        "import runpy, sys; sys.path.insert(0, "
+        + repr(str(tree))
+        + '); runpy.run_module("ddflow", run_name="__main__")'
     )
     body = (
         "#!/bin/sh\n# runs the ddflow code of the tree this file lives in\n"
-        f"exec {shlex.quote(sys.executable)} -P -c {shlex.quote(script)} \"$@\"\n"
+        f'exec {shlex.quote(sys.executable)} -P -c {shlex.quote(script)} "$@"\n'
     )
     try:
         if not shim.is_file() or shim.read_text() != body:
