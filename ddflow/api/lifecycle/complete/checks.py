@@ -44,7 +44,7 @@ def _phase_suite(repo: Path, cfg, log, st: State, it, agent: str) -> str:
     why = PS.missing(log.read_all(), st, phase, stands=_stands(repo, cfg, log))
     if not why or cfg.schedule.phase_full_suite != "run":
         return why
-    res = CI.run(repo, cfg, ref="HEAD", full=True)
+    res = CI.run(repo, cfg, ref="HEAD", full=True, klass="phase")
     if res.ok:
         log.append("cadence.ran", PS.CADENCE, {"result": "0", "evidence": {"note": "phase close"}})
         return ""
