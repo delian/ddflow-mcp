@@ -289,6 +289,12 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )
     L.release(log, item, note="completed")
     SF.settle(log, st, cfg, item)
+    try:  # the final report note is extra, never a failed completion (AM-final-report-note)
+        from ...services import session_note_report as FNR
+
+        FNR.record(repo, item, agent=agent)
+    except Exception:  # informational only
+        pass
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     extra.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
     extra.update(_refuted_extra(st, item))

@@ -1,0 +1,39 @@
+"""The agent's final report as a searchable session note (AM-final-report-note).
+
+When an agent completes or stops, the report it gave -- what was done, per-gate outcomes,
+open items, the ids it created -- is written as a session note on its session and item,
+redacted and size-capped, once per run, so `ddflow search --kind session` and `ddflow
+recall` can find it. It reuses the report text `ddflow report ITEM` already renders (see
+DX-agent-final-report-rounds); nothing here builds a second report."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..api import report as API_report
+from ..api._base import _load
+from ..core import outcome as O
+from ..services import sessions as S
+
+
+def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
+    """Write the report of ``item`` as a redacted, size-capped session note. `nothing` (and
+    no event) for a report that could not be rendered (a crashed agent with nothing to say);
+    a no-op when the run already recorded it."""
+    out = API_report.item_report(repo, item=item, agent=agent)
+    if out.exit:
+        return out
+    text = (out.data.get("text") or "").strip()
+    if not text:
+        return O.nothing("final.report", "no report text to record", id=item)
+    log, cfg, _st = _load(repo, agent)
+    sid, _how = S.resolve(log, session)
+    evs = log.read_all()
+    if any(
+        e.kind == "session.note" and e.subject == sid and (e.data or {}).get("item") == item
+        for e in evs
+    ):
+        return O.nothing("final.report", "already noted this run", id=item)
+    cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
+    S.note(log, cfg, sid, text[:cap], item=item)
+    return O.ok("final.report", id=item, session=sid, chars=min(len(text), cap))
