@@ -45,6 +45,7 @@ TOPICS: dict[str, str] = {
     "cli": "driving it from a terminal, a Makefile or CI, with no agent at all",
     "completion": "shell TAB completion for commands, options, values and ids (bash, zsh, fish)",
     "mcp": "driving it as an MCP server, and what to put in AGENTS.md / CLAUDE.md",
+    "tasks": "MCP Tasks: long calls answered with a task handle a client polls, and how to turn them on",
     "export": "project documents (roadmap, bugs, status, log, ...) generated from the log",
     "verify": "checking that a done task is really done, and what to do when it is not",
     "constellation": "the manifest of sibling projects: members with remote, role and trust",

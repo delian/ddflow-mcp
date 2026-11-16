@@ -102,7 +102,6 @@ def test_the_ci_run_hands_the_suite_its_owner_and_deadline(repo):
     assert f"{OW.DEADLINE_VAR}=" in res.output
 
 
-
 def test_the_deadline_ends_the_suite_with_the_reason(tmp_path):
     """A run past its overall deadline ends before its one slow test could, and says why."""
     env = _env({OW.OWNER_PID_VAR: str(os.getpid()), OW.DEADLINE_VAR: repr(time.monotonic() + 1)})
