@@ -887,8 +887,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=ca80260a4f74 -->
-<details><summary>All 830 knobs across 77 sections</summary>
+<!-- ddflow:begin README/knobs sha=9bc46793b06b -->
+<details><summary>All 846 knobs across 78 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -982,6 +982,7 @@ long default is left to `ddflow config --explain`.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
@@ -1205,6 +1206,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.fleet_items` | `5` |  |
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
+| `lanes.end_record` | `true` |  |
+| `lanes.end_model_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.watch_interval_s` | `5` |  |
 | `lanes.advise_max` | `10` |  |
 | `lanes.idle_s` | `1800` |  |
@@ -1265,6 +1268,8 @@ long default is left to `ddflow config --explain`.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.acquire` | `"declared"` | `declared` \| `lazy` |
+| `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
 | `locks.suggest_globs` | `true` |  |
 | `locks.suggest_history` | `30` |  |
@@ -1353,6 +1358,10 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `metrics.contention_threshold` | `3` |  |
+| `metrics.contention_backoff_min_s` | `7200` |  |
+| `metrics.contention_backoff_max_s` | `604800` |  |
+| `metrics.contention_phase` | `"B-hot-files"` |  |
 | `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
 | `naming.scope` | `"global"` | `global` \| `host` \| `family` |
 | `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
@@ -1701,6 +1710,13 @@ long default is left to `ddflow config --explain`.
 | `verify.lock_check_cmd` | `""` |  |
 | `verify.test_cmd` | `""` |  |
 | `wait.max_call_seconds` | `240` |  |
+| `wake.sink` | `""` |  |
+| `wake.inbox_agent` | `""` |  |
+| `wake.command` | `""` |  |
+| `wake.command_timeout_s` | `30.0` |  |
+| `wake.steer` | `""` |  |
+| `wake.max_payload_chars` | `2000` |  |
+| `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |
