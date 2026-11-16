@@ -44,8 +44,6 @@ def fire_on_event(cfg, log: Any, repo: Path, kind: str, subject: str) -> list[st
 def _already_woke(log: Any, agent: str, reason: str) -> bool:
     """Whether this run already woke ``agent`` for this event (the fired-at-write-time dedup)."""
     return any(
-        e.kind == "wake.sent"
-        and e.subject == agent
-        and (e.data or {}).get("reason") == reason
+        e.kind == "wake.sent" and e.subject == agent and (e.data or {}).get("reason") == reason
         for e in log.read_all()
     )
