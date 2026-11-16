@@ -44,6 +44,8 @@ _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
 MCP_NEXT_HINTS = ("off", "on", "1", "2", "3")
 #: `[mcp].output_schemas`.
 MCP_OUTPUT_SCHEMAS = ("off", "on")
+#: `[mcp].tasks`.
+MCP_TASKS = ("off", "auto")
 #: `[mcp].on_upgrade`.
 MCP_ON_UPGRADE = ("notify", "reexec", "off")
 #: A lane name of `[mcp].lane_tools` becomes part of a file name: no separators, and it starts
@@ -152,6 +154,31 @@ class McpConfig:
         doc="Whether a state-changing MCP result carries an advisory `next` field: up to 3 hints (and 400 bytes) of `{tool, why, args_hint}` naming what usually follows, from the result already computed (a claim points at `gate status`; `gate status` at the first open gate by kind, and at `merge` only once every gate carries an outcome; `merge` at `complete`; `complete` at `next`; `bug found` at its fix task; `next` at claiming the first ready item). `off` (default: whether hints save wrong calls was not measured); `on` is 3; `1`, `2` or `3` cap the count. A hint names a tool the connection's profile lists (a family action on a family profile, dropped when the profile does not list it); `why` is a fixed sentence, never record text. Advisory: the tool it names still checks the world. Read once at server start.",
         choices=MCP_NEXT_HINTS,
         strictest=("off", "no safety dimension; the unchanged result"),
+    )
+
+    tasks: str = knob(
+        "off",
+        doc='Whether a long operation (`ddflow_gate_run`, `ddflow_review`, `ddflow_job_run`) is answered with an MCP Task (extension `io.modelcontextprotocol/tasks`, stable at protocol revision 2026-07-28) instead of blocking: `resultType: "task"` with a `taskId`, `pollIntervalMs` and `ttlMs`, which the client polls with `tasks/get` and stops with `tasks/cancel`. `off` (default, r-safe-by-default: nothing changes until you choose): no task is ever returned and the server does not advertise the extension. `auto`: a task is returned ONLY to a client that declared the extension in the `_meta` of that very request on a 2026-07-28 connection; every other client, and every older revision, gets the plain result as before. The task id is the id of a detached ddflow job, so it survives a client reconnect and a server restart. Read per call.',
+        choices=MCP_TASKS,
+        strictest=("off", "no task is returned; the plain blocking result, as before"),
+    )
+
+    task_ttl_s: int = knob(
+        3600,
+        doc="How long, in seconds, a task id stays answerable by `tasks/get` (reported as `ttlMs`); past it the id is unknown. The job and its log stay in the event log and `ddflow job list`. Read per call.",
+        check=int_at_least(1),
+    )
+
+    task_poll_ms: int = knob(
+        2000,
+        doc="The `pollIntervalMs` a task asks its client to wait between `tasks/get` calls, in milliseconds. Read per call.",
+        check=int_at_least(100),
+    )
+
+    task_max: int = knob(
+        4,
+        doc="At most this many tasks still running per project at once; the next long call is answered with a plain error naming the cap rather than a task (r-bounded-everything). Read per call.",
+        check=int_at_least(1),
     )
 
     on_upgrade: str = knob(
