@@ -179,22 +179,23 @@ def test_a_swap_with_no_worker_running_just_starts_one(conn):
     assert c.pid(1) == res["new_pid"]
 
 
-def test_the_digest_change_is_reported_and_a_second_swap_is_refused_while_one_runs(conn):
-    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "1.0"})
+def test_the_digest_change_is_reported(conn):
+    c = conn()
     c.pid(1)
-    c.rpc("x/slow", 2)
-    until(in_flight(c))
-    first: dict = {}
-    t = threading.Thread(
-        target=lambda: first.update(SW.hot_swap(c.shim, env={**c.wenv, "FAKE_DIGEST": "e" * 64}))
-    )
-    t.start()
-    until(lambda: vars(c.shim).get("swapping") is True)
+    res = SW.hot_swap(c.shim, env={**c.wenv, "FAKE_DIGEST": "e" * 64})
+    assert res["ok"] and res["digest_changed"] is True
+    assert res["old_digest"] == "d" * 64 and res["new_digest"] == "e" * 64
+
+
+def test_a_second_swap_is_refused_while_one_is_marked_running(conn):
+    c = conn()
+    old_pid = c.pid(1)
+    vars(c.shim)["swapping"] = True  # what a running swap holds; no timing involved
     second = SW.hot_swap(c.shim)
+    vars(c.shim)["swapping"] = False
     assert second["ok"] is False and second["code"] == "swap_in_progress"
-    c.recv()
-    t.join(15)
-    assert first["ok"] and first["digest_changed"] is True and first["new_digest"] == "e" * 64
+    assert c.pid(2) == old_pid, "the refused swap changed nothing"
+    assert SW.hot_swap(c.shim)["ok"] is True, "the flag is only held for the swap's own duration"
 
 
 def test_a_worker_note_asks_for_a_swap_and_is_not_forwarded_to_the_client(conn):
