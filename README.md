@@ -887,8 +887,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=bddadf7d9497 -->
-<details><summary>All 871 knobs across 81 sections</summary>
+<!-- ddflow:begin README/knobs sha=2a48d984ddfb -->
+<details><summary>All 873 knobs across 81 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -939,6 +939,8 @@ long default is left to `ddflow config --explain`.
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
+| `baseline.single_flight` | `"on"` | `on` \| `off` |
+| `baseline.max_behind` | `150` |  |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
