@@ -20,6 +20,7 @@ from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import adopt as AD
 from ...services import cachettl as CTL
+from ...services import claudehooks as CH
 from ...services import cleanup as CL
 from ...services import configcompat as CC
 from ...services import embed as EMB
@@ -509,6 +510,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     problems += found
     notes += extra
     notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
+    notes += CH.hook_drift_lines(
+        repo, set(AD.adopted_agents(repo))
+    )  # stale or missing harness hooks
     notes += AD.adopt_notes(repo, cfg)
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)

@@ -17,6 +17,7 @@ from typing import Any
 from ...config import Config, csv_list
 from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
+from ...core.textcut import clip_lines
 from ...services.adopt import AGENT_TARGETS
 from ..vocabulary import sources
 
@@ -131,6 +132,27 @@ def _rule_answer(a: dict[str, Any], relations: tuple[str, ...]) -> Any:
     return _api().RuleDedupAnswer(rel, "" if rel == "new" else a[rel])
 
 
+#: `ddflow_configure` `defaults=true` prints the packaged `ddflow/templates/default.toml`,
+#: this ddflow's ~33 KB source file, past the 20 KB result ceiling (`r-surface-budget`): the
+#: MCP answer is cut to this many bytes on a line boundary and its end names the CLI call
+#: that prints the whole file (`ddflow config defaults` shares the read, but only the MCP
+#: result carries the byte ceiling).
+CONFIGURE_DEFAULTS_MAX_BYTES = 20_000
+
+
+def _cut_defaults(text: str) -> str:
+    """The packaged `default.toml` over MCP, cut to `CONFIGURE_DEFAULTS_MAX_BYTES` on a line
+    boundary, ending in how many lines were left out and the call that prints it whole."""
+
+    def footer(left_out: int) -> str:
+        return (
+            f"\n[...] {left_out} more line(s) not shown; `ddflow config defaults` "
+            "prints the whole file"
+        )
+
+    return clip_lines(text, CONFIGURE_DEFAULTS_MAX_BYTES, footer)
+
+
 def _configure_reported(repo, a, agent):
     """`ddflow_configure`, telling the operator when it changed the review budget."""
     from ...api.setup import report_budget_change
@@ -142,8 +164,23 @@ def _configure_reported(repo, a, agent):
         filter=a.get("filter", "") or "",
         explain=True,
         local=bool(a.get("local")),
+        defaults=bool(a.get("defaults")),
     )
-    return report_budget_change(repo, edit, _api().configure(repo, edit, agent=agent), agent=agent)
+    if edit.defaults and (edit.set or edit.append_toml):
+        # As the CLI refuses `defaults` beside the flags it cannot honour (`test_a_flag_...`),
+        # so over MCP the same combination is refused rather than having the `set`/`toml`
+        # silently dropped by `configure`'s `defaults` short-circuit.
+        return O.refused(
+            "config",
+            "`defaults` prints the packaged file instead of the knobs: give `set` or `toml` "
+            "without it",
+            rows=[],
+            text="",
+        )
+    out = report_budget_change(repo, edit, _api().configure(repo, edit, agent=agent), agent=agent)
+    if edit.defaults and out.exit == O.OK and isinstance(out.data.get("text"), str):
+        out.data["text"] = _cut_defaults(out.data["text"])
+    return out
 
 
 def _bisect(repo, a):

@@ -78,6 +78,28 @@ Example prompts: "cut the lane chains at 4 items" (`ddflow config lanes.chain_ma
 "stop docs/** from chaining items into one lane" (`ddflow config lanes.chain_exclude_globs
 '["docs/**"]'`), "show me the lane chains" (`ddflow dispatch`).
 
+## Release at enqueue and wake reasons
+
+When only machine gates remain, holding a lease while the integrator waits for the suite
+is hold-and-wait. Release at enqueue hands the item to the merge queue and frees the lane:
+
+    ddflow queue add ITEM --release       MCP: ddflow_queue action=add id=ITEM release=true
+    ddflow queue run                      the integrator: runs the machine gates left, merges, completes
+
+The release ends the lease and the lane may `ddflow next`; the integrator runs under the
+author identity recorded at release. Judgement gates (`lanes.release_gates`, default
+rubber_duck, critic, bug_hunt, dedupe) must be passed on the CURRENT tree or the release
+is refused (exit 3) with the reason; `lanes.release_machine_gates` (standards) plus ci and
+unit_tests are the integrator's own. A red run PARKS the entry with a resume brief and
+wakes the lane. `[lanes].release_mode` is `off` (never), `flag` (`--release` only) or
+`auto` (every eligible enqueue); `release_max` caps how many wait. The full reference is
+`docs/ddflow/lane-consolidation.md`.
+
+A wait wakes with a **reason** delivered through the lane inbox (one file per message,
+fenced as untrusted data): `ready`, `merge_offer`, `yield`, `message`; the most urgent
+(yield, then merge_offer, then ready, then message) is the wake reason. `ddflow wait`,
+`watch` and `heartbeat` all deliver through the one inbox door.
+
 ## Role packs
 
 `ddflow brief --role phase-closer|fixer|researcher|reviewer [--phase ID | --item ID]` prints the

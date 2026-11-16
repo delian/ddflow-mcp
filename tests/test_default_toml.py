@@ -333,6 +333,46 @@ def test_configure_prints_the_packaged_file(tmp_path):
     assert out.data["text"] == PACKAGED_DEFAULTS.read_text("utf-8")
 
 
+def _mcp_configure(repo: Path, **arguments) -> dict:
+    from ddflow.surfaces.mcp import Server
+
+    r = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_configure", "arguments": arguments},
+        }
+    )["result"]
+    assert not r.get("isError"), r
+    return r
+
+
+def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
+    """The packaged file (over the 20 KB result ceiling) is cut on a line boundary and its
+    end names the call that prints it whole; the CLI's read stays whole."""
+    whole = PACKAGED_DEFAULTS.read_text("utf-8")
+    text = _mcp_configure(_project(tmp_path), defaults=True)["content"][0]["text"]
+    assert text != whole  # the file is over the ceiling: the answer must be cut
+    assert len(text) < 20_000, len(text)
+    shown = text.split("[...]")[0].rstrip("\n")
+    assert shown and whole.startswith(shown)  # the file's own head, not a tail
+    assert whole[len(shown)] == "\n"  # cut on a line boundary: the kept head ends at a line end
+    assert len(shown) > 15_000  # near the budget, not a tiny slice
+    not_shown = text.split("[...] ", 1)[1].split(" more line(s) not shown", 1)[0]
+    assert not_shown.isdigit()
+    assert int(not_shown) == len(whole.splitlines()) - len(shown.splitlines())
+    assert "ddflow config defaults" in text
+
+
+def test_configure_defaults_with_set_is_refused_not_dropped(tmp_path):
+    """`defaults` prints the file instead of the knobs: a `set` beside it is refused (as the
+    CLI refuses the flags `defaults` cannot honour), never silently dropped."""
+    r = _mcp_configure(_project(tmp_path), defaults=True, set="lease.ttl_s", value="9")
+    assert r["_meta"]["exit"] == 3
+    assert "defaults" in r["content"][0]["text"] and "set" in r["content"][0]["text"]
+
+
 def test_write_is_refused_outside_the_tree_the_code_came_from(tmp_path):
     """Run from a worktree the `ddflow` on PATH is the primary's code: a write there would
     land in another agent's tree."""
