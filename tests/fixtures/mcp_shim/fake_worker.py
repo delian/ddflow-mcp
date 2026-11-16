@@ -6,6 +6,7 @@
 `nores:<method>` answers a request with `msg: null`, `badid:<method>` answers with an unknown frame
 id, `evilnote:<method>` sends a note that is an answer, `evilid:<method>` answers with another
 JSON-RPC id inside the message, `shapes` writes frames of the right kind and the wrong shape before every answer, `deaf` says hello and then never reads stdin again.
+`swap:<method>` sends the shim a swap-request note while serving that method.
 `FAKE_LOG` names a file that gets one line per started worker and per request (method only).
 """
 
@@ -15,7 +16,12 @@ import sys
 import threading
 import time
 
+sys.path.insert(
+    0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+)
+
 from ddflow.mcpshim import proto as WP
+from ddflow.mcpshim.swap import METHOD as SWAP_METHOD
 
 MODES = [m for m in os.environ.get("FAKE_MODE", "").split(",") if m]
 LOG = os.environ.get("FAKE_LOG", "")
@@ -53,6 +59,8 @@ def serve(frame):
                 {"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}},
             )
         )
+    if mode_for("swap", method):
+        send(WP.note(frame["id"], {"jsonrpc": "2.0", "method": SWAP_METHOD}))
     if "shapes" in MODES:
         with lock:
             for raw in (
@@ -104,7 +112,7 @@ def main():
         if frame is None:
             continue
         if frame["t"] == "hello":
-            hello = WP.worker_hello(digest="d" * 64, version="9.9.9")
+            hello = WP.worker_hello(digest=os.environ.get("FAKE_DIGEST", "d" * 64), version="9.9.9")
             if "proto99" in MODES:
                 hello["worker_proto"] = 99
             send(hello)
