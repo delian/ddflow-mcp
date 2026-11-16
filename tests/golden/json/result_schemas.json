@@ -2922,6 +2922,37 @@
   },
   "array_schema": null
  },
+ "ddflow_changes": {
+  "command": "changes",
+  "schema": "changes@1",
+  "shape": "object",
+  "payload": [
+   "entries",
+   "total",
+   "binding",
+   "reader"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "changes@1"
+    },
+    "entries": {},
+    "total": {},
+    "binding": {},
+    "reader": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_checkpoint": {
   "command": "checkpoint",
   "schema": "checkpoint@1",
@@ -3141,6 +3172,7 @@
   "schema": "lesson_show@1",
   "shape": "object",
   "payload": [
+   "id",
    "lesson",
    "corrections"
   ],
@@ -3150,8 +3182,91 @@
     "schema": {
      "const": "lesson_show@1"
     },
+    "id": {},
     "lesson": {},
     "corrections": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_pause": {
+  "command": "pause",
+  "schema": "pause@1",
+  "shape": "object",
+  "payload": [
+   "id",
+   "paused",
+   "sha",
+   "branch",
+   "worktree",
+   "committed",
+   "uncommitted",
+   "committed_count",
+   "uncommitted_count",
+   "not_committed",
+   "woke",
+   "wake"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "pause@1"
+    },
+    "id": {},
+    "paused": {},
+    "sha": {},
+    "branch": {},
+    "worktree": {},
+    "committed": {},
+    "uncommitted": {},
+    "committed_count": {},
+    "uncommitted_count": {},
+    "not_committed": {},
+    "woke": {},
+    "wake": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_stop": {
+  "command": "stop",
+  "schema": "stop@1",
+  "shape": "object",
+  "payload": [
+   "actions",
+   "completed",
+   "parked",
+   "paused",
+   "left",
+   "lost"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "stop@1"
+    },
+    "actions": {},
+    "completed": {},
+    "parked": {},
+    "paused": {},
+    "left": {},
+    "lost": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3627,7 +3742,9 @@
   "shape": "object",
   "payload": [
    "plan",
-   "text"
+   "text",
+   "refused",
+   "lane"
   ],
   "output_schema": {
    "type": "object",
@@ -3637,6 +3754,8 @@
     },
     "plan": {},
     "text": {},
+    "refused": {},
+    "lane": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
