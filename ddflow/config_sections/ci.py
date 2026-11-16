@@ -12,6 +12,8 @@ from ._docs import declare, int_between, knob
 CI_ON_MERGE_MODES = ("off", "fast", "full")
 #: `[ci].tests_scope`'s values.
 CI_TESTS_SCOPES = ("selected", "full")
+#: `[ci].suite_scope`'s values.
+CI_SUITE_SCOPES = ("auto", "off", "required")
 #: The bounds of `[ci].tail_chars` and `[ci].log_max_bytes`: a knob that sizes output is bounded
 #: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
 CI_TAIL_CHARS_RANGE = (100, 200_000)
@@ -126,6 +128,12 @@ class CiConfig:
         doc="Which tests `ddflow ci run` runs for ONE item (D-test-economy-r2), selected | full. selected (default) runs every non-test pre-push hook plus only the tests the change reaches (`ddflow tests --item`), records the scope, the selected count and the cut set in the gate evidence, and runs the whole suite instead when the selector says so (a hub, conftest, pyproject, the pre-commit config, an unknown file type, or no test reaches the change); full runs the whole suite. `ddflow ci run --full`, and the merge queue integrator (one run per batch) always run the whole suite; a ref that is no item (a bare sha) takes the same selection. Applies to the default pre-push command only: an explicit [ci].command runs as written.",
         choices=CI_TESTS_SCOPES,
         strictest=("full", "every item's ci run takes the whole suite"),
+    )
+    suite_scope: str = knob(
+        "auto",
+        doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and falls back to the process-group watcher where it is not. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
+        choices=CI_SUITE_SCOPES,
+        strictest=("auto", "systemd scope when available, never an unavailable run for its absence"),
     )
     always_tests: list[str] = knob(
         factory=lambda: [

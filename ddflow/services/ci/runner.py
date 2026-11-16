@@ -31,6 +31,7 @@ from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from . import suite_scope as SUITE_SCOPE
 from .owner_watchdog import owner_env
 from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
 from .scratch import merge_tree
@@ -634,17 +635,28 @@ def _execute(
     selected = scope is not None and scope.scope == "selected"
     used = _worker_log(scope) if scope is not None else (used if used is not None else {})
     cmd = _with_workers(cmd, cfg, used, "command", holding_suite=holding_suite)
+    suite = SUITE_SCOPE.plan(cfg, owner=_holder(tree, "HEAD"))
+    if suite.refusal:  # suite_scope=required with no systemd: refuse, never run uncontained
+        return (
+            Result(
+                "unavailable", command=cmd, reason=suite.refusal,
+                scope={"suite_scope": suite.evidence()},
+            ),
+            "",
+            0.0,
+        )
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite
         else nullcontext(cmd) as cmd
     ):
         return _run_stages(
-            cfg, tree, cmd, scope, budget, tick, used, selected, holding_suite, env_extra
+            cfg, tree, cmd, scope, budget, tick, used, selected, holding_suite, env_extra,
+            suite,
         )
 
 
-def _run_stages(
+def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite is the scope decision
     cfg: Config,
     tree: Path,
     cmd: str,
@@ -655,6 +667,7 @@ def _run_stages(
     selected,
     holding_suite=False,
     env_extra=None,
+    suite=None,
 ):
     """Returns ``(run, prefix, elapsed)`` on BOTH paths: the run that decided the verdict, the
     output emitted before it, and the run's own elapsed seconds summed across its stages
@@ -676,6 +689,7 @@ def _run_stages(
         check_installed=False,  # checked before the scratch worktree was made
         on_tick=on_tick,
         tick_s=tick_s,
+        suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).unit,
     )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
@@ -689,11 +703,12 @@ def _run_stages(
             _say_what_ran(scope, unran)
         return p, "", spent
     return _run_test_stages(
-        cfg, tree, scope, budget, used, tick, (p, spent), unran, holding_suite, env_extra
+        cfg, tree, scope, budget, used, tick, (p, spent), unran, holding_suite, env_extra,
+        suite,
     )
 
 
-def _run_test_stages(
+def _run_test_stages(  # noqa: PLR0913, PLR0917
     cfg: Config,
     tree: Path,
     scope,
@@ -704,6 +719,7 @@ def _run_test_stages(
     unran: set[str],
     holding_suite,
     env_extra=None,
+    suite=None,
 ):
     """Run the selected-then-always test stages after the hooks passed, and fold the verdict
     into ``scope``. Extracted from `_run_stages` so the stage fan-out stays under the
@@ -725,6 +741,7 @@ def _run_test_stages(
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
             tick_s=tick_s,
+            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).unit,
         )
         spent += p.elapsed_s
         scope.ok[label] = p.ran and p.code == 0
