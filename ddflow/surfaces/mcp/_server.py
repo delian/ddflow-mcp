@@ -22,6 +22,7 @@ from ...infra.log import EventLog
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
+from .. import mcp_tasks as _TASKS
 from .. import projectkinds as PK
 from .. import registry as _REGISTRY
 from ..mcp_protocol import SUPPORTED_PROTOCOLS
@@ -338,7 +339,7 @@ class Server(_Handlers):
         modern client would otherwise have learned from `initialize`. `resultType`, the
         identity in `_meta` and the cache hints are added by `_modernize`, like every
         modern result's."""
-        return protocol.discover(self._handshake_text())
+        return _TASKS.advertise(self.repo, protocol.discover(self._handshake_text()))
 
     def _dispatch(self, msg: dict[str, Any], *, modern: bool = False) -> dict[str, Any] | None:
         """Answer one JSON-RPC message: the method's own handler, else `method not found`.

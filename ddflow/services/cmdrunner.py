@@ -184,6 +184,9 @@ class CommandRun:
     waited_s: float = 0.0
     #: What the command cost (`infra.resources.Resources`); None when it never ran.
     resources: Any = None
+    #: The transient systemd USER scope the run was contained in (its unit name, or the
+    #: `[ci].suite_scope` mode / "process-group" when it ran uncontained: DX-ci-suite-cgroup-scope).
+    suite_scope: str = ""
 
     @property
     def ran(self) -> bool:
@@ -239,9 +242,12 @@ class CommandRunner:
         check_installed: bool = True,
         merge_stderr: bool = False,
         stdin_text: str | None = None,
+        suite_scope: str = "",
     ) -> CommandRun:
         """Run ``declared``; with ``merge_stderr`` its stderr is folded into ``out``, with
         ``stdin_text`` it is fed that text on stdin (the embedder's JSON request). Never raises for the command's own trouble.
+        ``suite_scope`` is the transient systemd USER scope's unit name (or "" for the process-group
+        watcher): the run is contained in it (DX-ci-suite-cgroup-scope).
 
         An ``on_tick`` that fails is the caller's trouble: the process group is killed and
         the run is unavailable with the error, as a command that could not run.
@@ -258,6 +264,7 @@ class CommandRunner:
             check_installed,
             merge_stderr,
             stdin_text,
+            suite_scope,
         )
         return self._clean(run)
 
@@ -319,6 +326,7 @@ class CommandRunner:
         check_installed: bool,
         merge_stderr: bool = False,
         stdin_text: str | None = None,
+        suite_scope: str = "",
     ) -> CommandRun:
         if check_installed and (
             missing := executable_missing(
@@ -328,7 +336,16 @@ class CommandRunner:
             return _unavailable(line, MISSING, f"{missing!r} is not installed", missing=missing)
         if self.slots is None:
             return self._run(
-                line, cwd, env, timeout_s, on_tick, tick_s, 0.0, merge_stderr, stdin_text
+                line,
+                cwd,
+                env,
+                timeout_s,
+                on_tick,
+                tick_s,
+                0.0,
+                merge_stderr,
+                stdin_text,
+                suite_scope,
             )
         try:
             with self.slots.hold(self.slot_limit, self.slot_wait_s) as slot:
@@ -342,6 +359,7 @@ class CommandRunner:
                     slot.waited_s,
                     merge_stderr,
                     stdin_text,
+                    suite_scope,
                 )
         except SlotsTimeout as exc:
             return _unavailable(line, BUSY, str(exc))
@@ -357,6 +375,7 @@ class CommandRunner:
         waited_s: float,
         merge_stderr: bool = False,
         stdin_text: str | None = None,
+        suite_scope: str = "",
     ) -> CommandRun:
         ticking = on_tick is not None and tick_s > 0
         try:
@@ -369,6 +388,7 @@ class CommandRunner:
                 tick_s=tick_s if ticking else 0,
                 merge_stderr=merge_stderr,
                 stdin_text=stdin_text,
+                scope=suite_scope or None,
             )
         except (OSError, ValueError) as exc:  # the keep-alive tick failed; the command is killed
             return _unavailable(line, COULD_NOT_RUN, f"could not execute: {exc}")
@@ -379,7 +399,14 @@ class CommandRunner:
             )
         if p.could_not_run:
             return _unavailable(line, COULD_NOT_RUN, f"could not execute: {p.err}")
-        run = CommandRun("ran", line, code=p.code, elapsed_s=p.elapsed_s, waited_s=waited_s)
+        run = CommandRun(
+            "ran",
+            line,
+            code=p.code,
+            elapsed_s=p.elapsed_s,
+            waited_s=waited_s,
+            suite_scope=suite_scope,
+        )
         # POSIX reserves 127 for "command not found" and 126 for "found but not
         # executable"; the shell says so on stderr. A suite that chose to exit 127 does not.
         if p.code in (126, 127) and looks_like_not_found(p.err):

@@ -1538,8 +1538,8 @@
   
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
-                import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update,
-                upgrade, verify, viewers, workflow. Omit for the overview.
+                import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, tasks,
+                update, upgrade, verify, viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -2096,12 +2096,12 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch, suitewaste or killed
+                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention
     item                  with retro: the item id
   
   options:
@@ -2110,6 +2110,7 @@
     --since SINCE         only since a duration back (7d, 12h) or a date YYYY-MM-DD
     --group-by GROUP_BY   group outcome rates by gate (default), reviewer, agent, kind or phase;
                           stages: phase, kind, size, agent
+    --trigger             with contention: file the research task for each due signature
   
   '''
 # ---

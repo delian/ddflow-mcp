@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=0a30904cfdbf -->
-<details><summary>All 827 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=bbc265c886b1 -->
+<details><summary>All 858 knobs across 79 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -980,6 +980,7 @@ long default is left to `ddflow config --explain`.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
@@ -1260,6 +1261,8 @@ long default is left to `ddflow config --explain`.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.acquire` | `"declared"` | `declared` \| `lazy` |
+| `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
 | `locks.suggest_globs` | `true` |  |
 | `locks.suggest_history` | `30` |  |
@@ -1309,6 +1312,10 @@ long default is left to `ddflow config --explain`.
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
+| `mcp.tasks` | `"off"` | `off` \| `auto` |
+| `mcp.task_ttl_s` | `3600` |  |
+| `mcp.task_poll_ms` | `2000` |  |
+| `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
@@ -1348,6 +1355,10 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `metrics.contention_threshold` | `3` |  |
+| `metrics.contention_backoff_min_s` | `7200` |  |
+| `metrics.contention_backoff_max_s` | `604800` |  |
+| `metrics.contention_phase` | `"B-hot-files"` |  |
 | `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
 | `naming.scope` | `"global"` | `global` \| `host` \| `family` |
 | `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
@@ -1465,6 +1476,15 @@ long default is left to `ddflow config --explain`.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `regen.conflict_class` | `"report"` | `regenerate` \| `report` \| `block` |
+| `regen.recipe_classes` | `[]` |  |
+| `regen.stale_status` | `"warn"` | `off` \| `warn` \| `classify` |
+| `regen.main_red_exempt` | `false` |  |
+| `regen.auto_commit` | `"off"` | `off` \| `propose` \| `commit` |
+| `regen.data_only` | `"additions"` | `additions` \| `any` |
+| `regen.max_regens_per_day` | `10` |  |
+| `regen.max_regens_per_sha` | `1` |  |
+| `regen.max_diff_lines` | `2000` |  |
 | `reinstruct.enabled` | `true` |  |
 | `reinstruct.every_calls` | `12` |  |
 | `reinstruct.every_seconds` | `240` |  |
@@ -1505,6 +1525,10 @@ long default is left to `ddflow config --explain`.
 | `rules.max_size_bytes` | `50000` |  |
 | `rules.tags_allowed` | `[]` |  |
 | `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
+| `safeguards.default_trigger` | `"session_start"` |  |
+| `safeguards.max_text_chars` | `600` |  |
+| `safeguards.door_max_chars` | `2000` |  |
+| `safeguards.agent_actions` | `["inject", "consult", "require_ack"]` |  |
 | `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
 | `schedule.max_parallel_tasks` | `4` |  |
 | `schedule.max_parallel_min` | `2` |  |
@@ -1696,6 +1720,13 @@ long default is left to `ddflow config --explain`.
 | `verify.lock_check_cmd` | `""` |  |
 | `verify.test_cmd` | `""` |  |
 | `wait.max_call_seconds` | `240` |  |
+| `wake.sink` | `""` |  |
+| `wake.inbox_agent` | `""` |  |
+| `wake.command` | `""` |  |
+| `wake.command_timeout_s` | `30.0` |  |
+| `wake.steer` | `""` |  |
+| `wake.max_payload_chars` | `2000` |  |
+| `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |

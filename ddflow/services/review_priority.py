@@ -1,14 +1,17 @@
 """Ordered reviewer priority and failover (DX-reviewer-failover).
 
-Reviewers of a gate that carry a priority (a `priority` field, a name in
-`[review].priority_default`, or a per-gate order in `[review].gate_order`) form a CHAIN:
+Reviewers that a NAME LIST places in the failover order -- a name in
+`[review].priority_default`, or a per-gate order in `[review].gate_order` -- form a CHAIN:
 they are tried in order and the first that ANSWERS is the review. A reviewer that is
 unavailable (transport error, HTTP 401/403/429/5xx, quota, a key reported as leaked, a
 missing key, a timeout) is put on a cool-down and the next one is tried; once every
 reviewer of the chain has failed the chain is tried again after the cool-down. A reviewer
-that answered REVIEWED -- findings or not -- is never failed over. Reviewers with no
-priority run as before (all of them). One engine: a lane's model fallback calls
-`run_chain` with its own `call`.
+that answered REVIEWED -- findings or not -- is never failed over. A reviewer's `priority`
+FIELD does not place it in the chain -- that field only orders the gate's pool WITHIN its
+cross-family tier (`_order_cross_family_first`). A reviewer no name list places runs as
+before (all of them). A `gate_order` entry for a gate names it exactly: only those named
+reviewers run for that gate (the caller drops the rest). One engine: a lane's model
+fallback calls `run_chain` with its own `call`.
 
 Pure apart from the cool-down file, which lives in the machine-local layer."""
 
@@ -61,17 +64,18 @@ def parse_gate_order(entries: list[str] | None) -> dict[str, list[str]]:
 def order(
     revs: list[Reviewer], gate: str, *, default: list[str], gate_order: dict[str, list[str]]
 ) -> tuple[list[Reviewer], list[Reviewer]]:
-    """(chain in try order, the rest). The gate's own list wins; else a reviewer's
-    `priority` field (lower first), then its place in the project default."""
+    """(chain in try order, the rest). The gate's own list wins; else the project default
+    (`[review].priority_default`), a reviewer-NAME list in try order. A reviewer joins the
+    chain only when a name list names it; a reviewer's `priority` field never enters the
+    chain -- it only orders the gate's pool within its cross-family tier
+    (`_order_cross_family_first`)."""
     explicit = gate_order.get(gate)
     if explicit:
         chain = [r for n in explicit for r in revs if r.name == n]
     else:
         pos = {n: i for i, n in enumerate(default)}
-        mine = [r for r in revs if r.priority is not None or r.name in pos]
-        chain = sorted(
-            mine, key=lambda r: (0, r.priority) if r.priority is not None else (1, pos[r.name])
-        )
+        mine = [r for r in revs if r.name in pos]
+        chain = sorted(mine, key=lambda r: pos[r.name])
     names = {r.name for r in chain}
     return chain, [r for r in revs if r.name not in names]
 

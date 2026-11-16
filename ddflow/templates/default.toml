@@ -108,6 +108,7 @@ suite_queue_grace_s = 120
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+suite_scope = "auto"
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -438,6 +439,8 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+acquire = "declared"
+hot_files = []
 undeclared_write = "warn"
 suggest_globs = true
 suggest_history = 30
@@ -493,6 +496,10 @@ profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
 next_hints = "off"
+tasks = "off"
+task_ttl_s = 3600
+task_poll_ms = 2000
+task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
@@ -540,6 +547,10 @@ lock_falsifier_conflict_pct = 5
 lock_falsifier_red_main_pct = 10
 lock_revert_key = "locks.mode"
 lock_revert_value = "strict"
+contention_threshold = 3
+contention_backoff_min_s = 7200
+contention_backoff_max_s = 604800
+contention_phase = "B-hot-files"
 
 [naming]
 template = "{role}-{family}-{host}-{rand}"
@@ -685,6 +696,17 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 
+[regen]
+conflict_class = "report"
+recipe_classes = []
+stale_status = "warn"
+main_red_exempt = false
+auto_commit = "off"
+data_only = "additions"
+max_regens_per_day = 10
+max_regens_per_sha = 1
+max_diff_lines = 2000
+
 [reinstruct]
 enabled = true
 every_calls = 12
@@ -736,6 +758,12 @@ max_rules = 200
 max_size_bytes = 50000
 tags_allowed = []
 scopes_allowed = ["project", "phase", "task"]
+
+[safeguards]
+default_trigger = "session_start"
+max_text_chars = 600
+door_max_chars = 2000
+agent_actions = ["inject", "consult", "require_ack"]
 
 [schedule]
 parallel = "auto"
@@ -957,6 +985,15 @@ test_cmd = ""
 
 [wait]
 max_call_seconds = 240
+
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+command_timeout_s = 30.0
+steer = ""
+max_payload_chars = 2000
+subscriptions = {}
 
 [waves]
 auto_stamp = true
