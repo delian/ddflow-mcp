@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=15796fa0c3d5 -->
-<details><summary>All 815 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=f7d469b8a70c -->
+<details><summary>All 823 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1157,6 +1157,7 @@ long default is left to `ddflow config --explain`.
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
+| `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
 | `ids.bug` | `"{prefix}{hash}"` |  |
 | `ids.lesson` | `"{prefix}{hash}"` |  |
 | `ids.research` | `"{prefix}{hash}"` |  |
@@ -1278,6 +1279,9 @@ long default is left to `ddflow config --explain`.
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.checkpoint_push` | `false` |  |
+| `log.checkpoint_push_main` | `false` |  |
+| `log.checkpoint_remote` | `"origin"` |  |
 | `log.pre_push_events` | `"warn"` | `warn` \| `block` \| `off` |
 | `log.snapshot` | `false` |  |
 | `log.snapshot_min_events` | `5000` |  |
@@ -1488,6 +1492,10 @@ long default is left to `ddflow config --explain`.
 | `review.chunk_max_tokens` | `0` |  |
 | `review.split_rounds` | `2` |  |
 | `review.degraded_cooldown_s` | `3600` |  |
+| `review.priority_default` | `[]` |  |
+| `review.gate_order` | `[]` |  |
+| `review.failover_cooldown_s` | `300` |  |
+| `review.failover_retries` | `1` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |
