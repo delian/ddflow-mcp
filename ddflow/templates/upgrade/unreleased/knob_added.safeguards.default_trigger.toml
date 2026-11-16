@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "safeguards.default_trigger"
+new = '"session_start"'
+why = "The trigger a safeguard gets when filed without one (P-safeguards.model)."
+impact = "additive"
