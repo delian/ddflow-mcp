@@ -513,6 +513,8 @@ announce_list_changed = true
 tools_list_ttl_ms = 30000
 observe_timeout_s = 10.0
 observe_silent_sessions = 2
+observe_cache_rows = 64
+observe_cache_days = 90
 
 [memory]
 max_chars = 280
