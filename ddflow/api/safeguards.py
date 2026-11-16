@@ -77,15 +77,17 @@ def _prepare(
 ) -> tuple[dict[str, Any], str]:
     """``fields`` with the default trigger and the enforcement note filled in, or why not.
     ``whole`` is the record as it would stand (the stored fields under ``fields``)."""
-    cfg = _load(repo, agent)[1].safeguards
+    config = _load(repo, agent)[1]
     out = dict(fields)
     merged = {**whole, **fields}
     if not merged.get("trigger"):
-        out["trigger"] = merged["trigger"] = cfg.default_trigger
-    if why := S.text_problem(str(merged.get("text") or ""), cfg.max_text_chars):
+        out["trigger"] = merged["trigger"] = config.safeguards.default_trigger
+    if why := S.text_problem(str(merged.get("text") or ""), config.safeguards.max_text_chars):
         return {}, why
     action = str(merged.get("action") or "inject")
-    if ID.agent_marker(agent) and (why := S.agent_action_problem(action, cfg.agent_actions)):
+    if ID.agent_marker(agent) and (
+        why := S.agent_action_problem(action, config.safeguards.agent_actions)
+    ):
         return {}, why
     out["enforce_note"] = S.enforcement_note(str(merged["trigger"]), action, door_levels())
     return out, ""
@@ -166,3 +168,9 @@ def build() -> K.RecordKind:
 def install() -> K.RecordKind:
     """Declare the kind (once; `api.records` calls this when it is imported)."""
     return K.KINDS.get(NAME) or K.declare(build())
+
+
+def door_text(repo: Path, safeguards: list[Mapping[str, Any]], *, agent: str = "") -> str:
+    """The text a door injects for ``safeguards`` (each a record's fields), cut to
+    `[safeguards] door_max_chars` with the count of what was left out stated."""
+    return S.door_text(safeguards, _load(repo, agent)[1].safeguards.door_max_chars)

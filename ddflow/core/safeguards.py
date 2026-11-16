@@ -155,3 +155,21 @@ def text_problem(text: str, limit: int) -> str:
             "(`[safeguards] max_text_chars`); put the detail in the rule it cites"
         )
     return ""
+
+
+def door_text(safeguards: Iterable[Mapping[str, Any]], limit: int) -> str:
+    """One line per safeguard (``title: text``), whole lines only, in at most ``limit``
+    characters; what does not fit is counted in a closing line, never dropped silently."""
+    lines = [
+        f"- {g.get('title', '')}: {g.get('text', '')}".rstrip(": ").rstrip() for g in safeguards
+    ]
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) + 1 > limit:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    if len(kept) < len(lines):
+        kept.append(f"({len(lines) - len(kept)} more safeguard(s) cut at {limit} characters)")
+    return "\n".join(kept)

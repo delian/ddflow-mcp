@@ -94,3 +94,19 @@ def test_an_agent_files_only_the_allowed_actions(repo, kind, monkeypatch):
     refused = R.record_add(repo, kind, "s1", {**OK, "action": "refuse"}, agent="worker-1")
     assert refused.exit != 0 and "agent may file only" in refused.reason
     assert R.record_add(repo, kind, "s2", OK, agent="worker-1").exit == 0
+
+
+def test_a_door_injects_whole_lines_within_the_cap_and_counts_the_rest():
+    gs = [{"title": f"s{i}", "text": "x" * 20} for i in range(5)]
+    out = S.door_text(gs, 60)
+    assert out.splitlines()[0].startswith("- s0: x")
+    assert "more safeguard(s) cut at 60 characters" in out
+    assert len(out.splitlines()) == 3  # two kept, one count line
+    assert S.door_text(gs, 10_000).count("\n") == 4
+
+
+def test_door_text_reads_the_knob(repo):
+    import ddflow.api.safeguards as A
+
+    out = A.door_text(repo, [{"title": "a", "text": "b"}])
+    assert out == "- a: b"
