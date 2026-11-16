@@ -22,6 +22,7 @@ import threading
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from . import announce as AN
 from . import proto as WP
 from .child import Worker
 from .wire import log
@@ -107,4 +108,5 @@ def _swap(shim: Shim, argv: list[str], env: Mapping[str, str] | None) -> dict[st
             result["drained"], result["killed"] = False, True
             log("swap: the old worker did not drain in time and was killed")
         old.reap()
+    AN.of(shim).on_swap(result)  # tell the client, if the interface changed
     return result

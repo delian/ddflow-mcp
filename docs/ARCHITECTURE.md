@@ -310,8 +310,10 @@ the exemptions are the shrink-only baseline `tests/guard_baselines/file_size_bas
 the files over the limit. The per-area `MAX_*_LINES` caps in the layout tests are line caps
 with their own reasons and stay.
 
-**Dependencies.** Two runtime dependencies, both pure Python: **Jinja2** (the prompt and
-export templates) and **tomlkit** (config write-back that keeps comments and layout),
+**Dependencies.** Three runtime dependencies: **Jinja2** (the prompt and
+export templates), **tomlkit** (config write-back that keeps comments and layout) and
+**PyYAML** (skills only: SKILL.md front matter, sync sidecars; imported lazily inside the
+functions that need it, D-unify-deps-r2),
 declared in `pyproject.toml` and decided in `docs/ddflow/decisions/unify.md` (D-unify 1).
 Everything else is an optional extra. Each is to be imported in exactly one adapter module
 (`importlinter-extras-one-adapter` enforces it) with a standard-library fallback; two adapters

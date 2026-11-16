@@ -34,12 +34,19 @@ merge main once (`ddflow sync`) and run the gate again. A sha with no complete r
 judged by running the failing tests on it, and (`[baseline].measure = auto`) ONE detached
 run records it: the unit_tests command whole on a scratch checkout, then each failure
 again apart from the suite. A failure that passes apart from the suite failed under load:
-it is recorded `flaky`, never baseline-red.
+it is recorded `flaky`, never baseline-red. Only ONE such run is alive per project
+(`[baseline].single_flight`), and a gate whose sha has no record reads the newest record of an
+ancestor at most `[baseline].max_behind` commits back (150), comparing test ids by name: red
+there and red now is baseline-red, red now and not red there is new. The gate evidence names
+that ancestor and how far behind it was. A sha further behind its branch tip than that is not
+measured.
 
 Ask the agent in plain words, or run the command:
 
 - "Stop judging failures against the recorded base; compare with main's tip": `ddflow config baseline.source off`
 - "Never start a baseline run from a gate": `ddflow config baseline.measure off`
+- "One baseline run at a time" (default) or one per sha: `ddflow config baseline.single_flight off`
+- "Accept a baseline up to N commits old" (0 = exact sha only): `ddflow config baseline.max_behind 150`
 - Over MCP: `ddflow_configure` with the same key and value.
 
 ## Proving a gate can fail

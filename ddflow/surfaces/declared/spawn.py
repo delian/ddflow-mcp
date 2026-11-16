@@ -18,6 +18,10 @@ def _call(repo, a, agent):
     return importlib.import_module("ddflow.api.spawn").spawn(
         repo,
         plan=bool(a.get("plan")),
+        run=bool(a.get("run")),
+        verb=a.get("verb") or "",
+        lane=a.get("lane") or "",
+        template=a.get("template") or "",
         worker=a.get("worker") or "",
         master=a.get("master") or "auto",
         model=a.get("model") or "",
@@ -42,7 +46,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("spawn",),
-        summary="plan how a caller starts a worker agent (harness, model, effort, permissions, budget): exact argv or native call; starts nothing",
+        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it",
         tool="ddflow_spawn",
         family="ddflow_admin",
         action="spawn",
@@ -53,21 +57,46 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
-            "Plan (plan=true) a worker agent for a caller; starts nothing. Returns route "
-            "(native|process|manual), mode (spawn: ddflow could run it here; instruct: the "
-            "caller is an agent or ddflow is remote) and, to run, the agent_action envelope: "
-            "argv, cwd, expected outcome and the ddflow_session note call that records the "
-            "result as agent_reported. Refusals name the next call; unknown facts are listed "
-            "unverified. Exit 3: refused."
+            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status with "
+            "lane reads one. A plan starts nothing: it returns route (native|process|manual), mode "
+            "and the agent_action envelope. A run starts one approved-template worker detached from "
+            "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "
+            "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
         ),
         call=_call,
-        payload=("plan", "text"),
+        payload=("plan", "text", "refused", "lane"),
         render=_text,
         params=(
-            Param("plan", type="boolean", help="Plan only (the only mode: no worker is started)."),
+            Param("plan", type="boolean", help="Plan a worker (starts nothing)."),
+            Param(
+                "run",
+                type="boolean",
+                help="Start a worker from template + item, detached.",
+            ),
+            Param(
+                "verb",
+                help="status: read a started lane.",
+                cli_help="`status <lane>`: read a lane started with --run",
+                positional=True,
+                nargs="?",
+                choices=("status",),
+                default=None,
+            ),
+            Param(
+                "lane",
+                help="Lane id a run returned.",
+                cli_help="with status: the lane id a run returned",
+                positional=True,
+                nargs="?",
+                default=None,
+            ),
+            Param(
+                "template",
+                help="With run: the approved lane template.",
+                default="",
+            ),
             Param(
                 "worker",
-                required=True,
                 help="Worker harness id (ddflow harness list).",
                 cli_help="the worker's harness id (ddflow harness list)",
             ),

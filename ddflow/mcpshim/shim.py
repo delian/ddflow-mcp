@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from . import announce as A
 from . import proto as WP
 from . import snapshot as S
 from . import swap as SW
@@ -149,7 +150,7 @@ class Shim:
         if msg is None:
             return
         try:
-            self.route(msg)
+            A.of(self).intercept(msg) or self.route(msg)  # (a listen is answered there)
         except Exception as exc:  # the caller is owed an answer: say what kind, never what
             log(f"internal error ({type(exc).__name__})")
             if "id" in msg:
