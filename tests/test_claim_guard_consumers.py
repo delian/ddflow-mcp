@@ -22,9 +22,7 @@ CONSUMER_ORDERS = {
 
 
 def _ctx():
-    return G.ClaimContext(
-        repo=None, cfg=None, events=[], st=None, item="T1", want=None, me="a"
-    )
+    return G.ClaimContext(repo=None, cfg=None, events=[], st=None, item="T1", want=None, me="a")
 
 
 def test_every_consumer_seam_is_registered_by_convention():
