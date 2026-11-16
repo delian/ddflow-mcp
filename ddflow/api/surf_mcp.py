@@ -93,20 +93,17 @@ def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> Non
 def observe_agent(repo: Path, info: dict[str, Any]) -> AG.Detection | None:
     """Resolve which agent connected (clientInfo, environment markers, process ancestry) and record
     it once as an observation in `.ddflow/local/agents_seen.jsonl` (`[agents].detect`). Never proof of
-    onboarding. Best effort: None when off or unreadable."""
-    try:
-        cfg = Config.load(repo).agents
-        if not cfg.detect:
-            return None
-        det = AG.resolve(
-            client=info,
-            environ=os.environ,
-            processes=AG.ancestry_names(os.getppid(), cfg.detect_process_depth),
-        )
-        AG.observe(repo, det, max_rows=cfg.detect_max_rows)
-        return det
-    except Exception:
+    onboarding. None when off."""
+    cfg = Config.load(repo).agents  # the caller (`_learn_client`) never lets a failure out
+    if not cfg.detect:
         return None
+    det = AG.resolve(
+        client=info,
+        environ=os.environ,
+        processes=AG.ancestry_names(os.getppid(), cfg.detect_process_depth),
+    )
+    AG.observe(repo, det, max_rows=cfg.detect_max_rows)
+    return det
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:

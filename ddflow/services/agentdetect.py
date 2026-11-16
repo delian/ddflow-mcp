@@ -164,7 +164,7 @@ def observe(repo: Path, det: Detection, *, max_rows: int) -> bool:
         if len(rows) < max_rows:
             fsio.append_line(path, line)
         else:  # at the cap: drop the oldest rows to make room
-            path.write_text("\n".join([*rows, line][-max_rows:]) + "\n", encoding="utf-8")
+            fsio.atomic_write(path, "\n".join([*rows, line][-max_rows:]) + "\n")
     return True
 
 
