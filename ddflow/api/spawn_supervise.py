@@ -139,9 +139,9 @@ def supervise(repo: Path, lane: str) -> int:
         signals.append("operator_stopped")
         driver.stop(handle, cfg.lanes.stop_grace_s)
 
-    if early_term:  # stopped while the agent was starting
-        stop("sigterm")
     signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
+    if early_term:  # stopped while the agent was starting (checked AFTER the handler is in place)
+        stop("sigterm")
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
     verdict = BS.enforce(
         tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",

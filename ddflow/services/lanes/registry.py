@@ -103,10 +103,12 @@ def read(repo: Path | str, lane: str) -> Entry | None:
         return None
     p = path(repo, lane)
     try:
-        if p.stat().st_size > MAX_ENTRY_BYTES:
+        with p.open("rb") as f:
+            data = f.read(MAX_ENTRY_BYTES + 1)  # a hard bound on the read itself
+        if len(data) > MAX_ENTRY_BYTES:
             return None
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
         return None
     if not isinstance(raw, dict) or raw.get("lane") != lane:
         return None
