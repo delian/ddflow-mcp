@@ -41,8 +41,9 @@ def test_shipped_descriptors_still_load_with_v2_not_verified():
     for h in shipped:
         if h.id not in V2_DECLARED:
             assert h.detect is None and h.headless is None and h.autonomy is None
-        if h.id not in ACP_DECLARED:  # [acp] is the one reserved section a shipped descriptor fills
-            assert h.reserved == {}
+        filled = set(h.reserved) - {"spawn"}  # [spawn] is filled by P-spawn.facts (its own test)
+        if h.id not in ACP_DECLARED:  # [acp] is the one other reserved section a shipped one fills
+            assert filled == set()
 
 
 def test_a_shipped_v2_section_keeps_its_values_and_its_source():
