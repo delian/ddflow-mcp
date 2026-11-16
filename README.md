@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=861eddc5c24e -->
-<details><summary>All 840 knobs across 77 sections</summary>
+<!-- ddflow:begin README/knobs sha=005d3aa2c579 -->
+<details><summary>All 844 knobs across 78 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1512,6 +1512,10 @@ long default is left to `ddflow config --explain`.
 | `rules.max_size_bytes` | `50000` |  |
 | `rules.tags_allowed` | `[]` |  |
 | `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
+| `safeguards.default_trigger` | `"session_start"` |  |
+| `safeguards.max_text_chars` | `600` |  |
+| `safeguards.door_max_chars` | `2000` |  |
+| `safeguards.agent_actions` | `["inject", "consult", "require_ack"]` |  |
 | `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
 | `schedule.max_parallel_tasks` | `4` |  |
 | `schedule.max_parallel_min` | `2` |  |
