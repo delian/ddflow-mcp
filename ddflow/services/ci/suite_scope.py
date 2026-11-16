@@ -66,10 +66,20 @@ def resolve_and_wrap(command: str, timeout_s: float | None, unit_name: str = "")
 
 
 def systemd_available() -> bool:
-    """Can a systemd USER scope run here? `systemd-run` on PATH AND the user manager reachable
-    (`$XDG_RUNTIME_DIR`, the socket `systemd-run --user` speaks over). Two-sided, not merely
-    installed: a scope run able is the honest "auto"."""
-    return shutil.which(SYSTEMD_RUN) is not None and bool(os.environ.get("XDG_RUNTIME_DIR"))
+    """Can a systemd USER scope RUN here, not merely resolve: `systemd-run` on PATH and a live
+    user bus that `systemd-run --user` can actually speak over. A host with `systemd-run`
+    installed but no user manager (a container, an SSH session whose `$XDG_RUNTIME_DIR` is
+    stale) must NOT take a scope in `auto` mode: the run would name the scope then fail its
+    whole suite instead of falling back (rubber_duck #1). A probe `true` proves the user
+    manager can run a transient scope, which is exactly the capability the wrapper needs."""
+    if shutil.which(SYSTEMD_RUN) is None:
+        return False
+    probe_unit = f"ddflow-probe-{unit('ci')}"
+    probe = _proc.capture(
+        [SYSTEMD_RUN, "--user", "--scope", "--quiet", f"--unit={probe_unit}", "--", "true"],
+        timeout=_proc.TIMEOUTS["probe"],
+    )
+    return probe.ran and probe.returncode == 0
 
 
 def resolve(cfg: Any, *, owner: str = "ci") -> str:
