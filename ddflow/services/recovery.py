@@ -168,6 +168,8 @@ def _one_safe(repo, log, agent, a, L, MQ) -> dict:
         return _requeue(repo, agent, a, MQ)
     if a.evidence.get("effect") == "repair_base_ref":
         return _repair_base_ref(repo, a)
+    if a.evidence.get("effect") == "abandon_stale_backlog":
+        return _abandon_stale_backlog(repo, agent, a)
     return {
         "item": a.item,
         "applied": False,
@@ -202,6 +204,50 @@ def _repair_base_ref(repo: Path, a) -> dict:
         return {"item": a.item, "applied": True, "note": a.reason}
     except Exception as e:
         return {"item": a.item, "applied": False, "note": f"failed: {e!r}"}
+
+
+#: Where a salvage patch is written before a stale-backlog abandon (DX-orphan-auto-abandon):
+#: the record that dirty uncommitted work was preserved before the tree is disposed.
+SALVAGE_DIR = "salvage"
+
+
+def _salvage_dirty_diff(repo: Path, item: str, wt) -> Path | None:
+    """Export ``wt``'s uncommitted tracked changes to ``.ddflow/local/salvage/<id>.dirty.patch``.
+
+    Returns the path written, or None when there was nothing to export (clean tree, gone
+    tree, or git could not answer). Nothing written is "nothing to export", never "clean":
+    an export that failed is still reported as None, and the abandon still runs -- a tree
+    holding uncommitted work is KEPT by the disposal guard that follows, so the failure is
+    a missed belt, not lost work.
+    """
+    if not wt or not wt.exists():
+        return None
+    r = W.git(wt, "diff", "HEAD", "--binary")
+    if not r.ok or not r.out.strip():
+        return None
+    patch = local_dir(repo) / SALVAGE_DIR / f"{item}.dirty.patch"
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    fsio.atomic_write(patch, r.out, encoding="utf-8")
+    return patch
+
+
+def _abandon_stale_backlog(repo: Path, agent: str, a) -> dict:
+    """Export the dirty diff, then abandon the stale-backlog item (DX-orphan-auto-abandon).
+
+    The diff is written FIRST: `abandon` disposes the tree right after the record, and the
+    patch is the proof the uncommitted work was preserved (the disposal guard then keeps a
+    truly-dirty tree, so nothing is lost either way)."""
+    item = a.item
+    wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
+    patch = _salvage_dirty_diff(repo, item, wt)
+    LC = importlib.import_module("ddflow.api.lifecycle.complete")
+    out = LC.abandon(repo, item, reason="stale-backlog", agent=agent)
+    if out.exit != 0:
+        return {"item": item, "applied": False, "note": f"abandon refused: {out.reason}"}
+    note = "abandoned (stale-backlog)"
+    if patch is not None:
+        note += f"; dirty diff exported to {patch}"
+    return {"item": item, "applied": True, "note": note}
 
 
 def _requeue(repo, agent, a, MQ) -> dict:
