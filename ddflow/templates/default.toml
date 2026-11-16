@@ -702,6 +702,17 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 
+[regen]
+conflict_class = "report"
+recipe_classes = []
+stale_status = "warn"
+main_red_exempt = false
+auto_commit = "off"
+data_only = "additions"
+max_regens_per_day = 10
+max_regens_per_sha = 1
+max_diff_lines = 2000
+
 [reinstruct]
 enabled = true
 every_calls = 12
