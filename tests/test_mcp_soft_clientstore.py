@@ -90,8 +90,9 @@ def test_a_file_of_the_wrong_shape_is_ignored(tmp_path):
 
 def test_an_oversized_file_is_ignored_not_read(tmp_path):
     p = tmp_path / "mcp-clients.json"
-    p.write_text(json.dumps({"rows": {}, "pad": "x" * 10_000}), encoding="utf-8")
-    s = CS.FileStore(p, max_bytes=1000)
+    A.Observations(CS.FileStore(p)).refetched(INFO)  # a perfectly good row ...
+    assert A.Observations(CS.FileStore(p)).state(INFO) == "honours"
+    s = CS.FileStore(p, max_bytes=50)  # ... that the cap makes unreadable
     assert len(s) == 0 and A.Observations(s).state(INFO) is None
 
 
@@ -139,6 +140,34 @@ def test_the_key_is_bounded_and_printable(tmp_path):
 def test_the_file_is_replaced_atomically_with_no_litter(tmp_path):
     A.Observations(store(tmp_path)).refetched(INFO)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["mcp-clients.json"]
+
+
+def test_concurrent_sessions_do_not_lose_each_others_observations(tmp_path):
+    import threading
+
+    errors = []
+
+    def one(i):
+        try:
+            A.Observations(store(tmp_path), silent_sessions=20).silent(INFO, f"s{i:02d}")
+        except Exception as exc:  # the test names what broke
+            errors.append(exc)
+
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert not errors
+    row = A.Observations(store(tmp_path)).raw(INFO)
+    assert sorted(row["sessions"]) == [f"s{i:02d}" for i in range(12)], "a lost update"
+    assert [p.name for p in tmp_path.iterdir()] == ["mcp-clients.json"], "the lock is released"
+
+
+def test_a_stale_lock_costs_a_bounded_wait_not_a_hang(tmp_path):
+    (tmp_path / "mcp-clients.json.lock").mkdir()  # a crashed writer left it
+    A.Observations(store(tmp_path)).refetched(INFO)
+    assert A.Observations(store(tmp_path)).state(INFO) == "honours"
 
 
 # -- end to end: two shim processes ------------------------------------------------------------

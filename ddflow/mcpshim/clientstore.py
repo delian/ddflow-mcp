@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 from collections.abc import Callable, Iterator, MutableMapping
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,9 @@ MAX_SESSIONS = 20
 MAX_SESSION_LEN = 16
 MAX_KEY_LEN = 200
 MAX_BYTES = 256 * 1024
+#: A writer waits for another's lock at most LOCK_TRIES * LOCK_WAIT_S seconds, then takes it over.
+LOCK_TRIES = 50
+LOCK_WAIT_S = 0.02
 
 
 def path(repo: Path | str) -> Path:
@@ -133,6 +138,48 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
             except OSError:
                 log("could not remove a temporary client store file")
 
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """One writer at a time across processes: a lock DIRECTORY next to the file (`mkdir` is
+        atomic). A holder that crashed leaves it behind, so after a bounded wait it is taken over
+        (the worst case is the lost update the lock prevents, never a hang)."""
+        lock = self.file.with_name(self.file.name + ".lock")
+        held = False
+        try:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            for _ in range(LOCK_TRIES):
+                try:
+                    lock.mkdir()
+                    held = True
+                    break
+                except FileExistsError:
+                    threading.Event().wait(LOCK_WAIT_S)
+            else:
+                log("the client store lock was held too long and is taken over")
+        except OSError as exc:
+            log(f"could not lock the client store ({type(exc).__name__})")
+        try:
+            yield
+        finally:
+            try:
+                lock.rmdir()  # also a taken-over one: it is ours now
+            except OSError:
+                if held:
+                    log("could not release the client store lock")
+
+    def update(self, key: str, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None:
+        """Read-modify-write of one row under the lock: `change(current row or {})` returns the
+        new row, or None to leave it. What `Observations` uses, so no session's silence is lost."""
+        if not isinstance(key, str) or not key or len(key) > MAX_KEY_LEN:
+            return
+        with self.locked():
+            rows = self.load()
+            new = _row(change(dict(rows.get(key) or {})), self.today())
+            if new is not None:
+                rows.pop(key, None)
+                rows[key] = new
+                self.save(rows)
+
     # -- the mapping ---------------------------------------------------------------------------
 
     def __getitem__(self, key: str) -> dict[str, Any]:
@@ -142,15 +189,13 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
         row = _row(value, self.today())
         if not isinstance(key, str) or not key or len(key) > MAX_KEY_LEN or row is None:
             return
-        rows = self.load()
-        rows.pop(key, None)  # re-inserted last: the newest of a tie
-        rows[key] = row
-        self.save(rows)
+        self.update(key, lambda _cur: row)
 
     def __delitem__(self, key: str) -> None:
-        rows = self.load()
-        if rows.pop(key, None) is not None:
-            self.save(rows)
+        with self.locked():
+            rows = self.load()
+            if rows.pop(key, None) is not None:
+                self.save(rows)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.load())

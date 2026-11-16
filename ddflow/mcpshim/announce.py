@@ -82,14 +82,23 @@ class Observations:
         s = self.raw(info).get("state")
         return s if s in (C.HONOURS, C.IGNORES) else None
 
-    def _put(self, info: Any, **fields: Any) -> None:
-        if key := self.key(info):
-            self.store[key] = {**(self.store.get(key) or {}), **fields}
+    def _update(self, info: Any, change: Any) -> None:
+        """`change(current row)` -> the new row (or None to leave it), atomically when the store
+        can (`FileStore.update`: under its lock, so two sessions' silences both count)."""
+        key = self.key(info)
+        if not key:
+            return
+        if isinstance(self.store, CS.FileStore):
+            self.store.update(key, change)
+        elif (new := change(dict(self.store.get(key) or {}))) is not None:
+            self.store[key] = new
 
     def refetched(self, info: Any, basis: str = "observed") -> None:
         """A `tools/list` followed the notification: honours, overriding silence."""
         with self.lock:
-            self._put(info, state=C.HONOURS, basis=basis, sessions=[])
+            self._update(
+                info, lambda cur: {**cur, "state": C.HONOURS, "basis": basis, "sessions": []}
+            )
 
     def listen(self, info: Any) -> None:
         self.refetched(info, "listen")
@@ -97,8 +106,14 @@ class Observations:
     def probe_silent(self, info: Any) -> None:
         """A handshake probe got nothing back: stored, but it never becomes a verdict."""
         with self.lock:
-            if self.state(info) is None:
-                self._put(info, state=PROBE_SILENT, basis="probe")
+            self._update(
+                info,
+                lambda cur: (
+                    {**cur, "state": PROBE_SILENT, "basis": "probe"}
+                    if cur.get("state") in (None, PROBE_SILENT)
+                    else None
+                ),
+            )
 
     def silent(self, info: Any, session: str) -> None:
         """A notification got no re-fetch. Ignores needs `need` distinct sessions."""
@@ -106,20 +121,23 @@ class Observations:
         if entry and entry.list_changed == C.HONOURS and entry.source in _TRUSTED:
             log("observation contradicts a verified table row; the row stands")
             return
-        with self.lock:
-            cur = self.raw(info)
+
+        def change(cur: dict[str, Any]) -> dict[str, Any] | None:
             if cur.get("state") == C.HONOURS:
-                return
+                return None
             sessions = list(cur.get("sessions") or [])
             if session not in sessions:
                 sessions.append(session)
             ign = len(sessions) >= self.need
-            self._put(
-                info,
-                sessions=sessions,
-                state=C.IGNORES if ign else cur.get("state"),
-                basis="observed",
-            )
+            return {
+                **cur,
+                "sessions": sessions,
+                "state": C.IGNORES if ign else cur.get("state"),
+                "basis": "observed",
+            }
+
+        with self.lock:
+            self._update(info, change)
 
 
 class Announcer:
