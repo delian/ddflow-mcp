@@ -12,6 +12,7 @@ import pytest
 from test_event_upcasters import dump, load
 
 from ddflow.core import eventkinds as EK
+from ddflow.core import events as EV
 from ddflow.core import redact as R
 
 FIXTURE = Path(__file__).parent / "fixtures" / "event_kinds.json"
@@ -91,3 +92,40 @@ def test_a_declaration_rejecting_the_new_keys_is_refused() -> None:
         EK.parse("[[kind]]\nname = 'a.b'\ndoc = 'x'\nchecked = 'a'\nexempt = 'b'", owner="o")
     with pytest.raises(EK.EventKindError, match="types must name"):
         EK.parse("[[kind]]\nname = 'a.b'\ndoc = 'x'\nfields = { f = ['bogus'] }", owner="o")
+
+
+def test_the_family_handlers_are_domain_discovered() -> None:
+    """The fold's FAMILY handlers are derived by scanning `handlers/*.py` (`discover_handlers`),
+    not hand-splatted per import, so a new family edits only its own module. Pinned so a
+    family added to a module but folded nowhere (or folded by a different callable) fails here."""
+    from ddflow.core.model import HANDLERS
+
+    discovered = EV.discover_handlers()
+    assert discovered, "the handler discovery found no family handlers"
+    assert set(discovered) <= set(HANDLERS), (
+        "a family handler is discovered but the fold never uses it (the discovery is what "
+        "`model.HANDLERS` splats)"
+    )
+    for kind, fn in discovered.items():
+        assert fn is HANDLERS[kind], f"{kind} is discovered and folded by two callables"
+    # every family a handler module declares IS discovered (the seam covers them all)
+    for kind in ("lease.waiting", "approval.granted", "ask.answered", "def.recorded"):
+        assert kind in discovered
+
+
+def test_a_throwaway_family_handler_is_discovered_and_edits_no_shared_file() -> None:
+    """The handler-side counterpart of the declaration throwaway: a new family module that
+    exports a `<DOMAIN>_HANDLERS` mapping is discovered by scanning the module (the seam), and
+    no shared aggregation file (the snapshot, nor the fold) is edited to declare it."""
+    import types
+
+    source = (
+        "def _h(_state, _event):\n"
+        "    return None\n"
+        'ZZZ_THROWAWAY_HANDLERS = {"zzz.throwaway": _h}\n'
+    )
+    module = types.ModuleType("zzz_throwaway")
+    exec(source, module.__dict__)
+    before = {p: p.read_bytes() for p in (FIXTURE, MODEL)}
+    assert EV.module_handlers(module) == {"zzz.throwaway": module._h}
+    assert {p: p.read_bytes() for p in (FIXTURE, MODEL)} == before
