@@ -37,3 +37,4 @@
 {"agent":"phase-branching","data":{"at":1794806712.5326583,"holder":"phase-branching"},"id":"ea7c81924885009672eddf2a9","kind":"lease.renewed","lamport":209908,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T05:25:12.715297Z"}
 {"agent":"phase-branching","data":{"at":1794807335.316398,"holder":"phase-branching"},"id":"e8d7d6e0d0009c26a7eeba313","kind":"lease.renewed","lamport":209945,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T05:35:36.521216Z"}
 {"agent":"phase-branching","data":{"at":1794808240.6669567,"holder":"phase-branching"},"id":"eda17b0d0e6802919b95537cf","kind":"lease.renewed","lamport":209960,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T05:50:41.152214Z"}
+{"agent":"phase-branching","data":{"at":1794809151.8197181,"holder":"phase-branching"},"id":"eb7cd9ed506993a90da95a144","kind":"lease.renewed","lamport":210003,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T06:05:52.253290Z"}
