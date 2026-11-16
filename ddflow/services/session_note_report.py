@@ -19,8 +19,9 @@ from ..services import sessions as S
 #: note (or an ordinary note with the same item) for the report.
 _MARK = "[final-report]"
 
-#: The events that end a run: each one is one run, so a retry (a new event) is a new note.
-_TERMINAL = ("item.completed", "lease.released")
+#: A completion ends a run; a `lease.released` is part of the same run (the complete release
+#: follows the completion), so only the completion counts toward the run id.
+_TERMINAL = ("item.completed",)
 
 
 def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
