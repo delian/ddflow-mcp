@@ -8,6 +8,7 @@ from typing import Any
 from ...config import csv_list
 from ...core import outcome as O
 from ...services import eventcommit as EC
+from ...services import handoff_pack as HP
 from ...services import inbox as IB
 from ...services import sessions as S
 from .._base import _load
@@ -100,6 +101,10 @@ def session_message(
     )
     if msg is None:
         return O.failed("session.message", why, to=to, sent=False)
+    if cfg.handoff_pack.record_directives:
+        # The inbox is local files a restart may lose; the log keeps what the lead told whom.
+        sid, _how = S.resolve(log, "")
+        HP.record_directive(log, cfg, sid, to, text, item=item)
     return O.ok("session.message", to=to, sent=True, wake=msg.reason, id=msg.id)
 
 
