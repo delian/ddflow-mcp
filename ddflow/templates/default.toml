@@ -836,6 +836,10 @@ bandit_command = "bandit -q -ll"
 test_command = "python -m pytest -q -x"
 
 [spawn]
+enabled = false
+max_total_budget_usd = 20.0
+kill_file = ".ddflow/local/spawn.off"
+event_log_bytes = 1000000
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_depth = 1
