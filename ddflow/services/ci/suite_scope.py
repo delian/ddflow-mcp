@@ -75,7 +75,16 @@ def systemd_available() -> bool:
         return False
     probe_unit = f"ddflow-probe-{unit('ci')}"
     probe = _proc.capture(
-        [SYSTEMD_RUN, "--user", "--scope", "--quiet", f"--unit={probe_unit}", "--", "true"],
+        [
+            SYSTEMD_RUN,
+            "--user",
+            "--scope",
+            "--quiet",
+            f"--unit={probe_unit}",
+            f"--property={RUNTIME_MAX}=infinity",
+            "--",
+            "true",
+        ],
         timeout=_proc.TIMEOUTS["probe"],
     )
     return probe.ran and probe.returncode == 0
