@@ -34,7 +34,17 @@ def clean():
 
 
 def test_the_builtin_guards_are_found_by_convention_in_run_order():
-    assert [g.name for g in G.ordered()] == ["looping", "queued", "reserved"]
+    assert [g.name for g in G.ordered()] == [
+        "looping",
+        "queued",
+        "reserved",
+        # the feature seams, registered now, passive until their task lands
+        "limit",
+        "quota",
+        "freshness",
+        "sync",
+        "phasebranch",
+    ]
 
 
 def test_a_new_guard_refuses_without_claim_py_being_edited(clean):
