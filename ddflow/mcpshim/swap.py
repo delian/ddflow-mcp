@@ -41,8 +41,12 @@ def _pid(w: Worker | None) -> int | None:
     return w.proc.pid if w is not None else None
 
 
-def start(shim: Shim) -> None:
-    """Swap in the background (the reader thread of the asking worker must not block)."""
+def start(shim: Shim, asker: Worker) -> None:
+    """Swap in the background (the reader thread of the asking worker must not block). Only the
+    current worker may ask: a draining or replaced one asking again would loop the swaps."""
+    if shim.worker is not asker:
+        log("swap: a request from a worker that is not the current one was ignored")
+        return
     threading.Thread(target=hot_swap, args=(shim,), name="ddflow-shim-swap", daemon=True).start()
 
 

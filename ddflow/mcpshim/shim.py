@@ -308,7 +308,7 @@ class Shim:
         elif kind == "note":
             msg = frame["msg"]
             if msg.get("method") == SW.METHOD and "id" not in msg:  # a worker asks for a swap
-                SW.start(self)
+                SW.start(self, w)
             elif isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
                 self.write(msg)
             else:

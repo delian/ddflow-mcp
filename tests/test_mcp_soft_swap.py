@@ -216,3 +216,21 @@ def test_the_swap_lives_in_its_own_module_and_the_shim_keeps_its_budget():
     text = SWAP_FILE.read_text()
     for banned in ("time.sleep", "time.time(", "print(", "import ddflow", "from .."):
         assert banned not in text, banned
+
+
+def test_a_swap_request_from_a_worker_that_is_not_current_is_ignored(conn):
+    c = conn()
+    c.pid(1)
+    current = c.shim.worker
+    started = []
+    real = SW.hot_swap
+    SW.hot_swap = lambda *a, **k: started.append(1)  # the thread target is looked up at start
+    try:
+        stale = object()
+        SW.start(c.shim, stale)  # type: ignore[arg-type]
+        SW.start(c.shim, current)
+        until(lambda: started)
+    finally:
+        SW.hot_swap = real
+    time.sleep(0.2)
+    assert started == [1], "only the current worker's request started a swap"
