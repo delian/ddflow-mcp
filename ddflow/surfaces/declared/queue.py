@@ -152,33 +152,46 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("phase", "close"),
-        summary="close a phase whose work predates ddflow",
+        summary="close a phase whose every task is done or abandoned",
         tool="ddflow_phase_close",
-        description="Close a phase whose work PREDATES ddflow: one `ddflow import` created "
-        "whose every task is done or abandoned. Records `item.completed` with its "
-        "evidence, as the importer does on the way in, and runs NO phase pipeline. "
-        "Refused for a phase with open work, one the importer did not create, or "
-        "without `imported`.",
+        description="Close a phase whose every task is done or abandoned, without a phase "
+        "gate pipeline. The default (no `imported`) is the WORKED door: it checks every "
+        "task's recorded merge sha is an ancestor of `base` (or a landing equivalent is "
+        "recorded), refuses with a numbered list of what is missing, else records "
+        "`item.completed` with the evidence summary; `--dry-run` prints the same check "
+        "without writing. `imported` is the door for a phase `ddflow import` created.",
         call=lambda repo, a, agent: _api().phase_close(
-            repo, a["id"], imported=bool(a.get("imported")), agent=agent
+            repo,
+            a["id"],
+            imported=bool(a.get("imported")),
+            base=a.get("base", "main"),
+            dry_run=bool(a.get("dry_run")),
+            agent=agent,
         ),
-        payload=("id", "evidence", "tasks", "done"),
-        # `render` is what makes the executor the CLI function: a verb declared once needs
-        # no hand-written cmd_* (surfaces/cliexec.py, registry.add_commands).
+        payload=("id", "evidence", "tasks", "done", "dry_run", "problems"),
         render=L.phase_close_text,
         params=(
-            Param("id", help="The imported phase to close.", cli_help="", positional=True),
+            Param("id", help="The phase to close.", cli_help="", positional=True),
             Param(
                 "imported",
                 type="boolean",
-                # Required on BOTH surfaces: the api refuses without it, so the MCP schema
-                # must not present it as optional (roborev on ab4179fb).
-                tool_required=True,
-                help="Required: closes an IMPORTED phase; its imported source is the evidence recorded.",
-                cli_help="required: closes an IMPORTED phase (its imported source is the evidence recorded)",
+                help="Close an IMPORTED phase instead: its imported source is the evidence recorded.",
+                cli_help="close an IMPORTED phase (its imported source is the evidence recorded)",
+            ),
+            Param(
+                "base",
+                help="The base ref a worked phase's merge shas must be ancestors of.",
+                cli_help="the base ref a worked phase's merge shas must be ancestors of (default main)",
+                default="main",
+            ),
+            Param(
+                "dry_run",
+                type="boolean",
+                help="Run the worked-door checks and print the result, writing nothing.",
+                cli_help="run the checks and print the result, writing nothing",
             ),
         ),
-        tool_order=("id", "imported"),
+        tool_order=("id", "imported", "base", "dry_run"),
     ),
     Command(
         path=("task", "add"),

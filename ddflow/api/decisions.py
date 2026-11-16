@@ -176,7 +176,9 @@ def decision_show(repo: Path, item: str) -> O.Outcome:
     d = st.decisions.get(item)
     if not d:
         return O.failed("decision.show", f"no such decision {item!r}", id=item, decision=None)
-    return O.ok("decision.show", id=item, decision=_plain(d))
+    from .reporting.records import _corrected
+
+    return O.ok("decision.show", id=item, decision=_plain(d), **_corrected(st, "decision", item))
 
 
 def decision_applicable(repo: Path, item: str) -> O.Outcome:

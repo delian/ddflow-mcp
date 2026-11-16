@@ -22,6 +22,9 @@ from typing import Any
 
 from ..core import outcome as O
 from ..core.model import State, fold
+from . import phase_close_check as PC
+from . import phase_suite as PS
+from .gates import defs as GD
 
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote -- the
 # only kind it may ever complete" is exactly the set this command may close.
@@ -89,3 +92,96 @@ def close(log: Any, phase_id: str, *, imported: bool, agent: str = "") -> O.Outc
     with log.transaction():
         now = fold(log.read_all(), strict=False)
         return close_imported(log, now, phase_id, agent=agent)
+
+
+def close_worked(
+    log: Any,
+    st: State,
+    repo: str,
+    phase_id: str,
+    *,
+    base: str,
+    cfg=None,
+    dry_run: bool = False,
+    agent: str = "",
+) -> O.Outcome:
+    """Close a WORKED phase (CO-phase-close): every task settled, every task's landing is
+    reflected in ``base`` (its recorded merge sha is an ancestor of ``base`` or a landing
+    equivalent is recorded), and a full-suite pass covers the phase's last merge. Refuses
+    with a numbered list of what is missing; with all green it records the phase gate
+    pipeline (``unavailable`` for every gate a worked close cannot determine) and writes one
+    `phase.completed` event carrying the evidence summary. ``dry_run`` does the same checks
+    and returns the summary without writing.
+    """
+    err, it = resolve_phase(st, KIND, phase_id)
+    if err is not None:
+        return err
+    if _is_imported_phase(it):
+        return O.refused(
+            KIND,
+            f"{phase_id} was imported: `ddflow phase close {phase_id} --imported` is its "
+            f"door, not this one",
+            id=phase_id,
+        )
+    err, tasks, done = settled_tasks(
+        it, st, KIND, phase_id, hint="close them first, or file the work that remains"
+    )
+    if err is not None:
+        return err
+    summary = PC.summary(tasks)
+    forced = f"; forced-evidence on: {', '.join(summary['forced'])}" if summary["forced"] else ""
+    evidence = (
+        f"closed a worked phase; every DONE task's landing is reflected in {base} "
+        f"({summary['done']} done, {summary['abandoned']} abandoned)"
+        f"{forced}; the phase gate pipeline was recorded unavailable"
+    )
+    problems = [PC.non_ancestor(repo, t, base) for t in tasks]
+    suite = PS.missing(log.read_all(), st, phase_id)
+    if suite:
+        problems.append(suite)
+    problems = [p for p in problems if p]
+    if dry_run:
+        return O.ok(
+            KIND,
+            id=phase_id,
+            dry_run=True,
+            tasks=len(tasks),
+            done=done,
+            problems=problems,
+            evidence=evidence if not problems else "",
+        )
+    if problems:
+        numbered = "\n".join(f"  {i}. {p}" for i, p in enumerate(problems, 1))
+        return O.refused(
+            KIND,
+            f"{phase_id} cannot close:\n{numbered}\n-- `ddflow update <id> --landed` records "
+            f"a landing equivalent, then close again",
+            id=phase_id,
+            missing=len(problems),
+        )
+    gates = GD.pipeline_for(it, cfg) if cfg is not None else []
+    for g in gates:
+        log.append(
+            "gate.unavailable",
+            phase_id,
+            {
+                "gate": g,
+                "reason": f"phase close: {phase_id} was not gate-run (worked phase)",
+                "evidence": {},
+                "by": agent,
+            },
+        )
+    if not gates:
+        evidence = evidence.replace("; the phase gate pipeline was recorded unavailable", "")
+    log.append(
+        "phase.completed",
+        phase_id,
+        {"kind": "phase", "imported": False, "evidence": evidence},
+    )
+    return O.ok(
+        KIND,
+        id=phase_id,
+        evidence=evidence,
+        tasks=len(tasks),
+        done=summary["done"],
+    )

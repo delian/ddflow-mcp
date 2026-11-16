@@ -592,6 +592,16 @@
   
   '''
 # ---
+# name: test_help[ddflow checkpoint]
+  '''
+  usage: ddflow checkpoint [-h] [--push]
+  
+  options:
+    -h, --help  show this help message and exit
+    --push      Also push the commit, if the operator allowed it ([log] checkpoint_push).
+  
+  '''
+# ---
 # name: test_help[ddflow chore approve]
   '''
   usage: ddflow chore approve [-h] [--note NOTE] [--approval APPROVAL]
@@ -1527,9 +1537,9 @@
   usage: ddflow help [-h] [topic]
   
   positional arguments:
-    topic       one of: cli, completion, config, constellation, customise, export, gates, import,
-                lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update, upgrade,
-                verify, viewers, workflow. Omit for the overview.
+    topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
+                import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, update,
+                upgrade, verify, viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -2103,6 +2113,28 @@
   
   '''
 # ---
+# name: test_help[ddflow model list]
+  '''
+  usage: ddflow model list [-h] [--family FAMILY]
+  
+  options:
+    -h, --help       show this help message and exit
+    --family FAMILY  only this model family
+  
+  '''
+# ---
+# name: test_help[ddflow model resolve]
+  '''
+  usage: ddflow model resolve [-h] --harness HARNESS --route ROUTE [--model MODEL]
+  
+  options:
+    -h, --help         show this help message and exit
+    --harness HARNESS  a harness id (ddflow harness list)
+    --route ROUTE      a catalog route id (ddflow model list)
+    --model MODEL      the model (default: the route's served model)
+  
+  '''
+# ---
 # name: test_help[ddflow model show]
   '''
   usage: ddflow model show [-h] name
@@ -2117,14 +2149,17 @@
 # ---
 # name: test_help[ddflow model]
   '''
-  usage: ddflow model [-h] {show} ...
+  usage: ddflow model [-h] {show,list,resolve} ...
   
   positional arguments:
-    {show}
-      show      a model's facts with source and date, and what unknown gets
+    {show,list,resolve}
+      show               a model's facts with source and date, and what unknown gets
+      list               the catalog's models and routes (local ones marked), no addresses or keys
+      resolve            what a harness + route (+ model) mean: price, window, tool_call, key name,
+                         provider block, each fact with its source and date
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help           show this help message and exit
   
   '''
 # ---
@@ -2249,14 +2284,16 @@
 # ---
 # name: test_help[ddflow phase close]
   '''
-  usage: ddflow phase close [-h] [--imported] id
+  usage: ddflow phase close [-h] [--imported] [--base BASE] [--dry-run] id
   
   positional arguments:
     id
   
   options:
-    -h, --help  show this help message and exit
-    --imported  required: closes an IMPORTED phase (its imported source is the evidence recorded)
+    -h, --help   show this help message and exit
+    --imported   close an IMPORTED phase (its imported source is the evidence recorded)
+    --base BASE  the base ref a worked phase's merge shas must be ancestors of (default main)
+    --dry-run    run the checks and print the result, writing nothing
   
   '''
 # ---
@@ -2299,7 +2336,7 @@
   
   positional arguments:
     {add,close,complete,list}
-      close               close a phase whose work predates ddflow
+      close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
       list                list phases with done/total progress
   
@@ -3946,13 +3983,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,checkpoint,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,checkpoint,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4073,6 +4110,7 @@
                           `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
+      checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
@@ -4157,6 +4195,7 @@
     'ddflow bug status',
     'ddflow bug tag',
     'ddflow cadence',
+    'ddflow checkpoint',
     'ddflow chore',
     'ddflow chore approve',
     'ddflow chore commit',
@@ -4252,6 +4291,8 @@
     'ddflow merge',
     'ddflow metrics',
     'ddflow model',
+    'ddflow model list',
+    'ddflow model resolve',
     'ddflow model show',
     'ddflow next',
     'ddflow onboard',
