@@ -19,6 +19,9 @@ from ..services import sessions as S
 #: note (or an ordinary note with the same item) for the report.
 _MARK = "[final-report]"
 
+#: The events that end a run: each one is one run, so a retry (a new event) is a new note.
+_TERMINAL = ("item.completed", "lease.released")
+
 
 def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
     """Write the report of ``item`` as a redacted, size-capped session note. `nothing` (and
@@ -32,16 +35,15 @@ def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Ou
         return O.nothing("final.report", "no report text to record", id=item)
     log, cfg, _st = _load(repo, agent)
     sid, _how = S.resolve(log, session)
-    run = str((out.data.get("landing") or {}).get("branch_head") or (out.data.get("landing") or {}).get("sha") or "")
-    run_marker = run[:9] or "run"
     evs = log.read_all()
+    run = sum(1 for e in evs if e.subject == item and e.kind in _TERMINAL)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
-    note_text = f"{_MARK} ({run_marker}) {text[:cap]}"
+    note_text = f"{_MARK} (run {run}) {text[:cap]}"
     if any(
         e.kind == "session.note"
         and e.subject == sid
         and (e.data or {}).get("item") == item
-        and str((e.data or {}).get("text", "")).startswith(f"{_MARK} ({run_marker})")
+        and str((e.data or {}).get("text", "")).startswith(f"{_MARK} (run {run})")
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)
