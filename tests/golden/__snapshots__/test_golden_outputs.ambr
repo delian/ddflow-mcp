@@ -617,6 +617,24 @@
           the last expired. A same-user process can still edit config and the store:
           this stops accidents and prompt injection, not a hostile process of the same
           user.
+      agents.detect = True   [default]
+          Whether an MCP connection is told apart as an agent. When on (the default)
+          the connecting client's `clientInfo`, the environment markers, the process
+          ancestry and a hook's `--harness` argument are resolved against the
+          descriptors' `[detect]` tables into (descriptor id, version, confidence),
+          and the result is recorded once per distinct connection in the git-ignored
+          `.ddflow/local/agents_seen.jsonl`. The record is an OBSERVATION: it never
+          proves the agent is onboarded and nothing is written for it. A client no
+          descriptor names resolves to `generic` with the MCP-only ladder. Off:
+          nothing is resolved or recorded.
+      agents.detect_max_rows = 200   [default]
+          The most rows `.ddflow/local/agents_seen.jsonl` keeps; the oldest are
+          dropped when a new observation would pass it. 0 records nothing.
+      agents.detect_process_depth = 6   [default]
+          How many ancestors of the server process are read (their command names, from
+          /proc) to recognise a harness by a descriptor's `[detect] process_names`. 0
+          reads none, so only `clientInfo`, the environment and the hook argument
+          decide.
       approvals.use_ttl_s = 3600   [default]
           How many seconds after a person answered an approval it can still be spent
           (default 3600, one hour; D-RA-Q9). A later use is refused and the agent
