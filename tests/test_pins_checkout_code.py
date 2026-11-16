@@ -29,7 +29,7 @@ def test_a_check_runs_the_checkouts_ddflow_not_the_installed_one(tmp_path: Path,
     (checkout / "ddflow").mkdir(parents=True)
     (checkout / "ddflow" / "__init__.py").write_text('TAG = "CHECKOUT"\n')
     installed = tmp_path / "installed"
-    (installed / "ddflow").mkdir()
+    (installed / "ddflow").mkdir(parents=True)
     (installed / "ddflow" / "__init__.py").write_text('TAG = "INSTALLED"\n')
     code = (
         "import sys, ddflow; open('which.txt', 'w').write(ddflow.TAG); "
