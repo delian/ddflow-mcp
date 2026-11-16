@@ -33,3 +33,4 @@
 {"agent":"lane-su-shim","data":{"at":1794795394.405216,"holder":"lane-su-shim"},"id":"e9c85d10d7b095de23dd72782","kind":"lease.renewed","lamport":209233,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:16:34.603894Z"}
 {"agent":"lane-su-shim","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ee7170da2b824bee4944fd80f","kind":"cadence.ran","lamport":209235,"schema":1,"subject":"recall_recheck:SU-drain","ts":"2026-11-16T02:16:42.432035Z"}
 {"agent":"lane-su-shim","data":{"at":1794796072.9312882,"holder":"lane-su-shim"},"id":"e3c7180129c6e14a548a8c880","kind":"lease.renewed","lamport":209273,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:27:53.492514Z"}
+{"agent":"lane-su-shim","data":{"at":1794796569.3370452,"holder":"lane-su-shim"},"id":"e1af8cadd5b5fd7f7f06d2ef2","kind":"lease.renewed","lamport":209315,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:36:09.575581Z"}
