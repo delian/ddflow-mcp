@@ -11,7 +11,6 @@ import re
 
 import pytest
 
-from ddflow.config_sections.spawn import SpawnConfig
 from ddflow.infra import paths
 from ddflow.services import harnessreg, harnessv2
 from ddflow.services.harnessv2 import DescriptorError
@@ -132,7 +131,3 @@ def test_the_descriptor_tool_tops_up_the_table_native_call():
     assert got.native.tool == "Agent" and got.native.arguments["isolation"] == "worktree"
     over = F.load("claude", ("claude.native.tool=Task",))
     assert over.native.tool == "Task" and over.native.arguments["isolation"] == "worktree"
-
-
-def test_the_config_knob_defaults_to_no_overrides():
-    assert SpawnConfig().fact_overrides == []

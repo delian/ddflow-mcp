@@ -178,7 +178,7 @@ def known(harness: str) -> bool:
 def load(harness: str, overrides: tuple[str, ...] = ()) -> Facts | None:
     """The facts for starting ``harness`` as a worker, or ``None`` (a plain manual brief).
 
-    ``overrides`` are `[spawn].fact_overrides` entries (`harness.route.key=value`): every
+    ``overrides`` are `harness.route.key=value` entries (the config knob is P-spawn.descriptor-config): every
     `[spawn]` value of the descriptor may be replaced, and an invalid one is refused."""
     over = harnessv2.parse_spawn_overrides(overrides).get(harness, {})
     h = harnessreg.get(harness)
