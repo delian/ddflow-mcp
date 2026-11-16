@@ -11,9 +11,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
-
 import branch_fixtures as BF
+import pytest
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
