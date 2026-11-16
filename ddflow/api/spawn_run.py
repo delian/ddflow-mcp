@@ -72,13 +72,11 @@ def _refused(refs: list[R.Refusal], **extra: Any) -> O.Outcome:
     return O.refused("spawn", why, refused=[r.to_dict() for r in refs], text=text, **extra)
 
 
-def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "") -> O.Outcome:
-    """Start one worker lane from an approved template, detached; see the module docstring."""
-    repo = Path(repo)
-    log, cfg, st = _load(repo, agent)
-    caller = log.agent_id
-    entries = REG.entries(repo)
-    live = [e for e in entries if REG.live(e)]
+def _inputs(
+    repo: Path, cfg: Any, st: Any, *, template: str, item: str, caller: str, depth: int
+) -> R.Inputs:
+    """Every fact the refusals judge, read once."""
+    live = [e for e in REG.entries(repo) if REG.live(e)]
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(template)
     cap = cfg.swarm.launch_max_budget_usd
@@ -86,66 +84,52 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
     if t and cap > 0 and t.budget_usd > cap:
         problems.append(f"template budget_usd {t.budget_usd} is above launch_max_budget_usd {cap}")
     key, slots, bad_route = _route_facts(repo, cfg, t) if t else ("", (), "")
-    problems += [f"route {t.route!r}: {bad_route}"] if t and bad_route else []
+    if t and bad_route:
+        problems.append(f"route {t.route!r}: {bad_route}")
     it = st.items.get(item)
-    kill = repo / cfg.spawn.kill_file
-    refs = R.refusals(
-        R.Inputs(
-            spawn=cfg.spawn,
-            kill_file=cfg.spawn.kill_file,
-            kill_file_present=kill.exists(),
-            template=template,
-            template_found=t is not None,
-            template_problems=tuple(problems),
-            template_budget_usd=t.budget_usd if t else 0.0,
-            approval_reason=_approval_reason(st, t),
-            item=item,
-            item_known=it is not None and not it.removed,
-            caller=caller,
-            caller_depth=_depth_of(caller, depth, live),
-            live=tuple(live),
-            key_missing=key,
-            endpoint_refusals=slots,
-        )
+    return R.Inputs(
+        spawn=cfg.spawn,
+        kill_file=cfg.spawn.kill_file,
+        kill_file_present=(repo / cfg.spawn.kill_file).exists(),
+        template=template,
+        template_found=t is not None,
+        template_problems=tuple(problems),
+        template_budget_usd=t.budget_usd if t else 0.0,
+        approval_reason=_approval_reason(st, t),
+        item=item,
+        item_known=it is not None and not it.removed,
+        caller=caller,
+        caller_depth=_depth_of(caller, depth, live),
+        live=tuple(live),
+        key_missing=key,
+        endpoint_refusals=slots,
     )
-    if refs:
-        return _refused(refs)
-    assert t is not None
-    lane = f"{template}-{clock.run_stamp()}"
+
+
+def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
+    """Claim the item for the lane, register it and start its supervisor (nothing was refused)."""
+    lane = f"{t.name}-{clock.run_stamp()}"
     got = claim(repo, item, agent=lane, note=f"spawned by {caller}: lane {lane}")
     if got.exit != O.OK:
-        return O.refused(
-            "spawn", f"the claim was refused: {got.reason}", refused=[], text=got.reason or ""
-        )
+        reason = got.reason or "the claim was refused"
+        return O.refused("spawn", f"the claim was refused: {reason}", refused=[], text=reason)
     holder = got.data.get("holder") or lane
     worktree = got.data.get("worktree") or ""
+    here = repo.resolve()
     entry = REG.Entry(
-        lane=lane,
-        repo=str(repo.resolve()),
-        item=item,
-        template=template,
-        digest=t.digest(),
-        master=caller,
-        holder=holder,
-        depth=_depth_of(caller, depth, live) + 1,
-        worktree=worktree,
-        home=str(repo.resolve() / REG.DIR / lane),
-        log=str(repo.resolve() / REG.DIR / f"{lane}.log"),
-        budget_usd=t.budget_usd,
-        route=t.route,
+        lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
+        holder=holder, depth=depth + 1, worktree=worktree, home=str(here / REG.DIR / lane),
+        log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
         started_at=CLOCK.wall(),
-    )
+    )  # fmt: skip
     REG.write(entry, exclusive=True)
-    command = " ".join(
-        shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(repo.resolve()), lane)
-    )
+    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
     job = job_detach(repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller)
     if job.exit != O.OK:
-        REG.update(
-            repo, lane, state=REG.FAILED, detail=f"the supervisor did not start: {job.reason}"
-        )
+        why = f"the supervisor did not start: {job.reason}"
+        REG.update(repo, lane, state=REG.FAILED, detail=why)
         release(repo, item, note=f"spawn {lane} did not start", agent=lane)
-        return O.failed("spawn", f"the supervisor did not start: {job.reason}")
+        return O.failed("spawn", why)
     pid = int(job.data["pid"])
     REG.update(repo, lane, supervisor_pid=pid, supervisor_start=J.proc_start(pid))
     text = (
@@ -154,9 +138,20 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
     )
     return O.ok(
         "spawn", lane=lane, pid=pid, log=entry.log, worktree=worktree, holder=holder,
-        item=item, template=template, job=job.data.get("id", ""), text=text,
+        item=item, template=t.name, job=job.data.get("id", ""), text=text,
         poll=f"ddflow spawn status {lane}",
     )  # fmt: skip
+
+
+def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "") -> O.Outcome:
+    """Start one worker lane from an approved template, detached; see the module docstring."""
+    repo = Path(repo)
+    log, cfg, st = _load(repo, agent)
+    inp = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
+    if refs := R.refusals(inp):
+        return _refused(refs)
+    t = T.load(repo / cfg.swarm.launch_templates_file, repo)[0][template]
+    return _start(repo, t, item, log.agent_id, inp.caller_depth)
 
 
 def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:

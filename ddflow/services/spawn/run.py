@@ -50,8 +50,8 @@ class Inputs:
     endpoint_refusals: Sequence[str] = ()  #: ``capacity.refusals``: a full or too small pool
 
 
-def refusals(inp: Inputs) -> list[Refusal]:
-    sp = inp.spawn
+def _switch(inp: Inputs) -> list[Refusal]:
+    """The kill file and the knob: the two halves of the one switch."""
     out: list[Refusal] = []
     if inp.kill_file_present:
         out.append(
@@ -61,7 +61,7 @@ def refusals(inp: Inputs) -> list[Refusal]:
                 f"remove it to allow runs: rm {inp.kill_file}",
             )
         )
-    if not sp.enabled:
+    if not inp.spawn.enabled:
         out.append(
             Refusal(
                 "disabled",
@@ -69,6 +69,12 @@ def refusals(inp: Inputs) -> list[Refusal]:
                 "ddflow config spawn.enabled true --local",
             )
         )
+    return out
+
+
+def _template(inp: Inputs) -> list[Refusal]:
+    """The template exists, is valid and a person approved it at its digest; the item is known."""
+    out: list[Refusal] = []
     if not inp.template_found:
         out.append(
             Refusal(
@@ -89,6 +95,13 @@ def refusals(inp: Inputs) -> list[Refusal]:
             )
     if not inp.item_known:
         out.append(Refusal("no_item", f"no such item {inp.item!r}", "ddflow next"))
+    return out
+
+
+def _caps(inp: Inputs) -> list[Refusal]:
+    """Children per master, depth and the total budget."""
+    sp = inp.spawn
+    out: list[Refusal] = []
     if sp.max_children < 1 or sp.max_depth < 1:
         out.append(
             Refusal(
@@ -127,6 +140,12 @@ def refusals(inp: Inputs) -> list[Refusal]:
                 "wait for a worker to end, or raise spawn.max_total_budget_usd",
             )
         )
+    return out
+
+
+def _route(inp: Inputs) -> list[Refusal]:
+    """The route's key variable NAME and its endpoint slots."""
+    out: list[Refusal] = []
     if inp.key_missing:
         out.append(
             Refusal(
@@ -140,3 +159,8 @@ def refusals(inp: Inputs) -> list[Refusal]:
         for why in inp.endpoint_refusals
     ]
     return out
+
+
+def refusals(inp: Inputs) -> list[Refusal]:
+    """Every reason this run may not start, in a fixed order; empty means it may."""
+    return [*_switch(inp), *_template(inp), *_caps(inp), *_route(inp)]
