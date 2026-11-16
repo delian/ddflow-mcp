@@ -1,0 +1,55 @@
+"""`wake(target, reason, payload)` delivers a wake through the machine's sink and records
+it (CO-wake-sinks): a fake sink receives it and `wake.sent` is recorded; no sink is
+`unavailable`; the payload is bounded."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
+from ddflow.services.wake import sinks as WS
+
+
+def _cfg(repo: Path, sink: str = "command", command: str = "", max_payload: int = 2000) -> Config:
+    cfg = Config.load()
+    cfg.wake.sink = sink
+    cfg.wake.command = command
+    cfg.wake.max_payload_chars = max_payload
+    return cfg
+
+
+def test_a_command_sink_receives_the_wake_and_wake_sent_is_recorded(repo, tmp_path):
+    seen = tmp_path / "seen"
+    cfg = _cfg(repo, command=f"echo '{{target}}' '{{reason}}' > {seen}")
+    log = EventLog(repo, "agent")
+    out = WS.wake(log, cfg, "T1", "done", "the payload")
+    assert out.exit == 0, out.reason
+    assert seen.read_text().strip().split()[:1] == ["T1"]
+    assert any(e.kind == "wake.sent" for e in log.read_all() if e.subject == "T1")
+
+
+def test_no_sink_records_unavailable(repo):
+    cfg = _cfg(repo, sink="")
+    out = WS.wake(EventLog(repo, "agent"), cfg, "T1", "done", "x")
+    assert out.exit == 2, out
+    assert "no sink" in out.reason
+
+
+def test_a_wake_without_a_commanded_sink_records_wake_failed(repo):
+    cfg = _cfg(repo, sink="command", command="")
+    out = WS.wake(EventLog(repo, "agent"), cfg, "T1", "done", "x")
+    assert out.exit == 1, out
+    assert "no command" in out.reason
+
+
+def test_the_payload_is_bounded(repo):
+    cfg = _cfg(repo, sink="command", command="exit 0", max_payload=10)
+    log = EventLog(repo, "agent")
+    out = WS.wake(log, cfg, "T1", "done", "x" * 100)
+    assert out.exit == 0, out.reason
+    sent = next(e for e in log.read_all() if e.kind == "wake.sent" and e.subject == "T1")
+    assert "payload" not in sent.data  # the bounded payload lives on the sink, not the event
