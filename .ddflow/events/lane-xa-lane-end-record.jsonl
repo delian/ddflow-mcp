@@ -136,3 +136,4 @@
 {"agent":"lane-xa-lane-end-record","data":{"gate":"ci"},"id":"e2043b42064c5499763d43ce3","kind":"gate.started","lamport":208847,"schema":1,"subject":"XA-lane-end-record","ts":"2026-11-16T00:28:26.653227Z"}
 {"agent":"lane-xa-lane-end-record","data":{"at":1794788934.4619188,"holder":"lane-xa-lane-end-record"},"id":"eb9bf86c2faac412661e60a08","kind":"lease.renewed","lamport":208848,"schema":1,"subject":"XA-lane-end-record","ts":"2026-11-16T00:28:54.649801Z"}
 {"agent":"lane-xa-lane-end-record","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e008cfa37cc7316743448c839","kind":"cadence.ran","lamport":208849,"schema":1,"subject":"recall_recheck:XA-lane-end-record","ts":"2026-11-16T00:29:01.281722Z"}
+{"agent":"lane-xa-lane-end-record","data":{"at":1794789811.3760567,"holder":"lane-xa-lane-end-record"},"id":"ef5b624dc0b590dbd8bd33df5","kind":"lease.renewed","lamport":208879,"schema":1,"subject":"XA-lane-end-record","ts":"2026-11-16T00:43:31.880068Z"}
