@@ -295,6 +295,13 @@ reject_breaker = 3
 ttl_s = 86400
 kinds = ["fix", "gate_fix", "refactor", "doc"]
 
+[handoff_pack]
+max_rows = 10
+note_chars = 300
+sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "reports", "preferences", "machine", "risks"]
+preference_tag = "preference"
+record_directives = true
+
 [health]
 mode = "propose"
 stall_s = 3600
