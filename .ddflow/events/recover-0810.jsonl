@@ -48,3 +48,4 @@
 {"agent":"recover-0810","data":{"at":1794820006.7401996,"holder":"recover-0810"},"id":"e922350fc3721292bf2fbba79","kind":"lease.renewed","lamport":210697,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T09:06:47.248290Z"}
 {"agent":"recover-0810","data":{"at":1794820915.1774426,"holder":"recover-0810"},"id":"ef9a33743d3f643b3a793b7df","kind":"lease.renewed","lamport":210822,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T09:21:55.651841Z"}
 {"agent":"recover-0810","data":{"at":1794821828.7182755,"holder":"recover-0810"},"id":"e47eeb286ec82a27b1a238c41","kind":"lease.renewed","lamport":210913,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T09:37:09.294095Z"}
+{"agent":"recover-0810","data":{"at":1794822737.270123,"holder":"recover-0810"},"id":"e6dca3cb7f60bcbdc992885af","kind":"lease.renewed","lamport":210969,"schema":1,"subject":"BR-fixture-repos","ts":"2026-11-16T09:52:18.752289Z"}
