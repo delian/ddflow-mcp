@@ -336,7 +336,15 @@ class CommandRunner:
             return _unavailable(line, MISSING, f"{missing!r} is not installed", missing=missing)
         if self.slots is None:
             return self._run(
-                line, cwd, env, timeout_s, on_tick, tick_s, 0.0, merge_stderr, stdin_text,
+                line,
+                cwd,
+                env,
+                timeout_s,
+                on_tick,
+                tick_s,
+                0.0,
+                merge_stderr,
+                stdin_text,
                 suite_scope,
             )
         try:
@@ -392,7 +400,11 @@ class CommandRunner:
         if p.could_not_run:
             return _unavailable(line, COULD_NOT_RUN, f"could not execute: {p.err}")
         run = CommandRun(
-            "ran", line, code=p.code, elapsed_s=p.elapsed_s, waited_s=waited_s,
+            "ran",
+            line,
+            code=p.code,
+            elapsed_s=p.elapsed_s,
+            waited_s=waited_s,
             suite_scope=suite_scope,
         )
         # POSIX reserves 127 for "command not found" and 126 for "found but not

@@ -137,7 +137,9 @@ def plan(cfg: Any, *, owner: str = "ci") -> ScopePlan:
             "suite_scope=required needs systemd-run on PATH and a user bus; not falling back",
         )
     if mode == "auto" and not available:
-        return ScopePlan("off", "", "")  # the watcher, which the evidence says (never a silent guess)
+        return ScopePlan(
+            "off", "", ""
+        )  # the watcher, which the evidence says (never a silent guess)
     return ScopePlan(mode, unit_name, "")
 
 

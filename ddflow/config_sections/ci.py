@@ -133,7 +133,10 @@ class CiConfig:
         "auto",
         doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and falls back to the process-group watcher where it is not. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
         choices=CI_SUITE_SCOPES,
-        strictest=("auto", "systemd scope when available, never an unavailable run for its absence"),
+        strictest=(
+            "auto",
+            "systemd scope when available, never an unavailable run for its absence",
+        ),
     )
     always_tests: list[str] = knob(
         factory=lambda: [

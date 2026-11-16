@@ -639,7 +639,9 @@ def _execute(
     if suite.refusal:  # suite_scope=required with no systemd: refuse, never run uncontained
         return (
             Result(
-                "unavailable", command=cmd, reason=suite.refusal,
+                "unavailable",
+                command=cmd,
+                reason=suite.refusal,
                 scope={"suite_scope": suite.evidence()},
             ),
             "",
@@ -651,7 +653,16 @@ def _execute(
         else nullcontext(cmd) as cmd
     ):
         return _run_stages(
-            cfg, tree, cmd, scope, budget, tick, used, selected, holding_suite, env_extra,
+            cfg,
+            tree,
+            cmd,
+            scope,
+            budget,
+            tick,
+            used,
+            selected,
+            holding_suite,
+            env_extra,
             suite,
         )
 
@@ -703,7 +714,16 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
             _say_what_ran(scope, unran)
         return p, "", spent
     return _run_test_stages(
-        cfg, tree, scope, budget, used, tick, (p, spent), unran, holding_suite, env_extra,
+        cfg,
+        tree,
+        scope,
+        budget,
+        used,
+        tick,
+        (p, spent),
+        unran,
+        holding_suite,
+        env_extra,
         suite,
     )
 

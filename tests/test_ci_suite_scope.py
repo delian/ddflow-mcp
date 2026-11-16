@@ -100,4 +100,3 @@ def test_a_scoped_true_runs_through_systemd_run_real():
     )
     assert "scoped-ok" in out.stdout
     assert out.returncode == 0
-
