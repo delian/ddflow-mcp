@@ -152,8 +152,13 @@ def _worker_outcome(cfg: Any, job: Any, code: int | None) -> tuple[str, dict[str
         return "failed", {"error": {"code": -32603, "message": why}}
     if isinstance(frame.get("error"), dict):
         err = frame["error"]
+        message, _n = redact_secrets(str(err.get("message", "")), cfg)
+        code_ = err.get("code")
         return "failed", {
-            "error": {"code": int(err.get("code", -32603)), "message": str(err.get("message", ""))}
+            "error": {
+                "code": code_ if isinstance(code_, int) else -32603,
+                "message": message[:RESULT_MAX_CHARS],
+            }
         }
     res = frame.get("result")
     return "completed", {"result": redacted_result(res if isinstance(res, dict) else {}, cfg)}

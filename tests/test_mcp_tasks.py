@@ -229,3 +229,16 @@ def test_a_pending_approval_of_another_item_is_not_this_tasks_input():
     st = SimpleNamespace()
     assert TJ._pending_ask(st, SimpleNamespace(by="a", item="")) is False
     assert TJ._pending_ask(st, job) is False  # no approvals state: not input_required
+
+
+def test_a_worker_error_frame_is_redacted_and_bounded(tmp_path):
+    from types import SimpleNamespace
+
+    log = tmp_path / "t.log"
+    secret = "sk-ant-api03-" + "a" * 40
+    frame = {"id": "task", "error": {"code": -1, "message": "boom " + secret + "x" * 200_000}}
+    log.write_text(json.dumps(frame) + "\n")
+    status, body = TJ._worker_outcome(None, SimpleNamespace(log=str(log)), 0)
+    assert status == "failed"
+    assert secret not in body["error"]["message"]
+    assert len(body["error"]["message"]) <= TJ.RESULT_MAX_CHARS
