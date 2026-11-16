@@ -32,3 +32,6 @@ OpenHands' own docs label the stdio form development/testing only and not recomm
 production, and do not state a required repository path for `config.toml`. That is why it
 is documented here rather than generated: ddflow does not write a config its vendor calls
 unsupported.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

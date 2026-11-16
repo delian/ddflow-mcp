@@ -511,8 +511,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=9974366ab292 -->
-<details><summary>All 113 commands</summary>
+<!-- ddflow:begin README/commands sha=392214b7333a -->
+<details><summary>All 115 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -541,6 +541,8 @@ needs a line written by hand here.
 | `ddflow block` | see `ddflow block --help` |
 | `ddflow unblock` | release a blocked item back into the queue (exit 2 = not blocked) |
 | `ddflow merge` | merge an item's branch from the primary checkout |
+| `ddflow pause` | step away from an item you hold: commit the work, leave a note, give it back |
+| `ddflow stop` | leave: finish what the gates allow, pause the rest, leave no item RUNNING |
 | `ddflow pr` | pull/merge requests: what reviewers did ([flow].integration = pr) |
 | `ddflow version` | version tags: the next version, and cutting it |
 | `ddflow promote` | environment branches: move work one step downstream ([flow].environments) |
@@ -692,7 +694,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=c3b6636f02ec -->
+<!-- ddflow:begin README/tools sha=30c820596cd8 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -714,11 +716,11 @@ drift. The groups are the ones `ddflow help` prints.
 - `ddflow_admin` (15 actions): `onboard` (was `ddflow_onboard`), `import` (was `ddflow_import`), `import_verify` (was `ddflow_import_verify`), `prompts` (was `ddflow_prompts`), `upgrade` (was `ddflow_upgrade`), `export` (was `ddflow_export`), `setup` (was `ddflow_setup`), `configure` (was `ddflow_configure`), `external_sync` (was `ddflow_external_sync`), `checkpoint` (was `ddflow_checkpoint`), `constellation` (was `ddflow_constellation`), `restart` (was `ddflow_restart`), `kill` (was `ddflow_kill`), `spawn` (was `ddflow_spawn`), `sync` (was `ddflow_sync`)
 - `ddflow_decision` (5 actions): `add` (was `ddflow_decision_add`), `list` (was `ddflow_decision_list`), `applicable` (was `ddflow_decision_applicable`), `supersede` (was `ddflow_decision_supersede`), `show` (was `ddflow_decision_show`)
 - `ddflow_session` (9 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`)
-- `ddflow_lease` (8 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
+- `ddflow_lease` (10 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `pause` (was `ddflow_pause`), `stop` (was `ddflow_stop`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
 - `ddflow_job` (4 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`)
 - `ddflow_rule` (7 actions): `add` (was `ddflow_rule_add`), `list` (was `ddflow_rule_list`), `search` (was `ddflow_rule_search`), `edit` (was `ddflow_rule_edit`), `remove` (was `ddflow_rule_remove`), `sync` (was `ddflow_rule_sync`), `show` (was `ddflow_rule_show`)
 
-<details><summary>All 154 MCP tools by their own name (the flat list): 34 in the `core` tier, 56 more in `standard`, 64 more in `all`</summary>
+<details><summary>All 156 MCP tools by their own name (the flat list): 34 in the `core` tier, 58 more in `standard`, 64 more in `all`</summary>
 
 | Group | Tool | Tier | What it does |
 |---|---|---|---|
@@ -773,7 +775,9 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_job_list` | all | Long-running jobs and their LIVE status: running, exited (with the exit code its log recorded), gone… |
 | Doing the work | `ddflow_job_run` | all | Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached into… |
 | Doing the work | `ddflow_next` | core | What may be started RIGHT NOW, and why the rest may not. |
+| Doing the work | `ddflow_pause` | standard | Step away from an item you hold without finishing it: uncommitted work is committed on its branch (never… |
 | Doing the work | `ddflow_release` | standard | Give up a lease without completing the item — when you are handing off, stopping, or recovering someone… |
+| Doing the work | `ddflow_stop` | standard | Run before ending for ANY reason: tokens running out, compaction, end of turn, a person's stop. |
 | Doing the work | `ddflow_unblock` | standard | Release a BLOCKED item -- and every blocked item beneath it -- back into the queue, so `next` can offer them… |
 | Doing the work | `ddflow_wait` | core | Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. |
 | Doing the work | `ddflow_checkpoint` | standard | Commit .ddflow/events (and the blobs they name) and nothing else, without finishing an item. |
@@ -889,8 +893,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=d27311620af7 -->
-<details><summary>All 884 knobs across 82 sections</summary>
+<!-- ddflow:begin README/knobs sha=968beba28c3f -->
+<details><summary>All 887 knobs across 82 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1254,6 +1258,9 @@ long default is left to `ddflow config --explain`.
 | `lease.idle_max_s` | `900` |  |
 | `lease.hold_max_s` | `3600` |  |
 | `lease.release_at_merge` | `true` |  |
+| `lease.pause_commit_message` | `"wip {item}"` |  |
+| `lease.pause_brief_items` | `5` |  |
+| `lease.pause_listed_files` | `50` |  |
 | `lease.break_on_timeout` | `false` |  |
 | `lease.reconcile_tests` | `"affected"` | `full` \| `affected` \| `off` |
 | `lease.inbox_max_chars` | `2000` |  |

@@ -28,3 +28,6 @@ nested inside that file, not a standalone config:
 
 Because that is editor/user configuration rather than a repo file, it is a per-machine
 step for each contributor.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

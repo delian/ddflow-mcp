@@ -364,7 +364,7 @@ def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
     whole = PACKAGED_DEFAULTS.read_text("utf-8")
     text = _mcp_configure(_project(tmp_path), defaults=True)["content"][0]["text"]
     assert text != whole  # the file is over the ceiling: the answer must be cut
-    assert len(text) < 20_000, len(text)
+    assert len(text) <= 20_000, len(text)  # "cut to this many bytes": the ceiling is inclusive (B851cb0b3ad)
     shown = text.split("[...]")[0].rstrip("\n")
     assert shown and whole.startswith(shown)  # the file's own head, not a tail
     assert whole[len(shown)] == "\n"  # cut on a line boundary: the kept head ends at a line end
