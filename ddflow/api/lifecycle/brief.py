@@ -29,6 +29,7 @@ from ...services import leases as L
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
+from ...services import unpushed as UNP
 from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
@@ -474,6 +475,7 @@ def brief(
     text += _waiting_on_you(repo, st, cfg, held_ids)
     text += _waits_block(log, st, cfg)
     text += _queue_block(repo, st, cfg)
+    text += UNP.block(repo, st, cfg)
     text += _progress_block(log, cfg, st, held_ids)
 
     if line := export_select.brief_line(st, cfg):  # an agent-enabled document nobody has seen
