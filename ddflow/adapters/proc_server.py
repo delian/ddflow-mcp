@@ -10,7 +10,9 @@ name through `ddflow.adapters.proc` / `ddflow.infra.proc`.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -201,6 +203,7 @@ def run_shell(
     tick_s: float = 0,
     merge_stderr: bool = False,
     stdin_text: str | None = None,
+    scope: str | None = None,
 ) -> ShellResult:
     """Run an operator's shell line to completion and report how it ended.
 
@@ -215,6 +218,11 @@ def run_shell(
     reaches the caller as it was, never as ``could_not_run`` or ``timed_out``.) With
     ``stdin_text`` the command is fed that text on stdin and then sees end of file (a
     companion that takes a JSON request); without it stdin stays /dev/null.
+
+    ``scope`` is the transient systemd USER scope's unit name (DX-ci-suite-cgroup-scope): when
+    set, the line runs inside `systemd-run --user --scope` with a hard `RuntimeMaxSec=timeout_s`,
+    so the cgroup's every member is bounded by the wall clock and `kill-on-owner-exit` reaches
+    children outside the process group. The watcher still watches the group as the inner fallback.
     """
     if on_tick is not None and tick_s <= 0:
         raise ValueError("run_shell: on_tick needs tick_s > 0, or it would never be called")
@@ -247,6 +255,7 @@ def run_shell(
             tick_s=tick_s,
             input=stdin_text,
             cost=cost,
+            scope=scope,
             **kwargs,
         )
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
@@ -285,6 +294,7 @@ def _shell_group(
     tick_s: float = 0,
     input: str | None = None,
     cost: list[R.Resources] | None = None,
+    scope: str | None = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess:
     """`run(command, shell=True, capture_output=True, timeout=...)` whose timeout kills
@@ -323,8 +333,9 @@ def _shell_group(
         kwargs["stdin"] = _proc.PIPE
     watcher = _start_watcher()
     before = R.children_snapshot()
+    spawn = _spawn(command, scope, timeout)
     try:
-        p = _proc.popen(command, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
+        p = _proc.popen(spawn, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
     except BaseException:
         _arm_watcher(watcher, None)
         raise
@@ -355,6 +366,32 @@ def _shell_group(
         _proc.kill_group(p)
         _drain(p)
         raise
+
+
+def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
+    """The shell line of one run. With ``scope`` (a transient systemd USER scope's unit name)
+    it is a `systemd-run --user --scope` line with a hard `RuntimeMaxSec` wall-clock cap and
+    `kill-on-owner-exit` (`KillMode=control-group`), the operator's line as its single
+    `sh -c` word; `run_shell`'s own `shell=True` (and the outer watch) is unchanged."""
+    if scope:
+        wrapped = " ".join(
+            shlex.quote(w)
+            for w in (
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                f"--unit={scope}",
+                f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
+                "--property=KillMode=control-group",
+                "--",
+                "sh",
+                "-c",
+                command,
+            )
+        )
+        return wrapped
+    return command
 
 
 def _note_cost(cost: list[R.Resources] | None, p: subprocess.Popen, before: Any) -> None:

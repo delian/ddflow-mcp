@@ -1821,12 +1821,12 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator}
-                          state (default), brief <lane>, advise, lead, fleet, resume <lane> or
-                          approve <template>
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended}
+                          state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended
+                          or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -2105,12 +2105,12 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch, suitewaste or killed
+                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention
     item                  with retro: the item id
   
   options:
@@ -2119,6 +2119,7 @@
     --since SINCE         only since a duration back (7d, 12h) or a date YYYY-MM-DD
     --group-by GROUP_BY   group outcome rates by gate (default), reviewer, agent, kind or phase;
                           stages: phase, kind, size, agent
+    --trigger             with contention: file the research task for each due signature
   
   '''
 # ---
