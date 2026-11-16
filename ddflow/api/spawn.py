@@ -103,7 +103,9 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
 def _shape(out: O.Outcome) -> O.Outcome:
     """The same keys in every mode (the CLI prints an absent payload key as null, the MCP omits
     it): `plan` and `lane` are objects, `refused` a list."""
-    for key, empty in (("plan", {}), ("lane", {}), ("refused", [])):
+    plan = out.data.get("plan")
+    from_plan = plan.get("refused") if isinstance(plan, dict) else None
+    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or [])):
         if out.data.get(key) is None:
             out.data[key] = empty
     return out

@@ -373,3 +373,12 @@ def test_an_agent_that_ignores_the_budget_interrupt_is_stopped_after_the_grace(p
     wait_until(lambda: spawn(proj, "status", lane)[1]["lane"].get("state") == "ended", scaled(60))
     st = spawn(proj, "status", lane)[1]["lane"]
     assert st["state"] == "ended" and not J.alive(st["lane_pid"]), st
+
+
+def test_a_refused_plan_lists_its_refusals_at_the_top_level_too(repo):
+    run_cli(repo, "init")
+    code, got, raw = spawn(
+        repo, "--plan", "--worker", "nonesuch", "--model", "m", "--master", "person"
+    )
+    assert code == 3, raw
+    assert got["refused"] and got["refused"] == got["plan"]["refused"], got
