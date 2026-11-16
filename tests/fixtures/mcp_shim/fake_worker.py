@@ -67,8 +67,8 @@ def serve(frame):
                 '{"t":"note"}',
                 '{"t":"note","msg":"hello"}',
                 '{"t":"note","msg":null}',
-                '{"t":"res","id":%d,"msg":[]}' % frame["id"],
-                '{"t":"res","id":%d}' % frame["id"],
+                f'{{"t":"res","id":{frame["id"]},"msg":[]}}',
+                f'{{"t":"res","id":{frame["id"]}}}',
             ):
                 sys.stdout.write(raw + "\n")
             sys.stdout.flush()
