@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "changes.enabled"
+new = "true"
+why = "Whether the change feed is on: a running session is told of a binding rule or decision change through the brief, claim, the prompt hook and MCP replies."
+effect = "the brief, claim, prompt hooks and MCP replies now carry changes made by other readers; set [changes].enabled = false (or DDFLOW_CHANGES_ENABLED=false) to turn the feed off."
+impact = "additive"

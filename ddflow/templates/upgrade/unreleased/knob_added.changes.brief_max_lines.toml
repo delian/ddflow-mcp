@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "changes.brief_max_lines"
+new = "5"
+why = "The most changes the brief's 'Changed since you last looked' section lists."
+effect = "the brief lists up to five changes, binding first, then a +M more line; set 0 to keep only the count line."
+impact = "additive"

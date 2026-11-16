@@ -921,6 +921,29 @@
           How many mid-work lesson re-scorings one item may cause before it goes
           quiet. 0 is no cap. A small number keeps the reminder occasional rather than
           a nag; the interval `recall_recheck_s` still bounds how fast it can run.
+      changes.enabled = True   [default]
+          Whether the change feed is on (default true). false: the brief carries no
+          `Changed since you last looked` section, claim and the hooks add nothing and
+          an MCP reply carries no `note:`; `ddflow changes` still answers on request.
+          No daemon is involved either way: the feed rides the calls a session already
+          makes.
+      changes.min_interval_s = 60   [default]
+          The fewest seconds between two pushes of the feed through a prompt, pre-tool
+          or post-tool hook, or an MCP reply, to one reader (default 60; 0 pushes at
+          every call). A binding change not yet delivered waits for the next door
+          after the interval, so a burst of tool calls does not repeat it.
+      changes.brief_max_lines = 5   [default]
+          The most changes the brief's `Changed since you last looked` section lists
+          (default 5; binding first, then `+M more: ddflow changes`). 0 lists none and
+          keeps only the count line.
+      changes.hook_max_tokens = 200   [default]
+          The most tokens (estimated as a quarter of the characters) one hook or MCP
+          push may carry (default 200). The lines are cut from the bottom; the count
+          line stays.
+      changes.inject_binding_only = True   [default]
+          Whether a hook or an MCP reply carries BINDING changes only (default true).
+          false also pushes informational changes (a lesson or research note
+          recorded); the brief and `ddflow changes` always list both.
       chore.globs = ['.ddflow/rules/**', '.mailmap', 'DDFLOW.md', 'docs/ddflow/decisions/**', 'docs/ddflow/QUEUE.md', 'docs/ddflow/LESSONS.md', 'docs/ddflow/LESSONS-SUMMARY.md']   [default]
           The chore class: files `ddflow chore commit FILES -m MSG` may commit, merge
           and COMPLETE with no reviewer (rules, .mailmap, DDFLOW.md, decision records,
