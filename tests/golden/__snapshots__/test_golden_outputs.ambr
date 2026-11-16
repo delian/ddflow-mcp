@@ -274,6 +274,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -328,6 +330,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -383,6 +387,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -3581,6 +3587,21 @@
           ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch
           overrides it. A verified or source row of the client table is never
           overwritten by silence. Read by the shim from the interface snapshot.
+      mcp.observe_cache_rows = 64   [default]
+          The most clients the observation cache `.ddflow/local/mcp-clients.json`
+          remembers (ceiling 1024; the oldest rows are dropped past it). The cache
+          holds, per client name and version, what was learned of its `list_changed`
+          handling (honours, ignores, probe-silent) and the random ids of the sessions
+          that were notified in silence, so that two silent sessions can be told apart
+          across restarts. Names, versions and counters only; git-ignored. 0 keeps
+          nothing on disk: the shim then only counts the sessions of its own process,
+          so a client can never be learned to ignore. A file over 256 KiB, unreadable
+          or of the wrong shape is ignored. Read by the shim from the interface
+          snapshot.
+      mcp.observe_cache_days = 90   [default]
+          Days a client's row stays in the observation cache after it was last written
+          (ceiling 3650, floor 1); a row older than this is dropped, so a client that
+          changed is learned afresh. Read by the shim from the interface snapshot.
       memory.max_chars = 280   [default]
           Longest memory `ddflow memory add` accepts. A memory is ONE operational fact
           ('this box has 8 H200s'); something longer is a lesson or a journal entry,
