@@ -1,0 +1,309 @@
+"""Announce a changed interface to the client (SU-announce).
+
+After a hot swap (`mcpshim.swap`) whose worker digest changed, the shim tells the client its tool
+list may be stale:
+
+- legacy revisions: `notifications/tools/list_changed` (and `prompts/list_changed`, best effort)
+  to the connection, when the client is not known to ignore it;
+- 2026-07-28: the notification goes only on the `subscriptions/listen` streams that asked for that
+  type (the server MUST NOT send an unrequested type); a modern client that never listened is sent
+  nothing. A listen with `toolsListChanged: true` is itself a negotiated `honours` signal.
+
+A client known to ignore `list_changed` is not announced to: the verdict is `hard` and the restart
+notice (`mcpshim.notice`) is the way to say so. An UNKNOWN client is announced to, because that is
+the only way to observe it. Bursts are debounced and coalesced (`DEBOUNCE`: Cline 300 ms / 2 s,
+opencode 100 ms) so a client that restarts its session on a notification gets one.
+
+The capability is learned by `Observations` (D-soft-upgrade-capability): unknown -> honours after
+ONE `tools/list` re-fetch within `observe_timeout_s` of the notification; unknown -> ignores only
+after `silent_sessions` silent notifications in DIFFERENT sessions; a later re-fetch overrides. A
+handshake probe is never a gate: its result is stored only as `probe-silent`, which counts for
+nothing. A verified or source table row is never overwritten by silence.
+
+Stdlib only, no clock: every wait is a `threading.Timer`. The shim reaches this module through
+`of(shim)` and `Announcer.intercept` (one call per client message); `swap` calls `on_swap`.
+`Observations` takes any mutable mapping as its store, so the cache file of
+SU-observe-client-capability can back it; the default is per process.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+from collections.abc import MutableMapping
+from typing import TYPE_CHECKING, Any
+
+from . import clients as C
+from .wire import log
+
+if TYPE_CHECKING:
+    from .shim import Shim
+
+TOOLS = "notifications/tools/list_changed"
+PROMPTS = "notifications/prompts/list_changed"
+LISTEN = "subscriptions/listen"
+ACK = "notifications/subscriptions/acknowledged"
+SUB_ID = "io.modelcontextprotocol/subscriptionId"
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_INFO = "io.modelcontextprotocol/clientInfo"
+PROBE_SILENT = "probe-silent"
+MAX_SUBSCRIPTIONS = 8
+#: (quiet seconds, longest seconds a burst may be held) by lower-cased client name.
+DEBOUNCE = {"cline": (0.3, 2.0), "opencode": (0.1, 1.0)}
+DEFAULT_DEBOUNCE = (0.1, 1.0)
+_TRUSTED = ("verified", "source")
+
+
+def debounce_for(name: Any) -> tuple[float, float]:
+    return (
+        DEBOUNCE.get(name.strip().lower(), DEFAULT_DEBOUNCE)
+        if isinstance(name, str)
+        else DEFAULT_DEBOUNCE
+    )
+
+
+class Observations:
+    """What was seen of each client (by lower-cased name): the record's state machine."""
+
+    def __init__(self, store: MutableMapping[str, Any] | None = None, *, silent_sessions: int = 2):
+        self.store: MutableMapping[str, Any] = {} if store is None else store
+        self.need = max(1, int(silent_sessions))
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def key(info: Any) -> str:
+        return C._name(info)
+
+    def raw(self, info: Any) -> dict[str, Any]:
+        return dict(self.store.get(self.key(info)) or {})
+
+    def state(self, info: Any) -> str | None:
+        """`honours`, `ignores`, or None (nothing learned: `probe-silent` is not a verdict)."""
+        s = self.raw(info).get("state")
+        return s if s in (C.HONOURS, C.IGNORES) else None
+
+    def _put(self, info: Any, **fields: Any) -> None:
+        if key := self.key(info):
+            self.store[key] = {**(self.store.get(key) or {}), **fields}
+
+    def refetched(self, info: Any, basis: str = "observed") -> None:
+        """A `tools/list` followed the notification: honours, overriding silence."""
+        with self.lock:
+            self._put(info, state=C.HONOURS, basis=basis, sessions=[])
+
+    def listen(self, info: Any) -> None:
+        self.refetched(info, "listen")
+
+    def probe_silent(self, info: Any) -> None:
+        """A handshake probe got nothing back: stored, but it never becomes a verdict."""
+        with self.lock:
+            if self.state(info) is None:
+                self._put(info, state=PROBE_SILENT, basis="probe")
+
+    def silent(self, info: Any, session: str) -> None:
+        """A notification got no re-fetch. Ignores needs `need` distinct sessions."""
+        entry = C.lookup(info)
+        if entry and entry.list_changed == C.HONOURS and entry.source in _TRUSTED:
+            log("observation contradicts a verified table row; the row stands")
+            return
+        with self.lock:
+            cur = self.raw(info)
+            if cur.get("state") == C.HONOURS:
+                return
+            sessions = list(cur.get("sessions") or [])
+            if session not in sessions:
+                sessions.append(session)
+            ign = len(sessions) >= self.need
+            self._put(
+                info,
+                sessions=sessions,
+                state=C.IGNORES if ign else cur.get("state"),
+                basis="observed",
+            )
+
+
+class Announcer:
+    def __init__(self, shim: Shim):
+        self.shim = shim
+        lim = shim.lim
+        self.enabled = bool(lim.get("announce", 1))
+        self.window = float(lim.get("observe_timeout_s", 10.0))
+        self.observations = Observations(silent_sessions=int(lim.get("observe_silent_sessions", 2)))
+        self.session = secrets.token_hex(8)
+        self.lock = threading.RLock()
+        self.modern = False
+        self.info: dict[str, Any] = {}
+        self.subs: dict[Any, dict[str, bool]] = {}
+        self.quiet: threading.Timer | None = None
+        self.cap: threading.Timer | None = None
+        self.wait: threading.Timer | None = None  # the observation window
+        self.watching = False  # a notification went out and no re-fetch has been seen
+        self.unacknowledged = False  # the window passed in silence
+
+    # -- the client's capability --------------------------------------------------------------
+
+    def client_info(self) -> dict[str, Any]:
+        return self.shim.client_info or self.info
+
+    def listening_tools(self) -> bool:
+        return any(s["tools"] for s in self.subs.values())
+
+    def capability(self) -> str:
+        info = self.client_info()
+        return C.capability(
+            info, listen_optin=self.listening_tools(), observed=self.observations.state(info)
+        )
+
+    # -- what the client sends ----------------------------------------------------------------
+
+    def intercept(self, msg: dict[str, Any]) -> bool:
+        """Look at one client message; True when it was answered here (`subscriptions/listen`)."""
+        method, params = msg["method"], msg.get("params")
+        meta = params.get("_meta") if isinstance(params, dict) else None
+        if isinstance(meta, dict) and META_VERSION in meta:
+            self.modern = True
+            if not self.info and isinstance(meta.get(META_INFO), dict):
+                self.info = {k: v for k, v in meta[META_INFO].items() if isinstance(v, str)}
+        if "id" in msg and method == "tools/list":
+            self.refetch()
+        elif "id" in msg and method == LISTEN:
+            self.listen(msg["id"], params, isinstance(meta, dict) and META_VERSION in meta)
+            return True
+        elif "id" not in msg and method == "notifications/cancelled" and isinstance(params, dict):
+            with self.lock:
+                self.subs.pop(params.get("requestId"), None)
+        return False
+
+    def listen(self, cid: Any, params: Any, modern: bool) -> None:
+        want = params.get("notifications") if isinstance(params, dict) else None
+        if (
+            not modern
+            or not isinstance(want, dict)
+            or (len(self.subs) >= MAX_SUBSCRIPTIONS and cid not in self.subs)
+        ):
+            self.shim.write(
+                {
+                    "jsonrpc": "2.0",
+                    "id": cid,
+                    "error": {"code": -32602, "message": "invalid subscriptions/listen"},
+                }
+            )
+            return
+        tools, prompts = (
+            want.get("toolsListChanged") is True,
+            want.get("promptsListChanged") is True,
+        )
+        agreed = {
+            k: True
+            for k, on in (("toolsListChanged", tools), ("promptsListChanged", prompts))
+            if on
+        }
+        with self.lock:
+            self.subs[cid] = {"tools": tools, "prompts": prompts}
+        # the acknowledgement is the first message of the subscription; the request stays open
+        self.shim.write(
+            {
+                "jsonrpc": "2.0",
+                "method": ACK,
+                "params": {"notifications": agreed, "_meta": {SUB_ID: cid}},
+            }
+        )
+        if tools:
+            self.observations.listen(self.client_info())
+
+    def refetch(self) -> None:
+        with self.lock:
+            if not self.watching:
+                return
+            self.watching = False
+            if self.wait is not None:
+                self.wait.cancel()
+                self.wait = None
+            self.unacknowledged = False
+        self.observations.refetched(self.client_info())
+
+    # -- the announcement ---------------------------------------------------------------------
+
+    def on_swap(self, result: dict[str, Any]) -> dict[str, Any]:
+        """Announce a swap's change; returns what was decided (also stored in `result`)."""
+        out: dict[str, Any] = {"announced": False}
+        if not result.get("ok") or not result.get("digest_changed"):
+            return out
+        cap = self.capability()
+        out["capability"] = cap
+        if not self.enabled:
+            out["reason"] = "disabled"
+        elif cap == C.IGNORES:
+            out.update(
+                verdict="hard", restart_notice=True, reason="the client ignores list_changed"
+            )
+        elif self.modern and not self.subs:
+            out.update(reason="the client did not open subscriptions/listen")
+        else:
+            out.update(announced=True, verdict="soft" if cap == C.HONOURS else "pending")
+            self.request()
+        result["announce"] = out
+        return out
+
+    def request(self) -> None:
+        """Ask for a notification; the quiet timer restarts per request, the cap does not."""
+        quiet, longest = debounce_for(self.client_info().get("name"))
+        with self.lock:
+            if self.quiet is not None:
+                self.quiet.cancel()
+            self.quiet = threading.Timer(quiet, self.flush)
+            self.quiet.daemon = True
+            self.quiet.start()
+            if self.cap is None:
+                self.cap = threading.Timer(longest, self.flush)
+                self.cap.daemon = True
+                self.cap.start()
+
+    def flush(self) -> None:
+        with self.lock:
+            for t in (self.quiet, self.cap):
+                if t is not None and t is not threading.current_thread():
+                    t.cancel()
+            if self.quiet is None and self.cap is None:
+                return  # the other timer already flushed this burst
+            self.quiet = self.cap = None
+            sent = self.send()
+            if sent and not self.modern:
+                self.watching, self.unacknowledged = True, False
+                self.wait = threading.Timer(self.window, self.silent)
+                self.wait.daemon = True
+                self.wait.start()
+
+    def send(self) -> bool:
+        w = self.shim.write
+        if self.modern:
+            sent = False
+            for cid, s in list(self.subs.items()):
+                for method, on in ((TOOLS, s["tools"]), (PROMPTS, s["prompts"])):
+                    if on:
+                        w({"jsonrpc": "2.0", "method": method, "params": {"_meta": {SUB_ID: cid}}})
+                        sent = True
+            return sent
+        w({"jsonrpc": "2.0", "method": TOOLS})
+        w({"jsonrpc": "2.0", "method": PROMPTS})
+        return True
+
+    def silent(self) -> None:
+        with self.lock:
+            if not self.watching:
+                return
+            self.wait = None
+            self.unacknowledged = True  # `watching` stays: a later re-fetch still overrides
+        self.observations.silent(self.client_info(), self.session)
+
+
+_LOCK = threading.Lock()
+
+
+def of(shim: Shim) -> Announcer:
+    """The shim's announcer, made on first use (the shim stays small: it holds no field for it)."""
+    with _LOCK:
+        a = vars(shim).get("announcer")
+        if a is None:
+            a = vars(shim)["announcer"] = Announcer(shim)
+        return a

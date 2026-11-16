@@ -23,6 +23,9 @@ DEFAULTS = {
     "drain_timeout_s": 30.0,
     "max_line_bytes": 16 * 1024 * 1024,
     "init_max_age_s": 300.0,
+    "announce": 1,
+    "observe_timeout_s": 10.0,
+    "observe_silent_sessions": 2,
 }
 CEILINGS = {
     "restart_max": 20,
@@ -31,6 +34,9 @@ CEILINGS = {
     "drain_timeout_s": 600.0,
     "max_line_bytes": 64 * 1024 * 1024,
     "init_max_age_s": 7 * 86400.0,
+    "announce": 1,
+    "observe_timeout_s": 300.0,
+    "observe_silent_sessions": 20,
 }
 _FLOORS = {  # a smaller value would defeat the limit it sets (a window no start can fall in)
     "restart_max": 0,
@@ -39,6 +45,9 @@ _FLOORS = {  # a smaller value would defeat the limit it sets (a window no start
     "drain_timeout_s": 0.1,
     "max_line_bytes": 1024,
     "init_max_age_s": 0,
+    "announce": 0,
+    "observe_timeout_s": 0.05,
+    "observe_silent_sessions": 1,
 }
 
 
