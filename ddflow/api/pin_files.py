@@ -217,18 +217,22 @@ def _refresh_loop(
 
 def _drivers(repo: Path, cfg: Config, *, check: bool, install: bool) -> O.Outcome:
     """`pins drivers`: show the merge-driver lines; `--install` (the consent) writes them;
-    `--check` verifies the merged baselines are still sorted and unique."""
+    `--check` verifies the merged baselines are still sorted and unique, no path has two
+    merge attributes and the pinsregen driver is installed in this tree."""
     if check and install:
         return O.failed(
             "pins",
             "--check and --install are separate steps: run `ddflow pins drivers --install`, then `ddflow pins drivers --check` (MCP: ddflow_pins document=drivers install=true, then check=true)",
         )
     if check:
-        bad = MD.check_baselines(repo, cfg)
+        bad = MD.check_baselines(repo, cfg) + MD.check_attributes(repo, cfg)
         return (
             O.failed("pins", "; ".join(bad))
             if bad
-            else O.ok("pins", note="baselines are sorted and unique")
+            else O.ok(
+                "pins",
+                note="baselines are sorted and unique; one merge attribute per path, the driver is installed",
+            )
         )
     if install:
         gaps = [f"unavailable: {u}" for u in MD.plan(repo, cfg).unavailable]
