@@ -6,8 +6,9 @@ collector ``ddflow metrics`` uses; there is no second one) and answers over a wi
 * ``throughput``: merged items per hour (first claim to last completion of the window);
 * ``rework``: items returned from a gate (a failed gate before they completed) or with a
   bug filed after they completed within ``bug_window_s``, over merged items;
-* ``cost``: dollars per merged item when events carry ``cost_usd`` (none do today, so it
-  is None and says so), and always the proxy ``agent_hours_per_item`` (lease-held time
+* ``cost``: dollars per merged item when events carry ``cost_usd`` (a ``lane.ended`` record
+  carries the lane's total on its item; with none the figure is None and says so), and
+  always the proxy ``agent_hours_per_item`` (lease-held time
   plus recorded review time) so a before/after pair compares like with like;
 * ``critical_path``: the longest dependency chain of the window's merged items weighted by
   their observed cycle time, the phase wall time, and the slack between them.
@@ -228,7 +229,7 @@ def baseline(
             "cost": why if thin else "",
             "cost_usd": ""
             if cost["events_with_cost"]
-            else "no event carries cost_usd; agent_hours_per_item is the proxy",
+            else "no event carries cost_usd (lane.ended does when usage was read); agent_hours_per_item is the proxy",
         }.items()
         if v
     }

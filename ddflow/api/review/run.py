@@ -58,6 +58,7 @@ from .records import (
 )
 from .reviewers import _ReplyFile
 from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
 
@@ -769,6 +770,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results, it, gate, _converges(kind, fix), cfg, identifying, author_model
     )
     if item:
+        extra_evidence = {
+            **(extra_evidence or {}),
+            **_tier_evidence(st, cfg, agent, identifying, results),
+        }
         outcome = _record_review(
             repo, log, cfg, st, it, item, gate, outcome,
             called_from=called_from, gates=gates, say=say, best=identifying, named=named, results=results, keeps=keeps, extra_evidence=extra_evidence,
