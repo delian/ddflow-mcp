@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.stale_status"
+new = '"warn"'
+why = "how a pin stale on main is shown: off, warn or classify as stale-generated."
+effect = "a warning only; main's red/green is unchanged."
+impact = "additive"
