@@ -135,9 +135,9 @@ def _native_of(h: Any, spawn: harnessv2.Spawn | None, tab: Native | None) -> Nat
 
 
 def _native_only(h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool) -> Facts:
-    """Facts for a descriptor with no `[headless]` process route: only the typed `[spawn]`
-    native call. ``none`` is the descriptor documenting the process route as not provided,
-    which takes no table top-up."""
+    """Facts for a descriptor with no `[headless]` process route. ``none`` is the descriptor
+    documenting the process route as not provided (no table top-up); an absent `[headless]`
+    tops up the table's process fields, as the `[headless]` path does."""
     return Facts(
         harness=h.id,
         binary="" if none else tab.binary,
@@ -145,7 +145,16 @@ def _native_only(h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool) -> Fact
         status="" if none else tab.status,
         source=f"descriptor {h.id} [headless] none" if none else tab.source,
         where="descriptor",
+        model_flag="" if none else tab.model_flag,
+        model_format="" if none else tab.model_format,
+        effort_flag="" if none else tab.effort_flag,
+        effort_values=() if none else tab.effort_values,
+        budget_flag="" if none else tab.budget_flag,
+        cwd_flag="" if none else tab.cwd_flag,
+        permissions={} if none else dict(tab.permissions),
+        permission_notes={} if none else dict(tab.permission_notes),
         native=_native_of(h, spawn, tab.native),
+        unverified=() if none else tuple(tab.unverified),
         spawn=spawn,
     )
 
