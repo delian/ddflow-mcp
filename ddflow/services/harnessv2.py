@@ -346,12 +346,108 @@ def _validate_test(sec: Reserved, where: str) -> None:
         raise DescriptorError(f"{where}: test.exit_codes is a comma list of integers")
 
 
+#: The keys of `[spawn]` (P-spawn.descriptor): how delegation behaves, as flat dotted keys of one
+#: table so the provenance overlay (`[facts."spawn.<key>"]`) names each. A key left out is NOT
+#: VERIFIED; the value `unknown` says someone looked and could not tell; the value `none` (a text
+#: key) or `no` (a three-valued key) is a documented absence. ``none = true`` is the whole
+#: section documented absent.
+SPAWN_TRI = frozenset({"yes", "no", "unknown"})
+SPAWN_NATIVE_TRI = ("blocking", "background", "steer", "resume", "abort")
+SPAWN_NATIVE_TEXT = ("tool", "result", "isolation", "model_param", "effort_param")
+SPAWN_PROCESS_TEXT = ("launch", "session", "continue_flag", "steer", "abort", "server")
+SPAWN_MANUAL_TEXT = ("open",)
+#: Every key a descriptor may write in `[spawn]`, with the kind of its value.
+SPAWN_KEYS: dict[str, str] = {
+    **{f"native.{k}": "tri" for k in SPAWN_NATIVE_TRI},
+    **{f"native.{k}": "text" for k in SPAWN_NATIVE_TEXT},
+    "native.depth": "depth",
+    **{f"process.{k}": "text" for k in SPAWN_PROCESS_TEXT},
+    **{f"manual.{k}": "text" for k in SPAWN_MANUAL_TEXT},
+}
+#: `process.launch = "headless"` points at the descriptor's own `[headless]` argv.
+SPAWN_LAUNCH_REF = "headless"
+
+
+def spawn_value_problem(key: str, value: Any) -> str:
+    """Why ``value`` is not a valid value of `[spawn]` key ``key`` ("" when it is)."""
+    kind = SPAWN_KEYS.get(key)
+    if kind is None:
+        return f"unknown key spawn.{key} (one of {sorted(SPAWN_KEYS)})"
+    if not isinstance(value, str):
+        return f"spawn.{key} must be a string, got {type(value).__name__}"
+    if kind == "tri" and value not in SPAWN_TRI:
+        return f"spawn.{key} must be one of {sorted(SPAWN_TRI)} (three-valued), got {value!r}"
+    if kind == "depth" and not (value in ("unknown", "none") or value.isdecimal()):
+        return f"spawn.{key} must be a whole number, 'unknown' or 'none', got {value!r}"
+    if kind == "text" and not value.strip():
+        return f"spawn.{key} is empty: omit the key (NOT VERIFIED) or say 'unknown' or 'none'"
+    return ""
+
+
+def _validate_spawn(sec: Reserved, where: str) -> None:
+    for k, v in sec.values.items():
+        if problem := spawn_value_problem(k, v):
+            raise DescriptorError(f"{where}: {problem}")
+
+
+@dataclass(frozen=True)
+class Spawn:
+    """The typed `[spawn]` section. ``values`` holds only what the descriptor (or an override)
+    gave, so ``get`` of a key left out is ``None``: NOT VERIFIED, never a guessed default."""
+
+    none: bool = False
+    values: dict[str, str] = field(default_factory=dict)
+
+    def get(self, key: str) -> str | None:
+        """The value of dotted ``key`` (`native.blocking`); ``None`` when not given."""
+        return self.values.get(key)
+
+    def tri(self, key: str) -> str:
+        """A three-valued key as yes | no | unknown (a key not given is ``unknown``)."""
+        return self.values.get(key, "unknown")
+
+    def route(self, name: str) -> dict[str, str]:
+        """The keys of one route (`native`, `process`, `manual`) without the route prefix."""
+        pre = f"{name}."
+        return {k[len(pre) :]: v for k, v in self.values.items() if k.startswith(pre)}
+
+
+def spawn_of(sec: Reserved | None) -> Spawn | None:
+    """The typed view of a parsed `[spawn]` (``None`` when the descriptor has none)."""
+    return None if sec is None else Spawn(none=sec.none, values=dict(sec.values))
+
+
+def parse_spawn_overrides(entries: Any) -> dict[str, dict[str, str]]:
+    """`harness.route.key=value` entries (the `[spawn].fact_overrides` knob) as
+    ``{harness: {route.key: value}}``; a malformed entry or an invalid value names itself."""
+    out: dict[str, dict[str, str]] = {}
+    for entry in entries or ():
+        left, eq, value = str(entry).partition("=")
+        harness, dot, key = left.strip().partition(".")
+        if not (eq and dot and harness and key):
+            raise DescriptorError(f"spawn override {entry!r}: expected harness.route.key=value")
+        if problem := spawn_value_problem(key, value.strip()):
+            raise DescriptorError(f"spawn override {entry!r}: {problem}")
+        out.setdefault(harness, {})[key] = value.strip()
+    return out
+
+
+def with_spawn_overrides(spawn: Spawn | None, overrides: dict[str, str]) -> Spawn | None:
+    """``spawn`` with ``overrides`` laid over its values (every value is overridable)."""
+    if not overrides:
+        return spawn
+    base = spawn.values if spawn and not spawn.none else {}
+    return Spawn(values={**base, **overrides})
+
+
 def validate_reserved(reserved: dict[str, Reserved], where: str) -> None:
     for name, sec in reserved.items():
         if sec.none == bool(sec.values):  # both set, or neither
             raise DescriptorError(f"{where}: [{name}] needs exactly one of none = true or values")
     if "test" in reserved:
         _validate_test(reserved["test"], where)
+    if "spawn" in reserved:
+        _validate_spawn(reserved["spawn"], where)
 
 
 def validate(sections: dict[str, Any], where: str) -> None:
