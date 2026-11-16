@@ -296,4 +296,12 @@ def notes(finished: Iterable[str] = ()) -> list[str]:
     return [
         *doctor_notes(orphaned_ci_suites()),
         *heartbeat_notes(stale_heartbeats(finished)),
+        *suite_scope_notes(),
     ]
+
+
+def suite_scope_notes() -> list[str]:
+    """The ddflow ci suite SCOPES of this host (DX-ci-suite-cgroup-scope), named by `doctor`."""
+    from .ci import suite_scope as SS
+
+    return SS.scope_notes()
