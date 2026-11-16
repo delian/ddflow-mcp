@@ -24,9 +24,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
+from ...infra.log import EventLog
+from ...services.leases.lifecycle import acquire_files
+from ...services.leases.model import LeaseError
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
@@ -83,7 +87,11 @@ def _self_managed(rel: str) -> bool:
 def _holder(repo: Path, agent: str, rel: str) -> str:
     """The agent whose live lease covers ``rel`` (never ``agent`` itself), or "" when none is
     in the snapshot or it cannot be read. Cheap: it reads only the snapshot. Fails open: a
-    holder it cannot name drops that clause, never the whole refusal."""
+    holder it cannot name drops that clause, never the whole refusal.
+
+    A LAZY lease covers exactly its ``held`` files (its ``globs`` are advisory intent); a
+    declared lease covers its ``globs``. Reading the advisory globs of another agent's lazy
+    lease here would over-refuse -- the whole point of lazy acquisition (DX-lease-lazy-acquire)."""
     try:
         snap = hooksnap.read(repo)
         if snap.status != hooksnap.OK:
@@ -94,11 +102,32 @@ def _holder(repo: Path, agent: str, rel: str) -> str:
                 continue
             if now - float(lz.get("renewed_at", 0)) > int(lz.get("ttl_s", 0)) + snap.grace_s:
                 continue
-            if any(inside(rel, g) for g in lz.get("globs", [])):
+            if lz.get("mode") == "lazy":
+                if rel in lz.get("held", []):
+                    return str(lz.get("holder", ""))
+            elif any(inside(rel, g) for g in lz.get("globs", [])):
                 return str(lz.get("holder", ""))
     except Exception:  # a holder hint is never worth stopping the refusal over
         return ""
     return ""
+
+
+def _lazy(repo: Path, agent: str) -> tuple[str, list[str], list[str], list[str]] | None:
+    """(item id, held files, shared globs, new-file globs) of the agent's live LAZY lease,
+    or None when it holds none (a declared lease, or none at all: the declared path judges it).
+    A snapshot that cannot be trusted returns None, never raises: the declared path's own
+    snapshot handling is the fail-open, and the declared (default) judgement must still run."""
+    snap = hooksnap.read(repo)
+    if snap.status != hooksnap.OK:
+        return None
+    now = CLOCK.wall()
+    for item_id, lz in snap.leases.items():
+        if lz.get("holder") != agent or lz.get("mode") != "lazy":
+            continue
+        if now - float(lz.get("renewed_at", 0)) > int(lz.get("ttl_s", 0)) + snap.grace_s:
+            continue
+        return item_id, list(lz.get("held", [])), snap.shared, snap.new_files
+    return None
 
 
 def _first_holder(repo: Path, agent: str, bad: list[str]) -> tuple[str, str]:
@@ -119,6 +148,57 @@ OPTIONS = (
 )
 
 
+def _acquire(
+    repo: Path, agent: str, item_id: str, held: list[str], files: list[str]
+) -> tuple[int, str]:
+    """Acquire the exact ``files`` for the agent's LAZY lease at first write. A refusal of a
+    KRONFLICT (a file another live lease already holds) is a REFUSE naming the holder --
+    lock-at-first-write. A genuine crash fails open (NOTE_CRASH): the commit-time check is
+    then the only authority."""
+    new = [f for f in files if f not in held]
+    if not new:
+        return 0, ""
+    try:
+        acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
+    except LeaseError as why:
+        return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
+    except Exception:
+        return 0, NOTE_CRASH
+    return 0, ""
+
+
+def _lazy_verdict(
+    repo: Path, agent: str, lazy: tuple[str, list[str], list[str], list[str]], rels: list
+) -> tuple[int, str]:
+    """Judge a write under a LAZY lease: allow own held files, exempt shared/new-file globs,
+    acquire exact files that are free, refuse those another agent's lease holds (naming the
+    holder). A refusal acquires nothing: a refused call writes no file."""
+    item_id, held, shared, new_files = lazy
+    refused: list[str] = []
+    outside: list[str] = []
+    take: list[str] = []
+    for raw, rel in rels:
+        if rel is None:
+            outside.append(f"{raw} (outside the lane worktree)")
+        elif _self_managed(rel) or any(inside(rel, g) for g in (*shared, *new_files)):
+            continue
+        elif rel in held:
+            continue
+        elif _holder(repo, agent, rel):
+            refused.append(rel)
+        else:
+            take.append(rel)
+    if outside:
+        return REFUSE, f"lane {agent}: {', '.join(outside)} is outside the lane worktree"
+    if refused:
+        first, holder = _first_holder(repo, agent, refused)
+        held_clause = f" and {holder} holds {first}" if holder else ""
+        return REFUSE, (
+            f"lane {agent}: {', '.join(refused)} is held by another lane{held_clause}; {OPTIONS}"
+        )
+    return _acquire(repo, agent, item_id, held, take)
+
+
 def verdict(
     repo: Path, agent: str, paths: list[str], cwd: Path, root: Path | None = None
 ) -> tuple[int, str]:
@@ -130,9 +210,12 @@ def verdict(
     if not rels:
         return 0, ""
     try:
-        mine, shared = _mine(repo, agent)
+        lazy = _lazy(repo, agent)
+        mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
     except SnapshotUnusable as why:
         return 0, f"{why} The call is allowed (not checked here)."
+    if lazy is not None:
+        return _lazy_verdict(repo, agent, lazy, rels)
     if not mine:
         return REFUSE, f"lane {agent} holds no live lease: stop; do not write any file"
     bad = []
