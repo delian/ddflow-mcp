@@ -18,6 +18,9 @@ from ..perf import suitewaste as SW
 from .batch import build as batch_build
 from .batch import has_figures as batch_ok
 from .batch import text as batch_text
+from .contention import build as contention_build
+from .contention import has_figures as contention_ok
+from .contention import text as contention_text
 from .facts import collect
 from .forecast import forecast as forecast_view
 from .grid import sample as grid_sample
@@ -134,6 +137,15 @@ def _own_fold(
         return Answer(
             ok, "" if ok else "no killed run in the window", metrics=data, text=killed_text(data)
         )
+    if view == "contention":  # refusals live in lease.waiting, not in the shared facts
+        data = contention_build(events, cfg, now, floor)
+        ok = contention_ok(data)
+        return Answer(
+            ok,
+            "" if ok else "no claim or commit refused on a contended glob in the window",
+            metrics=data,
+            text=contention_text(data),
+        )
     if probes is None:
         return Answer(False, "suitewaste needs a git probe to compare trees", failed=True)
     scope = (lambda item: PR.phase_of(state, item) == phase) if phase else None
@@ -200,7 +212,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
         return Answer(False, str(exc), failed=True)
     if phase and phase not in state.items:
         return Answer(False, f"no phase {phase!r}", failed=True)
-    if view in ("swarm", "suitewaste", "killed"):  # these fold the log themselves
+    if view in ("swarm", "suitewaste", "killed", "contention"):  # these fold the log themselves
         return _own_fold(view, events, state, cfg, now, phase, floor, probes)
     facts = collect(events, state, now, cfg)
     ctx = Context(facts, cfg, now, floor, phase)

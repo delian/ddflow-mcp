@@ -108,6 +108,7 @@ suite_queue_grace_s = 120
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+suite_scope = "auto"
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -438,6 +439,8 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+acquire = "declared"
+hot_files = []
 undeclared_write = "warn"
 suggest_globs = true
 suggest_history = 30
@@ -540,6 +543,10 @@ lock_falsifier_conflict_pct = 5
 lock_falsifier_red_main_pct = 10
 lock_revert_key = "locks.mode"
 lock_revert_value = "strict"
+contention_threshold = 3
+contention_backoff_min_s = 7200
+contention_backoff_max_s = 604800
+contention_phase = "B-hot-files"
 
 [naming]
 template = "{role}-{family}-{host}-{rand}"
@@ -956,6 +963,14 @@ test_cmd = ""
 
 [wait]
 max_call_seconds = 240
+
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+steer = ""
+max_payload_chars = 2000
+subscriptions = {}
 
 [waves]
 auto_stamp = true
