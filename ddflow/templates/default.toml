@@ -523,6 +523,12 @@ shim_restart_window_s = 60.0
 shim_hello_timeout_s = 30.0
 shim_drain_timeout_s = 30.0
 shim_max_line_bytes = 16777216
+announce_list_changed = true
+tools_list_ttl_ms = 30000
+observe_timeout_s = 10.0
+observe_silent_sessions = 2
+observe_cache_rows = 64
+observe_cache_days = 90
 
 [memory]
 max_chars = 280

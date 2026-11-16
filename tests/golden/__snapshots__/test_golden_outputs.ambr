@@ -3626,6 +3626,48 @@
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
           with a JSON-RPC error; a worker line over it stops that worker. Read by the
           shim from the interface snapshot.
+      mcp.announce_list_changed = True   [default]
+          Announce a changed interface to the client after the shim swaps its worker
+          for one with a different interface digest (SU-announce). The worker then
+          declares `listChanged` true for tools and prompts; the shim sends
+          `notifications/tools/list_changed` (and `prompts/list_changed`, best effort)
+          on the legacy revisions, serves `subscriptions/listen` on 2026-07-28 and
+          sends only the types the client asked for, and a client known to ignore it
+          gets the restart notice instead (hard upgrade). Bursts are debounced (Cline
+          300 ms/2 s, opencode 100 ms). false: nothing is announced and `listChanged`
+          stays false. Read by the shim from the interface snapshot, once per
+          connection.
+      mcp.tools_list_ttl_ms = 30000   [default]
+          The `ttlMs` of a 2026-07-28 `tools/list` result from a worker behind the
+          shim, in milliseconds, replacing the fixed one hour so a client's cached
+          list converges after an upgrade; the result also carries the interface
+          digest in `_meta['ddflow/interfaceDigest']`. 0 means do not cache. Has no
+          effect when `announce_list_changed` is false (the fixed hour stays).
+      mcp.observe_timeout_s = 10.0   [default]
+          Seconds after an announced `list_changed` within which a `tools/list` from
+          the same client counts as honouring it (one re-fetch = honours, recorded as
+          observed); silence past it is one silent notification (ceiling 300, floor
+          0.05). Read by the shim from the interface snapshot.
+      mcp.observe_silent_sessions = 2   [default]
+          How many silent notifications in DIFFERENT sessions make a client count as
+          ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch
+          overrides it. A verified or source row of the client table is never
+          overwritten by silence. Read by the shim from the interface snapshot.
+      mcp.observe_cache_rows = 64   [default]
+          The most clients the observation cache `.ddflow/local/mcp-clients.json`
+          remembers (ceiling 1024; the oldest rows are dropped past it). The cache
+          holds, per client name and version, what was learned of its `list_changed`
+          handling (honours, ignores, probe-silent) and the random ids of the sessions
+          that were notified in silence, so that two silent sessions can be told apart
+          across restarts. Names, versions and counters only; git-ignored. 0 keeps
+          nothing on disk: the shim then only counts the sessions of its own process,
+          so a client can never be learned to ignore. A file over 256 KiB, unreadable
+          or of the wrong shape is ignored. Read by the shim from the interface
+          snapshot.
+      mcp.observe_cache_days = 90   [default]
+          Days a client's row stays in the observation cache after it was last written
+          (ceiling 3650, floor 1); a row older than this is dropped, so a client that
+          changed is learned afresh. Read by the shim from the interface snapshot.
       memory.max_chars = 280   [default]
           Longest memory `ddflow memory add` accepts. A memory is ONE operational fact
           ('this box has 8 H200s'); something longer is a lesson or a journal entry,
