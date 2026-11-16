@@ -76,6 +76,7 @@ SERVER_INFO = {"name": "ddflow", "version": _VERSION, "title": "ddflow work-queu
 MODERN_PROTOCOLS = ("2026-07-28",)
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CLIENT_CAPS = "io.modelcontextprotocol/clientCapabilities"
+META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
 META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 #: The caller's agent name in a modern request's `params._meta` (D-mcp-identity-per-call):
 #: with no connection to declare it on, a stateless request names its caller itself --
@@ -178,6 +179,30 @@ def modern_check(msg: dict[str, Any]) -> str | dict[str, Any] | None:
         except ValueError as exc:
             return err(mid, INVALID_PARAMS, f"requestState refused: {exc}")
     return want
+
+
+def client_of(msg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(clientInfo, clientCapabilities)`` a message declares, each ``{}`` when absent or
+    malformed: from `params` for `initialize`, from `params._meta` for a modern request
+    (Claude sends `server/discover`, never `initialize`, and says who it is there)."""
+    params = msg.get("params")
+    params = params if isinstance(params, dict) else {}
+    meta = params.get("_meta")
+    if isinstance(meta, dict) and META_VERSION in meta:
+        info, caps = meta.get(META_CLIENT_INFO), meta.get(META_CLIENT_CAPS)
+    else:
+        info, caps = params.get("clientInfo"), params.get("capabilities")
+    return (
+        dict(info) if isinstance(info, dict) else {},
+        dict(caps) if isinstance(caps, dict) else {},
+    )
+
+
+def elicits(caps: dict[str, Any]) -> bool:
+    """Does a client with `caps` answer a form elicitation? An empty `elicitation` object is
+    the legacy spelling of form support; the modern one names `form`."""
+    el = caps.get("elicitation")
+    return isinstance(el, dict) and (not el or "form" in el)
 
 
 def modernize(method: str, reply: dict[str, Any] | None) -> dict[str, Any] | None:
