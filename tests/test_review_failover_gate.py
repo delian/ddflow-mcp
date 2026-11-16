@@ -119,6 +119,24 @@ def test_rerun_never_fails_over(tmp_path):
     assert calls == ["a"] and "failover" not in ev and len(pairs) == 1
 
 
+def test_rerun_keeps_every_reviewer_even_with_a_gate_order_entry(tmp_path):
+    # The gate_order restriction must not discard `rest` on a rerun, which re-runs the
+    # recorded chunks with the reviewers that handled them (critic finding on the B96f607edf1
+    # fix: `rest = []` was applied after the rerun branch and would re-run nobody).
+    a, b = rev("a"), rev("b")
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.REVIEWED)
+
+    pairs, ev = _run(
+        [a, b], "critic", cfg(order=["critic=a"]), tmp_path, one, lambda s: None, rerun=True
+    )
+    assert calls == ["a", "b"] and len(pairs) == 2
+    assert {r.name for r, _ in pairs} == {"a", "b"} and "failover" not in ev
+
+
 def test_rerun_stops_later_reviewers_when_caller_stops(tmp_path):
     calls = []
 

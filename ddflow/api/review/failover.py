@@ -37,10 +37,11 @@ def run_reviewers(
     )
     if rerun:
         chain, rest = [], list(revs)
-    if gate in gate_order:
+    elif gate in gate_order:
         # An explicit `gate_order` entry NAMES the reviewers for that gate: it does not
         # merely form a chain (bug B96f607edf1 runs the other reviewers and merges their
-        # findings), so the un-named reviewers must not run.
+        # findings), so the un-named reviewers must not run. A rerun asks the reviewers that
+        # ran the recorded chunks, exactly as recorded, so it keeps `rest` untouched.
         rest = []
     for r in rest:
         yield r, one(r)
