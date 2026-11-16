@@ -35,6 +35,10 @@ COMMANDS: tuple[Command, ...] = (
         payload=("entries", "total", "binding", "reader"),
         render=_text,
         cli=CliPolicy(shown=(O.OK, O.FAIL)),
+        flag_exempt={
+            f: "CLI flag; over MCP it is op=<name>"
+            for f in ("--mine", "--others", "--ack", "--weakening")
+        },
         params=(
             Param("since", help="Changed at/after this ISO date.", default=""),
             Param("kind", help="Kinds.", default=""),
