@@ -8,6 +8,7 @@ capability this machine actually has), not WHAT is waited on."""
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -99,10 +100,12 @@ def deliver(repo: Path, cfg, target: str, reason: str, payload: str) -> str:
     if sink == "steer":
         if not cfg.wake.steer:
             return "sink 'steer' has no steer file in [wake]"
-        Path(cfg.wake.steer).open("a").write(f"{target} {reason} {text}\n")
+        with Path(cfg.wake.steer).open("a", encoding="utf-8") as fh:
+            fh.write(f"{target} {reason} {text}\n")
         return ""
     if sink in ("watch", "monitor"):
-        print(f"{target} {reason} {text}", flush=True)
+        sys.stdout.write(f"{target} {reason} {text}\n")
+        sys.stdout.flush()
         return ""
     return f"no sink of kind {sink!r}" if sink else ""
 
@@ -118,7 +121,10 @@ def wake(
         return O.nothing("wake", "no sink selected in [wake]", id=target)
     try:
         why = deliver(repo, cfg, target, reason, payload)
-    except Exception as exc:  # a delivery failure is a wake.failed, never a raised error
+    except (
+        OSError,
+        ValueError,
+    ) as exc:  # a delivery failure is a wake.failed, never a raised error
         why = f"{type(exc).__name__}: {exc}"
     log.append(
         "wake.failed" if why else "wake.sent",

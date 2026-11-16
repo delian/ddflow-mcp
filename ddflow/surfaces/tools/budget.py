@@ -70,10 +70,14 @@ def reported_line(measured: dict[str, dict[str, int]]) -> str:
     return f"MCP tools/list: {bits}"
 
 
+#: What a broken registry read raises: `report` says it could not measure instead of failing.
+_MEASURE_ERRORS = (ImportError, LookupError, AttributeError, RuntimeError, TypeError, ValueError)
+
+
 def report() -> str:
     """`reported_line(measure())`, or a said failure: a report-only number must never crash
     the caller on its own measuring (D-mcp-budget-report)."""
     try:
         return reported_line(measure())
-    except Exception as exc:
+    except _MEASURE_ERRORS as exc:  # a report-only number never crashes its caller
         return f"MCP tools/list: could not be measured ({type(exc).__name__}: {exc})"
