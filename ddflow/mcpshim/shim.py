@@ -35,6 +35,7 @@ from typing import Any
 from .. import __version__
 from . import proto as WP
 from . import snapshot as S
+from . import swap as SW
 from .child import Worker
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
 from .wire import (  # noqa: F401
@@ -302,11 +303,13 @@ class Shim:
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
         if kind == "hello":
-            w.worker_proto = frame.get("worker_proto")
+            w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
             w.ready.set()
         elif kind == "note":
             msg = frame["msg"]
-            if isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
+            if msg.get("method") == SW.METHOD and "id" not in msg:  # a worker asks for a swap
+                SW.start(self, w)
+            elif isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
                 self.write(msg)
             else:
                 log("dropped a worker note that was not a notification")
