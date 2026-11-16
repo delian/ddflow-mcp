@@ -68,9 +68,10 @@ def limits(cfg: Any) -> tuple[int, bool]:
     section = getattr(cfg, "baseline", None)
     if section is None:
         return 0, True
-    return int(getattr(section, "max_behind", 0)), str(
-        getattr(section, "single_flight", "on")
-    ) != "off"
+    try:
+        return int(section.max_behind), section.single_flight != "off"
+    except AttributeError:  # a double that predates the knobs
+        return 0, True
 
 
 def ancestor_record(
