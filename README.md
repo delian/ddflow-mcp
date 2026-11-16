@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=b07aa0af7717 -->
-<details><summary>All 819 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=9b4b56f31449 -->
+<details><summary>All 828 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1199,6 +1199,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.fleet_items` | `5` |  |
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
+| `lanes.end_record` | `true` |  |
+| `lanes.end_model_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.watch_interval_s` | `5` |  |
 | `lanes.advise_max` | `10` |  |
 | `lanes.idle_s` | `1800` |  |
@@ -1278,6 +1280,9 @@ long default is left to `ddflow config --explain`.
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.checkpoint_push` | `false` |  |
+| `log.checkpoint_push_main` | `false` |  |
+| `log.checkpoint_remote` | `"origin"` |  |
 | `log.pre_push_events` | `"warn"` | `warn` \| `block` \| `off` |
 | `log.snapshot` | `false` |  |
 | `log.snapshot_min_events` | `5000` |  |
@@ -1706,6 +1711,10 @@ long default is left to `ddflow config --explain`.
 | `worktree.stash_retry_pause_s` | `0.25` |  |
 | `worktree.max_parallel` | `0` |  |
 | `worktree.sync_before_start` | `true` |  |
+| `worktree.auto_sync` | `true` |  |
+| `worktree.auto_sync_when` | `"both"` | `claim` \| `gate` \| `both` |
+| `worktree.auto_sync_strategy` | `"merge"` | `merge` \| `rebase` |
+| `worktree.auto_sync_refuse_on_conflict` | `true` |  |
 | `worktree.adopt_existing` | `true` |  |
 | `worktree.local_files` | `[]` |  |
 | `worktree.behind_ignore_globs` | `[".ddflow/"]` |  |
