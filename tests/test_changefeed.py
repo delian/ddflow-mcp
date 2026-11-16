@@ -308,3 +308,16 @@ def test_the_release_notes_do_not_promise_doors_slice_1_does_not_ship():
         "utf-8"
     )
     assert "follow in a later change" in note
+
+
+def test_weakening_and_date_reads_do_not_move_the_cursor(repo, clock):
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    HD.push(repo, b, cfg, "agent-b")
+    start = SN.read(repo, "agent-b").mark
+    _rule(a, "r-one", enforcement="block")
+    API.report(repo, {"weakening": True}, "agent-b")
+    API.report(repo, {"since": "2000-01-01"}, "agent-b")
+    assert SN.read(repo, "agent-b").mark == start
