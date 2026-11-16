@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "worktree.auto_sync"
+new = 'true'
+why = "Bring a lane behind its base up to date once before its ci / unit_tests gates."
+impact = "additive"

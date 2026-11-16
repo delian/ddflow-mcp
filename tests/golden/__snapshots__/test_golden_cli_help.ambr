@@ -592,6 +592,16 @@
   
   '''
 # ---
+# name: test_help[ddflow checkpoint]
+  '''
+  usage: ddflow checkpoint [-h] [--push]
+  
+  options:
+    -h, --help  show this help message and exit
+    --push      Also push the commit, if the operator allowed it ([log] checkpoint_push).
+  
+  '''
+# ---
 # name: test_help[ddflow chore approve]
   '''
   usage: ddflow chore approve [-h] [--note NOTE] [--approval APPROVAL]
@@ -1802,12 +1812,12 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator}
-                          state (default), brief <lane>, advise, lead, fleet, resume <lane> or
-                          approve <template>
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended}
+                          state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended
+                          or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -3973,13 +3983,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,checkpoint,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,checkpoint,constellation,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,sync,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4100,6 +4110,7 @@
                           `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
+      checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
@@ -4184,6 +4195,7 @@
     'ddflow bug status',
     'ddflow bug tag',
     'ddflow cadence',
+    'ddflow checkpoint',
     'ddflow chore',
     'ddflow chore approve',
     'ddflow chore commit',

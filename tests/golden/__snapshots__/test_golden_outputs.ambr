@@ -2651,6 +2651,21 @@
           Characters of a stop reason `ddflow lanes fleet` keeps and prints (made safe
           to print first). 0 prints none. The cut is for display only: failure
           patterns match the whole recorded reason.
+      lanes.end_record = True   [default]
+          Whether a lane supervisor writes one `lane.ended` event when a launched
+          lane's run ends: its class (ok, launch_failed, auth, quota_limit,
+          model_unavailable, crash, idle_timeout, lease_lost, budget_stopped,
+          permission_stall, operator_stopped, no_result, refused, unchecked), exit
+          meaning, limit and reset text, session id, token and cost totals (null when
+          the lane reported none, never 0) and the event counters. `ddflow lanes` then
+          shows the class instead of 'reason unknown' and `ddflow lanes advise` maps
+          it to the move. When off, no end record is written and a stopped lane reads
+          as before.
+      lanes.end_model_patterns = ['\\b404\\b', 'model.{0,40}(not found|unavailable|does not exist|no longer)', 'unknown model']   [default]
+          Case-insensitive regular expressions: a lane's `error` event whose message
+          matches one ends the run as class `model_unavailable` (the model or route is
+          gone, so retry another family) when the exit code and limit say nothing more
+          specific. A pattern that does not compile is skipped.
       lanes.watch_interval_s = 5   [default]
           Seconds between redraws of `ddflow lanes --watch` when the log has not
           changed; a change in the log redraws at once. The watch only reads the log:
@@ -3148,6 +3163,18 @@
       log.commit_events_message = 'events: {reason}'   [default]
           The commit message of an event-log commit; `{reason}` is the door and item,
           e.g. `complete T1`. Keep it short.
+      log.checkpoint_push = False   [default]
+          Let `ddflow checkpoint --push` push the checkpoint commit. Off by default:
+          pushing is the operator's word, so with it off the verb only commits the
+          event shards and says it did not push. On, the push goes to
+          `checkpoint_remote` and never to the project's default branch unless
+          `checkpoint_push_main` is on too. Never forced.
+      log.checkpoint_push_main = False   [default]
+          Let `ddflow checkpoint --push` push when the checked-out branch is the
+          project's default branch (needs `checkpoint_push`). Off by default: nothing
+          goes to main without the operator's explicit word.
+      log.checkpoint_remote = 'origin'   [default]
+          The remote `ddflow checkpoint --push` pushes to (needs `checkpoint_push`).
       log.pre_push_events = 'warn'   [default]
           What scripts/ci/pre-push does when event shards in the primary checkout are
           not committed, so the push leaves them out: `warn` (default) names them,
