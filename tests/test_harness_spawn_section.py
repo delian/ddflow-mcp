@@ -65,12 +65,11 @@ def test_launch_reference_needs_a_headless_argv():
     stripped = harnessreg.parse(bad, "opencode") if harnessreg.get("opencode").headless else None
     assert stripped is not None  # opencode has a [headless]: the reference is valid
     no_headless = _with(CLAUDE_TEXT, "[spawn]\n", '[spawn]\n"process.launch" = "headless"\n')
-    start = no_headless.index("[headless]")
-    end = no_headless.index("\n[", start + 1)
-    # drop the whole [headless] table and its fact records
-    cut = no_headless[:start] + no_headless[end:]
-    cut = "\n".join(line for line in cut.split("\n") if not line.startswith('[facts."headless.'))
-    with pytest.raises(DescriptorError):
+    # drop the whole [headless] table and its fact records together, headers and bodies, so their
+    # stray `value`/`source` lines do not orphan into a later table
+    cut = re.sub(r"\[headless\]\n(?:[^\[\n][^\n]*\n)*", "", no_headless)
+    cut = re.sub(r'\[facts\."headless\.[^\]]*\]\n(?:[^\[\n][^\n]*\n)*', "", cut)
+    with pytest.raises(DescriptorError, match=r"spawn\.process\.launch = 'headless' needs a"):
         _parse(cut)
 
 
@@ -131,3 +130,9 @@ def test_the_descriptor_tool_tops_up_the_table_native_call():
     assert got.native.tool == "Agent" and got.native.arguments["isolation"] == "worktree"
     over = F.load("claude", ("claude.native.tool=Task",))
     assert over.native.tool == "Task" and over.native.arguments["isolation"] == "worktree"
+
+
+def test_native_tool_none_documents_no_native_route():
+    # native.tool = "none" documents the route as not provided: no native call, not even the
+    # table's top-up (unlike a key left out or "unknown", which may fall back to the table).
+    assert F.load("claude", ("claude.native.tool=none",)).native is None

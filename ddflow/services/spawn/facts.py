@@ -114,13 +114,16 @@ def _descriptor_permissions(h: Any) -> dict[str, tuple[str, ...]]:
 
 
 def _unset(value: str | None) -> bool:
-    return value is None or value in ("unknown", "none")
+    return value is None or value == "unknown"
 
 
 def _native_of(h: Any, spawn: harnessv2.Spawn | None, tab: Native | None) -> Native | None:
-    """The native call: the descriptor's `[spawn] native.tool` wins; the table tops up the
-    arguments and what the descriptor does not say (its status and source follow the winner)."""
+    """The native call: the descriptor's `[spawn] native.tool` wins; `none` documents that the
+    native route is not provided (no native call — not even the table's top-up); a key left
+    out (`None`) or `unknown` tops up from the table. Its status and source follow the winner."""
     tool = spawn.get("native.tool") if spawn else None
+    if tool == "none":
+        return None
     if _unset(tool):
         return tab
     got = h.facts.get("spawn.native.tool", {})
