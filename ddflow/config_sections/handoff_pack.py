@@ -35,7 +35,7 @@ def _known_sections(v: object) -> str:
 class HandoffPackConfig:
     max_rows: int = knob(
         10,
-        doc="Most rows each section of `ddflow lanes handoff` (the handoff pack) prints; the cut says how many more there are. 0 prints every row.",
+        doc="Most rows each section of `ddflow handoff` (the handoff pack) prints; the cut says how many more there are. 0 prints every row.",
         check=int_at_least(0),
     )
     note_chars: int = knob(

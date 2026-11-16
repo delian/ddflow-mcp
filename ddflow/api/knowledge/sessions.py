@@ -103,8 +103,13 @@ def session_message(
         return O.failed("session.message", why, to=to, sent=False)
     if cfg.handoff_pack.record_directives:
         # The inbox is local files a restart may lose; the log keeps what the lead told whom.
-        sid, _how = S.resolve(log, "")
-        HP.record_directive(log, cfg, sid, to, text, item=item)
+        try:
+            sid, _how = S.resolve(log, "")
+            HP.record_directive(log, cfg, sid, to, text, item=item)
+        except OSError:  # delivered already: a failed record must not look like a failed send
+            return O.ok(
+                "session.message", to=to, sent=True, wake=msg.reason, id=msg.id, recorded=False
+            )
     return O.ok("session.message", to=to, sent=True, wake=msg.reason, id=msg.id)
 
 

@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "handoff_pack.max_rows"
 new = '10'
-why = "Most rows each section of the handoff pack (ddflow lanes handoff) prints; the cut says how many more; 0 prints all."
+why = "Most rows each section of the handoff pack (ddflow handoff) prints; the cut says how many more; 0 prints all."
 impact = "additive"

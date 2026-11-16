@@ -70,8 +70,9 @@ def _text(cfg: Config, raw: str) -> str:
     return clean[:cap]
 
 
-def _fence(cfg: Config, kind: str, ident: str, raw: str, by: str, trust: str = PV.AGENT) -> str:
-    return PV.fence(kind, ident, _text(cfg, raw), PV.Origin(trust, by))
+def _fence(cfg: Config, kind: str, ident: str, raw: str, by: str, source: str = "") -> str:
+    """Recorded by an agent, so trust ``agent`` always; ``source`` says whose words it quotes."""
+    return PV.fence(kind, ident, _text(cfg, raw), PV.Origin(PV.AGENT, by, source))
 
 
 def _cut(rows: Sequence[Any], cap: int, partial: dict[str, int], name: str) -> list[Any]:
@@ -104,7 +105,9 @@ def _directives(events: Sequence[Event], cfg: Config) -> list[dict[str, Any]]:
                 "by": by,
                 "target": target,
                 "item": PV.clean(str(e.data.get("item") or "")),
-                "fenced": _fence(cfg, kind, e.id[:12], text, by),
+                "fenced": _fence(
+                    cfg, kind, e.id[:12], text, by, "operator" if by == "operator" else ""
+                ),
             }
         )
     return rows
@@ -150,7 +153,7 @@ def _machine() -> dict[str, Any]:
     """Non-secret facts a restart loses: no host name, no path, no address, no key."""
     try:
         load = round(os.getloadavg()[0], 1)
-    except OSError:
+    except (OSError, AttributeError):  # no getloadavg on this platform
         load = None
     return {
         "ddflow": __version__,
@@ -165,7 +168,7 @@ def _schedules(defs: Sequence[dict[str, Any]], cfg: Config) -> list[dict[str, An
     return [
         {
             "id": PV.clean(str(d.get("id", ""))),
-            "title": LN.safe(d.get("title", "")),
+            "fenced": _fence(cfg, "schedule", str(d.get("id", "")), str(d.get("title", "")), ""),
             "enabled": bool(d.get("enabled", True)),
             "source": LN.safe(d.get("source", "")),
             "cadence": {
@@ -289,7 +292,14 @@ def _sec_queue(pack: dict[str, Any], now: float) -> list[str]:
         + (" (quiet)" if h["idle"] else "")
         for h in q["holders"]
     ]
-    return out + _more(pack, "queue.holders", "holders")
+    out += _more(pack, "queue.holders", "holders")
+    if q["free"]:
+        out.append("  free: " + ", ".join(LN.safe(n) for n in q["free"]))
+    out += _more(pack, "queue.free", "free lanes")
+    out += [
+        f"  suite pid {x.get('pid', '?')} {LN.safe(str(x.get('holder', '?')))}" for x in q["suites"]
+    ]
+    return out + _more(pack, "queue.suites", "suites")
 
 
 def _sec_fleet(pack: dict[str, Any], now: float) -> list[str]:
@@ -315,7 +325,7 @@ def _sec_asks(pack: dict[str, Any], now: float) -> list[str]:
 
 def _sec_schedules(pack: dict[str, Any], now: float) -> list[str]:
     out = [
-        f"  {s['id']} {'on' if s['enabled'] else 'off'} {s['cadence']} {s['title']}"
+        f"  {s['id']} {'on' if s['enabled'] else 'off'} {s['cadence']} {s['fenced']}"
         for s in pack["schedules"]
     ] or ["  none"]
     return out + _more(pack, "schedules", "schedules")
