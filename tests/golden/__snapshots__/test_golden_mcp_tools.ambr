@@ -1229,7 +1229,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, handoff, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1436,6 +1436,7 @@
            "docs",
            "archdeps",
            "dispatch",
+           "handoff",
            "vigil",
            "paths",
            "perf",

@@ -76,6 +76,19 @@ KNOWN_UNREAD: dict[str, str] = {
     # The R-eta-prediction shipping bar (the item's falsifier), declared here so a stale model
     # is demoted rather than trusted; read by the prediction item (not yet built).
     "eta.coverage_bar": "the R-eta-prediction shipping bar; read by the prediction item (not yet built)",
+    # [regen] is declared config-only (RG-classes-config); each knob is read by the item named.
+    "regen.conflict_class": "read by RG-sync-class (the merge/sync conflict path); config-only until then",
+    "regen.recipe_classes": "read by RG-sync-class (per-recipe override of conflict_class); config-only until then",
+    "regen.stale_status": "read by RG-stale-generated-state (status/brief/digest); config-only until then",
+    "regen.main_red_exempt": "read by RG-stale-generated-state and RG-main-red-classify; config-only until then",
+    "regen.auto_commit": "read by RG-refresh-trigger (the merge-tail refresh); config-only until then",
+    "regen.data_only": "read by RG-diff-scope-verify (additions-only guard, operator 2026-11-16); config-only until then",
+    "regen.max_regens_per_day": "read by RG-refresh-trigger (daily cap); config-only until then",
+    "regen.max_regens_per_sha": "read by RG-refresh-trigger (per-sha cap); config-only until then",
+    "regen.max_diff_lines": "read by RG-diff-scope-verify (diff size cap); config-only until then",
+    # Read only by tests/test_default_toml.py::test_the_file_stays_under_the_size_limit — the
+    # size ratchet IS the check, so the packaged file's bound has no production reader.
+    "quality.default_toml_max_bytes": "read by tests/test_default_toml.py (the default.toml size ratchet); no production reader — the test is the check",
 }
 
 
