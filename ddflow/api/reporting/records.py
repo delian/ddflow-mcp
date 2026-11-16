@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import clock
+from ...core import corrections as CORR
 from ...core import outcome as O
 from ...core.plain import plain
 from ...core.records import contested_summary, record_pools
@@ -122,26 +123,8 @@ def new_reports(st, rid: str, since: float) -> dict[str, Any]:
     return {"count": len(adds) + len(linked), "additions": adds, "linked_from": linked}
 
 
-def _corrections(st, kind: str, rid: str) -> list[dict[str, Any]]:
-    """The `record.corrected` audit entries of one record, oldest first (REC-show-corrected-fields):
-    who, when, why and each field named, with a digest of the old/new value only where the
-    writer asked for one (never after a `--secret` correction). Empty when none."""
-    return [
-        {
-            "at": c["at"],
-            "by": c["by"],
-            "reason": c["reason"],
-            "fields": [dict(f) for f in c["fields"]],
-        }
-        for c in st.corrections.get(f"{kind}:{rid}", [])
-    ]
-
-
-def _corrected(st, kind: str, rid: str) -> dict[str, Any]:
-    """The additive `show` field of a corrected record: `corrections`, every one in order.
-    Absent when there is none, so an uncorrected record reads exactly as it did."""
-    found = _corrections(st, kind, rid)
-    return {"corrections": found} if found else {}
+_corrections = CORR.corrections
+_corrected = CORR.corrected
 
 
 def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.Outcome:

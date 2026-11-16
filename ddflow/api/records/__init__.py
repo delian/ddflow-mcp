@@ -105,7 +105,3 @@ from ._verbs import (  # noqa: F401
 
 #: The shipped kinds are data: ``ddflow/templates/kinds/*.toml`` (the rule kind first).
 RULE = load_all(sys.modules[__name__])[0]
-
-from ..safeguards import install as _install_safeguard  # noqa: E402
-
-_install_safeguard()
