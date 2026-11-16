@@ -76,6 +76,12 @@ def test_no_timeout_is_not_a_one_second_cap():
     assert "--property=RuntimeMaxSec=infinity" in line
 
 
+def test_a_fractional_timeout_is_not_floored():
+    """RuntimeMaxSec is whole seconds and must round UP, not down: a 1.9 s carrier timeout must
+    not become a 1 s wall-clock kill (reviewer finding: int() floors)."""
+    assert "--property=RuntimeMaxSec=2" in _spawn("x", "ddflow-ci-test", 1.9)
+
+
 def test_the_command_line_stays_shell_quoted(monkeypatch):
     line = _spawn("sleep '1 2' && true", "ddflow-ci-test", 60)
     # The line's own quoting survives shell-quoting verbatim (the `sh -c` word is one word).

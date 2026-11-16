@@ -55,8 +55,7 @@ def systemd_available() -> bool:
             "--quiet",
             f"--unit={probe_unit}",
             f"--property={RUNTIME_MAX}=infinity",
-            "--",
-            "true",
+            "--",            "true",
         ],
         timeout=_proc.TIMEOUTS["probe"],
     )

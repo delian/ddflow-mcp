@@ -10,6 +10,7 @@ name through `ddflow.adapters.proc` / `ddflow.infra.proc`.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import shlex
 import subprocess
@@ -381,7 +382,7 @@ def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
                 "--scope",
                 "--quiet",
                 f"--unit={scope}",
-                f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, int(timeout))}",
+                f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
                 "--property=KillMode=control-group",
                 "--",
                 "sh",
