@@ -141,6 +141,25 @@ tests are needed, recorded as `full on A plus selected on delta B` (partial when
 fell back, never a silent pass). A hub or test infrastructure in the delta, or git or the selector
 unable to say: the full run is needed.
 
+## A lane behind main is brought up to date once
+
+Before a `ci` or `unit_tests` gate starts (and when a claim binds an existing tree), a worktree
+that is behind its base takes the base in once, so a failing test is compared with the base the
+branch contains and not a main that has moved on (B1c1e1c9213). A conflict is reported and never
+resolved; uncommitted work, a merge in progress and the primary checkout are never touched; a
+branch whose ci or unit_tests already passed is left alone. With the sync off, or a conflict the
+user chose to let through, the baseline is measured at the branch's merge-base with its base.
+
+Four ways to steer it, one result: the file (`[worktree]` in `.ddflow/config.toml`), the CLI
+(`ddflow config --set worktree.auto_sync false`), MCP (`ddflow_configure` with
+`set="worktree.auto_sync"`, `value="false"`) and a plain prompt, which the agent turns into
+either. Knobs: `auto_sync` (default on), `auto_sync_when` (`claim`, `gate`, `both`),
+`auto_sync_strategy` (`merge`, the default, or `rebase`, which rewrites the branch and is used
+only when chosen), `auto_sync_refuse_on_conflict` (default on: the gate does not start on a
+conflict). Prompt examples: "do not move my lane onto main before gates" (sets `auto_sync`
+false); "rebase lanes onto main instead of merging" (sets `auto_sync_strategy` to `rebase`);
+"on a sync conflict run the gate anyway" (sets `auto_sync_refuse_on_conflict` false).
+
 ## A rerun runs the tests that failed last time first
 
 After a failed `ci` gate, the next `ddflow ci run` of the item runs its previously failing test

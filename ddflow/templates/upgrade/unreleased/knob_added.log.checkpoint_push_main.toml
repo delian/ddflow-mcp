@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "log.checkpoint_push_main"
+new = "false"
+why = "Let checkpoint --push push when the checked-out branch is the default branch; off, so nothing goes to main unasked. (B189)"
+impact = "additive"

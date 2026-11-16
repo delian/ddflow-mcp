@@ -134,7 +134,9 @@ def lesson_show(repo: Path, item: str) -> O.Outcome:
     lsn = st.lessons.get(item)
     if lsn is None:
         return O.failed("lesson.show", f"no such lesson {item!r}", id=item, lesson=None)
-    return O.ok("lesson.show", id=item, lesson=_plain(lsn))
+    from ..reporting.records import _corrected
+
+    return O.ok("lesson.show", id=item, lesson=_plain(lsn), **_corrected(st, "lesson", item))
 
 
 def lessons_verify(repo: Path, *, agent: str = "") -> O.Outcome:

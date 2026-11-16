@@ -3148,6 +3148,18 @@
       log.commit_events_message = 'events: {reason}'   [default]
           The commit message of an event-log commit; `{reason}` is the door and item,
           e.g. `complete T1`. Keep it short.
+      log.checkpoint_push = False   [default]
+          Let `ddflow checkpoint --push` push the checkpoint commit. Off by default:
+          pushing is the operator's word, so with it off the verb only commits the
+          event shards and says it did not push. On, the push goes to
+          `checkpoint_remote` and never to the project's default branch unless
+          `checkpoint_push_main` is on too. Never forced.
+      log.checkpoint_push_main = False   [default]
+          Let `ddflow checkpoint --push` push when the checked-out branch is the
+          project's default branch (needs `checkpoint_push`). Off by default: nothing
+          goes to main without the operator's explicit word.
+      log.checkpoint_remote = 'origin'   [default]
+          The remote `ddflow checkpoint --push` pushes to (needs `checkpoint_push`).
       log.pre_push_events = 'warn'   [default]
           What scripts/ci/pre-push does when event shards in the primary checkout are
           not committed, so the push leaves them out: `warn` (default) names them,
