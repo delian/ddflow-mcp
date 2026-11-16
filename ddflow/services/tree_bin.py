@@ -3,9 +3,13 @@
 The `ddflow` on PATH resolves to the primary checkout's venv, so a manual check inside a
 claimed worktree of ddflow itself exercised main's code, not the branch's. A claim of a
 tree holding a ddflow source package writes a shim at `<tree>/.ddflow/local/bin/ddflow`
-(git-ignored with the rest of `local/`) that pins `PYTHONPATH` to the tree; running it, or
-putting its directory first on PATH, makes the branch's code the one that runs. The
-installed command is untouched.
+(git-ignored with the rest of `local/`) that puts the tree first on `sys.path` and runs its
+code, leaving the caller's directory where it was; running it, or putting its directory
+first on PATH, makes the branch's code the one that runs. The installed command is
+untouched. The shim must NOT export `PYTHONPATH`: pinning the tree there reached the gate
+process and every child, so a ci gate's baseline measurement on the base declined the
+inherited branch checkout as an environment leak and recorded the gate unavailable
+(Bce40f8487c).
 """
 
 from __future__ import annotations
@@ -33,10 +37,17 @@ def write_shim(tree: Path) -> Path | None:
     if not is_source_tree(tree):
         return None
     shim = tree / SHIM_REL
+    # `-P` keeps safe path: `python -c` must NOT prepend the caller's cwd (a stray `yaml.py`
+    # there would shadow a dependency), so `sys.path.insert(0, tree)` alone puts the tree's
+    # code first, then `runpy` runs `ddflow` without `-c` taking over argv[0]. The caller's
+    # cwd is untouched and PYTHONPATH is never written (Bce40f8487c).
+    script = (
+        "import runpy, sys; sys.path.insert(0, " + repr(str(tree)) +
+        '); runpy.run_module("ddflow", run_name="__main__")'
+    )
     body = (
         "#!/bin/sh\n# runs the ddflow code of the tree this file lives in\n"
-        f'PYTHONPATH={shlex.quote(str(tree))}"${{PYTHONPATH:+:$PYTHONPATH}}" '
-        f'exec {shlex.quote(sys.executable)} -P -m ddflow "$@"\n'
+        f"exec {shlex.quote(sys.executable)} -P -c {shlex.quote(script)} \"$@\"\n"
     )
     try:
         if not shim.is_file() or shim.read_text() != body:
