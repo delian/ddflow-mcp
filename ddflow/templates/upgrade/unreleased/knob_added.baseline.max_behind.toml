@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "baseline.max_behind"
+new = "150"
+why = "A gate reads the newest recorded baseline of an ancestor up to this many commits back (failing tests compared by name), and a sha further behind its branch tip is not measured (B2520186988); 0 keeps exact-sha records only."
+impact = "additive"
