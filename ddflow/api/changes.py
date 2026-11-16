@@ -102,6 +102,11 @@ def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], boo
 def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
     """The changes for this reader, per the arguments (see the module docstring)."""
     log, cfg, _loaded = _load(repo, agent)
+    scope = str(args.get("op") or "")
+    args = {
+        **args,
+        **{n: args.get(n) or scope == n for n in ("mine", "others", "ack", "weakening")},
+    }
     reader = log.agent_id
     events = log.read_all()
     limit = int(args.get("limit") or 0)

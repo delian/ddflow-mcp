@@ -32,6 +32,7 @@ from ..core.budget import approx_tokens
 from ..core.defs import key as def_key
 from ..core.events import Event
 from ..core.model import fold
+from ..core.secret_shapes import session_secret_patterns
 from . import changefeed as CF
 from . import seen as SN
 
@@ -42,7 +43,7 @@ def _sizes(log) -> tuple[tuple[str, int], ...]:
 
 
 def _clean(cfg: Config) -> Callable[[str], str]:
-    patterns = tuple(cfg.session.redact_patterns)
+    patterns = tuple(session_secret_patterns(cfg.session, cfg.log.redact_builtin_shapes))
     return lambda text: R.mask_secrets(text, patterns)[0]
 
 

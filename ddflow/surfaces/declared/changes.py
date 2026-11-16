@@ -29,32 +29,26 @@ COMMANDS: tuple[Command, ...] = (
         action="changes",
         tier="all",
         help_group="Reading the queue",
-        description="The change feed: records that changed since this reader last looked "
-        "(its own changes left out). BINDING changes (a rule or decision to follow, an agent "
-        "weakening awaiting the operator) come first in the brief, at claim, and through the "
-        "prompt hook or an MCP `note:`; this is the explicit door. Default `since` is `last`: "
-        "it lists what was not yet delivered and marks it seen. `all` or a Lamport mark/date "
-        "reads without moving the cursor; `ack` moves it without reading; `weakening` lists "
-        "the agent changes awaiting the operator's acknowledgement. Every line is somebody's "
-        "words, redacted and fenced as data.",
+        description="Changes. since: last|mark|date; op: mine|others|weakening|ack.",
         wire_shape=((["changes"], {})),
         call=_call,
         payload=("entries", "total", "binding", "reader"),
         render=_text,
         cli=CliPolicy(shown=(O.OK, O.FAIL)),
         params=(
+            Param("since", help="Changed at/after this ISO date.", default=""),
+            Param("kind", help="Kinds.", default=""),
+            Param("mine", type="boolean", cli_only=True, help="Only my own changes."),
+            Param("others", type="boolean", cli_only=True, help="Only other readers' changes."),
+            Param("all", type="boolean", help="All."),
+            Param("ack", type="boolean", cli_only=True, help="Mark everything seen unread."),
             Param(
-                "since",
-                help="Changed at/after this ISO date. changes: last (default), a Lamport mark, or a date.",
-                default="",
+                "weakening",
+                type="boolean",
+                cli_only=True,
+                help="Agent changes awaiting the operator.",
             ),
-            Param("kind", help="Comma-separated record kinds: rule, decision, lesson.", default=""),
-            Param("mine", type="boolean", help="Only my own changes."),
-            Param("others", type="boolean", help="Only other readers' changes."),
-            Param("all", type="boolean", help="Every change in the log; the cursor stays."),
-            Param("ack", type="boolean", help="Mark everything seen without reading it."),
-            Param("weakening", type="boolean", help="Agent weakenings awaiting the operator."),
-            Param("limit", type="integer", help="Newest N entries (0 = all).", default=0),
+            Param("limit", type="integer", help="Newest.", default=0),
         ),
     ),
 )
