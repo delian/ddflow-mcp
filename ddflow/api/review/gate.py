@@ -12,6 +12,7 @@ from ...config import Config
 from ...core import clock
 from ...core import outcome as O
 from ...infra import worktree as W
+from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
 from ...services.completion import changed_paths
@@ -68,9 +69,18 @@ def _order_refusal(
 
 def _log_started(log, it, item: str, gate: str) -> None:
     """The review's start, so reviewer latency (started -> outcome) is derivable (B7ed5137d45).
-    Only for a real item: a diff reviewed with no item has no gate to start."""
+    Only for a real item: a diff reviewed with no item has no gate to start.
+
+    Best effort: the marker is a derivation input, not the review's work. Under host load
+    another agent's command can hold the events append lock past its bound, so the append
+    raises `AppendLockTimeout` -- losing the start marker must not abort the review before a
+    reviewer runs (bug B343c1e3cac). The outcome the review records afterwards retries the
+    lock (`[lease].record_lock_wait_s`), so only the latency pairing is lost, not the review."""
     if it is not None:
-        log.append("gate.started", item, {"gate": gate})
+        try:
+            log.append("gate.started", item, {"gate": gate})
+        except AppendLockTimeout:
+            return
 
 
 #: The synthetic key of the per-item review lock: it names no gate, so it never collides
