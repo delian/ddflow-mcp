@@ -700,7 +700,7 @@ def test_stop_is_reached_through_its_family_and_by_its_own_name(repo):
 
 def test_the_rule_reaches_every_agent():
     rule = "ddflow stop"
-    assert "ddflow_stop" in (ROOT / "ddflow/templates/prompts/mcp_instructions.md").read_text()
+    assert rule in (ROOT / "ddflow/templates/prompts/mcp_instructions.md").read_text()
     assert rule in (ROOT / "AGENTS.md").read_text()
     assert rule in (ROOT / "ddflow/templates/drivers/implement-phase.md").read_text()
     deltas = sorted((ROOT / "ddflow/templates/drivers/deltas").glob("*.md"))
