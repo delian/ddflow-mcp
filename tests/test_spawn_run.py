@@ -170,6 +170,7 @@ def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj):
     assert st["state"] == "running" and st["lane_pid"] and J.alive(st["lane_pid"])
     assert SECRET not in json.dumps(st) and SECRET not in Path(got["log"]).read_text()
     # the lease is the lane's, taken before the start
+    assert lane_holder(proj, "X-1") == lane
     assert lane in run_cli(proj, "lanes")[1]
 
 
@@ -327,3 +328,26 @@ def test_a_start_that_never_recorded_its_supervisor_stops_counting_after_the_gra
     e = REG.Entry(lane="s-1", repo=str(tmp_path), started_at=100.0)  # starting, no supervisor pid
     assert REG.live(e, now=100.0 + REG.STARTING_GRACE_S - 1)
     assert not REG.live(e, now=100.0 + REG.STARTING_GRACE_S + 1)
+
+
+def test_a_lane_that_cannot_start_records_one_refused_end_and_frees_the_item(
+    proj, monkeypatch, tmp_path
+):
+    """The binary is not installed: the supervisor's launch is refused AFTER the claim. The lane
+    ends as `refused` (one `lane.ended`), the registry says failed and the item is released."""
+    (tmp_path / "bin" / "claude").unlink()
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    code, got, raw = run(proj)
+    assert code == 0, raw
+    lane = got["lane"]
+    wait_until(lambda: spawn(proj, "status", lane)[1].get("state") == "failed", scaled(30))
+    st = spawn(proj, "status", lane)[1]
+    assert st["state"] == "failed" and "claude" in st["detail"], st
+    ended = [
+        json.loads(ln)["data"]
+        for f in (proj / ".ddflow" / "events").glob("*.jsonl")
+        for ln in f.read_text().splitlines()
+        if '"lane.ended"' in ln and lane in ln
+    ]
+    assert [e["class"] for e in ended if e.get("lane") == lane] == ["refused"], ended
+    assert lane_holder(proj, "X-1") == ""  # released, not left claimed by a lane that never ran
