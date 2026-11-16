@@ -134,6 +134,22 @@ def _native_of(h: Any, spawn: harnessv2.Spawn | None, tab: Native | None) -> Nat
     return Native(tool=str(tool), arguments=dict(args), status=status, source=source)
 
 
+def _native_only(h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool) -> Facts:
+    """Facts for a descriptor with no `[headless]` process route: only the typed `[spawn]`
+    native call. ``none`` is the descriptor documenting the process route as not provided,
+    which takes no table top-up."""
+    return Facts(
+        harness=h.id,
+        binary="" if none else tab.binary,
+        argv=() if none else tuple(tab.argv),
+        status="" if none else tab.status,
+        source=f"descriptor {h.id} [headless] none" if none else tab.source,
+        where="descriptor",
+        native=_native_of(h, spawn, tab.native),
+        spawn=spawn,
+    )
+
+
 def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None:
     """A descriptor's `[headless]` facts, topped up from the table where it has no field.
 
@@ -146,17 +162,7 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
     if hl is None or hl.none or not hl.argv:
         if spawn is None or spawn.none:
             return None
-        none = hl is not None and hl.none  # documented process route absent -> no table top-up
-        return Facts(
-            harness=h.id,
-            binary="" if none else tab.binary,
-            argv=() if none else tuple(tab.argv),
-            status="" if none else tab.status,
-            source=f"descriptor {h.id} [headless] none" if none else tab.source,
-            where="descriptor",
-            native=_native_of(h, spawn, tab.native),
-            spawn=spawn,
-        )
+        return _native_only(h, spawn, tab, hl is not None and hl.none)
     got = h.facts.get("headless.argv", {})
     stream = hl.output_format.startswith("stream")
     unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)
