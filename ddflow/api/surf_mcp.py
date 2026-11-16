@@ -33,6 +33,7 @@ from ..core.model import State, fold
 from ..infra import fsio
 from ..infra.log import EventLog
 from ..services import adopt as AD
+from ..services import agentdetect as AG
 from ..services import companions as CO
 from ..services import gates as GA
 from ..services import importer as IM
@@ -86,6 +87,26 @@ def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> Non
     with fsio.file_lock(fsio.lock_path_for(path), 5.0):  # check-then-append is one step
         if not path.exists() or line not in path.read_text(encoding="utf-8").splitlines():
             fsio.append_line(path, line)
+    observe_agent(repo, info)
+
+
+def observe_agent(repo: Path, info: dict[str, Any]) -> AG.Detection | None:
+    """Resolve which agent connected (clientInfo, environment markers, process ancestry) and record
+    it once as an observation in `.ddflow/local/agents_seen.jsonl` (`[agents].detect`). Never proof of
+    onboarding. Best effort: None when off or unreadable."""
+    try:
+        cfg = Config.load(repo).agents
+        if not cfg.detect:
+            return None
+        det = AG.resolve(
+            client=info,
+            environ=os.environ,
+            processes=AG.ancestry_names(os.getppid(), cfg.detect_process_depth),
+        )
+        AG.observe(repo, det, max_rows=cfg.detect_max_rows)
+        return det
+    except Exception:
+        return None
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:
