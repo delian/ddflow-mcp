@@ -146,12 +146,13 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
     if hl is None or hl.none or not hl.argv:
         if spawn is None or spawn.none:
             return None
+        none = hl is not None and hl.none  # documented process route absent -> no table top-up
         return Facts(
             harness=h.id,
-            binary=tab.binary,
-            argv=tuple(tab.argv),
-            status=tab.status,
-            source=tab.source,
+            binary="" if none else tab.binary,
+            argv=() if none else tuple(tab.argv),
+            status="" if none else tab.status,
+            source=f"descriptor {h.id} [headless] none" if none else tab.source,
             where="descriptor",
             native=_native_of(h, spawn, tab.native),
             spawn=spawn,
