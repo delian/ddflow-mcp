@@ -110,7 +110,7 @@ def proj(repo, monkeypatch, tmp_path):
     _stop_all(repo)
 
 
-def _wrapper(tmp_path: Path, hang: bool) -> None:
+def _wrapper(tmp_path: Path, hang: bool, ignore_int: bool = False) -> None:
     b = tmp_path / "bin"
     b.mkdir(exist_ok=True)
     rec = tmp_path / "recording.jsonl"
@@ -119,7 +119,7 @@ def _wrapper(tmp_path: Path, hang: bool) -> None:
     p.write_text(
         WRAPPER.format(
             py=sys.executable, fake=str(FAKE_AGENT), recording=str(rec),
-            hang=', "--hang"' if hang else "",
+            hang=(', "--hang"' if hang else "") + (', "--ignore-int"' if ignore_int else ""),
         )
     )  # fmt: skip
     p.chmod(0o755)
@@ -351,3 +351,23 @@ def test_a_lane_that_cannot_start_records_one_refused_end_and_frees_the_item(
     ]
     assert [e["class"] for e in ended if e.get("lane") == lane] == ["refused"], ended
     assert lane_holder(proj, "X-1") == ""  # released, not left claimed by a lane that never ran
+
+
+def test_an_agent_that_ignores_the_budget_interrupt_is_stopped_after_the_grace(proj, tmp_path):
+    """`enforce` interrupts once; an agent that ignores SIGINT would run on past its budget, so the
+    supervisor escalates to the contract's stop after `swarm.budget_stop_grace_s`."""
+    _wrapper(tmp_path, hang=True, ignore_int=True)
+    (tmp_path / "recording.jsonl").write_text(
+        json.dumps({"type": "system", "subtype": "init", "session_id": "s-1"}) + "\n"
+        + json.dumps({"type": "result", "cost": 5.0}) + "\n"
+    )  # fmt: skip
+    (proj / Config().lanes.stream_rules_dir / "claude.toml").write_text(
+        STREAM_RULES.replace('tokens = "usage.total_tokens"', 'cost = "cost"')
+    )
+    _cfg(proj, "swarm", budget_stop_grace_s=1.0)
+    code, got, raw = run(proj)
+    assert code == 0, raw
+    lane = got["lane"]
+    wait_until(lambda: spawn(proj, "status", lane)[1].get("state") == "ended", scaled(60))
+    st = spawn(proj, "status", lane)[1]
+    assert st["state"] == "ended" and not J.alive(st["lane_pid"]), st

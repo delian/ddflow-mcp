@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import signal
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -87,6 +88,12 @@ def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: s
     return EXIT_FAILED
 
 
+def _stop_if_running(driver: Any, handle: Any, cfg: Any) -> None:
+    """The escalation after an interrupt the agent ignored: the contract's stop."""
+    if driver.status(handle).state in ("starting", "running"):
+        driver.stop(handle, cfg.lanes.stop_grace_s)
+
+
 def _wait_exit(driver: Any, handle: Any, grace_s: float) -> Any:
     """The status once the agent exited; stopped after ``grace_s`` if it will not."""
     waited = 0.0
@@ -147,10 +154,19 @@ def supervise(repo: Path, lane: str) -> int:
         tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
         record=lambda kind, data: log.append(kind, e.item, data),
     )  # fmt: skip
+    escalate = None
     if verdict.outcome == BS.STOPPED:
         signals.append("budget_stopped")
+        if verdict.interrupts:  # the adapter was only INTERRUPTED: stop it for good after the grace
+            escalate = threading.Timer(
+                BS.Params.from_config(cfg).stop_grace_s, _stop_if_running, (driver, handle, cfg)
+            )
+            escalate.daemon = True
+            escalate.start()
     for _ in tee.events(handle):  # whatever the budget stop did not read
         pass
+    if escalate is not None:
+        escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
     data = r.end_record(
         log.append,
