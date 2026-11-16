@@ -1,2 +1,5 @@
 [knob]
 "ddflow/core/recovery_plan.py:MAX_ATTEMPTS_DEFAULT" = 'recover.max_attempts'
+
+[exempt]
+"ddflow/core/recovery_plan.py:ABANDON_STALE_BEHIND_DEFAULT" = "the default of the stale-backlog threshold that DX-recovery-guards wires to a [recover] knob; 0 means any non-zero behind count, so the magnitude changes nothing until that knob lands (that change removes this entry)"
