@@ -1,4 +1,4 @@
-""""`ddflow show` reads a correction back for every record kind the `show` verb serves
+""" "`ddflow show` reads a correction back for every record kind the `show` verb serves
 (REC-show-corrected-other-kinds): lesson, decision, memory and session, not just task /
 phase / bug / research."""
 
