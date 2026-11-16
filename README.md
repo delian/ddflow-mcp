@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=c7a0e35dc53d -->
-<details><summary>All 845 knobs across 78 sections</summary>
+<!-- ddflow:begin README/knobs sha=13ed96a717c3 -->
+<details><summary>All 849 knobs across 78 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1312,6 +1312,10 @@ long default is left to `ddflow config --explain`.
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
+| `mcp.tasks` | `"off"` | `off` \| `auto` |
+| `mcp.task_ttl_s` | `3600` |  |
+| `mcp.task_poll_ms` | `2000` |  |
+| `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |

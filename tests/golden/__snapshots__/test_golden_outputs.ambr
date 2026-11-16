@@ -3450,6 +3450,35 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
+      mcp.tasks = 'off'   [default]
+          Whether a long operation (`ddflow_gate_run`, `ddflow_review`,
+          `ddflow_job_run`) is answered with an MCP Task (extension
+          `io.modelcontextprotocol/tasks`, stable at protocol revision 2026-07-28)
+          instead of blocking: `resultType: "task"` with a `taskId`, `pollIntervalMs`
+          and `ttlMs`, which the client polls with `tasks/get` and stops with
+          `tasks/cancel`. `off` (default, r-safe-by-default: nothing changes until you
+          choose): no task is ever returned and the server does not advertise the
+          extension. `auto`: a task is returned ONLY to a client that declared the
+          extension in the `_meta` of that very request on a 2026-07-28 connection;
+          every other client, and every older revision, gets the plain result as
+          before. The task id is the id of a detached ddflow job, so it survives a
+          client reconnect and a server restart. Read per call. An unrecognised value
+          in a config file is warned about, reported by `doctor` and falls back to
+          'off', the strictest (no task is returned; the plain blocking result, as
+          before); `config --set`, `ddflow_configure` and the environment refuse it,
+          and so does loading ddflow's own source tree, where the file and the code
+          are one commit.
+      mcp.task_ttl_s = 3600   [default]
+          How long, in seconds, a task id stays answerable by `tasks/get` (reported as
+          `ttlMs`); past it the id is unknown. The job and its log stay in the event
+          log and `ddflow job list`. Read per call.
+      mcp.task_poll_ms = 2000   [default]
+          The `pollIntervalMs` a task asks its client to wait between `tasks/get`
+          calls, in milliseconds. Read per call.
+      mcp.task_max = 4   [default]
+          At most this many tasks still running per project at once; the next long
+          call is answered with a plain error naming the cap rather than a task
+          (r-bounded-everything). Read per call.
       mcp.on_upgrade = 'notify'   [default]
           What a running MCP server does once ddflow was upgraded under it (the
           installed package, or this project's log, is newer than the code the server
@@ -5677,8 +5706,17 @@
           records `wake.failed` (no recipient).
       wake.command = ''   [default]
           The shell command the 'command' sink runs, with `{target}`, `{reason}` and
-          `{payload}` substituted. Empty: a wake with sink 'command' records
+          `{payload}` substituted. The values never pass through the shell's parser:
+          each placeholder becomes a reference to the environment variable
+          `DDFLOW_WAKE_TARGET`, `DDFLOW_WAKE_REASON` or `DDFLOW_WAKE_PAYLOAD` (quoted
+          for you, also inside the template's own quotes), so a value with `$(...)`,
+          backticks, `;` or newlines is data and is never executed; a script may read
+          those variables itself. Empty: a wake with sink 'command' records
           `wake.failed`.
+      wake.command_timeout_s = 30.0   [default]
+          The longest the 'command' sink's command may run, in seconds; the run is
+          killed and the wake records `wake.failed` ('timed out'). Its output is
+          redacted and never recorded.
       wake.steer = ''   [default]
           The steer file the 'steer' sink appends one line to. Empty: a wake with sink
           'steer' records `wake.failed`.
