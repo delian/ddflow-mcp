@@ -13,6 +13,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
@@ -486,3 +487,86 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
     if done:
         _remote_drop(log, item_id, owner["holder"])
     return done
+
+
+def _file_conflict(
+    state: State,
+    cfg: Config,
+    item_id: str,
+    holder: str,
+    files: list[str],
+    now: float,
+) -> tuple[str, str, str] | None:
+    """(file, other holder, other item) of a file another LIVE lease holds, else None.
+
+    Lock-at-first-write: a file another live lease covers is not free. Read from the folded
+    state, one scan, so ``acquire_files`` stays under the complexity ratchet."""
+    for other_id, other in state.items.items():
+        if other_id == item_id:
+            continue
+        ol = other.lease
+        if ol is None or ol.holder == holder or not ol.live(now, cfg.lease.grace_s):
+            continue
+        if getattr(ol, "mode", "declared") == "lazy":
+            taken = next((f for f in files if f in (ol.held or ())), None)
+        else:
+            taken = next((f for f in files if any(_inside(f, g) for g in ol.globs)), None)
+        if taken:
+            return taken, ol.holder, other_id
+    return None
+
+
+def acquire_files(
+    log: EventLog,
+    cfg: Config,
+    item_id: str,
+    holder: str,
+    files: list[str],
+    now: float | None = None,
+) -> list[str]:
+    """Extend ``holder``'s LAZY lease to cover ``files`` at first write (DX-lease-lazy-acquire).
+
+    Appends a ``lease.renewed`` naming the new ``held`` list (the fold renews the clock and
+    extends the exact files). Returns the new ``held``. Raises ``LeaseError`` when ``holder``
+    no longer holds ``item_id``, when its lease has LAPSED (acquiring after expiry would
+    resurrect it), when the lease is not LAZY, or when another live lease already holds one
+    of ``files`` -- the files must be FREE at first write. Safe to call repeatedly:
+    already-held files drop out. The declared mode never calls this (its ``globs`` are its
+    exclusive lease)."""
+    now = _leases.time.time() if now is None else now
+    holder = holder or log.agent_id
+    with log.decide_then_append(lambda: _fold(log)) as state:
+        it = state.items.get(item_id)
+        lease = it.lease if it else None
+        if lease is None or lease.holder != holder:
+            raise LeaseError(
+                f"{item_id} is not held by {holder} to acquire files",
+                holder=lease.holder if lease else "",
+                item=item_id,
+            )
+        if not lease.live(now, cfg.lease.grace_s):
+            raise LeaseError(
+                f"{item_id}'s lease has lapsed: acquiring files after expiry would revive it",
+                holder=holder,
+                item=item_id,
+            )
+        if getattr(lease, "mode", "declared") != "lazy":
+            raise LeaseError(
+                f"{item_id} is a declared lease: exact files are acquired only on a "
+                "lazy lease (a declared lease's globs are its exclusive lease)",
+                holder=holder,
+                item=item_id,
+            )
+        hit = _file_conflict(state, cfg, item_id, holder, files, now)
+        if hit:
+            taken, other_holder, other_id = hit
+            raise LeaseError(
+                f"{item_id} writes {taken} held by {other_holder} on {other_id}",
+                holder=other_holder,
+                item=item_id,
+            )
+        new = list(lease.held) if lease.held else []
+        new = list(dict.fromkeys([*new, *files]))
+        if new != list(lease.held):
+            log.append("lease.renewed", item_id, {"at": now, "holder": holder, "held": new})
+        return new

@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=0a30904cfdbf -->
-<details><summary>All 827 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=861eddc5c24e -->
+<details><summary>All 840 knobs across 77 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -980,6 +980,7 @@ long default is left to `ddflow config --explain`.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
@@ -1260,6 +1261,8 @@ long default is left to `ddflow config --explain`.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.acquire` | `"declared"` | `declared` \| `lazy` |
+| `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
 | `locks.suggest_globs` | `true` |  |
 | `locks.suggest_history` | `30` |  |
@@ -1348,6 +1351,10 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `metrics.contention_threshold` | `3` |  |
+| `metrics.contention_backoff_min_s` | `7200` |  |
+| `metrics.contention_backoff_max_s` | `604800` |  |
+| `metrics.contention_phase` | `"B-hot-files"` |  |
 | `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
 | `naming.scope` | `"global"` | `global` \| `host` \| `family` |
 | `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
@@ -1696,6 +1703,12 @@ long default is left to `ddflow config --explain`.
 | `verify.lock_check_cmd` | `""` |  |
 | `verify.test_cmd` | `""` |  |
 | `wait.max_call_seconds` | `240` |  |
+| `wake.sink` | `""` |  |
+| `wake.inbox_agent` | `""` |  |
+| `wake.command` | `""` |  |
+| `wake.steer` | `""` |  |
+| `wake.max_payload_chars` | `2000` |  |
+| `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |
