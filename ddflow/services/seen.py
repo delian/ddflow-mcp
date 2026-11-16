@@ -57,8 +57,11 @@ def read(repo: Path, reader: str) -> Seen:
         raw = _store(repo).read(_name(reader), schema=_SCHEMA, default=None, derived=True)
     except (StoreUnreadable, OSError):
         return Seen()
-    if not isinstance(raw, dict) or not isinstance(raw.get("mark"), int):
+    if not isinstance(raw, dict):
         return Seen()
+    if not isinstance(raw.get("mark"), int) or isinstance(raw.get("mark"), bool):
+        extra = raw.get("extra")  # only a last look was kept: no mark, so a fresh reader
+        return Seen(extra=dict(extra) if isinstance(extra, dict) else {})
     try:
         sizes = tuple(
             (str(n), int(s))
