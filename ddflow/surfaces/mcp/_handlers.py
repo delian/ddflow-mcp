@@ -80,17 +80,56 @@ class _Handlers:
         params = msg.get("params") or {}
         want = params.get("protocolVersion", "")
         self.protocol = protocol.legacy_version(want)
-        ci = params.get("clientInfo")
-        self.client_info = dict(ci) if isinstance(ci, dict) else {}
+        self._learn_client(msg)
+        return _ok(
+            msg.get("id"),
+            protocol.initialize_result(self.protocol, self._handshake_text()),
+        )
+
+    def _learn_client(self, msg: dict[str, Any]) -> None:
+        """Take the client's name and capabilities from `msg` (`initialize`, or the `_meta` of
+        a modern request), record them once, and settle an `auto` tier by the name."""
+        info, caps = protocol.client_of(msg)
+        if self._client_learned and (
+            not info or (info, caps) == (self.client_info, self.client_caps)
+        ):
+            return
+        self.client_info, self.client_caps = info, caps
+        self._client_learned = True
+        try:
+            _surf().record_client(self.repo, info, caps)
+        except Exception:
+            pass  # a label for lifecycle detection: never fails a handshake
         if self._tier_auto:
             budget, limits = _surf().profile_inputs(self.repo, self.client_info)
             self.tier = _PROFILES.settle(
                 _PROFILES.AUTO, str(self.client_info.get("name", "")), budget=budget, limits=limits
             )
-        return _ok(
-            msg.get("id"),
-            protocol.initialize_result(self.protocol, self._handshake_text()),
-        )
+
+    def offers(self, capability: str) -> bool:
+        """Did the client declare `capability` (roots, elicitation, sampling)?"""
+        return capability in self.client_caps
+
+    def can_elicit(self) -> bool:
+        return protocol.elicits(self.client_caps)
+
+    def ask_operator(self, method: str, params: dict[str, Any], question: str):
+        """An elicitation asking the operator `question`, as the `InputRequiredResult` answering
+        a modern `method` request, where the client offers elicitation; None where it does not
+        (a legacy connection, or a client without it): the caller then says the question in its
+        reply text, the instruction-text fallback."""
+        meta = params.get("_meta")
+        if not (isinstance(meta, dict) and protocol.META_VERSION in meta and self.can_elicit()):
+            return None
+        ask = {
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "message": question,
+                "requestedSchema": {"type": "object", "properties": {}},
+            },
+        }
+        return protocol.input_required(method, params, {"operator": ask})
 
     def _m_silent(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
         """`notifications/initialized` and `notifications/cancelled`: nothing is answered."""

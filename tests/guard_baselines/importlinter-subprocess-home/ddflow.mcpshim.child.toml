@@ -1,0 +1,7 @@
+# The `ignore_imports` of .importlinter contract `subprocess-home` whose source is ddflow.mcpshim.child.
+# See tests/test_architecture_import_contracts.py: entries only shrink, never grow.
+# home: permanent. The MCP shim is stdlib-only (ddflow/mcpshim/__init__.py): it starts before, and
+# must outlive, the worker it supervises, so it cannot import ddflow.adapters.proc.
+ignore_imports = [
+    "ddflow.mcpshim.child -> subprocess",
+]

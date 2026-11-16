@@ -82,3 +82,9 @@ baseline = 0
 # The moved volatile status renderer (B-mcp-instructions-volatile-prefix): the brief
 # renderer calls it; tests/test_mcp_instructions.py and tests/test_handshake_recoverable.py pin it.
  "ddflow/services/brief_volatile.py:volatile_lines" = "B-mcp-instructions-volatile-prefix"
+# The farthest-first reviewer picker, delivered and tested by DX-reviewer-independence-picker but
+# NOT wired into run.py dispatch: run.py keeps _order_cross_family_first (tier, then priority),
+# because replacing its within-family priority with the picker's distance ordering is a live
+# dispatch change deferred past this item (bug B19066e802f pins priority within a tier). The
+# callers that land it are the "_prefer_independent ordering" half of this item's plan note.
+"ddflow/api/review/tier.py:prefer_independent" = "DX-picker-dispatch"
