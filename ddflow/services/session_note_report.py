@@ -32,22 +32,16 @@ def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Ou
         return O.nothing("final.report", "no report text to record", id=item)
     log, cfg, _st = _load(repo, agent)
     sid, _how = S.resolve(log, session)
+    run = str((out.data.get("landing") or {}).get("branch_head") or (out.data.get("landing") or {}).get("sha") or "")
+    run_marker = run[:9] or "run"
     evs = log.read_all()
-    if any(
-        e.kind == "session.note"
-        and e.subject == sid
-        and (e.data or {}).get("item") == item
-        and str((e.data or {}).get("text", "")).startswith(_MARK)
-        for e in evs
-    ):
-        return O.nothing("final.report", "already noted this run", id=item)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
-    note_text = _MARK + " " + text[:cap]
+    note_text = f"{_MARK} ({run_marker}) {text[:cap]}"
     if any(
         e.kind == "session.note"
         and e.subject == sid
         and (e.data or {}).get("item") == item
-        and (e.data or {}).get("text") == note_text
+        and str((e.data or {}).get("text", "")).startswith(f"{_MARK} ({run_marker})")
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)
