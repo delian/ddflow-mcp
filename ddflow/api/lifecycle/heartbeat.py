@@ -374,6 +374,12 @@ def release(
     waiting = _waiters(repo, item)
     released = L.release(log, item, note=note, forced=bool(forced))
     if released:
+        try:  # best-effort: released, never blocking (AM-final-report-note)
+            from ...services import session_note_report as FNR
+
+            FNR.record(repo, item, agent=agent)
+        except Exception:  # informational only
+            pass
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(
             "lease.released",

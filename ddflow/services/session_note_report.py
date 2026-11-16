@@ -15,11 +15,15 @@ from ..api._base import _load
 from ..core import outcome as O
 from ..services import sessions as S
 
+#: The marker a final-report note carries, so the deduplication never mistakes an unrelated
+#: note (or an ordinary note with the same item) for the report.
+_MARK = "[final-report]"
+
 
 def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
     """Write the report of ``item`` as a redacted, size-capped session note. `nothing` (and
     no event) for a report that could not be rendered (a crashed agent with nothing to say);
-    a no-op when the run already recorded it."""
+    a no-op when the run already recorded its final report (the `[final-report]` marker)."""
     out = API_report.item_report(repo, item=item, agent=agent)
     if out.exit:
         return out
@@ -30,10 +34,13 @@ def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Ou
     sid, _how = S.resolve(log, session)
     evs = log.read_all()
     if any(
-        e.kind == "session.note" and e.subject == sid and (e.data or {}).get("item") == item
+        e.kind == "session.note"
+        and e.subject == sid
+        and (e.data or {}).get("item") == item
+        and str((e.data or {}).get("text", "")).startswith(_MARK)
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
-    S.note(log, cfg, sid, text[:cap], item=item)
+    S.note(log, cfg, sid, _MARK + " " + text[:cap], item=item)
     return O.ok("final.report", id=item, session=sid, chars=min(len(text), cap))
