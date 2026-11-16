@@ -217,3 +217,35 @@ def test_the_queue_shows_free_lanes_and_says_when_it_cut_them():
     assert pack["queue"]["free"] and "free:" in text
     if "queue.free" in pack["partial"]:
         assert "more free lanes not shown" in text
+
+
+def test_every_free_text_section_and_asks_are_capped():
+    g = _log()
+    for i in range(6):
+        g.add("session.note", "s1", "lead", T0 + 60 + i, text=f"[to a] d{i}", source="directive")
+        g.add("memory.recorded", f"P{i}", "lead", T0 + 60 + i, text=f"p{i}", tags=["preference"])
+        g.add(
+            "ask.requested",
+            f"Q{i}",
+            "lane-work",
+            T0 + 60 + i,
+            type="approval",
+            text="x",
+            verb="v",
+            expires_at="2099-01-01T00:00:00Z",
+        )
+
+    def edit(cfg):
+        cfg.handoff_pack.max_rows = 2
+
+    pack, _ = _pack(g, edit=edit)
+    for name in ("directives", "preferences", "asks"):
+        assert len(pack[name]) == 2 and pack["partial"][name] >= 4, name
+
+
+def test_risks_do_not_point_at_a_section_the_config_dropped():
+    def edit(cfg):
+        cfg.handoff_pack.sections = ["fleet", "risks"]
+
+    pack, _ = _pack(_log(), edit=edit)
+    assert pack["risks"] and not any("see RESUME" in r or "see ASKS" in r for r in pack["risks"])

@@ -71,7 +71,9 @@ def _text(cfg: Config, raw: str) -> str:
 
 
 def _fence(cfg: Config, kind: str, ident: str, raw: str, by: str, source: str = "") -> str:
-    """Recorded by an agent, so trust ``agent`` always; ``source`` says whose words it quotes."""
+    """Recorded by an agent, so trust ``agent`` always; ``source`` says whose words it quotes.
+    An operator prompt is an agent's record of it (a hook or relay wrote the event), so it is not
+    promoted to operator trust: nothing in the log proves who typed it."""
     return PV.fence(kind, ident, _text(cfg, raw), PV.Origin(PV.AGENT, by, source))
 
 
@@ -206,7 +208,10 @@ def _resume(
 
 
 def _risks(
-    entries: Sequence[FL.Entry], cv: dict[str, Any], resume: Sequence[dict[str, Any]]
+    entries: Sequence[FL.Entry],
+    cv: dict[str, Any],
+    resume: Sequence[dict[str, Any]],
+    shown: set[str],
 ) -> list[str]:
     out = []
     failed = sum(1 for r in resume if r["class"] == FL.FAILED)
@@ -214,10 +219,13 @@ def _risks(
         out.append(
             f"{len(resume)} item(s) left unfinished by a stopped agent"
             + (f", {failed} stopped on a failure" if failed else "")
-            + ": see RESUME"
+            + (": see RESUME" if "resume" in shown else "")
         )
     if cv["approvals"]:
-        out.append(f"{len(cv['approvals'])} ask(s) pending for a person: see ASKS")
+        out.append(
+            f"{len(cv['approvals'])} ask(s) pending for a person"
+            + (": see ASKS" if "asks" in shown else "")
+        )
     idle = [h for h in cv["holders"] if h["idle"]]
     if idle:
         out.append(f"{len(idle)} lease holder(s) quiet past lanes.idle_s")
@@ -274,7 +282,7 @@ def build(
     if "machine" in want:
         pack["machine"] = _machine()
     if "risks" in want:
-        pack["risks"] = _risks(entries, cv, resume)
+        pack["risks"] = _risks(entries, cv, resume, want)
     return pack
 
 
