@@ -17,6 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent / "compat" / "mcp"))
 from stdio_wire import META_CAPS, META_VERSION, Wire, init_repo
 
+from ddflow.api import task_jobs as TJ
 from ddflow.surfaces import mcp_tasks as T
 
 REV = "2026-07-28"
@@ -157,9 +158,9 @@ def test_the_task_cap_is_bounded(tmp_path):
         w.close()
 
 
-def test_register_is_one_line_per_operation():
+def test_add_op_is_one_line_per_operation():
     assert "ddflow_gate_run" in T.OPS and "ddflow_review" in T.OPS and "ddflow_job_run" in T.OPS
-    T.register("ddflow_probe_op")
+    T.add_op("ddflow_probe_op")
     try:
         assert "ddflow_probe_op" in T.OPS
     finally:
@@ -210,14 +211,14 @@ def test_a_cancel_that_did_not_stop_the_process_is_not_recorded_cancelled(tmp_pa
 
     repo = _repo(tmp_path)
     task = T.launch_task(repo, "", "sleep 30", agent="t")
-    _log, _cfg, st = T._state(repo, "t")
+    _log, _cfg, st = TJ._state(repo, "t")
     pid = st.jobs[task].pid
     real_alive = J.alive
     monkeypatch.setattr(J, "alive", lambda p: True if p == pid else real_alive(p))
-    monkeypatch.setattr(T, "CANCEL_WAIT_S", 0.3)
+    monkeypatch.setattr(TJ, "CANCEL_WAIT_S", 0.3)
     T.cancel(repo, task, "t")  # the signal was sent, the process is reported still alive
     monkeypatch.setattr(J, "alive", real_alive)
-    _log, _cfg, st = T._state(repo, "t")
+    _log, _cfg, st = TJ._state(repo, "t")
     assert not st.jobs[task].ended_at, "a cancel that did not stop the process recorded an end"
 
 
@@ -226,5 +227,5 @@ def test_a_pending_approval_of_another_item_is_not_this_tasks_input():
 
     job = SimpleNamespace(by="a", item="X1")
     st = SimpleNamespace()
-    assert T._pending_ask(st, SimpleNamespace(by="a", item="")) is False
-    assert T._pending_ask(st, job) is False  # no approvals state: not input_required
+    assert TJ._pending_ask(st, SimpleNamespace(by="a", item="")) is False
+    assert TJ._pending_ask(st, job) is False  # no approvals state: not input_required
