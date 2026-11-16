@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.max_total_budget_usd"
+new = '20.0'
+why = "The most USD the live spawned workers may be approved to spend together; a run above it is refused. (XA-spawn-run)"
+effect = "Additive: `ddflow spawn --run` and `spawn status` are new and read this knob; nothing else changes."
+impact = "additive"
