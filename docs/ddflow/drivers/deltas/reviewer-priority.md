@@ -5,8 +5,9 @@ A gate's reviewers can be an ORDERED chain: the first that answers is the review
 For a gate the ORDERED CHAIN is decided once, and it is the whole try order of the chain (reviewers outside it run as before, see below):
 
 - if `[review].gate_order` has an entry for that gate (`critic=kimi,qwen,deepseek`), that entry
-  IS the chain for that gate — it replaces `[review].priority_default` for it, and only the named
-  reviewers form the chain;
+  IS the chain for that gate — it replaces `[review].priority_default` for it, and ONLY the named
+  reviewers run: the gate's other reviewers are stopped (a `critic=kimi` entry reviews with kimi
+  alone), and their findings are not merged into the gate record;
 - otherwise a reviewer joins the chain when it has a `priority` field (lower first) or, after
   those, is named in `[review].priority_default`.
 
