@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=896ff6abd290 -->
-<details><summary>All 841 knobs across 77 sections</summary>
+<!-- ddflow:begin README/knobs sha=9479cf4ceb03 -->
+<details><summary>All 844 knobs across 78 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -914,6 +914,9 @@ long default is left to `ddflow config --explain`.
 | `agent.pair_max_attempts` | `5` |  |
 | `agent.capability_verbs` | (long: see `ddflow config --explain`) |  |
 | `agent.require_operator_token` | `false` |  |
+| `agents.detect` | `true` |  |
+| `agents.detect_max_rows` | `200` |  |
+| `agents.detect_process_depth` | `6` |  |
 | `approvals.use_ttl_s` | `3600` |  |
 | `approvals.auto_request` | `true` |  |
 | `approvals.reason_chars` | `300` |  |
