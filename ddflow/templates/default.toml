@@ -538,6 +538,9 @@ lock_falsifier_conflict_pct = 5
 lock_falsifier_red_main_pct = 10
 lock_revert_key = "locks.mode"
 lock_revert_value = "strict"
+contention_threshold = 3
+contention_backoff_min_s = 7200
+contention_backoff_max_s = 604800
 
 [naming]
 template = "{role}-{family}-{host}-{rand}"

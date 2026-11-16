@@ -24,4 +24,5 @@ VIEWS: tuple[str, ...] = (
     "batch",
     "suitewaste",
     "killed",
+    "contention",
 )

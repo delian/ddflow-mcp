@@ -102,3 +102,18 @@ class MetricsConfig:
         "strict",
         doc="The value of `lock_revert_key` that is the strict mode.",
     )
+    contention_threshold: int = knob(
+        3,
+        doc="`ddflow metrics contention`: fewest refusals a (glob, refusing-kind) signature must reach before the trigger files a `DX-split-hot-file` research task for it. A lower number reacts sooner; 0 turns the trigger off (the grouping still answers).",
+        check=int_at_least(0),
+    )
+    contention_backoff_min_s: int = knob(
+        7200,
+        doc="`ddflow metrics contention`: the lower bound of a signature's research window in seconds (default 2h) -- don't research the same chokepoint more often than this. A landed fix resets the walk to this bound.",
+        check=int_at_least(0),
+    )
+    contention_backoff_max_s: int = knob(
+        604800,
+        doc="`ddflow metrics contention`: the upper bound of a signature's research window in seconds (default 7d) -- a negative result (no solution found) doubles the window per round, capped here, so an unsolvable chokepoint is not researched forever.",
+        check=int_at_least(0),
+    )

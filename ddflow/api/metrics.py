@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from ..core import outcome as O
+from ..services import items as IT
 from ..services import metrics as M
 from ..services.metrics.lockgit import GitProbes
 from ._base import _load
@@ -25,9 +26,13 @@ def run_metrics(
     group_by: str = "",
     now: float | None = None,
     agent: str = "",
+    trigger: bool = False,
 ) -> O.Outcome:
     """One of the metrics views (`services.metrics.VIEWS`). Exit 2 when the
-    log holds too little to compute a figure: never a zero standing in for one."""
+    log holds too little to compute a figure: never a zero standing in for one.
+
+    Only `view=contention` with `trigger` writes: it files a `DX-split-hot-file` research
+    task for each signature due (a deterministic id, so a re-run files nothing twice)."""
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
     ans = M.run(
@@ -58,9 +63,44 @@ def run_metrics(
         "since": since or "",
         "metrics": ans.metrics,
         "text": ans.text,
+        "filed": [],
     }
+    if view == "contention" and trigger and ans.ok:
+        data["filed"] = _file_research(log, cfg, st, ans.metrics.get("due", []))
     if ans.failed:
         return O.failed("metrics", ans.reason, **data)
     if not ans.ok:
         return O.nothing("metrics", ans.reason, **data)
     return O.ok("metrics", **data)
+
+
+def _file_research(log, cfg, st, due) -> list[dict]:
+    """File the `contention` research tasks `due` under the log's lock. A deterministic id is
+    already in the queue, so `add_task` refuses it and nothing is filed twice."""
+    if not due:
+        return []
+    filed: list[dict] = []
+    with log.transaction():
+        for d in due:
+            task = d["task"]
+            draft = IT.TaskDraft(
+                task,
+                title=f"split the contended hot file {d['glob']} ({d['kind']} refusals)",
+                globs=[d["glob"]],
+                body=(
+                    f"Investigate splitting the contended hot file {d['glob']}, which was "
+                    f"refused {d['refusals']} times as a {d['kind']}. If no split is possible, "
+                    f"record a negative-result research note (`ddflow research add --item {task} "
+                    f"--verdict REFUTED ...`) so the identical investigation is not repeated."
+                ),
+                tags=["no-deps"],
+            )
+            added = IT.add_task(
+                log,
+                st,
+                cfg,
+                draft,
+                dedupe="contention trigger: deterministic per (glob, refusing-kind) signature",
+            )
+            filed.append({"task": task, "ok": added.ok, "problem": added.problem})
+    return filed
