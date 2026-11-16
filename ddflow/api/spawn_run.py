@@ -139,9 +139,13 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         f"log {entry.log}\n  watch: ddflow spawn status {lane}"
     )
     return O.ok(
-        "spawn", lane=lane, pid=pid, log=entry.log, worktree=worktree, holder=holder,
-        item=item, template=t.name, job=job.data.get("id", ""), text=text,
-        poll=f"ddflow spawn status {lane}",
+        "spawn",
+        text=text,
+        lane={
+            "id": lane, "pid": pid, "log": entry.log, "worktree": worktree, "holder": holder,
+            "item": item, "template": t.name, "job": job.data.get("id", ""),
+            "poll": f"ddflow spawn status {lane}",
+        },
     )  # fmt: skip
 
 
@@ -169,7 +173,14 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     if state in REG.LIVE_STATES and e.supervisor_pid and not alive:
         state = "gone"  # the supervisor died without recording an end
     events = REG.read_events(repo, lane, TAIL_EVENTS)
-    data = {**e.to_dict(), "state": state, "supervisor_alive": alive, "events": events}
+    data = {
+        **e.to_dict(),
+        "id": e.lane,
+        "state": state,
+        "supervisor_alive": alive,
+        "events": events,
+    }
+    del data["lane"]
     lines = [
         f"lane {e.lane}: {state} (item {e.item}, template {e.template}, master {e.master})",
         f"  supervisor pid {e.supervisor_pid} ({'alive' if alive else 'not running'}), "
@@ -179,4 +190,4 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     if e.detail:
         lines.append(f"  {e.detail}")
     lines += [f"  event {r.get('event')}: {r.get('fields')}" for r in events[-5:]]
-    return O.ok("spawn.status", text="\n".join(lines), **data)
+    return O.ok("spawn.status", text="\n".join(lines), lane=data)

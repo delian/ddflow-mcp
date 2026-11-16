@@ -57,55 +57,25 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
-            "Start (run=true, with template and item) one worker from a lane template a person "
-            "approved, detached from the caller: returns lane, pid, log, worktree and holder at "
-            "once; verb=status with lane reads a started lane. Refuses unless spawn.enabled, no "
-            "kill file, template approved, caps and key names allow it (exit 3). "
-            "Plan (plan=true) a worker agent for a caller; starts nothing. Returns route "
-            "(native|process|manual), mode (spawn: ddflow could run it here; instruct: the "
-            "caller is an agent or ddflow is remote) and, to run, the agent_action envelope: "
-            "argv, cwd, expected outcome and the ddflow_session note call that records the "
-            "result as agent_reported. Refusals name the next call; unknown facts are listed "
-            "unverified. Exit 3: refused."
+            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status with "
+            "lane reads one. A plan starts nothing: it returns route (native|process|manual), mode "
+            "and the agent_action envelope. A run starts one approved-template worker detached from "
+            "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "
+            "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
         ),
         call=_call,
-        payload=(
-            "plan",
-            "text",
-            "refused",
-            "lane",
-            "pid",
-            "log",
-            "worktree",
-            "holder",
-            "item",
-            "template",
-            "job",
-            "poll",
-            "state",
-            "events",
-            "supervisor_alive",
-            "lane_pid",
-            "supervisor_pid",
-            "master",
-            "depth",
-            "budget_usd",
-            "route",
-            "started_at",
-            "ended_at",
-            "detail",
-        ),
+        payload=("plan", "text", "refused", "lane"),
         render=_text,
         params=(
             Param("plan", type="boolean", help="Plan a worker (starts nothing)."),
             Param(
                 "run",
                 type="boolean",
-                help="Start one worker from an approved lane template (template, item), detached from the caller.",
+                help="Start a worker from template + item, detached.",
             ),
             Param(
                 "verb",
-                help="status: read a started lane (with lane).",
+                help="status: read a started lane.",
                 cli_help="`status <lane>`: read a lane started with --run",
                 positional=True,
                 nargs="?",
@@ -114,7 +84,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "lane",
-                help="With status: the lane id a run returned.",
+                help="Lane id a run returned.",
                 cli_help="with status: the lane id a run returned",
                 positional=True,
                 nargs="?",
@@ -122,7 +92,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "template",
-                help="With run: the approved lane template (swarm.launch_templates_file).",
+                help="With run: the approved lane template.",
                 default="",
             ),
             Param(

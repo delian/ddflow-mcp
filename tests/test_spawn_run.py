@@ -154,19 +154,21 @@ def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj):
     took = time.monotonic() - t0
     assert code == 0, raw
     assert took < 2.0 * slow_factor() + 8, f"the run verb blocked for {took:.1f}s"  # python start
-    for key in ("lane", "pid", "log", "worktree", "holder"):
+    got = got["lane"]  # the run's lane object (id, pid, log, worktree, holder, ...)
+    for key in ("id", "pid", "log", "worktree", "holder"):
         assert got.get(key), f"{key} missing from {got}"
-    lane = got["lane"]
+    lane = got["id"]
     assert got["holder"] == lane and J.alive(got["pid"])  # the parent has exited; the lane runs on
     assert Path(got["worktree"]).is_dir()
 
     def events_seen() -> list[str]:
         _c, st, _r = spawn(proj, "status", lane)
-        return [e["event"] for e in st.get("events", [])]
+        return [e["event"] for e in st["lane"].get("events", [])]
 
     wait_until(lambda: events_seen() == ["started", "usage"], scaled(30))
     assert events_seen() == ["started", "usage"]
     _c, st, _r = spawn(proj, "status", lane)
+    st = st["lane"]
     assert st["state"] == "running" and st["lane_pid"] and J.alive(st["lane_pid"])
     assert SECRET not in json.dumps(st) and SECRET not in Path(got["log"]).read_text()
     # the lease is the lane's, taken before the start
@@ -227,7 +229,7 @@ def test_a_worker_may_not_spawn_depth_one(proj):
     code, got, raw = run(proj)
     assert code == 0, raw
     run_cli(proj, "task", "add", "X-2", "--title", "more", "--globs", "src/y/*.py")
-    code, _g, raw = run(proj, "X-2", agent=got["lane"])  # the caller IS a live worker
+    code, _g, raw = run(proj, "X-2", agent=got["lane"]["id"])  # the caller IS a live worker
     assert code == 3 and "max_depth" in raw
     assert len(REG.entries(proj)) == 1
 
@@ -261,10 +263,10 @@ def test_a_lane_that_ends_writes_one_lane_ended_event_and_frees_its_slot(proj, t
     _wrapper(tmp_path, hang=False)
     code, got, raw = run(proj)
     assert code == 0, raw
-    lane = got["lane"]
+    lane = got["lane"]["id"]
 
     def state() -> str:
-        return spawn(proj, "status", lane)[1].get("state", "")
+        return spawn(proj, "status", lane)[1]["lane"].get("state", "")
 
     wait_until(lambda: state() == "ended", scaled(30))
     ended = [
@@ -296,8 +298,8 @@ def test_the_drained_usage_events_feed_the_budget_stop(proj, tmp_path):
     )
     code, got, raw = run(proj)
     assert code == 0, raw
-    lane = got["lane"]
-    wait_until(lambda: spawn(proj, "status", lane)[1].get("state") == "ended", scaled(30))
+    lane = got["lane"]["id"]
+    wait_until(lambda: spawn(proj, "status", lane)[1]["lane"].get("state") == "ended", scaled(30))
     ended = [
         json.loads(ln)["data"]
         for f in (proj / ".ddflow" / "events").glob("*.jsonl")
@@ -339,9 +341,9 @@ def test_a_lane_that_cannot_start_records_one_refused_end_and_frees_the_item(
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     code, got, raw = run(proj)
     assert code == 0, raw
-    lane = got["lane"]
-    wait_until(lambda: spawn(proj, "status", lane)[1].get("state") == "failed", scaled(30))
-    st = spawn(proj, "status", lane)[1]
+    lane = got["lane"]["id"]
+    wait_until(lambda: spawn(proj, "status", lane)[1]["lane"].get("state") == "failed", scaled(30))
+    st = spawn(proj, "status", lane)[1]["lane"]
     assert st["state"] == "failed" and "claude" in st["detail"], st
     ended = [
         json.loads(ln)["data"]
@@ -367,7 +369,7 @@ def test_an_agent_that_ignores_the_budget_interrupt_is_stopped_after_the_grace(p
     _cfg(proj, "swarm", budget_stop_grace_s=1.0)
     code, got, raw = run(proj)
     assert code == 0, raw
-    lane = got["lane"]
-    wait_until(lambda: spawn(proj, "status", lane)[1].get("state") == "ended", scaled(60))
-    st = spawn(proj, "status", lane)[1]
+    lane = got["lane"]["id"]
+    wait_until(lambda: spawn(proj, "status", lane)[1]["lane"].get("state") == "ended", scaled(60))
+    st = spawn(proj, "status", lane)[1]["lane"]
     assert st["state"] == "ended" and not J.alive(st["lane_pid"]), st

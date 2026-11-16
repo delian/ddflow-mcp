@@ -100,7 +100,16 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     )
 
 
-def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
+def _shape(out: O.Outcome) -> O.Outcome:
+    """The same keys in every mode (the CLI prints an absent payload key as null, the MCP omits
+    it): `plan` and `lane` are objects, `refused` a list."""
+    for key, empty in (("plan", {}), ("lane", {}), ("refused", [])):
+        if out.data.get(key) is None:
+            out.data[key] = empty
+    return out
+
+
+def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     repo: Path,
     *,
     plan: bool = False,
@@ -155,3 +164,8 @@ def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
         why = "; ".join(f"{r['code']}: {r['reason']} -- next: {r['next']}" for r in plan_.refused)
         return O.refused("spawn", why, plan=data, text=text)
     return O.ok("spawn", plan=data, text=text)
+
+
+def spawn(repo: Path, **kw: Any) -> O.Outcome:
+    """`_dispatch` with the same payload keys in every mode (see `_shape`)."""
+    return _shape(_dispatch(repo, **kw))
