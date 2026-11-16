@@ -46,6 +46,10 @@ LAUNCH_S = 120
 #: Log of the detached run, and the lock that serialises starting it, in the store directory.
 LOG_SUFFIX = ".log"
 LOCK_SUFFIX = ".lock"
+#: The one lock that serialises starting a measurement of any sha (single flight).
+START_LOCK = "measure.lock"
+#: At most this many recorded ancestors are looked at per gate (newest file first).
+ANCESTOR_SCAN = 64
 #: Seconds a caller waits for the start lock before it reports the run as running.
 LOCK_WAIT_S = 120.0
 
@@ -56,6 +60,37 @@ def settings(cfg: Any) -> tuple[str, str, int]:
     if getattr(cfg, "baseline", None) is None:
         return "off", "off", 0
     return str(cfg.baseline.source), str(cfg.baseline.measure), int(cfg.baseline.keep)
+
+
+def limits(cfg: Any) -> tuple[int, bool]:
+    """``([baseline].max_behind, [baseline].single_flight == "on")``; a bare test double reads
+    as ``(0, True)``: exact-sha records only, one run at a time."""
+    try:
+        return int(cfg.baseline.max_behind), cfg.baseline.single_flight != "off"
+    except AttributeError:  # a double that predates the knobs
+        return 0, True
+
+
+def ancestor_record(
+    repo: Path, sha: str, command: str, keep: int, max_behind: int
+) -> tuple[BS.Baseline, int] | None:
+    """``(record, behind)``: the newest COMPLETE record of a strict ancestor of ``sha`` at most
+    ``max_behind`` commits back, or None. A record of a commit that is not an ancestor is never
+    read; at most `ANCESTOR_SCAN` stored shas are looked at."""
+    if max_behind <= 0:
+        return None
+    best: list[tuple[int, str]] = []
+    for cand in BS.stored_shas(repo, command)[:ANCESTOR_SCAN]:
+        if cand == sha or not W.git(repo, "merge-base", "--is-ancestor", cand, sha).ok:
+            continue
+        n = behind(repo, cand, sha)
+        if 0 < n <= max_behind:
+            best.append((n, cand))
+    for n, cand in sorted(best):
+        held = BS.load(repo, cand, command, keep_days=keep)
+        if held is not None and held.complete:
+            return held, n
+    return None
 
 
 def fork_point(tree: Path, tip: str) -> str:
@@ -170,20 +205,39 @@ def compare(
         return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
     whole = measure_def()
     command = (whole or probe).command
+    max_behind, single = limits(cfg)
     held = BS.load(repo, sha, command, keep_days=keep)
-    if held is not None and held.complete:
+    near = None
+    if held is None or not held.complete:
+        near = ancestor_record(repo, sha, command, keep, max_behind)
+        held = near[0] if near else None
+    if held is not None:
         found = judge(held, ids, before)
         found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
         found["cached"] = True
+        if near:  # read from an ancestor: say which and how far behind
+            found["baseline_from"] = {"sha": near[0].sha, "behind": near[1]}
     else:
         found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
         found["recorded"] = False
         if measure == "auto" and whole is not None:
-            found["measure"] = start_measure(repo, sha, whole.command, keep)
+            late = behind(repo, sha, tip) if max_behind > 0 else 0
+            if late > max_behind:  # obsolete before it could finish: never started
+                found["measure"] = {"state": "obsolete", "behind": late, "max_behind": max_behind}
+            else:
+                found["measure"] = start_measure(repo, sha, whole.command, keep, single=single)
     found.update({"base": base, "base_sha": sha})
     if lag and not found.get("red"):
         found["stale"] = {"tip": tip, "behind": lag, "next": "ddflow sync"}
     return found
+
+
+def from_text(found: dict[str, Any]) -> str:
+    """Which ancestor's record judged this gate and how far behind it was, "" for an exact one."""
+    src = found.get("baseline_from")
+    if not src:
+        return ""
+    return f"judged by the baseline of ancestor {src['sha'][:8]}, {src['behind']} commit(s) behind"
 
 
 def stale_text(found: dict[str, Any], base: str) -> str:
@@ -223,25 +277,42 @@ def _exclusive(path: Path) -> contextlib.AbstractContextManager[None]:
     return fsio.file_lock(path, LOCK_WAIT_S)
 
 
-def start_measure(repo: Path, sha: str, command: str, keep: int) -> dict[str, Any]:
+def _alive_elsewhere(repo: Path, own: Path) -> dict[str, Any] | None:
+    """The live claim of any OTHER measurement (another sha or another command), or None; a claim whose run is gone is
+    removed here (a stale lock of a dead pid is cleared)."""
+    for path in sorted(BS.store_dir(repo).glob(f"*{RUNNING}")):
+        if path == own:  # this sha and command: the caller has just looked at it
+            continue
+        if _held(path):
+            return {"state": "running", "pid": _marker_pid(path), "sha": path.name.split(".")[0]}
+        path.unlink(missing_ok=True)
+    return None
+
+
+def start_measure(
+    repo: Path, sha: str, command: str, keep: int, *, single: bool = True
+) -> dict[str, Any]:
     """Start the detached run that records ``sha`` unless a record exists or one is running:
     ``{"state": "recorded" | "running" | "started" | "failed", "pid": int}``. Single-flight per
     sha and command (``keep`` is ``[baseline].keep``: a record older than it is no record): under an flock a marker file is written BEFORE the launch (a claim with no
     pid yet counts as a launch in progress) and then holds the run's pid; a marker whose run is
-    gone is replaced. Best effort: a failure to start costs only the record."""
+    gone is replaced. With ``single`` (``[baseline].single_flight``, default) NO other sha's run
+    may be alive either: one measurement per project at a time. Best effort: a failure to start costs only the record."""
     if _recorded(repo, sha, command, keep):  # no lock to wait for when it is already there
         return {"state": "recorded"}
     path = marker(repo, sha, command)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.ensure_ignored_dir(path.parent)
-        with _exclusive(path.with_suffix(LOCK_SUFFIX)):
+        with _exclusive(path.parent / START_LOCK):
             if _recorded(
                 repo, sha, command, keep
             ):  # read again under the lock: a run that finished
                 return {"state": "recorded"}  # while we waited recorded it
             if path.exists() and _held(path):
-                return {"state": "running", "pid": _marker_pid(path)}
+                return {"state": "running", "pid": _marker_pid(path), "sha": sha}
+            if single and (other := _alive_elsewhere(repo, path)):
+                return other
             atomic_write(path, "{}")  # the claim, before the launch
             try:
                 pid = jobs.launch(

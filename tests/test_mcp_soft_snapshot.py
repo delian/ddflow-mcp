@@ -474,6 +474,12 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "drain_timeout_s",
         "max_line_bytes",
         "init_max_age_s",
+        "announce",
+        "observe_timeout_s",
+        "observe_silent_sessions",
+        "tools_list_ttl_ms",
+        "observe_cache_rows",
+        "observe_cache_days",
     }
     assert S.problems(snap) == []
 
