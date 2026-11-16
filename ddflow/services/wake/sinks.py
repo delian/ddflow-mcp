@@ -7,14 +7,57 @@ capability this machine actually has), not WHAT is waited on."""
 
 from __future__ import annotations
 
-import shlex
-import subprocess
+import re
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as AENV
 from ...core import outcome as O
+from ...services import cmdrunner as CR
 from ...services import inbox as IB
 from ...services.sessions._record import redact
+
+#: The environment variable each `[wake].command` placeholder reads.
+_VARS = {
+    "target": "DDFLOW_WAKE_TARGET",
+    "reason": "DDFLOW_WAKE_REASON",
+    "payload": "DDFLOW_WAKE_PAYLOAD",
+}
+_PLACEHOLDER = re.compile(r"\{(target|reason|payload)\}|\{\{|\}\}")
+
+
+def _template(command: str) -> str:
+    """`command` with each placeholder replaced by a reference to its environment variable,
+    quoted for the shell context it sits in (none: double-quoted; single quotes: closed and
+    reopened around it; double quotes: bare). The value itself never reaches the shell's
+    parser, so it cannot be executed whatever the operator's quoting. `{{`/`}}` are the
+    literal braces, as `str.format` had them."""
+    out: list[str] = []
+    quote = ""  # "", "'" or '"'
+    i = 0
+    while i < len(command):
+        m = _PLACEHOLDER.match(command, i)
+        if m:
+            tok = m.group(0)
+            if tok in ("{{", "}}"):
+                out.append(tok[0])
+            else:
+                ref = "$" + _VARS[m.group(1)]
+                out.append({"": f'"{ref}"', '"': ref, "'": f"'\"{ref}\"'"}[quote])
+            i = m.end()
+            continue
+        c = command[i]
+        if c == "\\" and quote != "'" and i + 1 < len(command):
+            out.append(command[i : i + 2])
+            i += 2
+            continue
+        if quote == "":
+            quote = c if c in "'\"" else ""
+        elif c == quote:
+            quote = ""
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def _bounded(cfg, payload: str) -> str:
@@ -37,11 +80,18 @@ def deliver(repo: Path, cfg, target: str, reason: str, payload: str) -> str:
     if sink == "command":
         if not cfg.wake.command:
             return "sink 'command' has no command in [wake]"
-        cmd = cfg.wake.command.format(
-            target=shlex.quote(target), reason=shlex.quote(reason), payload=shlex.quote(text)
+        env = AENV.DEFAULT.snapshot()
+        env.update(DDFLOW_WAKE_TARGET=target, DDFLOW_WAKE_REASON=reason, DDFLOW_WAKE_PAYLOAD=text)
+        # The operator's own line, run by the one sanctioned runner (bounded; its output is not kept).
+        run = CR.CommandRunner(max_output=2000).run(
+            CR.Declared(_template(cfg.wake.command), "wake.command"),
+            env=env,
+            timeout_s=float(cfg.wake.command_timeout_s),
+            check_installed=False,
         )
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-        return "" if r.returncode == 0 else f"the command exited {r.returncode}"
+        if not run.ran:
+            return run.reason
+        return "" if run.code == 0 else f"the command exited {run.code}"
     if sink == "inbox":
         if not cfg.wake.inbox_agent:
             return "sink 'inbox' has no inbox_agent in [wake]"
@@ -57,7 +107,9 @@ def deliver(repo: Path, cfg, target: str, reason: str, payload: str) -> str:
     return f"no sink of kind {sink!r}" if sink else ""
 
 
-def wake(log: Any, cfg, repo: Path, target: str, reason: str, payload: str, *, agent: str = "") -> O.Outcome:
+def wake(
+    log: Any, cfg, repo: Path, target: str, reason: str, payload: str, *, agent: str = ""
+) -> O.Outcome:
     """Deliver one wake to the selected sink and record it. `unavailable` when no sink is
     selected; `wake.failed` when the selected sink could not deliver; `wake.sent` on success."""
     sink = cfg.wake.sink

@@ -140,6 +140,22 @@ def test_a_delta_prompt_tells_the_reviewer_the_delta_not_the_whole_diff(repo, tm
     assert "the commits shown" in prompt and "the whole diff" not in prompt, prompt
 
 
+def test_a_delta_prompt_says_a_finding_it_cannot_see_is_not_re_reported(repo, tmp_path):
+    """B494e4fb37e: shown only the delta, the reviewer re-reported an earlier finding as
+    'still holds' whose fix sat in a file the delta did not show (_sec_queue), and 32
+    untriaged findings piled up. The delta prompt must tell it a finding whose cited code is
+    not touched by the shown commits cannot be re-checked, and to re-report one only when the
+    shown code establishes it still holds -- never to call an unverifiable finding still
+    holds or fixed."""
+    prompts = _setup(repo, tmp_path)
+    _review(repo)  # full round 1: a FINDME finding
+    _fix(repo)
+    prompt = _prompts_of(prompts, lambda: _review(repo, delta=True))
+    assert "is not touched by these commits" in prompt, prompt
+    assert "cannot be re-checked from them" in prompt, prompt
+    assert "establishes that it still holds" in prompt, prompt
+
+
 def test_the_cli_help_and_the_tool_schema_say_a_plain_re_review_is_full(repo):
     """They described the old default (a delta) after it flipped (roborev on 4d583a8)."""
     from ddflow.surfaces.tools import TOOLS

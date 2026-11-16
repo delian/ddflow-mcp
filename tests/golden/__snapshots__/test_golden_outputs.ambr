@@ -274,8 +274,6 @@
   tuple(
     0,
     '''
-      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
-      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -330,8 +328,6 @@
   tuple(
     0,
     '''
-      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
-      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -387,8 +383,6 @@
   tuple(
     0,
     '''
-      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
-      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -1113,6 +1107,24 @@
           `config --set`, `ddflow_configure` and the environment refuse it, and so
           does loading ddflow's own source tree, where the file and the code are one
           commit.
+      ci.suite_scope = 'auto'   [default]
+          How each ci / unit_tests suite is contained on this host (DX-ci-suite-
+          cgroup-scope): auto | off | required. auto runs each suite in a transient
+          systemd USER scope when `systemd-run` is on PATH and the user bus
+          (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap
+          (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit
+          (`KillMode=control-group`, `systemctl --user stop`), which reaches children
+          that left the process group -- and falls back to the process-group watcher
+          where it is not. required refuses the run (never runs uncontained) rather
+          than fall back. off is the watcher alone. The scope's unit name is recorded
+          in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
+          scope that outlived its run. Never kills a live owner's suite: the scope's
+          RuntimeMax is the run's own budget, and a stop is only issued by the run
+          that owns it. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'auto', the strictest (systemd scope
+          when available, never an unavailable run for its absence); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       ci.always_tests = ['tests/test_constants_ratchet.py', 'tests/test_layering*.py', 'tests/golden/**', 'tests/test_uc_surf_setup_ops_transcript.py', 'tests/test_uc_surf_loop_transcript.py', 'tests/test_readme_*.py', 'tests/test_mcp_tool_budget.py', 'tests/test_mcp_parity.py']   [default]
           Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for
           EVERY item in addition to the tests its change reaches, plus any test file
@@ -3024,6 +3036,31 @@
           another agent's lease covers is refused, not logged); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      locks.acquire = 'declared'   [default]
+          How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-
+          acquire): 'declared' (today) acquires the whole declaring globs as exclusive
+          leases at claim and refuses on prefix overlap; 'lazy' records the globs as
+          ADVISORY intent only and the pre-edit hook acquires a lease on the EXACT
+          files at first write, when the file is free (shared and new-file globs stay
+          exempt), queuing or refusing with the holder named when not. The exact files
+          are released when the item merges or the lease lapses. Change it for the
+          project (`ddflow config locks.acquire ...`), for this machine (add --local),
+          per run (DDFLOW_LOCKS_ACQUIRE), or over MCP with `ddflow_configure`; an
+          organisation locks it in its shared config. An unrecognised value in a
+          config file is warned about, reported by `doctor` and falls back to
+          'declared', the strictest (a claim takes its declared globs as exclusive
+          leases (lazy releases them early)); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      locks.hot_files = []   [default]
+          Whole-directory leases over these globs are prone to stall many waiters at
+          once (a hot file measured by lease-wait, LK-measure). A claim whose declared
+          glob is a directory over one warns and proposes the file-level alternative;
+          a claim whose glob covers every hot file is warned with the list of hot
+          files it would hold. Populated by `LK-measure`; empty means no hot-file
+          advice. Change it for the project (`ddflow config locks.hot_files ...`), for
+          this machine (add --local), per run (DDFLOW_LOCKS_HOT_FILES), or over MCP
+          with `ddflow_configure`; an organisation locks it in its shared config.
       locks.undeclared_write = 'warn'   [default]
           What `gate status`, `brief` and `complete` do about a task whose diff has
           files in none of its lease globs (measured: 45% of the files tasks touch are
@@ -3643,6 +3680,24 @@
           mode under another name.
       metrics.lock_revert_value = 'strict'   [default]
           The value of `lock_revert_key` that is the strict mode.
+      metrics.contention_threshold = 3   [default]
+          `ddflow metrics contention`: fewest refusals a (glob, refusing-kind)
+          signature must reach before the trigger files a `DX-split-hot-file` research
+          task for it. A lower number reacts sooner; 0 turns the trigger off (the
+          grouping still answers).
+      metrics.contention_backoff_min_s = 7200   [default]
+          `ddflow metrics contention`: the lower bound of a signature's research
+          window in seconds (default 2h) -- don't research the same chokepoint more
+          often than this. A landed fix resets the walk to this bound.
+      metrics.contention_backoff_max_s = 604800   [default]
+          `ddflow metrics contention`: the upper bound of a signature's research
+          window in seconds (default 7d) -- a negative result (no solution found)
+          doubles the window per round, capped here, so an unsolvable chokepoint is
+          not researched forever.
+      metrics.contention_phase = 'B-hot-files'   [default]
+          `ddflow metrics contention`: the phase the trigger files each `DX-split-hot-
+          file` research task under (its progress counts towards that phase). Empty
+          files the task unphased, for a queue that holds its research elsewhere.
       naming.template = '{role}-{family}-{host}-{rand}'   [default]
           The shape of a GENERATED lane or agent name. Tokens: {role} (the human-
           readable label: chosen, else derived from the item or tree), {family} (the
@@ -5603,6 +5658,32 @@
           three short calls. `[lease].wait_cap_s` is the hard ceiling that sits below
           the client's idle abort; whichever is shorter wins, and a caller's own
           `--max-s` can still shorten a call (never lengthen it past this cap).
+      wake.sink = ''   [default]
+          Which sink delivers a wake: 'inbox' (a message to `inbox_agent`), 'command'
+          (run `command`), 'watch' (a `ddflow lanes --watch` line on stdout) or
+          'steer' (a line to the harness steer file). Empty (the default) selects
+          none: `wake` records `unavailable` instead of a sink the machine cannot
+          honour.
+      wake.inbox_agent = ''   [default]
+          The agent id the 'inbox' sink delivers to. Empty: a wake with sink 'inbox'
+          records `wake.failed` (no recipient).
+      wake.command = ''   [default]
+          The shell command the 'command' sink runs, with `{target}`, `{reason}` and
+          `{payload}` substituted. Empty: a wake with sink 'command' records
+          `wake.failed`.
+      wake.steer = ''   [default]
+          The steer file the 'steer' sink appends one line to. Empty: a wake with sink
+          'steer' records `wake.failed`.
+      wake.max_payload_chars = 2000   [default]
+          A wake payload is cut to this many characters and its redact keys stripped
+          before it leaves the machine, so a wake can never carry unbounded text or a
+          secret. 0 keeps one character of last resort.
+      wake.subscriptions = {}   [default]
+          Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the
+          event keys are `gate_end`, `approval`, `main_red`, `lease_released`,
+          `suite_finished`. Empty (the default) wakes nobody: set it with `ddflow
+          config wake.subscriptions '{coordinator: [approval, main_red, gate_end],
+          agent: [gate_end, lease_released]}'`.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current
