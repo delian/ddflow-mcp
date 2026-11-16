@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/api/task_jobs.py:LOG_TAIL_BYTES" = 'a structural read bound on a task log tail (r-bounded-everything), not a workload setting'
+"ddflow/api/task_jobs.py:RESULT_MAX_CHARS" = 'a structural cap on the text a task result carries (r-bounded-everything), not a workload setting'
+"ddflow/api/task_jobs.py:CANCEL_WAIT_S" = 'how long tasks/cancel waits for a signalled process to be gone before it leaves the task working; a protocol-handling detail, not a workload setting'
