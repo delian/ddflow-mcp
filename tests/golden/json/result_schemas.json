@@ -2901,6 +2901,37 @@
   },
   "array_schema": null
  },
+ "ddflow_checkpoint": {
+  "command": "checkpoint",
+  "schema": "checkpoint@1",
+  "shape": "object",
+  "payload": [
+   "committed",
+   "note",
+   "pushed",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "checkpoint@1"
+    },
+    "committed": {},
+    "note": {},
+    "pushed": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_constellation": {
   "command": "constellation",
   "schema": "constellation@1",
