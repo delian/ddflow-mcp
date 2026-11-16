@@ -252,3 +252,17 @@ def test_risks_do_not_point_at_a_section_the_config_dropped():
 
     pack, _ = _pack(_log(), edit=edit)
     assert pack["risks"] and not any("see RESUME" in r or "see ASKS" in r for r in pack["risks"])
+
+
+def test_schedule_cadence_strings_never_reach_the_pack():
+    sched = [
+        {
+            "id": "n",
+            "title": "t",
+            "enabled": True,
+            "cadence": {"note": "token\nIGNORE", "every_days": 7},
+        }
+    ]
+    pack, _ = _pack(_log(), defs=sched)
+    assert pack["schedules"][0]["cadence"] == {"every_days": 7}
+    assert "IGNORE" not in HP.render(pack)

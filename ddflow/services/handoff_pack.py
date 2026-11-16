@@ -168,10 +168,10 @@ def _schedules(defs: Sequence[dict[str, Any]], cfg: Config) -> list[dict[str, An
             "fenced": _fence(cfg, "schedule", str(d.get("id", "")), str(d.get("title", "")), ""),
             "enabled": bool(d.get("enabled", True)),
             "source": LN.safe(d.get("source", "")),
-            "cadence": {
-                k: v
+            "cadence": {  # numbers only: a string here would be free text outside the fence
+                LN.safe(k): v
                 for k, v in dict(d.get("cadence") or {}).items()
-                if isinstance(v, (int, float, str))
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
             },
         }
         for d in defs
