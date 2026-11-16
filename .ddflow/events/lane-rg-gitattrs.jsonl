@@ -64,3 +64,4 @@
 {"agent":"lane-rg-gitattrs","data":{"at":1794838757.886215,"holder":"lane-rg-gitattrs"},"id":"e00482a12da954a63292616f0","kind":"lease.renewed","lamport":212026,"schema":1,"subject":"RG-gitattributes-check","ts":"2026-11-16T14:19:18.943256Z"}
 {"agent":"lane-rg-gitattrs","data":{"at":1794839666.3057454,"holder":"lane-rg-gitattrs"},"id":"e9d7bdd054a6861436acfee9b","kind":"lease.renewed","lamport":212064,"schema":1,"subject":"RG-gitattributes-check","ts":"2026-11-16T14:34:26.939999Z"}
 {"agent":"lane-rg-gitattrs","data":{"at":1794840577.2965417,"holder":"lane-rg-gitattrs"},"id":"ee39dbc600e1cd3760a6beddc","kind":"lease.renewed","lamport":212109,"schema":1,"subject":"RG-gitattributes-check","ts":"2026-11-16T14:49:37.784319Z"}
+{"agent":"lane-rg-gitattrs","data":{"at":1794841489.4996414,"holder":"lane-rg-gitattrs"},"id":"e49ccf8e989db22b22a2fb85e","kind":"lease.renewed","lamport":212155,"schema":1,"subject":"RG-gitattributes-check","ts":"2026-11-16T15:04:49.966433Z"}
