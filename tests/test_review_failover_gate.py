@@ -68,6 +68,29 @@ def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
     assert [r.name for r, _ in plain] == ["x", "y"] and "failover" not in ev2
 
 
+def test_gate_order_entry_limits_the_gate_to_the_named_reviewers(tmp_path):
+    # A `gate_order` entry NAMES the gate: only those reviewers run (bug B96f607edf1 ran the
+    # gate's other reviewers -- including a slow local model -- and merged their findings),
+    # unlike a `priority` field, which leaves un-prioritised reviewers in `rest`.
+    a, b, c = rev("a"), rev("b"), rev("c")
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.REVIEWED)
+
+    pairs, ev = _run(
+        [a, b, c],
+        "critic",
+        cfg(order=["critic=a"]),
+        tmp_path,
+        one,
+        lambda s: None,
+    )
+    assert calls == ["a"] and [(r.name, x.status) for r, x in pairs] == [("a", RV.REVIEWED)]
+    assert ev["failover"]["chain"] == ["a"]
+
+
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     a, b = rev("a", 1), rev("b", 2)
     calls = []
