@@ -24,24 +24,40 @@ def _outside_xdist(monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
 
 
-def test_a_check_runs_the_checkouts_ddflow_not_the_installed_one(tmp_path: Path, monkeypatch):
+def _checkout(tmp_path: Path) -> tuple[Path, str]:
+    """A checkout holding a recognizable `ddflow` package, and the disk-writing check code."""
     checkout = tmp_path / "checkout"
     (checkout / "ddflow").mkdir(parents=True)
     (checkout / "ddflow" / "__init__.py").write_text('TAG = "CHECKOUT"\n')
-    installed = tmp_path / "installed"
-    (installed / "ddflow").mkdir(parents=True)
-    (installed / "ddflow" / "__init__.py").write_text('TAG = "INSTALLED"\n')
+    (checkout / ".ddflow").mkdir()
     code = (
         "import sys, ddflow; open('which.txt', 'w').write(ddflow.TAG); "
         "sys.exit(0 if ddflow.TAG == 'CHECKOUT' else 1)"
     )
-    (checkout / ".ddflow").mkdir()
     (checkout / ".ddflow" / "pins.toml").write_text(
         '[[pin]]\nname = "which"\nfiles = ["which.txt"]\n'
         'check = ["{python}", "-P", "-c", "' + code + '"]\n'
         'regen = ["{python}", "-P", "-c", "' + code + '"]\n'
     )
+    return checkout, code
+
+
+def test_a_check_runs_the_checkouts_ddflow_not_the_installed_one(tmp_path: Path, monkeypatch):
+    checkout, _ = _checkout(tmp_path)
+    installed = tmp_path / "installed"
+    (installed / "ddflow").mkdir(parents=True)
+    (installed / "ddflow" / "__init__.py").write_text('TAG = "INSTALLED"\n')
     monkeypatch.setenv("PYTHONPATH", str(installed))
     rep = PN.regenerate(checkout, Config(), check=True)
+    assert not rep.pins[0].stale, rep.pins[0].output
+    assert (checkout / "which.txt").read_text() == "CHECKOUT"
+
+
+def test_a_check_runs_the_checkouts_ddflow_when_pythonpath_is_unset(tmp_path: Path, monkeypatch):
+    checkout, _ = _checkout(tmp_path)
+    monkeypatch.delenv("PYTHONPATH", raising=False)  # a plain clone: {python} alone decides
+    rep = PN.regenerate(checkout, Config(), check=True)
+    # the checkout's code ran: the interpreter's own ddflow has no TAG to write and would
+    # make the check read stale, not current.
     assert not rep.pins[0].stale, rep.pins[0].output
     assert (checkout / "which.txt").read_text() == "CHECKOUT"
