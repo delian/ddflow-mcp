@@ -246,7 +246,7 @@ def test_a_burst_of_swaps_is_one_notification_per_type(conn):
     for _ in range(3):  # three swaps landing inside one quiet window
         assert ann.on_swap({"ok": True, "digest_changed": True})["announced"] is True
     got = methods(c.notes(1.5))
-    assert got.count(TOOLS) == 1, f"coalesced: {got}"
+    assert got.count(TOOLS) == 1 and got.count(PROMPTS) == 1, f"coalesced: {got}"
 
 
 def test_debounce_knowledge_per_client():
@@ -411,9 +411,44 @@ def test_silence_in_the_window_is_recorded_and_a_late_refetch_overrides(conn):
     assert ann.observations.state(info) == "honours" and ann.unacknowledged is False
 
 
-def test_no_handshake_probe_exists_in_the_shim_path():
+def test_no_handshake_probe_exists_in_the_shim_path(conn):
+    """Behaviour, not text: nothing is sent after `initialized`, whatever the client is."""
+    c = conn()
+    c.hello("a-client-nobody-has-heard-of", "0.1")
+    assert c.notes(1.0) == [], "a list_changed right after initialized would be a probe"
     src = (ROOT / "ddflow" / "mcpshim" / "announce.py").read_text(encoding="utf-8")
-    assert "def probe(" not in src and "after initialized" not in src.lower().split("probe")[0]
+    assert "notifications/initialized" not in src, "the announcer must not react to initialized"
+
+
+def test_a_client_response_is_not_a_request_and_does_not_break_the_loop(conn):
+    c = conn()
+    c.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"roots": []}}) + "\n")
+    c.stdin.flush()
+    assert A.of(c.shim).intercept({"id": 7, "result": {}}) is False
+    c.send("ping")
+    assert c.reply(c.n)["result"] == {}
+
+
+def test_a_second_notification_replaces_the_pending_observation_window(conn):
+    c = conn(limits={"observe_timeout_s": 30.0})
+    c.hello("a-client-nobody-has-heard-of", "0.1")
+    ann = A.of(c.shim)
+    ann.on_swap({"ok": True, "digest_changed": True})
+    c.notes(0.5)
+    first = ann.wait
+    ann.on_swap({"ok": True, "digest_changed": True})
+    c.notes(0.5)
+    assert first is not None and ann.wait is not first
+    assert not first.is_alive() or first.finished.is_set(), "the stale window was cancelled"
+
+
+def test_every_swap_result_carries_the_decision(conn):
+    c = conn()
+    c.hello()
+    c.send("x/y")
+    c.reply(c.n)
+    res = c.swap("d" * 64)  # unchanged digest
+    assert res["announce"]["announced"] is False
 
 
 def test_announce_has_no_clock_sleep_or_print():

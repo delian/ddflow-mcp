@@ -155,7 +155,7 @@ class Announcer:
 
     def intercept(self, msg: dict[str, Any]) -> bool:
         """Look at one client message; True when it was answered here (`subscriptions/listen`)."""
-        method, params = msg["method"], msg.get("params")
+        method, params = msg.get("method"), msg.get("params")
         meta = params.get("_meta") if isinstance(params, dict) else None
         if isinstance(meta, dict) and META_VERSION in meta:
             self.modern = True
@@ -224,6 +224,7 @@ class Announcer:
     def on_swap(self, result: dict[str, Any]) -> dict[str, Any]:
         """Announce a swap's change; returns what was decided (also stored in `result`)."""
         out: dict[str, Any] = {"announced": False}
+        result["announce"] = out
         if not result.get("ok") or not result.get("digest_changed"):
             return out
         cap = self.capability()
@@ -239,7 +240,6 @@ class Announcer:
         else:
             out.update(announced=True, verdict="soft" if cap == C.HONOURS else "pending")
             self.request()
-        result["announce"] = out
         return out
 
     def request(self) -> None:
@@ -266,6 +266,8 @@ class Announcer:
             self.quiet = self.cap = None
             sent = self.send()
             if sent and not self.modern:
+                if self.wait is not None:
+                    self.wait.cancel()  # a window left by the previous notification
                 self.watching, self.unacknowledged = True, False
                 self.wait = threading.Timer(self.window, self.silent)
                 self.wait.daemon = True
