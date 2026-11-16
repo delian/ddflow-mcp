@@ -391,7 +391,10 @@ def test_a_refetch_within_the_window_records_honours(conn):
     c.send("tools/list")
     c.reply(c.n)
     ann = A.of(c.shim)
-    assert ann.observations.state({"name": "a-client-nobody-has-heard-of"}) == "honours"
+    assert (
+        ann.observations.state({"name": "a-client-nobody-has-heard-of", "version": "0.1"})
+        == "honours"
+    )
     assert ann.unacknowledged is False
 
 
@@ -403,7 +406,7 @@ def test_silence_in_the_window_is_recorded_and_a_late_refetch_overrides(conn):
     c.swap()
     c.notes(1.0)  # longer than the window: silent
     ann = A.of(c.shim)
-    info = {"name": "a-client-nobody-has-heard-of"}
+    info = {"name": "a-client-nobody-has-heard-of", "version": "0.1"}
     assert ann.observations.state(info) == "ignores"
     assert ann.unacknowledged is True
     c.send("tools/list")

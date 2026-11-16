@@ -26,6 +26,8 @@ DEFAULTS = {
     "announce": 1,
     "observe_timeout_s": 10.0,
     "observe_silent_sessions": 2,
+    "observe_cache_rows": 64,
+    "observe_cache_days": 90,
 }
 CEILINGS = {
     "restart_max": 20,
@@ -37,6 +39,8 @@ CEILINGS = {
     "announce": 1,
     "observe_timeout_s": 300.0,
     "observe_silent_sessions": 20,
+    "observe_cache_rows": 1024,
+    "observe_cache_days": 3650,
 }
 _FLOORS = {  # a smaller value would defeat the limit it sets (a window no start can fall in)
     "restart_max": 0,
@@ -48,6 +52,8 @@ _FLOORS = {  # a smaller value would defeat the limit it sets (a window no start
     "announce": 0,
     "observe_timeout_s": 0.05,
     "observe_silent_sessions": 1,
+    "observe_cache_rows": 0,
+    "observe_cache_days": 1,
 }
 
 

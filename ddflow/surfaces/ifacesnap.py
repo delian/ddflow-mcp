@@ -39,6 +39,8 @@ def limits(server: Any) -> dict[str, Any]:
             "announce": int(mcp.announce_list_changed),
             "observe_timeout_s": mcp.observe_timeout_s,
             "observe_silent_sessions": mcp.observe_silent_sessions,
+            "observe_cache_rows": mcp.observe_cache_rows,
+            "observe_cache_days": mcp.observe_cache_days,
             "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
         }
     except Exception:

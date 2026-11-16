@@ -22,8 +22,9 @@ nothing. A verified or source table row is never overwritten by silence.
 
 Stdlib only, no clock: every wait is a `threading.Timer`. The shim reaches this module through
 `of(shim)` and `Announcer.intercept` (one call per client message); `swap` calls `on_swap`.
-`Observations` takes any mutable mapping as its store, so the cache file of
-SU-observe-client-capability can back it; the default is per process.
+`Observations` takes any mutable mapping as its store: `clientstore.FileStore`
+(`.ddflow/local/mcp-clients.json`) when `observe_cache_rows` > 0, so that sessions are told apart
+across shim processes.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from collections.abc import MutableMapping
 from typing import TYPE_CHECKING, Any
 
 from . import clients as C
+from . import clientstore as CS
 from .wire import log
 
 if TYPE_CHECKING:
@@ -69,7 +71,8 @@ class Observations:
 
     @staticmethod
     def key(info: Any) -> str:
-        return C._name(info)
+        """Name AND version: a new version of a client is learned afresh."""
+        return CS.key_of(info)
 
     def raw(self, info: Any) -> dict[str, Any]:
         return dict(self.store.get(self.key(info)) or {})
@@ -125,7 +128,19 @@ class Announcer:
         lim = shim.lim
         self.enabled = bool(lim.get("announce", 1))
         self.window = float(lim.get("observe_timeout_s", 10.0))
-        self.observations = Observations(silent_sessions=int(lim.get("observe_silent_sessions", 2)))
+        rows = int(lim.get("observe_cache_rows", 64))
+        store = (  # 0 rows: nothing persisted, the sessions of this process only
+            CS.FileStore(
+                CS.path(shim.repo),
+                max_rows=rows,
+                max_age_days=int(lim.get("observe_cache_days", 90)),
+            )
+            if rows > 0
+            else None
+        )
+        self.observations = Observations(
+            store, silent_sessions=int(lim.get("observe_silent_sessions", 2))
+        )
         self.session = secrets.token_hex(8)
         self.lock = threading.RLock()
         self.modern = False

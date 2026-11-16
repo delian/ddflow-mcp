@@ -257,3 +257,13 @@ class McpConfig:
         doc="How many silent notifications in DIFFERENT sessions make a client count as ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch overrides it. A verified or source row of the client table is never overwritten by silence. Read by the shim from the interface snapshot.",
         check=int_at_least(1),
     )
+    observe_cache_rows: int = knob(
+        64,
+        doc="The most clients the observation cache `.ddflow/local/mcp-clients.json` remembers (ceiling 1024; the oldest rows are dropped past it). The cache holds, per client name and version, what was learned of its `list_changed` handling (honours, ignores, probe-silent) and the random ids of the sessions that were notified in silence, so that two silent sessions can be told apart across restarts. Names, versions and counters only; git-ignored. 0 keeps nothing on disk: the shim then only counts the sessions of its own process, so a client can never be learned to ignore. A file over 256 KiB, unreadable or of the wrong shape is ignored. Read by the shim from the interface snapshot.",
+        check=int_at_least(0),
+    )
+    observe_cache_days: int = knob(
+        90,
+        doc="Days a client's row stays in the observation cache after it was last written (ceiling 3650, floor 1); a row older than this is dropped, so a client that changed is learned afresh. Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
+    )

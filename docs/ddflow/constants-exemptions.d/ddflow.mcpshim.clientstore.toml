@@ -1,0 +1,5 @@
+[exempt]
+"ddflow/mcpshim/clientstore.py:MAX_SESSIONS" = 'a structural bound on the session ids one cache row keeps (r-bounded-everything); the silent-session count that matters is the [mcp].observe_silent_sessions knob, itself capped at 20'
+"ddflow/mcpshim/clientstore.py:MAX_SESSION_LEN" = 'a structural bound on the length of a stored session id (r-bounded-everything), not a workload setting'
+"ddflow/mcpshim/clientstore.py:MAX_KEY_LEN" = 'a structural bound on a stored client key, name plus version (r-bounded-everything), not a workload setting'
+"ddflow/mcpshim/clientstore.py:MAX_BYTES" = 'a structural read bound on the cache file (r-bounded-everything); a larger file is ignored, not a workload setting'
