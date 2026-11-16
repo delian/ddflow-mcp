@@ -316,7 +316,7 @@ COMMANDS: tuple[Command, ...] = (
         "gives you the titles; this is a lesson a recall hit or a link cited by id. "
         "Read it before re-learning it.",
         call=lambda repo, a, agent: _api().lesson_show(repo, a["id"]),
-        payload=("lesson", "corrections"),
+        payload=("id", "lesson", "corrections"),
         params=(Param("id", help="Lesson id.", cli_help="", positional=True),),
     ),
     Command(
