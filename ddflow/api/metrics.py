@@ -87,6 +87,7 @@ def _file_research(log, cfg, st, due) -> list[dict]:
                 task,
                 title=f"split the contended hot file {d['glob']} ({d['kind']} refusals)",
                 globs=[d["glob"]],
+                parent=cfg.metrics.contention_phase or "",
                 body=(
                     f"Investigate splitting the contended hot file {d['glob']}, which was "
                     f"refused {d['refusals']} times as a {d['kind']}. If no split is possible, "

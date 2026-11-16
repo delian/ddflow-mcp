@@ -28,6 +28,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from ...adapters.digest import of_obj
 from ...config import Config
 from ...core import clock
 from ...core.events import Event
@@ -46,9 +47,13 @@ _ID_SEP = re.compile(r"[^A-Za-z0-9]+")
 def dx_task_id(glob: str, kind: str) -> str:
     """The deterministic research-task id of a (glob, refusing kind) signature: a stable key
     the trigger and the researcher both file against, so a fired round and its outcome can be
-    read back from the log."""
+    read back from the log.
+
+    A short fingerprint of the RAW glob is appended to the readable slug: two globs that
+    slug alike (`src/a.py` and `src-a.py`, or case-distinct paths) must not share a round's
+    history, or a negative result for one would suppress research for the other."""
     slug = _ID_SEP.sub("-", glob).strip("-").lower() or "glob"
-    return f"DX-split-hot-file-{slug}-{kind}"
+    return f"DX-split-hot-file-{slug}-{kind}-{of_obj(glob, length=8)}"
 
 
 def window_s(cfg: Config, rounds: int) -> int:

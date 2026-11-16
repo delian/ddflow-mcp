@@ -541,6 +541,7 @@ lock_revert_value = "strict"
 contention_threshold = 3
 contention_backoff_min_s = 7200
 contention_backoff_max_s = 604800
+contention_phase = "B-hot-files"
 
 [naming]
 template = "{role}-{family}-{host}-{rand}"

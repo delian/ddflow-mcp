@@ -117,3 +117,7 @@ class MetricsConfig:
         doc="`ddflow metrics contention`: the upper bound of a signature's research window in seconds (default 7d) -- a negative result (no solution found) doubles the window per round, capped here, so an unsolvable chokepoint is not researched forever.",
         check=int_at_least(0),
     )
+    contention_phase: str = knob(
+        "B-hot-files",
+        doc="`ddflow metrics contention`: the phase the trigger files each `DX-split-hot-file` research task under (its progress counts towards that phase). Empty files the task unphased, for a queue that holds its research elsewhere.",
+    )

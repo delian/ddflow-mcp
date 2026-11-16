@@ -103,6 +103,15 @@ def test_an_empty_ask_is_a_withdrawal_not_a_refusal():
     assert _run([empty])["refusals"] == 0
 
 
+def test_dx_task_id_does_not_collide_between_distinct_globs():
+    # `src/a.py` and `src-a.py` slug alike, and case is folded away: raw-glob fingerprints.
+    a = C.dx_task_id("ddflow/core/model.py", "claim")
+    b = C.dx_task_id("ddflow/core-model.py", "claim")
+    c = C.dx_task_id("DDFLOW/CORE/MODEL.py", "claim")
+    assert len({a, b, c}) == 3
+    assert C.dx_task_id("ddflow/core/model.py", "claim") == a  # deterministic
+
+
 def test_threshold_files_research_once_past_the_threshold():
     cfg = Config()
     cfg.metrics.contention_threshold = 3
