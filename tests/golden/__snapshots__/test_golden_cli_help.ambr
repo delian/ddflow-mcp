@@ -594,16 +594,17 @@
 # ---
 # name: test_help[ddflow changes]
   '''
-  usage: ddflow changes [-h] [--since SINCE] [--kind KIND] [--mine] [--others] [--all] [--ack] [--weakening] [--limit LIMIT]
+  usage: ddflow changes [-h] [--since SINCE] [--kind KIND] [--op OP] [--mine] [--others] [--all] [--ack] [--weakening] [--limit LIMIT]
   
   options:
     -h, --help     show this help message and exit
     --since SINCE  Changed at/after this ISO date.
     --kind KIND    Kinds.
+    --op OP        mine|others|weakening|ack.
     --mine         Only my own changes.
     --others       Only other readers' changes.
     --all          All.
-    --ack          Mark everything seen unread.
+    --ack          Mark all seen.
     --weakening    Agent changes awaiting the operator.
     --limit LIMIT  Newest.
   
