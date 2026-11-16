@@ -573,6 +573,57 @@
    },
    "v": 1
   },
+  "lane.budget_stopped": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.budget_warned": {
+   "fields": {
+    "cap": ["float"],
+    "fraction": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.cap_unenforced": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "reason": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.ended": {
+   "fields": {
+    "class": ["str"],
+    "cost_usd": ["float", "null"],
+    "detail": ["str"],
+    "dropped": ["int"],
+    "events": ["int"],
+    "exit_code": ["int", "null"],
+    "exit_meaning": ["str"],
+    "harness": ["str"],
+    "item": ["str"],
+    "lane": ["str"],
+    "limit": ["str"],
+    "model": ["str"],
+    "reset": ["str"],
+    "route": ["str"],
+    "session": ["str"],
+    "skipped": ["int"],
+    "tokens": ["dict", "null"]
+   },
+   "v": 1
+  },
   "lane.released_for_gate": {
    "fields": {
     "author": ["str"],
