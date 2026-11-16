@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.11 fmt=1 sha=197ab715d8e0 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.12 fmt=1 sha=197ab715d8e0 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -49,11 +49,7 @@ them after a backup; a config value anyone set, and every item marked for the op
 for `--confirm KEY --reason WHY`: ask the operator, do not guess. `[upgrade].auto = safe`
 lets ddflow apply the hooks and instructions categories itself at that moment; `off` silences
 the notice. A line `restart the server` after a tool call means the MCP server predates the
-upgrade: reconnect it in your client. When `ddflow doctor` or the brief says `N harness
-hook(s) older than ddflow X or missing`, a hook is stale or absent; `ddflow upgrade --apply`
-re-installs it, and `[hooks].refresh_on_upgrade` (`off | propose | apply`, default `propose`)
-is who may — set it with that config key, `ddflow config hooks.refresh_on_upgrade`, over MCP
-`ddflow_upgrade`, or the line above.
+upgrade: reconnect it in your client.
 
 ---
 

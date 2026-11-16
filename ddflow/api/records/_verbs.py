@@ -238,6 +238,7 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
     is the count)."""
     if (pre := _pre(kind, "show", repo, id=rid, agent=agent)) is not None:
         return pre
+    _log, _cfg, st = _load(repo, agent)
     out = DEFS.def_show(repo, kind.def_kind, rid, agent=agent)
     if out.exit != 0:
         return O.failed(
@@ -245,11 +246,14 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
         )
     data = dict(out.data)
     history = data.get("history") or []
+    from ..reporting.records import _corrected
+
     data.update(
         history=history[-HISTORY_SHOWN:],
         history_total=len(history),
         record_kind=kind.name,
         awaiting_ack=bool(data.get("weakening")),
+        **_corrected(st, kind.def_kind, rid),
     )
     if kind.rules is not None and kind.rules.render:
         data["rendered"] = KR.render(
