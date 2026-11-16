@@ -19,8 +19,10 @@ from ..core import defs as D
 from ..core import kindrules as KR
 from ..core import outcome as O
 from ..core import safeguards as S
+from ..services import harnessreg as HR
 from ..services import identity as ID
 from ._base import _load
+from .harness import NATIVE, event_level
 from .records import _kind as K
 from .records import _verbs as V
 
@@ -66,10 +68,7 @@ def _rules() -> KR.KindRules:
 
 def door_levels() -> dict[str, bool]:
     """Per harness: whether its tool-call door can refuse a call (the hook ladder's top rung)."""
-    from ..services import harnessreg as HR
-    from . import harness as H
-
-    return {h.id: H.event_level(h, "pre_tool") == H.NATIVE for h in HR.load()}
+    return {h.id: event_level(h, "pre_tool") == NATIVE for h in HR.load()}
 
 
 def _prepare(
