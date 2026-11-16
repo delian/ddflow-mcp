@@ -42,7 +42,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param("since", help="Changed at/after this ISO date.", default=""),
             Param("kind", cli_only=True, help="Kinds.", default=""),
-            Param("op", help="mine|others|weakening|ack."),
+            Param("op", mcp_only=True, help="mine|others|weakening|ack."),
             Param("mine", type="boolean", cli_only=True, help="Only my own changes."),
             Param("others", type="boolean", cli_only=True, help="Only other readers' changes."),
             Param("all", type="boolean", help="All."),

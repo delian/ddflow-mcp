@@ -244,10 +244,7 @@ def test_mine_and_others_together_is_a_usage_error(repo):
 # -- documented limits of slice 1: each is a strict xfail until B-rc-changes-polish fixes it --
 
 
-@pytest.mark.xfail(
-    strict=True, reason="B-rc-changes-polish: seen._name is lossy (a/b and a_b share a file)"
-)
-def test_polish_two_readers_whose_names_differ_only_in_punctuation_keep_separate_cursors(repo):
+def test_two_readers_whose_names_differ_only_in_punctuation_keep_separate_cursors(repo):
     SN.advance(repo, "a/b", 5, ())
     assert SN.read(repo, "a_b").fresh
 
@@ -274,11 +271,7 @@ def test_polish_a_decision_weakening_is_listed_for_the_operator(repo):
     assert API.report(repo, {"weakening": True}, "agent-b").data["total"] == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="B-rc-changes-polish: --limit advances the cursor past entries it did not show",
-)
-def test_polish_a_limited_read_leaves_the_unshown_entries_pending(repo, clock):
+def test_a_limited_read_leaves_the_unshown_entries_pending(repo, clock):
     from ddflow.api import changes as API
 
     a, b = _two(repo)
@@ -287,7 +280,7 @@ def test_polish_a_limited_read_leaves_the_unshown_entries_pending(repo, clock):
     _rule(a, "r-one", enforcement="block")
     _rule(a, "r-two", enforcement="block")
     API.report(repo, {"limit": 1}, "agent-b")
-    assert API.report(repo, {}, "agent-b").data["total"] == 1
+    assert API.report(repo, {}, "agent-b").data["total"] == 2
 
 
 def test_a_retired_rule_is_binding_news_whatever_its_enforcement(repo):
@@ -299,11 +292,7 @@ def test_a_retired_rule_is_binding_news_whatever_its_enforcement(repo):
     assert entry is not None and entry.verb == "retired" and entry.binding
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="B-rc-changes-polish: a def.acked does not settle the earlier weakening entry",
-)
-def test_polish_an_acknowledged_weakening_stops_being_binding(repo):
+def test_an_acknowledged_weakening_stops_being_binding(repo):
     a, _b = _two(repo)
     w = a.append(
         "def.updated", "rule:r-one", {"kind": "rule", "id": "r-one", "weakening": "lowered"}

@@ -82,8 +82,14 @@ def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], boo
     reader = log.agent_id
     mark, date = _since(str(args.get("since") or ("0" if args.get("all") else "last")))
     kinds = [k for k in str(args.get("kind") or "").split(",") if k]
-    # A filtered read delivers only part of what is pending, so it must not move the cursor.
-    delivering = mark is None and not args.get("all") and not kinds and not args.get("mine")
+    # A filtered or limited read delivers only part of what is pending, so it must not move the cursor.
+    delivering = (
+        mark is None
+        and not args.get("all")
+        and not kinds
+        and not args.get("mine")
+        and not int(args.get("limit") or 0)
+    )
     cur = SN.read(repo, reader)
     # A reader that never looked starts now (as the brief does): `--all` reads the history.
     base = (HD._mark_of(events) if cur.fresh else int(cur.mark or 0)) if mark is None else mark

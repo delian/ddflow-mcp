@@ -15,6 +15,7 @@ not seen by this cursor; `ddflow changes --since <lamport>` reads from any mark.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,7 +49,13 @@ def _store(repo: Path) -> LocalStore:
 
 
 def _name(reader: str) -> str:
-    return (_SAFE.sub("_", reader).strip("._") or "reader")[:64] + ".json"
+    """The cursor file of ``reader``. A name the sanitising changes (or cuts) gets a short hash
+    of the original, so two readers whose names differ only in punctuation never share one."""
+    plain = _SAFE.sub("_", reader).strip("._")
+    if plain == reader and len(plain) <= 64:
+        return plain + ".json"
+    tag = hashlib.sha256(reader.encode("utf-8", "replace")).hexdigest()[:8]
+    return f"{(plain or 'reader')[:55]}-{tag}.json"
 
 
 def read(repo: Path, reader: str) -> Seen:

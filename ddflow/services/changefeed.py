@@ -16,7 +16,7 @@ redactor) and is somebody's words: a door fences it as data.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ..core.events import Event
@@ -176,6 +176,17 @@ def changes(
             continue
         out.append(ent)
     out.sort(key=lambda e: (e.lamport, e.id))
+    # An operator's ack settles an earlier weakening of the same record: it stops binding.
+    acked: dict[tuple[str, str], int] = {}
+    for e in out:
+        if e.verb == "acked":
+            acked[(e.kind, e.id)] = e.lamport
+    out = [
+        replace(e, binding=False)
+        if e.weakening and acked.get((e.kind, e.id), -1) > e.lamport
+        else e
+        for e in out
+    ]
     return out[-limit:] if limit else out
 
 
