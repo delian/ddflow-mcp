@@ -84,7 +84,8 @@ def test_the_typed_section_reads_the_shipped_facts_unchanged():
 
 def test_a_key_left_out_is_not_verified_and_a_missing_section_is_none():
     assert harnessreg.get("kilo").spawn.get("native.model_param") is None
-    assert harnessreg.get("kilo").spawn.tri("native.model_param") == "unknown"
+    assert harnessreg.get("kilo").spawn.tri("native.model_param") is None
+    assert harnessreg.get("kilo").spawn.tri("native.depth") == "unknown"  # explicitly unknown
     assert harnessreg.get("aider").spawn is None
 
 
@@ -136,3 +137,11 @@ def test_native_tool_none_documents_no_native_route():
     # native.tool = "none" documents the route as not provided: no native call, not even the
     # table's top-up (unlike a key left out or "unknown", which may fall back to the table).
     assert F.load("claude", ("claude.native.tool=none",)).native is None
+
+
+def test_a_spawn_section_reads_for_a_harness_without_headless():
+    # codex has a [spawn] section but no [headless]: its native call must still come from
+    # [spawn], not be dropped because there is no process route.
+    got = F.load("codex")
+    assert got is not None and got.spawn.get("native.tool") == "spawn_agent"
+    assert got.native is not None and got.native.tool == "spawn_agent"

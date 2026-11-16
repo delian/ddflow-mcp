@@ -135,13 +135,27 @@ def _native_of(h: Any, spawn: harnessv2.Spawn | None, tab: Native | None) -> Nat
 
 
 def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None:
-    """A descriptor's `[headless]` facts, topped up from the table where it has no field."""
+    """A descriptor's `[headless]` facts, topped up from the table where it has no field.
+
+    A harness with no `[headless]` argv still contributes its typed `[spawn]` section (the
+    native call): the process route is absent, the native route still reads `[spawn]`."""
     hl = h.headless
-    if hl is None or hl.none or not hl.argv:
-        return None
     raw = _table().get(h.id)
     tab = _from_table(h.id, raw) if raw else _NONE
     spawn = harnessv2.with_spawn_overrides(getattr(h, "spawn", None), over or {})
+    if hl is None or hl.none or not hl.argv:
+        if spawn is None or spawn.none:
+            return None
+        return Facts(
+            harness=h.id,
+            binary=tab.binary,
+            argv=tuple(tab.argv),
+            status=tab.status,
+            source=tab.source,
+            where="descriptor",
+            native=_native_of(h, spawn, tab.native),
+            spawn=spawn,
+        )
     got = h.facts.get("headless.argv", {})
     stream = hl.output_format.startswith("stream")
     unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)

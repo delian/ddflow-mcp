@@ -402,9 +402,10 @@ class Spawn:
         """The value of dotted ``key`` (`native.blocking`); ``None`` when not given."""
         return self.values.get(key)
 
-    def tri(self, key: str) -> str:
-        """A three-valued key as yes | no | unknown (a key not given is ``unknown``)."""
-        return self.values.get(key, "unknown")
+    def tri(self, key: str) -> str | None:
+        """A three-valued key as yes | no | unknown; ``None`` when not given (NOT VERIFIED,
+        never a guessed default — unlike ``unknown``, which says someone looked)."""
+        return self.values.get(key)
 
     def route(self, name: str) -> dict[str, str]:
         """The keys of one route (`native`, `process`, `manual`) without the route prefix."""
