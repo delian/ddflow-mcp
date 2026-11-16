@@ -31,6 +31,11 @@ pair_max_attempts = 5
 capability_verbs = {read = ["help", "brief", "next", "status", "show", "board", "progress", "history", "list", "search", "recall", "similar", "gate status", "gate list", "decision list", "decision show", "decision search", "decision applicable", "rule list", "rule show", "rule search", "lesson search", "memory list", "version show", "flow show", "job list"], claim = ["claim", "heartbeat", "release", "wait", "gate record", "gate run", "merge", "complete"], note = ["session note", "session message", "bug found"], start_lane = [], approve_marked = []}
 require_operator_token = false
 
+[agents]
+detect = true
+detect_max_rows = 200
+detect_process_depth = 6
+
 [approvals]
 use_ttl_s = 3600
 auto_request = true
