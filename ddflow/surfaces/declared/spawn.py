@@ -18,6 +18,10 @@ def _call(repo, a, agent):
     return importlib.import_module("ddflow.api.spawn").spawn(
         repo,
         plan=bool(a.get("plan")),
+        run=bool(a.get("run")),
+        verb=a.get("verb") or "",
+        lane=a.get("lane") or "",
+        template=a.get("template") or "",
         worker=a.get("worker") or "",
         master=a.get("master") or "auto",
         model=a.get("model") or "",
@@ -42,7 +46,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("spawn",),
-        summary="plan how a caller starts a worker agent (harness, model, effort, permissions, budget): exact argv or native call; starts nothing",
+        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it",
         tool="ddflow_spawn",
         family="ddflow_admin",
         action="spawn",
@@ -53,6 +57,10 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
+            "Start (run=true, with template and item) one worker from a lane template a person "
+            "approved, detached from the caller: returns lane, pid, log, worktree and holder at "
+            "once; verb=status with lane reads a started lane. Refuses unless spawn.enabled, no "
+            "kill file, template approved, caps and key names allow it (exit 3). "
             "Plan (plan=true) a worker agent for a caller; starts nothing. Returns route "
             "(native|process|manual), mode (spawn: ddflow could run it here; instruct: the "
             "caller is an agent or ddflow is remote) and, to run, the agent_action envelope: "
@@ -61,13 +69,64 @@ COMMANDS: tuple[Command, ...] = (
             "unverified. Exit 3: refused."
         ),
         call=_call,
-        payload=("plan", "text"),
+        payload=(
+            "plan",
+            "text",
+            "refused",
+            "lane",
+            "pid",
+            "log",
+            "worktree",
+            "holder",
+            "item",
+            "template",
+            "job",
+            "poll",
+            "state",
+            "events",
+            "supervisor_alive",
+            "lane_pid",
+            "supervisor_pid",
+            "master",
+            "depth",
+            "budget_usd",
+            "route",
+            "started_at",
+            "ended_at",
+            "detail",
+        ),
         render=_text,
         params=(
-            Param("plan", type="boolean", help="Plan only (the only mode: no worker is started)."),
+            Param("plan", type="boolean", help="Plan a worker (starts nothing)."),
+            Param(
+                "run",
+                type="boolean",
+                help="Start one worker from an approved lane template (template, item), detached from the caller.",
+            ),
+            Param(
+                "verb",
+                help="status: read a started lane (with lane).",
+                cli_help="`status <lane>`: read a lane started with --run",
+                positional=True,
+                nargs="?",
+                choices=("status",),
+                default=None,
+            ),
+            Param(
+                "lane",
+                help="With status: the lane id a run returned.",
+                cli_help="with status: the lane id a run returned",
+                positional=True,
+                nargs="?",
+                default=None,
+            ),
+            Param(
+                "template",
+                help="With run: the approved lane template (swarm.launch_templates_file).",
+                default="",
+            ),
             Param(
                 "worker",
-                required=True,
                 help="Worker harness id (ddflow harness list).",
                 cli_help="the worker's harness id (ddflow harness list)",
             ),

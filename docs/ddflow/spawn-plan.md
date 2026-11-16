@@ -49,9 +49,33 @@ in the lean list), for example
   false).
 - "Make it cheaper and quieter" -> add `--effort low`.
 
+## Running a worker (XA-spawn-run)
+
+`ddflow spawn --run --template T --item I` starts ONE worker from a lane template a person approved at
+its digest (`ddflow lanes approve T`), detached from you: it returns in about a second with the lane
+id, the supervisor's pid, the log path, the worktree and the lease holder, and the worker keeps
+running when your shell, session or MCP server ends. It claims the item for the lane's own identity
+first. `ddflow spawn status <lane>` reads the lane's state, its pids and its latest events.
+
+    ddflow spawn --run --template cheap-impl --item X1
+    ddflow spawn status cheap-impl-20261116T054311Z-1f1c35a5
+
+It refuses, starting and claiming nothing, when `spawn.enabled` is false (the default), the kill file
+`.ddflow/local/spawn.off` exists, the template is not approved at its digest, the item is unknown or
+not claimable, a cap is hit (`spawn.max_children` per master, `spawn.max_depth`: a worker never spawns,
+`spawn.max_total_budget_usd` over the live workers, the route's endpoint slots) or a key variable NAME
+the route needs is unset (the name is printed, never a value). Over MCP: `ddflow_admin action=spawn
+run=true template=T item=I`, and `action=spawn verb=status lane=L`. Prompt: "start template cheap-impl
+on X1 and tell me when it is done" -> `ddflow spawn --run ...`, then poll `spawn status`.
+
+The supervisor feeds the lane's `usage` events to the runtime budget stop (the template's `budget_usd`)
+and writes the lane's one `lane.ended` event when it ends. The kill switch is the knob `spawn.enabled`
+plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
+a later item (XA-spawn-stop).
+
 ## Knobs
 
-`[spawn]`: `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
+`[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
 `require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
@@ -63,6 +87,7 @@ call) and answers alone for a harness whose descriptor has no `[headless]`.
 descriptor `[headless]` section first and `ddflow/templates/spawn_facts.toml` (each fact with the
 source and tool version it was read from) second, `render.py` is the text form,
 `ddflow/api/spawn.py` resolves the caller, the machine and the item, and
+`ddflow/services/spawn/run.py` is the pure set of `--run` refusals, `ddflow/api/spawn_run.py` starts the lane and reads `status`, `ddflow/api/spawn_supervise.py` is the detached supervisor process, `ddflow/services/lanes/registry.py` the per-lane registry file under `.ddflow/local/lanes/`, and
 `ddflow/surfaces/declared/spawn.py` is the one declaration of the CLI command and the
 `ddflow_admin action=spawn` entry. A harness in neither facts source is planned as a printed brief,
 never guessed. The row in `docs/ddflow/lane-driver.md` follows when that file is free.

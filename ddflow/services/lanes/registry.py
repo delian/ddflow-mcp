@@ -1,0 +1,183 @@
+"""The lane registry: one small file per detached lane under ``.ddflow/local/lanes/``.
+
+A lane started by ``spawn --run`` runs in a supervisor process that outlives its caller. Any later
+process (``spawn status``, a recovery lane, the caps check of the next ``spawn --run``) finds the
+lane through this file: its supervisor pid (and kernel start time, so a reused pid is told apart),
+the lane's own pid, the endpoint slots it holds, its master, depth and budget, and the path of its
+bounded events file. Local-machine state, git-ignored (``.ddflow/local``); the committed record of
+a lane is the event log (``lane.ended``, ``session.note``), never this file.
+
+Names only, never values: no key value is ever written here. Writes are atomic (a reader never sees
+a torn file) and private (0600). Every read is bounded.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from ...infra import fsio
+from .. import jobs as J
+
+#: ``.ddflow/local/lanes``: also the parent of each lane's private home directory ``<lane>/``.
+DIR = Path(".ddflow") / "local" / "lanes"
+SUFFIX = ".json"
+EVENTS_SUFFIX = ".events.jsonl"
+#: Registry files read at most (a listing never walks an unbounded directory).
+MAX_ENTRIES = 500
+#: Most bytes of an events file read back.
+MAX_EVENTS_READ = 1_000_000
+
+STARTING, RUNNING, ENDED, FAILED = "starting", "running", "ended", "failed"
+LIVE_STATES = (STARTING, RUNNING)
+
+
+@dataclass
+class Entry:
+    lane: str
+    repo: str
+    item: str = ""
+    template: str = ""
+    digest: str = ""
+    master: str = ""  #: who started it (the caller's agent id)
+    holder: str = ""  #: the lane's own agent id: the lease holder and its ``DDFLOW_AGENT``
+    depth: int = 1  #: 1 = started by a top-level caller; a worker's own spawns would be 2
+    worktree: str = ""
+    home: str = ""
+    log: str = ""  #: the supervisor's output (the detached job's log file)
+    budget_usd: float = 0.0
+    route: str = ""
+    pools: list[str] = field(default_factory=list)  #: endpoint slot pools the lane holds
+    state: str = STARTING
+    supervisor_pid: int = 0
+    supervisor_start: str = ""  #: kernel start time of the supervisor (a reused pid differs)
+    lane_pid: int = 0
+    started_at: float = 0.0
+    ended_at: float = 0.0
+    detail: str = ""  #: why it failed, or how it ended (one line)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_FIELDS = {f.name for f in fields(Entry)}
+
+
+def directory(repo: Path | str) -> Path:
+    return Path(repo) / DIR
+
+
+def path(repo: Path | str, lane: str) -> Path:
+    return directory(repo) / f"{lane}{SUFFIX}"
+
+
+def events_path(repo: Path | str, lane: str) -> Path:
+    return directory(repo) / f"{lane}{EVENTS_SUFFIX}"
+
+
+def valid_name(lane: str) -> bool:
+    """A lane id is a plain file stem: no separator, no dot-prefix."""
+    return bool(lane) and "/" not in lane and "\\" not in lane and not lane.startswith(".")
+
+
+def write(entry: Entry, *, exclusive: bool = False) -> None:
+    """Replace the lane's file (``exclusive``: refuse when it exists: FileExistsError)."""
+    fsio.atomic_write(
+        path(entry.repo, entry.lane),
+        json.dumps(entry.to_dict(), indent=1, sort_keys=True) + "\n",
+        mode=0o600,
+        exclusive=exclusive,
+    )
+
+
+def read(repo: Path | str, lane: str) -> Entry | None:
+    """The lane's entry, or None when there is no file or it cannot be read."""
+    if not valid_name(lane):
+        return None
+    try:
+        raw = json.loads(path(repo, lane).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or "lane" not in raw:
+        return None
+    return Entry(**{k: v for k, v in raw.items() if k in _FIELDS})
+
+
+def entries(repo: Path | str) -> list[Entry]:
+    """Every lane's entry, oldest first (at most ``MAX_ENTRIES``)."""
+    d = directory(repo)
+    try:
+        names = sorted(p.name for p in d.iterdir() if p.is_file() and p.name.endswith(SUFFIX))
+    except OSError:
+        return []
+    names = [n for n in names if not n.endswith(EVENTS_SUFFIX)][:MAX_ENTRIES]
+    got = [read(repo, n[: -len(SUFFIX)]) for n in names]
+    return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
+
+
+def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
+    """Rewrite the lane's entry with ``changes`` (None when it is gone)."""
+    e = read(repo, lane)
+    if e is None:
+        return None
+    for k, v in changes.items():
+        if k in _FIELDS:
+            setattr(e, k, v)
+    write(e)
+    return e
+
+
+def supervisor_alive(e: Entry) -> bool:
+    """The supervisor is the SAME process still running (a reused pid does not count)."""
+    if not e.supervisor_pid or not J.alive(e.supervisor_pid):
+        return False
+    return not (
+        e.supervisor_start and J.proc_start(e.supervisor_pid) not in ("", e.supervisor_start)
+    )
+
+
+def live(e: Entry) -> bool:
+    """The lane counts against the caps: not ended and its supervisor is alive, or it was just
+    registered and its supervisor has not been recorded yet."""
+    if e.state not in LIVE_STATES:
+        return False
+    return supervisor_alive(e) if e.supervisor_pid else True
+
+
+def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes: int) -> bool:
+    """Append one canonical event row to the lane's events file; False once the file is
+    ``max_bytes`` long (it is bounded: the log of the lane's end, not this file, is the record)."""
+    p = events_path(repo, lane)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if p.exists() and p.stat().st_size >= max_bytes:
+            return False
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
+        p.chmod(0o600)
+    except OSError:
+        return False
+    return True
+
+
+def read_events(repo: Path | str, lane: str, limit: int = 50) -> list[dict[str, Any]]:
+    """The last ``limit`` event rows the lane wrote."""
+    try:
+        with events_path(repo, lane).open("rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - MAX_EVENTS_READ))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows[-max(0, limit) :] if limit else []

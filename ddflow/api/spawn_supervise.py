@@ -1,0 +1,180 @@
+"""The supervisor of one detached spawned lane (XA-spawn-run): ``python -m ddflow.api.spawn_supervise
+<repo> <lane>``, started by ``spawn --run`` through the jobs launcher (its own session, a log file).
+
+It reads the lane's registry entry, starts the agent through ``lanes.launch`` (the one guard: template
+approval, hooks, the endpoint slots it then HOLDS for the lane's lifetime), copies every canonical
+event to the lane's bounded events file (what ``spawn status`` reads), feeds the same stream to the
+runtime budget stop (``lanes.budgetstop.enforce``), stops the lane when it is sent SIGTERM (what ``spawn stop`` will send), and when the lane ends writes the ONE ``lane.ended`` event
+(``Launched.end_record``), frees the slots and records the end in the registry.
+
+No key value is read here beyond what ``lanes.launch`` hands the child by env NAME; nothing printed
+or stored names one. Bounded: one pass, one warn, one interrupt, one end record.
+"""
+
+from __future__ import annotations
+
+import copy
+import signal
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..services import modelreg
+from ..services.lane_driver import Result
+from ..services.lanes import budgetstop as BS
+from ..services.lanes import ended as EN
+from ..services.lanes import launch as LN
+from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
+from ..services.lanes import registry as REG
+from ..services.swarm import score
+from ._base import _load
+from .lifecycle.heartbeat import release
+from .model_cmds import LOCAL
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
+ARGS = 2  #: <repo> <lane>
+#: How long after the stream ends the supervisor waits for the agent's own exit before stopping it.
+EXIT_POLL_S = 0.1
+
+
+class Tee:
+    """The driver, with every event it yields copied to the lane's events file first. The budget
+    stop and the supervisor read the SAME stream (``process-headless`` hands each event out once)."""
+
+    def __init__(self, driver: Any, repo: Path, lane: str, max_bytes: int) -> None:
+        self._d, self._repo, self._lane, self._max = driver, repo, lane, max_bytes
+        self.seen: list[Any] = []
+        self.dropped = 0
+
+    def events(self, h: Any, idle_s: float | None = None):
+        for ev in self._d.events(h, idle_s):
+            self.seen.append(ev)
+            row = {"seq": ev.seq, "event": ev.event, "fields": dict(ev.fields or {})}
+            if not REG.append_event(self._repo, self._lane, row, max_bytes=self._max):
+                self.dropped += 1
+            yield ev
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._d, name)
+
+
+def _world(repo: Path, lane: str, st: Any, templates: dict[str, T.Template]) -> score.World:
+    """The other live spawned lanes, so ``launch`` judges ``max_lanes``, the family cap and the glob
+    overlap on the real fleet (this lane itself is excluded: it is being started)."""
+    live = []
+    for e in REG.entries(repo):
+        if e.lane == lane or not REG.live(e):
+            continue
+        item = st.items.get(e.item)
+        fam = templates[e.template].family if e.template in templates else ""
+        live.append(score.Live(e.item, tuple(item.globs) if item else (), fam))
+    return score.World(live=tuple(live))
+
+
+def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: str) -> int:
+    """The lane never ran: record it, free the item."""
+    status = SimpleNamespace(state="failed", exit_code=None, exit_meaning="", limit="", detail=why)
+    EN.record(
+        log.append, cfg, lane=e.lane, item=e.item, status=status, harness="", model="", route=e.route,
+        usage=EN.usage_of([], cfg.lanes.end_model_patterns), signals=(signal_name,),
+    )  # fmt: skip
+    REG.update(repo, e.lane, state=REG.FAILED, detail=why, ended_at=CLOCK.wall())
+    release(repo, e.item, note=f"spawn {e.lane} did not start: {why}", agent=e.holder or e.lane)
+    sys.stderr.write(f"spawn: lane {e.lane} did not start: {why}\n")
+    return EXIT_FAILED
+
+
+def _wait_exit(driver: Any, handle: Any, grace_s: float) -> Any:
+    """The status once the agent exited; stopped after ``grace_s`` if it will not."""
+    waited = 0.0
+    while waited < grace_s:
+        st = driver.status(handle)
+        if st.state not in ("starting", "running"):
+            return st
+        CLOCK.sleep(EXIT_POLL_S)
+        waited += EXIT_POLL_S
+    driver.stop(handle, grace_s)
+    return driver.status(handle)
+
+
+def supervise(repo: Path, lane: str) -> int:
+    repo = Path(repo)
+    e = REG.read(repo, lane)
+    if e is None:
+        sys.stderr.write(f"spawn: no registry entry for lane {lane!r}\n")
+        return EXIT_FAILED
+    log, cfg, st = _load(repo, e.holder or lane)
+    templates, _ = T.load(repo / cfg.swarm.launch_templates_file, repo)
+    t = templates.get(e.template)
+    if t is None or t.digest() != e.digest:
+        return _fail(
+            repo, e, log, cfg, "refused", "the template changed since the run was admitted"
+        )
+    run_cfg = copy.deepcopy(cfg)
+    run_cfg.swarm.launch_enabled = (
+        True  # [spawn] enabled was judged by the verb; this is its launch
+    )
+    req = LN.Request(
+        template=t, item=e.item, agent=e.holder or lane, repo=repo, worktree=Path(e.worktree),
+        home=Path(e.home), state=st, cat=modelreg.load(local_dir=repo / LOCAL),
+        world=_world(repo, lane, st, templates), cfg=run_cfg, log=log,
+    )  # fmt: skip
+    r = LN.launch(req)
+    if isinstance(r, LN.Refused):
+        return _fail(repo, e, log, cfg, "refused", "; ".join(r.reasons)[:500])
+    handle, driver = r.handle, r.driver
+    REG.update(repo, lane, state=REG.RUNNING, lane_pid=int(driver.status(handle).pid or 0))
+    signals: list[str] = []
+    stopped = []
+
+    def stop(why: str) -> None:
+        if stopped:
+            return
+        stopped.append(why)
+        signals.append("operator_stopped")
+        driver.stop(handle, cfg.lanes.stop_grace_s)
+
+    signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
+    tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
+    verdict = BS.enforce(
+        tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
+        record=lambda kind, data: log.append(kind, e.item, data),
+    )  # fmt: skip
+    if verdict.outcome == BS.STOPPED:
+        signals.append("budget_stopped")
+    for _ in tee.events(handle):  # whatever the budget stop did not read
+        pass
+    status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
+    data = r.end_record(
+        log.append,
+        cfg,
+        lane=lane,
+        item=e.item,
+        events=tee.seen,
+        signals=tuple(dict.fromkeys(signals)),
+    )
+    driver.stop(handle)  # reaps and removes the private files
+    ext = PR.resolve(t.harness, repo)
+    if not isinstance(ext, Result):
+        ext.cleanup(Path(e.home))
+    r.release()
+    REG.update(
+        repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
+        detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
+    )  # fmt: skip
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = sys.argv[1:] if argv is None else argv
+    if len(a) != ARGS:
+        sys.stderr.write("usage: python -m ddflow.api.spawn_supervise <repo> <lane>\n")
+        return EXIT_USAGE
+    return supervise(Path(a[0]), a[1])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
