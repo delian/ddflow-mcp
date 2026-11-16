@@ -74,9 +74,10 @@ def _refused(refs: list[R.Refusal], **extra: Any) -> O.Outcome:
 
 def _inputs(
     repo: Path, cfg: Any, st: Any, *, template: str, item: str, caller: str, depth: int
-) -> R.Inputs:
-    """Every fact the refusals judge, read once."""
-    live = [e for e in REG.entries(repo) if REG.live(e)]
+) -> tuple[R.Inputs, T.Template | None]:
+    """Every fact the refusals judge, read once, and the template it judged (the one to start)."""
+    now = CLOCK.wall()
+    live = [e for e in REG.entries(repo) if REG.live(e, now)]
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(template)
     cap = cfg.swarm.launch_max_budget_usd
@@ -87,7 +88,7 @@ def _inputs(
     if t and bad_route:
         problems.append(f"route {t.route!r}: {bad_route}")
     it = st.items.get(item)
-    return R.Inputs(
+    inp = R.Inputs(
         spawn=cfg.spawn,
         kill_file=cfg.spawn.kill_file,
         kill_file_present=(repo / cfg.spawn.kill_file).exists(),
@@ -104,6 +105,7 @@ def _inputs(
         key_missing=key,
         endpoint_refusals=slots,
     )
+    return inp, t
 
 
 def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
@@ -147,10 +149,11 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
     """Start one worker lane from an approved template, detached; see the module docstring."""
     repo = Path(repo)
     log, cfg, st = _load(repo, agent)
-    inp = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
+    inp, t = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
     if refs := R.refusals(inp):
         return _refused(refs)
-    t = T.load(repo / cfg.swarm.launch_templates_file, repo)[0][template]
+    if t is None:  # refusals() names a missing template; this only narrows the type
+        return O.failed("spawn", f"no lane template {template!r}")
     return _start(repo, t, item, log.agent_id, inp.caller_depth)
 
 

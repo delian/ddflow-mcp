@@ -27,6 +27,11 @@ SUFFIX = ".json"
 EVENTS_SUFFIX = ".events.jsonl"
 #: Registry files read at most (a listing never walks an unbounded directory).
 MAX_ENTRIES = 500
+#: Most bytes of one registry file read (a bigger file is not ours: it reads as missing).
+MAX_ENTRY_BYTES = 65_536
+#: A lane registered but whose supervisor pid is still unrecorded after this many seconds is dead
+#: (the verb died between writing the file and starting the supervisor): it no longer counts.
+STARTING_GRACE_S = 60.0
 #: Most bytes of an events file read back.
 MAX_EVENTS_READ = 1_000_000
 
@@ -96,13 +101,24 @@ def read(repo: Path | str, lane: str) -> Entry | None:
     """The lane's entry, or None when there is no file or it cannot be read."""
     if not valid_name(lane):
         return None
+    p = path(repo, lane)
     try:
-        raw = json.loads(path(repo, lane).read_text(encoding="utf-8"))
+        if p.stat().st_size > MAX_ENTRY_BYTES:
+            return None
+        raw = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(raw, dict) or "lane" not in raw:
+    if not isinstance(raw, dict) or raw.get("lane") != lane:
         return None
-    return Entry(**{k: v for k, v in raw.items() if k in _FIELDS})
+    got = {k: v for k, v in raw.items() if k in _FIELDS}
+    base = Entry(lane=lane, repo="")
+    for k, v in got.items():  # a wrong-typed field is a file that is not ours
+        want = type(getattr(base, k))
+        if not (isinstance(v, want) or (want is float and isinstance(v, int))) or isinstance(
+            v, bool
+        ) != (want is bool):
+            return None
+    return Entry(**got)
 
 
 def entries(repo: Path | str) -> list[Entry]:
@@ -138,12 +154,15 @@ def supervisor_alive(e: Entry) -> bool:
     )
 
 
-def live(e: Entry) -> bool:
+def live(e: Entry, now: float = 0.0, grace_s: float = STARTING_GRACE_S) -> bool:
     """The lane counts against the caps: not ended and its supervisor is alive, or it was just
-    registered and its supervisor has not been recorded yet."""
+    registered and its supervisor has not been recorded yet (for at most ``grace_s`` after
+    ``started_at``; ``now`` 0 means the grace has no end, as when no clock is at hand)."""
     if e.state not in LIVE_STATES:
         return False
-    return supervisor_alive(e) if e.supervisor_pid else True
+    if e.supervisor_pid:
+        return supervisor_alive(e)
+    return not now or now - e.started_at <= grace_s
 
 
 def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes: int) -> bool:

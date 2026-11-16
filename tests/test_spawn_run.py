@@ -304,3 +304,26 @@ def test_the_drained_usage_events_feed_the_budget_stop(proj, tmp_path):
         if '"lane.ended"' in ln and lane in ln
     ]
     assert [e["class"] for e in ended if e.get("lane") == lane] == ["budget_stopped"], ended
+
+
+# --- the registry is read defensively (review findings on bounded reads, types and a dead start) -
+
+
+def test_a_registry_file_that_is_not_ours_reads_as_missing(tmp_path):
+    REG.write(REG.Entry(lane="ok-1", repo=str(tmp_path), started_at=5.0))
+    d = REG.directory(tmp_path)
+    (d / "big-1.json").write_text(
+        json.dumps({"lane": "big-1", "pad": "x" * (REG.MAX_ENTRY_BYTES + 1)})
+    )
+    (d / "typed-1.json").write_text(json.dumps({"lane": "typed-1", "started_at": "0"}))
+    (d / "named-1.json").write_text(json.dumps({"lane": "other"}))  # the name must match the file
+    assert [e.lane for e in REG.entries(tmp_path)] == [
+        "ok-1"
+    ]  # one bad file cannot poison the list
+    assert REG.read(tmp_path, "typed-1") is None and REG.read(tmp_path, "big-1") is None
+
+
+def test_a_start_that_never_recorded_its_supervisor_stops_counting_after_the_grace(tmp_path):
+    e = REG.Entry(lane="s-1", repo=str(tmp_path), started_at=100.0)  # starting, no supervisor pid
+    assert REG.live(e, now=100.0 + REG.STARTING_GRACE_S - 1)
+    assert not REG.live(e, now=100.0 + REG.STARTING_GRACE_S + 1)

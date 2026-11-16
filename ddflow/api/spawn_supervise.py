@@ -66,7 +66,7 @@ def _world(repo: Path, lane: str, st: Any, templates: dict[str, T.Template]) -> 
     overlap on the real fleet (this lane itself is excluded: it is being started)."""
     live = []
     for e in REG.entries(repo):
-        if e.lane == lane or not REG.live(e):
+        if e.lane == lane or not REG.live(e, CLOCK.wall()):
             continue
         item = st.items.get(e.item)
         fam = templates[e.template].family if e.template in templates else ""
@@ -113,6 +113,8 @@ def supervise(repo: Path, lane: str) -> int:
         return _fail(
             repo, e, log, cfg, "refused", "the template changed since the run was admitted"
         )
+    early_term: list[int] = []
+    signal.signal(signal.SIGTERM, lambda *_: early_term.append(1))  # until the agent runs
     run_cfg = copy.deepcopy(cfg)
     run_cfg.swarm.launch_enabled = (
         True  # [spawn] enabled was judged by the verb; this is its launch
@@ -128,7 +130,7 @@ def supervise(repo: Path, lane: str) -> int:
     handle, driver = r.handle, r.driver
     REG.update(repo, lane, state=REG.RUNNING, lane_pid=int(driver.status(handle).pid or 0))
     signals: list[str] = []
-    stopped = []
+    stopped: list[str] = []
 
     def stop(why: str) -> None:
         if stopped:
@@ -137,6 +139,8 @@ def supervise(repo: Path, lane: str) -> int:
         signals.append("operator_stopped")
         driver.stop(handle, cfg.lanes.stop_grace_s)
 
+    if early_term:  # stopped while the agent was starting
+        stop("sigterm")
     signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
     verdict = BS.enforce(
