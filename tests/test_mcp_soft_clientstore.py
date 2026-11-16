@@ -183,6 +183,19 @@ def test_a_busy_lock_costs_a_bounded_wait_and_is_never_removed(tmp_path, monkeyp
     assert lock.exists(), "a live holder's lock is not robbed or removed by a waiter"
 
 
+def test_a_recent_lock_is_not_stale_and_the_wait_is_bounded(tmp_path, monkeypatch):
+    lock = tmp_path / "mcp-clients.json.lock"
+    lock.mkdir()
+    hour = time.time() - 3600
+    os.utime(lock, (hour, hour))  # an hour old: a slow holder, not a crashed one
+    monkeypatch.setattr(CS, "LOCK_TRIES", 5)
+    monkeypatch.setattr(CS, "LOCK_WAIT_S", 0.01)
+    began = time.monotonic()
+    A.Observations(store(tmp_path)).refetched(INFO)
+    assert time.monotonic() - began < 2.0, "the wait is LOCK_TRIES * LOCK_WAIT_S, not more"
+    assert lock.exists(), "an hour-old lock is left alone"
+
+
 def test_the_store_keeps_the_standard_mapping_update(tmp_path):
     s = store(tmp_path)
     s.update({"k": {"state": "honours", "basis": "observed", "sessions": []}})

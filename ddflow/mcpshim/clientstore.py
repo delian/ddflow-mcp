@@ -43,7 +43,7 @@ MAX_BYTES = 256 * 1024
 #: A writer waits for another's lock at most LOCK_TRIES * LOCK_WAIT_S seconds, then writes without it.
 LOCK_TRIES = 50
 LOCK_WAIT_S = 0.02
-#: A lock directory untouched this many days is a crashed writer's and is cleared.
+#: A lock directory whose mtime date is more than this many days back is a crashed writer's.
 STALE_DAYS = 1
 
 
@@ -141,7 +141,7 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
                 log("could not remove a temporary client store file")
 
     def _stale(self, lock: Path) -> bool:
-        """Was the lock last touched before yesterday? A live writer holds it for milliseconds."""
+        """Was the lock last touched on a calendar day before yesterday (so at least a day old, up to two)? A live writer holds it for milliseconds."""
         try:
             return date.fromtimestamp(lock.stat().st_mtime).toordinal() < self.today() - STALE_DAYS
         except (OSError, ValueError, OverflowError):
