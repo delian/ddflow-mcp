@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters.fsio import file_lock
 from ..config import Config
 from ..core import clock
 from . import mcp_protocol as protocol
@@ -42,6 +43,8 @@ EXT = "io.modelcontextprotocol/tasks"
 REVISIONS = ("2026-07-28",)
 #: Appended to a worker task's command: how `tasks/get` and the cap tell a task's job.
 MARK = "ddflow-mcp-task"
+#: In a worker task's command only: it is run by the offload worker, its answer is in the log.
+WORKER_MARK = "_worker_main"
 #: The `job.ended` note `tasks/cancel` records.
 CANCEL_NOTE = "cancelled by tasks/cancel"
 #: The id the worker's one answer frame carries in the task's log.
@@ -184,10 +187,19 @@ def create_worker(srv: Any, msg: dict[str, Any], agent: str) -> dict[str, Any]:
     from .mcp._reply import _text
 
     mid = msg.get("id")
-    if why := over_cap(srv.repo, agent):
-        return protocol.ok(mid, _text(why, error=True, meta={"exit": 2}))
     local = srv.repo / ".ddflow" / "local" / "tasks"
     local.mkdir(parents=True, exist_ok=True)
+    # The cap check and the launch are one step across every server process of the project.
+    with file_lock(local / ".cap.lock", 10.0):
+        if why := over_cap(srv.repo, agent):
+            return protocol.ok(mid, _text(why, error=True, meta={"exit": 2}))
+        return _launch_worker(srv, msg, agent, local)
+
+
+def _launch_worker(srv: Any, msg: dict[str, Any], agent: str, local: Path) -> dict[str, Any]:
+    from .mcp._reply import _text
+
+    mid = msg.get("id")
     job_file = local / f"{clock.run_stamp()}.json"
     job = {
         "repo": str(srv.repo),
@@ -257,13 +269,17 @@ def create_result(repo: Path, jid: str, agent: str) -> dict[str, Any]:
 
 
 def _pending_ask(st: Any, job: Any) -> bool:
-    """Does an operator approval wait that the job's agent asked for?"""
-    if not job.by:
+    """Does an operator approval wait that THIS task's agent asked for, about THIS task's item
+    (an ask's subject names `cmd:<verb>:<item>:<target>`)? A task with no item never does."""
+    if not job.by or not job.item:
         return False
     from ..services.approvals import view as V
 
     try:
-        return any(r.get("requested_by") == job.by for r in V.waiting_for_a_person(st))
+        return any(
+            r.get("requested_by") == job.by and f":{job.item}:" in str(r.get("subject", ""))
+            for r in V.waiting_for_a_person(st)
+        )
     except Exception:
         return False
 
@@ -333,14 +349,29 @@ def _plain_outcome(cfg: Any, job: Any, code: int | None) -> tuple[str, dict[str,
     return "failed", {"error": {"code": -32603, "message": f"job {job.id} ended with exit {code}"}}
 
 
+def _task_job(st: Any, task_id: Any) -> Any:
+    """The job a task id names: only a job that was started AS a task (its command carries
+    `MARK`); any other job id, a job some agent started by hand, is no task."""
+    job = st.jobs.get(task_id) if isinstance(task_id, str) else None
+    if job is None or MARK not in job.command:
+        raise ValueError(f"unknown task {task_id!r}")
+    return job
+
+
+def mark_args(mode: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a `job` operation, its command marked so the job is a task."""
+    cmd = args.get("command")
+    if mode != "job" or not isinstance(cmd, str) or not cmd.strip():
+        return args
+    return {**args, "command": f"{cmd}\n# {MARK}"}
+
+
 def get(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
     """The `tasks/get` result; ValueError (invalid params) for an id that is no live task."""
     from ..services import jobs as J
 
     _log, cfg, st = _state(repo, agent)
-    job = st.jobs.get(task_id) if isinstance(task_id, str) else None
-    if job is None:
-        raise ValueError(f"unknown task {task_id!r}")
+    job = _task_job(st, task_id)
     if clock.age_s(job.started_at) > cfg.mcp.task_ttl_s:
         raise ValueError(f"task {task_id!r} expired (ttl {cfg.mcp.task_ttl_s} s)")
     s = J.status(job)
@@ -365,7 +396,7 @@ def get(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
             }
         return {"resultType": "complete", **base("working", s.detail)}
     code = s.exit_code
-    worker = MARK in job.command
+    worker = WORKER_MARK in job.command
     status, body = (_worker_outcome if worker else _plain_outcome)(cfg, job, code)
     if status == "failed" and not worker and code is None:
         body = {"error": {"code": -32603, "message": f"job {job.id} was stopped ({s.detail})"}}
@@ -387,9 +418,7 @@ def cancel(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
     from ..services import jobs as J
 
     _log, _cfg, st = _state(repo, agent)
-    job = st.jobs.get(task_id) if isinstance(task_id, str) else None
-    if job is None:
-        raise ValueError(f"unknown task {task_id!r}")
+    job = _task_job(st, task_id)
     if job.ended_at or J.status(job).state != "running":
         return {"resultType": "complete"}
     if job.proc_start and J.proc_start(job.pid) != job.proc_start:
@@ -404,5 +433,6 @@ def cancel(repo: Path, task_id: str, agent: str) -> dict[str, Any]:
     deadline = time.monotonic() + CANCEL_WAIT_S
     while time.monotonic() < deadline and J.alive(job.pid):
         time.sleep(0.05)
-    JA.job_end(repo, task_id, note=CANCEL_NOTE, agent=agent)
+    if not J.alive(job.pid):  # still running past the wait: it stays `working` until it ends
+        JA.job_end(repo, task_id, note=CANCEL_NOTE, agent=agent)
     return {"resultType": "complete"}

@@ -189,3 +189,42 @@ def test_a_job_run_reply_becomes_a_task_over_its_job(tmp_path):
     assert out["result"]["resultType"] == "task" and out["result"]["taskId"] == jid
     refused = {"jsonrpc": "2.0", "id": 5, "result": {"isError": True, "content": []}}
     assert T.job_reply(SimpleNamespace(repo=repo), refused, "t") == refused
+
+
+def test_a_job_that_is_no_task_is_not_reachable_through_tasks(tmp_path):
+    from ddflow.api import jobs as JA
+
+    repo = _repo(tmp_path)
+    plain = JA.job_detach(repo, "", "sleep 30", cwd=str(repo), agent="t").data["id"]
+    w = Wire(repo)
+    try:
+        for method in ("tasks/get", "tasks/cancel"):
+            err = w.request(method, {"taskId": plain}, meta=_meta())["error"]
+            assert err["code"] == -32602
+    finally:
+        w.close()
+
+
+def test_a_cancel_that_did_not_stop_the_process_is_not_recorded_cancelled(tmp_path, monkeypatch):
+    from ddflow.services import jobs as J
+
+    repo = _repo(tmp_path)
+    task = T.launch_task(repo, "", "sleep 30", agent="t")
+    _log, _cfg, st = T._state(repo, "t")
+    pid = st.jobs[task].pid
+    real_alive = J.alive
+    monkeypatch.setattr(J, "alive", lambda p: True if p == pid else real_alive(p))
+    monkeypatch.setattr(T, "CANCEL_WAIT_S", 0.3)
+    T.cancel(repo, task, "t")  # the signal was sent, the process is reported still alive
+    monkeypatch.setattr(J, "alive", real_alive)
+    _log, _cfg, st = T._state(repo, "t")
+    assert not st.jobs[task].ended_at, "a cancel that did not stop the process recorded an end"
+
+
+def test_a_pending_approval_of_another_item_is_not_this_tasks_input():
+    from types import SimpleNamespace
+
+    job = SimpleNamespace(by="a", item="X1")
+    st = SimpleNamespace()
+    assert T._pending_ask(st, SimpleNamespace(by="a", item="")) is False
+    assert T._pending_ask(st, job) is False  # no approvals state: not input_required

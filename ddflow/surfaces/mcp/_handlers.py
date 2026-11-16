@@ -199,6 +199,8 @@ class _Handlers:
         # An argument kept only for callers of an older release: dropped here, so no api
         # lambda sees it, and said once in the reply (`deprecation_note`).
         args, retired = self._split_retired(spec, args)
+        task_mode = _TASKS.mode_of(self, msg) if modern else ""
+        args = _TASKS.mark_args(task_mode, args)
         # The per-call identity, stripped BEFORE the tool sees its arguments so no
         # api lambda has to know it exists. Validated with the same rule as a
         # declaration: it becomes a log shard filename either way.
@@ -217,7 +219,6 @@ class _Handlers:
         # scraping stdout, and no swapping process-global streams -- which is what
         # made the string path non-reentrant. `api` is where a protocol adapter
         # belongs: above the domain, beside the other surface, not THROUGH it.
-        task_mode = _TASKS.mode_of(self, msg) if modern else ""
         if task_mode == "worker":
             return _TASKS.create_worker(self, msg, agent)
         if spec.get("identify") and modern:
