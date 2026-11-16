@@ -416,7 +416,11 @@ class Spawn:
 
 def spawn_of(sec: Reserved | None) -> Spawn | None:
     """The typed view of a parsed `[spawn]` (``None`` when the descriptor has none)."""
-    return None if sec is None else Spawn(none=sec.none, values={k: v.strip() for k, v in sec.values.items()})
+    return (
+        None
+        if sec is None
+        else Spawn(none=sec.none, values={k: v.strip() for k, v in sec.values.items()})
+    )
 
 
 def parse_spawn_overrides(entries: Any) -> dict[str, dict[str, str]]:
