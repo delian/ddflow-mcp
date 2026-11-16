@@ -289,12 +289,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )
     L.release(log, item, note="completed")
     SF.settle(log, st, cfg, item)
-    try:  # the final report note is extra, never a failed completion (AM-final-report-note)
-        from ...services import session_note_report as FNR
-
-        FNR.record(repo, item, agent=agent)
-    except Exception:  # informational only
-        pass
+    _final_report_note(repo, item, agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     extra.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
     extra.update(_refuted_extra(st, item))
@@ -325,6 +320,17 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     return O.ok("item.completed", forced=forced, woke=waiting, **base, **extra)
+
+
+def _final_report_note(repo: Path, item: str, agent: str) -> None:
+    """Record the final report as a session note, best-effort: a report that cannot be built
+    must never make the completion look failed (AM-final-report-note)."""
+    from ...services import session_note_report as FNR
+
+    try:
+        FNR.record(repo, item, agent=agent)
+    except Exception:  # informational only
+        pass
 
 
 def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> dict[str, Any]:
