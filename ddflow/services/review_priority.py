@@ -7,8 +7,9 @@ unavailable (transport error, HTTP 401/403/429/5xx, quota, a key reported as lea
 missing key, a timeout) is put on a cool-down and the next one is tried; once every
 reviewer of the chain has failed the chain is tried again after the cool-down. A reviewer
 that answered REVIEWED -- findings or not -- is never failed over. Reviewers with no
-priority run as before (all of them). One engine: a lane's model fallback calls
-`run_chain` with its own `call`.
+priority run as before (all of them). A `gate_order` entry for a gate names it exactly:
+only those named reviewers run for that gate (the caller drops the rest). One engine: a
+lane's model fallback calls `run_chain` with its own `call`.
 
 Pure apart from the cool-down file, which lives in the machine-local layer."""
 

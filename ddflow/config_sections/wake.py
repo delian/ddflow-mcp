@@ -1,0 +1,42 @@
+"""The `[wake]` section: how a coordinator or agent is woken by ddflow events (harness steer,
+inbox, send-later, watch/monitor) -- the sink each machine offers (CO-wake-sinks).
+
+Re-exported from `ddflow.config`, which assembles `Config` from every section."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ._docs import declare, knob
+
+
+@declare("wake")
+@dataclass
+class WakeConfig:
+    """A wake sink is a machine's way to surface one event to a person or agent. One port,
+    `wake(target, reason, payload)`, delivers through the sink this config selects."""
+
+    sink: str = knob(
+        "",
+        doc="Which sink delivers a wake: 'inbox' (a message to `inbox_agent`), 'command' (run `command`), 'watch' (a `ddflow lanes --watch` line on stdout) or 'steer' (a line to the harness steer file). Empty (the default) selects none: `wake` records `unavailable` instead of a sink the machine cannot honour.",
+    )
+    inbox_agent: str = knob(
+        "",
+        doc="The agent id the 'inbox' sink delivers to. Empty: a wake with sink 'inbox' records `wake.failed` (no recipient).",
+    )
+    command: str = knob(
+        "",
+        doc="The shell command the 'command' sink runs, with `{target}`, `{reason}` and `{payload}` substituted. Empty: a wake with sink 'command' records `wake.failed`.",
+    )
+    steer: str = knob(
+        "",
+        doc="The steer file the 'steer' sink appends one line to. Empty: a wake with sink 'steer' records `wake.failed`.",
+    )
+    max_payload_chars: int = knob(
+        2000,
+        doc="A wake payload is cut to this many characters and its redact keys stripped before it leaves the machine, so a wake can never carry unbounded text or a secret. 0 keeps one character of last resort.",
+    )
+    subscriptions: dict = knob(
+        factory=dict,
+        doc="Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the event keys are `gate_end`, `approval`, `main_red`, `lease_released`, `suite_finished`. Empty (the default) wakes nobody: set it with `ddflow config wake.subscriptions '{coordinator: [approval, main_red, gate_end], agent: [gate_end, lease_released]}'`.",
+    )
