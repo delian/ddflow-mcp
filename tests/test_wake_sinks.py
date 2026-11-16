@@ -33,10 +33,12 @@ def test_a_command_sink_receives_the_wake_and_wake_sent_is_recorded(repo, tmp_pa
 
 
 def test_no_sink_records_unavailable(repo):
+    log = EventLog(repo, "agent")
     cfg = _cfg(repo, sink="")
-    out = WS.wake(EventLog(repo, "agent"), cfg, repo, "T1", "done", "x")
+    out = WS.wake(log, cfg, repo, "T1", "done", "x")
     assert out.exit == 2, out
     assert "no sink" in out.reason
+    assert any(e.kind == "wake.unavailable" and e.subject == "T1" for e in log.read_all())
 
 
 def test_a_wake_without_a_commanded_sink_records_wake_failed(repo):
@@ -46,10 +48,11 @@ def test_a_wake_without_a_commanded_sink_records_wake_failed(repo):
     assert "no command" in out.reason
 
 
-def test_the_payload_is_bounded(repo):
-    cfg = _cfg(repo, sink="command", command="exit 0", max_payload=10)
+def test_the_payload_is_bounded_and_free_of_secrets(repo, tmp_path):
+    seen = tmp_path / "seen"
+    cfg = _cfg(repo, sink="command", command=f"cat > {seen}", max_payload=10)
     log = EventLog(repo, "agent")
     out = WS.wake(log, cfg, repo, "T1", "done", "x" * 100)
     assert out.exit == 0, out.reason
-    sent = next(e for e in log.read_all() if e.kind == "wake.sent" and e.subject == "T1")
-    assert "payload" not in sent.data  # the bounded payload lives on the sink, not the event
+    assert len(seen.read_text()) <= 10  # bounded
+    assert "x" * 100 not in seen.read_text()

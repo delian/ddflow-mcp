@@ -14,11 +14,15 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import inbox as IB
+from ...services.sessions._record import redact
 
 
 def _bounded(cfg, payload: str) -> str:
+    """The wake payload, redacted and cut: no secret may leave the machine, and no payload is
+    unbounded (CO-wake-sinks acceptance)."""
+    clean, _n = redact(payload, cfg)
     cap = max(1, int(cfg.wake.max_payload_chars))
-    return payload if len(payload) <= cap else payload[:cap]
+    return clean if len(clean) <= cap else clean[:cap]
 
 
 def _inbox(repo: Path, to: str, text: str, target: str) -> str:
