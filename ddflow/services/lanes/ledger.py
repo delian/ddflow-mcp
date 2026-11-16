@@ -18,6 +18,8 @@ from ...core.events import Event
 from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
+from ..gates import pipeline_for, required_gates
+from .ended import CLASSES, ended_by_lane, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -58,6 +60,16 @@ class Lane:
     #: The gate that was mid-run on its item when it stopped (a ``gate.started`` with no
     #: later outcome), else "" -- the step a corpse names. See ``_mid_gates``.
     mid_gate: str = ""
+    #: The current step the lane is on: the in-flight gate (``mid_gate``), else the next
+    #: unsatisfied gate of the held item, else the last event kind. The STEP column of
+    #: ``ddflow lanes`` state.
+    step: str = ""
+    #: How its run ended, from its newest ``lane.ended`` record (``ended.CLASSES``), else "": the
+    #: class replaces "reason unknown" and `advise` maps it to the move. ``end_limit`` and
+    #: ``end_reset`` are the limit that fired and its reset text.
+    end_class: str = ""
+    end_limit: str = ""
+    end_reset: str = ""
     #: The per-cause remedy for a stopped lane: what to do, and which step killed it.
     remedy: str = ""
     worktree: str = ""
@@ -133,23 +145,53 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
 
 
 def _mid_gates(events: Iterable[Event]) -> dict[str, str]:
-    """item -> the gate that was mid-run at its last ``gate.started`` (no later outcome for
-    that gate), else "". The one step a stopped lane names as the thing that killed it."""
+    """agent -> the gate that was mid-run at its last ``gate.started`` (no later outcome for
+    that gate), else "". The one step a stopped lane names as the thing that killed it.
+
+    Keyed by the agent (the lane), not the item: a corpse lane A that started gate G1 on
+    item I, whose item recover_auto then re-leases to lane B (which starts G2), must each
+    keep the gate THEY started -- an item key would map I->G2 and attribute B's gate to
+    A's corpse."""
     started: dict[str, tuple[str, str]] = {}
     ended: dict[tuple[str, str], str] = {}
     for e in events:
         gate = str(e.data.get("gate") or "")
         if e.kind == "gate.started":
-            if e.ts >= started.get(e.subject, ("", ""))[0]:
-                started[e.subject] = (e.ts, gate)
+            if e.ts >= started.get(e.agent, ("", ""))[0]:
+                started[e.agent] = (e.ts, gate)
         elif e.kind in _GATE_OUTCOMES:
-            key = (e.subject, gate)
+            key = (e.agent, gate)
             ended[key] = max(ended.get(key, ""), e.ts)
     return {
-        item: gate
-        for item, (ts, gate) in started.items()
-        if gate and ts > ended.get((item, gate), "")
+        agent: gate
+        for agent, (ts, gate) in started.items()
+        if gate and ts > ended.get((agent, gate), "")
     }
+
+
+def _next_gate(it: Item, cfg: Config) -> str:
+    """The first gate of ``it`` in pipeline order that is not yet satisfied: the step a held
+    lane is on once its in-flight gate closes, and "" when the pipeline is done. Reuses the
+    same ``pipeline_for`` + ``gate_satisfied`` truth the brief's "next gate" states, so the
+    STEP column cannot disagree with what a fresh agent is told to do."""
+    required = set(required_gates(cfg))
+    for gate in pipeline_for(it, cfg):
+        if not it.gate_satisfied(gate, gate in required):
+            return gate
+    return ""
+
+
+def _step(held: Item | None, f: _Facts, cfg: Config, mid_gate: str) -> str:
+    """The lane's current step: the in-flight gate, else the next unsatisfied gate of the
+    item it HOLDS, else the last event kind (the anchor that still names a free lane's
+    last recorded work). A finished or released item is not held, so it names none."""
+    if mid_gate:
+        return mid_gate
+    if held is not None:
+        next_up = _next_gate(held, cfg)
+        if next_up:
+            return next_up
+    return f.last_kind
 
 
 def remedy_for(lane: Lane) -> str:
@@ -160,6 +202,9 @@ def remedy_for(lane: Lane) -> str:
     advice no longer falls back to "reason unknown" when the log recorded a step.
     """
     item, name = safe(lane.item), safe(lane.name)
+    if lane.end_class and lane.state in S.UNFINISHED:
+        sentence, _ = move_for(lane.end_class, name, lane.end_reset)
+        return f"{lane.end_class}: {sentence}; resume with: ddflow claim {item}"
     if lane.state == S.STOPPED_ENDED:
         mid = f" (mid-{safe(lane.mid_gate)})" if lane.mid_gate else ""
         return f"its session ended with {item} unfinished{mid}; resume with: ddflow claim {item}"
@@ -235,6 +280,7 @@ def _lane(
     ended = bool(sess and sess.ended_at)
     last = epoch(f.last_ts)
     held = _held(st, name)
+    held_live = held if (held is not None and held.lease is not None) else None
     if held is None or held.lease is None:
         lane = _free(name, f, st, plan, ended, last)
     else:
@@ -263,10 +309,33 @@ def _lane(
             worktree=ls.worktree or held.worktree,
             detail=ls.note if state == S.WORKING else "",
         )
-    return _with_session(lane, f, st, mid_gates.get(lane.item, ""))
+    return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
 
 
-def _with_session(lane: Lane, f: _Facts, st: State, mid_gate: str) -> Lane:
+def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]]) -> Lane:
+    """``lane`` with how its newest run ended, when a ``lane.ended`` record is newer than its
+    last heartbeat (an older one belongs to an earlier run of the same name)."""
+    got = ends.get(lane.name)
+    if got is None or lane.state not in S.STOPPED:
+        return lane
+    ts, data = got
+    if lane.heartbeat and epoch(ts) < lane.heartbeat:
+        return lane
+    klass = str(data.get("class") or "")
+    if klass not in CLASSES:
+        return lane
+    lane = replace(
+        lane,
+        end_class=klass,
+        end_limit=str(data.get("limit") or ""),
+        end_reset=str(data.get("reset") or ""),
+    )
+    return replace(lane, remedy=remedy_for(lane))
+
+
+def _with_session(
+    lane: Lane, f: _Facts, st: State, cfg: Config, held: Item | None, mid_gate: str
+) -> Lane:
     worktree = lane.worktree or (st.items[f.item].worktree if f.item in st.items else "")
     lane = Lane(
         **{
@@ -277,17 +346,21 @@ def _with_session(lane: Lane, f: _Facts, st: State, mid_gate: str) -> Lane:
             "worktree": worktree,
             "last_event_kind": f.last_kind,
             "mid_gate": mid_gate,
+            "step": _step(held, f, cfg, mid_gate),
         }
     )
     return replace(lane, remedy=remedy_for(lane))
 
 
-def _with_waits(lane: Lane, st: State, cfg: Config, now: float) -> Lane:
-    """``lane`` with the files it waits for (`services.waiting`), if it does."""
+def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
+    """``lane`` with the files it waits for (`services.waiting`), if it does.
+
+    ``wait_rows`` is the ledger-wide `WG.rows` result, computed once in ``build`` and
+    shared by every lane: the scan is O(waits), not O(lanes x waits)."""
     mine = tuple(
         f"{w['item']} waits for "
         + ", ".join(f"{o['item']} ({o['holder']})" for o in w["waiting_on"])
-        for w in WG.rows(st, cfg, now)
+        for w in wait_rows
         if w["agent"] == lane.name
     )
     return replace(lane, waits=mine) if mine else lane
@@ -297,14 +370,19 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
     """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
+    ends = ended_by_lane(events)
     lanes = []
+    wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():
         if not f.lane:
             continue
         held = _held(st, name)
         live = bool(held and held.lease and held.lease.live(now, cfg.lease.grace_s))
         if live or epoch(f.last_ts) >= horizon:
-            lanes.append(_with_waits(_lane(name, f, st, cfg, now, plan, mid_gates), st, cfg, now))
+            if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
+                wait_rows = WG.rows(st, cfg, now)
+            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates), ends)
+            lanes.append(_with_waits(lane, wait_rows))
     return sorted(lanes, key=lambda ln: ln.name)
 
 

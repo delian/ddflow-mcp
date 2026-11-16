@@ -7,8 +7,9 @@ read into a model's context in full, so each of those is paid for on every call.
 
 The rule, set by `B-fix-status-bound` and kept here: counts are exact, a list that is cut
 says so (`truncated`, or a second content block where the body is a bare array), and says
-how to get the rest. Nothing is dropped silently. The CLI's `--json` is NOT cut: it is the
-full body, so the two agree only while nothing crosses a bound -- `bound_*` is the one
+how to get the rest. Nothing is dropped silently. The CLI's `--json` is cut by `output_caps`
+(`[output]` max_rows and max_chars), as the MCP call is: `bound_*` adds only what `output_caps`
+does not, so the two differ by that alone. `bound_*` is the one
 place that difference lives, and `tests/test_mcp_payload_bound.py` pins it.
 
 Each function takes the full body (what `--json` prints) and the call's arguments, and
@@ -19,14 +20,19 @@ the body carries its own `truncated` field.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from typing import Any
 
 from ..core import limits as L
 from ..core.textcut import clip
+from ..views.output_caps import take_note
 
-#: Blocked items `ddflow_next` lists. The reasons are counted in full beside them.
-NEXT_BLOCKED_SHOWN = 10
+#: What a cut blocked list of `ddflow_next` says about its reasons.
+_BLOCKED_HINT = (
+    "`ddflow --json next --full` lists every blocked item and its reason (a cap-held "
+    "item's reason is only in next's list, not in ddflow_show <id>)"
+)
 #: Rows `ddflow_progress` and `ddflow_decision_list` return unless `limit` says otherwise;
 #: `limit=0` is everything.
 ROWS_SHOWN = 25
@@ -51,6 +57,14 @@ ITEM_PLUMBING = ("landed_before", "landed_after")
 #: reviewers wrote what they did and found; the long ones run to 700+ characters, and
 #: `ddflow --json show` has them whole.
 TEXT_SHOWN = 160
+#: Findings one gate's evidence `chunk_findings` list and one gate's triage keep in
+#: `ddflow_show`; the rest are counted. Cutting every STRING was not enough: one round
+#: that found hundreds still overflowed the surface budget (B-show-mcp-result-over-ceiling).
+FINDINGS_SHOWN = 10
+#: `ddflow_show`'s projected body is kept under this many characters once serialised. The
+#: structural caps above bound the real evidence shapes; this is the guarantee no nested
+#: shape slips past them (r-surface-budget: 20 KB -- the margin covers the note).
+SHOW_MAX_CHARS = 16_000
 #: What a cut string ends in.
 CUT_MARK = " [...]"
 
@@ -74,23 +88,27 @@ def _limit(args: dict[str, Any], default: int = ROWS_SHOWN) -> int:
 
 
 def bound_next(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
-    """`ddflow_next`: the ready items, whole; the blocked list cut, its reasons counted."""
+    """`ddflow_next`: the ready items with long strings clipped and counted in
+    `truncated.clipped_strings`; the blocked list is `output_caps`' to cut (max_rows)."""
     if not isinstance(body, dict) or not isinstance(body.get("blocked"), list):
         return body, None
+    if args.get("full"):
+        return {**body, "ready": [_lean(i) for i in body.get("ready") or []]}, None
     out = dict(body)
-    blocked = body["blocked"]
-    out["ready"] = [_lean(i) for i in body.get("ready") or []]
-    if len(blocked) > NEXT_BLOCKED_SHOWN:
-        reasons: dict[str, int] = {}
-        for b in blocked:
-            reasons[b.get("reason", "")] = reasons.get(b.get("reason", ""), 0) + 1
-        out["blocked"] = blocked[:NEXT_BLOCKED_SHOWN]
-        out["truncated"] = {
-            "blocked": len(blocked),
-            "shown": NEXT_BLOCKED_SHOWN,
-            "blocked_by_reason": reasons,
-            "all": "`ddflow --json next` lists every blocked item; ddflow_show <id> says why one is",
-        }
+    cut = [0]
+    out["ready"] = [_clip(_lean(i), cut) for i in body.get("ready") or []]
+    cutinfo = body.get("truncated")
+    if isinstance(cutinfo, dict) and "blocked" in (cutinfo.get("lists") or {}):
+        # `output_caps` cut the blocked list and wrote the footer; this adds the one hint it
+        # lacks (where a blocked item's reason is).
+        out["truncated"] = {**cutinfo, "all": _BLOCKED_HINT}
+    if cut[0]:
+        out["truncated"] = dict(out.get("truncated") or {})
+        out["truncated"]["clipped_strings"] = cut[0]
+        out["truncated"].setdefault(
+            "all",
+            "`ddflow --json next` has each body whole; ddflow_show <id> has one item's body whole",
+        )
     return out, None
 
 
@@ -159,11 +177,73 @@ def _drop_repeated_locations(out: dict[str, Any]) -> bool:
     return stripped
 
 
+def _homogeneous(value: dict) -> bool:
+    """Whether every value is the same SHAPE (all scalars, all lists, or all dicts): the
+    mark of a series keyed by test/finding id, not a field struct whose value kinds mix."""
+    kinds = {
+        "list" if isinstance(v, list) else "dict" if isinstance(v, dict) else "scalar"
+        for v in value.values()
+    }
+    return len(kinds) == 1
+
+
+def _cap_findings(out: dict[str, Any], cap: int = FINDINGS_SHOWN) -> int:
+    """Cap the repeatable evidence `ddflow_show` keeps. Every LIST inside a gate record
+    (the per-finding lists -- `chunk_findings`, `baseline`, `failed_tests`, `failure_tails`,
+    `failed_reasons`, `titles`, ...), every homogeneous series map (the `baseline` /
+    `failed_reasons` maps keyed by test id, or a pathological evidence dict) and each gate's
+    triage keep the first `cap`; the rest are counted, not echoed. A field STRUCT mixes
+    value kinds and stays whole."""
+    dropped = [0]
+
+    def walk(value: Any, root: bool = False) -> Any:
+        if isinstance(value, list):
+            if len(value) > cap:
+                dropped[0] += len(value) - cap
+                value = value[:cap]
+            return [walk(v) for v in value]
+        if isinstance(value, dict):
+            # The root `gates` map names the gates themselves and is not a series; a
+            # homogeneous map keyed by test/finding id is, and is capped like a list.
+            if not root and len(value) > cap and _homogeneous(value):
+                dropped[0] += len(value) - cap
+                value = dict(list(value.items())[:cap])
+            return {k: walk(v) for k, v in value.items()}
+        return value
+
+    gates = out.get("gates")
+    if isinstance(gates, dict):
+        out["gates"] = walk(gates, root=True)
+    triage = out.get("triage")
+    if isinstance(triage, dict):
+        for gate, recs in list(triage.items()):
+            kept = recs
+            if isinstance(recs, dict) and len(recs) > cap:
+                dropped[0] += len(recs) - cap
+                kept = dict(list(recs.items())[:cap])
+            triage[gate] = walk(kept)
+    return dropped[0]
+
+
+def _shrink_to_budget(out: dict[str, Any]) -> int:
+    """The `_cap_findings` caps are a contract, not a guarantee: a nested dict-of-dicts
+    (each inner map just under `FINDINGS_SHOWN`) is indistinguishable from an evidence
+    record and can still overflow. Re-cap `gates` and `triage` to a shrinking cap until
+    the serialised body is under `SHOW_MAX_CHARS`, counting what goes."""
+    dropped = 0
+    cap = FINDINGS_SHOWN
+    while len(json.dumps(out)) > SHOW_MAX_CHARS and cap > 0:
+        cap //= 2
+        dropped += _cap_findings(out, cap)
+    return dropped
+
+
 def bound_show(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
     """`ddflow_show`: the item without its empty fields; each gate record without the
     tree-identity boilerplate (`GATE_BOILERPLATE`); the gate and triage records' long
-    strings cut (see `_clip`). The outcome, who, when, the reason and the evidence's
-    own words stay, and `truncated` names what was left out."""
+    strings cut (see `_clip`) and their findings capped (see `_cap_findings`). The outcome,
+    who, when, the reason and the evidence's own words stay, and `truncated` names what
+    was left out."""
     if not isinstance(body, dict) or ("state" not in body and "gates" not in body):
         return body, None
     lean = _lean(body)
@@ -175,10 +255,14 @@ def bound_show(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
     for key in ("gates", "triage"):
         if key in out:
             out[key] = _clip(out[key], cut)
-    if stripped or cut[0]:
+    findings_cut = _cap_findings(out)
+    if len(json.dumps(out)) > SHOW_MAX_CHARS:
+        findings_cut += _shrink_to_budget(out)
+    if stripped or cut[0] or findings_cut:
         out["truncated"] = {
             "strings_cut": cut[0],
-            "left_out": "tree ids, gate names, sub-second times, landed_before/after",
+            "findings_cut": findings_cut,
+            "left_out": "tree ids, gate names, sub-second times, landed_before/after, findings beyond the first",
             "all": "ddflow --json show <id>",
         }
     return out, None
@@ -276,9 +360,16 @@ def bound_list(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
     return body, None
 
 
+def bound_recover(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
+    """`ddflow_recover`: the body is a bare array, so a cut (`output_caps`) is told in a
+    second content block, never by changing the array's shape."""
+    return body, take_note() or None
+
+
 #: tool name -> the projection its MCP body goes through.
 BOUNDS = {
     "ddflow_next": bound_next,
+    "ddflow_recover": bound_recover,
     "ddflow_show": bound_show,
     "ddflow_recall": bound_recall,
     "ddflow_decision_list": bound_decisions,

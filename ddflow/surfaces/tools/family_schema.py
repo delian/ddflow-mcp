@@ -16,8 +16,10 @@ import re
 from typing import Any, NamedTuple
 
 from ..registry import AS_AGENT, AS_AGENT_SPEC, Param, params_schema
-from . import TOOLS
-from .families import FAMILIES, Family
+from ..vocabulary import provide
+from . import DECLARED, TOOLS
+from .families import FAMILIES, Family, named_tools
+from .rare import RARE_TOOLS
 
 __all__ = (
     "family_entry",
@@ -74,21 +76,53 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
     return props
 
 
-def _union(family: Family) -> dict[str, tuple[set[str], str]]:
+def unlisted_arg(tool: str, arg: str, required: bool, rare: frozenset[str] = RARE_TOOLS) -> bool:
+    """The rarity condition: ``arg`` of a rarely used tool (`rare.RARE_TOOLS`) that is OPTIONAL and
+    not its ``action``. ``_union`` drops it only when it is also NOT a joined per-action parameter
+    (a joined one keeps its per-action clause); the tool, its `--help` and `ddflow_help` have it,
+    and a call that passes it still works. A required argument and `action` are always listed."""
+    return tool in rare and not required and arg != ACTION
+
+
+def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple[set[str], str]]:
     """``{argument: (types, description)}`` over the members, the longest description kept.
 
     A member's own ``action`` argument is ``op`` here, its description naming the action it
-    belongs to (the members' meanings differ, so they are joined, not picked between)."""
+    belongs to (the members' meanings differ, so they are joined, not picked between). A
+    parameter whose bounded values differ per action (`_joined_params`) is joined the same
+    way, so each action is told its own values instead of the union keeping one (`view` in
+    `metrics` versus `lanes`: bug B-family-view-param-one-help)."""
+    joined = _joined_params(family)
     union: dict[str, tuple[set[str], str]] = {}
     for act, tool in family.members.items():
-        for arg, (kind, text, _req) in member_props(tool).items():
+        for arg, (kind, text, req) in member_props(tool).items():
+            if unlisted_arg(tool, arg, req, rare) and arg not in joined:
+                continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
                 union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
                 continue
             types, best = union.get(arg, (set(), ""))
-            union[arg] = (types | {kind}, text if len(text) > len(best) else best)
+            if arg in joined:
+                union[arg] = (types | {kind}, f"{best} {act}: {text}".strip())
+            else:
+                union[arg] = (types | {kind}, text if len(text) > len(best) else best)
     return union
+
+
+def _joined_params(family: Family) -> set[str]:
+    """Parameters whose bounded ``choices`` differ between members, joined per action in the
+    union rather than 'the longest description wins' (bug B-family-view-param-one-help). A
+    member that declares the name without ``choices`` is free-form there, counted as its own
+    value shape, so a parameter bounded in one action and free-form in another is joined too."""
+    values: dict[str, set[tuple[str, ...] | None]] = {}
+    for tool in family.members.values():
+        cmd = DECLARED.get(tool)
+        if cmd is None:
+            continue
+        for p in cmd.params:
+            values.setdefault(p.name, set()).add(tuple(p.choices) if p.choices else None)
+    return {n for n, seen in values.items() if len(seen) > 1}
 
 
 def _listed(text: str) -> str:
@@ -129,21 +163,22 @@ def missing_required(routed: Routed) -> list[str]:
 
 def _description(family: Family) -> str:
     acts = ", ".join(
-        f"{a}({','.join(r)})" if (r := _requires(t)) else a for a, t in family.members.items()
+        f"{a}({','.join(r)})" if (r := _requires(t)) else a for a, t in family.actions().items()
     )
     noun = family.name.removeprefix("ddflow_")
     return f"{_BLURB[noun]}. Set `action`; required arguments in brackets: {acts}."
 
 
-def family_entry(name: str) -> dict[str, Any]:
+def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]:
     """The ``tools/list`` entry of family ``name``."""
     family = FAMILIES[name]
-    union = _union(family)
+    union = _union(family, rare)
+    joined = _joined_params(family)
     params = tuple(
         Param(
             n,
             type="string" if len(types) > 1 else next(iter(types)),
-            help=text if n == OP else _listed(text),
+            help=_listed(text) if n not in (OP, *joined) else text,
         )
         for n, (types, text) in union.items()
     )
@@ -153,7 +188,7 @@ def family_entry(name: str) -> dict[str, Any]:
             schema["properties"][n]["type"] = sorted(types)
     schema["properties"][ACTION] = {
         "type": "string",
-        "enum": list(family.members),
+        "enum": list(family.actions()),
         "description": "What to do; see the tool description for each action's arguments.",
     }
     if name in TOOLS:
@@ -163,9 +198,9 @@ def family_entry(name: str) -> dict[str, Any]:
     return {"name": name, "description": _description(family), "inputSchema": schema}
 
 
-def family_listing() -> list[dict[str, Any]]:
+def family_listing(rare: frozenset[str] = RARE_TOOLS) -> list[dict[str, Any]]:
     """The ``tools/list`` entries of the 15 family tools, in `FAMILIES` order."""
-    return [family_entry(n) for n, f in FAMILIES.items() if not f.single]
+    return [family_entry(n, rare) for n, f in FAMILIES.items() if not f.single]
 
 
 def member_of(name: str, args: Any) -> str:
@@ -176,7 +211,7 @@ def member_of(name: str, args: Any) -> str:
     action = args.get(ACTION) if isinstance(args, dict) else None
     if family is None or family.single or not isinstance(action, str):
         return name
-    return family.members.get(action, name)
+    return family.actions().get(action, name)
 
 
 def route(name: str, args: dict[str, Any]) -> Routed | str | None:
@@ -194,32 +229,42 @@ def route(name: str, args: dict[str, Any]) -> Routed | str | None:
     action = args.get(ACTION)
     if ACTION not in args and name in TOOLS:
         return None
-    acts = ", ".join(family.members)
+    acts = ", ".join(family.actions())
     if action in (None, ""):
         return f"{name}: missing required argument: action. Actions: {acts}"
     if not isinstance(action, str):
         return f"{name}: action must be one of: {acts}"
-    tool = family.members.get(action)
+    tool = family.actions().get(action)
     if tool is None:
         return f"{name}: unknown action {action!r}. Actions: {acts}"
     rest = {k: v for k, v in args.items() if k != ACTION}
     if OP in rest and ACTION in TOOLS[tool]["properties"]:
         rest[ACTION] = rest.pop(OP)
+    if (pinned := family.pinned.get(action)) is not None:
+        rest[pinned[1]] = True
     routed = Routed(tool, rest, f"{name} action={action}")
-    return _problem(routed) or routed
+    return _problem(routed, family) or routed
 
 
-def _problem(routed: Routed) -> str:
+def _problem(routed: Routed, family: Family) -> str:
     """Why the routed call lacks what its member needs ("" when it has it): a required argument
-    missing, or one the member does not take, each said with the action it was asked of."""
+    missing, or one NO action of the family takes (an argument some other action advertises is
+    not unknown -- the union schema offered it, so refusing it here would teach the caller to
+    distrust the schema; B34e7a7001f), each said with the action it was asked of."""
     if missing := missing_required(routed):
         return f"{routed.display}: missing required argument(s): {', '.join(missing)}"
     known = set(member_props(routed.tool))
     known |= set(TOOLS[routed.tool].get("deprecated") or {})
     known |= set(TOOLS[routed.tool].get("arg_aliases") or {})
+    known |= set(_union(family, frozenset())) - {
+        OP
+    }  # B34e7a7001f: an argument ANY action advertises is known
     if unknown := sorted(set(routed.args) - known):
         return (
             f"{routed.display}: unknown argument(s): {', '.join(unknown)}. "
             f"Known: {', '.join(sorted(OP if k == ACTION else k for k in known))}"
         )
     return ""
+
+
+provide(tools=named_tools(TOOLS))  # what `doctor` checks tool names against

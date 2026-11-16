@@ -18,9 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import signal
-import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -28,15 +26,19 @@ from ...core import clock
 from ...infra import fsio
 from ...infra import hostinfo as H
 from ..jobs import alive, proc_start
+from .kill_facts import Watch, capturing
 from .runner import RUNS_DIR
 
 
 class RunTerminated(KeyboardInterrupt):
     """The run's process was asked to end (SIGTERM, SIGHUP) before its command finished."""
 
-    def __init__(self, signame: str):
+    def __init__(self, signame: str, facts: dict | None = None):
         super().__init__(signame)
         self.signame = signame
+        #: The kill's facts (sender, ancestry, elapsed: `kill_facts.Watch.facts`), or None
+        #: when `[gates].record_kill_facts` is off.
+        self.facts = facts
 
 
 @dataclass
@@ -49,17 +51,33 @@ class Marker:
     at: str
     path: str = ""
     sha: str = ""  #: the tree identity the run started on ("" for a marker written before this)
+    expected_s: int = 0  #: the run's expected duration in seconds (0 = unknown): a live run
+    #: past it is no longer work in flight, so the watchdog stops treating its lane as busy
+    #: (a run that outran its expected duration is as dead as one whose process ended).
 
 
 def _dir(repo: Path, item: str) -> Path:
     return Path(repo) / ".ddflow" / RUNS_DIR / item
 
 
-def mark_started(repo: Path, item: str, gate: str, sha: str = "") -> Marker | None:
+def mark_started(
+    repo: Path, item: str, gate: str, sha: str = "", expected_s: int = 0
+) -> Marker | None:
     """Write this process's started-marker. None where it cannot be written: advisory, the
-    run goes on (the sweeper then has nothing to find, as before)."""
+    run goes on (the sweeper then has nothing to find, as before). ``expected_s`` is how
+    long this run is expected to take (0 = unknown); the watchdog reads it so a run that
+    outlives its expected duration is not mistaken for legitimate work in flight."""
     pid = os.getpid()
-    m = Marker(item, gate, pid, proc_start(pid), H.hostname(), clock.now_iso(), sha=sha)
+    m = Marker(
+        item,
+        gate,
+        pid,
+        proc_start(pid),
+        H.hostname(),
+        clock.now_iso(),
+        sha=sha,
+        expected_s=expected_s,
+    )
     try:
         fsio.ensure_ignored_dir(
             Path(repo) / ".ddflow" / RUNS_DIR,
@@ -161,7 +179,13 @@ def live_run_any(repo: Path, item: str, gate: str) -> Marker | None:
 
 
 def claim_started(
-    repo: Path, item: str, gate: str, sha: str, *, same_commit: bool = True
+    repo: Path,
+    item: str,
+    gate: str,
+    sha: str,
+    *,
+    same_commit: bool = True,
+    expected_s: int = 0,
 ) -> tuple[Marker | None, Marker | None]:
     """(marker, twin): claim the started-marker for a run of ``gate`` on ``item`` at
     ``sha``, serialised across processes so of two runs started together exactly one sees
@@ -175,7 +199,7 @@ def claim_started(
     with start_lock(repo, item, gate):
         twin = live_run(repo, item, gate, sha) if same_commit else live_run_any(repo, item, gate)
         if twin is None:
-            return mark_started(repo, item, gate, sha), None
+            return mark_started(repo, item, gate, sha, expected_s), None
         return None, twin
 
 
@@ -198,24 +222,14 @@ def start_lock(repo: Path, item: str, gate: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def terminating() -> Iterator[None]:
-    """While active, SIGTERM and SIGHUP raise `RunTerminated` in the main thread instead
-    of ending the process unrecorded. A no-op off the main thread (signals cannot be set
-    there) and where the signals do not exist."""
-    names = [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
-    if threading.current_thread() is not threading.main_thread() or not names:
-        yield
-        return
+def terminating(record_facts: bool | Callable[[], bool] = True) -> Iterator[None]:
+    """While active, SIGTERM, SIGHUP and SIGINT raise `RunTerminated` in the main thread
+    instead of ending the process unrecorded. With ``record_facts`` the signals are read with
+    ``sigtimedwait`` so the exception names the sender (`kill_facts`, KL-kill-cause). A no-op
+    off the main thread (signals cannot be set there) and where the signals do not exist."""
 
-    def handler(signum, _frame):
-        raise RunTerminated(signal.Signals(signum).name)
+    def build(watch: Watch, signame: str) -> BaseException:
+        return RunTerminated(signame, watch.facts(signame) if watch.record else None)
 
-    saved = {}
-    try:
-        for n in names:
-            saved[n] = signal.signal(getattr(signal, n), handler)
+    with capturing(build, record_facts):
         yield
-    finally:
-        for n, old in saved.items():
-            with contextlib.suppress(ValueError, OSError):
-                signal.signal(getattr(signal, n), old)

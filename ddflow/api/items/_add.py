@@ -13,6 +13,7 @@ from ...core import flow as F
 from ...core import globspec as GS
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
+from ...core.model import fold
 from ...services import choices as CH
 from ...services import items as IT
 from ...services import leases as L
@@ -34,17 +35,70 @@ def phase_complete(repo: Path, item: str, *, approval: str = "", agent: str = ""
     return PCC.complete(log, cfg, item, approval=approval, agent=agent)
 
 
-def phase_close(repo: Path, item: str, *, imported: bool = False, agent: str = "") -> O.Outcome:
-    """Close an IMPORTED phase whose work predates ddflow, without a phase gate pipeline.
+def phase_close(
+    repo: Path,
+    item: str,
+    *,
+    imported: bool = False,
+    base: str = "main",
+    dry_run: bool = False,
+    agent: str = "",
+) -> O.Outcome:
+    """Close a phase whose every task is done or abandoned, without a phase gate pipeline.
 
-    For a phase `ddflow import` created whose every task is done or abandoned: it records
-    `item.completed` with the evidence, exactly as the importer does for the work it closes
-    on the way in, so `brief` stops nagging "finished but still open" about work that cannot
-    run this project's pipeline. `imported` must be True: the flag is the authority being
-    used, and it is what marks this apart from running the phase's own pipeline.
+    Two doors, one verb (CO-phase-close). ``imported`` is the door for a phase `ddflow
+    import` created (its imported source is the evidence). The default is the WORKED door:
+    `ddflow phase close ID` checks every task's recorded merge sha is an ancestor of ``base``
+    (or a landing equivalent is recorded), then records `item.completed` with the evidence --
+    `--dry-run` prints the same check without writing.
     """
-    log, _cfg, _st = _items._load(repo, agent)
-    return PC.close(log, item, imported=imported, agent=agent)
+    log, cfg, _st = _items._load(repo, agent)
+    if imported and dry_run:
+        return O.refused(
+            "phase.close",
+            "`--dry-run` is the worked door's; the imported door closes directly -- drop "
+            "`--dry-run` or drop `--imported`",
+            id=item,
+        )
+    if imported:
+        return PC.close(log, item, imported=True, agent=agent)
+    with log.transaction():
+        now = fold(log.read_all(), strict=False)
+        return PC.close_worked(
+            log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent
+        )
+
+
+def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:
+    """The intake-freeze verdict for a new phase (D-scope-focus-2026-11): the refusal to
+    return verbatim (or `None` to proceed) and the warning to attach when it is only a
+    warning. Bugs and the Now list are never checked here -- they are neither of them a new
+    phase, so `bug found` and `task add` stay outside the freeze."""
+    if cfg.intake.freeze == "off":
+        return None, ""
+    open_tasks = sum(1 for t in st.tasks("") if not t.terminal)
+    if open_tasks < cfg.intake.freeze_at:
+        return None, ""
+    if cfg.intake.freeze == "enforce":
+        return (
+            O.refused(
+                "phase.added",
+                f"{open_tasks} tasks are open, at or above the intake freeze of "
+                f"{cfg.intake.freeze_at}: no new phase until fewer are open -- finish open "
+                f"work under existing phases, or raise the threshold with "
+                f"`ddflow config --set intake.freeze_at <n>` (or turn the check off with "
+                f"`ddflow config --set intake.freeze 'off'`).",
+                id=item,
+                open_tasks=open_tasks,
+                freeze_at=cfg.intake.freeze_at,
+            ),
+            "",
+        )
+    return None, (
+        f"{open_tasks} tasks are open, at or above the intake freeze of "
+        f"{cfg.intake.freeze_at}; {item} was still added (intake.freeze is 'warn'). "
+        f"Set `ddflow config --set intake.freeze enforce` once the freeze should refuse."
+    )
 
 
 def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_add
@@ -84,6 +138,9 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         taken = IT.taken(st, item, readd=readd)
         if taken:
             return O.refused("phase.added", taken, id=item)
+        freeze_refusal, freeze_warn = _intake_freeze(st, cfg, item)
+        if freeze_refusal is not None:
+            return freeze_refusal
         # Inside the transaction, against the log as it is NOW: a record another agent
         # filed since `_load` is seen.
         chk = DD.check_add(
@@ -113,7 +170,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
             },
         )
         DD.after_add(log, cfg, item, chk)
-    return O.ok("phase.added", id=item, **chk.data())
+    return O.ok("phase.added", id=item, warning=freeze_warn, **chk.data())
 
 
 def _port_of_lines(st, cfg, port_of: str, wanted: list[str]) -> tuple[list[str], str]:
@@ -201,6 +258,11 @@ def _edges_problem(st, parent: str, needs: str, allow_unknown_needs: bool) -> st
     return IT.unknown_needs(st, csv_list(needs))
 
 
+def _edge_refusal(bad: str, item: str) -> O.Outcome:
+    """The task-add reply for an edge that cannot stand: a typo'd parent or need fails."""
+    return O.failed("task.added", bad, id=item)
+
+
 def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions have
     repo: Path,
     item: str,
@@ -260,7 +322,7 @@ def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions
     log, cfg, st = _items._load(repo, agent)
     bad = _edges_problem(st, parent, needs, allow_unknown_needs)
     if bad:
-        return O.failed("task.added", bad, id=item)
+        return _edge_refusal(bad, item)
     wanted, bad = _wanted_lines(st, cfg, line, lines, port_of)
     if bad:
         return O.failed("task.added", bad, id=item)

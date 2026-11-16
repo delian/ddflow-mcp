@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 
 def _percent(value: object) -> str:
@@ -29,6 +29,20 @@ class MetricsConfig:
     top: int = knob(
         5,
         doc="How many rows `ddflow metrics skips` lists for the reasons given per gate and for the agents who skip.",
+    )
+    runs_window_days: int = knob(
+        30,
+        doc="The time window the runs-to-merge view measures merged items over, in days back from now: an item completed before it does not count. A duration the operator narrows to see the recent trend, or widens to smooth a thin log.",
+        check=int_at_least(1),
+    )
+    outlier_runs: int = knob(
+        0,
+        doc="The outlier flag: a merged item whose run count reaches this many is labelled an outlier in the runs-to-merge report instead of silently widening the phase's average. 0 turns the flag off (r-safe-by-default). The label changes no count.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            else "must be an integer >= 0"
+        ),
     )
     forecast_runs: int = knob(
         1000,
@@ -87,4 +101,23 @@ class MetricsConfig:
     lock_revert_value: str = knob(
         "strict",
         doc="The value of `lock_revert_key` that is the strict mode.",
+    )
+    contention_threshold: int = knob(
+        3,
+        doc="`ddflow metrics contention`: fewest refusals a (glob, refusing-kind) signature must reach before the trigger files a `DX-split-hot-file` research task for it. A lower number reacts sooner; 0 turns the trigger off (the grouping still answers).",
+        check=int_at_least(0),
+    )
+    contention_backoff_min_s: int = knob(
+        7200,
+        doc="`ddflow metrics contention`: the lower bound of a signature's research window in seconds (default 2h) -- don't research the same chokepoint more often than this. A landed fix resets the walk to this bound.",
+        check=int_at_least(0),
+    )
+    contention_backoff_max_s: int = knob(
+        604800,
+        doc="`ddflow metrics contention`: the upper bound of a signature's research window in seconds (default 7d) -- a negative result (no solution found) doubles the window per round, capped here, so an unsolvable chokepoint is not researched forever.",
+        check=int_at_least(0),
+    )
+    contention_phase: str = knob(
+        "B-hot-files",
+        doc="`ddflow metrics contention`: the phase the trigger files each `DX-split-hot-file` research task under (its progress counts towards that phase). Empty files the task unphased, for a queue that holds its research elsewhere.",
     )

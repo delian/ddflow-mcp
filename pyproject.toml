@@ -46,6 +46,7 @@ classifiers = [
 # the second: it edits config files without losing comments. Everything else is stdlib
 # plus `git`; each optional extra below that is in use is reached through one adapter.
 dependencies = [
+    "argcomplete>=3.7.2",
     "jinja2>=3.1.6",
     "tomlkit>=0.13",
 ]
@@ -54,7 +55,10 @@ dependencies = [
 # Two entry points on purpose. `ddflow` is the human/CI surface; `ddflow-mcp` is what
 # an MCP client spawns, so the client's config never has to carry a subcommand.
 ddflow = "ddflow.surfaces.cli:main"
-ddflow-mcp = "ddflow.surfaces.mcp:main"
+# `ddflow-mcp` is the stdlib shim (ddflow.mcpshim.shim): it holds the client's connection while a
+# worker child serves it. One-line fallback to the previous in-process server: set
+# DDFLOW_MCP_SHIM=0 in the MCP server's environment, or run `python -m ddflow.surfaces.mcp`.
+ddflow-mcp = "ddflow.mcpshim.shim:main"
 
 [project.urls]
 Homepage = "https://github.com/delian/ddflow-mcp"
@@ -104,6 +108,8 @@ markers = [
     # Selects the scenarios alone among the slow tests, so the pre-push hook can run them in
     # ONE pytest session with the unit tests: `-m "not slow or scenarios"`.
     "scenarios: the end-to-end scenarios in tests/test_scenarios.py",
+    # Keeps the CLI's foreign-launch guard live in a test; every other test runs it stubbed.
+    "real_foreign_guard: run the real foreign-launch guard under cli.main/_guard_foreign_launch",
 ]
 addopts = "-m 'not slow'"
 

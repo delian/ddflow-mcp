@@ -23,9 +23,11 @@ from ..services import adopt as AD
 from ..services import claudehooks as CH
 from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
+from ..services import permissions as PERM
+from ..services import planefacts as PF
 from ..services.harness import mcp_registered
 from ..services.harnessreg import Harness
-from ..services.hookio import DENY_EMITTERS, Plan, emit
+from ..services.hookio import DENY_EMITTERS, Plan, emit, fieldmap
 from .harness_drv import harness_add, harness_lint, harness_probe, harness_test
 
 NATIVE = "native hook"
@@ -62,7 +64,7 @@ def _hook_door_rung(h: Harness, event: str) -> str | None:
             # whose inject, events or emitter were changed must be judged by the copy. A
             # _silent dialect renders the neutral reply ("{empty}") and the door is
             # DECLARED.
-            probe = Plan(h.id, hk.normalizer, hk.emitter, hk.inject, dict(hk.events))
+            probe = Plan(h.id, fieldmap(hk.fields), hk.emitter, hk.inject, dict(hk.events))
             out = emit(probe, "session_start", "probe").strip()
             return NATIVE if out and out != "{}" else DECLARED
         if event == "pre_tool" and can_deny:
@@ -217,6 +219,16 @@ def _finding(hid: str, area: str, what: str, remedy: str) -> dict[str, str]:
     return {"harness": hid, "area": area, "what": what, "remedy": remedy}
 
 
+def _permission_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
+    """A declared unattended profile that would still stall. An agent whose [autonomy] is not
+    verified is no finding (nearly every shipped descriptor is that, so doctor would always
+    fail) but `harness_doctor` lists it apart, so not verified never reads as fine."""
+    v = PERM.verify(repo, h)
+    if v.state not in ("incomplete", "stalls", "unreadable"):
+        return []
+    return [_finding(h.id, "permissions", v.detail, "")]
+
+
 def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     registered = mcp_registered(repo, h) if h.mcp.path else True
@@ -236,7 +248,7 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
             out.append(
                 _finding(h.id, "commands", f"{rel} is missing", f"ddflow adopt --agents {h.id}")
             )
-    return out + _hook_findings(repo, h)
+    return out + _hook_findings(repo, h) + _permission_findings(repo, h)
 
 
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
@@ -251,28 +263,44 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
         adopted = set(AD.adopted_agents(repo))
         targets = [x for x in merged.values() if x.id in adopted]
     found = [f for h in targets for f in _findings(repo, h)]
+    unchecked = [h.id for h in targets if PERM.verify(repo, h).state == "unverified"]
+    note = f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
     if not found:
         msg = f"{len(targets)} harness(es) checked: nothing is broken"
-        return O.ok("harness_doctor", findings=[], message=msg)
+        msg += f"; {note}" if note else ""
+        return O.ok("harness_doctor", findings=[], message=msg, permissions_unverified=unchecked)
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
         for f in found
     ]
     return O.Outcome(
         kind="harness_doctor",
-        data={"findings": found, "message": "\n".join(lines)},
+        data={
+            "findings": found,
+            "message": "\n".join([*lines, *([note] if note else [])]),
+            "permissions_unverified": unchecked,
+        },
         exit=O.FAIL,
         reason=f"{len(found)} finding(s)",
     )
 
 
-def harness_facts(agent: str = "", unverified: bool = False) -> O.Outcome:
-    """The facts table: every descriptor value with status, source, version and date.
-    `unverified` keeps only the leads and adds the sections left out (NOT VERIFIED)."""
-    if agent and HR.get(agent) is None:
-        return O.failed("harness_facts", f"no harness {agent!r}; known: {', '.join(HR.ids())}")
-    targets = [HR.get(agent)] if agent else list(HR.load())
+def harness_facts(agent: str = "", unverified: bool = False, repo: Path | None = None) -> O.Outcome:
+    """The facts table: every descriptor value and control-plane fact with status, source,
+    version and date. `unverified` keeps only the leads and adds the sections left out
+    (NOT VERIFIED). `repo` is the project whose control-plane overrides apply."""
+    try:
+        planes = PF.load(repo)
+    except PF.FactsError as e:
+        return O.failed("harness_facts", str(e))
+    if agent and HR.get(agent) is None and agent not in PF.ids(planes):
+        known = ", ".join([*HR.ids(), *PF.ids(planes)])
+        return O.failed("harness_facts", f"no harness or plane {agent!r}; known: {known}")
+    harness = HR.get(agent) if agent else None
+    targets = [harness] if harness else [] if agent else list(HR.load())
     rs = [r for h in targets for r in HF.rows(h, absent=unverified)]
+    if not harness:
+        rs += PF.rows(planes, agent)
     if unverified:
         rs = [r for r in rs if r["status"] == "unverified"]
     return O.ok("harness_facts", facts=rs, message=HF.table(rs))
@@ -293,7 +321,7 @@ def harness_view(
     if what in ("add", "lint", "test", "probe"):
         return _author(repo, what, id, family, title, directory, run)
     if what == "facts":
-        return harness_facts(id, unverified)
+        return harness_facts(id, unverified, repo)
     if what == "list":
         return harness_list(repo)
     if what == "show":

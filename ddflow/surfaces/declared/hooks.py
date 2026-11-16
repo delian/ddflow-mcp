@@ -19,6 +19,23 @@ _HARNESS_PAYLOAD = {
     "harness_list": ("harnesses",),
     "harness_show": ("id", "levels", "features"),
     "harness_doctor": ("findings",),
+    "model_show": ("model", "family", "how", "facts"),
+    "model_list": ("family", "models", "routes"),
+    "model_resolve": (
+        "harness",
+        "route",
+        "model",
+        "family",
+        "vendor",
+        "how",
+        "route_class",
+        "cost_class",
+        "tool_call",
+        "key",
+        "endpoint",
+        "fields",
+        "provider_block",
+    ),
     #: `run`'s reply fields, as `ddflow hooks run --json` sends them (plus `dry_run`).
     "run": ("stdout", "note", "result", "dry_run"),
 }
@@ -255,15 +272,22 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor: what each agent gets, at which fallback level, and what is broken; harness_facts: every descriptor value with status, source, tool version and date (read-only); harness_add (skeleton into .ddflow/local/harnesses), harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it); model_show: a catalog row with provenance.",
+                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor: what each agent gets, at which fallback level, and what is broken; harness_facts: every descriptor value and control-plane fact with status, source, tool version and date (read-only); harness_add (skeleton into .ddflow/local/harnesses), harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it); model_show: a catalog row with provenance; model_list: the catalog's models and routes (family filter); model_resolve: what harness + route (+ model) mean, with price, window, tool_call status, key name presence and the provider block shape, each fact with its source and date.",
             ),
             Param(
                 "harness",
-                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / run: the agent's descriptor id.",
+                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / run / model_resolve (required): the agent's descriptor id, or a control plane id for harness_facts.",
             ),
-            Param("family", help="harness_add: the lineage whose conventions it shares."),
+            Param(
+                "family",
+                help="harness_add: the lineage whose conventions it shares; model_list: only this model family.",
+            ),
             Param("title", help="harness_add: the product's display name."),
-            Param("model", help="model_show: the model name or id."),
+            Param(
+                "model",
+                help="model_show: the model name or id; model_resolve: the model (default: the route's served model).",
+            ),
+            Param("route", help="model_resolve: the catalog route id (see model_list)."),
             Param(
                 "event",
                 help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end.",
@@ -291,6 +315,15 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: (
             _api().model_show(repo, a.get("model", "") or "")
             if a.get("action") == "model_show"
+            else _api().model_list(repo, a.get("family", "") or "")
+            if a.get("action") == "model_list"
+            else _api().model_resolve(
+                repo,
+                a.get("harness", "") or "",
+                a.get("route", "") or "",
+                a.get("model", "") or "",
+            )
+            if a.get("action") == "model_resolve"
             else _api().harness_view(
                 repo,
                 what=a["action"].removeprefix("harness_"),
@@ -386,8 +419,14 @@ COMMANDS: tuple[Command, ...] = (
     Command(path=("harness", "lint"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "test"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "probe"), reason=_COVERED.format("ddflow_hooks")),
+    Command(
+        path=("harness", "record"),
+        reason="a person's step around a session they run and pay for, and it writes fixtures into a source tree; an agent never calls it",
+    ),
     Command(path=("model",), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("model", "show"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("model", "list"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("model", "resolve"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("companions", "list"), reason="covered by ddflow_companions"),
     Command(path=("companions", "add"), reason="covered by ddflow_companions_add"),
     Command(

@@ -51,6 +51,8 @@ def _entry(d: dict[str, Any], agent: str) -> dict[str, Any]:
     return {
         "holder": d.get("holder", agent),
         "globs": list(d.get("globs", [])),
+        "held": list(d.get("held", [])),
+        "mode": d.get("mode", "declared"),
         "renewed_at": at,
         "ttl_s": int(d.get("ttl_s", DEFAULT_LEASE_TTL_S)),
         "worktree": d.get("worktree", ""),
@@ -71,6 +73,10 @@ def project(
         cur["renewed_at"] = max(at, cur["renewed_at"])
         if "globs" in d:
             cur["globs"] = list(d["globs"])
+        if "held" in d:
+            cur["held"] = list(d["held"])
+        if "mode" in d:
+            cur["mode"] = d["mode"]
         if "worktree" in d:
             cur["worktree"] = d["worktree"]
     elif kind in ("lease.released", "lease.expired"):
@@ -91,6 +97,8 @@ def from_log(log: Any, cfg: Config, now: float) -> dict[str, dict[str, Any]]:
         out[item_id] = {
             "holder": lz.holder,
             "globs": list(lz.globs),
+            "held": list(lz.held),
+            "mode": getattr(lz, "mode", "declared"),
             "renewed_at": lz.renewed_at,
             "ttl_s": lz.ttl_s,
             "worktree": lz.worktree,
@@ -238,7 +246,11 @@ def _discard(store: LocalStore) -> None:
         with contextlib.suppress(Exception):
             store.write(
                 H.NAME,
-                {"written_at": 0, "leases": {}, "config_stamp": ["discarded"]},
+                {
+                    "written_at": 0,
+                    "leases": {},
+                    "config_stamp": ["discarded"] * len(H.CONFIG_FILES),
+                },
                 schema=H.DOC_SCHEMA,
                 derived=True,
             )

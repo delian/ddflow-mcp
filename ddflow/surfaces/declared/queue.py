@@ -60,6 +60,7 @@ def item_edit(a: dict):
         landed_paths=_raw_globs(a, "landed_paths"),
         parent=_parent_of(a),
         kind=a.get("kind"),
+        set=_list_or_none(a, "set"),
     )
 
 
@@ -94,7 +95,7 @@ COMMANDS: tuple[Command, ...] = (
             agent=agent,
             allow_unknown_needs=bool(a.get("allow_unknown_needs")),
         ),
-        payload=("id",),
+        payload=("id", "warning"),
         params=(
             Param("id", help="Short stable id, e.g. 'P2' or 'auth'.", cli_help="", positional=True),
             Param("title", help="One-line description.", cli_help="", default=""),
@@ -151,33 +152,46 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("phase", "close"),
-        summary="close a phase whose work predates ddflow",
+        summary="close a phase whose every task is done or abandoned",
         tool="ddflow_phase_close",
-        description="Close a phase whose work PREDATES ddflow: one `ddflow import` created "
-        "whose every task is done or abandoned. Records `item.completed` with its "
-        "evidence, as the importer does on the way in, and runs NO phase pipeline. "
-        "Refused for a phase with open work, one the importer did not create, or "
-        "without `imported`.",
+        description="Close a phase whose every task is done or abandoned, without a phase "
+        "gate pipeline. The default (no `imported`) is the WORKED door: it checks every "
+        "task's recorded merge sha is an ancestor of `base` (or a landing equivalent is "
+        "recorded), refuses with a numbered list of what is missing, else records "
+        "`item.completed` with the evidence summary; `--dry-run` prints the same check "
+        "without writing. `imported` is the door for a phase `ddflow import` created.",
         call=lambda repo, a, agent: _api().phase_close(
-            repo, a["id"], imported=bool(a.get("imported")), agent=agent
+            repo,
+            a["id"],
+            imported=bool(a.get("imported")),
+            base=a.get("base", "main"),
+            dry_run=bool(a.get("dry_run")),
+            agent=agent,
         ),
-        payload=("id", "evidence", "tasks", "done"),
-        # `render` is what makes the executor the CLI function: a verb declared once needs
-        # no hand-written cmd_* (surfaces/cliexec.py, registry.add_commands).
+        payload=("id", "evidence", "tasks", "done", "dry_run", "problems"),
         render=L.phase_close_text,
         params=(
-            Param("id", help="The imported phase to close.", cli_help="", positional=True),
+            Param("id", help="The phase to close.", cli_help="", positional=True),
             Param(
                 "imported",
                 type="boolean",
-                # Required on BOTH surfaces: the api refuses without it, so the MCP schema
-                # must not present it as optional (roborev on ab4179fb).
-                tool_required=True,
-                help="Required: closes an IMPORTED phase; its imported source is the evidence recorded.",
-                cli_help="required: closes an IMPORTED phase (its imported source is the evidence recorded)",
+                help="Close an IMPORTED phase instead: its imported source is the evidence recorded.",
+                cli_help="close an IMPORTED phase (its imported source is the evidence recorded)",
+            ),
+            Param(
+                "base",
+                help="The base ref a worked phase's merge shas must be ancestors of.",
+                cli_help="the base ref a worked phase's merge shas must be ancestors of (default main)",
+                default="main",
+            ),
+            Param(
+                "dry_run",
+                type="boolean",
+                help="Run the worked-door checks and print the result, writing nothing.",
+                cli_help="run the checks and print the result, writing nothing",
             ),
         ),
-        tool_order=("id", "imported"),
+        tool_order=("id", "imported", "base", "dry_run"),
     ),
     Command(
         path=("task", "add"),
@@ -380,9 +394,9 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("update",),
-        summary="change an item's fields",
+        summary="change the fields of any record (task, phase, bug, lesson, research, decision, memory, session, rule, schedule, trigger ...)",
         tool="ddflow_update",
-        description="Change an item's fields. MOST IMPORTANT USE: widening `globs` when your "
+        description="Change a record's fields; id may be kind:id. MOST IMPORTANT USE: widening `globs` when your "
         "work turns out to touch files outside what you claimed. Do that BEFORE "
         "writing them: the conflict detector and commit hook work from the declared "
         "globs, so an undeclared file is unprotected and the commit is refused.",
@@ -449,7 +463,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("line", help="Move it to another release line.", cli_help=""),
             Param(
                 "resources",
-                help="Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. `next` withholds and `claim` refuses while live claims use up the capacity ([schedule] resources). Declare for a GPU job, model server or long run. Empty clears.",
+                help="Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. `next` withholds and `claim` refuses while live claims use up the capacity ([schedule] resources). Empty clears.",
                 cli_help="",
             ),
             Param(
@@ -495,7 +509,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "landed_paths",
-                help="With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work that landed in a MIXED commit. Each is verified inside the item's declared globs and inside the landing's changed files; the pipeline is then judged on those paths alone.",
+                help="With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work that landed in a MIXED commit. Verified inside its declared globs and the landing's changed files; the pipeline judges those alone.",
                 cli_help="restrict the recorded landing to the item's own paths (comma-separated globs, verified inside the item's declared globs and the landing's changed files), so a commit that also changed code does not force the code pipeline on a docs-only item",
                 action=_Globs,
             ),
@@ -516,8 +530,15 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="change the work kind: task, doc, research or job (the gate pipeline [gates].kind_pipelines gives it)",
             ),
             Param(
+                "set",
+                type="array",
+                repeat=True,
+                help="field=value items for a record that is not a task: its own fields (lesson why, bug severity, ...) and add_tags / remove_tags / add_globs / remove_globs / add_needs / remove_needs. `id` may be kind:id.",
+                cli_help="field=value, repeatable: the record's own fields (lesson why, bug severity ...); the fields each kind has are listed by `ddflow help update`",
+            ),
+            Param(
                 "worktree",
-                help="Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way out of a wrong-tree binding, since re-claiming keeps the recorded tree and merge lands that tree's branch.",
+                help="Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way out of a wrong-tree binding.",
                 cli_help="rebind the item (and your live lease on it) to this linked worktree and the branch checked out there -- the way out of a binding to the wrong tree",
             ),
         ),
@@ -547,6 +568,7 @@ COMMANDS: tuple[Command, ...] = (
             "landed_paths",
             "parent",
             "kind",
+            "set",
             "worktree",
         ),
     ),

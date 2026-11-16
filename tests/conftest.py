@@ -22,6 +22,10 @@ from ddflow.infra.log import EventLog
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
 
+# The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
+# inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
+pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
 
 @pytest.fixture(autouse=True)
 def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -31,6 +35,28 @@ def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     the one before. The behaviour itself is tests/test_add_dedupe.py, which sets
     ``DDFLOW_DEDUPE_ON_MATCH`` back; ``run_cli`` subprocesses inherit this environment."""
     monkeypatch.setenv("DDFLOW_DEDUPE_ON_MATCH", "off")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_cli_runs_the_tree_under_test(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI refuses to run when its package came from a linked worktree that is not the
+    caller's own tree (``api.guard_launch``). An in-process ``cli.main`` call from a test that
+    ``chdir``s into a sandbox repository is exactly that from a lane's worktree (cwd is the
+    sandbox, the package is the lane's), though pytest imported the very tree under test on
+    purpose: the pins that record the CLI's output recorded the refusal itself, and the suite
+    went red in every lane (Bc28808f9c3, Bdc7cd5b259).
+
+    So the wrapper the CLI calls is stubbed here, and ONLY the wrapper: the guard itself
+    (``api.guard_launch.guard_foreign_launch``) and its subprocess behaviour are what
+    tests/test_foreign_worktree_import.py exercises, and a test that goes through the CLI
+    wrapper opts back in with ``@pytest.mark.real_foreign_guard``."""
+    if request.node.get_closest_marker("real_foreign_guard"):
+        return
+    from ddflow.surfaces import cli
+
+    monkeypatch.setattr(cli, "_guard_foreign_launch", lambda: cli.OK)
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +73,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
     call of a connection; the suite's many tests that read a call's content blocks would each
     see one extra. tests/test_mcp_first_call.py turns it back on."""
     monkeypatch.setenv("DDFLOW_SESSION_FIRST_CALL", "false")
+
+
+@pytest.fixture(autouse=True)
+def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
+    a failure on a sha with no record; a test that fails a gate must not leave one running.
+    tests/test_gate_baseline_wire.py turns it back on with a fake starter."""
+    monkeypatch.setenv("DDFLOW_BASELINE_MEASURE", "off")
 
 
 @pytest.fixture(autouse=True)

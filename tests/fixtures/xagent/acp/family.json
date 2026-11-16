@@ -1,0 +1,132 @@
+{
+  "_meta": {
+    "recorded": false,
+    "version": "unversioned",
+    "date": "2026-11-14",
+    "source": "written from the agent client protocol schema (session/update notifications, prompt stopReason); not a capture"
+  },
+  "family": "acp",
+  "framing": "jsonl",
+  "launch_hint": "<agent> acp (JSON-RPC over stdio); cancel is session/cancel",
+  "requested_model": "deepseek-v4-pro",
+  "rules": [
+    {
+      "when": {
+        "path": "result.sessionId",
+        "exists": true
+      },
+      "emit": "started",
+      "fields": {
+        "session": "result.sessionId",
+        "model": "result.models.currentModelId"
+      }
+    },
+    {
+      "when": {
+        "path": "params.update.sessionUpdate",
+        "equals": "tool_call"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "params.update.title",
+        "path": "params.update.locations.0.path"
+      }
+    },
+    {
+      "when": {
+        "path": "params.update.sessionUpdate",
+        "equals": "agent_message_chunk"
+      },
+      "emit": "settled",
+      "fields": {
+        "text": "params.update.content.text"
+      }
+    },
+    {
+      "when": {
+        "path": "params.update.sessionUpdate",
+        "equals": "usage_update"
+      },
+      "emit": "usage",
+      "fields": {
+        "tokens": "params.update.used"
+      }
+    },
+    {
+      "when": {
+        "path": "result.stopReason",
+        "exists": true
+      },
+      "emit": "settled",
+      "fields": {
+        "status": "result.stopReason"
+      }
+    }
+  ],
+  "exit_codes": {},
+  "success_statuses": [
+    "end_turn"
+  ],
+  "needs_input_statuses": [
+    "cancelled",
+    "refusal"
+  ],
+  "text_mode": "join",
+  "usage_mode": "cumulative",
+  "write_paths": true,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "acp-sess-1",
+          "model": "deepseek-v4-pro"
+        }
+      ],
+      [
+        "tool",
+        {
+          "name": "Edit a.py",
+          "path": "/work/lane/src/a.py"
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "Edited src/a.py; "
+        }
+      ],
+      [
+        "settled",
+        {
+          "text": "tests pass."
+        }
+      ],
+      [
+        "usage",
+        {
+          "tokens": 1530
+        }
+      ],
+      [
+        "settled",
+        {
+          "status": "end_turn"
+        }
+      ]
+    ],
+    "skipped": 2,
+    "status": "merged-ready",
+    "usage": {
+      "cost": null,
+      "tokens": 1530,
+      "tokens_in": null,
+      "tokens_out": null,
+      "basis": "tokens_only"
+    },
+    "model_served": "deepseek-v4-pro",
+    "hidden_model": false,
+    "cap_verdict": "cap_unenforced",
+    "write_audit": "paths"
+  }
+}

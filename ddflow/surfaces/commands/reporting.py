@@ -13,6 +13,7 @@ import time
 
 from ...api import reporting as A
 from ...api import surf_reporting as R
+from ...views import output_caps as OC
 from ...views.markdown import addenda_lines, cap_held, may_hold_work
 from ...views.progress import status_tasks_note
 from ..context import FAIL, OK, REFUSED, Ctx
@@ -34,6 +35,20 @@ def taken_over_note(it) -> str:
         f" (previously taken over, first by {by}; still in an unresolved contest -- "
         f"`ddflow resolve {it.id} --keep <event-id|agent>`)"
     )
+
+
+def _stale_worktree_note(c, it, wt) -> str:
+    """A note when the recorded worktree and branch are both gone (Bf3c93a0759).
+
+    `show` used to print the item's recorded worktree and branch even after the tree and
+    branch no longer exist, so a reader believed parked work was still there. An open item
+    keeps the fields (a re-claim reuses them), so the truthful thing is to say they are
+    recorded, not present."""
+    if wt.is_dir():
+        return ""
+    if it.branch and R.branch_exists(c.repo, it.branch):
+        return ""
+    return "  (recorded, but gone: no such worktree or branch)"
 
 
 def _taken(r, iid: str) -> str:
@@ -82,14 +97,26 @@ def _yield_lines(r) -> list[str]:
     return ["", "Yield requested:", *(f"  [y] {t}" for t in r["yields"])]
 
 
+def _completed_lines(r) -> list[str]:
+    """The newest completions. The count is the whole queue's (`core.progress.totals`),
+    never the rows a cut list holds (B6341fe42ca); a bounded list says "last N of TOTAL"."""
+    if not r["done"]:
+        return []
+    want = r.get("completed_shown", 12)
+    rows = sorted(r["done"], key=lambda x: x.completed_at)
+    rows = rows[-want:] if want else rows
+    n = r["totals"].counts["done"]
+    out = [f"Completed (last {len(rows)} of {n}):" if len(rows) < n else "Completed:"]
+    for t in rows:
+        sha = f"  ({t.merged_sha[:8]})" if t.merged_sha else ""
+        out.append(f"  [x] {t.id:<12} {t.title}{sha}")
+    return out
+
+
 def _queue_lines(r) -> list[str]:
     """Completed, in flight, ready, blocked — the four lists a person scans for."""
     out: list[str] = []
-    if r["done"]:
-        out.append("Completed:")
-        for t in sorted(r["done"], key=lambda x: x.completed_at)[-12:]:
-            sha = f"  ({t.merged_sha[:8]})" if t.merged_sha else ""
-            out.append(f"  [x] {t.id:<12} {t.title}{sha}")
+    out += _completed_lines(r)
     if r["running"]:
         out.append("")
         out.append("In flight:")
@@ -196,10 +223,10 @@ def _status_body(d: dict, r: dict, by_tag_lines: tuple = ()) -> list[str]:
     return [
         f"# {r['repo']}",
         "",
-        f"{len(r['done'])}/{r['tasks']} tasks complete across {r['phases']} phase(s); "
+        f"{r['totals'].definition()} across {r['phases']} phase(s); "
         f"{r['hours']:.1f} agent-hours, {d['commits']} commit(s).",
         "",
-        status_tasks_note(),
+        status_tasks_note(r["totals"]),
         "",
         *_queue_lines(r),
         *_recorded_line(r),
@@ -219,16 +246,16 @@ def cmd_status(a, c: Ctx) -> int:
     exemption — written for `build_parser` — had been covering this function's 16
     branches too.
     """
-    # Everything: a terminal or a `--json` pipe is where the full lists are asked for. The
-    # bounded answer is the MCP tool's (Bd6aa9ffde9).
-    out = A.status(c.repo, agent=c.requested_agent, full=True)
+    # Bounded by default on every surface (`[output]`, UX-output-caps); `--full` lifts it.
+    out = A.status(c.repo, agent=c.requested_agent, **OC.status_args(c.repo, a))
+    out = OC.from_args(c.repo, out, "status", a, wire=c.json)
     if c.json:
         emit_json(out.body())
         return out.exit
     d = out.data
     r = d["_render"]
     lines = _status_body(d, r)
-    print("\n".join(lines))
+    print(OC.cut_text(c.repo, "\n".join(lines), "status", a, footer=OC.footer_of(out)))
     return out.exit
 
 
@@ -261,13 +288,22 @@ def cmd_bug_show(a, c: Ctx) -> int:
     return _show(a, c, only="bug")
 
 
+def cmd_research_show(a, c: Ctx) -> int:
+    """`ddflow research show <id>`: `show`, for a research note only (the id of anything
+    else is refused)."""
+    return _show(a, c, only="research")
+
+
 def _show(a, c: Ctx, only: str = "") -> int:
-    out = A.show(c.repo, a.id, agent=c.requested_agent)
+    out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return FAIL
     if only == "bug" and "bug" not in out.data["_render"]:
         print(f"{a.id} is not a bug (`ddflow show {a.id}` reads it)", file=sys.stderr)
+        return REFUSED
+    if only == "research" and "research" not in out.data["_render"]:
+        print(f"{a.id} is not a research note (`ddflow show {a.id}` reads it)", file=sys.stderr)
         return REFUSED
     if c.json:
         emit_json(out.body("item"))
@@ -293,7 +329,8 @@ def _show(a, c: Ctx, only: str = "") -> int:
             + taken_over_note(it)
         )
     if it.worktree:
-        print(f"  worktree {R.worktree_path(c.repo, it.worktree)} [{it.branch}]")
+        wt = R.worktree_path(c.repo, it.worktree)
+        print(f"  worktree {wt} [{it.branch}]{_stale_worktree_note(c, it, wt)}")
     if it.body:
         print(f"\n{it.body}\n")
     print(out.data["_render"]["gate_status"].render())
@@ -349,6 +386,8 @@ def _bug_opening(b: dict) -> list[str]:
     if marks:
         lines.append(f"  {'; '.join(marks)}")
     lines.append(f"  {found}")
+    if b.get("tags"):
+        lines.append(f"  tags {', '.join(b['tags'])}")
     if b.get("upstream_sent_at"):
         where = b.get("upstream_url") or b.get("upstream_delivery") or "upstream"
         lines.append(f"  reported upstream {b['upstream_sent_at']}: {where}")
@@ -412,9 +451,12 @@ def render_recover(out, a) -> str:
     """`recover`'s prose: every situation, flagged `!!` when it may hold work, and what to do
     with the flagged ones. Empty when there is nothing (the outcome's reason says so)."""
     found, salvageable = out.data["_render"]["found"], out.data["_render"]["salvageable"]
-    if not found:
+    if not found and not OC.footer_of(out):
         return ""
-    lines = [f"{len(found)} recoverable situation(s); {len(salvageable)} may contain work:\n"]
+    # The counts are the whole sweep's: `found` may be one page of it (`output_caps`).
+    total = out.data.get("count", len(found))
+    may = out.data.get("salvageable", len(salvageable))
+    lines = [f"{total} recoverable situation(s); {may} may contain work:\n"]
     for r in found:
         flag = "!! " if may_hold_work(r) else "   "
         lines.append(f"{flag}{r.item}  [{r.kind}]  was: {r.holder}")
@@ -426,6 +468,8 @@ def render_recover(out, a) -> str:
             "Entries marked !! are NOT touched automatically. Inspect, salvage (or resume), "
             "then release."
         )
+    if note := OC.footer_of(out):
+        lines.append(note)
     return "\n".join(lines)
 
 
@@ -455,8 +499,20 @@ def cmd_doctor(a, c: Ctx) -> int:
         start_texts=start_texts,
         **doctor_history_kwargs(a),
     )
+    out = OC.from_args(c.repo, out, "doctor", a, wire=c.json)
     if c.json:
-        body = out.body(("problems", "notes", "events", "items", "wait_cycles", "auto_order"))
+        capped = ("truncated", "next") if "truncated" in out.data else ()
+        keys = (
+            "problems",
+            "notes",
+            "events",
+            "items",
+            "wait_cycles",
+            "wait_alarms",
+            "auto_order",
+            *capped,
+        )
+        body = out.body(keys)
         if out.exit == REFUSED:
             # The agent route needs the refusal (its approval id) from the JSON, not stderr.
             body = {**body, "reason": out.reason}
@@ -473,6 +529,7 @@ def cmd_board(a, c: Ctx) -> int:
     out = A.board(c.repo, phase=a.phase or "", agent=c.requested_agent)
     if out.exit == FAIL:  # an unknown --phase (Bc2acd426f4): said as `next` says it
         return _next_without_plan(out, c)
+    out = OC.from_args(c.repo, out, "board", a, wire=c.json)
     c.out(out.data["text"], out.body())
     return OK
 

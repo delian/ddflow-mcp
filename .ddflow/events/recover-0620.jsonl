@@ -1,0 +1,4 @@
+{"agent":"recover-0620","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"e21af4e9bce6275419f59af91","kind":"ddflow.seen","lamport":203414,"schema":1,"subject":"ddflow","ts":"2026-11-15T06:23:02.595123Z"}
+{"agent":"recover-0620","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":"kilo"},"id":"ec7085b871df4860cb87aa8ee","kind":"session.started","lamport":203415,"schema":1,"subject":"s20261115T062302-273323","ts":"2026-11-15T06:23:02.690230Z"}
+{"agent":"recover-0620","data":{"path":".ddflow/worktrees/fix-Be14f715766"},"id":"e46224108d87ba221ffaa0c15","kind":"worktree.removed","lamport":203417,"schema":1,"subject":"fix-Be14f715766","ts":"2026-11-15T06:23:54.659100Z"}
+{"agent":"recover-0620","data":{"path":".ddflow/worktrees/fix-Bce739b2ffe"},"id":"ed3326d698549a834e799c57d","kind":"worktree.removed","lamport":203418,"schema":1,"subject":"fix-Bce739b2ffe","ts":"2026-11-15T06:23:58.161179Z"}

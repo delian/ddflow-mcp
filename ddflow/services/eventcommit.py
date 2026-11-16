@@ -7,7 +7,8 @@ incomplete history. `commit_at` is called at the merge, complete, release and st
 (`[log].commit_events_at`).
 
 It commits ONLY `.ddflow/events/*.jsonl`, with a pathspec so anything else staged in the
-primary stays staged and untouched, never bypasses the repository's hooks, and never
+primary stays staged and untouched. The log holds no code, so its commit skips the
+repository's hooks (they only delay it and let another lane's commit race in), and never
 fails the operation that called it: a refusal is returned as text for the caller to
 report.
 """
@@ -17,6 +18,8 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
+import time
 from pathlib import Path
 
 from ..infra import git as G
@@ -37,6 +40,81 @@ def uncommitted_shards(repo: Path) -> list[str] | None:
     if entries is None:
         return None
     return sorted(e.path for e in entries if e.path.endswith(".jsonl"))
+
+
+def shard_owner(rel: str) -> str:
+    """The agent a shard belongs to: its file stem, ``<agent>-<cloneid>`` (one writer per
+    shard, `infra.log._tier`). Naming a dirty shard by this is its owner, for `doctor`
+    and the operator digest (DX-agent-end-commit)."""
+    return Path(rel).stem
+
+
+def uncommitted_shards_named(repo: Path) -> list[dict[str, object]] | None:
+    """The event shards git has not committed, each named by OWNER (`shard_owner`) and AGE
+    (whole seconds since the file last changed): what `doctor` and the operator digest
+    print, so a finished or parked agent's left-over shard is traced to who left it and
+    how long ago. None when git could not tell, which is not "none"."""
+    listed = uncommitted_shards(repo)
+    if listed is None:
+        return None
+    now = time.time()
+    out: list[dict[str, object]] = []
+    for rel in listed:
+        try:
+            age = now - (Path(repo) / rel).stat().st_mtime
+        except OSError:
+            age = None  # the shard is gone or unreadable: its age is not known, not "just now"
+        out.append(
+            {
+                "shard": rel,
+                "owner": shard_owner(rel),
+                "age_s": None if age is None else max(0, int(age)),
+            }
+        )
+    return out
+
+
+def dirty_other(repo: Path) -> list[str] | None:
+    """Working-tree paths git reports changed that are NOT the event shards or their blobs
+    (those the doors commit): a finished agent's config edits and other files, which no
+    door takes. None when git could not tell, which is not "clean"."""
+    entries = G.status(repo, ".", untracked="all")
+    if entries is None:
+        return None
+    return sorted(
+        e.path
+        for e in entries
+        if not e.path.startswith(EVENTS + "/") and not e.path.startswith(BLOBS + "/")
+    )
+
+
+#: How many dirty files the end-of-run note names before "...".
+_OTHER_NAMED = 3
+
+
+def dirty_files_note(repo: Path) -> str:
+    """The end-of-run note a finished agent sees when the primary working tree still holds
+    files no door commits (its config edits, whatever agent left them): names each file and
+    the exact command to commit it, or "" when there are none. A git refusal is a note, never
+    "".
+
+    It WARNS, it never commits: who left a shared primary file dirty is not known here (a
+    `.ddflow/config.toml` edit has no owner), so the note names the working tree's dirt and
+    the command to commit IT, scoped to exactly those paths -- never `git add -A`, which
+    would also stage a path outside the list (another agent's shard, a tag not shown)."""
+    listed = dirty_other(repo)
+    if listed is None:
+        return "could not tell whether the working tree holds uncommitted files: git status failed"
+    if not listed:
+        return ""
+    named = ", ".join(listed[:_OTHER_NAMED]) + (", ..." if len(listed) > _OTHER_NAMED else "")
+    # `:(literal)` before each path stops git's pathspec magic, so a file named with a glob
+    # char (`.ddflow/events*`) is not expanded to match another path (a shard) the note lists.
+    add = " ".join(shlex.quote(f":(literal){p}") for p in listed)
+    return (
+        f"working tree holds {len(listed)} uncommitted file(s) the event-log commit does not "
+        f"take ({named}); commit them with `git add -- {add} && git commit -m 'WIP' -- {add}`"
+    )
 
 
 def split_loose_blobs(repo: Path) -> tuple[list[str], list[str]] | None:
@@ -118,6 +196,25 @@ def _busy(repo: Path) -> str:
     return ""
 
 
+def _off_default(repo: Path) -> str:
+    """Why the event log must not be committed right now because it would land off the
+    default branch, or "".
+
+    A door (a release, above all) that runs while the primary checkout sits on an item
+    branch would commit the events THERE and strand them off the default branch, where a
+    clone or a pull reads the shared log (Baa48528523). The commit is left for the next
+    door that runs on the default branch instead, so the release event itself is recorded
+    on the default branch and nothing is stranded."""
+    head = W.git(repo, "symbolic-ref", "--quiet", "HEAD")
+    if not head.ok:
+        return "HEAD is detached, not on a branch"
+    branch = head.out.strip()
+    dflt = W.default_branch(repo)
+    if branch != f"refs/heads/{dflt}":
+        return f"HEAD is on {branch!r}, not the default branch {dflt!r}"
+    return ""
+
+
 def whole(repo: Path, rel: str) -> bool:
     """True when every line of the shard parses as JSON: a shard another live process is
     in the middle of appending to ends in half a line, and committing that publishes a
@@ -143,15 +240,16 @@ def commit_shards(
     ``hold`` is a context manager factory (the log's `transaction`). Under it the shards are
     read ONCE, each checked to hold whole lines. Then, outside it, a private index is built on
     HEAD as it is at that moment with exactly those bytes, and committed -- with the project's
-    hooks, which can take minutes (a pre-commit suite). The commit is therefore of the bytes
-    that were checked, whatever a writer appends meanwhile (that line waits for the next
-    door), and no other ddflow command waits for the hooks: holding the append lock that long
-    made every one of them time out with a "wedged agent" message
-    (merge-holds-event-lock-during-ci). A commit that lands while the hooks run cannot be
-    reverted by this one: git takes the parent when the commit begins and refuses to move HEAD
-    if it is no longer there ("cannot lock ref"), which is reported as a refusal; the short span
-    before the commit begins (a `rev-parse`, a `read-tree` and an `update-index`) is checked
-    afterwards, and a commit that landed in it is remade on top of that commit.
+    hooks SKIPPED (`--no-verify`): the event log holds no code, so a pre-commit suite or a
+    commit-msg hook only delays the commit (a commit-msg hook alone ran over 2 minutes) and
+    lets another lane's commit race in (bug B-events-commit-races-shared-main). The commit is
+    therefore of the bytes that were checked, whatever a writer appends meanwhile (that line
+    waits for the next door), and no other ddflow command waits for a hook. A commit that
+    lands before this one begins cannot be reverted by it: git takes the parent when the
+    commit begins and refuses to move HEAD if it is no longer there ("cannot lock ref"), which
+    is reported as a refusal; the short span before the commit begins (a `rev-parse`, a
+    `read-tree` and an `update-index`) is checked afterwards, and a commit that landed in it
+    is remade on top of that commit.
 
     Two doors would still move HEAD together, so the commit and the resetting of the shared
     index sit under a lock of their own (in the git directory) that only event-log commits
@@ -187,9 +285,11 @@ def commit_shards(
             if built:
                 return "", f"event log not committed: {built}"
             env = {"GIT_INDEX_FILE": str(private)}
-            # the tree is read before the hooks run: a hook that stages something would change it
             built_tree = W.git(repo, "write-tree", env=env)
-            done = W.git(repo, "commit", "-m", message, env=env)
+            # The event log holds no code, so the project's hooks only delay it (a commit-msg
+            # hook alone ran over 2 minutes) and let another lane's commit race in -- skip them
+            # (bug B-events-commit-races-shared-main). The serialized lock above is the one path.
+            done = W.git(repo, "commit", "--no-verify", "-m", message, env=env)
             if not done.ok:
                 return "", f"event log not committed: {(done.err or done.out).strip()[-300:]}"
             # The shared index still holds these paths as they were before the commit.
@@ -306,6 +406,9 @@ def _read_plan(repo: Path, reason: str, template: str):
     busy = _busy(repo)
     if busy:
         return stop(f"event log not committed: {busy}")
+    off = _off_default(repo)
+    if off:
+        return stop(f"event log not committed: {off}")
     try:
         message = template.format(reason=reason)
     except (KeyError, IndexError, ValueError):
@@ -365,3 +468,17 @@ def commit_at(log, cfg, door: str, reason: str) -> dict[str, str]:
     except Exception as e:
         return {"events_note": f"event log not committed: {e}"}
     return {**({"events_committed": sha} if sha else {}), **({"events_note": note} if note else {})}
+
+
+def end_of_run(log, cfg, reason: str, door: str = "stop") -> dict[str, str]:
+    """The agent's end-of-run step (DX-agent-end-commit): the stop door commit of the event
+    shards, then — at that door alone — the note naming any OTHER file of the agent's still
+    uncommitted in the primary working tree, with the exact command. A finished or parked
+    agent used to leave its shard and its config edits dirty and untraced; the shards are
+    committed and the rest is named. Never raises and never fails the caller."""
+    out = dict(commit_at(log, cfg, door, reason))
+    if door == "stop":
+        note = dirty_files_note(log.root)
+        if note:
+            out["dirty_files"] = note
+    return out

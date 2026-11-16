@@ -42,7 +42,13 @@ def triage(repo: Path, item: str, **kw: Any) -> O.Outcome:
         if rec is None or rec.outcome != "failed" or not cfg.review.settle_all_refuted:
             continue
         counts = GD.triage_counts(it, g) or {}
-        if counts.get("untriaged", 1) or counts.get("confirmed") or not counts.get("refuted"):
+        if counts.get("untriaged", 1) or not counts.get("refuted"):
+            continue
+        # A confirmed finding a later delta round did not raise again is answered (the rule
+        # `merge`/`complete` already apply): counting every confirmed one from the merged
+        # record leaves a gate stuck failed when its confirmed findings were re-reviewed
+        # clean afterwards (bug B-review-gate-stuck-failed-after-triage).
+        if GD.unresolved_review_failure(it, g, confirmed_only=True):
             continue
         if stale := reviewed_other_tree(repo, cfg, st, item, g):
             if stale not in text:
@@ -58,7 +64,7 @@ def triage(repo: Path, item: str, **kw: Any) -> O.Outcome:
         mark = {
             "passed_on_refutation": {
                 "refuted": counts["refuted"],
-                "confirmed": 0,
+                "confirmed": counts["confirmed"],
                 "rounds": _rounds_used(it, g),
                 "max_rounds": cfg.review.max_rounds,
                 "refutations": refutations,
@@ -75,8 +81,9 @@ def triage(repo: Path, item: str, **kw: Any) -> O.Outcome:
             by=rec.by,
         )
         text = (
-            f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): every one of the "
-            f"{counts['findings']} finding(s) was refuted with its probe; no hand-recording needed"
+            f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): "
+            f"{counts['refuted']} refuted, {counts['confirmed']} confirmed (fixed); "
+            f"no hand-recording needed"
         )
         if g == gate:
             passed = True

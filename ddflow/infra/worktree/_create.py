@@ -8,12 +8,15 @@ import sys
 from pathlib import Path
 
 from ...config import Config
+from .. import fsio
 from .. import git as G
 from .. import proc as P
 from .. import worktree as _W
 from ..container import default_worktree_root
+from ._basecheck import behind_note, unrelated
 from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
+from ._merge import merging
 from ._remote import rev
 from ._state import sync
 
@@ -24,7 +27,7 @@ def _remove(path: Path) -> None:
         with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
     elif path.is_dir():
-        shutil.rmtree(path, ignore_errors=True)
+        fsio.rmtree_owned(path)
 
 
 def isolate_venv(root: Path, tree: Path) -> bool:
@@ -79,6 +82,27 @@ def isolate_venv(root: Path, tree: Path) -> bool:
     return True
 
 
+def _abandon_broken_sync(wt: Worktree, r: G.GitResult) -> str:
+    """Abort the merge `sync` left half-done and describe it.
+
+    A freshly-created tree is clean, so a failed `sync` here is a real merge failure:
+    a branch that has diverged from base leaves MERGE_HEAD set, staged paths and
+    conflict markers the agent never chose. Abort that unfinished merge so the tree is
+    back at the branch tip, and say so — the wrong answer is `created` with no warning,
+    which let an agent commit a merge it did not make (B-claim-sync-conflict-silent).
+    """
+    detail = (r.out or r.err).strip().splitlines() or ["base sync failed"]
+    if merging(wt.path) is not True:
+        # Nothing to abort: git refused before it judged the branch (or the tree is
+        # unreadable). The note still says the sync did not land cleanly.
+        return f"base sync did not land: {detail[0].strip()}"
+    aborted = _W.git(wt.path, "merge", "--abort")
+    note = f"base sync conflicted and was aborted: {detail[0].strip()}"
+    if not aborted.ok:
+        note += f" (aborting the merge ALSO failed: {aborted.err or aborted.out})"
+    return note
+
+
 def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str = "") -> Worktree:
     """Create (or adopt) the worktree for an item. Idempotent by design.
 
@@ -110,6 +134,12 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     _ignore_inside(root, wt_root)
 
     have_branch = _W.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").ok
+    base_note = ""
+    if have_branch:
+        refusal = unrelated(root, branch, base)
+        if refusal:
+            raise G.GitError(refusal)
+        base_note = behind_note(root, branch, base)
     args = ["worktree", "add"]
     if have_branch:
         args += [str(path), branch]
@@ -125,7 +155,11 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
         wt.base_sha = rev(root, branch)
     wt.created = True
     if cfg.worktree.sync_before_start and have_branch:
-        sync(wt, cfg)
+        r = sync(wt, cfg)
+        if not r.ok:
+            wt.sync_note = _abandon_broken_sync(wt, r)
+    if base_note and not wt.sync_note:
+        wt.sync_note = base_note
     isolate_venv(root, path)
     wt.local_files = copy_local_files(root, path, cfg.worktree.local_files)
     return wt

@@ -44,11 +44,11 @@ def test_every_mapped_event_is_canonical_and_the_ladder_is_total(hid):
 
 
 @pytest.mark.parametrize("hid", C.COMMAND_HOOKED)
-def test_the_normalizer_and_emitter_named_resolve(hid):
+def test_the_field_map_and_emit_variant_resolve(hid):
     plan = hookio.plan_for(hid)
     assert plan is not None
-    assert plan.normalizer in hookio.NORMALIZERS
-    assert plan.emitter in hookio.EMITTERS
+    assert isinstance(plan.normalizer, hookio.FieldMap)
+    assert plan.emitter in hookio.EMIT_VARIANTS
 
 
 @pytest.mark.parametrize(("hid", "event", "fx"), C.all_fixtures())
@@ -56,9 +56,8 @@ def test_a_payload_fixture_normalizes_to_what_it_says(hid, event, fx):
     plan = hookio.plan_for(hid)
     got = hookio.normalize(plan.normalizer, event, hid, json.dumps(fx["stdin"]))
     assert not got.malformed
-    assert got.session_id == fx["expect"]["session_id"]
-    if "prompt" in fx["expect"]:
-        assert got.prompt == fx["expect"]["prompt"]
+    assert "session_id" in fx["expect"], (hid, event)
+    assert {k: getattr(got, k) for k in fx["expect"]} == fx["expect"]
 
 
 def test_every_fixture_says_whether_it_was_recorded_and_for_which_version():

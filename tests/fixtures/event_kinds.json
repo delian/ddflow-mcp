@@ -1,6 +1,22 @@
 {
  "format": 1,
  "kinds": {
+  "agent.onboarded": {
+   "fields": {
+    "agent": ["str"],
+    "artifacts": ["list"]
+   },
+   "v": 1
+  },
+  "agent.smoke": {
+   "fields": {
+    "agent": ["str"],
+    "attempts": ["list"],
+    "reason": ["str"],
+    "verdict": ["str"]
+   },
+   "v": 1
+  },
   "approval.granted": {
    "fields": {
     "digest": ["str"],
@@ -95,6 +111,65 @@
    },
    "v": 1
   },
+  "batch.culprit": {
+   "fields": {
+    "member": ["str"],
+    "runs": ["int"]
+   },
+   "v": 1
+  },
+  "batch.dissolved": {
+   "fields": {
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "batch.formed": {
+   "fields": {
+    "base": ["str"],
+    "members": ["list"],
+    "trigger": ["str"]
+   },
+   "v": 1
+  },
+  "batch.gate_finished": {
+   "fields": {
+    "elapsed_s": ["float", "int"],
+    "gate": ["str"],
+    "members": ["list"],
+    "outcome": ["str"],
+    "queue_wait_s": ["float", "int"],
+    "reason": ["str"],
+    "run": ["str"],
+    "tree_sha": ["str"]
+   },
+   "v": 1
+  },
+  "batch.gate_started": {
+   "fields": {
+    "command_digest": ["str"],
+    "gate": ["str"],
+    "run": ["str"],
+    "tree_sha": ["str"]
+   },
+   "v": 1
+  },
+  "batch.landed": {
+   "fields": {
+    "sha": ["str"]
+   },
+   "v": 1
+  },
+  "branch.synced": {
+   "fields": {
+    "base_sha": ["str"],
+    "commits": ["list"],
+    "gates_stale": ["list"],
+    "gates_valid": ["list"],
+    "relevant": ["int"]
+   },
+   "v": 1
+  },
   "bug.fixed": {
    "fields": {
     "changelog": ["dict"],
@@ -154,6 +229,12 @@
    },
    "v": 1
   },
+  "bug.updated": {
+   "fields": {
+    "fields": ["dict"]
+   },
+   "v": 1
+  },
   "cadence.ran": {
    "fields": {
     "evidence": ["dict"],
@@ -165,6 +246,7 @@
    "fields": {
     "checks": ["list"],
     "ok": ["bool"],
+    "output_log": ["str"],
     "sha": ["str"],
     "stage": ["str"],
     "status": ["str"]
@@ -214,6 +296,22 @@
    },
    "v": 1
   },
+  "decision.updated": {
+   "fields": {
+    "fields": ["dict"]
+   },
+   "v": 1
+  },
+  "def.acked": {
+   "fields": {
+    "by": ["str"],
+    "digest": ["str"],
+    "id": ["str"],
+    "kind": ["str"],
+    "provenance": ["dict"]
+   },
+   "v": 1
+  },
   "def.merged": {
    "fields": {
     "digest": ["str"],
@@ -222,7 +320,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -235,7 +334,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -247,7 +347,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "split_into": ["list"]
+    "split_into": ["list"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -259,7 +360,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -271,7 +373,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -470,6 +573,57 @@
    },
    "v": 1
   },
+  "lane.budget_stopped": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.budget_warned": {
+   "fields": {
+    "cap": ["float"],
+    "fraction": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.cap_unenforced": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "reason": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.ended": {
+   "fields": {
+    "class": ["str"],
+    "cost_usd": ["float", "null"],
+    "detail": ["str"],
+    "dropped": ["int"],
+    "events": ["int"],
+    "exit_code": ["int", "null"],
+    "exit_meaning": ["str"],
+    "harness": ["str"],
+    "item": ["str"],
+    "lane": ["str"],
+    "limit": ["str"],
+    "model": ["str"],
+    "reset": ["str"],
+    "route": ["str"],
+    "session": ["str"],
+    "skipped": ["int"],
+    "tokens": ["dict", "null"]
+   },
+   "v": 1
+  },
   "lane.released_for_gate": {
    "fields": {
     "author": ["str"],
@@ -565,6 +719,12 @@
    },
    "v": 1
   },
+  "lesson.updated": {
+   "fields": {
+    "fields": ["dict"]
+   },
+   "v": 1
+  },
   "link.recorded": {
    "fields": {
     "by": ["str"],
@@ -594,6 +754,39 @@
    "fields": {
     "event": ["str"],
     "reason": ["str"]
+   },
+   "v": 1
+  },
+  "memory.updated": {
+   "fields": {
+    "fields": ["dict"]
+   },
+   "v": 1
+  },
+  "merge.forced": {
+   "fields": {
+    "agent": ["str"],
+    "approval": ["dict"],
+    "sha": ["str"],
+    "unmet_gates": ["list"]
+   },
+   "v": 1
+  },
+  "merge.reconciled": {
+   "fields": {
+    "base": ["str"],
+    "files": ["list"],
+    "main": ["str"],
+    "unknown": ["bool"]
+   },
+   "v": 1
+  },
+  "path.moved": {
+   "fields": {
+    "how": ["str"],
+    "new": ["str"],
+    "old": ["str"],
+    "sha": ["str"]
    },
    "v": 1
   },
@@ -688,6 +881,18 @@
    },
    "v": 1
   },
+  "record.corrected": {
+   "fields": {
+    "digest_chars": ["int"],
+    "digest_new": ["bool"],
+    "digest_old": ["bool"],
+    "fields": ["dict"],
+    "kind": ["str"],
+    "min_chars": ["int"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
   "record.extended": {
    "fields": {
     "auto": ["bool"],
@@ -730,6 +935,12 @@
     "sources": ["list"],
     "tags": ["list"],
     "verdict": ["str"]
+   },
+   "v": 1
+  },
+  "research.updated": {
+   "fields": {
+    "fields": ["dict"]
    },
    "v": 1
   },
@@ -810,6 +1021,12 @@
     "implicit": ["bool"],
     "model": ["str"],
     "tool": ["str"]
+   },
+   "v": 1
+  },
+  "session.updated": {
+   "fields": {
+    "fields": ["dict"]
    },
    "v": 1
   },
@@ -952,6 +1169,26 @@
    },
    "v": 1
   },
+  "token.issued": {
+   "fields": {
+    "by": ["str"],
+    "expires_at": ["str"],
+    "id": ["str"],
+    "name": ["str"],
+    "role": ["str"],
+    "rotated_from": ["str"]
+   },
+   "v": 1
+  },
+  "token.revoked": {
+   "fields": {
+    "by": ["str"],
+    "id": ["str"],
+    "name": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
   "trigger.evaluated": {
    "fields": {
     "errors": ["list"],
@@ -1007,6 +1244,7 @@
     "borrowed": ["bool"],
     "branch": ["str"],
     "branch_head": ["str"],
+    "gates": ["dict"],
     "landed_after": ["str"],
     "landed_before": ["str"],
     "outside_globs": ["list"],

@@ -10,10 +10,12 @@ declared here.
 
 from __future__ import annotations
 
+from ...views.output_caps import from_args as _cap
 from ..registry import Command, Param, by_tool
 from ..startcost_texts import start_texts
 from ..tools._common import _AGENT_KEYS, _api, _configure_reported
 from ..vocabulary import sources
+from .capflags import capped
 
 
 def doctor_history_kwargs(a):
@@ -24,6 +26,7 @@ def doctor_history_kwargs(a):
     return {
         "accept_lost_events": bool(getattr(a, "accept_lost_events", False)),
         "accept_history": bool(getattr(a, "accept_history", False)),
+        "fix_stale_globs": bool(getattr(a, "fix_stale_globs", False)),
         "history": (
             str(getattr(a, "history_reason", "") or ""),
             str(getattr(a, "history_note", "") or ""),
@@ -63,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param("explain", type="boolean"),
             Param("filter", default=""),
+            Param("origin", type="boolean"),
             Param(
                 "set",
                 help="edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'",
@@ -70,10 +74,15 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "value",
-                help="the value, when --set is used; or `KEY VALUE` with no --set (ddflow config review.max_rounds 0 --local)",
+                help="the value, when --set is used; or `KEY VALUE` with no --set (ddflow config review.max_rounds 0 --local); or `defaults`, to print the packaged default.toml",
                 positional=True,
                 nargs="*",
                 default=[],
+            ),
+            Param(
+                "write",
+                type="boolean",
+                help="with `defaults`: regenerate the packaged default.toml in ddflow's own source tree",
             ),
             Param(
                 "append_toml",
@@ -119,9 +128,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("filter", help="Only show knobs whose name contains this.", mcp_only=True),
             Param(
+                "origin",
+                type="boolean",
+                help="With `explain=true`, add each knob's origin (the file and line the winning layer read it from), not only its layer name.",
+                mcp_only=True,
+            ),
+            Param(
                 "local",
                 type="boolean",
                 help="Write `set`/`toml` to the git-ignored .ddflow/local/config.toml instead of the committed config: for this machine's endpoints, hosts, key variables and sizing.",
+                mcp_only=True,
+            ),
+            Param(
+                "defaults",
+                type="boolean",
+                help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",
                 mcp_only=True,
             ),
         ),
@@ -155,6 +176,11 @@ COMMANDS: tuple[Command, ...] = (
                 "refresh_docs",
                 type="boolean",
                 help="rewrite ONLY the driver docs, the AGENTS.md/CLAUDE.md blocks and the agents' native rules from this ddflow's templates; leaves MCP launches, hooks and command files alone (what `doctor` points to when drivers lag)",
+            ),
+            Param(
+                "plan",
+                type="boolean",
+                help="with --refresh-docs: report what it would rewrite without writing anything (a diff/plan mode)",
             ),
         ),
     ),
@@ -337,19 +363,25 @@ COMMANDS: tuple[Command, ...] = (
         "unknown dependencies, orphaned worktrees, stale index.",
         kind="doctor",
         prose=True,
-        call=lambda repo, a, agent: _api().doctor(
+        call=lambda repo, a, agent: _cap(
             repo,
-            agent=agent,
-            parser=sources()[0],
-            tools=sources()[1],
-            start_texts=start_texts,
-            **doctor_history_kwargs(a),
+            _api().doctor(
+                repo,
+                agent=agent,
+                parser=sources()[0],
+                tools=sources()[1],
+                start_texts=start_texts,
+                **doctor_history_kwargs(a),
+            ),
+            "doctor",
+            a,
         ),
         # PROSE, as it has always been: a list of problems with advice attached is
         # what an operator and an agent both want, and `views/human.py` renders it once
         # for both.
         payload="text",
         params=(
+            *capped(False),
             Param(
                 "upgrade",
                 type="boolean",
@@ -366,6 +398,11 @@ COMMANDS: tuple[Command, ...] = (
                 "accept_history",
                 type="boolean",
                 help="Acknowledge history that cannot be mended in an append-only log (an event edited by a secret scrub, a Lamport clock regression): records the findings now open as accepted, with who and why (needs a reason). A person accepts directly; an agent passes approval=request, the person answers in chat, and the agent re-runs with the approval id. doctor then reports them as accepted notes; a changed or new finding is a PROBLEM again",
+            ),
+            Param(
+                "fix_stale_globs",
+                type="boolean",
+                help="rewrite the stale package glob of every unfinished item to its package path (a module that became a package left `x.py` globs covering none of the package's files), and retarget each live lease; B-stale-globs-after-split-wave",
             ),
             Param(
                 "history_reason",

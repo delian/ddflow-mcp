@@ -4,6 +4,8 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import math
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,17 +16,20 @@ from ...core import progress as PR
 from ...core import provenance as PV
 from ...core.budget import Budget, approx_tokens
 from ...core.measuring import is_measuring
+from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
 from ...services import gates as G
 from ...services import lanerelease as LR
+from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
+from ...services import unpushed as UNP
 from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
@@ -37,18 +42,33 @@ from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
 from .._base import _load
 from ..reporting import new_reports
+from ..reporting.waitcycles import wait_findings, wait_report
 from .heartbeat import _waiters
 from .planning import plan_for
 from .ready import DEFAULT_CHECK_RECOVERY, _unknown_phase
 
 
-def _waiting_on_you(repo: Path, held_ids: list[str]) -> str:
-    """The brief's section on who the agent holds up, "" when nobody waits."""
+def _waiting_on_you(repo: Path, st, cfg, held_ids: list[str]) -> str:
+    """The brief's section on who the agent holds up, "" when nobody waits.
+
+    Two registries feed it: the deliberate `ddflow wait` registrations (a live process),
+    and the standing `lease.waiting` records a refused widening left behind. The second is
+    the overtake: with ``[lease].wait_queue`` off, widening onto a file a standing waiter
+    asked for SUCCEEDS (there is no queue to jump), so the only trace is here -- the holder
+    must be told it just overtook that waiter, not shown a silent grant
+    (B-widen-over-standing-wait-silent)."""
+    now = time.time()
     lines = [
         f"- {w['agent']} has waited {clock.fmt_age(w['waiting_s'])} for the files {iid} holds"
         + (f" (for {w['item']})" if w["item"] else "")
         for iid in held_ids
         for w in _waiters(repo, iid)
+    ]
+    lines += [
+        f"- {w['holder']} has waited {clock.fmt_age(now - w['since'])} for the files {iid} "
+        f"holds" + (f" (for {w['item']})" if w["item"] else "")
+        for iid in held_ids
+        for w in WG.waiting_for(st, cfg, iid, now)
     ]
     if not lines:
         return ""
@@ -124,14 +144,17 @@ def _paused_block(st, cfg, item: str, me: str) -> str:
     return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0] + "\n\n"
 
 
-def _waits_block(st, cfg) -> str:
-    """The standing `lease.waiting` records (who waits for whom), "" when none."""
+def _waits_block(log, st, cfg) -> str:
+    """The standing `lease.waiting` records (who waits for whom), any deadlock or wait alarm
+    among them first, "" when none."""
     waits = WG.rows(st, cfg, time.time())
     if not waits:
         return ""
+    cycles, alarms = wait_report(log, st, cfg)
+    stuck = wait_findings(cycles, cfg, alarms)
     return (
         "\n\n## Waiting for files\n\n"
-        + "\n".join(f"- {WG.line(w)}" for w in waits)
+        + "\n".join(f"- {line}" for line in [*stuck, *map(WG.line, waits)])
         + (
             "\n\nDo not poll and do not hold files you do not need: a waiter that cannot get "
             "its files releases the globs others wait for, or reports a cycle."
@@ -291,10 +314,102 @@ def _sweep_finished(
     if is_measuring():
         return
     try:
-        if not dry_run:
+        if not dry_run and _sweep_due(repo, cfg):
+            _sweep_stamp(
+                repo
+            )  # the ATTEMPT is stamped: a sweep that raises is not retried per call
             CL.sweep_finished(repo, cfg, log, st, callers=callers)
     except Exception:
         pass
+
+
+def _sweep_stamp_path(repo: Path) -> Path:
+    return Path(repo) / ".ddflow" / "local" / "sweep-finished.last"
+
+
+def _sweep_due(repo: Path, cfg, *, now: float | None = None) -> bool:
+    """Is it time for the brief to sweep? At most once per ``worktree.sweep_interval_s``
+    (PS-git-batch: the sweep dropped 96 branches in 17 s on every brief). The time of the last
+    ATTEMPTED sweep is a derived, local stamp (``.ddflow/local/sweep-finished.last``), written
+    before the sweep so one that raises (an expensive failing sweep) is retried after the
+    interval, not on every brief; losing the stamp costs one early sweep. Interval 0 sweeps on every brief, as before."""
+    every = cfg.worktree.sweep_interval_s
+    now = time.time() if now is None else now
+    if every <= 0:
+        return True
+    try:
+        last = float(_sweep_stamp_path(repo).read_text().strip())
+    except (OSError, ValueError):
+        return True  # no stamp, or a torn one: sweep now
+    return not math.isfinite(last) or now - last >= every  # "nan" is a torn stamp too
+
+
+def _sweep_stamp(repo: Path) -> None:
+    stamp = _sweep_stamp_path(repo)
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        fsio.replace_text(stamp, f"{time.time()}\n", fsync=False)
+    except OSError:
+        pass  # a stamp that cannot be written only means the next brief sweeps too
+
+
+def _under_resume(text: str, reports_block: str, contest_text: str, undecided: str) -> str:
+    """``text`` with the leading blocks under the RESUME slice: the new-reports, contest and
+    Open-workflow-choices blocks go right before the one `# ddflow brief` heading the view
+    emits, not above the slice, so a restarted session still sees recoverable work first
+    (B-brief-choices-above-resume). The insertion is anchored to the last exact
+    `# ddflow brief` line OUTSIDE a code fence, not the first `# ddflow brief` prefix -- a
+    `## ddflow brief` inside RESUME, a fenced `# ddflow brief`, or a line that only starts
+    with it would otherwise match -- and Review feedback is prepended later."""
+    lead = reports_block + contest_text + (undecided + "\n" if undecided else "")
+    if not lead:
+        return text
+    head = "# ddflow brief"
+    at = _last_heading_line(text, head)
+    if at < 0:
+        return lead + text  # no exact H1 line (or it is the first line): keep the blocks
+    return text[:at] + lead + text[at:]
+
+
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?![^`]*`)|~{3,})")
+
+
+def _fence_closes(line: str, open_marker: str) -> bool:
+    """True when ``line`` closes a fence opened by ``open_marker`` (same char, at least as
+    long -- a shorter same-char line inside a longer fence is content, not a close)."""
+    ch = open_marker[0]
+    m = re.match(r"^ {0,3}(" + re.escape(ch) + r"{3,})\s*$", line)
+    return bool(m) and len(m.group(1)) >= len(open_marker)
+
+
+def _last_heading_line(text: str, head: str) -> int:
+    """Offset of the LAST exact ``head`` line that is not inside a Markdown code fence.
+
+    The view emits ONE `# ddflow brief` H1 as its own line (briefing.head), after any
+    RESUME slice. A RESUME-quoted or fenced `# ddflow brief` above OR below the H1 is
+    body text, not the anchor -- ``rfind`` on the raw line let a Work-note example whose
+    code block repeats the heading after the H1 steal the anchor (grok + deepseek critic),
+    and a line that only STARTS with it (a `# ddflow brief ...` note) is not the H1.
+    Fences are tracked the way Markdown delimits them: ``` and ~~~ both delimit, and a
+    fence closes only on a same-char fence at least as long, so a shorter fence line
+    inside a longer fence is content. A fence is indented at most three spaces; a
+    backtick opener whose info string contains a backtick is not a fence (a tilde
+    opener takes any info string).
+    """
+    at = -1
+    fence: str | None = None
+    i = 0
+    for line in text.split("\n"):
+        if fence is None:
+            m = _FENCE_OPEN.match(line)
+            if m is not None:
+                fence = m.group(1)
+            elif line == head:
+                at = i
+        elif _fence_closes(line, fence):
+            fence = None
+        i += len(line) + 1
+    return at
 
 
 def brief(
@@ -360,7 +475,7 @@ def brief(
             rules = f"See `{candidate}` (loaded separately by your agent)."
             break
 
-    recovery = L.scan(log, cfg, repo, state=loaded) if check_recovery else []
+    recovery = L.scan(log, cfg, repo, state=loaded, view=True) if check_recovery else []
     live = sorted(
         (m for m in st.memories.values() if m.live),
         key=lambda m: (m.origin_at or m.at, m.at),
@@ -412,18 +527,22 @@ def brief(
         reserve=render_md._approx_tokens(prepended) if prepended else 0,
         agent=log.agent_id,
     )
-    if undecided:
-        text = undecided + "\n" + text
-    text = reports_block + contest_text + text
+    text = _under_resume(text, reports_block, contest_text, undecided)
     if p.finished:  # B28268eba1a: else only `doctor` ever said a phase was done
         text += "\n## Finished phases to close\n" + p.close_note() + "\n"
-    text += _waiting_on_you(repo, held_ids)
-    text += _waits_block(st, cfg)
+    text += _waiting_on_you(repo, st, cfg, held_ids)
+    text += _waits_block(log, st, cfg)
     text += _queue_block(repo, st, cfg)
+    text += UNP.block(repo, st, cfg)
     text += _progress_block(log, cfg, st, held_ids)
 
     if line := export_select.brief_line(st, cfg):  # an agent-enabled document nobody has seen
         text += "\n" + line
+    # The lane-rotation hint (TE-context-caps): fire the same advice doctor/health carries
+    # here, for the lane's wake brief, the moment an agent's measured context passes the
+    # threshold (silent while it is unknown -- B-gap-spend is the feed).
+    if hint := LROT2.brief_hint(cfg):
+        text += "\n" + hint
     text += _operator_lines(st)
     if notice := _upgrade_notices(repo, log, cfg, st, agent):
         text = notice + "\n\n" + text

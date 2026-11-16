@@ -1,0 +1,71 @@
+# Event kinds
+
+Every event kind ddflow folds is a `[[kind]]` table in `ddflow/templates/events/<owner>.toml` —
+one file per OWNER (the subsystem that writes and folds the kinds). A new kind is **one new file
+(or one new table)** plus its handler in `core/model.py`: the registry discovers it by a sorted scan
+of the owner files (`core/eventkinds.py` → `load_dir`, sorted owner files, a duplicate kind name
+raises), and the surfaces that used to be hand-kept DATA lists are DERIVED from those declarations
+(so none of the shared DATA files below is edited — the handler is the one code edit):
+
+- `EVENT_KINDS` — the registry itself (`core.eventkinds.EVENT_KINDS`);
+- `tests/fixtures/event_kinds.json` — the field-schema snapshot, from each kind's `fields`;
+- `core/redact/log.py` `LOG_TEXT_FIELDS` / `LOG_VERBATIM_FIELDS` — from each kind's `text` / `lookup`;
+- `tests/test_coherence_coverage.py` `CHECKED` / `coherence_exempt` `EXEMPT` — from each kind's
+  `checked` / `exempt`.
+
+## The `[[kind]]` schema
+
+```toml
+[[kind]]
+name = "lease.waiting"
+doc = "Who waits for which files and why."        # one trimmed line, one full sentence, no |
+retention = "keep"                                # optional: keep (default) or compact
+v = 1                                             # optional: equals `core.upcasters`'
+fields = { holder = ["str"], on = ["list"], reason = ["str"] }  # each field's observed JSON types
+text = ["reason"]                                 # free-text fields: redacted on the committed log
+lookup = { holder = "an agent id compared" }     # a field looked up or compared, and why
+checked = "items.task_add"                        # OR exempt = "why the kind files no checkable text"
+```
+
+`checked` and `exempt` are mutually exclusive; every kind the fold handles is one or the other,
+except the `gate.<outcome>` RECORD kinds, which are exempt as a family by name. `text` and `lookup`
+fields are members of `fields` (the example's `reason` is declared in `fields` above).
+
+## New-kind recipe
+
+1. `scripts/event_kind.py add <kind> --why "What it records." --field ... --text ... --lookup ...
+   --checked ...` (or `--exempt ...`) writes the `[[kind]]` table to the owner file AND the upgrade
+   fragment — nothing else declares the kind: the fixture, the redaction tables and the coherence
+   classification derive from this table. (Hand-writing the table instead also means hand-writing
+   the `unreleased/event_kind_added.<kind>.toml` fragment — `add` refuses a kind that already
+   declares itself.)
+2. Write the handler in `core/model.py` `HANDLERS` (code only you can write).
+
+The contract is pinned by `tests/test_event_kind_discovery.py`: the fixture, the redaction tables
+and the classification regenerate from the declarations byte-identically, and a throwaway kind in a
+temp dir is discovered without editing the former shared files.
+
+## Lane run records
+
+`ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
+`services/lanes/ended.py`) declares the records of a launched lane's run:
+
+- `lane.ended` — one record per run end, written through `Launched.end_record` /
+  `ended.record` (off with `[lanes] end_record = false`). No supervisor loop calls it yet
+  (`AD-launch-handle-guard`), so today a run that ends records nothing until one does. Payload: `lane`, `item` (also the event subject, so `ddflow
+  metrics swarm` sums `cost_usd` per item), `harness`, `model`, `route`, `class`, `exit_code`
+  and `exit_meaning`, `limit` and `reset`, `session`, `tokens`, `cost_usd`, and the counters
+  `events`, `skipped`, `dropped`. `exit_code`, `tokens` and `cost_usd` are null when the lane
+  reported none: unavailable is never 0.
+- `lane.budget_warned`, `lane.budget_stopped`, `lane.cap_unenforced` — the records the runtime
+  budget stop (`services/lanes/budgetstop.py`) hands its `record` callback.
+
+The `class` is a closed vocabulary (`ended.CLASSES`): `ok`, `launch_failed` (binary or key
+missing), `refused` (admission said no), `auth`, `quota_limit` (limit and reset text kept),
+`model_unavailable` (an error event matching `[lanes] end_model_patterns`, e.g. a 404), `crash`,
+`idle_timeout`, `lease_lost`, `budget_stopped`, `permission_stall`, `operator_stopped`,
+`no_result` (exit 0 with no settled event) and `unchecked` (the end could not be read). The
+supervisor-only classes arrive as `signals` to `ended.classify`; the rest come from the status.
+`ddflow lanes` shows `stopped (<class>)` instead of "reason unknown" and `ddflow lanes advise`
+maps the class to the move; `ddflow lanes ended` (MCP `ddflow_lanes`, `view=ended`) lists the
+records, newest first.

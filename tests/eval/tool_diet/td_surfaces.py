@@ -7,6 +7,7 @@ from typing import Any
 
 from ddflow.surfaces.registry import properties_schema
 from ddflow.surfaces.tools import TOOLS, families, family_schema
+from ddflow.surfaces.tools.rare import RARE_TOOLS
 
 SURFACES = ("flat", "families", "families_hint")
 
@@ -52,13 +53,23 @@ def hinted_family_tools() -> list[dict[str, Any]]:
             continue
         params = json.loads(json.dumps(fn["function"]["parameters"]))
         used: dict[str, list[str]] = {}
+        owners: dict[str, set[str]] = {}
         needs = []
         for act, tool in fam.members.items():
             for arg in family_schema.member_props(tool):
-                used.setdefault("op" if arg == "action" else arg, []).append(act)
+                key = "op" if arg == "action" else arg
+                used.setdefault(key, []).append(act)
+                owners.setdefault(key, set()).add(tool)
             req = family_schema._requires(tool)  # already by the family's names (op)
             needs.append(f"{act}: {', '.join(req) if req else 'nothing'}")
         for arg, acts in used.items():
+            if arg not in params["properties"]:
+                # Only a rare tool's optional argument may be left out of the union
+                # (`[mcp].rare_tools`); any other missing argument is a malformed family.
+                assert arg != "op" and owners[arg] <= RARE_TOOLS, (
+                    f"{name}: {arg} is missing from the union"
+                )
+                continue
             prop = params["properties"][arg]
             if len(acts) < len(fam.members):
                 prop["description"] = f"[{','.join(acts)}] " + prop.get("description", "")
@@ -78,6 +89,16 @@ def size(tools: list[dict[str, Any]]) -> int:
     return len(json.dumps(tools, separators=(",", ":")).encode())
 
 
+def _member_problem(name: str, args: dict[str, Any]) -> str:
+    """The server-side check of a call on member tool ``name``, against the family that serves
+    it (the engine's own check is per family: an argument any action advertises is known)."""
+    family = next(
+        (f for f in families.FAMILIES.values() if name in f.actions().values()),
+        families.Family(name, {name: name}, {}, True),
+    )
+    return family_schema._problem(family_schema.Routed(name, args, name), family)
+
+
 def resolve(surface: str, name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
     """``(member tool, its arguments, an error)`` for a call on ``surface``.
 
@@ -88,7 +109,7 @@ def resolve(surface: str, name: str, args: dict[str, Any]) -> tuple[str, dict[st
     if surface == "flat":
         if name not in TOOLS:
             return "", args, f"unknown tool {name}"
-        return name, args, family_schema._problem(family_schema.Routed(name, args, name))
+        return name, args, _member_problem(name, args)
     routed = family_schema.route(name, args)
     if isinstance(routed, str):
         return "", args, routed
@@ -97,4 +118,4 @@ def resolve(surface: str, name: str, args: dict[str, Any]) -> tuple[str, dict[st
     shown = {f["function"]["name"] for f in family_tools()}
     if name not in shown:
         return "", args, f"{name} is not on this surface"
-    return name, args, family_schema._problem(family_schema.Routed(name, args, name))
+    return name, args, _member_problem(name, args)

@@ -35,6 +35,13 @@ INFRASTRUCTURE: dict[str, int] = {
     "ddflow/services/actors.py:_role": 1,  # resolves an identity to a role for the ask engine
     "ddflow/api/surf_setup.py:reviewer_agent_marker": 1,
     "ddflow/services/approvals/answer.py:why_not_a_person": 1,  # the answer verbs' early refusal  # a shim over reviewer_trust
+    # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
+    # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
+    "ddflow/api/lifecycle/merge.py:merge": 1,
+    # `output_budget.is_agent` reads the harness marker only to choose the OUTPUT form (bounded
+    # for an agent, whole for a person); it refuses nothing and gates no verb.
+    "ddflow/services/output_budget.py:apply": 1,
+    "ddflow/services/output_budget.py:wants_bounded": 1,
 }
 
 #: Marker calls per enclosing function ("module:function" -> number of AST `Call` nodes naming
@@ -43,28 +50,35 @@ INFRASTRUCTURE: dict[str, int] = {
 #: this map, so the test fails until the author decides which verb it gates and amends the row
 #: that names the function in `Site.functions`.
 MARKER_CALLS: dict[str, int] = {
-    "ddflow/api/gates.py:_agent_skip_refusal": 1,
-    "ddflow/api/gates.py:record": 1,
+    "ddflow/api/gates/_vet.py:_agent_skip_refusal": 1,
+    "ddflow/api/gates/_run.py:record": 1,
     "ddflow/services/grants.py:_agent_approval": 1,
     "ddflow/api/chore.py:chore_approve": 1,
     "ddflow/api/lifecycle/claim.py:_claim_by_approval": 1,
     "ddflow/api/lifecycle/claim.py:_agent_marker_of": 1,
+    "ddflow/api/lifecycle/heartbeat.py:release": 1,
     "ddflow/api/lifecycle/complete/approval.py:_approved_force": 1,
     "ddflow/api/lifecycle/complete/approval.py:_person_force": 1,
     "ddflow/api/lifecycle/complete/approval.py:_ask_hint": 1,
+    "ddflow/services/merge_force.py:authorise": 1,
     "ddflow/services/phase_complete.py:complete_phase": 1,
+    "ddflow/api/record_correct.py:_permission": 1,
     "ddflow/services/gate_accept.py:approve": 1,
     "ddflow/services/approval.py:grant": 1,  # approve.partial and chore.approve share it
     "ddflow/services/reviewer_trust.py:approve": 1,
+    "ddflow/services/auth.py:_person": 1,
     "ddflow/services/export/select.py:_is_agent": 1,  # the wrapper
     "ddflow/services/export/select.py:enable": 1,
     "ddflow/services/export/select.py:disable": 1,
     "ddflow/services/export/select.py:acknowledge": 1,
     "ddflow/services/export/select.py:gate_force": 1,
+    "ddflow/api/review/scope.py:_review_force": 1,
     "ddflow/services/approvals/relayed.py:gate": 1,  # upgrade.self and plan.confirm
     "ddflow/surfaces/commands/review.py:_reviewers_add": 1,
-    "ddflow/api/setup.py:configure": 1,
+    "ddflow/api/setup/config.py:configure": 1,
     "ddflow/api/pin_files.py:_regenerate_approval": 1,
+    "ddflow/api/pin_files.py:_regenerate_tail": 1,  # routes an agent's regenerate to the approval
+    "ddflow/services/leases/claim.py:_take_over": 1,  # names the claim take-over route owed
     "ddflow/services/repairs/accepted.py:gate": 1,
 }
 
@@ -96,7 +110,7 @@ SITES: tuple[Site, ...] = (
         T2,
         L1,
         "the failed review outcome and its unresolved findings",
-        ("ddflow/api/gates.py:_agent_skip_refusal", "ddflow/api/gates.py:record"),
+        ("ddflow/api/gates/_vet.py:_agent_skip_refusal", "ddflow/api/gates/_run.py:record"),
         "ddflow gate skip <id> <gate> --reason ...",
     ),
     Site(
@@ -107,6 +121,20 @@ SITES: tuple[Site, ...] = (
         "the item, the grant kind and count, and the grants already recorded",
         ("ddflow/services/grants.py:_agent_approval",),
         "ddflow grant add ...",
+    ),
+    # Relay the channel-consent grant (channels.grant_consent) so `approvals ask`/`attest` can offer it.
+    Site(
+        "channel.consent",
+        "A",
+        T2,
+        L1,
+        "the channel kind and its consent digest (once per kind, D7e0d117ba5)",
+        (),  # no marker call here: the refusal lives in approval.grant, which this relays to
+        "ddflow approvals consent <kind> --reason ...",
+        anchor=(
+            "ddflow/services/ask/channels.py",
+            "A person consents to one kind of network channel",
+        ),
     ),
     Site(
         "approve.partial",
@@ -145,6 +173,15 @@ SITES: tuple[Site, ...] = (
         "ddflow reviewers approve <name>",
     ),
     Site(
+        "token.manage",
+        "A",
+        T3,
+        L4,
+        "the client name and role of the credential minted, rotated or revoked",
+        ("ddflow/services/auth.py:_person",),
+        "ddflow pair <name> --role <role>",
+    ),
+    Site(
         "export.ack",
         "A",
         T2,
@@ -157,20 +194,11 @@ SITES: tuple[Site, ...] = (
         "ddflow export ack --approval ID",
     ),
     Site(
-        "export.lock",
-        "A",
-        T2,
-        L1,
-        "the document being vetoed (an agent's disable --lock)",
-        ("ddflow/services/export/select.py:disable",),
-        "ddflow export disable <doc> --lock --approval ID",
-    ),
-    Site(
         "export.unlock",
         "A",
         T2,
         L1,
-        "the operator's lock on the document an agent enables again",
+        "the operator's lock (or another agent's) on the document an agent enables again",
         ("ddflow/services/export/select.py:enable",),
         "ddflow export enable <doc> --approval ID",
     ),
@@ -217,7 +245,7 @@ SITES: tuple[Site, ...] = (
         T2,
         L1,
         "the key, the value and the layer this edit writes",
-        ("ddflow/api/setup.py:configure",),
+        ("ddflow/api/setup/config.py:configure",),
         "ddflow config <key> <value> [--local] --approval request|ID",
     ),
     Site(
@@ -226,7 +254,10 @@ SITES: tuple[Site, ...] = (
         T2,
         L1,
         "the pin files as recorded before the re-record",
-        ("ddflow/api/pin_files.py:_regenerate_approval",),
+        (
+            "ddflow/api/pin_files.py:_regenerate_approval",
+            "ddflow/api/pin_files.py:_regenerate_tail",
+        ),
         "ddflow pins regenerate [--only NAME] --approval request|ID",
     ),
     Site(
@@ -266,6 +297,7 @@ SITES: tuple[Site, ...] = (
         (
             "ddflow/api/lifecycle/claim.py:_claim_by_approval",
             "ddflow/api/lifecycle/claim.py:_agent_marker_of",
+            "ddflow/services/leases/claim.py:_take_over",
         ),
         "ddflow claim <id> --approval request|ID",
     ),
@@ -283,6 +315,24 @@ SITES: tuple[Site, ...] = (
         "ddflow complete <id> --approval request|ID",
     ),
     Site(
+        "merge.force",
+        "C",
+        T2,
+        L1,
+        "the item and the exact required gates left unsettled (never a failed review or ci gate)",
+        ("ddflow/services/merge_force.py:authorise",),
+        "ddflow merge <id> --force --approval request|ID",
+    ),
+    Site(
+        "release.force",
+        "C",
+        T2,
+        L1,
+        "the item and who holds its lease",
+        ("ddflow/api/lifecycle/heartbeat.py:release",),
+        "ddflow release <id> --force --reason ...",
+    ),
+    Site(
         "phase.complete",
         "C",
         T2,
@@ -290,6 +340,24 @@ SITES: tuple[Site, ...] = (
         "the phase and the settled state of every task under it",
         ("ddflow/services/phase_complete.py:complete_phase",),
         "ddflow phase complete <id> --approval request|ID",
+    ),
+    Site(
+        "record.correct",
+        "C",
+        T2,
+        L1,
+        "the record, the fields replaced, the reason and the new text (for --secret only its length and the choice, so the ask never carries a digest of a possible secret)",
+        ("ddflow/api/record_correct.py:_permission",),
+        "ddflow correct <id> --field NAME --text TEXT --reason WHY --approval request|ID",
+    ),
+    Site(
+        "review.force",
+        "C",
+        T2,
+        L1,
+        "the item, the gate and the review rounds already spent (lifting the review-round budget belongs to the operator)",
+        ("ddflow/api/review/scope.py:_review_force",),
+        "ddflow review <id> --gate G --force --reason ... --approval request|ID",
     ),
 )
 
@@ -303,6 +371,10 @@ TERMINAL_ONLY: dict[str, str] = {
     "ddflow/services/reviewer_trust.py:write": (
         "T3: a command reviewer runs any program and can print any verdict, so only a person "
         "adds one; over chat it would let whoever types into the session run code"
+    ),
+    "ddflow/services/auth.py:_person": (
+        "T3: minting or ending a credential prints or relies on a secret, and a token that "
+        "passed through chat sits in an agent's context and transcript (P-remote.auth)"
     ),
 }
 

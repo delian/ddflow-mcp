@@ -154,9 +154,13 @@ def test_an_empty_event_log_agent_falls_past_the_env_var_to_the_derived_id(adopt
 
 
 def test_the_shard_name_sanitises_by_isalnum_which_accepts_unicode(adopted):
-    assert EventLog(adopted, "a b/c").shard.name == "a_b_c.jsonl"
+    # a character the filter replaces is kept readable but the name carries a digest of the whole
+    # id (Bc598dc2d6a), so `a b/c` and `a_b_c` are two shards; an id the filter leaves alone
+    # (letters of any script, digits, . _ -) keeps its name, so old logs replay in place
+    assert EventLog(adopted, "a b/c").shard.name.startswith("a_b_c~")
+    assert EventLog(adopted, "a b/c").shard.name != EventLog(adopted, "a_b_c").shard.name
     assert EventLog(adopted, "é-1").shard.name == "é-1.jsonl"
-    assert EventLog(adopted, "x:y").shard.name == "x_y.jsonl"
+    assert EventLog(adopted, "x:y").shard.name.startswith("x_y~")
 
 
 # -- the CLI Ctx: --agent, DDFLOW_AGENT, the harness declaration ------------------------
@@ -460,7 +464,10 @@ def test_only_services_identity_defines_or_reads_the_agent_marker():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     reexports = {"services/approval.py", "services/reviewer_trust.py"}
     for token, allowed in (
-        ("CLAUDECODE", {"services/identity.py"}),
+        # `config_sections/bugs.py` names the variable only as a pattern in `[bugs].repro_env`,
+        # the list of variables a reproduction bundle RECORDS (B6307b787dd): data about the
+        # environment, not a read of the agent marker, so it is no second copy of the rule.
+        ("CLAUDECODE", {"services/identity.py", "config_sections/bugs.py"}),
         ("def agent_marker", {"services/identity.py"}),
         ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
     ):

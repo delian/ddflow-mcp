@@ -15,7 +15,7 @@ from ...core import outcome as O
 from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
-from ...core.schedule import needs_tree
+from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import choices as CHO
@@ -25,6 +25,7 @@ from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
+from ...services import reprobundle as RB
 from ...services import tree_bin as TB
 from ...services import waiting as WG
 from ...services.approvals import consume as CN
@@ -32,11 +33,12 @@ from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import missing_globs
+from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
+    _bring_local_files,
     _in_leased_tree,
     _is_items_tree,
     _recorded_tree,
@@ -45,6 +47,54 @@ from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` re
     callers_tree,
 )
 from .planning import alternatives_offer
+from .sync import note_on_claim
+
+
+def _merged_by(events, item: str) -> str:
+    """The agent that most recently merged ``item``, "" if none.
+
+    `worktree.merged` is the one record of a landing, and its event agent is who ran it. A
+    re-claim of an item it did NOT merge is not a rework that merger asked for; the merger's
+    own re-claim is (B-merged-uncompleted-claimable).
+    """
+    merger = ""
+    for ev in events:
+        if ev.kind == "worktree.merged" and ev.subject == item and ev.agent:
+            merger = ev.agent
+    return merger
+
+
+def _state_refusal(log, claimed, events, item: str, force: bool) -> O.Outcome | None:
+    """The early refusal of a claim of ``item`` -- in review, or merged-but-uncompleted and
+    by a different agent -- or None.
+
+    Both are "there is nothing for a claimer to do, however it got here": review has its
+    reviewers, and a merged item not yet completed is the merge -> complete gap, where a
+    second lane's re-claim would run `item.reworked` and clear the merger's gates
+    (B-merged-uncompleted-claimable). ``--force`` (a deliberate rework) and the merger's own
+    re-claim (also a rework, `_reopen_stale_merge` below) are not refused.
+    """
+    if claimed is None or force:
+        return None
+    if claimed.state == REVIEW:
+        return O.refused(
+            "item.claimed",
+            f"{item} is in review ({claimed.pr.url if claimed.pr else 'its request'}); the "
+            f"reviewers have it. `ddflow pr sync` brings it back if they request changes. "
+            f"--force to take it back anyway.",
+            id=item,
+            alternatives=[],
+        )
+    if claimed.merged_sha and not claimed.terminal and log.agent_id != _merged_by(events, item):
+        return O.refused(
+            "item.claimed",
+            f"{item} is merged ({claimed.merged_sha[:12]}) but not completed; it is not "
+            f"fresh work for another agent to claim. `ddflow complete {item}` records it "
+            f"(needs no lease). Re-claim as the merged lane, or `--force`, to rework it.",
+            id=item,
+            alternatives=[],
+        )
+    return None
 
 
 def _reopen_stale_merge(log, claimed, item: str) -> dict[str, str]:
@@ -77,17 +127,6 @@ def _undo_claim(log, item: str, held_before: bool, note: str) -> None:
     """
     if not held_before:
         L.release(log, item, note=note)
-
-
-def _bring_local_files(repo: Path, cfg, wt: W.Worktree | None) -> None:
-    """`[worktree].local_files` into the tree a claim bound, however it was bound.
-
-    Not only `W.create`'s tree: an adopted harness tree and the item's own tree rebound
-    on a re-claim are checkouts too, missing the same git-ignored files (bug
-    B41902e229d). The copy never overwrites, so a second pass over a tree is harmless.
-    """
-    if wt is not None and not wt.local_files:
-        wt.local_files = W.copy_local_files(repo, wt.path, cfg.worktree.local_files)
 
 
 class _Bound(NamedTuple):
@@ -124,9 +163,50 @@ def claim(  # noqa: PLR0913 -- the door's own flags
     }  # fmt: skip
     force = force and not _agent_marker_of(agent)  # B49fa10bbb1: an agent's route is --approval
     out = _claim_once(repo, item, note=note, force=force, **kw)
-    if force or out.exit != O.REFUSED or "--force" not in (out.reason or ""):
+    if force or out.exit != O.REFUSED or not _names_claim_override(out.reason or ""):
         return out
     return _claim_by_approval(repo, item, out, approval, note, kw)
+
+
+def _names_claim_override(reason: str) -> bool:
+    """Whether a claim refusal names a route the approval gate can stand in for a person's
+    `--force`: that flag itself, or an agent's `--approval request` (`_take_over` names the
+    agent's route, never `--force`, which `claim()` drops for an agent). Before the second
+    marker, a claim refused only for a foreign expired lease -- whose refusal names
+    `--approval request` -- was swallowed: the request returned exit 3 with nothing filed
+    (Be62e44611e)."""
+    return "--force" in reason or "--approval request" in reason
+
+
+def _correct_stale_package_globs(
+    repo: Path, want: list[str] | None, claimed: Any
+) -> tuple[list[str] | None, list[str]]:
+    """The globs a claim is about to lease, with each stale package glob corrected, and one
+    sentence per correction (B-stale-globs-after-split-wave).
+
+    A module split into a package leaves open items declaring ``x.py`` where ``x/`` now is;
+    a lease on ``x.py`` covers none of the package's files, so overlaps with another task
+    editing those files go unseen. Claim corrects such a glob on the way in -- the lease and
+    the item both take the package path -- instead of leasing a path that protects nothing.
+    ``want`` is unchanged when nothing is stale; a git listing that could not run returns a
+    note saying the check could not run (a check that could not run is said, never read as
+    "nothing to correct").
+    """
+    globs = want if want is not None else list(claimed.globs if claimed is not None else [])
+    if not any(g.endswith(".py") for g in globs):
+        return want, []
+    tracked = W.git_paths(repo, "ls-tree", "-r", "--name-only", W.default_branch(repo))
+    if tracked is None:
+        return want, ["stale package globs not checked: git could not list the tracked files"]
+    stale = stale_package_globs(globs, tracked)
+    if not stale:
+        return want, []
+    fixed = dict(stale)
+    corrected = [fixed.get(g, g) for g in globs]
+    return corrected, [
+        f"{g!r} names the package {pkg} (its module was split into one); claimed as {pkg}"
+        for g, pkg in stale
+    ]
 
 
 def _agent_marker_of(agent: str) -> str:
@@ -144,6 +224,36 @@ def _claim_by_approval(repo: Path, item: str, refused: O.Outcome, approval: str,
         json.dumps({"state": it.state if it else "", "holder": lease.holder if lease else ""})
     )
     canon = Canon(verb="claim.force", agent=log.agent_id, item=item, state=state)
+    if approval and approval != CN.REQUEST:
+        # A real approval id: VALIDATE it but do NOT spend it yet (B6365c86730). The forced
+        # claim may still refuse (a live lease overlap `--force` cannot break), and that refusal
+        # must not spend the operator's single-use approval -- the use is recorded only once the
+        # claim has actually landed.
+        decision = CN.check(log, canon, approval, cfg=cfg)
+        if not decision.ok:
+            return O.refused(
+                "item.claimed", f"{refused.reason}\n{decision.message}", id=item, alternatives=[]
+            )
+        stamp = decision.stamp
+        why = f"{note} [operator approval {stamp['ask']} by {stamp['approved_by']} via {stamp['via']}]"
+        out = _claim_once(repo, item, note=why.strip(), force=True, **kw)
+        if not out.ok:
+            return O.refused(
+                "item.claimed",
+                f"{out.reason}\nrefusing: the operator approval {stamp['ask']} was NOT consumed "
+                "(the forced claim still refused); run again once it can land.",
+                id=item,
+                alternatives=[],
+            )
+        spent = CN.spend(log, canon, approval, cfg=cfg)
+        if not spent.ok:
+            # `check` validated this answer moments ago against this same pre-claim canon, so this
+            # cannot fail in practice; a spend that does fail (a TTL lapse, a concurrent identical
+            # spend) is surfaced in the answer rather than silently dropping the use.
+            out.data["approval_not_consumed"] = spent.message
+        return out
+    # No id (a steering refusal, or a standing rule may answer) or `--approval request` files the
+    # request: exactly the operator_gate path, whose standing-rule stamp may still auto-approve.
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval, auto=False)
     if not decision.ok:
         return O.refused(
@@ -182,17 +292,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     no_worktree = no_worktree or (
         claimed is not None and not needs_tree(claimed)
     )  # `no-worktree` tag
-    if claimed is not None and claimed.state == REVIEW and not force:
-        # Claiming it would let a push ride into the request its reviewers already
-        # judged -- and while it ran, `pr sync` would stop watching the request at all.
-        return O.refused(
-            "item.claimed",
-            f"{item} is in review ({claimed.pr.url if claimed.pr else 'its request'}); the "
-            f"reviewers have it. `ddflow pr sync` brings it back if they request changes. "
-            f"--force to take it back anyway.",
-            id=item,
-            alternatives=[],
-        )
+    if (refused := _state_refusal(log, claimed, events, item, force)) is not None:
+        return refused
     # One reader for every surface: a repeated flag's values, or a JSON array sent as one
     # string over MCP, read whole -- split on commas it was refused as mangled.
     want = GS.parse(globs) or None
@@ -204,6 +305,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     prior, held_before = _prior_lease(st, cfg, item, log.agent_id)
     if held_before:
         want = _widened(want, prior, claimed)
+    want, stale_notes = _correct_stale_package_globs(repo, want, claimed)
     early, notes = _early_refusal(
         repo, cfg, events, st, item, want, log.agent_id, force=force, held_before=held_before
     )
@@ -221,6 +323,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         note,
         force,
         resources,
+        agent,
         queue,
         {"break_lease": break_lease, "broke": broke},
     )
@@ -233,6 +336,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return bound
     wt = bound.wt
     _bring_local_files(repo, cfg, wt)
+    note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
         PM.ensure_driver(Path(wt.path), cfg)
     log.append("item.started", item, {})
@@ -242,11 +346,23 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
+    # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
+    # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
+    # `out.data["item"]` is the item actually claimed (the fix task; `claim <bug id>` resolves
+    # to it in the surface before `_claim_once`), the same value the old surface hook used.
+    out = RB.lead_with(out, repo, events, out.data["item"])
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
     out.data.update(_reopen_stale_merge(log, claimed, item))
-    if warned := missing_globs(repo, cfg, lz.globs):
+    # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
+    # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
+    # branch but missing (or moved) on main warns that it does not exist
+    # (B-claim-glob-warning-ignores-item-tree).
+    stand = Path(wt.path) if wt is not None else repo
+    warned = [*missing_globs(stand, cfg, lz.globs), *hot_file_warnings(cfg, lz.globs), *stale_notes]
+    if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
     out.data.update(_paused_fields(target_item))
@@ -300,12 +416,25 @@ def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, 
         # (Bb3cb64444e: ten --globs flags recorded none, and nothing said so).
         globs=list(lz.globs),
         broke=broke,
+        sync_warn=wt.sync_note if wt else "",
         tree=_tree_choice(cfg, bound),
     )
 
 
 def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
-    repo: Path, log, cfg, st, item: str, want, prior, note, force, resources, queue=False, brk=None
+    repo: Path,
+    log,
+    cfg,
+    st,
+    item: str,
+    want,
+    prior,
+    note,
+    force,
+    resources,
+    agent="",
+    queue=False,
+    brk=None,
 ):
     """The lease for ``item``, or the refusal (an `Outcome`) naming who holds it."""
     try:
@@ -317,6 +446,7 @@ def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
             note=note,
             force=force,
             resources=csv_list(resources) or None,
+            agent=agent,
             offer=alternatives_offer(repo, log, cfg),
             **(brk or {}),
         )

@@ -11,7 +11,7 @@ $ ddflow config --set gate.unit_tests.command "python -m pytest -q"
 $ ddflow phase add P1 --title "Billing" --globs "src/billing/**"
 $ ddflow task add P1.T1 --phase P1 --title "Tax rules" --globs "src/billing/tax.py"
 
-$ ddflow next                                  # exit 2 = nothing actionable
+$ ddflow next                                  # exit 2 = nothing ready or held
 Ready (1 ready, 0 running, 0 blocked):
   P1.T1  Tax rules
 
@@ -56,6 +56,22 @@ record an outcome, and `ddflow gate record <id> <gate> --outcome passed --eviden
 "..."` is how a human does that. `ddflow gate skip <id> <gate> --reason "..."` is the
 documented escape hatch, and the reason is mandatory — a skip is recorded as a skip, not
 as a pass.
+
+## What would this harness, route and model mean?
+
+Before a lane is launched, ask the catalog, with no model call and no key read out:
+
+```console
+$ ddflow model list --family deepseek          # models and routes; local ones marked
+$ ddflow model resolve --harness kilo --route lan-vllm --model qwen3-test
+```
+
+`resolve` prints the model, its vendor family, window, max output, tool_call status, cost class,
+whether the route's key variable NAME is set (never the value), the harness's provider block
+shape, and the source and date of every fact. A fact nobody verified reads `not verified`, with
+the unverified lead beside it. Over MCP it is `ddflow_hooks` with `action=model_resolve`
+(`harness`, `route`, `model`) or `action=model_list` (`family`). Example prompt: "what would
+kilo with route lan-vllm and model qwen3-test mean: window, price, is tool calling proven?"
 
 See also: `ddflow help mcp` for the agent-driven path, `ddflow help customise` to
 change the pipeline.

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.record_kill_facts"
+new = "true"
+why = "A gate run or review ended by SIGTERM, SIGHUP or SIGINT records who sent the signal (`evidence.kill`: sender pid and name, ancestry, owner_alive, elapsed and lost seconds); `ddflow metrics killed` groups the kills by sender and gate."
+impact = "additive"

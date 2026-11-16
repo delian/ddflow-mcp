@@ -186,3 +186,46 @@ def test_a_cycle_closing_through_an_abandoned_item_is_refused(repo):
     assert run_cli(repo, "update", "C", "--add-needs", "A")[0] == 0
     out = batch.apply(repo, [{"id": "A", "needs": ["C"]}], abandon={"C": "gone"}, agent="w")
     assert out.exit == 3 and out.data.get("cycles")
+
+
+def test_an_acyclic_edge_in_an_already_cyclic_graph_is_accepted(repo):
+    from ddflow.api import batch
+
+    _setup(repo)
+    # A and B already need each other: the graph is ALREADY cyclic before the batch.
+    assert run_cli(repo, "update", "A", "--needs", "B")[0] == 0
+    assert run_cli(repo, "update", "B", "--needs", "A")[0] == 0
+    # C -> D closes no cycle, so the batch creates none: it is accepted, not refused for
+    # re-reporting the pre-existing A<->B cycle under a changed tuple (roborev).
+    out = batch.apply(repo, [{"id": "C", "needs": ["D"]}], agent="w")
+    assert out.exit == 0, out.reason
+    assert _items(repo)["C"].needs == ["D"]
+
+
+def test_batch_abandon_records_stranded_dependents_and_drop_edges(repo):
+    from ddflow.api import batch
+
+    _setup(repo)
+    # D needs B; abandoning B without re-pointing leaves D waiting on a dropped id, and the
+    # result names it and the command that drops the edge (roborev).
+    out = batch.apply(repo, [], abandon={"B": "gone"}, agent="w")
+    assert out.exit == 0, out.reason
+    assert out.data.get("stranded") == ["D"]
+    assert out.data.get("drop_edges") and "ddflow update D" in out.data["drop_edges"][0]
+    assert _items(repo)["B"].state == "abandoned"
+
+
+def test_batch_abandon_dedups_a_dependent_stranded_on_two_abandoned_ids(repo):
+    from ddflow.api import batch
+
+    _setup(repo)
+    assert run_cli(repo, "update", "A", "--add-needs", "B")[0] == 0
+    assert run_cli(repo, "update", "A", "--add-needs", "C")[0] == 0
+    # A needs B and C and D needs B, both abandoned: A is ONE stranded dependent (named
+    # once though it needs two abandoned ids), and D is the other (roborev).
+    out = batch.apply(repo, [], abandon={"B": "gone", "C": "gone"}, agent="w")
+    assert out.exit == 0, out.reason
+    assert out.data.get("stranded") == ["A", "D"]
+    # A's one command drops BOTH edges to the abandoned B and C, not just the first.
+    assert out.data["drop_edges"][0] == 'ddflow update A --needs ""'
+    assert _items(repo)["A"].needs == ["B", "C"]

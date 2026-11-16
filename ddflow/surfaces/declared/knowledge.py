@@ -30,7 +30,7 @@ _DECISION_FIELDS = (
 )
 
 
-def _contested_decision_text(d) -> str:
+def _contested_record_text(d, fields, globs_label="") -> str:
     """Every rival definition whole, each from its own event: never one merged record."""
     lines = [
         f"{d['id']} — CONTESTED: {len(d['contested'])} definitions from different agents; "
@@ -40,18 +40,26 @@ def _contested_decision_text(d) -> str:
         x = r["data"]
         lines.append(f"\n  definition {r['event']} by {r['agent']} (lamport {r['lamport']})")
         lines.append(f"    title {x.get('title', '')!r}")
-        for label, key in _DECISION_FIELDS:
+        for label, key in fields:
             if x.get(key):
                 lines.append(f"    {label}: {x[key]}")
-        if x.get("globs"):
-            lines.append(f"    Governs: {', '.join(x['globs'])}")
+        if globs_label and x.get("globs"):
+            lines.append(f"    {globs_label}: {', '.join(x['globs'])}")
     return "\n".join(lines)
 
 
+def _contested_decision_text(d) -> str:
+    return _contested_record_text(d, _DECISION_FIELDS, globs_label="Governs")
+
+
 def _decision_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
     d = out.data["decision"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
     if d.get("contested"):
-        return _contested_decision_text(d)
+        base = _contested_decision_text(d)
+        return "\n".join([base, *corr]) if corr else base
     head = f"{d['id']} — {d['title']}\n  status {d['status']}"
     if d.get("superseded_by"):
         head += f" (superseded by {d['superseded_by']})"
@@ -63,6 +71,7 @@ def _decision_text(out, a) -> str:
             lines.append(f"\n{label}:\n  {d[key]}")
     if d.get("globs"):
         lines.append(f"\nGoverns: {', '.join(d['globs'])}")
+    lines += corr
     return "\n".join(lines)
 
 
@@ -83,12 +92,56 @@ def _applicable_text(out, a) -> str:
         f"  [{d['id']}] {d['title']}  (project-wide)\n      {d['decision']}"
         for d in out.data["project_wide"]
     ]
+    if out.data.get("path_matching"):
+        if lines:
+            lines.append("")
+        lines.append("path matching could not run: the item declares no globs")
+        if not out.data["applicable"] and not out.data["project_wide"]:
+            lines.append("no project-wide decisions recorded either")
     return "\n".join(lines)
 
 
 def _lesson_hits(out, a) -> str:
     cut = out.data["snippet_chars"]
     return "\n".join(f"- {h['title']}\n    {(h.get('rule') or '')[:cut]}" for h in out.data["hits"])
+
+
+_LESSON_FIELDS = (
+    ("Rule", "rule"),
+    ("Why", "why"),
+    ("How", "how"),
+)
+
+
+def _lesson_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
+    lesson = out.data["lesson"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
+    if lesson.get("contested"):
+        base = _contested_record_text(lesson, _LESSON_FIELDS)
+        return "\n".join([base, *corr]) if corr else base
+    head = f"{lesson['id']} — {lesson['title']}"
+    if lesson.get("superseded_by"):
+        head += f" (superseded by {lesson['superseded_by']})"
+    lines = [head]
+    for label, key in _LESSON_FIELDS:
+        if lesson.get(key):
+            lines.append(f"\n{label}:\n  {lesson[key]}")
+    if lesson.get("summary"):
+        lines.append(f"\nSummary:\n  {lesson['summary']}")
+    if lesson.get("tags"):
+        lines.append(f"\nTags: {', '.join(lesson['tags'])}")
+    if lesson.get("seen_in"):
+        lines.append(f"\nSeen in: {', '.join(lesson['seen_in'])}")
+    if lesson.get("pattern"):
+        lines.append(f"\nPattern: {lesson['pattern']}")
+    if lesson.get("globs"):
+        lines.append(f"\nGlobs: {', '.join(lesson['globs'])}")
+    if lesson.get("sites"):
+        lines.append(f"\nSites: {', '.join(lesson['sites'])}")
+    lines += corr
+    return "\n".join(lines)
 
 
 def _dupe_pairs(out, a) -> str:
@@ -202,7 +255,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "pattern",
-                help="A regex naming the mistake in CODE. Scans now and stores WHICH sites match, so `ddflow_lesson_verify` can name those that reappear. Prefer it to a remembered rule when mechanical: a count says 'worse', never 'which'. Refused if it does not compile.",
+                help="A regex naming the mistake in CODE. Scans now and stores WHICH sites match, so `ddflow_lesson_verify` can name those that reappear. Refused if it does not compile.",
                 cli_help="regex this lesson forbids. Scans NOW and stores WHICH sites match, so `lesson verify` can name what reappeared — a count could only say it got worse",
                 default="",
             ),
@@ -252,10 +305,25 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("lesson", "show"),
+        render=_lesson_text,
+        tool="ddflow_lesson_show",
+        family="ddflow_memory",
+        action="lesson_show",
+        wire_shape=(["lesson", "show", "L1"], {"id": "L1"}),
+        tier="standard",
+        description="Read ONE lesson in full by its id — its rule, why and how. `ddflow lesson list` "
+        "gives you the titles; this is a lesson a recall hit or a link cited by id. "
+        "Read it before re-learning it.",
+        call=lambda repo, a, agent: _api().lesson_show(repo, a["id"]),
+        payload=("lesson", "corrections"),
+        params=(Param("id", help="Lesson id.", cli_help="", positional=True),),
+    ),
+    Command(
         path=("recall",),
         summary="'have we been here before?' — search decisions, lessons, research, bugs, tasks and past prompts at once",
         tool="ddflow_recall",
-        description="'HAVE WE BEEN HERE BEFORE?' -- one search across everything this project remembers: decisions, lessons, research verdicts, operational memories, past bugs, similar tasks and the operator's earlier prompts. CALL THIS BEFORE STARTING ANY NON-TRIVIAL WORK, so nothing is said or learned twice. Results are labelled by kind (a binding decision, a transferable lesson and an old prompt change what you do differently); a superseded decision names its replacement -- follow that.",
+        description="'HAVE WE BEEN HERE BEFORE?' -- one search across everything this project remembers: decisions, lessons, research verdicts, operational memories, past bugs, similar tasks and the operator's earlier prompts. CALL THIS BEFORE STARTING ANY NON-TRIVIAL WORK, so nothing is said or learned twice. Results are labelled by kind; a superseded decision names its replacement -- follow that.",
         call=lambda repo, a, agent: _api().recall(
             repo,
             a.get("query", "") or "",
@@ -302,7 +370,11 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_similar",
         description="'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file it as a bug, task, lesson or other record. Read-only. Candidates cross kinds and include closed records (a bug that repeats a fixed one is caught); each carries id, kind, title, state, score (0-1), shared words and flags, per [dedupe] show_floor, max_candidates and kinds. A score is a prompt to LOOK, not a verdict. Nothing close: exit 2.",
         call=lambda repo, a, agent: _api().similar(
-            repo, a.get("text", "") or "", kinds=a.get("kind", "") or "", agent=agent
+            repo,
+            a.get("text", "") or "",
+            kinds=a.get("kind", "") or "",
+            floor=a.get("floor"),
+            agent=agent,
         ),
         payload="candidates",
         params=(
@@ -317,6 +389,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="Comma-separated subset of the configured kinds to look in: bug,task,phase,lesson,decision,research,memory. Default: all of them.",
                 cli_help="comma-separated subset of [dedupe].kinds: bug,task,phase,lesson,decision,research,memory (default: all of them)",
                 default="",
+            ),
+            Param(
+                "floor",
+                type="number",
+                help="Minimum score to report (default: [dedupe].show_floor).",
+                cli_help="minimum score to report (default: [dedupe].show_floor)",
             ),
         ),
     ),
@@ -571,7 +649,7 @@ COMMANDS: tuple[Command, ...] = (
         "you the titles; this is what you read before working against one, and "
         "especially before proposing something it already considered.",
         call=lambda repo, a, agent: _api().decision_show(repo, a["id"]),
-        payload="decision",
+        payload=("decision", "corrections"),
         params=(Param("id", help="Decision id.", cli_help="", positional=True),),
     ),
     Command(
@@ -592,7 +670,7 @@ COMMANDS: tuple[Command, ...] = (
         "writing the code, without them having to know it exists. Returns "
         "project-wide decisions too.",
         call=lambda repo, a, agent: _api().decision_applicable(repo, a["id"]),
-        payload=("applicable", "project_wide"),
+        payload=("applicable", "project_wide", "path_matching"),
         params=(Param("id", help="Item id.", cli_help="", positional=True),),
     ),
     Command(

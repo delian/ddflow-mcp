@@ -27,10 +27,12 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from coherence_exempt import _CONFIG, EXEMPT
 from conftest import run_cli
 from test_add_dedupe_cli import ADDS
 
 from ddflow.api import rules as R
+from ddflow.core import eventkinds as EK
 from ddflow.core.model import GATE_OUTCOMES, HANDLERS, fold
 from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
@@ -43,17 +45,9 @@ PKG = Path(__file__).resolve().parents[1] / "ddflow"
 GOVERNS = ("ddflow/api/**", "ddflow/surfaces/**", "ddflow/core/handlers/**")
 
 #: Event kinds that FILE a record whose text may repeat one already filed -> the API add
-#: function that runs the check for it.
-CHECKED: dict[str, str] = {
-    "task.added": "items.task_add",
-    "phase.added": "items.phase_add",
-    "bug.found": "knowledge.bug_found",
-    "lesson.recorded": "knowledge.lesson_add",
-    "decision.recorded": "decisions.decision_add",
-    "research.recorded": "knowledge.research_add",
-    "memory.recorded": "knowledge.memory_add",
-    "def.recorded": "defs.def_record",
-}
+#: function that runs the check for it. Derived from the event-kind declarations (`checked`
+#: rows): a new kind's classification is declared in its own file.
+CHECKED: dict[str, str] = dict(EK.checked(EK.EVENT_KINDS.values_list()))
 #: Checked kinds with no CLI add yet, and the test that files a near-copy through their API
 #: and expects the refusal (`test_add_dedupe_cli.ADDS` covers the others).
 API_ONLY_ADDS: dict[str, str] = {
@@ -61,129 +55,6 @@ API_ONLY_ADDS: dict[str, str] = {
     "until_answered (the record surface is B-uni-record-surface)",
 }
 
-_STATE = "a state change of a record that already exists; it adds no text to compare"
-_UPDATE = "changes or closes an existing record (same id); the add was checked"
-_OBSERVED = "a machine observation or run record, not authored text"
-_CONFIG = "who changed a setting or approved a tool; the setting itself lives in config"
-#: Every other kind, and why it is not duplicate-checked. The gate records of an item
-#: (`GATE_RECORDS`, state) are exempt by name below.
-EXEMPT: dict[str, str] = {
-    "probe.recorded": "a machine record of a conflict probe: refs, shas and paths, no authored text",
-    "suggestion.expired": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.superseded": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.withdrawn": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.countered": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.rejected": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.applied": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.accepted": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.seen": "a state move carries no text that is compared for duplicates (services.handoff)",
-    "suggestion.proposed": "a patch and its reason are compared by the handoff service, which owns the duplicate rule (services.handoff)",
-    "phase.completed": "records the deliberate retire of a settled phase: no authored text beyond its evidence",
-    "lane.released_for_gate": "a machine record of a release: ids and gate names, no authored text",
-    "memory.redacted": "a redaction marker names the superseded event id and why; memory_add writes it, not an authored add to duplicate-check",
-    **dict.fromkeys(
-        (
-            "lease.acquired",
-            "lease.renewed",
-            "lease.released",
-            "lease.expired",
-            "item.started",
-            "item.blocked",
-            "item.unblocked",
-            "item.completed",
-            "item.reopened",
-            "item.reworked",
-            "item.abandoned",
-            "item.resolved",
-            "phase.removed",
-            "task.removed",
-            "review.triaged",
-            "worktree.created",
-            "worktree.adopted",
-            "worktree.merged",
-            "worktree.removed",
-            "pr.opened",
-            "pr.synced",
-            "pr.changes_requested",
-            "pr.merged",
-            "pr.closed",
-            "port.applied",
-            "backmerge.recorded",
-            "deploy.recorded",
-            "release.opened",
-            "release.tagged",
-            "release.closed",
-            "session.started",
-            "session.ended",
-            "gate.out_of_order",
-        ),
-        _STATE,
-    ),
-    **dict.fromkeys(
-        (
-            "phase.updated",
-            "task.updated",
-            "bug.fixed",
-            "bug.invalid",
-            "bug.reopened",
-            "bug.tagged",
-            "bug.reported_upstream",
-            "decision.superseded",
-            "memory.forgotten",
-            "def.updated",
-            "def.retired",
-            "def.superseded",
-            "def.merged",
-        ),
-        _UPDATE,
-    ),
-    **dict.fromkeys(
-        ("ci.result", "external.observed", "job.started", "job.ended", "cadence.ran"), _OBSERVED
-    ),
-    **dict.fromkeys(
-        (
-            "flow.chosen",
-            "reviewer.configured",
-            "reviewer.approved",
-            "export.enabled",
-            "export.disabled",
-            "export.acknowledged",
-            "ddflow.seen",
-            "ddflow.capabilities",
-            "skew.overridden",
-            "upgrade.applied",
-        ),
-        _CONFIG,
-    ),
-    "session.prompt": "the operator's words, verbatim: never refused or merged (D-no-duplicates)",
-    "session.note": "a journal entry of what happened, verbatim (D-no-duplicates)",
-    **dict.fromkeys(
-        ("schedule.defined", "schedule.updated", "schedule.removed"),
-        "a scheduled job's definition: a document keyed by its id (defining an id again "
-        "replaces it) and validated by api.schedule; the authoring surfaces that add a "
-        "duplicate check are B-sched-author",
-    ),
-    **dict.fromkeys(
-        ("trigger.evaluated", "trigger.fired", "trigger.suppressed"),
-        "the trigger evaluator's own record of a run, a fire or a suppression: no authored text",
-    ),
-    **dict.fromkeys(
-        ("approval.granted", "approval.used"),
-        "a person's approval of a digest, or a single-use approval spent: no authored "
-        "text to compare (services.approval)",
-    ),
-    "lease.waiting": "a refused claim or widening's own record of who waits for which files "
-    "(services.waiting): globs and ids, no authored text",
-    **dict.fromkeys(
-        ("ask.requested", "ask.answered", "ask.withdrawn", "ask.expired", "ask.consumed"),
-        "a question or approval put to a person and its outcome: the asker's text is "
-        "compared by the asker, not here (services.ask)",
-    ),
-    "record.extended": "the duplicate check's own answer: text added onto a checked record",
-    "link.recorded": "the duplicate check's own answer: two records judged related or the same",
-    "repair.applied": "a versioned data repair's own record of the findings it settled "
-    "(services.repairs): no authored text",
-}
 
 #: Functions that append a CHECKED kind without calling `check_add` themselves, and why.
 #: `items.resolve` writes `<kind>.added` through a computed kind (re-recording the rival
@@ -390,7 +261,7 @@ def test_every_cli_verb_that_records_text_is_classified():
 def _tool_api_source(name: str) -> str:
     """The source of tool ``name``'s ``api``: from its table entry, or from the ``call`` of
     the `Command` that declares it (`surfaces/declared/`)."""
-    for path in sorted((PKG / "surfaces").glob("*/*.py")):
+    for path in sorted((PKG / "surfaces").rglob("*.py")):
         tree = ast.parse(path.read_text("utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Command":
@@ -406,6 +277,13 @@ def _tool_api_source(name: str) -> str:
                         if isinstance(kk, ast.Constant) and kk.value == "api":
                             return ast.unparse(vv)
     return ""
+
+
+def test_tool_api_source_sees_commands_declared_under_declared_records():
+    """Bug Bc1c5099e0a: the scan walked only ``surfaces/*/*.py``, which misses a Command
+    declared under ``surfaces/declared/records/`` (one level deeper), so ``ddflow_bug_found``
+    read as '' and the checked-kind duplicate-check assert failed on main."""
+    assert "_answer(a)" in _tool_api_source("ddflow_bug_found")
 
 
 def test_every_mcp_tool_that_records_text_is_classified_and_a_checked_one_takes_the_answer():

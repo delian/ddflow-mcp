@@ -140,6 +140,7 @@ def test_an_unmerged_item_is_still_only_advised_to_release(repo):
     out = LC.claim(repo, "T2", agent="worker")
     _git("-C", str(repo), "worktree", "remove", "--force", out.data["worktree"])
     (rec,) = _recs(repo, "T2")
+    assert rec.salvageable is False, rec.advice
     assert "complete" not in rec.advice and "ddflow release T2" in rec.advice, rec.advice
 
 
@@ -163,8 +164,115 @@ def test_a_finished_item_with_a_surviving_clean_tree_is_not_advised_to_complete_
     assert not [r for r in _recs(repo, "T1") if "ddflow complete" in r.advice]
 
 
+def test_a_done_item_with_a_lapsed_lease_reads_done_not_expired_lease(repo):
+    """A DONE item whose lease lapsed but was never cleared reads DONE, not
+    [expired_lease] (Ba73b94a6ad).
+
+    `complete` keeps the expired lease record (it is owed nothing, but nothing clears
+    it), and `release --note salvaged` on it is a no-op ('no lease'), so the
+    expired-lease label is stale relative to the item's actual DONE state.
+    """
+    _merged(repo, "T1", "src/T1/a.py")
+    log = EventLog(repo, "worker")
+    assert L.expire(log, "T1", reason="lapsed"), "the lease lapsed on the record"
+    sha = L._fold(log).items["T1"].merged_sha
+    log.append("item.completed", "T1", {"sha": sha})
+    assert not [r for r in _recs(repo, "T1") if r.kind == "expired_lease"]
+
+
+def test_an_abandoned_item_with_a_lapsed_lease_is_still_recoverable(repo):
+    """Ba73b94a6ad narrows the skip to DONE: an ABANDONED item is not "done", its
+    branch may still hold work worth salvaging, so its lapsed lease stays reportable."""
+    _merged(repo, "T1", "src/T1/a.py")
+    log = EventLog(repo, "worker")
+    assert L.expire(log, "T1", reason="lapsed"), "the lease lapsed on the record"
+    log.append("item.abandoned", "T1", {"reason": "superseded"})
+    assert [r for r in _recs(repo, "T1") if r.kind == "expired_lease"]
+
+
 def test_the_advice_counts_the_blockers_it_does_not_list(repo, monkeypatch):
     _merged(repo, "T1", "src/T1/a.py")
     monkeypatch.setattr(L, "_SHOWN_BLOCKERS", 1)
     (rec,) = _recs(repo, "T1")
     assert " (+2 more)" in rec.advice, rec.advice
+
+
+def test_a_gone_worktree_whose_branch_holds_unmerged_commits_is_salvageable(repo):
+    """B5b1c6272c1: a removed tree proves nothing about the branch that carried it.
+
+    An agent (or a merge) removed the worktree while the branch ``ddflow/T3`` still held
+    commits main lacks. ``scan`` reported "worktree is gone; nothing to salvage" and told
+    the operator to sweep it, throwing those commits away. It must count the branch's
+    commits ahead of the base and report them as salvageable instead.
+    """
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    log.append("task.added", "T3", {"parent": "P1", "title": "T3", "globs": ["src/T3/*"]})
+    out = LC.claim(repo, "T3", agent="worker")
+    wt = Path(out.data["worktree"])
+    (wt / "src").mkdir(parents=True, exist_ok=True)
+    (wt / "src" / "a.py").write_text("x = 1\n")
+    _git("-C", str(wt), "add", "-A")
+    ident = ["-c", "user.email=t@e.com", "-c", "user.name=T"]
+    _git("-C", str(wt), *ident, "commit", "-qm", "T3 work")
+    _git("-C", str(repo), "worktree", "remove", "--force", str(wt))
+    (rec,) = _recs(repo, "T3")
+    assert rec.salvageable is True, rec.advice
+    assert rec.unmerged_commits >= 1, rec.advice
+    assert "ddflow/T3" in rec.advice, rec.advice
+    assert "ddflow release T3" in rec.advice, rec.advice
+
+
+def test_a_gone_worktree_whose_branch_could_not_be_measured_is_not_called_empty(repo, monkeypatch):
+    """The ``-1`` answer (no branch recorded, or git could not count) must not read as
+    "nothing to salvage": unknown is never empty, and ``sweep`` acts on that verdict."""
+    from ddflow.services.leases import recovery as REC
+
+    monkeypatch.setattr(REC, "_branch_ahead", lambda repo, facts, cfg, branch: -1)
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    log.append("task.added", "T4", {"parent": "P1", "title": "T4", "globs": ["src/T4/*"]})
+    out = LC.claim(repo, "T4", agent="worker")
+    _git("-C", str(repo), "worktree", "remove", "--force", out.data["worktree"])
+    (rec,) = _recs(repo, "T4")
+    assert rec.salvageable is None, rec.advice
+    assert "could not be measured" in rec.advice and "ddflow release T4" in rec.advice, rec.advice
+
+
+def test_a_fatal_git_probe_leaves_the_branch_unmeasured(repo, monkeypatch):
+    """A git that runs but fails fatally (exit 128) is "unknown" (-1), not a missing ref
+    (0): folding it to 0 would reintroduce B5b1c6272c1. Exercises the real probe."""
+    from ddflow.adapters import git as GG
+    from ddflow.services.leases import recovery as REC
+
+    monkeypatch.setattr(
+        REC.G,
+        "run",
+        lambda repo, *a, **k: GG.GitResult(128, "", "fatal: not a git repository"),
+    )
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    log.append("task.added", "T6", {"parent": "P1", "title": "T6", "globs": ["src/T6/*"]})
+    out = LC.claim(repo, "T6", agent="worker")
+    _git("-C", str(repo), "worktree", "remove", "--force", out.data["worktree"])
+    (rec,) = _recs(repo, "T6")
+    assert rec.salvageable is None, rec.advice
+    assert "could not be measured" in rec.advice, rec.advice
+
+
+def test_a_gone_worktree_with_no_branch_left_is_still_nothing_to_salvage(repo):
+    """The branch was deleted along with the tree: genuinely nothing left, still nil, but
+    NOT an "unknown" that the sweep would keep (the empty-vs-unknown distinction)."""
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    log.append("task.added", "T5", {"parent": "P1", "title": "T5", "globs": ["src/T5/*"]})
+    out = LC.claim(repo, "T5", agent="worker")
+    _git("-C", str(repo), "worktree", "remove", "--force", out.data["worktree"])
+    _git("-C", str(repo), "branch", "-D", "ddflow/T5")
+    (rec,) = _recs(repo, "T5")
+    assert rec.salvageable is False, rec.advice
+    assert "ddflow release T5" in rec.advice, rec.advice

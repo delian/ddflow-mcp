@@ -30,3 +30,15 @@ Client table by `clientInfo.name`, plus the 2026-07-28 `subscriptions/listen` op
 
 - SU-worker-proto, SU-shim, SU-digest, SU-upgrade-integration, SU-observe-client-capability and SU-reconnect-fallback implement these.
 - `P-soft-upgrade` stays right after `P-tool-diet`; no dependency changed.
+
+## 4. The shim entry and its fallback (SU-shim)
+
+`ddflow-mcp` is the shim (`ddflow/mcpshim/shim.py`): it holds the client's stdio connection, answers `ping` and, from a fresh interface snapshot, `initialize`, `tools/list` and `prompts/list` without starting a worker, and forwards everything else to a worker child (`python -m ddflow.surfaces.worker`) over the `ddflow.mcpshim.proto` frames. A worker that stops costs the calls it was serving a typed error (`error.data.ddflow.code`: `worker_lost` retry, `worker_unavailable`, `incompatible_worker_proto` restart your agent), never the connection. The limits are the `[mcp]` knobs `shim_restart_max`, `shim_restart_window_s`, `shim_hello_timeout_s`, `shim_drain_timeout_s` and `shim_max_line_bytes`, which the worker writes into the snapshot.
+
+**Fallback to the previous in-process entry**, one line: set `DDFLOW_MCP_SHIM=0` in the MCP server's environment (the client config's `env`), or point the client at `python -m ddflow.surfaces.mcp`. The shim then replaces itself with that entry on the same stdio. Use it if the shim misbehaves with a client; the `ddflow_help` fallback note and `ddflow doctor` name it.
+
+## 5. Hot-swap of the worker (SU-drain)
+
+`ddflow/mcpshim/swap.py` replaces the worker under a live connection: (1) the new worker starts and says hello (`shim_hello_timeout_s`; a worker that is silent or speaks another protocol major is killed and the **old worker keeps serving**, the swap reports `new_worker_not_ready` or `incompatible_worker_proto` and the shim is not marked fatal); (2) the shim makes the new worker current, so every later request goes to it; (3) the old worker gets `drain` and finishes the calls already sent to it, bounded by `shim_drain_timeout_s`; one that does not is killed and its remaining calls get a typed `worker_lost` (retry). Offloaded gate and job runs keep their own detached processes and are not affected. A worker asks for a swap with a `notifications/ddflow/swap` note, which the shim consumes (it never reaches the client); `hot_swap(shim)` returns what happened (`ok`, `old_pid`, `new_pid`, `old_digest`, `new_digest`, `digest_changed`, `drained`, `killed`). Only one swap runs at a time (`swap_in_progress`). There is no new knob: the two existing `[mcp]` knobs bound the swap. A request picked for the old worker in the instant before the switch is answered as a retryable `worker_error`.
+
+Not done here (SU-upgrade-integration owns the operator surface that triggers a swap, and the one-version schema grace for a changed tool schema, R-soft-claude-listchanged).

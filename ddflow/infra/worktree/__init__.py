@@ -85,8 +85,6 @@ _SUBMODULE_OF = {
     "unreadable": "_state",
     # _mergecore
     "GIT_REFUSED": "_mergecore",
-    "STASH_RETRIES": "_mergecore",
-    "STASH_RETRY_PAUSE_S": "_mergecore",
     "_merge_retrying_stash": "_mergecore",
     "_overwritten": "_mergecore",
     "_stash_failed": "_mergecore",
@@ -102,6 +100,11 @@ _SUBMODULE_OF = {
     "merge_into": "_merge",
     "merging": "_merge",
     "remove": "_merge",
+    # _boot
+    "boot_id": "_boot",
+    "boot_marker": "_boot",
+    "observe_boot": "_boot",
+    "stored_boot": "_boot",
     # _create
     "create": "_create",
     "isolate_venv": "_create",

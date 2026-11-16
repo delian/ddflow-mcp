@@ -38,7 +38,13 @@ def stubs(tmp_path, monkeypatch):
     bin_dir.mkdir()
     log.mkdir()
     for name, body in (
-        ("pre-commit", f"echo \"SKIP=$SKIP\" >> {log}/precommit\necho 'ruff check....Passed'\n"),
+        (
+            "pre-commit",
+            f"echo \"SKIP=$SKIP\" >> {log}/precommit\necho 'ruff check....Passed'\n"
+            # a full run must report its test hook (a hook skipped for want of a test file is
+            # unavailable, B717b798547): the stub reports it unless SKIP names it
+            "case \",$SKIP,\" in *,tests,*) ;; *) echo 'tests....Passed' ;; esac\n",
+        ),
         ("pytest", f'echo "$@" >> {log}/pytest\n'),
     ):
         f = bin_dir / name
@@ -112,6 +118,42 @@ def test_the_knob_full_and_a_call_not_for_an_item_run_the_whole_suite(project, s
     assert CI.run(project, cfg, base="main", for_item=True).scope["scope"] == "full"
     assert CI.run(project, Config.load(project), base="main").scope == {}
     assert not _calls(stubs, "pytest")
+
+
+def test_full_on_the_base_itself_runs_the_whole_suite_not_the_last_commit(project, stubs):
+    """B-ci-full-skips-tests-on-events-head: `ci run --full --ref main` narrowed the default
+    pre-push command to ``sha^..sha`` when the ref was the base itself, so the sole (events:)
+    commit's diff skipped the `tests` hook and --full ran no test yet exited 0. ``full`` means
+    the whole suite: the default command keeps ``--all-files``."""
+
+    res = CI.run(project, Config.load(project), ref="HEAD", base="main", for_item=True, full=True)
+    assert res.ok, res.reason
+    assert res.scope["scope"] == "full"
+    assert "--all-files" in res.command and "--from-ref" not in res.command, res.command
+    assert _calls(stubs, "precommit") == ["SKIP="]
+
+
+def test_an_explicit_default_command_is_run_as_written_not_narrowed(project, stubs):
+    """B-ci-full-skips-tests-on-events-head: `--command` written as the default phrase was
+    silently rewritten to ``--from-ref ... --to-ref HEAD`` with no notice. A named command is
+    the operator's own: it runs as written, ``--all-files`` intact."""
+
+    res = CI.run(project, Config.load(project), ref="HEAD", base="main", command=CI.DEFAULT_COMMAND)
+    assert res.ok, res.reason
+    assert "--all-files" in res.command and "--from-ref" not in res.command, res.command
+
+
+def test_a_configured_full_scope_on_the_base_runs_the_whole_suite(project, stubs):
+    """B-ci-full-skips-tests-on-events-head: `[ci].tests_scope = "full"` is a whole-suite run too,
+    so on a ref equal to its base the default command keeps ``--all-files`` instead of narrowing to
+    the last commit -- otherwise an events-only head skips the tests hook and 'full' runs nothing."""
+
+    cfg = Config.load(project)
+    cfg.ci.tests_scope = "full"
+    res = CI.run(project, cfg, ref="HEAD", base="main", for_item=True)
+    assert res.ok, res.reason
+    assert res.scope["scope"] == "full"
+    assert "--all-files" in res.command and "--from-ref" not in res.command, res.command
 
 
 def test_a_comment_only_change_to_a_hub_is_scoped_selected_not_the_whole_suite(project, stubs):
@@ -205,7 +247,10 @@ def test_the_merge_queue_integrator_asks_for_the_whole_suite(monkeypatch):
     monkeypatch.setattr(MR, "effective_pipeline", lambda repo, cfg, it: ["ci"])
     monkeypatch.setattr(MR.MQ, "log_path", lambda repo, e: Path("log"))
     with pytest.raises(RuntimeError):
-        MR._run_checks(Path("."), _Cfg(), _It(), _E(), {}, unit_tests=False, timeout_s=0, agent="")
+        MR._run_checks(
+            Path("."), _Cfg(), _It(), MR.MQ.Entry(item="T1", seq=1), {},
+            unit_tests=False, timeout_s=0, agent="",
+        )  # fmt: skip
     assert seen["full"] is True
 
 
@@ -217,23 +262,19 @@ class _It:
     id = "T1"
 
 
-class _E:
-    pass
-
-
 def test_the_marker_line_carries_the_scope_and_the_gate_reads_it_back():
     ev = {"scope": "selected", "selected": 2, "tests": ["tests/a.py"], "cut": 0}
     out = "noise\n" + CM.marker_line(ev) + "\nci: passed\n"
     assert CM.parse_marker(out) == ev and CM.parse_marker("nothing") == {}
 
 
-def _after(project, ran):
+def _after(project, ran, summary=()):
     from types import SimpleNamespace as NS
 
     from ddflow.services import testscope as TSC
 
     cfg = Config.load(project)
-    it = NS(fixes=[])
+    it = NS(fixes=[], gates={"ci": NS(evidence={"summary": list(summary)})})
     return TSC._after_ci(cfg, NS(bugs={}), it, "pytest -q", project, "main", 3, ran)
 
 
@@ -243,8 +284,10 @@ def test_unit_tests_is_covered_by_a_ci_run_of_equal_or_wider_scope(project, stub
     sc = _after(project, ran)
     assert sc.scope == "covered" and sc.covered_by.startswith("ci selected run ")
     assert sc.evidence()["covered_by"] == sc.covered_by
-    wide = _after(project, {"scope": "full", "sha": "abc"})
+    wide = _after(project, {"scope": "full", "sha": "abc"}, summary=["1 passed"])
     assert wide.scope == "covered" and "ci full run" in wide.covered_by
+    no_summary = _after(project, {"scope": "full", "sha": "abc"})
+    assert no_summary.scope == "full" and "no pytest summary" in no_summary.why
 
 
 def test_unit_tests_runs_only_the_difference_ci_did_not_take(project, stubs):

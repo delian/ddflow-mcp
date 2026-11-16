@@ -174,6 +174,25 @@ WAIT = Command(
             "first ready item at once",
         ),
         Param(
+            "approval",
+            default="",
+            help="wait for an operator-approval request id until it is answered; ready then means "
+            "re-run the gated command with --approval ID",
+        ),
+        Param(
+            "job",
+            default="",
+            help="wait for a job (a detached review's run handle) instead of an item, lease or "
+            "approval: until its process is over and its round is recorded",
+        ),
+        Param("token", default="", help="resume token from an earlier wait"),
+        Param(
+            "notify",
+            default="",
+            help="how to reach this waiter when its wake fires: empty (poll ddflow wait), "
+            "`send_message:<session-id>` (harness session to resume) or `watch:<url>` (inbound URL to post to)",
+        ),
+        Param(
             "timeout",
             type="number",
             default=None,
@@ -193,6 +212,18 @@ WAIT = Command(
 APPROVE = Command(
     path=("approve",),
     summary="a PERSON clears (or rejects) a human-approval gate — no MCP equivalent",
+    formatter_class=argparse.RawDescriptionHelpFormatter,
+    epilog=(
+        "who: a PERSON only. The command is refused under --agent, DDFLOW_AGENT, a harness marker\n"
+        "and MCP; there is no MCP tool for it. An agent files a request instead.\n"
+        "what: a recorded `partial` outcome of a required gate that ddflow MEASURED as baseline-red\n"
+        "(the failing tests also fail on the base branch). The approval is bound to the digest of\n"
+        "that record (outcome, time, reason): a re-run or re-record is a different outcome and\n"
+        "needs its own approval. The gate stays `partial`; completion only stops counting it.\n"
+        "agent route: re-run with `--approval request` to file the request, a person answers it,\n"
+        "then re-run with `--approval ID`. Pending requests: `ddflow approvals list`; a person\n"
+        "answers with `ddflow approvals approve ID` (see `ddflow approvals --help`)."
+    ),
     params=(
         Param("id", positional=True),
         Param("gate", positional=True),

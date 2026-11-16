@@ -7,8 +7,12 @@ from typing import Any
 
 from ...core import blobref as B
 from ...core import outcome as O
+from ...core.digest import content_digest
 from ...infra import worktree as W
 from ...services import grants as GNT
+from ...services import identity as ID
+from ...services.approvals import consume as CN
+from ...services.approvals.canon import Canon
 from ...services.gates import reviewed_paths as RP
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import kept_copy as _kept_copy
@@ -18,8 +22,38 @@ from ..review_findings import _rows as _numbered_findings
 from ..review_supersede import superseded_digests
 from .delta import _NOTHING_CHANGED, _delta_diff, _head_of, _kind, _last_head, _pick_diff
 from .findings import _SETTLED
-from .records import _last_review, _review_runs
+from .records import _last_review, _prior_evidence, _review_runs
 from .triaging import _moved_paths, _name_paths, _rerun_scope
+
+
+def _resume_of_terminated(it, gate: str, revs: list, diff: str, chunk_max_tokens: int = 0):
+    """(reviewer, the record, the chunks) to resume a review a signal cut short, or None.
+
+    A review killed mid-run leaves a PARTIAL record (bug B982d306cc8) whose evidence carries
+    its `reviewed` chunks and, since DX-review-chunk-checkpoint, the cut's `chunks_total`,
+    `diff_sha` and `wanted` subset. This resumes from the next unreviewed chunk of the SAME
+    cut instead of paying every chunk twice; `_rerun_scope` does the validation (the diff,
+    chunk size and reviewer must all match, or a resume would merge chunk numbers that mean
+    something else). A resume never widens the original scope: only chunks the killed run was
+    asked to review (`wanted`) are eligible, so a `--chunk 2` review does not resume 1,3,4,5.
+
+    Lives here (scope, not triaging) so the resume does not need a file another lane may hold.
+    """
+    if it is None:
+        return None
+    prior = _prior_evidence(it.gates.get(gate))
+    if prior.get("terminated_by") is None or prior.get("status") != "PARTIAL":
+        return None
+    total = prior.get("chunks_total")
+    if not isinstance(total, int) or total < 1:
+        return None
+    reviewed = {int(c) for c in prior.get("reviewed", [])}
+    wanted = prior["wanted"] if "wanted" in prior else list(range(1, total + 1))
+    missing = [n for n in wanted if n not in reviewed]
+    if not missing:
+        return None
+    ok = _rerun_scope(it, gate, revs, diff, missing, chunk_max_tokens)
+    return None if isinstance(ok, str) else ok
 
 
 def _budget_refusal(item: str, gate: str, done: int, cap: int) -> str:
@@ -32,7 +66,7 @@ def _budget_refusal(item: str, gate: str, done: int, cap: int) -> str:
         "  the triage that settles the last finding records the gate passed on refutation "
         "(flagged); one you cannot settle goes to the operator\n"
         f'  ddflow review {item} --gate {gate} --force --reason "..."    one more round, '
-        "recorded\n"
+        "recorded (an agent adds --approval request and the operator answers in chat)\n"
         "To change the budget: ddflow config --set review.max_rounds N [--local] "
         '(0 = unlimited), or [review].on_exceed = "warn".'
     )
@@ -83,7 +117,7 @@ def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, st
     if not cfg.review.require_new_work:
         return True, "not required ([review].require_new_work = false)"
     if a["chunks"] or a["commit"] or a["base"] or a["delta"] or a["full"] or a["force"]:
-        return True, "asked for explicitly"
+        return True, "asked for explicitly" + _repeat_of_terminated(it, a["gate"])
     gate = a["gate"]
     last = _last_review(it, gate)
     if not last.get("reviewed_head"):
@@ -102,6 +136,18 @@ def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, st
     if moved:
         return True, f"reviewed paths changed ({_name_paths(moved)})"
     return False, "reviewed paths unchanged, all findings triaged"
+
+
+def _repeat_of_terminated(it, gate: str) -> str:
+    """' (repeats the review terminated by SIGTERM)' when the gate's latest recorded run was
+    cut short by a signal, so an explicit re-review (`--force --reason`, `--full`, ...) does
+    not look like a fresh round; '' otherwise. The terminated record's `terminated_by` is
+    set by `_terminated_gate` (bug B-ddflow-review-force-duplicate-round)."""
+    runs = _review_runs(it, gate)
+    if not runs:
+        return ""
+    signame = str((runs[-1].evidence or {}).get("terminated_by") or "")
+    return f" (repeats the review terminated by {signame})" if signame else ""
 
 
 def _nothing_new(it, a: dict[str, Any], ok: bool, why: str) -> str:
@@ -202,7 +248,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
-        why, forced = _budget_on_grants(repo, cfg, st, it, a, used, say)
+        why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
     if why:
         return kind, done, forced, diff, how, why, None
     diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
@@ -210,11 +256,26 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     # refused below, and saying "rounds used N+1" for it read as the round it burned.
     if item and not _flagged_unchanged_delta(a, why):
         say(_rounds_report(cfg, it, a, why_ok))
+    why, rerun = _compute_rerun(a, cfg, it, gate, revs, diff, why)
+    return kind, done, forced, diff, how, why, rerun
+
+
+def _compute_rerun(a: dict[str, Any], cfg, it, gate, revs, diff, why) -> tuple[str, Any]:
+    """``(why, rerun)`` for this call: a ``--chunk`` re-run resolves first (its failure
+    refuses in ``why``), then a resume of a signal-cut review, both only when there is a
+    diff. Inline in `_scope` before: extracted so the round's branch count stays under the
+    complexity ratchet."""
     rerun = None
     if a["chunks"] and diff.strip():
         rerun = _rerun_scope(it, gate, revs, diff, a["chunks"], cfg.review.chunk_max_tokens)
         why, rerun = (rerun, None) if isinstance(rerun, str) else ("", rerun)
-    return kind, done, forced, diff, how, why, rerun
+    if rerun is None and not why and it is not None and diff.strip():
+        # A review cut short by a signal resumes from the next chunk: the SAME cut's unreviewed
+        # chunks merge into the partial record the kill left (DX-review-chunk-checkpoint). Guarded
+        # by `not why`: an explicit --chunk request that failed explains itself in `why`; a resume
+        # must not paper over that refusal with a fresh chunk list (B-review-chunk-checkpoint).
+        rerun = _resume_of_terminated(it, gate, revs, diff, cfg.review.chunk_max_tokens)
+    return why, rerun
 
 
 def _flagged_unchanged_delta(a: dict[str, Any], why: str) -> bool:
@@ -225,7 +286,7 @@ def _flagged_unchanged_delta(a: dict[str, Any], why: str) -> bool:
     return bool(a["unchanged_delta"])
 
 
-def _budget_on_grants(repo, cfg, st, it, a: dict[str, Any], used: int, say) -> tuple[str, str]:
+def _budget_on_grants(log, repo, cfg, st, it, a: dict[str, Any], used: int, say) -> tuple[str, str]:
     """`_budget` for this call, with the operator grant (`services.grants.pick`) a round past
     the budget may cite. Says the item's grants for the gate; ``a["grant"]`` is the id the
     round ran on (set only when it did: a round the budget allows anyway spends none)."""
@@ -235,7 +296,19 @@ def _budget_on_grants(repo, cfg, st, it, a: dict[str, Any], used: int, say) -> t
     grant = None
     if 0 < cfg.review.max_rounds <= used:
         grant = GNT.pick(st, item, gate, a["force"], ctx=_grant_ctx(repo, it, gate, a))
-    why, forced = _budget(cfg, item, gate, used, a["force"], a["reason"], say, grant)
+    why, forced = _budget(
+        cfg,
+        item,
+        gate,
+        used,
+        a["force"],
+        a["reason"],
+        say,
+        grant,
+        log=log,
+        agent=a.get("agent", ""),
+        approval=a.get("approval", ""),
+    )
     a["grant"] = grant.id if grant and forced else ""
     return why, forced
 
@@ -306,7 +379,9 @@ def _wants_delta(repo, cfg, it, a, say) -> bool:
     return True
 
 
-def _budget(cfg, item, gate, done, force, reason, say, grant=None) -> tuple[str, str]:
+def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operator-gate args it needs past the cap
+    cfg, item, gate, done, force, reason, say, grant=None, log=None, agent="", approval=""
+) -> tuple[str, str]:
     """(why this round is refused, "") or ("", the reason it was forced past the cap).
     ``done`` is every round used so far, full and delta (`_rounds_used`). ``grant`` is the
     operator grant (`services.grants.pick`) this round may cite: it stands in for the
@@ -326,9 +401,49 @@ def _budget(cfg, item, gate, done, force, reason, say, grant=None) -> tuple[str,
         )
         note = f"; agent: {reason.strip()}" if reason.strip() else ""
         return "", f"operator grant {grant.id}: {grant.reason}{note}"
-    if force and reason.strip():
-        say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
-        return "", reason.strip()
     if force:
-        return '--force needs --reason "...": the exception is recorded.', ""
+        return _review_force(cfg, item, gate, done, cap, reason, say, log, agent, approval)
     return _budget_refusal(item, gate, done, cap), ""
+
+
+def _review_force(
+    cfg,
+    item: str,
+    gate: str,
+    done: int,
+    cap: int,
+    reason: str,
+    say,
+    log,
+    agent: str,
+    approval: str,
+) -> tuple[str, str]:
+    """(why refused, forced reason) for `--force` past the review-round cap.
+
+    A person's `--force --reason` lifts the budget alone and is recorded; an agent's is the
+    operator's act, so an agent needs a `review.force` approval bound to exactly this item
+    and gate, filed with `--approval request` and spent with the returned id (bug
+    B6cbaeebc00) -- the same route `gate skip` and `merge` already have. The marker call is
+    inventoried as site `review.force` (`services/appance/sites`).
+    """
+    if not ID.agent_marker(agent):
+        if reason.strip():
+            say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
+            return "", reason.strip()
+        return '--force needs --reason "...": the exception is recorded.', ""
+    canon = Canon(
+        verb="review.force",
+        agent=log.agent_id,
+        item=item,
+        target=gate,
+        args={"round": str(done + 1)},
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
+    )
+    d = CN.operator_gate(log, cfg, canon, approval_id=approval, reason=reason, auto=False)
+    if d.ok:
+        say(
+            f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap} on the "
+            "operator approval."
+        )
+        return "", f"operator approval {d.stamp['ask']}"
+    return d.message, ""

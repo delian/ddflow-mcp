@@ -29,6 +29,16 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_dedupe": [
+  "ddflow_bug action=dedupe",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_bug_duplicate": [
+  "ddflow_bug action=duplicate",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_bug_file_tasks": [
   "ddflow_bug action=file_tasks",
   "0.2.8",
@@ -46,6 +56,11 @@
  ],
  "ddflow_bug_invalid": [
   "ddflow_bug action=invalid",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_bug_status": [
+  "ddflow_bug action=status",
   "0.2.8",
   "1.0"
  ],
@@ -84,6 +99,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_correct": [
+  "ddflow_task action=correct",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_decision_add": [
   "ddflow_decision action=add",
   "0.2.8",
@@ -106,6 +126,16 @@
  ],
  "ddflow_decision_supersede": [
   "ddflow_decision action=supersede",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_digest": [
+  "ddflow_view action=digest",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_dispatch": [
+  "ddflow_view action=dispatch",
   "0.2.8",
   "1.0"
  ],
@@ -214,6 +244,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_kill": [
+  "ddflow_admin action=kill",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_lanes": [
   "ddflow_view action=lanes",
   "0.2.8",
@@ -226,6 +261,11 @@
  ],
  "ddflow_lesson_search": [
   "ddflow_memory action=lesson_search",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_lesson_show": [
+  "ddflow_memory action=lesson_show",
   "0.2.8",
   "1.0"
  ],
@@ -274,6 +314,16 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_paths": [
+  "ddflow_view action=paths",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_perf": [
+  "ddflow_view action=perf",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_phase_add": [
   "ddflow_task action=phase_add",
   "0.2.8",
@@ -311,6 +361,11 @@
  ],
  "ddflow_precommit": [
   "ddflow_doctor action=precommit",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_probe": [
+  "ddflow_lease action=probe",
   "0.2.8",
   "1.0"
  ],
@@ -399,6 +454,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_restart": [
+  "ddflow_admin action=restart",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_review": [
   "ddflow_reviewers action=review",
   "0.2.8",
@@ -426,6 +486,11 @@
  ],
  "ddflow_rule_edit": [
   "ddflow_rule action=edit",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_rule_inventory": [
+  "ddflow_view action=rules_inventory",
   "0.2.8",
   "1.0"
  ],
@@ -469,6 +534,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_session_inbox": [
+  "ddflow_session action=inbox",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_session_message": [
   "ddflow_session action=message",
   "0.2.8",
@@ -509,8 +579,18 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_stacks": [
+  "ddflow_view action=stacks",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_status": [
   "ddflow_view action=status",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_suggest": [
+  "ddflow_lease action=suggest",
   "0.2.8",
   "1.0"
  ],
@@ -561,6 +641,11 @@
  ],
  "ddflow_version_show": [
   "ddflow_ship action=version_show",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_vigil": [
+  "ddflow_view action=vigil",
   "0.2.8",
   "1.0"
  ],

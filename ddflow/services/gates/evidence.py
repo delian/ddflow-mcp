@@ -39,6 +39,11 @@ FINGERPRINT_EXCLUDE: tuple[str, ...] = STATE_EXCLUDE
 UNLISTED = "unlisted"
 
 
+#: A tracked-change part (`git status`/`git diff`) git could not produce digs this, never
+#: "", so a damaged store cannot make a dirty tree read as clean. Mirrors `UNLISTED`.
+FAILED = "failed"
+
+
 def _untracked_listing(cwd: Path) -> list[str] | None:
     """Untracked, non-ignored paths, excluding ddflow's own state; None when git could
     not list them. ONE spelling.
@@ -242,7 +247,7 @@ def _dirt_parts(cwd: Path) -> tuple[str, list[str]]:
     # `HEAD` and not `--cached`: staged and unstaged changes are equally "not what is
     # committed", and a gate cares about the files on disk it just ran against.
     diff = W.git(cwd, "diff", "HEAD", "--", ".", *FINGERPRINT_EXCLUDE)
-    parts = [status.out if status.ok else "", diff.out if diff.ok else ""]
+    parts = [status.out if status.ok else FAILED, diff.out if diff.ok else FAILED]
     parts.append(_untracked_digest(cwd))
     return head.out.strip()[:12], parts
 
@@ -298,19 +303,19 @@ def superseded_by(
     other: its outcome describes source that has since moved on (B27a236a534). Unknown
     commits, or ones neither of which descends from the other, are not superseded.
 
-    ``paths`` (the item's globs) scope it to content: commits that touch none of them -- other
-    agents' merges moving a shared checkout's HEAD -- leave the run's verdict standing
-    (B-e47bb1cade). Empty/None: ancestry alone. Git unable to list the diff: superseded."""
+    ``paths`` (globs) scope it to content: commits touching none leave the verdict standing
+    (B-e47bb1cade). Empty/None (a phase): superseded only by a source-file change; one touching
+    only `.ddflow/` does not (tree_identity leaves it out; B267a6b0b5e). An unlistable diff supersedes."""
     a, b = head_of(started_on), head_of(newer)
     if not a or not b or a == b:
         return False
     if _is_ancestor(cwd, a, b) is not True:
         return False
-    if not paths:
-        return True
     changed = W.git(cwd, "diff", "--name-only", "-z", a, b)
     if not changed.ok:
         return True
+    if not paths:
+        return any(f for f in changed.out.split("\0") if f and not is_state(f))
     return any(globs.match(f, g) for f in changed.out.split("\0") if f for g in paths)
 
 

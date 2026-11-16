@@ -41,7 +41,10 @@ shared_globs = [
   "tests/guard_baselines/**",
   "tests/golden/json/result_schemas.json",
   "tests/test_uc_surf_setup_ops_transcript.json",
+  "ddflow/templates/default.toml",
+  "ddflow/templates/default.d/**",
 ]
+reconcile_tests = "off"
 [worktree]
 enabled = true
 
@@ -50,7 +53,7 @@ enabled = true
 # A tree whose ddflow predates this knob skips it with a warning (B9cb7dd1c3b); one that
 # predates 81a52e3 refuses the whole config until it merges main.
 local_files = [".roborev.toml"]
-base_ref = "--local"
+base_ref = ""
 [schedule]
 
 [enforce]
@@ -58,6 +61,22 @@ base_ref = "--local"
 # covers — the only layer of this workflow that does not rely on the agent agreeing.
 # Starts at "warn" so adopting ddflow never breaks an existing repo on day one.
 commit_without_lease = "warn"
+# D-readme-split: the README is the front door; the reference it used to hold lives in
+# docs/guide/, so editing one of these guides counts as updating the README (readme_with_code); listed
+# one by one, because docs/guide/ also holds pages that are not part of the split.
+readme_files = [
+    "README.md",
+    "docs/guide/workflow.md",
+    "docs/guide/adoption.md",
+    "docs/guide/contributing.md",
+    "docs/guide/cli-mcp.md",
+    "docs/guide/configuration.md",
+    "docs/guide/customisation.md",
+    "docs/guide/knowledge.md",
+    "docs/guide/upgrading.md",
+    "docs/guide/parallelism.md",
+    "docs/guide/gitflow.md",
+]
 # Operator 2026-09-29 (decision D-strip-coauthor-history): no commit in this
 # repository credits a tool. The commit-msg hook refuses it for every agent.
 forbidden_trailers = ["Co-Authored-By"]
@@ -99,6 +118,7 @@ new = "UNPARSEABLE = (TypeError, OverflowError, OSError)"
 [ci]
 # Mutation (B-mut-ci-registry): `gate verify <item> ci` commits this to a scratch ref, so
 # `ddflow ci run` reads it at HEAD, and ruff must reject an unused import (F401).
+selected_lock_tests = 100
 [[gate.ci.mutations]]
 file = "ddflow/core/clock.py"
 old = "import math\nimport re\n"
@@ -109,10 +129,10 @@ task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "sta
 
 [review]
 max_rounds = 4
-
+degraded_cooldown_s = 60
 [approvals]
 standing_window_s = 86400
-policy = ["skip_after_unavailable","accept_baseline_red","complete_unavailable","claim_unavailable"]
-
+policy = ["complete_unavailable", "claim_unavailable", "skip_after_unavailable", "accept_baseline_red"]
+auto_approve_after_retries = 2
 [lanes]
 release_mode = "auto"

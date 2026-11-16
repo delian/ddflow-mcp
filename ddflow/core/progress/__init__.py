@@ -53,6 +53,13 @@ _SUBMODULE_OF = {
     "phase_tally": "tallies",
     "state_counts": "tallies",
     "tally": "tallies",
+    # totals
+    "Totals": "totals",
+    "queue_totals": "totals",
+    "PLANNED": "totals",
+    "UNPLANNED": "totals",
+    "OTHER": "totals",
+    "LABELS": "totals",
     # board
     "BoardSection": "board",
     "board_rows": "board",
@@ -60,6 +67,11 @@ _SUBMODULE_OF = {
     "nested": "board",
     "new_reports_line": "board",
     "unphased": "board",
+    # phase_dag
+    "mutual_phase_pairs": "phase_dag",
+    "phase_cycles": "phase_dag",
+    "phase_edges": "phase_dag",
+    "phase_layers": "phase_dag",
 }
 
 _reexport.reexport(globals(), _SUBMODULE_OF, __name__)

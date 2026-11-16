@@ -30,12 +30,14 @@ and cost something:
 from __future__ import annotations
 
 from .brief import brief
+from .checkpoint import checkpoint  # noqa: F401
 from .claim import callers_tree, claim
 from .complete import abandon, block, complete, fold, remove, unblock  # noqa: F401
 from .heartbeat import heartbeat, release
 from .leaving import pause, stop
 from .merge import dispose_tree, merge, record_item_removed  # noqa: F401
-from .planning import PURPOSES, alternatives_offer, plan_for  # noqa: F401
+from .planning import PURPOSES, alternatives_offer, plan_for, plan_for_offer  # noqa: F401
+from .pull import next_lane
 from .ready import DEFAULT_CHECK_RECOVERY, DEFAULT_NEXT_KIND, next_
 from .reservations import WAITABLE
 from .sync import sync
@@ -56,6 +58,7 @@ __all__ = [
     "heartbeat",
     "merge",
     "next_",
+    "next_lane",
     "pause",
     "release",
     "remove",

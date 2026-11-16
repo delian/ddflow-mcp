@@ -36,6 +36,15 @@ mode only, invisible to the agent reading JSON that most needed it.
 
 from __future__ import annotations
 
+from ..services import completion_shell as completion_scripts
+
+# Service helpers the surfaces reach only through this package (surfaces-through-api):
+# `output_budget` caps a prose answer for an agent, `completion_kinds` names an argument's
+# completion value kind, `completion_scripts` serves the shell activation script. Imported
+# here, so a surface never imports `ddflow.services` directly.
+from ..services import output_budget
+from ..services.completion import kinds as completion_kinds
+
 # Re-exported so `api.progress(...)` keeps working after the split. The surfaces reach
 # this layer through the PACKAGE (`_api().progress`), never through a family module, so
 # moving an operation between families is not a breaking change.
@@ -43,7 +52,7 @@ from ._base import _load
 from ._dedupe import Answer as DedupeAnswer
 from ._dedupe import check_add as dedupe_check_add
 from .arch_deps import archdeps
-from .briefing import agent_brief
+from .briefing import agent_brief, brief_role
 from .cirun import ci_tool
 from .completion import completion_verdict
 from .decisions import (
@@ -101,16 +110,17 @@ from .knowledge import (
 )
 from .knowledge import (
     LessonDraft,
-    bug_dedupe,
     bug_file_tasks,
     bug_fixed,
     bug_found,
     bug_invalid,
     bug_tag,
+    dedupe_bugs,
     dupes,
     history,
     lesson_add,
     lesson_search,
+    lesson_show,
     lessons_verify,
     link_record,
     memory_add,
@@ -120,6 +130,7 @@ from .knowledge import (
     research_add,
     session_adopt_orphans,
     session_end,
+    session_inbox,
     session_message,
     session_note,
     session_prompt,
@@ -136,6 +147,7 @@ from .lifecycle import (
     claim,
     complete,
     heartbeat,
+    next_lane,
     unblock,
 )
 from .lifecycle import merge as merge_item
@@ -147,6 +159,7 @@ from .mergequeue_add import queue_add, queue_remove, queue_status
 from .mergequeue_run import queue_run
 from .metrics import run_metrics
 from .model_cmds import model_show
+from .model_view import model_list, model_resolve
 from .onboard import onboard as onboard_run
 from .operations import (
     cadence,
@@ -158,6 +171,8 @@ from .operations import (
     precommit,
     relevant_tests,
 )
+from .perf import run_perf_env, run_perf_ingest, run_perf_run
+from .perfreport import run_perf_report
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
 from .probe import probe as conflict_probe
 from .records import record_resource_listing, record_resource_read
@@ -215,6 +230,7 @@ from .setup import (
 )
 from .setup import companions as companions_list
 from .setup import setup as adopt_project
+from .threads import cap_blas_threads
 from .verify import refuse_sweep_args, verify_sweep, verify_tool
 from .verify import verify as verify_item
 from .viewers import phase_progress, view_list, view_read
@@ -251,13 +267,14 @@ __all__ = [
     "block",
     "board",
     "brief",
-    "bug_dedupe",
+    "brief_role",
     "bug_file_tasks",
     "bug_fixed",
     "bug_found",
     "bug_invalid",
     "bug_tag",
     "cadence",
+    "cap_blas_threads",
     "ci_tool",
     "claim",
     "cleanup",
@@ -265,6 +282,8 @@ __all__ = [
     "companions_list",
     "companions_verify",
     "complete",
+    "completion_kinds",
+    "completion_scripts",
     "completion_verdict",
     "configure",
     "conflict_probe",
@@ -274,6 +293,7 @@ __all__ = [
     "decision_search",
     "decision_show",
     "decision_supersede",
+    "dedupe_bugs",
     "dedupe_check_add",
     "def_list",
     "def_merge",
@@ -313,6 +333,7 @@ __all__ = [
     "lanes_watch",
     "lesson_add",
     "lesson_search",
+    "lesson_show",
     "lessons_verify",
     "link_record",
     "loops",
@@ -320,9 +341,13 @@ __all__ = [
     "memory_forget",
     "memory_list",
     "merge_item",
+    "model_list",
+    "model_resolve",
     "model_show",
     "next_item",
+    "next_lane",
     "onboard_run",
+    "output_budget",
     "phase_add",
     "phase_close",
     "phase_complete",
@@ -373,9 +398,14 @@ __all__ = [
     "rule_update",
     "run_docs",
     "run_metrics",
+    "run_perf_env",
+    "run_perf_ingest",
+    "run_perf_report",
+    "run_perf_run",
     "run_review",
     "session_adopt_orphans",
     "session_end",
+    "session_inbox",
     "session_message",
     "session_note",
     "session_prompt",

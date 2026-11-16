@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,7 +11,6 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...core import outcome as O
 from ...core import progress as PR
-from ...core.events import is_older
 from ...core.schedule import is_external, unpickable
 from ...core.stuck import stuck_edges
 from ...core.tier import unknown_tier_notes
@@ -21,6 +19,8 @@ from ...infra import signals as SIG
 from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import adopt as AD
+from ...services import cachettl as CTL
+from ...services import claudehooks as CH
 from ...services import cleanup as CL
 from ...services import configcompat as CC
 from ...services import embed as EMB
@@ -29,7 +29,9 @@ from ...services import external as EX
 from ...services import file_size as FSZ
 from ...services import flakes as FK
 from ...services import flowstate as FL
+from ...services import gateenv as GENV
 from ...services import lanerelease as LR
+from ...services import lanerotate as LROT
 from ...services import launchers as LA
 from ...services import leasebreak as LBR
 from ...services import leases as L
@@ -46,29 +48,69 @@ from ...services import upgrade as UP
 from ...services import upgrade_check as UC
 from ...services import upgrade_start as US
 from ...services import workflow as WF
-from ...services.adopt import DUPLICATE, MISSING, NOT_BINDING, STALE, block_version, rules_status
 from ...services.approvals import audit as AUD
 from ...services.approvals import overrides as OVR
 from ...services.completion import verdict
-from ...services.export import ops as X
 from ...services.export import select as export_select
-from ...services.export.query import ExportError
 from ...services.gates import load_gates
 from ...services.guidance import ruleview as RULEVIEW
-from ...services.review import load_reviewers
+from ...services.review import degraded_notes, load_reviewers
 from ...views import human
 from ...views.markdown import render_views
+from .. import items as _items
 from .._base import _load
-from ..knowledge import pairs_from
-from ..knowledge.pairs import _sweep_records
 from ..lifecycle.planning import plan_for
 from ..refs import stale_references
 from .foldnotes import FOLD_PROBLEMS_SHOWN, fold_problem_notes  # noqa: F401  (re-exported)
+from .health_notes import _dupe_note, _export_target_notes, _rules_findings, _untitled
 from .records import _contest_problems
 from .recovery_notes import _recovery_findings
-from .waitcycles import wait_cycles, wait_findings, wait_order
+from .waitcycles import wait_findings, wait_order, wait_report, wait_rows
 
 _stale_glob_notes = LBR.stale_glob_notes  # B56dc2baaf6 pin; moved, keep the name here
+
+
+def _stale_glob_section(
+    repo: Path, cfg, st, agent: str, fix: bool, problems: list[str], notes: list[str]
+) -> None:
+    """The stale-package-glob part of `doctor`, appended onto ``problems``/``notes``: the
+    notes, or -- the `--fix-stale-globs` flag -- each item's stale glob rewritten to its
+    package path and each live lease retargeted (B-stale-globs-after-split-wave). A stale
+    glob the fix could not rewrite is a PROBLEM: the caller asked for a rewrite and it did
+    not happen."""
+    if fix:
+        p, n = _apply_stale_globs(repo, cfg, st, agent)
+    else:
+        p, n = [], _stale_glob_notes(repo, st)
+    problems += p
+    notes += n
+
+
+def _apply_stale_globs(repo: Path, cfg, st, agent: str) -> tuple[list[str], list[str]]:
+    """`ddflow doctor --fix-stale-globs`: rewrite the stale package glob of every unfinished
+    item to its package path, so no open item is left leasing a module that no longer is,
+    and each holder's lease is retargeted to the package (B-stale-globs-after-split-wave).
+    Returns `(problems, notes)`: a rewrite `items.update` refused is a problem; a correction
+    parts held back against another live lease is a problem that says so."""
+    if not LBR.has_py_glob(st):
+        return [], []  # no `x.py` glob can name a package: do not touch git for nothing
+    tracked = LBR._tree_files(repo)
+    if tracked is None:
+        return ["stale task globs not fixed: git could not list the tracked files"], []
+    problems: list[str] = []
+    notes: list[str] = []
+    for item_id, stale in LBR.stale_glob_updates(st, tracked):
+        corrected = [dict(stale).get(g, g) for g in st.items[item_id].globs]
+        out = _items.update(repo, item_id, _items.ItemEdit(globs=corrected), agent=agent)
+        if out.exit != O.OK:
+            problems.append(f"{item_id}: stale globs not corrected: {out.reason or out.exit}")
+            continue
+        withheld = out.data.get("globs_withheld") or []
+        if withheld:
+            problems.append(f"{item_id}: globs partly corrected; withheld: {', '.join(withheld)}")
+        else:
+            notes.append(f"{item_id}: globs corrected to {', '.join(corrected)}")
+    return problems, notes
 
 
 def _dependency_findings(repo: Path, cfg, st, problems: list[str], notes: list[str]) -> None:
@@ -235,17 +277,25 @@ _SHARDS_NAMED = 3
 
 def _loose_shards(repo: Path) -> list[str]:
     """Event shards git has not committed: a clone or a pull gets an incomplete log
-    (Bcd3512c891)."""
+    (Bcd3512c891). Each shard is named by OWNER and AGE (DX-agent-end-commit): the agent
+    whose shard it is, and how long it has sat uncommitted. A loose blob carries no owner of
+    its own, so its path names it, as before."""
 
-    loose = EC.uncommitted_shards(repo)
-    if loose is None:
+    shards = EC.uncommitted_shards_named(repo)
+    if shards is None:
         return ["could not tell whether the event shards are committed: git status failed"]
-    if not (loose := [*loose, *EC.uncommitted_blobs(repo)]):
+    blobs = EC.uncommitted_blobs(repo)
+    if not shards and not blobs:
         return []
-    named = ", ".join(loose[:_SHARDS_NAMED]) + (", ..." if len(loose) > _SHARDS_NAMED else "")
+    names = [
+        n["owner"] if n["age_s"] is None else f"{n['owner']} ({n['age_s']}s)" for n in shards
+    ] + list(blobs)
+    total = len(shards) + len(blobs)
+    text = ", ".join(names[:_SHARDS_NAMED]) + (", ..." if total > _SHARDS_NAMED else "")
+    stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
-        f"{len(loose)} event shard(s) not committed ({named}): a clone or a pull gets an "
-        "incomplete log; `git add .ddflow/events && git commit -m 'events' -- .ddflow/events`"
+        f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "
+        f"incomplete log; `git add {stage} && git commit -m 'events' -- {stage}`"
     ]
 
 
@@ -278,7 +328,12 @@ def _over_budget_notes(
     ]
 
 
-def doctor(
+def _finished_ids(st) -> list[str]:
+    """Ids of items that are done or abandoned: their heartbeat loops are noise."""
+    return [i for i, it in st.items.items() if it.terminal]
+
+
+def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per findings source
     repo: Path,
     *,
     agent: str = "",
@@ -286,6 +341,7 @@ def doctor(
     tools: Any = None,
     accept_lost_events: bool = False,
     accept_history: bool = False,
+    fix_stale_globs: bool = False,
     history: tuple[str, str, str, str] = ("", "", "", ""),
     start_texts: Any = None,
 ) -> O.Outcome:
@@ -353,15 +409,26 @@ def doctor(
     # A NOTE: a host signal this platform cannot supply only narrows what adaptive
     # parallelism steers by; it is never a failure.
     notes.extend(SIG.doctor_notes(SIG.HostSignals(repo)))
+    # The effective Claude Code subagent cache TTL, and the warning while it is 5m
+    # (TE-subagent-ttl): a host that launches Claude Code with the 1-hour knob already set is
+    # not warned; a host on the 5-minute default is told the one-line remedy.
+    notes.extend(CTL.doctor_notes(repo, cfg))
+    # The lane-rotation hint (TE-context-caps): when an agent's context passes
+    # [session].agent_rotate_tokens, and the auto-compact window alternative when the
+    # operator chose it. Silent while the context is unmeasured (B-gap-spend is the feed).
+    notes.extend(LROT.doctor_notes(cfg))
 
     # The ring the adaptive limit is folded from: unwritable or not git-ignored (notes).
     notes += [*FL.doctor_notes(repo), *FL.history_notes(cfg, events)]  # history: too little yet
     notes.extend(FK.doctor_notes(repo))  # a test that keeps failing and then passing
+    notes.extend(GENV.doctor_notes(st, cfg))  # secret-shaped variables a gate ran with (warn)
     if not (repo / ".ddflow").exists():
         problems.append("no .ddflow directory — run `ddflow init`")
     _primary_mid_merge(repo, problems, notes)
     notes.extend(FSZ.doctor_notes(repo, cfg.quality.max_file_bytes))  # r-small-files
-    notes.extend([*RH.doctor_notes(repo), *RH.host_notes()])  # identity, core.bare, orphan suites
+    notes.extend(
+        [*RH.doctor_notes(repo), *RH.host_notes(_finished_ids(st))]
+    )  # identity, core.bare, orphan suites
     if store.stale(log):
         notes.append("index is stale; it rebuilds automatically on next read")
     notes += _loose_shards(repo)
@@ -405,7 +472,7 @@ def doctor(
     notes += [f"gate {f.gate} {f.detail}" for f in RT.failing_gates(RT.gate_rates(events), cfg)]
     notes += [f"cadence behind schedule: {r.render()}" for r in RT.stalled(st, cfg)]
     _dependency_findings(repo, cfg, st, problems, notes)
-    notes += _stale_glob_notes(repo, st)
+    _stale_glob_section(repo, cfg, st, agent, fix_stale_globs, problems, notes)
     # Shared files (D-shared-globs): an append-only glob git does not union-merge, and a
     # shared generated file with no merge strategy at all.
     # the rendered views tell a quoted conflict block from a conflict (B-viewmarkers)
@@ -428,6 +495,10 @@ def doctor(
     except Exception:
         urls = []
     notes.extend(CT.warnings(repo, cfg, urls))
+    # Reviewers a quota/exhaustion wall marked degraded and shed (B8efd3d1bc4): surfaced
+    # here rather than as a run of silently `unavailable` rubber_duck/critic gates. Only a
+    # mark still within [review].degraded_cooldown_s is still a shed (bug B066719c493).
+    notes.extend(degraded_notes(st, cfg.review.degraded_cooldown_s))
 
     # The rules surface. MISSING is a PROBLEM: an agent with no project rules does not know
     # it must claim before editing, and every coordination guarantee here rests on that. A
@@ -439,6 +510,9 @@ def doctor(
     problems += found
     notes += extra
     notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
+    notes += CH.hook_drift_lines(
+        repo, set(AD.adopted_agents(repo))
+    )  # stale or missing harness hooks
     notes += AD.adopt_notes(repo, cfg)
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)
@@ -459,8 +533,10 @@ def doctor(
         notes.append(f"worktree {path} exists but no item claims it")
     notes += _untitled(st)
     notes += _dupe_note(st, cfg)
-    problems += wait_findings(cycles := wait_cycles(st, cfg), cfg)
-    ordered = wait_order(log, st, cfg, cycles, notes, repo)
+    problems += wait_findings(
+        (waits := wait_report(log, st, cfg, events)).cycles, cfg, waits.alarms
+    )
+    ordered = wait_order(log, st, cfg, waits.cycles, notes, repo)
     notes += LBR.doctor_notes(st, cfg, events, log.root)  # yield-requested/breakable leases
     notes += cost.notes()
     table, over = _over_budget_notes(timings, cfg.health.check_budget_s)
@@ -476,7 +552,9 @@ def doctor(
         "repo": str(repo),
         "index_stale": store.stale(log),
         "fts": bool(store.fts),
-        "wait_cycles": [c.as_dict() for c in cycles],
+        "wait_cycles": [],
+        "wait_alarms": [],
+        **wait_rows(*waits),
         "auto_order": ordered,
         **cost.data(),
     }
@@ -487,129 +565,3 @@ def doctor(
     )
     out.data["text"] = human.render(out)
     return out
-
-
-def _rules_findings(repo: Path, highest: str, problems: list[str], notes: list[str]) -> None:
-    """The rules surface: MISSING, NOT_BINDING and DUPLICATE are PROBLEMs, a drifted or stripped
-    block is a note (the agent has rules, they are just not current)."""
-    for state in rules_status(repo):
-        if not state.needs_attention:
-            continue
-        # A block a newer ddflow wrote is not rewritten by a refresh: its own line says so.
-        line = (
-            state.render()
-            if state.newer
-            else (
-                f"{state.render()} — `ddflow adopt --refresh-docs` rewrites it "
-                "(plain `ddflow adopt` also rewrites MCP launches)"
-            )
-        )
-        # NOT_BINDING sits with MISSING: a rule the agent may never load is not a
-        # milder version of a drifted one, it is the mechanism switched off.
-        severe = state.state in (MISSING, NOT_BINDING, DUPLICATE)
-        (problems if severe else notes).append(line)
-        # A section that needs a refresh AND was written by a ddflow older than the one that
-        # last worked on this log: say which, so the refresh is not mistaken for noise.
-        wrote = block_version(repo / state.path) if state.state in (DUPLICATE, STALE) else None
-        if wrote and is_older(wrote, highest):
-            notes.append(
-                f"{state.path}'s ddflow section is stamped {wrote}, older than {highest}, "
-                f"the highest ddflow stamp in this log"
-            )
-
-
-def _only_ids(title: str) -> bool:
-    """Empty, or nothing but id-shaped tokens and punctuation: `B30`, `B30.`, `+ B159`,
-    `B62-B64`. A word without a digit is what makes a title say something."""
-    return all(any(c.isdigit() for c in word) for word in re.findall(r"\w+", title))
-
-
-#: How many untitled ids one note names before it counts the rest.
-_UNTITLED_SHOWN = 8
-
-
-def _export_target_notes(repo: Path, cfg: Config) -> list[str]:
-    """A NOTE for each selected export target that is stale or hand-edited (B-export-enforce).
-
-    Not a problem: regenerating is one command, and a doctor that fails on a document the log
-    has simply moved past would block work. `[enforce].generated_views = "off"` silences it.
-    """
-    if cfg.enforce.generated_views == "off" or not cfg.export.documents:
-        return []
-
-    try:
-        rows = X.listing(repo, cfg)
-    except ExportError as exc:
-        return [f"export: could not check the selected documents ({exc})"]
-    return [
-        f"export: {r['target']} ({r['doc']}) is {r['state']}"
-        + (f": {r['detail']}" if r.get("detail") else "")
-        + (
-            f" (`ddflow export {r['doc']} --update`)"
-            if r["state"] == "stale"
-            else " (`ddflow export --check`; regenerating needs --force)"
-        )
-        for r in rows
-        if r["selected"] and r["state"] in ("stale", "hand-edited")
-    ]
-
-
-def _untitled(st) -> list[str]:
-    """ONE note naming the items whose title says nothing but their id.
-
-    A migration that cannot find a title writes the id (bug B9e8ca361ea: 24 backlog
-    items were titled `B30`, `B157`...), and every board, brief and gate prompt then
-    shows a number. Nothing else here asks whether an item can be told apart from it.
-    """
-    ids = sorted(it.id for it in st.items.values() if not it.removed and _only_ids(it.title))
-    if not ids:
-        return []
-    shown = ", ".join(ids[:_UNTITLED_SHOWN]) + (" ..." if len(ids) > _UNTITLED_SHOWN else "")
-    return [
-        f"{len(ids)} item(s) have no title of their own, only the id: {shown} — "
-        f"`ddflow update <id> --title ...`"
-    ]
-
-
-#: The inline duplicate count is bounded: the all-pairs sweep grows with the log (~3 s at
-#: 1559 records), so above this many records `doctor` points at `ddflow dupes` instead.
-_DOCTOR_SWEEP_MAX = 1000
-#: Stop the count once this many pairs are found; the note then says "at least".
-_DOCTOR_PAIR_CAP = 200
-
-
-def _dupe_note(st, cfg) -> list[str]:
-    """How many near-duplicate pairs the log holds that nobody has settled (B-dupes-sweep).
-
-    A NOTE, never a problem: below the ask threshold a score is a prompt to LOOK, not a
-    verdict (R-dedupe-matchers), so failing `doctor` on one would be failing it on a
-    question. Counted at the ASK threshold -- the actionable "likely duplicate" band,
-    not the wide show floor -- and bounded by record count and pair cap so `doctor`
-    stays fast; above the bound the note names `ddflow dupes` rather than paying the
-    sweep. `off` skips it: a project that switched the check off does not want its cost.
-    """
-    if cfg.dedupe.on_match == "off":
-        return []
-    try:
-        n_records = sum(1 for r in _sweep_records(st) if r["kind"] in cfg.dedupe.kinds)
-        if n_records > _DOCTOR_SWEEP_MAX:
-            return [
-                f"{n_records} records: the inline near-duplicate count is skipped above "
-                f"{_DOCTOR_SWEEP_MAX} — `ddflow dupes` lists the pairs"
-            ]
-        rows = pairs_from(
-            st,
-            cfg,
-            floor=cfg.dedupe.ask_threshold,
-            limit=_DOCTOR_PAIR_CAP,
-            stop_after=_DOCTOR_PAIR_CAP,
-        )
-    except Exception as exc:  # an unreadable index must not take the report down
-        return [f"near-duplicate sweep could not run ({type(exc).__name__}: {exc})"]
-    if not rows:
-        return []
-    n = f"at least {_DOCTOR_PAIR_CAP}" if len(rows) >= _DOCTOR_PAIR_CAP else str(len(rows))
-    return [
-        f"{n} unsettled near-duplicate pair(s) at the ask threshold — `ddflow dupes` "
-        f"lists them; `ddflow link A --duplicate-of B` settles one (or `--distinct`)"
-    ]

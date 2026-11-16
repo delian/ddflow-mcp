@@ -8,8 +8,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import clock
 from ...core import outcome as O
+from ...infra import worktree as W
+from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
 from ...services.completion import changed_paths
@@ -66,9 +69,18 @@ def _order_refusal(
 
 def _log_started(log, it, item: str, gate: str) -> None:
     """The review's start, so reviewer latency (started -> outcome) is derivable (B7ed5137d45).
-    Only for a real item: a diff reviewed with no item has no gate to start."""
+    Only for a real item: a diff reviewed with no item has no gate to start.
+
+    Best effort: the marker is a derivation input, not the review's work. Under host load
+    another agent's command can hold the events append lock past its bound, so the append
+    raises `AppendLockTimeout` -- losing the start marker must not abort the review before a
+    reviewer runs (bug B343c1e3cac). The outcome the review records afterwards retries the
+    lock (`[lease].record_lock_wait_s`), so only the latency pairing is lost, not the review."""
     if it is not None:
-        log.append("gate.started", item, {"gate": gate})
+        try:
+            log.append("gate.started", item, {"gate": gate})
+        except AppendLockTimeout:
+            return
 
 
 #: The synthetic key of the per-item review lock: it names no gate, so it never collides
@@ -150,19 +162,27 @@ def _ends_on_signal(fn):
         started_at = clock.now_iso()
         _begin_run()  # forget prior runs BEFORE the guard can checkpoint their files (B982d306cc8)
         try:
-            with RUN.terminating():
+            with RUN.terminating(lambda: _record_kill_facts(bound.arguments)):
                 return fn(*a, **kw)
         except RUN.RunTerminated as stop:
-            return _terminated(dict(bound.arguments), stop.signame, started_at)
+            return _terminated(dict(bound.arguments), stop.signame, started_at, stop.facts)
 
     return wrapper
+
+
+def _record_kill_facts(args: dict[str, Any]) -> bool:
+    """`[gates].record_kill_facts` for the repo a review was asked about (on when unreadable)."""
+    try:
+        return bool(Config.load(args["repo"]).gates.record_kill_facts)
+    except (KeyError, OSError, ValueError, AttributeError):
+        return True
 
 
 _NOTHING_REVIEWED = "nothing was reviewed, which is not a pass"
 
 
 def _terminated_gate(
-    repo, log, cfg, st, item: str, gate: str, signame: str, called_from, gates
+    repo, log, cfg, st, item: str, gate: str, signame: str, called_from, gates, facts=None
 ) -> str:
     """One gate's record for a review cut short by ``signame``; returns the reason recorded.
 
@@ -175,18 +195,36 @@ def _terminated_gate(
             f"the review was terminated by {signame} before a reviewer finished: "
             f"{_NOTHING_REVIEWED}"
         )
+        # The record carries WHAT killed it (bug B-ddflow-review-force-duplicate-round): a
+        # later run over the same record must be able to say "this repeats an attempt whose
+        # reviewers were paid and their findings lost", not re-run it as a fresh round.
         _record(
             repo, log, cfg, st, item, gate, "unavailable", called_from, gates,
-            reason=reason, evidence={"review_kind": "delta"},
+            reason=reason,
+            evidence={
+                "review_kind": "delta", "status": "UNAVAILABLE", "terminated_by": signame,
+                **({"kill": facts} if facts else {}),
+            },
         )  # fmt: skip
         return reason
     evidence: dict[str, Any] = {
         "review_kind": "delta",
         "terminated_by": signame,
+        **({"kill": facts} if facts else {}),
         "status": "PARTIAL",
         "reviewed": reviewed,
         "chunk_findings": [fd for f in files for fd in f.findings()],
     }
+    # What a RESUME needs to skip the finished chunks (bug Bd8c4e1d8d6): the cut's identity,
+    # checkpointed by the runner the moment it knew the chunks. Without it a later run cannot
+    # tell which chunk numbers still mean something, so it re-runs every chunk from scratch.
+    plan = next((f.plan_meta() for f in files if f.plan_meta()), {})
+    for key in ("reviewer", "diff_sha", "chunks_total", "max_chunk_chars", "wanted"):
+        if key in plan:
+            evidence[key] = plan[key]
+    evidence.setdefault(
+        "coverage", f"{len(reviewed)}/{evidence.get('chunks_total') or '?'} chunk(s) reviewed"
+    )
     for f in files:
         evidence.update(f.evidence())
     reason = (
@@ -201,7 +239,9 @@ def _terminated_gate(
     return reason
 
 
-def _terminated(args: dict[str, Any], signame: str, started_at: str) -> O.Outcome:
+def _terminated(
+    args: dict[str, Any], signame: str, started_at: str, facts: dict[str, Any] | None = None
+) -> O.Outcome:
     """A review ended by SIGTERM/SIGHUP (the usual `timeout`) before its reviewers finished:
     said, and recorded per gate asked. See `_terminated_gate` for what is recorded, and
     `_keep_reviewed_round` for why a delta never over a round this run already recorded
@@ -223,7 +263,9 @@ def _terminated(args: dict[str, Any], signame: str, started_at: str) -> O.Outcom
                 kept.append(f"{g} = {rec.outcome}")  # this run already recorded it
                 continue
             reasons.append(
-                _terminated_gate(repo, log, cfg, st, item, g, signame, args["called_from"], gates)
+                _terminated_gate(
+                    repo, log, cfg, st, item, g, signame, args["called_from"], gates, facts
+                )
             )
     reason = "; ".join(reasons) if reasons else fallback
     if kept:
@@ -241,10 +283,16 @@ def _terminated(args: dict[str, Any], signame: str, started_at: str) -> O.Outcom
 
 def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
     repo, log, cfg, st, it, item: str, gate: str, outcome: str,
-    *, called_from, gates, say, best, results, keeps, extra_evidence, scope,
+    *, called_from, gates, say, best, results, keeps, extra_evidence, scope, named=None,
 ) -> str:  # fmt: skip
     """Write the review's outcome against ``it`` and say so; the outcome recorded (a pass
-    over untriaged findings of an earlier round is held, see `_hold`)."""
+    over untriaged findings of an earlier round is held, see `_hold`).
+
+    ``best`` is the identifying pass -- its status/coverage/kept reply -- while ``named`` is
+    the reviewer the record NAMES: for a failed gate, the one whose finding blocked it (bug
+    B3113b1f522), else ``best``. Naming the failing reviewer must not re-purpose a PARTIAL
+    reviewer as the identifying pass (which would misstate the round's coverage)."""
+    named = best if named is None else named
     taken, kind, done, forced, how, diff_chars, snapshot = scope
     evidence = {
         **best.evidence(),
@@ -256,6 +304,11 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         **(extra_evidence or {}),
         **snapshot,
     }
+    if named is not best:
+        # Attribution only: the identifying pass's status/coverage stay `best`'s.
+        evidence["reviewer"] = named.reviewer
+        evidence["model"] = named.model
+        evidence["family"] = named.family
     reviewed = (
         _reviewed_findings(results) if results is not None else best.evidence()["chunk_findings"]
     )
@@ -283,7 +336,7 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         evidence["held_pass"] = True
     _record(
         repo, log, cfg, st, item, gate, outcome, called_from, gates,
-        reason=reason, evidence=evidence, by=best.model,
+        reason=reason, evidence=evidence, by=named.model,
     )  # fmt: skip
     if linked:
         say(
@@ -291,13 +344,21 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
             f"refuted triage (bug B74d5c39e6e): the claim was already refuted, its probe "
             "stands on this gate too"
         )
-    say(f"\nrecorded {item}.{gate} = {outcome} (reviewer {best.reviewer}, family {best.family})")
-    _say_triage_scope(say, results, best)
+    say(f"\nrecorded {item}.{gate} = {outcome} (reviewer {named.reviewer}, family {named.family})")
+    _say_triage_scope(say, results, named)
     return outcome
 
 
 def _name_the_item(
-    repo: Path, cfg, st, item: str, gate: str, agent: str, say, extra: dict[str, Any] | None
+    repo: Path,
+    cfg,
+    st,
+    item: str,
+    gate: str,
+    agent: str,
+    say,
+    extra: dict[str, Any] | None,
+    called_from: Path | None = None,
 ) -> dict[str, Any] | None:
     """Say, loudly, WHICH item this review is recorded against and whose it is
     (DX-review-item-from-cwd). A review launched from a backgrounded shell chain once
@@ -306,6 +367,10 @@ def _name_the_item(
     No item named: the working tree is reviewed and NOTHING is recorded, said as such. An
     item whose live lease another agent holds: a WARNING and a line in the gate's evidence
     (not a refusal: agents of one clone may review each other's items, D-mu-bugfix-answers).
+    Standing in the tree the lease made under the DEFAULT (derived) identity is being the
+    holder, not another agent -- the agent whose `claim` made that tree is usually not the
+    default derived name it is called by, so it is not warned "another agent's item"
+    (B090201fcef); heartbeat renews on the holder's behalf from that same tree.
     """
     if not item:
         say(
@@ -322,8 +387,19 @@ def _name_the_item(
             )
             return {**(extra or {}), "reviewed_unleased": True}
         return extra
-    me = ID.resolve(repo, cfg, agent).id
+    who = ID.resolve(repo, cfg, agent)
+    me = who.id
     if me == lease.holder:
+        return extra
+    if (
+        called_from is not None
+        and who.source == "derived"
+        and _in_its_own_tree(repo, lease.worktree, called_from)
+    ):
+        # Standing in the tree the lease made IS being its holder under the DEFAULT
+        # (derived) identity: not "another agent's item", so no warning (B090201fcef). An
+        # EXPLICIT `--agent`/`DDFLOW_AGENT` (an `env`/`config` declaration) is a declaration
+        # the caller is NOT that holder, so it still warns below.
         return extra
     say(
         f"→ WARNING: {item} is leased to {lease.holder}, and you are {me}: this review is "
@@ -331,6 +407,15 @@ def _name_the_item(
         f"wrong item (or the wrong --agent): ask {lease.holder} to re-run the gate."
     )
     return {**(extra or {}), "reviewed_for_holder": f"{me} reviewed {lease.holder}'s {item}"}
+
+
+def _in_its_own_tree(repo: Path, stored: str, called_from: Path) -> bool:
+    """Is `called_from` the tree a lease records? `claim_tree._in_leased_tree` for a start
+    path, kept here so the review naming does not import the lifecycle layer."""
+    here = W.current(called_from)
+    if here is None or not stored:
+        return False
+    return W.load_path(repo, stored).resolve() == here.path.resolve()
 
 
 def _say_selection(selected, say) -> None:

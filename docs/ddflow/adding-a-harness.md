@@ -26,7 +26,10 @@ For every fact the descriptor says one of:
 Per-fact provenance goes in an optional `[facts."section.key"]` overlay with the shared
 record's fields: `s` (verified, documented, unverified, none), `src`, `d` (ISO date), and
 optional `ver` (tool version) and `note`. A value with no overlay reads as `unverified`.
-`ddflow harness facts [--agent X] [--unverified]` renders the table.
+`ddflow harness facts [--agent X] [--unverified]` renders the table. Control planes and ACP
+adapters have no descriptor: their rows come from `ddflow/templates/control_plane_facts.toml` and join
+the same table, `--agent paseo` included. A project overrides a fact, or records one it probed
+itself, in `.ddflow/control_plane_facts.toml` (see `docs/ddflow/research/control-planes.md`).
 
 Cite where each value came from in `[verified]`: `sources` (at least one URL), `date`, and
 `unverified = [...]` for the facts you could not check. A key the loader does not know is an
@@ -55,8 +58,7 @@ claude_md = "no"
 [hooks]
 style = "claude"
 file = ".acme/settings.json"
-normalizer = "claude"
-emitter = "claude"
+emitter = "plain"
 block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
@@ -94,7 +96,7 @@ What each section is for:
 | top level | `id` (must equal the file name), `rank` (order of detection and of the README table), `family` (the model-family label used by review independence), `delta`, optional `title` | everywhere |
 | `[mcp]` | the file that registers MCP servers and its `shape` (a project file; for `cordis-patch-yaml` the ddflow-owned overlay; for `none` no file exists): `mcpServers`, `servers`, `mcp.servers`, `opencode`, `copilot`, `toml.mcp_servers`, `cordis-patch-yaml`, `none`; `cordis-patch-yaml` is a launch-time overlay file ddflow owns (dsh reads MCP only from Cordis patch layers: a `--patch` overlay or the `$DSH_HOME` profile/home patch files, never a project file), written as marker-tagged rows; optional `approve_file`, `approve_key`, `deny_key` when the agent needs a server approved before it starts it | `adopt`, `onboard harness` |
 | `[instructions]` | which files the agent reads and whether it reads `AGENTS.md` (`yes`, `no`, `conditional`, `config`, `fallback`, `nv`) | `adopt`, AGENTS.md |
-| `[hooks]` | the hook `style` (`claude`, `gemini`, `copilot`, `cursor`, `cline`, `cascade`, `antigravity`, `plugin`, `none`), where it lives, how a payload is normalized and an answer emitted, how a refusal is signalled (`block`), and which events can inject text (`inject`) | `hooks install`, `hooks run` |
+| `[hooks]` | the hook `style` (`claude`, `gemini`, `copilot`, `cursor`, `cline`, `cascade`, `antigravity`, `plugin`, `toml_hooks`, `none`), where it lives, how a payload is normalized and an answer emitted, how a refusal is signalled (`block`), and which events can inject text (`inject`) | `hooks install`, `hooks run` |
 | `[hooks.events]` | canonical event to the agent's event name: `session_start`, `prompt`, `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end` | hook writers, the ladder |
 | `[plugin]` `[commands]` `[skills]` `[subagents]` `[worktrees]` | the other surfaces the agent has, or `none = true` | `adopt`, `inventory` |
 | `[detect]` `[headless]` `[continuation]` `[meters]` `[caps]` `[autonomy]` `[telemetry]` | descriptor v2, agent parity: how the agent is recognised (`client_names`, `env`, `process_names`); how it runs unattended (the launch `argv`, `model_flag`, `effort_flag`, `mcp_flag`, `max_turns_flag`, `output_flag`, `output_format`, `resume_flag`, `exit_codes`, and `autonomy` naming a profile of `[autonomy].profiles`; the permission flags themselves live in `[autonomy]`, never in `[headless]`); how it keeps going (`mechanism` = `stop-hook-block`, `followup-message`, `plugin-idle-prompt`, `plugin-agent-end`, `external-driver` or `none`, with `cap`, `goal_command`, `loop_guard`); `context` and `quota` sources; `mcp_tools`, `instructions_bytes`, `subagent_depth`; unattended permission `profiles` and `files`; `transcript_path`, `transcript_format`, `otel`. Each is absent (not verified) or `none = true` | headless driver, governor, lanes |
@@ -130,6 +132,36 @@ instead of a recording says `"recorded": false` and `"version": "unversioned"`; 
 conformance run accepts it and the table of gaps keeps it visible. An agent with a command
 hook and no fixtures is reported as a skipped test, a visible gap.
 
+### Recording them
+
+`ddflow harness record` takes the recording. It never starts the agent or calls a model: the
+session is yours, and so is what it costs.
+
+```sh
+ddflow harness record acmecli --prepare /tmp/acme-rec    # a new scratch project, adopted, with taps
+cd /tmp/acme-rec && acme                                 # one prompt, one tool call, one ddflow_brief
+V="$(acme --version)"
+ddflow harness record acmecli --from /tmp/acme-rec --agent-version "$V"          # report only
+ddflow harness record acmecli --from /tmp/acme-rec --agent-version "$V" --write
+```
+
+`--prepare` writes a capture hook for every event the descriptor maps (adopt alone installs only a
+few) and stands a tap in front of the MCP server. `--from` keeps the first payload of each event
+and writes `<event>.json`, plus `session/mcp.json` (request and reply pairs) and
+`session/adopt.json` (what adopt wrote). A reply over `[hooks].fixture_max_reply_bytes` is replaced,
+after redaction, by `_truncated` with its size; a long string ends in `[cut N chars]`. Each file carries the date and the
+`--agent-version` you give; without one the answer is `unavailable` and nothing is written.
+
+Paths, session ids and UUIDs are replaced and the rest goes through the `log` redaction profile.
+A leak that survives refuses the whole write. Read the result before committing it anyway: a
+prompt or a tool's output is kept as it was said. A re-recording replaces the fixture; git
+holds the older one. An agent whose hook style has no writer gets its MCP traffic tapped only,
+and `--prepare` says so.
+
+`ddflow harness record <id>` alone lists what is recorded and flags a recording older than
+`[hooks].fixture_max_age_months`, or of another major version with `--agent-version`. A tier-2
+agent's line also gives its checklist's `Date walked`, flagged by the same age.
+
 ## The delta note
 
 Copy the shape of an existing delta (for example `deltas/gemini-cli.md`): the driver is
@@ -158,16 +190,51 @@ From D-agent-compat. Put the agent in the lowest tier you can honestly support.
 | Tier | Agents | Test |
 |---|---|---|
 | 1 live headless smoke | agents with a headless mode, an MCP client and hooks (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, Kilo, opencode, Qwen Code, ...) | a real run with a 3 USD cap, majority of 3, weekly and before a release |
-| 2 fixtures only | IDE agents with no headless mode (Cursor IDE, Cline, Antigravity, Aider, ...) | recorded payload fixtures and the conformance run |
+| 2 fixtures only | IDE agents with no headless mode (Cursor IDE, Cline, Antigravity, Aider, ...) | recorded payload fixtures, the conformance run, and a person walking `docs/ddflow/agents/checklist/<agent>.md` |
 | 3 advisory cloud bots | cloud agents that open pull requests | a sandbox repository, when the operator creates one |
 | 4 event sources only | Dependabot, Renovate, CodeRabbit, Qodo | none; their events are read |
 
 Credentials come from the environment or the git-ignored local config, never from a commit. A
-missing key, CLI or rate limit is `unavailable`, never a pass. A tier-1 agent also needs the
-`[test]` section for the smoke harness (B-ac-smoke): the headless command, its prompt and what
-the run must show. That section is reserved by the descriptor schema work
-(P-agent-parity.descriptor-v2); until it lands a tier-1 agent is tested by the conformance run
-only, and the guide above is the whole contract.
+missing key, CLI or rate limit is `unavailable`, never a pass. A tier-1 agent also needs a headless command for the smoke harness (B-ac-smoke): `[headless]`
+`argv`, `max_turns_flag` and an `autonomy` profile are enough. A reserved `[test]` section
+overrides or adds to it; every value is a string:
+
+```toml
+[test]
+detect = "acmecli --version"   # run to prove the CLI works (exit 0)
+argv = "acmecli run"            # replaces [headless].argv
+env_keys = "ACME_API_KEY"       # comma list; an unset key makes the run unavailable
+turn_flag = "--max-turns"       # the turn cap flag
+exit_codes = "0"                # comma list of accepted exit codes
+```
+
+### Headless, detect, autonomy and acp facts: the evidence rule
+
+A `[headless]`, `[detect]`, `[autonomy]` or `[acp]` value is data; its provenance is a
+`[facts."<section>.<key>"]` overlay with `s`, `src`, `d` and, for a probed fact, `ver`
+(the tool version it was read on) and `probe` (the read-only command that re-reads it).
+`verified` means it was read on a machine that has the tool, by a read-only probe only
+(`--version`, `--help`, a subcommand's help, listing config): no model call, no login, no
+network, no session. `documented` is a value read from a vendor page or an earlier recorded
+probe that was not repeated. Whatever needs a model run stays `unverified` and goes in
+`[verified].unverified` as `probe: <the exact command a person would run>`, with the cost
+stated; a flag that a tool's `--help` does not list is left out, never guessed. A section the
+agent has no native form of says `none = true` (claude has no ACP server: `[acp] none = true`);
+kilo fills `[acp]` with `command` and `cwd_flag`. `kilo` and `opencode` share one run command:
+the lane (`ddflow/services/lanes/opencode.py`, `argv_for`) reads its run command, model and
+output flags and `--auto` profile from the descriptor; only `--dir` and `--file` stay in code.
+`ddflow harness test <id>` grades `headless` by counting its facts read against unverified.
+The shipped claude and kilo facts were read on claude 2.1.323 and kilo 7.8.27 (2026-11-14).
+
+`scripts/ci/agent-smoke plan` lists the commands and runs nothing; `agent-smoke run <agent>
+--live` starts the REAL agent in a throwaway project (`agent.smoke` records the verdict). It
+asserts only on the event log: the MCP tool was called, a claim exists under a distinct
+identity, the item completed or was released, no stray lease, the event shard committed. A
+missing session.started or session.prompt (a harness at the "no native prompt hook, first-call
+fallback" level is expected to lack the latter) is listed as a gap in the report, not a failure.
+The smoke never installs an agent CLI on its own: a missing one is `unavailable`. Only with the
+operator's consent (`run --consent-install '<command>'`, run with `$AGENT_SMOKE_PREFIX` set to a
+scratch directory, never a global location) is it installed first, per D-agent-compat. Exit codes: 0 pass, 1 fail, 2 unavailable, 3 refused.
 
 ## Overriding a value
 
@@ -186,8 +253,17 @@ which is hard. `scripts/ci/mcp-client-probe row <id>` finds out for an agent who
 
 ## Checklist
 
+`ddflow harness add <id>` scaffolds the descriptor and, in the same step, prints the
+**generated parity tasks**: the `P-<id>` phase — one task per catalog row the skeleton left
+unverified, ordered descriptor-first (in-agent features, then orchestrator, deduped) — the
+checklist below, filed as tasks instead of ticked by hand. Answering those tasks (the
+descriptor-first order: `descriptor`, `probe`, `hooks`, `mcp`, `skills`, `driver`, `parity`)
+is what fills the descriptor in:
+
 - [ ] `ddflow/harnesses/<id>.toml`, id equal to the file name, `[verified]` filled
 - [ ] `tests/fixtures/harness/<id>/<event>.json` for each hooked event
 - [ ] `ddflow/templates/drivers/deltas/<delta>`
 - [ ] `uv run pytest tests/test_harness_conformance.py tests/test_harness_registry.py -k <id>` green
 - [ ] `ddflow pins regenerate`; `ddflow harness show <id>` lists no fact you could have checked; `ddflow harness doctor <id>` shows nothing broken
+
+Once a harness has a private provider block, `ddflow model resolve --harness <id> --route <route> [--model <model>]` shows what it would mean with a given route and model (without `--model`, the route's default served model), with the source and date of each fact (docs/ddflow/model-resolve.md).

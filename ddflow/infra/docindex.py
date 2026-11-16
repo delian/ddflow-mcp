@@ -31,7 +31,7 @@ from typing import Any
 
 from ..core import clock
 from ..core.docchunk import Chunk
-from .fsio import LockTimeout, file_lock, lock_path_for
+from .fsio import LockTimeout, file_lock, lock_path_for, replace_path
 
 INDEX_LAYOUT = 1  # derived, rebuilt on mismatch: not an upcast contract version
 LOCK_TIMEOUT_S = 30.0
@@ -76,6 +76,20 @@ class DocIndexError(Exception):
 
 class IndexMissing(DocIndexError):
     """There is no index (or it is of another schema): build it first."""
+
+
+def read_only_rows(
+    path: Path, sql: str, params: tuple[Any, ...] = (), timeout_s: float = 2
+) -> list[tuple[Any, ...]]:
+    """The rows of one query on a SQLite file ddflow does not own, opened read-only: the file
+    is never created or changed. A file that cannot be read for any reason (missing, locked,
+    not a database, another schema) is no rows."""
+    try:
+        uri = f"{path.absolute().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s)) as con:
+            return con.execute(sql, params).fetchall()
+    except (sqlite3.Error, OSError):
+        return []
 
 
 def capabilities() -> tuple[bool, bool]:
@@ -283,7 +297,7 @@ class DocIndex:
             for suffix in ("-wal", "-shm"):  # the live file's stale sidecars are not the new one's
                 with contextlib.suppress(OSError):
                     Path(f"{self.path}{suffix}").unlink()
-            target.replace(self.path)  # one rename: a reader opens the old file or the new
+            replace_path(target, self.path)  # one rename: a reader opens the old file or the new
 
     # -- reading ----------------------------------------------------------------------
     def stats(self) -> Stats:

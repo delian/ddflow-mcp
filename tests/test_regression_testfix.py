@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import run_cli
+from conftest import pass_pipeline, run_cli
 from test_bug_regression_verified import _commit, _fixed_events, _worktree
 
 from ddflow import api
@@ -40,10 +40,19 @@ def _repo(repo: Path, base_test: str, name: str) -> Path:
     return _worktree(repo, "fix-B1")
 
 
+def _merge(repo: Path) -> None:
+    """Merge `_repo`'s fix task for real, so `bug_fixed` checks the landing pair rather
+    than a worktree (the state `complete --regression-test` sees after the merge)."""
+    pass_pipeline(repo, "fix-B1")
+    code, out, err = run_cli(repo, "merge", "fix-B1")
+    assert code == OK, (out, err)
+
+
 def test_a_fix_in_the_test_file_is_verified_against_the_pre_fix_test_files(repo):
     wt = _repo(repo, BROKEN, "test_v.py")
     (wt / "tests" / "test_v.py").write_text(FIXED)
     _commit(wt, "fix the fixture")
+    _merge(repo)
     out = api.bug_fixed(repo, "B1", regression_test="tests/test_v.py::test_v")
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
@@ -67,6 +76,7 @@ def test_a_mutation_that_makes_the_test_fail_verifies_by_mutation(repo):
     wt = _repo(repo, FLAKY_BASE, "test_h.py")
     (wt / "tests" / "test_h.py").write_text(GUARDED)
     _commit(wt, "guard")
+    _merge(repo)
     out = api.bug_fixed(
         repo,
         "B1",
@@ -110,6 +120,7 @@ def test_the_mutation_flags_reach_complete_and_bug_fixed_on_the_cli(repo):
     wt = _repo(repo, FLAKY_BASE, "test_h.py")
     (wt / "tests" / "test_h.py").write_text(GUARDED)
     _commit(wt, "guard")
+    _merge(repo)
     code, out, err = run_cli(
         repo,
         "bug",
@@ -258,3 +269,17 @@ def test_a_collect_probe_that_does_not_answer_falls_back_to_the_text_scan(tmp_pa
     assert tree_provides(lambda *_: "false", "", tmp_path, ["test_h.py::test_g"]) is False
     assert tree_provides(lambda *_: "true", "", tmp_path, ["test_h.py::test_g"]) is True  # exit 0
     assert tree_provides(lambda *_: "true", "", tmp_path, ["gone.py::test_h"]) is False
+
+
+def test_a_collect_probe_uses_the_callers_cfg_not_the_tree_config(cfg, tmp_path):
+    """The collection probe runs with the CALLER's config, so a probed tree that still
+    carries a committed ``worktree.base_ref = "--local"`` cannot crash it. B20cfd41344
+    fixed the run path in `mutation.py` but not this probe (`regression_collect` reloaded
+    the tree's config and raised `InvalidValue` instead of answering)."""
+    from ddflow.services.gates.regression_collect import tree_provides
+
+    probe = tmp_path / "probe"
+    (probe / ".ddflow").mkdir(parents=True)
+    (probe / ".ddflow" / "config.toml").write_text('[worktree]\nbase_ref = "--local"\n')
+    (probe / "test_h.py").write_text("def test_h():\n    pass\n")
+    assert tree_provides(lambda *_: "true", "", probe, ["test_h.py::test_h"], cfg=cfg) is True

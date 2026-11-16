@@ -72,6 +72,11 @@ class LaunchSpec:
     cwd: str | None = None  #: the lane worktree
     prompt: str = ""  #: written to a private file for {prompt_file}, else sent on stdin
     env: Mapping[str, str] = field(default_factory=dict)  #: child var -> SOURCE env NAME (keys)
+    secret_env: Mapping[str, str] = field(
+        default_factory=dict, repr=False
+    )  #: child var -> secret VALUE (a key resolved at prepare, e.g. a lane endpoint key read
+    #: from its variable or key file). It reaches the child env, never the process
+    #: environment; `repr` hides it, but `asdict`/`vars` would not, so do not call them here
     fixed_env: Mapping[str, str] = field(
         default_factory=dict
     )  #: literal, non-secret (telemetry off)
@@ -111,6 +116,13 @@ class LaneStatus:
     dropped: int = 0  #: events lost to a full buffer
     capabilities: frozenset[str] = frozenset()
     detail: str = ""
+
+
+#: `LaneStatus.detail` when a lane ended by itself with exit 0 but never emitted a ``settled``
+#: event: an exit 0 that produced no result, not a success (Bda514554ae). The agent-lane drivers
+#: that consume the ``stream_map`` settled event (ProcessHeadless and FakeLane) set it; the raw
+#: process transports (transport_local, fakes.transport, remote_ssh) have no settled concept.
+NO_RESULT_DETAIL = "exited 0 without a settled event"
 
 
 @runtime_checkable

@@ -24,7 +24,7 @@ from ...services.leaseclock import localize
 from ...views.markdown import may_hold_work
 from .._base import _load
 from ..lifecycle.planning import plan_for
-from .waitcycles import health_lines, wait_cycles
+from .waitcycles import health_lines, wait_findings, wait_report, wait_rows
 
 
 def loops(repo: Path) -> O.Outcome:
@@ -134,7 +134,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     # never an item `next` withholds for a waiter in line.
     p = plan_for(repo, log, cfg, st, purpose="view", agent=log.agent_id, events=events)
     L.surface_contests(p, st, cfg)  # B2809f4213b: contested is not 'in flight'
-    rec = L.scan(log, cfg, repo, state=st)
+    rec = L.scan(log, cfg, repo, state=st, view=True)
 
     phases, tasks = st.phases(), st.tasks()
     # Every bucket is read off the ONE plan `next` and `brief` use, so each task is in
@@ -143,7 +143,10 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     done = [t for t in tasks if t.state == "done"]
     # The settled states are counted by the one per-state count (core.progress) the
     # STATUS.md export uses; the in-flight buckets come from the plan.
-    counts = PR.state_counts(tasks)
+    # The ONE owner of the task / phase / bug totals (core.progress.totals): the prose
+    # headline, this body, the MCP tool, the `Progress:` block and STATUS.md read it.
+    tot = PR.queue_totals(st, fix_in_headline=cfg.output.status_fix_tasks_in_headline, plan=p)
+    done.sort(key=lambda t: t.completed_at)  # newest last, so every cut keeps the tail
     running = p.running
     capped = [st.items[i] for i in p.capped]
     blocked = [b for b in p.blocked if b.item not in set(p.capped)]
@@ -153,36 +156,17 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     open_bugs = [b for b in st.bugs.values() if b.open]
 
     data: dict[str, Any] = {
-        "phases": {"total": len(phases), "done": sum(1 for x in phases if x.state == "done")},
-        "tasks": {
-            "total": len(tasks),
-            "done": counts["done"],
-            "running": len(running),
-            "ready": len(p.ready),
-            "held_by_cap": len(capped),
-            "blocked": len(blocked),
-            "review": len(p.review),
-            "abandoned": counts["abandoned"],
-        },
-        "completed_tasks": [
-            {"id": t.id, "title": t.title, "sha": t.merged_sha}
-            for t in sorted(done, key=lambda t: t.completed_at)
-        ],
+        **{k: v for k, v in tot.as_json().items() if k in ("phases", "tasks")},
+        "bugs": dict(tot.bugs),
+        "completed_tasks": [{"id": t.id, "title": t.title, "sha": t.merged_sha} for t in done],
         "in_flight": [
             {"id": t.id, "title": t.title, "holder": t.lease.holder if t.lease else ""}
             for t in running
         ],
-        # A task RUNNING with no live lease is offered as ready -- someone must resume it
-        # -- but never silently: its worktree may hold uncommitted work. `next` and
-        # `brief` say so; so does this (roborev, job 897).
-        "ready_now": [
-            {
-                "id": t.id,
-                "title": t.title,
-                **({"interrupted": True} if t.state == "running" else {}),
-            }
-            for t in p.ready
-        ],
+        # `p.ready` holds no RUNNING item: an interrupted one (RUNNING, no live lease) is
+        # reported under `in_flight` and in `interrupted` below, which says to `recover` it
+        # (Bcec3b3229f). Its worktree may hold uncommitted work.
+        "ready_now": [{"id": t.id, "title": t.title} for t in p.ready],
         "interrupted": p.interrupted,
         "held_by_cap": [{"id": t.id, "title": t.title} for t in capped],
         "cap": p.cap_note if capped else "",
@@ -230,7 +214,9 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
             }
             for v in yield_vs
         ]
-    health = health_lines(log, st, cfg, repo, wait_cycles(st, cfg))
+    cycles, alarms = wait_report(log, st, cfg, events)
+    data.update(wait_rows(cycles, alarms))  # the structured form of the lines under Health
+    health = health_lines(log, st, cfg, repo, cycles, recoveries=rec)
     if health:
         data["health"] = health  # stalled / locked / runaway lanes (`ddflow health`)
     if taken:
@@ -259,7 +245,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
                 "verb": r["verb"],
                 "agent": r["requested_by"],
                 "digest": r["digest"],
-                "answer": f"ddflow approvals approve {r['id']}",
+                "answer": V.answer_form(r),
             }
             for r in approvals
         ]
@@ -293,11 +279,13 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "waiting": [WG.line(w) for w in waits],
         "yields": [LBR.yield_text(v) for v in yield_vs],
         "stranded": [x["text"] for x in stranded],
-        "health": health,
+        "health": [*wait_findings(cycles, cfg, alarms), *health],
         "recoverable": rec,
         "findings": findings,
         "hours": hours,
         "tasks": len(tasks),
+        "totals": tot,
+        "completed_shown": _completed_shown(cfg),
         "phases": len(phases),
         "decisions": len(live_decisions),
         "lessons": len(st.lessons),
@@ -452,6 +440,11 @@ def _by_tag_lines(view: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _completed_shown(cfg: Any) -> int:
+    """Completions the prose lists: the knob; 0 lists all, unless `allow_full` is off (12)."""
+    return cfg.output.status_completed_shown or (0 if cfg.output.allow_full else 12)
+
+
 def _bound(data: dict[str, Any]) -> None:
     """Cut `status`'s lists to `STATUS_LIST_LIMIT`, saying which were cut and from what."""
     cut: dict[str, int] = {}
@@ -472,6 +465,10 @@ def _bound(data: dict[str, Any]) -> None:
     # The by-tag view is a list too: a namespace with thousands of distinct values (an
     # `assignee:` label space) is exactly the unbounded answer Bd6aa9ffde9 is about, so
     # the bounded MCP path cuts it the same way (the first values, lowest tag first).
+    for key in ("wait_cycles", "wait_alarms"):  # present only when there are any
+        if len(data.get(key, ())) > STATUS_LIST_LIMIT:
+            cut[key] = len(data[key])
+            data[key] = data[key][:STATUS_LIST_LIMIT]
     if "by_tag" in data:
         values = data["by_tag"]["values"]
         if len(values) > STATUS_LIST_LIMIT:

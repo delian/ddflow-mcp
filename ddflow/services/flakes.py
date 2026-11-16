@@ -75,7 +75,7 @@ def failed_tests(text: str) -> list[dict[str, str]]:
         line = raw.strip()
         if m := _PYTEST_LINE.match(line):
             kind = "ERROR" if line.startswith("ERROR") else "FAILED"
-            seen.setdefault((m["id"], kind), (m["why"] or "")[:LINE_CHARS])
+            seen.setdefault((m["id"], kind), m["why"] or "")
         elif m := _UNITTEST_LINE.match(line):
             where = m["where"]
             tid = where if where.endswith(m["name"]) else f"{where}.{m['name']}"
@@ -150,6 +150,9 @@ def _error_fields(
         section = _section_of(f["id"], tails, error=is_error)
         why = f["why"] or (_last_error_line(section[1]) if section else "")
         if is_error:
+            # Kept WHOLE, as a FAILED reason is: the baseline signature stored beside it is marked
+            # WHOLE on that premise, so a capped ERROR reason (an errored cause past LINE_CHARS)
+            # can still be told apart from a genuine whole one (B60e9e09308).
             errored[f["id"]] = why
             if section:
                 where[f["id"]] = _error_place(*section)
@@ -348,7 +351,7 @@ def record(
         # One lock for the append and the trim: lanes on one machine write this file at
         # once, and a trim that read before another's append would drop that row.
         with fsio.file_lock(path.with_name(path.name + ".lock"), timeout_s=5):
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             try:
                 data = "".join(lines).encode("utf-8")
                 while data:

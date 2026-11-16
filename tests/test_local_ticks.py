@@ -100,7 +100,11 @@ def test_a_target_given_by_name_is_imported_only_when_it_runs(proj: Path) -> Non
 
 
 def test_the_ticks_ddflow_ships_are_the_flow_sample_and_the_integrator() -> None:
-    assert [t.name for t in TK.registered()] == ["flow.sample", "merge_queue.integrator"]
+    assert [t.name for t in TK.registered()] == [
+        "flow.sample",
+        "merge_queue.integrator",
+        "swarm.launch",
+    ]
 
 
 # -- due, claimed, recorded ----------------------------------------------------------------
@@ -401,11 +405,14 @@ def test_load_survives_a_registry_that_raises(proj: Path, monkeypatch: pytest.Mo
 
 def test_a_cut_tick_keeps_seeing_its_own_deadline_as_expired(proj: Path) -> None:
     clock = Clock()
-    release, seen = threading.Event(), []
+    release = threading.Event()
+    recorded = threading.Event()
+    seen: list[bool] = []
 
     def straggler(c: TK.TickCtx) -> None:
         release.wait(5)
         seen.append(c.expired())
+        recorded.set()
 
     slow = TK.Tick("a-slow", every_s=60, budget_s=0.05, target=straggler)
     next_one = TK.Tick("b-next", every_s=60, budget_s=30, target=lambda c: None)
@@ -413,7 +420,9 @@ def test_a_cut_tick_keeps_seeing_its_own_deadline_as_expired(proj: Path) -> None
         TK.run_due(ctx(proj), ticks=[slow, next_one], clock=clock, mono=time.monotonic)
     finally:
         release.set()
-    time.sleep(0.2)  # the worker wakes, reads ITS context
+    # Poll on a condition the worker sets, not a fixed delay: under load the worker may
+    # not be scheduled within a hard-coded sleep, which is exactly how this seam flaked.
+    assert recorded.wait(5.0), "the straggler never woke to read its deadline"
 
     assert seen == [True], "the straggler's deadline was neither cleared nor replaced"
 

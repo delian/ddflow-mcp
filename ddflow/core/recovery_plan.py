@@ -33,12 +33,21 @@ _PRIORITY = {SAFE_AUTO: 0, PROPOSE: 1, OPERATOR: 2}
 #: (orphan-recovery.md research, Guards against loops).
 MAX_ATTEMPTS_DEFAULT = 2
 
+#: A branch must be MORE than this many commits behind its base (`DriftReport.behind`)
+#: to count as stale-backlog once `code_behind == 0` and it holds no merge-ready commits.
+#: 0 = any non-zero behind: with no code behind and nothing to merge there is nothing the
+#: magnitude could change, so a branch behind purely in event-log movement is abandoned at
+#: 1 and at 7909 alike (DX-orphan-auto-abandon). Wired to a `[recover]` knob by
+#: `DX-recovery-guards`, like `max_attempts`.
+ABANDON_STALE_BEHIND_DEFAULT = 0
+
 
 @dataclass(frozen=True)
 class Limits:
     """The guards the triage reads. Shipped values are the research defaults."""
 
     max_attempts: int = MAX_ATTEMPTS_DEFAULT
+    abandon_stale_behind: int = ABANDON_STALE_BEHIND_DEFAULT
 
 
 @dataclass(frozen=True)
@@ -131,6 +140,66 @@ def _resume(r: dict[str, Any], attempts: int) -> Action:
     )
 
 
+def _stale_backlog(r: dict[str, Any], limits: Limits) -> bool:
+    """Is ``r`` the stale-backlog class (DX-orphan-auto-abandon)?
+
+    ``code_behind == 0`` (behind only in ignored/event-log movement, a REAL answer -- None
+    is "could not measure") AND ``behind`` is strictly past the threshold AND there is no
+    merge-ready committed work (``unmerged_commits == 0``). A branch holding a merge-ready
+    commit is NEVER abandoned, whatever the drift says. An ADOPTED tree (the harness's own
+    live directory) is also never abandoned: abandoning the item under a live harness tree
+    is touching work still in use.
+    """
+    return (
+        not r.get("adopted")
+        and r.get("code_behind") == 0
+        and (r.get("behind") or 0) > limits.abandon_stale_behind
+        and r.get("unmerged_commits", 0) == 0
+    )
+
+
+def _abandon_stale_backlog(r: dict[str, Any], attempts: int) -> Action:
+    """The automatic settlement of the not-worth-recovering class: `abandon --reason
+    stale-backlog`. The apply half exports any dirty diff before abandoning (the salvage
+    patch), so the abandon loses nothing but the re-claim-and-re-crash loop."""
+    behind = r.get("behind") or 0
+    return Action(
+        r["item"],
+        SAFE_AUTO,
+        f"ddflow abandon {r['item']} --reason stale-backlog",
+        f"{r['item']}'s branch is {behind} commit(s) behind its base with none touching code "
+        "(code_behind 0) and no merge-ready commits; the stale backlog is abandoned and the "
+        "work re-planned, after any dirty diff is exported",
+        attempts,
+        {
+            "effect": "abandon_stale_backlog",
+            "worktree": r.get("worktree", ""),
+            "dirty_files": r.get("dirty_files", 0),
+            "behind": behind,
+            "code_behind": 0,
+        },
+    )
+
+
+def _repair_base_ref(r: dict[str, Any], attempts: int) -> Action:
+    """A worktree whose own `.ddflow/config.toml` holds a flag-valued `base_ref`
+    (Bda0ba7b9eb): reset it to the default, the one repair `recover --apply` may run —
+    idempotent and losing nothing, because a ref never starts with `-`."""
+    return Action(
+        r["item"],
+        SAFE_AUTO,
+        f"reset the stale worktree.base_ref = {r.get('stale_base_ref')!r} to the default",
+        f"{r['item']}'s worktree config holds base_ref = {r.get('stale_base_ref')!r} "
+        "(a CLI flag, refused); resetting to the auto-detect default loses nothing",
+        attempts,
+        {
+            "effect": "repair_base_ref",
+            "worktree": r.get("worktree", ""),
+            "stale_base_ref": r.get("stale_base_ref", ""),
+        },
+    )
+
+
 def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
     out: list[Action] = []
     # The cap gates RESUME- and EXPIRY-shaped recoveries. A clean orphan is never
@@ -144,6 +213,16 @@ def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
         if r["item"] in capped:
             continue
         attempts = facts.attempts.get(r["item"], 0) + spent.get(r["item"], 0)
+        if r.get("stale_base_ref"):
+            # A stale flag-valued base_ref is repaired whatever the salvage verdict:
+            # the value is invalid today, so resetting it cannot hide real work.
+            out.append(_repair_base_ref(r, attempts))
+        if _stale_backlog(r, limits):
+            # The stale-backlog class is settled by POLICY, not the agent-and-attempt loop:
+            # it is never cap-gated (it is a conclusive settle, not a spent attempt) and
+            # never re-claimed -- abandon stops the expire-to-claim loop at its root.
+            out.append(_abandon_stale_backlog(r, attempts))
+            continue
         if r.get("kind") == "expired_lease":
             if attempts >= limits.max_attempts:
                 out.append(_capped(r["item"], attempts, limits))

@@ -14,11 +14,16 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.model import ABANDONED, DONE
 from ..infra import git as G
 from ..infra import worktree as W
 from . import drift as D
+from .enforce.driftchecks import rulebooks
 from .pins import pin_files
+
+#: Why a tree that is behind by commits is still "current".
+NO_CODE = (
+    "none of the commits it lacks touches code (only [worktree].behind_ignore_globs paths moved)"
+)
 
 
 @dataclass
@@ -27,7 +32,13 @@ class SyncResult:
     #: "current" | "behind" (--check) | "merged" | "refused" | "conflict" | "unknown"
     status: str
     behind: int | None = 0
+    #: of ``behind``, the commits touching code (outside `[worktree].behind_ignore_globs`).
+    code_behind: int | None = 0
     relevant: int = 0
+    #: the shas the merge brought in (from `drift.measure`'s commits), newest first.
+    commits: list[str] = field(default_factory=list)
+    #: the sha `base` pointed at when the merge landed (the newest commit brought in).
+    base_sha: str = ""
     merged_pins: list[str] = field(default_factory=list)
     conflicts: dict[str, str] = field(default_factory=dict)  # path -> who last changed it on base
     dirty: list[str] = field(default_factory=list)
@@ -50,7 +61,7 @@ def tree_item(st, repo: Path, tree: Path):
         for it in st.items.values()
         if it.worktree and not it.removed and W.load_path(repo, it.worktree).resolve() == tree
     ]
-    found.sort(key=lambda it: it.state in (DONE, ABANDONED))  # a live item wins (drift.item_base)
+    found.sort(key=lambda it: it.terminal)  # a live item wins (drift.item_base)
     return found[0] if found else None
 
 
@@ -59,11 +70,28 @@ def _last_author(tree: Path, base: str, path: str) -> str:
     return r.out if r.ok and r.out else "unknown"
 
 
+def _rebasing(tree: Path) -> bool | None:
+    """Is a rebase in progress in ``tree`` (its rebase-merge / rebase-apply directory exists)?
+    None when git cannot say."""
+    for name in ("rebase-merge", "rebase-apply"):
+        r = W.git(tree, "rev-parse", "--git-path", name)
+        if not r.ok or not r.out:
+            return None
+        path = Path(r.out)
+        if (path if path.is_absolute() else tree / path).exists():
+            return True
+    return False
+
+
 def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult | None:
     """The refusal that stops a merge before it starts, or None when the tree is safe."""
     if W.merging(tree) is not False:
         return _stop(
             out, "refused", detail="a merge is already in progress here (or git could not say)"
+        )
+    if _rebasing(tree) is not False:
+        return _stop(
+            out, "refused", detail="a rebase is already in progress here (or git could not say)"
         )
     st = G.status(tree, untracked="no")
     if st is None:
@@ -231,6 +259,24 @@ def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
     return _stop(out, "conflict", detail=detail)
 
 
+def _failed_rebase(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
+    """A rebase git stopped: the conflicting files are named and the rebase aborted, which
+    puts the branch back exactly as it was. Never resolved."""
+    if _rebasing(tree) is not True:  # git refused before it began (or cannot say): nothing to abort
+        return _stop(out, "refused", detail=r.err or r.out)
+    files = G.unmerged(tree) or []
+    aborted = W.git(tree, "rebase", "--abort")
+    out.conflicts = {f: _last_author(tree, base, f) for f in files}
+    out.aborted = aborted.ok
+    detail = r.err or r.out
+    if not aborted.ok:
+        detail += (
+            f"\n\nAborting the rebase ALSO failed ({aborted.err or aborted.out}): {tree} may be "
+            f"left mid-rebase; run `git -C {tree} rebase --abort` by hand."
+        )
+    return _stop(out, "conflict" if files else "refused", detail=detail)
+
+
 def sync(
     repo: Path,
     cfg,
@@ -240,13 +286,20 @@ def sync(
     *,
     check: bool,
     keep_local: bool = False,
+    strategy: str = "merge",
 ) -> SyncResult:
-    rep = D.measure(repo, tree, base, cfg=cfg, globs=globs)
-    if rep.behind is None:
-        return SyncResult(rep.base, "unknown", None, detail=rep.detail)
+    """Bring ``tree`` up to ``base``. ``strategy`` is "merge" (the default, and the only one
+    the manual command uses: leases and recorded gates name commits) or "rebase", which
+    rewrites the branch and is reached only when the user chose it (`worktree.auto_sync_strategy`)."""
+    rep = D.measure(repo, tree, base, cfg=cfg, globs=globs, rulebooks=rulebooks())
+    if rep.behind is None or rep.code_behind is None:
+        return SyncResult(rep.base, "unknown", None, None, detail=rep.detail)
     if rep.behind == 0:
-        return SyncResult(rep.base, "current", 0)
-    out = SyncResult(rep.base, "behind", rep.behind, len(rep.relevant))
+        return SyncResult(rep.base, "current", 0, 0)
+    if rep.code_behind == 0 and not rep.rules:
+        # Only the ignored paths (the event log) moved: nothing to bring in (GM-code-behind).
+        return SyncResult(rep.base, "current", rep.behind, 0, detail=NO_CODE)
+    out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
     if check:
         return out
     if (refusal := _unsafe(out, tree, keep_local)) is not None:
@@ -259,16 +312,28 @@ def sync(
             sha = _stash_away(tree, tag)
         except RuntimeError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
-    r = W.git(tree, "merge", "--no-edit", rep.base)
-    if not r.ok:
-        out = _failed_merge(out, tree, rep.base, r)
-        return _restore(out, tree, tag, sha)
-    out.status = "merged"
+    rebase = strategy == "rebase"
+    out = _bring_base(out, tree, rep.base, rebase)
     out = _restore(out, tree, tag, sha)
+    if out.status not in ("merged", "rebased"):
+        return out
+    out.commits = [c.sha for c in rep.commits]
+    out.base_sha = rep.commits[0].sha if rep.commits else ""
     moved = {p for c in rep.commits for p in c.paths}
     out.merged_pins = sorted(
         f for f in set(pin_files(repo, cfg)) if f in moved or _inside_dir(f, moved)
     )
+    return out
+
+
+def _bring_base(out: SyncResult, tree: Path, base: str, rebase: bool) -> SyncResult:
+    """Merge (or, only when chosen, rebase) ``base`` into ``tree``. A git failure is classified a
+    refusal or conflict and leaves the branch as it was; a success sets the status and returns
+    the merged tree. Broken out so `sync` stays under the complexity ratchet."""
+    r = W.git(tree, "rebase", base) if rebase else W.git(tree, "merge", "--no-edit", base)
+    if not r.ok:
+        return _failed_rebase(out, tree, base, r) if rebase else _failed_merge(out, tree, base, r)
+    out.status = "rebased" if rebase else "merged"
     return out
 
 

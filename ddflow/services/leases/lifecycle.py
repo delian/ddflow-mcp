@@ -11,7 +11,9 @@ import contextlib
 from collections.abc import Callable
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
@@ -184,14 +186,16 @@ def plan_retarget(
         if refusal:
             return lz, refusal, None
     if globs is not None and accepted:
-        ahead = WG.queue_ahead(state, cfg, item_id, lz.holder, accepted, now)
-        if ahead is not None:
+        # A glob this item ALREADY HOLDS is not a new demand: re-stating it in `update`
+        # must not be judged as queued behind an earlier waiter (B-update-globs-queued-
+        # refusal-vague). Only the NEW globs contend, and the refusal names which one.
+        mine_glob = set(lz.globs) if lz else set()
+        want = [g for g in accepted if g not in mine_glob]
+        aheads = WG.queued_ahead(state, cfg, item_id, lz.holder, want, now)
+        if aheads:
             return (
                 lz,
-                (
-                    f"{item_id}: those globs are queued behind {ahead.holder} ({ahead.item}), who "
-                    f"asked for them first. The globs were not changed."
-                ),
+                f"{item_id}: {WG.queued_names(want, aheads, cfg)}. The globs were not changed.",
                 None,
             )
     if resources:
@@ -375,6 +379,59 @@ def foreign_live_lease(log: EventLog, cfg: Config, item_id: str, caller: str = "
     return lease if lease.live(now, cfg.lease.grace_s) else None
 
 
+def peer_live_lease(log: EventLog, cfg: Config, item_id: str, caller: str = "") -> Lease | None:
+    """The LIVE lease on ``item_id`` held by a DIFFERENT agent than ``caller`` on THIS
+    clone (B59a07c283d), else None.
+
+    The clone-scoped guard (`foreign_live_lease`, B90b43dd2d8) leaves a peer agent of the
+    SAME clone unprotected: one lane's `release` dropped a peer lane's live lease, after
+    which the peer's writes were refused. A lease is still evidence of intent, not a lock,
+    so a peer lease is released only as a foreign one is -- ``--force`` and a recorded
+    ``reason``. The caller's OWN lease (``caller == lease.holder``) is never a peer's. A
+    lease with NO recorded clone is not a same-clone peer either: like `foreign_live_lease`,
+    it is left unchanged (operator decision D-mu-bugfix-answers)."""
+    it = _fold(log).items.get(item_id)
+    lease = it.lease if it else None
+    if lease is None or not lease.live(CLOCK.wall(), cfg.lease.grace_s):
+        return None
+    if not lease.clone or foreign(lease, log.clone_id(create=False)):
+        return None  # no recorded clone: unchanged; foreign: foreign_guard's
+    if lease.holder == caller:
+        return None
+    return lease
+
+
+def peer_guard(
+    log: EventLog,
+    cfg: Config,
+    item_id: str,
+    *,
+    force: bool,
+    reason: str,
+    what: str,
+    caller: str = "",
+) -> tuple[str, str]:
+    """(refusal, forced-by) for an act that would overwrite a SAME-clone PEER agent's
+    live lease; mirrors `foreign_guard` for the agent (not clone) scope added by
+    B59a07c283d."""
+    held = peer_live_lease(log, cfg, item_id, caller=caller)
+    if held is None:
+        return "", ""
+    base = (
+        f"{item_id} is leased by {held.holder} and the lease is live; "
+        f"{what} would overwrite their work. "
+    )
+    if not force:
+        return (
+            base + "Ask them, wait for the lease to lapse, or override on the record: "
+            "pass --force --reason '<why>'.",
+            "",
+        )
+    if not reason.strip():
+        return base + "--force on another agent's lease needs --reason '<why>' (recorded).", ""
+    return "", f"forced over {held.holder}: {reason.strip()}"
+
+
 def foreign_guard(
     log: EventLog, cfg: Config, item_id: str, *, force: bool, reason: str, what: str
 ) -> tuple[str, str]:
@@ -401,7 +458,10 @@ def foreign_guard(
 
 
 def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
-    """Record that a lease has expired. Idempotent: folding two expiries is one.
+    """Record that a lease has expired. Idempotent: a lease whose expiry is already
+    recorded gets no second event and the call returns False (WF-lease-expired-once).
+    The check is made under the lock, on the state the append is decided on, so two
+    concurrent sweeps cannot both record it.
 
     Carries the worktree forward, because expiry is exactly when someone needs to know
     where the crashed agent's uncommitted work is.
@@ -413,6 +473,7 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
         "lease.expired",
         mine=False,
         holder="",
+        refuse=lambda _state, it: bool(it.lease and it.lease.expired_at),
         payload=lambda lease: (
             owner.update(holder=lease.holder)
             or {
@@ -426,3 +487,86 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
     if done:
         _remote_drop(log, item_id, owner["holder"])
     return done
+
+
+def _file_conflict(
+    state: State,
+    cfg: Config,
+    item_id: str,
+    holder: str,
+    files: list[str],
+    now: float,
+) -> tuple[str, str, str] | None:
+    """(file, other holder, other item) of a file another LIVE lease holds, else None.
+
+    Lock-at-first-write: a file another live lease covers is not free. Read from the folded
+    state, one scan, so ``acquire_files`` stays under the complexity ratchet."""
+    for other_id, other in state.items.items():
+        if other_id == item_id:
+            continue
+        ol = other.lease
+        if ol is None or ol.holder == holder or not ol.live(now, cfg.lease.grace_s):
+            continue
+        if getattr(ol, "mode", "declared") == "lazy":
+            taken = next((f for f in files if f in (ol.held or ())), None)
+        else:
+            taken = next((f for f in files if any(_inside(f, g) for g in ol.globs)), None)
+        if taken:
+            return taken, ol.holder, other_id
+    return None
+
+
+def acquire_files(
+    log: EventLog,
+    cfg: Config,
+    item_id: str,
+    holder: str,
+    files: list[str],
+    now: float | None = None,
+) -> list[str]:
+    """Extend ``holder``'s LAZY lease to cover ``files`` at first write (DX-lease-lazy-acquire).
+
+    Appends a ``lease.renewed`` naming the new ``held`` list (the fold renews the clock and
+    extends the exact files). Returns the new ``held``. Raises ``LeaseError`` when ``holder``
+    no longer holds ``item_id``, when its lease has LAPSED (acquiring after expiry would
+    resurrect it), when the lease is not LAZY, or when another live lease already holds one
+    of ``files`` -- the files must be FREE at first write. Safe to call repeatedly:
+    already-held files drop out. The declared mode never calls this (its ``globs`` are its
+    exclusive lease)."""
+    now = _leases.time.time() if now is None else now
+    holder = holder or log.agent_id
+    with log.decide_then_append(lambda: _fold(log)) as state:
+        it = state.items.get(item_id)
+        lease = it.lease if it else None
+        if lease is None or lease.holder != holder:
+            raise LeaseError(
+                f"{item_id} is not held by {holder} to acquire files",
+                holder=lease.holder if lease else "",
+                item=item_id,
+            )
+        if not lease.live(now, cfg.lease.grace_s):
+            raise LeaseError(
+                f"{item_id}'s lease has lapsed: acquiring files after expiry would revive it",
+                holder=holder,
+                item=item_id,
+            )
+        if getattr(lease, "mode", "declared") != "lazy":
+            raise LeaseError(
+                f"{item_id} is a declared lease: exact files are acquired only on a "
+                "lazy lease (a declared lease's globs are its exclusive lease)",
+                holder=holder,
+                item=item_id,
+            )
+        hit = _file_conflict(state, cfg, item_id, holder, files, now)
+        if hit:
+            taken, other_holder, other_id = hit
+            raise LeaseError(
+                f"{item_id} writes {taken} held by {other_holder} on {other_id}",
+                holder=other_holder,
+                item=item_id,
+            )
+        new = list(lease.held) if lease.held else []
+        new = list(dict.fromkeys([*new, *files]))
+        if new != list(lease.held):
+            log.append("lease.renewed", item_id, {"at": now, "holder": holder, "held": new})
+        return new

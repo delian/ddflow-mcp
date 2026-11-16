@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...config import ReviewConfig
+from ...config import ReviewConfig, is_source_tree
 from ...core import outcome as O
 from ...infra import tomlcfg as TC
 from ...services import approval as AP
@@ -20,6 +20,7 @@ from ...services.approvals import class_states as APCS
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
 from ...services.config_shadow import shadow_report
+from ...views import default_toml as D
 from ...views import human
 from .._base import _load
 from ..knowledge import session_note
@@ -32,6 +33,9 @@ class ConfigEdit:
     `local` sends the change to the git-ignored `.ddflow/local/config.toml`: this
     machine's endpoints, hosts, keys' variable names and sizing. Without it the change
     goes to the committed `.ddflow/config.toml`, which every clone receives.
+
+    `defaults` reads the packaged `default.toml` instead of any project file, and `write`
+    with it regenerates that file in ddflow's own source tree.
     """
 
     set: str = ""
@@ -39,7 +43,40 @@ class ConfigEdit:
     append_toml: str = ""
     filter: str = ""
     explain: bool = False
+    origin: bool = False
     local: bool = False
+    defaults: bool = False
+    write: bool = False
+
+
+def _packaged_defaults(repo: Path, write: bool) -> O.Outcome:
+    """`config defaults`: the packaged file, or with ``write`` the file regenerated.
+
+    Only a source tree inside ``repo``: a worktree's `ddflow` on PATH is the primary's code,
+    so its templates are another tree's, and an installed ddflow's are not a checkout at all,
+    even in a `.venv` under the repository.
+    """
+    path = D.PACKAGED_DEFAULTS
+    if not write:
+        text = D.current()
+        if not text:
+            return O.failed("config", f"{path} is missing: this ddflow is damaged", text="")
+        return O.ok("config", path=str(path), text=text)
+    if not (is_source_tree(path) and path.resolve().is_relative_to(Path(repo).resolve())):
+        return O.refused(
+            "config",
+            f"{path} is not this repository's source: run `python -m ddflow.views.default_toml` "
+            "from the source tree it belongs to",
+            path=str(path),
+            text="",
+        )
+    changed = D.write()
+    return O.ok(
+        "config",
+        path=str(path),
+        changed=changed,
+        text=f"{path}: {'rewritten' if changed else 'current'}",
+    )
 
 
 def _said(added: list[str]) -> str:
@@ -81,6 +118,30 @@ def _default_layer(cfg, edit: ConfigEdit) -> str:
     return "local" if CW.machine_local_tables(_extra_keys(cfg), tables) else "file"
 
 
+def _with_origins(cfg, rows, origin: bool, *, root):
+    """``rows`` with each row's ``origin`` (file:line) added from ``cfg.origins``.
+
+    Origins are stamped on demand here, not in `Config.load`: the load path must not parse
+    the files a second time for a hook that never asks for origin (the load budget)."""
+    if not origin:
+        return rows
+    if not cfg.origins and root is not None:
+        cfg._record_origins(TC.layer_path(root, "file"))
+        cfg._record_origins(TC.layer_path(root, "local"))
+    for row in rows:
+        row["origin"] = cfg.origins.get(
+            row["key"], cfg.origins.get(row["key"].partition(".")[0], "")
+        )
+    return rows
+
+
+def _rows(cfg, explained, origin: bool, *, root):
+    """The `config` read rows, with origin attached when asked (kept out of `configure`, whose
+    complexity budget is already at its ceiling)."""
+    rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
+    return _with_origins(cfg, rows, origin, root=root)
+
+
 def configure(
     repo: Path, edit: ConfigEdit | None = None, *, agent: str = "", approval: str = ""
 ) -> O.Outcome:
@@ -94,6 +155,8 @@ def configure(
     """
 
     edit = edit or ConfigEdit()
+    if edit.defaults:
+        return _packaged_defaults(repo, edit.write)
     log, cfg, _st = _load(repo, agent)
     layer = _default_layer(cfg, edit)
     # Machine-local keys (parallelism, reviewers, companions) default to the local layer:
@@ -121,9 +184,13 @@ def configure(
         )
         decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
         if not decision.ok:
+            # `approval` is truthy and `auto` defaults True, so `operator_gate` never returns
+            # the unprefixed "to ask the operator" steering message: every refusal is already
+            # prefixed here -- adding "refusing: " stacked it
+            # (B-config-phase-doubled-refusing-prefix).
             return O.refused(
                 "config",
-                "refusing: " + decision.message,
+                decision.message,
                 key=edit.set,
                 value=edit.value,
                 rows=[],
@@ -190,12 +257,13 @@ def configure(
             + _said(res.attributes_added),
         )
 
-    rows = [
-        {"key": k, "value": v, "source": s, "doc": d}
-        for k, v, s, d in cfg.explain()
-        if not edit.filter or edit.filter in k
-    ]
-    out = O.ok("config", rows=rows, explain=edit.explain, filter=edit.filter, text="")
+    explained = cfg.explain()
+    if edit.filter:
+        explained = [(k, v, s, d) for k, v, s, d in explained if edit.filter in k]
+    rows = _rows(cfg, explained, edit.origin, root=repo)
+    out = O.ok(
+        "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
+    )
     out.data["text"] = human.render(out)
     return out
 

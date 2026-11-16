@@ -7,7 +7,13 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 
-from ..commands.harness import cmd_harness, cmd_model
+from ..commands.harness import (
+    cmd_harness,
+    cmd_harness_record,
+    cmd_model,
+    cmd_model_list,
+    cmd_model_resolve,
+)
 from ..commands.knowledge import cmd_history
 from ..commands.operations import cmd_import
 from ..commands.setup import cmd_companions, cmd_help, cmd_hooks, cmd_prompts, help_topics
@@ -39,9 +45,12 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
     hxd.add_argument("id", nargs="?", default="", help="one agent (default: every adopted one)")
     hxd.set_defaults(fn=cmd_harness)
     hxf = hx_s.add_parser(
-        "facts", help="every descriptor value with its status, source, tool version and date"
+        "facts",
+        help="every descriptor value and control-plane fact with status, source, tool version and date",
     )
-    hxf.add_argument("--agent", default="", help="one agent (default: all)")
+    hxf.add_argument(
+        "--agent", default="", help="an agent descriptor or control plane (default: all)"
+    )
     hxf.add_argument("--unverified", action="store_true", help="only leads, and sections left out")
     hxf.set_defaults(fn=cmd_harness)
     hxa = hx_s.add_parser(
@@ -70,6 +79,31 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
         "--run", action="store_true", help="the operator consents: run `<binary> --version`"
     )
     hxp.set_defaults(fn=cmd_harness)
+    hxr = hx_s.add_parser(
+        "record",
+        help="live payload fixtures: what is recorded, --prepare a scratch project, or take --from",
+    )
+    hxr.add_argument("id", help="a descriptor id")
+    hxr.add_argument(
+        "--prepare", default="", metavar="DIR", help="a new scratch project with capture taps"
+    )
+    hxr.add_argument(
+        "--from",
+        dest="source",
+        default="",
+        metavar="DIR",
+        help="a prepared project after a session",
+    )
+    hxr.add_argument("--write", action="store_true", help="write the fixtures (default: report)")
+    hxr.add_argument(
+        "--dest", default="", metavar="DIR", help="default: tests/fixtures/harness in this tree"
+    )
+    hxr.add_argument(
+        "--agent-version",
+        default="",
+        help="what `<agent> --version` says; --from needs it, a fixture always carries it",
+    )
+    hxr.set_defaults(fn=cmd_harness_record)
 
     mo = s.add_parser("model", help="the model catalog: a row with its provenance")
     mo_s = mo.add_subparsers(dest="model_cmd", required=True)
@@ -78,6 +112,20 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
     )
     mos.add_argument("name", help="a model name or id")
     mos.set_defaults(fn=cmd_model)
+    mol = mo_s.add_parser(
+        "list", help="the catalog's models and routes (local ones marked), no addresses or keys"
+    )
+    mol.add_argument("--family", default="", help="only this model family")
+    mol.set_defaults(fn=cmd_model_list)
+    mor = mo_s.add_parser(
+        "resolve",
+        help="what a harness + route (+ model) mean: price, window, tool_call, key name, "
+        "provider block, each fact with its source and date",
+    )
+    mor.add_argument("--harness", required=True, help="a harness id (ddflow harness list)")
+    mor.add_argument("--route", required=True, help="a catalog route id (ddflow model list)")
+    mor.add_argument("--model", default="", help="the model (default: the route's served model)")
+    mor.set_defaults(fn=cmd_model_resolve)
 
 
 def register(s: argparse._SubParsersAction) -> None:

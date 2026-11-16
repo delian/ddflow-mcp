@@ -8,6 +8,9 @@ from dataclasses import dataclass
 
 from ._docs import declare, knob
 
+#: What `[hooks].refresh_on_upgrade` accepts (WF-hooks-drift-doctor).
+HOOK_REFRESH_ON_UPGRADE = ("off", "propose", "apply")
+
 
 @declare("hooks")
 @dataclass
@@ -31,4 +34,22 @@ class HooksConfig:
     allowed_commands: list[str] = knob(
         factory=lambda: ["ddflow review --force --reason"],
         doc='Commands exempt from forbidden_commands, in the same word-sequence form: the one `--force` ddflow itself documents, `ddflow review --force --reason "..."` for an extra review round. A command matching an entry here is allowed even when it also matches a forbidden one.',
+    )
+    fixture_max_age_months: int = knob(
+        default=6,
+        doc="A recorded payload fixture or a walked tier-2 checklist older than this many whole months is flagged for re-recording: by `ddflow harness record <id>`, and in the fixture gap report. A flag, never a failure.",
+    )
+    fixture_max_reply_bytes: int = knob(
+        default=65536,
+        doc="`ddflow harness record` keeps an MCP reply in session/mcp.json up to this many bytes, after redaction. A longer reply is replaced by `_truncated` with its size and this cap, so a fixture never reads as complete when it is not.",
+    )
+
+    refresh_on_upgrade: str = knob(
+        "propose",
+        doc='Whether `ddflow upgrade` refreshes the managed harness hooks (`.claude/settings.json`, `.gemini/settings.json`): a hook the descriptor expects but the settings lack, or one whose `ddflow:begin` stamp is older than the running ddflow. `propose` (default): the plan lists each older or missing hook and `ddflow upgrade --apply` re-installs it, backing the file up first (the same consent the other managed files get). `apply`: the same re-install; it is the explicit "always" this project chose. `off`: `ddflow upgrade` never touches a harness hook, so an `--apply` leaves a stale or missing one alone. The doctor note and the brief line still report the drift whatever the policy; the fix is `ddflow hooks install --harness <id>`.',
+        choices=HOOK_REFRESH_ON_UPGRADE,
+        strictest=(
+            "propose",
+            "a bad value still proposes each refresh but applies none without --apply",
+        ),
     )

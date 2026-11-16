@@ -24,6 +24,10 @@
           "type": "string",
           "description": "Render this subagent's launch brief for item."
          },
+         "role": {
+          "type": "string",
+          "description": "Render the project's rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, append them to the launch brief."
+         },
          "as_agent": {
           "type": "string",
           "description": "Subagent name, this call only."
@@ -36,7 +40,7 @@
     'ddflow_bug': '''
       {
        "name": "ddflow_bug",
-       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, dedupe.",
+       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, search(text), dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -113,7 +117,7 @@
          },
          "evidence": {
           "type": "string",
-          "description": "The probe command or test node id that showed it false."
+          "description": "What showed the bug: evidence kept with the record (agent-supplied text, stored, never run)."
          },
          "reopen": {
           "type": "boolean",
@@ -167,6 +171,10 @@
           "type": "boolean",
           "description": "List what would be filed; write nothing."
          },
+         "text": {
+          "type": "string",
+          "description": "Text to find in a bug's summary, title, scope, globs or tags (case-insensitive)."
+         },
          "apply": {
           "type": "boolean",
           "description": "Link each younger duplicate onto its cluster's canonical member (a `duplicate_of` link; nothing is closed)."
@@ -175,6 +183,10 @@
           "type": "number",
           "description": "Minimum score at which two bugs cluster (default: [dedupe].show_floor)."
          },
+         "of": {
+          "type": "string",
+          "description": "The FIXED bug it duplicates."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -182,7 +194,12 @@
            "invalid",
            "found",
            "file_tasks",
-           "dedupe"
+           "search",
+           "dedupe",
+           "status",
+           "duplicate",
+           "reopen",
+           "tag"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -231,7 +248,7 @@
          },
          "force": {
           "type": "boolean",
-          "description": "Override a refusal; only to retry after `ddflow_recover` said a crashed agent's tree holds nothing. Forcing past a dependency or live lease lets two agents write one file. Recorded."
+          "description": "Override a refusal -- a person's route; an agent's `force` is dropped, so an agent files `approval=request` instead. A forced claim past a dependency or live lease lets two agents write one file. Recorded."
          },
          "approval": {
           "type": "string",
@@ -292,6 +309,10 @@
           "type": "string",
           "description": "An agent's way past unmet conditions: 'request' asks the operator, then the approval id they answered."
          },
+         "check": {
+          "type": "boolean",
+          "description": "Read-only: print the unmet conditions, approvals needed and what policy would grant; never completes. Exit 0 nothing unmet, 1 unmet, 2 could not run."
+         },
          "as_agent": {
           "type": "string",
           "description": "Subagent name, this call only."
@@ -345,11 +366,11 @@
          },
          "reason": {
           "type": "string",
-          "description": "Why this step does not apply HERE. 'n/a' is not a reason: the next person reads this to decide whether you were right."
+          "description": "Why the gate did not pass. Required for failed/unavailable/partial/skipped; ..."
          },
          "evidence": {
           "type": "string",
-          "description": "What you ran and what it said. Required by some gates."
+          "description": "What you ran and what it said: the output you observed (a summary)."
          },
          "model": {
           "type": "string",
@@ -381,11 +402,11 @@
          },
          "op": {
           "type": "string",
-          "description": "ci: run | status (default)."
+          "description": "ci: run | status (default) | failed-first | log."
          },
          "ref": {
           "type": "string",
-          "description": "Commit to check (run)."
+          "description": "Commit to check (run); the item whose output logs to list (log)."
          },
          "base": {
           "type": "string",
@@ -480,7 +501,7 @@
     'ddflow_memory': '''
       {
        "name": "ddflow_memory",
-       "description": "Lessons, memories, recall and record links. Set `action`; required arguments in brackets: lesson_verify, lesson_add(title), lesson_search(query), recall(query), similar(text), dupes, link(subject,relation,target), add(text), list, forget(id,reason).",
+       "description": "Lessons, memories, recall and record links. Set `action`; required arguments in brackets: lesson_verify, lesson_add(title), lesson_search(query), recall(query), similar(text), dupes, link(subject,relation,target), add(text), list, forget(id,reason), lesson_show(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -564,6 +585,10 @@
           "type": "string",
           "description": "Comma-separated subset of the configured kinds to look in: bug,task,phase,lesson,decision,research,memory. ..."
          },
+         "floor": {
+          "type": "number",
+          "description": "Minimum score to report (default: [dedupe].show_floor)."
+         },
          "item": {
           "type": "string",
           "description": "Only the pairs this record is in."
@@ -571,10 +596,6 @@
          "open_only": {
           "type": "boolean",
           "description": "Only pairs where both records are still live (the dedupe_sweep pass)."
-         },
-         "floor": {
-          "type": "number",
-          "description": "Minimum score to report (default: [dedupe].show_floor)."
          },
          "subject": {
           "type": "string",
@@ -604,7 +625,8 @@
            "link",
            "add",
            "list",
-           "forget"
+           "forget",
+           "lesson_show"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -651,6 +673,14 @@
           "type": "boolean",
           "description": "Land a branch with no commits ahead of its target (refused by default: usually the wrong tree; rebind with ddflow_update worktree)."
          },
+         "force": {
+          "type": "boolean",
+          "description": "With [merge].require_gates = refuse: land although required gates are unsettled; recorded as a merge.forced event naming them. An agent also needs `approval`."
+         },
+         "approval": {
+          "type": "string",
+          "description": "An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (bound to this exact merge, single-use, not spent by a refused call)."
+         },
          "branch": {
           "type": "string",
           "description": "no_worktree items: the branch to land (default: the one checked out where this runs). Changes outside the item's globs come back as outside_globs."
@@ -670,17 +700,56 @@
     'ddflow_next': '''
       {
        "name": "ddflow_next",
-       "description": "What may be started RIGHT NOW, and for everything that may not, the reason. Independent items in the ready set can be run in parallel worktrees by separate agents. Returns ready=[] when nothing is actionable — that is a result, not an error, and it never means 'pick something anyway'.",
+       "description": "What may be started RIGHT NOW, and why the rest may not. Independent ready items can run in parallel worktrees. ready=[] is a result, not an error: it never means 'pick something anyway'. With `--phase`, ready upstream blocking-dependencies are included by default (labelled); `--phase-only` restores the in-phase-only slice.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "phase": {
           "type": "string",
-          "description": "Restrict to one phase (the 'implement phase X' entry point)."
+          "description": "Restrict to one phase (the 'implement phase X' entry point). By default the phase's ready blocking-dependencies are also returned, each labelled `blocking_dependency`; `phase_only=true` hides them."
+         },
+         "phase_only": {
+          "type": "boolean",
+          "description": "With `--phase`: return the phase's own ready items only, hiding the ready upstream blocking-dependencies shown by default."
+         },
+         "tag": {
+          "type": "array",
+          "description": "Only items with this tag, e.g. wave:3; repeat: all must match.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "wave": {
+          "type": "integer",
+          "description": "Shorthand for tag wave:N."
+         },
+         "ignore_cap": {
+          "type": "boolean",
+          "description": "Offer items only the parallelism cap holds back as ready."
+         },
+         "blocked": {
+          "type": "boolean",
+          "description": "List every blocked item."
+         },
+         "state": {
+          "type": "string",
+          "description": "List the items in one report state (interrupted, running, blocked, ready, merged, held, review, blocking_deps). Echoed in --json under `state` and `filter.state`; the list is cut with the same --full / --cursor caps."
          },
          "kind": {
           "type": "string",
           "description": "'task' (default) or 'phase'."
+         },
+         "lane": {
+          "type": "string",
+          "description": "Answer this idle lane."
+         },
+         "full": {
+          "type": "boolean",
+          "description": "Lift the output caps."
+         },
+         "cursor": {
+          "type": "integer",
+          "description": "Row to resume at."
          },
          "as_agent": {
           "type": "string",
@@ -806,7 +875,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text).",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -852,7 +921,7 @@
          },
          "reason": {
           "type": "string",
-          "description": "Why (shown to the person as untrusted)."
+          "description": "ask: Why (shown to the person as untrusted). message: Why it wakes the receiver."
          },
          "all": {
           "type": "boolean",
@@ -876,7 +945,8 @@
            "ask",
            "asks",
            "withdraw",
-           "message"
+           "message",
+           "inbox"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -922,7 +992,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id,imported), batch, fold(dup,keep), rename(old,new), phase_complete(id).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1062,13 +1132,20 @@
           "type": "string",
           "description": "With `--landed`, or alone after a landing is recorded: the item's own paths (globs) inside that commit, for work ..."
          },
+         "set": {
+          "type": "array",
+          "description": "field=value items for a record that is not a task: its own fields (lesson why, bug severity, ...) and add_tags / ...",
+          "items": {
+           "type": "string"
+          }
+         },
          "worktree": {
           "type": "string",
           "description": "Rebind the item and your live lease to this linked worktree (absolute, or repo-relative) and its branch: the way ..."
          },
          "reason": {
           "type": "string",
-          "description": "Why (recorded on the abandonment)."
+          "description": "Why the value was wrong. Required. Never the old value."
          },
          "force": {
           "type": "boolean",
@@ -1084,15 +1161,19 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Required: closes an IMPORTED phase; its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+         },
+         "base": {
+          "type": "string",
+          "description": "The base ref a worked phase's merge shas must be ancestors of."
+         },
+         "dry_run": {
+          "type": "boolean",
+          "description": "Run the worked-door checks and print the result, writing nothing."
          },
          "edits": {
           "type": "string",
           "description": "JSON array of edit objects, each with an 'id'."
-         },
-         "dry_run": {
-          "type": "boolean",
-          "description": "Plan and show the diff; record nothing."
          },
          "dup": {
           "type": "string",
@@ -1110,6 +1191,14 @@
           "type": "string",
           "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
+         "field": {
+          "type": "string",
+          "description": "The field to replace: title, body, tags, ... or a kind's own (summary, rule, why, author_model)."
+         },
+         "text": {
+          "type": "string",
+          "description": "The new text."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -1124,7 +1213,8 @@
            "batch",
            "fold",
            "rename",
-           "phase_complete"
+           "phase_complete",
+           "correct"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -1139,13 +1229,13 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove."
+          "description": "queue: add|run|status (default)|remove. perf: env (the fingerprint), run (measure a command), ingest (accept a sample line) or report (the performance report)."
          },
          "id": {
           "type": "string",
@@ -1173,7 +1263,11 @@
          },
          "phase": {
           "type": "string",
-          "description": "Limit to one phase (and, for forecast, its critical path)."
+          "description": "Only under this phase id."
+         },
+         "full": {
+          "type": "boolean",
+          "description": "Lift the output caps."
          },
          "limit": {
           "type": "integer",
@@ -1181,15 +1275,7 @@
          },
          "by_tag": {
           "type": "string",
-          "description": "Also group the live items by this label namespace (KEY or KEY:*): per value the ..."
-         },
-         "out": {
-          "type": "string",
-          "description": "Directory for the generated views (default: docs/ddflow)."
-         },
-         "show": {
-          "type": "string",
-          "description": "Print ONE view instead of writing files: lessons, lessons-summary, research, or board. ..."
+          "description": "Group the live items by this label namespace (e.g. ..."
          },
          "kind": {
           "type": "string",
@@ -1213,11 +1299,15 @@
          },
          "since": {
           "type": "string",
-          "description": "Only what happened since: a duration back from now (7d, 12h) or a date YYYY-MM-DD."
+          "description": "Changed at/after this ISO date."
          },
          "item": {
           "type": "string",
-          "description": "The item to look back on; with view=retro."
+          "description": "With coordinator: an item whose blocked-by chain to show."
+         },
+         "match": {
+          "type": "string",
+          "description": "Only rows whose id/title contains this."
          },
          "offset": {
           "type": "integer",
@@ -1225,7 +1315,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "kind=bug|lesson: include fixed/invalid/superseded."
+          "description": "Every row (up to the most); bug|lesson also closed ones."
          },
          "mode": {
           "type": "string",
@@ -1242,6 +1332,10 @@
          "sort": {
           "type": "string",
           "description": "kind=bug: order the rows by severity (critical first, id as the tiebreak, bugs without one last). ..."
+         },
+         "severity": {
+          "type": "string",
+          "description": "kind=bug: only bugs of this severity (critical|high|medium|low). ..."
          },
          "tail": {
           "type": "integer",
@@ -1261,7 +1355,7 @@
          },
          "document": {
           "type": "string",
-          "description": "Instruction file path; or `regenerate`."
+          "description": "Instruction file path; or `regenerate` or `refresh-main`."
          },
          "check": {
           "type": "boolean",
@@ -1297,15 +1391,15 @@
          },
          "view": {
           "type": "string",
-          "description": "state (default), brief, advise, fleet (every agent seen) or resume (how to resume lane)."
+          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
-          "description": "Lane name (or a unique part); with view=brief or resume."
+          "description": "Lane name (or a unique part); with view=brief, resume or approve."
          },
-         "group_by": {
-          "type": "string",
-          "description": "Group the outcome rates by gate (default), reviewer, agent, kind or phase; with stages: phase, kind, size or agent."
+         "coordinator": {
+          "type": "boolean",
+          "description": "The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per ..."
          },
          "run": {
           "type": "boolean",
@@ -1318,14 +1412,6 @@
          "diff": {
           "type": "string",
           "description": "check: a git base; report only the extracted surface added since it."
-         },
-         "interfaces": {
-          "type": "string",
-          "description": "Census the interfaces that are not imports: 'all' or one kind (program, protocol, managed-file, env, network): ..."
-         },
-         "baseline": {
-          "type": "boolean",
-          "description": "With interfaces: print the ratchet baseline text instead of the report."
          },
          "stamp": {
           "type": "boolean",
@@ -1349,6 +1435,13 @@
            "health",
            "docs",
            "archdeps",
+           "dispatch",
+           "vigil",
+           "paths",
+           "perf",
+           "digest",
+           "rules_inventory",
+           "stacks",
            "waves"
           ],
           "description": "What to do; see the tool description for each action's arguments."

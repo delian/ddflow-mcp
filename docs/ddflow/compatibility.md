@@ -83,7 +83,9 @@ release, is checked by name only).
 | `infra.store._fingerprint.SCHEMA` | 11 | the derived SQLite index (search, recall) | any release that changes its tables | none to run: the index is disposable, and a different SCHEMA, similarity version or code fingerprint rebuilds it from the log on the next read |
 | `core.textsim.VERSION` | 2 | the similarity tokens, weights and record digest | any release that changes how text is compared | the index stores it and rebuilds when it differs; nothing outside the index keeps it |
 | `services.ticks.FORMAT` | 1 | `.ddflow/local/ticks.json`, machine-local schedule state | rarely | written beside the data but not checked by readers yet: a shape change must stay readable by the old reader or be recomputed (an unreadable file reads as empty) |
+| `services.auth.STORE_VERSION` | 1 | the user-level token store (`auth/<project>.json`, hashes only, never in the project) | rarely | a store of another version verifies nothing: every token is refused until the operator pairs again |
 | `services.quota.STORE_VERSION` | 1 | the user-level `quotas.json` (usage quotas) | when the file shape changes | a newer file is read for the fields this version knows and kept whole when this one writes; an older or missing version is refused |
+| `services.meters_vendor.SNAPSHOT_VERSION` | 1 | the user-level `vendor-usage.json`, the vendor percent taken from a statusline or stream-json event | when the file shape changes | derived data: a file of another version reads as unavailable, and the next event replaces it |
 | `services.swarm.lanehooks_plugin.VERSION` | 1 | the lane-private pre-tool hook plugin template the swarm lanehooks write into a lane's home (`ddflow-lane-hook.js`, SW-lane-hooks) | when the template text changes: its digest is what the operator approves once per template | none to run: the plugin is written per lane from the template and removed with the lane; a lane keeps its own copy until it is next (re)rendered |
 
 The local state files that carry NO version are the markers and caches under `.ddflow/local/`
@@ -161,3 +163,17 @@ yourself before running ddflow; a value you set is never overridden.
 `embed.extra_installed()` (used by `ddflow doctor`) no longer imports the `[rag]` extra: before the
 first embedding it answers "the package is findable", so `ddflow doctor` may say installed for a
 findable but broken install; the first embedding request reports that as unavailable, with the reason.
+
+## MCP protocol checks without an LLM
+
+`tests/compat/mcp/` drives the stdio server (`ddflow mcp`) with a raw client at every pinned
+protocol revision (the legacy ones through `initialize`, 2026-07-28 per request): handshake,
+name-ordered `tools/list`, a read-only call, an unknown tool, an unknown method, version
+negotiation and refusal. No node, no network, no credentials; it runs in the normal suite.
+
+`scripts/ci/mcp-conformance run` adds the MCP inspector CLI (pinned
+`@modelcontextprotocol/inspector`), one process per assertion. node/npx are optional: when they
+or the package are missing the row is `unavailable` and the exit code is 2, never a pass;
+`--fetch` lets npx download the package (the `mcp-protocol` ci job does). The official
+conformance runner tests a server by URL only, so its row stays `unavailable` until the HTTP
+transport (B-mcp-http-transport) exists. Nothing here adds an MCP tool or a setting.
