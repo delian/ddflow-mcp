@@ -433,7 +433,9 @@ def test_a_worker_behind_the_shim_declares_list_changed_and_a_short_ttl(tmp_path
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     handle = WK.server_handler(tmp_path)
     conn = {"protocol": "", "client_info": {"name": "claude-code"}, "agent": ""}
-    init = handle(conn, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, lambda _m: None)
+    init = handle(
+        conn, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, lambda _m: None
+    )
     assert init["result"]["capabilities"]["tools"] == {"listChanged": True}
     meta = {**META, "io.modelcontextprotocol/clientInfo": {"name": "x", "version": "1"}}
     msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}
