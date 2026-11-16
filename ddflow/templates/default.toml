@@ -31,6 +31,11 @@ pair_max_attempts = 5
 capability_verbs = {read = ["help", "brief", "next", "status", "show", "board", "progress", "history", "list", "search", "recall", "similar", "gate status", "gate list", "decision list", "decision show", "decision search", "decision applicable", "rule list", "rule show", "rule search", "lesson search", "memory list", "version show", "flow show", "job list"], claim = ["claim", "heartbeat", "release", "wait", "gate record", "gate run", "merge", "complete"], note = ["session note", "session message", "bug found"], start_lane = [], approve_marked = []}
 require_operator_token = false
 
+[agents]
+detect = true
+detect_max_rows = 200
+detect_process_depth = 6
+
 [approvals]
 use_ttl_s = 3600
 auto_request = true
@@ -295,6 +300,13 @@ min_interval_s = 30
 reject_breaker = 3
 ttl_s = 86400
 kinds = ["fix", "gate_fix", "refactor", "doc"]
+
+[handoff_pack]
+max_rows = 10
+note_chars = 300
+sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "reports", "preferences", "machine", "risks"]
+preference_tag = "preference"
+record_directives = true
 
 [health]
 mode = "propose"
@@ -666,6 +678,7 @@ agent_report = ""
 
 [quality]
 max_file_bytes = 30000
+default_toml_max_bytes = 40000
 
 [quota]
 stale_after_s = 900
@@ -864,6 +877,10 @@ bandit_command = "bandit -q -ll"
 test_command = "python -m pytest -q -x"
 
 [spawn]
+enabled = false
+max_total_budget_usd = 20.0
+kill_file = ".ddflow/local/spawn.off"
+event_log_bytes = 1000000
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_depth = 1
