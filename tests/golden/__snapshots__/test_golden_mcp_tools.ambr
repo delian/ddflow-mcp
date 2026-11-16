@@ -1437,6 +1437,7 @@
            "archdeps",
            "changes",
            "dispatch",
+           "handoff",
            "vigil",
            "paths",
            "perf",

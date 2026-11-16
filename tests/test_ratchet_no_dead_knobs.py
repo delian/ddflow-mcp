@@ -86,6 +86,9 @@ KNOWN_UNREAD: dict[str, str] = {
     "regen.max_regens_per_day": "read by RG-refresh-trigger (daily cap); config-only until then",
     "regen.max_regens_per_sha": "read by RG-refresh-trigger (per-sha cap); config-only until then",
     "regen.max_diff_lines": "read by RG-diff-scope-verify (diff size cap); config-only until then",
+    # Read only by tests/test_default_toml.py::test_the_file_stays_under_the_size_limit — the
+    # size ratchet IS the check, so the packaged file's bound has no production reader.
+    "quality.default_toml_max_bytes": "read by tests/test_default_toml.py (the default.toml size ratchet); no production reader — the test is the check",
 }
 
 

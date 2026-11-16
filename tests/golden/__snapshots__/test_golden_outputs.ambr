@@ -274,6 +274,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -328,6 +330,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -383,6 +387,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -611,6 +617,24 @@
           the last expired. A same-user process can still edit config and the store:
           this stops accidents and prompt injection, not a hostile process of the same
           user.
+      agents.detect = True   [default]
+          Whether an MCP connection is told apart as an agent. When on (the default)
+          the connecting client's `clientInfo`, the environment markers, the process
+          ancestry and a hook's `--harness` argument are resolved against the
+          descriptors' `[detect]` tables into (descriptor id, version, confidence),
+          and the result is recorded once per distinct connection in the git-ignored
+          `.ddflow/local/agents_seen.jsonl`. The record is an OBSERVATION: it never
+          proves the agent is onboarded and nothing is written for it. A client no
+          descriptor names resolves to `generic` with the MCP-only ladder. Off:
+          nothing is resolved or recorded.
+      agents.detect_max_rows = 200   [default]
+          The most rows `.ddflow/local/agents_seen.jsonl` keeps; the oldest are
+          dropped when a new observation would pass it. 0 records nothing.
+      agents.detect_process_depth = 6   [default]
+          How many ancestors of the server process are read (their command names, from
+          /proc) to recognise a harness by a descriptor's `[detect] process_names`. 0
+          reads none, so only `clientInfo`, the environment and the hook argument
+          decide.
       approvals.use_ttl_s = 3600   [default]
           How many seconds after a person answered an approval it can still be spent
           (default 3600, one hour; D-RA-Q9). A later use is refused and the agent
@@ -2211,6 +2235,25 @@
       handoff.kinds = ['fix', 'gate_fix', 'refactor', 'doc']   [default]
           The kinds a suggestion may declare (default fix, gate_fix, refactor, doc). A
           suggestion of any other kind is refused.
+      handoff_pack.max_rows = 10   [default]
+          Most rows each section of `ddflow handoff` (the handoff pack) prints; the
+          cut says how many more there are. 0 prints every row.
+      handoff_pack.note_chars = 300   [default]
+          Characters of one agent-written text (a directive, a report, a preference)
+          the handoff pack keeps. 0 keeps none of the text. The text is redacted and
+          fenced as untrusted data.
+      handoff_pack.sections = ['queue', 'fleet', 'resume', 'asks', 'schedules', 'directives', 'reports', 'preferences', 'machine', 'risks']   [default]
+          The sections the handoff pack holds, from: queue, fleet, resume, asks,
+          schedules, directives, reports, preferences, machine, risks. Drop one to
+          leave it out of the pack and its text.
+      handoff_pack.preference_tag = 'preference'   [default]
+          The tag that marks a memory as an operator preference (working style). Live
+          memories carrying it are shown in the handoff pack. Empty shows none.
+      handoff_pack.record_directives = True   [default]
+          Whether `ddflow session message` also records the message as a directive
+          note (target, text, time) in the log, so a fresh lead session finds what the
+          previous one told each lane. The inbox itself is local files that a restart
+          may lose. Off keeps messages out of the log.
       health.mode = 'propose'   [default]
           What the watchdog does about a lane it finds unhealthy: 'off' inspects
           nothing in the periodic pass; 'propose' (default) reports each finding with
@@ -4219,6 +4262,14 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
+      quality.default_toml_max_bytes = 40000   [default]
+          The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
+          It is a generated catalog of every knob, default and doc, not a hand-held
+          source file, so it does not share the r-small-files `max_file_bytes` bound;
+          `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
+          regenerate --only default-toml` re-emits it. At least 1: unlike
+          `max_file_bytes`, 0 has no off-meaning here (the generated file is never
+          empty, so `assert size < 0` would always fail the size test).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure
@@ -5244,6 +5295,28 @@
       smoke.test_command = 'python -m pytest -q -x'   [default]
           The command run with the changed or new test files of the item appended. No
           such file: the check is skipped, not passed.
+      spawn.enabled = False   [default]
+          Whether `ddflow spawn --run` may start a worker agent as a detached process
+          on this machine. false (the default: starting an agent is a person's choice)
+          refuses every run and names this knob. true still refuses a run while the
+          kill file exists, a cap is reached (`max_children`, `max_depth`,
+          `max_total_budget_usd`, the endpoint's slots), the template is not approved
+          at its digest or a key variable NAME the route needs is unset.
+      spawn.max_total_budget_usd = 20.0   [default]
+          The most USD the live spawned workers may be approved to spend together: the
+          sum of their templates' `budget_usd`, plus the new worker's, may not exceed
+          it, or `spawn --run` is refused. 0 refuses every run.
+      spawn.kill_file = '.ddflow/local/spawn.off'   [default]
+          The kill switch file, relative to the project: while it exists `ddflow spawn
+          --run` refuses every run. It stops no worker that already runs (`ddflow
+          spawn stop` does). Create it (`touch`) to stop spawning at once; remove it
+          to allow runs again (with `enabled`, the knob, the other half of the
+          switch).
+      spawn.event_log_bytes = 1000000   [default]
+          Most bytes of a spawned worker's events a lane keeps under
+          `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
+          counted, not kept. The committed record of the run is its `lane.ended`
+          event.
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`
