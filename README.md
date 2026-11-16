@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=13ed96a717c3 -->
-<details><summary>All 849 knobs across 78 sections</summary>
+<!-- ddflow:begin README/knobs sha=bbc265c886b1 -->
+<details><summary>All 858 knobs across 79 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1476,6 +1476,15 @@ long default is left to `ddflow config --explain`.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `regen.conflict_class` | `"report"` | `regenerate` \| `report` \| `block` |
+| `regen.recipe_classes` | `[]` |  |
+| `regen.stale_status` | `"warn"` | `off` \| `warn` \| `classify` |
+| `regen.main_red_exempt` | `false` |  |
+| `regen.auto_commit` | `"off"` | `off` \| `propose` \| `commit` |
+| `regen.data_only` | `"additions"` | `additions` \| `any` |
+| `regen.max_regens_per_day` | `10` |  |
+| `regen.max_regens_per_sha` | `1` |  |
+| `regen.max_diff_lines` | `2000` |  |
 | `reinstruct.enabled` | `true` |  |
 | `reinstruct.every_calls` | `12` |  |
 | `reinstruct.every_seconds` | `240` |  |
