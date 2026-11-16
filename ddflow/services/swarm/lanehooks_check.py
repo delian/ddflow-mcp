@@ -166,7 +166,7 @@ def _acquire(
         acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
     except LeaseError as why:
         return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
-    except (OSError, ValueError, LookupError):  # a hook fails open: a crash never blocks the agent
+    except _DATA_ERRORS:  # a hook fails open: a crash never blocks the agent
         return 0, NOTE_CRASH
     return 0, ""
 

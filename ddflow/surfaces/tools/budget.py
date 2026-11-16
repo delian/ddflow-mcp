@@ -71,7 +71,15 @@ def reported_line(measured: dict[str, dict[str, int]]) -> str:
 
 
 #: What a broken registry read raises: `report` says it could not measure instead of failing.
-_MEASURE_ERRORS = (ImportError, LookupError, AttributeError, RuntimeError, TypeError, ValueError)
+_MEASURE_ERRORS = (
+    ImportError,
+    OSError,
+    LookupError,
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def report() -> str:

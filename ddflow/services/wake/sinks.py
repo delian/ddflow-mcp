@@ -124,6 +124,8 @@ def wake(
     except (
         OSError,
         ValueError,
+        TypeError,
+        AttributeError,
     ) as exc:  # a delivery failure is a wake.failed, never a raised error
         why = f"{type(exc).__name__}: {exc}"
     log.append(
