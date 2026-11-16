@@ -459,6 +459,52 @@ def test_a_fail_fast_ci_probe_never_attributes_its_failures(repo, monkeypatch) -
     assert got[0] == "failed"
 
 
+def test_failed_checks_are_read_from_the_hook_report() -> None:
+    from ddflow.services.ci_marker import failed_checks
+
+    out = (
+        "ruff check..............................................Failed\n"
+        "unit tests + end-to-end scenarios........................Failed\n"
+        "gitleaks.................................................Passed\n"
+        "mypy.....................................................Skipped\n"
+    )
+    assert failed_checks(out) == ["ruff check", "unit tests + end-to-end scenarios"]
+    assert failed_checks("") == []
+    assert failed_checks("ruff check......\x1b[31mFailed\x1b[0m") == ["ruff check"]  # coloured
+
+
+def test_a_lint_failure_beside_red_tests_is_split_and_named_as_the_blocker() -> None:
+    split = BL.check_split(["ruff check", "unit tests + end-to-end scenarios"], 283)
+    assert split == {
+        "blocking": ["ruff check"],
+        "test_checks": ["unit tests + end-to-end scenarios"],
+        "failing_tests": 283,
+        "note": "blocked by non-test check(s): ruff check; 283 failing test(s) are judged apart "
+        "(baseline-red) and do not clear it",
+    }
+    assert BL.check_split(["unit tests"], 3) == {}  # only tests failed: nothing to split
+    assert BL.check_split([], 3) == {}
+    assert BL.check_split(["pytest", "py.test", "unit-tests"], 3) == {}  # common test hook ids
+    assert BL.check_split(["attest"], 0)["blocking"] == ["attest"]  # "test" inside a word
+
+
+def test_gate_baseline_apply_records_the_split_and_stays_failed(monkeypatch, tmp_path) -> None:
+    from ddflow.api import gate_baseline as GB
+
+    monkeypatch.setattr(GB.PF, "apply", lambda *a, **k: ("failed", ""))
+    ev = {"checks_failed": ["ruff check", "unit tests"], "failed_tests": ["tests/a.py::t"]}
+    cfg, gdef = _cfg_stub(), SimpleNamespace(command="ddflow ci run")
+    result, why = GB.apply(tmp_path, cfg, "a", SimpleNamespace(id="T", base="main"), "ci", gdef,
+                           "failed", ev, None, False)  # fmt: skip
+    assert result == "failed"
+    assert ev["baseline_split"]["blocking"] == ["ruff check"]
+    assert "ruff check" in why and "blocked by non-test" in why
+
+
+def _cfg_stub():
+    return SimpleNamespace(gates=SimpleNamespace(baseline_cache_ttl_s=0, baseline_red_auto="on"))
+
+
 def test_a_ci_whose_always_run_guards_never_ran_is_not_baseline_red(repo, monkeypatch) -> None:
     """B47a1dbeba0: every selected failure is baseline-red, but the always-run guards never ran
     (the selection failed first, so they were skipped). That is NOT baseline-red: a regression

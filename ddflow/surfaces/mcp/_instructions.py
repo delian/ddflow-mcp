@@ -17,7 +17,7 @@ from ddflow.core import measuring
 
 from ...config import Config
 from ..tools._common import _api
-from ..tools.tiers import DEFAULT_TIER, tier_note
+from ..tools.tiers import DEFAULT_TIER, resolve_rare, tier_note
 from ._core import _surf
 
 
@@ -206,7 +206,7 @@ def _instructions_parts(repo: Path, agent: str, tier: str) -> tuple[str, str]:
 def _instructions_text(repo: Path, agent: str, tier: str) -> str:
     """The rendered template, inside the caller's load scope (no upgrade line)."""
     vars_ = _instruction_vars(repo, agent)
-    vars_["tool_tier_note"] = tier_note(tier, names=False)
+    vars_["tool_tier_note"] = tier_note(tier, names=False, rare=resolve_rare(repo))
     overrides: dict[str, str] = {}
     if vars_["adopted"]:
         try:

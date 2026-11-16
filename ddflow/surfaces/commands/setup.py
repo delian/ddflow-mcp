@@ -314,6 +314,7 @@ def cmd_config(a, c: Ctx) -> int:
             append_toml=a.append_toml or "",
             filter=a.filter or "",
             explain=bool(a.explain),
+            origin=bool(getattr(a, "origin", False)),
             local=bool(getattr(a, "local", False)),
         ),
         agent=c.requested_agent,
@@ -354,7 +355,8 @@ def cmd_config(a, c: Ctx) -> int:
         emit_json(out.body("rows"))
         return OK
     for row in out.data["rows"]:
-        print(f"{row['key']} = {row['value']!r}   [{row['source']}]")
+        origin = f"   (from {row['origin']})" if row.get("origin") else ""
+        print(f"{row['key']} = {row['value']!r}   [{row['source']}]{origin}")
         if a.explain and row["doc"]:
             for line in _wrap(row["doc"], 76):
                 print(f"    {line}")

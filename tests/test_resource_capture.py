@@ -105,19 +105,16 @@ def _burn_beyond_this_process(extra_mb: int) -> str:
 def _assert_each_command_has_its_own_peak() -> None:
     # A forked child shares its parent's address space until exec, and the kernel folds the
     # parent's high-water mark into the child's ru_maxrss: a cheap command in a big process
-    # reports that process's peak (B0cdef4bf3a). So no absolute size and no "cheap < heavy"
-    # comparison is stable; the stable facts are relative to this process's own peak.
+    # would report that process's peak. The peak is reported only where it exceeds this
+    # process's own (a child that allocated); an inherited mark is unknown (None, Bd36ace0ccb).
     before = _self_peak_kb()
     heavy = P.run_shell(_burn_beyond_this_process(200), timeout_s=120).resources
     again = P.run_shell("true", timeout_s=20).resources
-    after = _self_peak_kb()
     assert heavy.source == again.source == "wait4"
     # More than anything inheritance could explain: the child's own allocation.
-    assert heavy.maxrss_kb >= before + 150 * 1024
-    # A running total would carry the heavy child's mark into `again`, far above this
-    # process's own peak; an inherited mark never exceeds it (B37281998f7).
-    assert again.maxrss_kb <= after + 64 * 1024
-    assert again.maxrss_kb < heavy.maxrss_kb
+    assert heavy.maxrss_kb is not None and heavy.maxrss_kb >= before + 150 * 1024
+    # A cheap command's "peak" is this process's own (the folded high-water mark): unknown.
+    assert again.maxrss_kb is None
 
 
 @posix_only
@@ -126,14 +123,45 @@ def test_each_command_gets_its_own_numbers_not_a_running_total():
 
 
 @posix_only
-def test_a_cheap_command_in_a_big_process_does_not_fail_the_per_command_check():
-    """B0cdef4bf3a: with a 400 MB parent, `true` reports ~400 MB (inherited), which broke the
-    fixed-size comparison the test used; the relative one holds in a process of any size."""
+def test_a_cheap_command_in_a_big_process_is_unknown_not_the_parents_peak():
+    """Bd36ace0ccb: with a 400 MB parent, `true` must not report 400 MB as the command's own
+    peak -- the mark is inherited, so it is unknown (None), never a false number."""
     ballast = _touch(400)
+    assert _self_peak_kb() >= 300 * 1024, "premise: the parent's own peak really is raised"
     cheap = P.run_shell("true", timeout_s=20).resources
-    assert cheap.maxrss_kb >= 300 * 1024, "premise: the kernel reports the parent's peak"
+    assert cheap.source == "wait4", "premise: the number came from wait4, not unavailable"
+    assert cheap.maxrss_kb is None, "the inherited mark is unknown, never the parent's peak"
     _assert_each_command_has_its_own_peak()
     assert len(ballast) > 0
+
+
+@posix_only
+def test_a_child_that_allocates_after_the_parent_freed_its_peak_keeps_its_own_peak():
+    """B37281998f7-ci: fork folds the RESIDENT set, not the peak, into a child's ``ru_maxrss``.
+    Where the parent touched memory earlier and then freed it, its peak stays raised but the
+    resident set drops, so a child that then allocates above the resident set must keep its own
+    peak; comparing against the peak over-masks it to None (the full-suite worker's peak exceeds
+    its resident set, the shape of this file's inside-ci flake)."""
+    if sys.platform != "linux":
+        pytest.skip("the resident set is read from /proc/self/statm, Linux only")
+    held = _touch(300)
+    assert _self_peak_kb() >= 250 * 1024, "premise: the parent's own peak really is raised"
+    del held  # resident set drops to the interpreter's working set; the peak is monotonic
+    # The discriminator: the child allocates THIS process's resident set plus 150 MB of its
+    # own, which sits ABOVE the inherited mark but BELOW the still-raised peak. Only a mark
+    # caught by the resident set keeps it; the peak over-masks it to None (the bug): the child's
+    # own number above the resident set is above the resident set for ANY worker, not an absolute cap.
+    resident_mb = R.self_rss_kb() // 1024
+    line = (
+        f"{_PY} -c 'b = bytearray({resident_mb + 150} * 1024 * 1024)\n"
+        "for i in range(0, len(b), 4096): b[i] = 1'"
+    )
+    r = P.run_shell(line, timeout_s=60)
+    assert r.ok, r.err
+    res = r.resources
+    assert res is not None and res.source == "wait4"
+    # The child's own 150 MB above the inherited resident mark: reported, never None.
+    assert res.maxrss_kb is not None and res.maxrss_kb >= 130 * 1024
 
 
 @posix_only
@@ -147,9 +175,11 @@ def test_a_process_tree_is_attributed_to_the_shell_line():
 def test_a_timed_out_command_still_reports_what_it_cost():
     r = P.run_shell(f"{_PY} -c 'while True: pass'", timeout_s=0.8)
     assert r.timed_out and r.resources is not None
-    # A killed tree's unreaped descendants are not the shell's to report: only that numbers
-    # exist (never a fabricated zero for "unavailable") is promised.
-    assert r.resources.source == "wait4" and r.resources.maxrss_kb > 0
+    # A busy loop allocates nothing of its own (its peak is the parent's, so unknown), but it
+    # burned cpu: a number exists, never a fabricated zero for "unavailable".
+    assert r.resources.source == "wait4"
+    assert r.resources.maxrss_kb is None or r.resources.maxrss_kb > 0
+    assert r.resources.cpu_user_s + r.resources.cpu_sys_s > 0
 
 
 def test_a_command_that_never_started_has_no_resources(tmp_path):

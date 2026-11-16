@@ -118,6 +118,13 @@ class LaneStatus:
     detail: str = ""
 
 
+#: `LaneStatus.detail` when a lane ended by itself with exit 0 but never emitted a ``settled``
+#: event: an exit 0 that produced no result, not a success (Bda514554ae). The agent-lane drivers
+#: that consume the ``stream_map`` settled event (ProcessHeadless and FakeLane) set it; the raw
+#: process transports (transport_local, fakes.transport, remote_ssh) have no settled concept.
+NO_RESULT_DETAIL = "exited 0 without a settled event"
+
+
 @runtime_checkable
 class LaneHandle(Protocol):
     id: str

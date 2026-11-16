@@ -105,6 +105,9 @@ PROVENANCE_KINDS: frozenset[str] = frozenset(
         "def.retired",
         "def.superseded",
         "def.merged",
+        # An operator's acknowledgement of an agent weakening; a compaction that dropped it
+        # would silently re-flag an already-acknowledged change as awaiting acknowledgement.
+        "def.acked",
         # P-remote.auth: who was given a credential and who lost one. The audit of access; a
         # compaction that dropped it would leave a live token nobody can account for.
         "token.issued",

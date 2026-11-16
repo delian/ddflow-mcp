@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/gates/kill_facts.py:ANCESTRY_MAX" = "how many process names of the sender's ancestry the evidence keeps: a bound on the size of one kill record, not a tuning choice"
+"ddflow/services/gates/kill_facts.py:POLL_S" = "how often the signal watcher thread wakes to see whether the run ended, so a finished run joins it within a second; a shutdown latency, never reached by a signal (which wakes the wait at once)"

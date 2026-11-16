@@ -40,7 +40,7 @@
     'ddflow_bug': '''
       {
        "name": "ddflow_bug",
-       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
+       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, search(text), dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -171,6 +171,10 @@
           "type": "boolean",
           "description": "List what would be filed; write nothing."
          },
+         "text": {
+          "type": "string",
+          "description": "Text to find in a bug's summary, title, scope, globs or tags (case-insensitive)."
+         },
          "apply": {
           "type": "boolean",
           "description": "Link each younger duplicate onto its cluster's canonical member (a `duplicate_of` link; nothing is closed)."
@@ -190,6 +194,7 @@
            "invalid",
            "found",
            "file_tasks",
+           "search",
            "dedupe",
            "status",
            "duplicate",
@@ -397,11 +402,11 @@
          },
          "op": {
           "type": "string",
-          "description": "ci: run | status (default) | failed-first."
+          "description": "ci: run | status (default) | failed-first | log."
          },
          "ref": {
           "type": "string",
-          "description": "Commit to check (run)."
+          "description": "Commit to check (run); the item whose output logs to list (log)."
          },
          "base": {
           "type": "string",
@@ -987,7 +992,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id,imported), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1156,15 +1161,19 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Required: closes an IMPORTED phase; its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+         },
+         "base": {
+          "type": "string",
+          "description": "The base ref a worked phase's merge shas must be ancestors of."
+         },
+         "dry_run": {
+          "type": "boolean",
+          "description": "Run the worked-door checks and print the result, writing nothing."
          },
          "edits": {
           "type": "string",
           "description": "JSON array of edit objects, each with an 'id'."
-         },
-         "dry_run": {
-          "type": "boolean",
-          "description": "Plan and show the diff; record nothing."
          },
          "dup": {
           "type": "string",
@@ -1180,7 +1189,7 @@
          },
          "approval": {
           "type": "string",
-          "description": "An agent correcting another agent's record: 'request' asks the operator, then the approval id they answered."
+          "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
          "field": {
           "type": "string",
@@ -1189,10 +1198,6 @@
          "text": {
           "type": "string",
           "description": "The new text."
-         },
-         "secret": {
-          "type": "boolean",
-          "description": "The value may be a secret: keep every digest of it out of the audit entry."
          },
          "action": {
           "type": "string",
@@ -1258,7 +1263,7 @@
          },
          "phase": {
           "type": "string",
-          "description": "Limit to one phase (and, for forecast, its critical path)."
+          "description": "Only under this phase id."
          },
          "full": {
           "type": "boolean",
@@ -1271,14 +1276,6 @@
          "by_tag": {
           "type": "string",
           "description": "Group the live items by this label namespace (e.g. ..."
-         },
-         "out": {
-          "type": "string",
-          "description": "with action=report and format svg/html: the file to write (default .ddflow/local/perf/reports/)."
-         },
-         "show": {
-          "type": "string",
-          "description": "Print ONE view instead of writing files: lessons, lessons-summary, research, or board. ..."
          },
          "kind": {
           "type": "string",
@@ -1302,7 +1299,7 @@
          },
          "since": {
           "type": "string",
-          "description": "Only what happened since: a duration back from now (7d, 12h) or a date YYYY-MM-DD."
+          "description": "Changed at/after this ISO date."
          },
          "item": {
           "type": "string",
@@ -1358,7 +1355,7 @@
          },
          "document": {
           "type": "string",
-          "description": "Instruction file path; or `regenerate`."
+          "description": "Instruction file path; or `regenerate` or `refresh-main`."
          },
          "check": {
           "type": "boolean",
@@ -1394,7 +1391,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste."
+          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste or killed."
          },
          "lane": {
           "type": "string",
@@ -1403,10 +1400,6 @@
          "coordinator": {
           "type": "boolean",
           "description": "The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per ..."
-         },
-         "group_by": {
-          "type": "string",
-          "description": "Group the outcome rates by gate (default), reviewer, agent, kind or phase; with stages: phase, kind, size or agent."
          },
          "run": {
           "type": "boolean",
@@ -1419,42 +1412,6 @@
          "diff": {
           "type": "string",
           "description": "check: a git base; report only the extracted surface added since it."
-         },
-         "interfaces": {
-          "type": "string",
-          "description": "Census the interfaces that are not imports: 'all' or one kind (program, protocol, managed-file, env, network): ..."
-         },
-         "baseline": {
-          "type": "boolean",
-          "description": "With interfaces: print the ratchet baseline text instead of the report."
-         },
-         "tick": {
-          "type": "boolean",
-          "description": "Record the plan as one audit note (advise + audit)."
-         },
-         "cmd": {
-          "type": "string",
-          "description": "with action=run: the command to measure. CLI: `ddflow perf run --cmd 'pytest -q'`."
-         },
-         "line": {
-          "type": "string",
-          "description": "with action=ingest: the wrapper's one JSON line to accept."
-         },
-         "window": {
-          "type": "string",
-          "description": "with action=report: the time window, a duration back (7d, 12h) or a date YYYY-MM-DD."
-         },
-         "filters": {
-          "type": "string",
-          "description": "with action=report: comma-separated report filters; only phase=<id>."
-         },
-         "format": {
-          "type": "string",
-          "description": "with action=report: text (default), md, json, svg or html."
-         },
-         "ask": {
-          "type": "string",
-          "description": "One entry id (kind:key) to render alone, as the ask to put to the person."
          },
          "stamp": {
           "type": "boolean",

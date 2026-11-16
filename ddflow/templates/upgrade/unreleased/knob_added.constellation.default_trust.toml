@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "constellation.default_trust"
+new = "\"external\""
+why = "The trust a new constellation member gets when none is given; external, the least trusted (CN-manifest)."
+impact = "additive"
