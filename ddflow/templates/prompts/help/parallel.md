@@ -184,3 +184,22 @@ refused with the owner named (exit 3) and re-records nothing. Commit the files t
 normal merge. ci's pins precheck reads the record: a pin stale on main is reported as main's,
 with the owner, apart from a pin the item itself made stale. `[pins].refresh_main_ttl_s`
 (default 7200) is how long a lane keeps the record before another may take it.
+
+## Conflicts in regenerable files (the `[regen]` section)
+
+A pin file is derived from sources, so a conflict in it is re-derived, never settled by picking a
+side. `[regen]` declares the policy per recipe of `.ddflow/pins.toml`; every default is the safe
+one (report, a warning, main stays red, nothing committed). Today the section is configuration
+only; the sync, status and refresh items read it as they land.
+
+    ddflow config --explain --filter regen.               every [regen] knob and what it means
+    ddflow config regen.conflict_class regenerate   re-derive a conflicted pin (report|regenerate|block)
+    ddflow config regen.recipe_classes '["readme-knobs=regenerate","golden-snapshots=report"]'
+    ddflow config regen.stale_status classify       warn|classify|off
+    ddflow config regen.auto_commit propose         off|propose|commit
+
+MCP: `ddflow_configure` with `key=regen.conflict_class value=regenerate` (no separate pins action:
+the tools-list budget). Golden snapshots are data-only as ADDITIONS ONLY (`regen.data_only`,
+default `additions`): a regeneration may add lines, never change or remove one; such a diff stays
+blocking. Caps: `regen.max_regens_per_day` (10), `regen.max_regens_per_sha` (1),
+`regen.max_diff_lines` (2000).
