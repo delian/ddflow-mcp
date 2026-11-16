@@ -126,6 +126,11 @@ def test_an_invalid_override_is_refused(entry, why):
         F.load("kilo", (entry,))
 
 
+def test_a_descriptor_value_is_stripped_like_an_override():
+    bad = _with(CLAUDE_TEXT, '"native.tool" = "Agent"', '"native.tool" = " Agent "')
+    assert _parse(bad).spawn.get("native.tool") == "Agent"
+
+
 def test_the_descriptor_tool_tops_up_the_table_native_call():
     got = F.load("claude")
     assert got.native.tool == "Agent" and got.native.arguments["isolation"] == "worktree"

@@ -386,7 +386,8 @@ def spawn_value_problem(key: str, value: Any) -> str:
 
 def _validate_spawn(sec: Reserved, where: str) -> None:
     for k, v in sec.values.items():
-        if problem := spawn_value_problem(k, v):
+        stripped = v.strip() if isinstance(v, str) else v
+        if problem := spawn_value_problem(k, stripped):
             raise DescriptorError(f"{where}: {problem}")
 
 
