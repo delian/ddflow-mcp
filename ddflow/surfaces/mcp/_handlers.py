@@ -100,7 +100,7 @@ class _Handlers:
         self.client_info, self.client_caps = info, caps
         self._client_learned = True
         # a label for lifecycle detection: a file or lock trouble never fails a handshake
-        with contextlib.suppress(OSError, ValueError, TypeError):
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, LookupError):
             _surf().record_client(self.repo, info, caps)
         if self._tier_auto:
             budget, limits = _surf().profile_inputs(self.repo, self.client_info)
