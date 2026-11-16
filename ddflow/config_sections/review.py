@@ -99,7 +99,7 @@ class ReviewConfig:
     )
     gate_order: list[str] = knob(
         factory=list,
-        doc="A per-gate reviewer order that replaces `priority_default` for that gate: entries `gate=name,name` (e.g. `critic=kimi,qwen,deepseek`). Only the named reviewers form the chain; the gate's other reviewers run as usual.",
+        doc="A per-gate reviewer order that replaces `priority_default` for that gate: entries `gate=name,name` (e.g. `critic=kimi,qwen,deepseek`). The named reviewers form the chain, and they are the ONLY reviewers the gate runs: its other reviewers are stopped, so a `gate_order` entry that names just `critic=kimi` reviews with kimi alone. A gate with no entry keeps its other reviewers running as usual.",
     )
     failover_cooldown_s: int = knob(
         300,
