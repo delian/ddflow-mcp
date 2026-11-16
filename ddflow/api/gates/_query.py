@@ -197,6 +197,7 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             lines.append("\n" + governing.text.rstrip())
     _lines = _coverage_notes(it, s)
     lines.extend(_lines)
+    lines.extend(f"\n  NOTE: {note}" for note in G.tier_notes(it, gates))
 
     readme = readme_report(st, cfg, item, repo=repo)
     if readme:
