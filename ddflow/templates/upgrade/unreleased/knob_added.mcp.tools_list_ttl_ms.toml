@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.tools_list_ttl_ms"
+new = "30000"
+why = "The short ttlMs of a 2026-07-28 tools/list from a worker behind the shim, replacing the fixed hour, with the interface digest in _meta. (SU-announce)"
+impact = "additive"

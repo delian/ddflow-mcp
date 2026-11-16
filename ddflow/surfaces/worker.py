@@ -26,6 +26,7 @@ from typing import Any, TextIO
 
 from ..mcpshim import proto as WP
 from . import ifacedigest as D
+from . import ifacesnap
 from . import mcp_protocol as protocol
 from .mcp import Server, _snapfast
 from .mcp_upgrade import running_version
@@ -41,6 +42,13 @@ Handler = Callable[
 def server_handler(repo: Path) -> Handler:
     """Serve a request with a `Server` built from the frame's connection state."""
 
+    digest: list[str] = []  # this worker's interface digest never changes: computed once
+
+    def digest_for() -> str:
+        if not digest:
+            digest.append(live_digest(repo))
+        return digest[0]
+
     def handle(conn: dict[str, Any], msg: dict[str, Any], notify: Callable[[dict[str, Any]], None]):
         called_from = conn.get("called_from")
         srv = Server(
@@ -50,7 +58,14 @@ def server_handler(repo: Path) -> Handler:
             srv.protocol = conn["protocol"]
         srv.client_info = dict(conn.get("client_info") or {})
         srv.notify = notify
+        lim = ifacesnap.limits(srv)
+        announce = bool(lim.get("announce"))  # behind the shim a changed interface is announced
+        srv.list_changed = announce  # the snapshot this handshake may write says so too
         reply = srv.handle(msg)
+        if announce:
+            reply = protocol.announce_reply(
+                msg.get("method", ""), reply, ttl_ms=lim.get("tools_list_ttl_ms"), digest=digest_for
+            )
         if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
             due, srv.snapshot_due = srv.snapshot_due, None
             try:

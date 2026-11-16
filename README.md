@@ -887,8 +887,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=bddadf7d9497 -->
-<details><summary>All 871 knobs across 81 sections</summary>
+<!-- ddflow:begin README/knobs sha=b1471126fc1c -->
+<details><summary>All 879 knobs across 81 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -939,6 +939,8 @@ long default is left to `ddflow config --explain`.
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
+| `baseline.single_flight` | `"on"` | `on` \| `off` |
+| `baseline.max_behind` | `150` |  |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -1335,6 +1337,12 @@ long default is left to `ddflow config --explain`.
 | `mcp.shim_hello_timeout_s` | `30.0` |  |
 | `mcp.shim_drain_timeout_s` | `30.0` |  |
 | `mcp.shim_max_line_bytes` | `16777216` |  |
+| `mcp.announce_list_changed` | `true` |  |
+| `mcp.tools_list_ttl_ms` | `30000` |  |
+| `mcp.observe_timeout_s` | `10.0` |  |
+| `mcp.observe_silent_sessions` | `2` |  |
+| `mcp.observe_cache_rows` | `64` |  |
+| `mcp.observe_cache_days` | `90` |  |
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |

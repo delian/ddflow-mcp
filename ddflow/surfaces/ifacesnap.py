@@ -36,6 +36,12 @@ def limits(server: Any) -> dict[str, Any]:
             "drain_timeout_s": mcp.shim_drain_timeout_s,
             "max_line_bytes": mcp.shim_max_line_bytes,
             "init_max_age_s": mcp.init_snapshot_max_age_s,
+            "announce": int(mcp.announce_list_changed),
+            "observe_timeout_s": mcp.observe_timeout_s,
+            "observe_silent_sessions": mcp.observe_silent_sessions,
+            "observe_cache_rows": mcp.observe_cache_rows,
+            "observe_cache_days": mcp.observe_cache_days,
+            "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
         }
     except Exception:
         return {}  # the shim falls back to its defaults
@@ -55,7 +61,7 @@ def build(server: Any, *, instructions: str) -> dict[str, Any]:
         "limits": limits(server),
         "protocols": list(proto.SUPPORTED_PROTOCOLS),
         "modern_protocols": list(proto.MODERN_PROTOCOLS),
-        "capabilities": proto.capabilities(),
+        "capabilities": proto.capabilities(getattr(server, "list_changed", False)),
         "server_info": dict(proto.SERVER_INFO),
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
@@ -69,15 +75,16 @@ def drift(server: Any, data: dict[str, Any]) -> list[str]:
     # The protocol module is where `Server._m_initialize` and `_discover` get these from; asking
     # them directly keeps this check from touching the live connection's state.
     found: list[str] = []
+    lc = bool(getattr(server, "list_changed", False))
     for want in (*proto.SUPPORTED_PROTOCOLS, ""):  # every version a client may ask for, and none
-        live_init = proto.initialize_result(proto.legacy_version(want), "")
+        live_init = proto.initialize_result(proto.legacy_version(want), "", list_changed=lc)
         mine = S.initialize_result(data, want)
         found += [
             f"initialize[{want}].{k}"
             for k in ("protocolVersion", "capabilities", "serverInfo")
             if mine[k] != live_init[k]
         ]
-    live_disc = proto.discover("")
+    live_disc = proto.discover("", list_changed=lc)
     mine_disc = S.discover_result(data)
     found += [
         f"discover.{k}"

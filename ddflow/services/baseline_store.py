@@ -114,6 +114,19 @@ def load(
     return Baseline(sha, bool(raw.get("complete")), float(raw["measured_at"]), failing, True, flaky)
 
 
+def stored_shas(repo: Path, command: str) -> list[str]:
+    """The shas with an entry for ``command``, newest file first (their records are read by
+    `load`, which checks them)."""
+    tail = _path(repo, "0" * 40, command).name.split(".", 1)[1]
+    found: list[tuple[float, str]] = []
+    for path in store_dir(repo).glob(f"*.{tail}"):
+        try:
+            found.append((path.stat().st_mtime, path.name.split(".", 1)[0]))
+        except OSError:
+            continue
+    return [sha for _, sha in sorted(found, reverse=True)]
+
+
 def prune(repo: Path, keep_days: int, now: float | None = None) -> int:
     """Delete entries older than ``keep_days`` (all of them for 0); how many went."""
     clock = CLOCK.wall() if now is None else now
