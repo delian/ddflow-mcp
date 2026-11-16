@@ -313,22 +313,27 @@ def sync(
         except RuntimeError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
     rebase = strategy == "rebase"
-    r = W.git(tree, "rebase", rep.base) if rebase else W.git(tree, "merge", "--no-edit", rep.base)
-    if not r.ok:
-        out = (
-            _failed_rebase(out, tree, rep.base, r)
-            if rebase
-            else _failed_merge(out, tree, rep.base, r)
-        )
-        return _restore(out, tree, tag, sha)
-    out.status = "rebased" if rebase else "merged"
+    out = _bring_base(out, tree, rep.base, rebase)
     out = _restore(out, tree, tag, sha)
+    if out.status not in ("merged", "rebased"):
+        return out
     out.commits = [c.sha for c in rep.commits]
     out.base_sha = rep.commits[0].sha if rep.commits else ""
     moved = {p for c in rep.commits for p in c.paths}
     out.merged_pins = sorted(
         f for f in set(pin_files(repo, cfg)) if f in moved or _inside_dir(f, moved)
     )
+    return out
+
+
+def _bring_base(out: SyncResult, tree: Path, base: str, rebase: bool) -> SyncResult:
+    """Merge (or, only when chosen, rebase) ``base`` into ``tree``. A git failure is classified a
+    refusal or conflict and leaves the branch as it was; a success sets the status and returns
+    the merged tree. Broken out so `sync` stays under the complexity ratchet."""
+    r = W.git(tree, "rebase", base) if rebase else W.git(tree, "merge", "--no-edit", base)
+    if not r.ok:
+        return _failed_rebase(out, tree, base, r) if rebase else _failed_merge(out, tree, base, r)
+    out.status = "rebased" if rebase else "merged"
     return out
 
 
