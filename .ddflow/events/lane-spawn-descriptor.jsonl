@@ -18,3 +18,4 @@
 {"agent":"lane-spawn-descriptor","data":{"tags":["bugfix","no-deps","wave:0"]},"id":"e6ee2288e807543e51d1869ba","kind":"task.updated","lamport":211255,"schema":1,"subject":"fix-Bbcde4d860f","ts":"2026-11-16T11:07:25.804214Z"}
 {"agent":"lane-spawn-descriptor","data":{"gate":"unit_tests"},"id":"e94d4df9e1b8c9d1f8238fbb4","kind":"gate.started","lamport":211260,"schema":1,"subject":"P-spawn.descriptor","ts":"2026-11-16T11:10:54.284711Z"}
 {"agent":"lane-spawn-descriptor","data":{"at":1794828359.143116,"holder":"lane-spawn-descriptor"},"id":"eb907401815d455ba47e2aab3","kind":"lease.renewed","lamport":211308,"schema":1,"subject":"P-spawn.descriptor","ts":"2026-11-16T11:25:59.655052Z"}
+{"agent":"lane-spawn-descriptor","data":{"at":1794829264.274154,"holder":"lane-spawn-descriptor"},"id":"e33b423ef0abaeb643307587f","kind":"lease.renewed","lamport":211341,"schema":1,"subject":"P-spawn.descriptor","ts":"2026-11-16T11:41:04.759217Z"}
