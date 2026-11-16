@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=0a30904cfdbf -->
-<details><summary>All 827 knobs across 76 sections</summary>
+<!-- ddflow:begin README/knobs sha=33b95089df9d -->
+<details><summary>All 831 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1592,6 +1592,10 @@ long default is left to `ddflow config --explain`.
 | `smoke.ruff_command` | `"ruff"` |  |
 | `smoke.bandit_command` | `"bandit -q -ll"` |  |
 | `smoke.test_command` | `"python -m pytest -q -x"` |  |
+| `spawn.enabled` | `false` |  |
+| `spawn.max_total_budget_usd` | `20.0` |  |
+| `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
+| `spawn.event_log_bytes` | `1000000` |  |
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
 | `spawn.max_depth` | `1` |  |
