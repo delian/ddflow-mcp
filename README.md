@@ -887,8 +887,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=9d0ef05d1f94 -->
-<details><summary>All 863 knobs across 80 sections</summary>
+<!-- ddflow:begin README/knobs sha=0d70884783f3 -->
+<details><summary>All 876 knobs across 82 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -916,6 +916,9 @@ long default is left to `ddflow config --explain`.
 | `agent.pair_max_attempts` | `5` |  |
 | `agent.capability_verbs` | (long: see `ddflow config --explain`) |  |
 | `agent.require_operator_token` | `false` |  |
+| `agents.detect` | `true` |  |
+| `agents.detect_max_rows` | `200` |  |
+| `agents.detect_process_depth` | `6` |  |
 | `approvals.use_ttl_s` | `3600` |  |
 | `approvals.auto_request` | `true` |  |
 | `approvals.reason_chars` | `300` |  |
@@ -1144,6 +1147,11 @@ long default is left to `ddflow config --explain`.
 | `handoff.reject_breaker` | `3` |  |
 | `handoff.ttl_s` | `86400` |  |
 | `handoff.kinds` | `["fix", "gate_fix", "refactor", "doc"]` |  |
+| `handoff_pack.max_rows` | `10` |  |
+| `handoff_pack.note_chars` | `300` |  |
+| `handoff_pack.sections` | (long: see `ddflow config --explain`) |  |
+| `handoff_pack.preference_tag` | `"preference"` |  |
+| `handoff_pack.record_directives` | `true` |  |
 | `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
 | `health.stall_s` | `3600` |  |
 | `health.runaway_s` | `14400` |  |
@@ -1461,6 +1469,7 @@ long default is left to `ddflow config --explain`.
 | `prompts.agent_brief` | `""` |  |
 | `prompts.agent_report` | `""` |  |
 | `quality.max_file_bytes` | `30000` |  |
+| `quality.default_toml_max_bytes` | `40000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -1623,6 +1632,10 @@ long default is left to `ddflow config --explain`.
 | `smoke.ruff_command` | `"ruff"` |  |
 | `smoke.bandit_command` | `"bandit -q -ll"` |  |
 | `smoke.test_command` | `"python -m pytest -q -x"` |  |
+| `spawn.enabled` | `false` |  |
+| `spawn.max_total_budget_usd` | `20.0` |  |
+| `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
+| `spawn.event_log_bytes` | `1000000` |  |
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
 | `spawn.max_depth` | `1` |  |
