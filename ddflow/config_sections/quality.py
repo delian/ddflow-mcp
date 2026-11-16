@@ -20,3 +20,9 @@ class QualityConfig:
         doc="A tracked .py file (source and tests) larger than this many BYTES (default 30000, about 7k tokens) is OVER the limit (r-small-files): split it by cohesion into a package that keeps the old import path. `ddflow doctor` lists the files over it; tests/test_file_size_ratchet.py fails a new one and an exempt one that grew (the exemptions are the shrink-only baseline tests/file_size_baseline.txt). An organisation that wants the limit held for every clone sets and locks it in its shared config. 0 turns the check off.",
         check=int_at_least(0),
     )
+
+    default_toml_max_bytes: int = knob(
+        40000,
+        doc="The packaged `ddflow/templates/default.toml` may be up to this many BYTES. It is a generated catalog of every knob, default and doc, not a hand-held source file, so it does not share the r-small-files `max_file_bytes` bound; `tests/test_default_toml.py` fails when it grows past this and `ddflow pins regenerate --only default-toml` re-emits it.",
+        check=int_at_least(0),
+    )

@@ -653,6 +653,7 @@ agent_report = ""
 
 [quality]
 max_file_bytes = 30000
+default_toml_max_bytes = 40000
 
 [quota]
 stale_after_s = 900

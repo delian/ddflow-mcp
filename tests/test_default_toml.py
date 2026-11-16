@@ -101,7 +101,7 @@ def test_the_standards_prompt_names_the_branch_review_base():
 
 def test_the_file_stays_under_the_size_limit():
     size = PACKAGED_DEFAULTS.stat().st_size
-    limit = Config().quality.max_file_bytes
+    limit = Config().quality.default_toml_max_bytes
     assert size < limit
 
 
