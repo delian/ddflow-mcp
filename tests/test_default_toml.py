@@ -120,6 +120,16 @@ def test_the_size_limit_assert_renders_no_config_repr():
     assert not names_config
 
 
+def test_the_default_toml_size_bound_has_no_zero_off_meaning():
+    """B9c002fb8a5: `max_file_bytes` lets 0 turn its check off, but `default_toml_max_bytes`
+    bounds a generated file that is never empty, so a 0 here (accepted while the check was
+    `int_at_least(0)`) makes `test_the_file_stays_under_the_size_limit` fail unconditionally.
+    The check must reject 0 instead of silently accepting a bound no file can meet."""
+    import ddflow.config as C
+
+    assert C._KNOB_CHECKS["quality.default_toml_max_bytes"](0) == "must be an integer >= 1"
+
+
 @pytest.mark.parametrize("damage", [b"\xff\xfe not utf-8", b""], ids=["bytes", "empty"])
 def test_a_damaged_file_is_stale_to_the_check_and_repaired_by_the_write(
     tmp_path, monkeypatch, damage
