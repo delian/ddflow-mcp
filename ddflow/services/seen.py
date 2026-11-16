@@ -59,21 +59,24 @@ def read(repo: Path, reader: str) -> Seen:
         return Seen()
     if not isinstance(raw, dict) or not isinstance(raw.get("mark"), int):
         return Seen()
-    sizes = tuple(
-        (str(n), int(s))
-        for n, s in (raw.get("sizes") or [])
-        if isinstance(s, int) and not isinstance(s, bool)
-    )
-    counts = raw.get("counts")
-    extra = raw.get("extra")
-    return Seen(
-        mark=raw["mark"],
-        sizes=sizes,
-        at=float(raw.get("at") or 0.0),
-        pushed_at=float(raw.get("pushed_at") or 0.0),
-        counts=dict(counts) if isinstance(counts, dict) else {},
-        extra=dict(extra) if isinstance(extra, dict) else {},
-    )
+    try:
+        sizes = tuple(
+            (str(n), int(s))
+            for n, s in (raw.get("sizes") or [])
+            if isinstance(s, int) and not isinstance(s, bool)
+        )
+        counts = raw.get("counts")
+        extra = raw.get("extra")
+        return Seen(
+            mark=raw["mark"],
+            sizes=sizes,
+            at=float(raw.get("at") or 0.0),
+            pushed_at=float(raw.get("pushed_at") or 0.0),
+            counts=dict(counts) if isinstance(counts, dict) else {},
+            extra=dict(extra) if isinstance(extra, dict) else {},
+        )
+    except (TypeError, ValueError):  # a hand-edited or foreign document: a fresh reader
+        return Seen()
 
 
 def advance(

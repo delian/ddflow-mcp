@@ -88,21 +88,25 @@ def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
 
 
 def _cut(lines: list[str], head: str, max_tokens: int) -> str:
-    """``head`` and as many ``lines`` as fit ``max_tokens`` from the top; the count line (the
-    last, a ``+M more``) and the head are always kept."""
+    """``head`` and as many ``lines`` as fit ``max_tokens`` from the top. The count line (a
+    trailing ``+M more``) and the head are always kept, and the count says how many changes
+    are not shown: those ``_lines`` left out plus the lines cut here."""
     if max_tokens <= 0:
         return head
+    more = 0
+    if lines and lines[-1].startswith("+") and " more:" in lines[-1]:
+        more = int(lines[-1][1:].split(" ", 1)[0])
+        lines = lines[:-1]
     kept: list[str] = []
     used = approx_tokens(head)
-    dropped = 0
     for ln in lines:
         if used + approx_tokens(ln) > max_tokens and kept:
-            dropped += 1
+            more += 1
             continue
         kept.append(ln)
         used += approx_tokens(ln)
-    if dropped:
-        kept.append(f"+{dropped} more: `ddflow changes`")
+    if more:
+        kept.append(f"+{more} more: `ddflow changes`")
     return "\n".join([head, *kept])
 
 

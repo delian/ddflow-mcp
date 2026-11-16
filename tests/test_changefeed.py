@@ -200,3 +200,34 @@ def test_a_local_only_record_never_appears(repo):
     (repo / ".ddflow" / "local").mkdir()
     (repo / ".ddflow" / "local" / "rules.json").write_text(json.dumps({"r": 1}), "utf-8")
     assert CF.changes(a.read_all(), 0) == []
+
+
+def test_cut_keeps_one_count_line_that_adds_what_it_drops():
+    lines = [f"- line {i} " + "x" * 40 for i in range(6)] + ["+4 more: `ddflow changes`"]
+    out = HD._cut(lines, "head", 30)
+    assert out.count("more:") == 1 and out.splitlines()[-1].startswith("+")
+    shown = sum(1 for ln in out.splitlines() if ln.startswith("- line"))
+    assert f"+{4 + 6 - shown} more" in out
+
+
+def test_a_garbled_cursor_document_is_a_fresh_reader(repo):
+    d = repo / ".ddflow" / "local" / "seen"
+    d.mkdir(parents=True)
+    (d / "agent-b.json").write_text(
+        json.dumps({"schema": 1, "data": {"mark": 3, "at": "yesterday"}}), "utf-8"
+    )
+    assert SN.read(repo, "agent-b").fresh
+
+
+def test_a_filtered_changes_read_does_not_move_the_cursor(repo, clock):
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    HD.push(repo, b, cfg, "agent-b")
+    start = SN.read(repo, "agent-b").mark
+    _rule(a, "r-one", enforcement="block")
+    out = API.report(repo, {"kind": "decision"}, "agent-b")
+    assert out.data["total"] == 0 and SN.read(repo, "agent-b").mark == start
+    out = API.report(repo, {}, "agent-b")
+    assert out.data["total"] == 1 and SN.read(repo, "agent-b").mark > start
