@@ -9,8 +9,8 @@ from pathlib import Path
 from ...config import Config
 from ...core.outcome import FAIL, OK, Verdict
 from ...infra import worktree as W
-from .. import drift as D
 from .. import changes as CH
+from .. import drift as D
 from .hooks import MAX_LISTED_PATHS
 from .staged import _committing_tree
 from .views import _verdict
