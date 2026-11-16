@@ -115,15 +115,28 @@ def wait_dead(pid: int, secs: float = 10) -> bool:
     return False
 
 
+def until(pred, secs: float = 15) -> None:
+    """Wait for a fact rather than a duration: a loaded host stretches every sleep."""
+    end = time.monotonic() + secs
+    while time.monotonic() < end and not pred():
+        time.sleep(0.02)
+    assert pred(), "the awaited state never came"
+
+
+def in_flight(c, n: int = 1):
+    return lambda: len(c.shim.pending) >= n
+
+
 def test_a_call_in_flight_finishes_on_the_old_worker_and_the_next_goes_to_the_new(conn):
     c = conn("slow:x/slow", env={"FAKE_SLOW_S": "1.0"})
     old_pid = c.pid(1)
     c.rpc("x/slow", 2)
-    time.sleep(0.3)
+    until(in_flight(c))
     out: dict = {}
+    old = c.shim.worker
     t = threading.Thread(target=lambda: out.update(SW.hot_swap(c.shim)))
     t.start()
-    time.sleep(0.3)  # the swap has started the new worker and now waits for the slow call
+    until(lambda: c.shim.worker is not old)  # the new worker is current; the slow call drains
     new_pid = c.pid(3)  # a call made during the drain is served by the new worker
     assert new_pid != old_pid
     slow = c.recv()
@@ -150,7 +163,7 @@ def test_a_worker_that_will_not_drain_is_killed_and_its_calls_answered_with_work
     c = conn("slow:x/slow", env={"FAKE_SLOW_S": "30"}, limits={"drain_timeout_s": 0.5})
     old_pid = c.pid(1)
     c.rpc("x/slow", 2)
-    time.sleep(0.3)
+    until(in_flight(c))
     res = SW.hot_swap(c.shim)
     assert res["ok"] is True and res["killed"] is True
     r = c.recv()
@@ -170,13 +183,13 @@ def test_the_digest_change_is_reported_and_a_second_swap_is_refused_while_one_ru
     c = conn("slow:x/slow", env={"FAKE_SLOW_S": "1.0"})
     c.pid(1)
     c.rpc("x/slow", 2)
-    time.sleep(0.3)
+    until(in_flight(c))
     first: dict = {}
     t = threading.Thread(
         target=lambda: first.update(SW.hot_swap(c.shim, env={**c.wenv, "FAKE_DIGEST": "e" * 64}))
     )
     t.start()
-    time.sleep(0.5)
+    until(lambda: vars(c.shim).get("swapping") is True)
     second = SW.hot_swap(c.shim)
     assert second["ok"] is False and second["code"] == "swap_in_progress"
     c.recv()
