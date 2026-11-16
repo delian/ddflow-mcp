@@ -1,0 +1,3 @@
+{"agent":"Monster3-XA-mcp-tasks-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"e82e3e8660d5eda086b0abdee","kind":"ddflow.seen","lamport":210092,"schema":1,"subject":"ddflow","ts":"2026-11-16T06:25:45.446409Z"}
+{"agent":"Monster3-XA-mcp-tasks-7267fe","data":{"at":1794810345.2533617,"holder":"lane-mcp-tasks"},"id":"ea67c17c7ed905051fea4027c","kind":"lease.renewed","lamport":210093,"schema":1,"subject":"XA-mcp-tasks","ts":"2026-11-16T06:25:45.538592Z"}
+{"agent":"Monster3-XA-mcp-tasks-7267fe","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ece9fa46e7cd83826bad3566c","kind":"cadence.ran","lamport":210094,"schema":1,"subject":"recall_recheck:XA-mcp-tasks","ts":"2026-11-16T06:25:52.111286Z"}

@@ -11,3 +11,4 @@
 {"agent":"recover-0600","data":{"by":"recover-0600","digest":"6f7df7cf419baa4388e32f7785a5b9a01bcf511444a05353e783f84012392161","id":"Q3b70265aca","verb":"claim.force"},"id":"e41e34321b9a9752b6a5ca181","kind":"ask.consumed","lamport":210010,"schema":1,"subject":"Q3b70265aca","ts":"2026-11-16T06:06:05.758778Z"}
 {"agent":"recover-0600","data":{"gate":"unit_tests"},"id":"e61b294e05edb60cd8af8b649","kind":"gate.started","lamport":210013,"schema":1,"subject":"FOC-unproven-tag","ts":"2026-11-16T06:08:44.802204Z"}
 {"agent":"recover-0600","data":{"gate":"ci"},"id":"e19791c222c9d4b7be17f0e67","kind":"gate.started","lamport":210043,"schema":1,"subject":"DX-contention-auto-research","ts":"2026-11-16T06:19:10.850981Z"}
+{"agent":"recover-0600","data":{"at":1794810229.656141,"holder":"recover-0600"},"id":"eb6530291f7efdcc4fd9cccb9","kind":"lease.renewed","lamport":210083,"schema":1,"subject":"FOC-unproven-tag","ts":"2026-11-16T06:23:50.118213Z"}
