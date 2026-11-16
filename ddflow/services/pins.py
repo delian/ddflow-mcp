@@ -160,6 +160,18 @@ def _run(
     if not write:
         env.pop("DDFLOW_UPDATE_GOLDEN", None)
     env.pop("PYTEST_XDIST_WORKER", None)
+    # Run the CHECKOUT's own ddflow code, not the running interpreter's installed ddflow:
+    # `{python}` is this interpreter, and an installed ddflow's `-m ddflow.views.X` / `-m
+    # pytest` would import the installed package rather than the tree being checked, so a
+    # plain clone of main would verify the primary's pins instead of its own (Bc1b60506aa).
+    # The checkout is named on PYTHONPATH ahead of the inherited entries; a tree that holds
+    # no ddflow source package is a project's own repository, left untouched.
+    if (Path(repo) / "ddflow" / "__init__.py").is_file():
+        pinned = str(repo)
+        inherited = env.get("PYTHONPATH")
+        if inherited:
+            pinned += os.pathsep + inherited
+        env["PYTHONPATH"] = pinned
     if tick is None:
         return P.capture(list(argv), timeout=timeout, cwd=repo, env=env)
     # A long recipe command renews its caller's lease between polls, on this thread.
