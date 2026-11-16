@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=9479cf4ceb03 -->
-<details><summary>All 844 knobs across 78 sections</summary>
+<!-- ddflow:begin README/knobs sha=643afe8b2420 -->
+<details><summary>All 861 knobs across 80 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1315,6 +1315,10 @@ long default is left to `ddflow config --explain`.
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
+| `mcp.tasks` | `"off"` | `off` \| `auto` |
+| `mcp.task_ttl_s` | `3600` |  |
+| `mcp.task_poll_ms` | `2000` |  |
+| `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
@@ -1475,6 +1479,15 @@ long default is left to `ddflow config --explain`.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `regen.conflict_class` | `"report"` | `regenerate` \| `report` \| `block` |
+| `regen.recipe_classes` | `[]` |  |
+| `regen.stale_status` | `"warn"` | `off` \| `warn` \| `classify` |
+| `regen.main_red_exempt` | `false` |  |
+| `regen.auto_commit` | `"off"` | `off` \| `propose` \| `commit` |
+| `regen.data_only` | `"additions"` | `additions` \| `any` |
+| `regen.max_regens_per_day` | `10` |  |
+| `regen.max_regens_per_sha` | `1` |  |
+| `regen.max_diff_lines` | `2000` |  |
 | `reinstruct.enabled` | `true` |  |
 | `reinstruct.every_calls` | `12` |  |
 | `reinstruct.every_seconds` | `240` |  |
@@ -1515,6 +1528,10 @@ long default is left to `ddflow config --explain`.
 | `rules.max_size_bytes` | `50000` |  |
 | `rules.tags_allowed` | `[]` |  |
 | `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
+| `safeguards.default_trigger` | `"session_start"` |  |
+| `safeguards.max_text_chars` | `600` |  |
+| `safeguards.door_max_chars` | `2000` |  |
+| `safeguards.agent_actions` | `["inject", "consult", "require_ack"]` |  |
 | `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
 | `schedule.max_parallel_tasks` | `4` |  |
 | `schedule.max_parallel_min` | `2` |  |
