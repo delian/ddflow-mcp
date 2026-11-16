@@ -147,17 +147,13 @@ def _preferences(st: State, cfg: Config) -> list[dict[str, Any]]:
 
 
 def _machine() -> dict[str, Any]:
-    """Non-secret facts a restart loses: no host name, no path, no address, no key."""
-    try:
-        load = round(os.getloadavg()[0], 1)
-    except (OSError, AttributeError):  # no getloadavg on this platform
-        load = None
+    """Non-secret facts a restart loses: no host name, no path, no address, no key. Nothing live
+    (no load reading, no clock), so the pack is the same from every surface."""
     return {
         "ddflow": V.running(),
         "python": platform.python_version(),
         "system": f"{platform.system()} {platform.machine()}".strip(),
         "cpus": os.cpu_count() or 0,
-        "load1": load,
     }
 
 
@@ -261,7 +257,7 @@ def build(
     entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
     resume = _resume(entries, st, now, cfg.lease.grace_s)
-    pack: dict[str, Any] = {"generated_at": now, "partial": partial}
+    pack: dict[str, Any] = {"partial": partial}
     if "queue" in want:
         pack["queue"] = {
             "ready": dict(_cut(list(cv["ready"].items()), cap, partial, "queue.ready")),
@@ -378,9 +374,8 @@ _RENDER = {
 }
 
 
-def render(pack: dict[str, Any]) -> str:
+def render(pack: dict[str, Any], now: float = 0.0) -> str:
     """The pack as one screen of text; a cut section says how many rows it left out."""
-    now = float(pack.get("generated_at") or 0)
     out: list[str] = [PV.DATA_RULE]
     for name in SECTIONS:
         if name in pack:

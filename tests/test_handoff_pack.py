@@ -131,7 +131,6 @@ def test_machine_profile_off_and_has_no_host_name_or_path():
         "python",
         "system",
         "cpus",
-        "load1",
     }
 
 

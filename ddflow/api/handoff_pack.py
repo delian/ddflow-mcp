@@ -26,4 +26,4 @@ def handoff(repo: Path, *, agent: str = "", now: float | None = None) -> O.Outco
     defs = [d.row() for d in SC.definitions(Path(repo), cfg, st).jobs.values()]
     suites, _queued = SL.running(cfg, now=at)
     pack: dict[str, Any] = HP.build(events, st, cfg, at, plan, schedules=defs, suites=suites)
-    return O.ok("handoff", handoff=pack, text=HP.render(pack))
+    return O.ok("handoff", handoff=pack, text=HP.render(pack, at))
