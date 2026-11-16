@@ -53,6 +53,8 @@ def _contested_decision_text(d) -> str:
 
 
 def _decision_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
     d = out.data["decision"]
     if d.get("contested"):
         return _contested_decision_text(d)
@@ -67,6 +69,7 @@ def _decision_text(out, a) -> str:
             lines.append(f"\n{label}:\n  {d[key]}")
     if d.get("globs"):
         lines.append(f"\nGoverns: {', '.join(d['globs'])}")
+    lines += correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
     return "\n".join(lines)
 
 
@@ -109,6 +112,8 @@ _LESSON_FIELDS = (
 
 
 def _lesson_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
     lesson = out.data["lesson"]
     if lesson.get("contested"):
         return _contested_record_text(lesson, _LESSON_FIELDS)
@@ -131,6 +136,7 @@ def _lesson_text(out, a) -> str:
         lines.append(f"\nGlobs: {', '.join(lesson['globs'])}")
     if lesson.get("sites"):
         lines.append(f"\nSites: {', '.join(lesson['sites'])}")
+    lines += correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
     return "\n".join(lines)
 
 
@@ -306,7 +312,7 @@ COMMANDS: tuple[Command, ...] = (
         "gives you the titles; this is a lesson a recall hit or a link cited by id. "
         "Read it before re-learning it.",
         call=lambda repo, a, agent: _api().lesson_show(repo, a["id"]),
-        payload="lesson",
+        payload=("lesson", "corrections"),
         params=(Param("id", help="Lesson id.", cli_help="", positional=True),),
     ),
     Command(
@@ -639,7 +645,7 @@ COMMANDS: tuple[Command, ...] = (
         "you the titles; this is what you read before working against one, and "
         "especially before proposing something it already considered.",
         call=lambda repo, a, agent: _api().decision_show(repo, a["id"]),
-        payload="decision",
+        payload=("decision", "corrections"),
         params=(Param("id", help="Decision id.", cli_help="", positional=True),),
     ),
     Command(
