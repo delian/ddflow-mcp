@@ -885,8 +885,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=7c10b9a797eb -->
-<details><summary>All 833 knobs across 77 sections</summary>
+<!-- ddflow:begin README/knobs sha=d8fc3e2148df -->
+<details><summary>All 836 knobs across 77 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1261,6 +1261,8 @@ long default is left to `ddflow config --explain`.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.acquire` | `"declared"` | `declared` \| `lazy` |
+| `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
 | `locks.suggest_globs` | `true` |  |
 | `locks.suggest_history` | `30` |  |
@@ -1702,6 +1704,7 @@ long default is left to `ddflow config --explain`.
 | `wake.command` | `""` |  |
 | `wake.steer` | `""` |  |
 | `wake.max_payload_chars` | `2000` |  |
+| `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |

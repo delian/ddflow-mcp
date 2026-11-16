@@ -439,6 +439,8 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+acquire = "declared"
+hot_files = []
 undeclared_write = "warn"
 suggest_globs = true
 suggest_history = 30
@@ -968,6 +970,7 @@ inbox_agent = ""
 command = ""
 steer = ""
 max_payload_chars = 2000
+subscriptions = {}
 
 [waves]
 auto_stamp = true

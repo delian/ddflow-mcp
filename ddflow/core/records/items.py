@@ -55,6 +55,12 @@ class Lease:
     #: second instead of waiting. Generated/pinned (shared) files and real conflicts are
     #: never here.
     optimistic: list[str] = field(default_factory=list)
+    #: How the lease was taken: "declared" (claim-time globs, the legacy default) or
+    #: "lazy" (globs advisory; exact files acquired at first write, DX-lease-lazy-acquire).
+    mode: str = "declared"
+    #: The EXACT files acquired at first write under a lazy lease; empty in declared mode.
+    #: Shared and new-file globs never enter this list (they are exempt from acquisition).
+    held: list[str] = field(default_factory=list)
 
     def expired(self, now: float, grace_s: int = 0) -> bool:
         """Past its TTL plus grace, by the clock alone. Ask `live` to decide anything: a
