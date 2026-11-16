@@ -31,3 +31,5 @@
 {"agent":"lane-su-shim","data":{"gate":"ci"},"id":"e156d2a1493d68855bc7e3222","kind":"gate.started","lamport":209153,"schema":1,"subject":"SU-drain","ts":"2026-11-16T01:57:03.247398Z"}
 {"agent":"lane-su-shim","data":{"at":1794795141.5938845,"holder":"lane-su-shim"},"id":"e827a1e20fc33d66767894a9a","kind":"lease.renewed","lamport":209211,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:12:22.491299Z"}
 {"agent":"lane-su-shim","data":{"at":1794795394.405216,"holder":"lane-su-shim"},"id":"e9c85d10d7b095de23dd72782","kind":"lease.renewed","lamport":209233,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:16:34.603894Z"}
+{"agent":"lane-su-shim","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ee7170da2b824bee4944fd80f","kind":"cadence.ran","lamport":209235,"schema":1,"subject":"recall_recheck:SU-drain","ts":"2026-11-16T02:16:42.432035Z"}
+{"agent":"lane-su-shim","data":{"at":1794796072.9312882,"holder":"lane-su-shim"},"id":"e3c7180129c6e14a548a8c880","kind":"lease.renewed","lamport":209273,"schema":1,"subject":"SU-drain","ts":"2026-11-16T02:27:53.492514Z"}
