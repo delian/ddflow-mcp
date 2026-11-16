@@ -16,7 +16,7 @@ from .ledger import Lane, build, find, remedy_for
 from .recover_auto import AUTO_RESUME, EXPIRE, STAY, RecoverAuto
 from .recover_auto import decide as recover_auto_decide
 from .redraw import watch
-from .render import render_advice, render_ledger
+from .render import render_advice, render_ended, render_ledger
 from .safe import safe
 
 __all__ = [
@@ -33,6 +33,7 @@ __all__ = [
     "recover_auto_decide",
     "remedy_for",
     "render_advice",
+    "render_ended",
     "render_ledger",
     "safe",
     "watch",

@@ -2491,7 +2491,8 @@
    "fleet",
    "fleet_total",
    "resume",
-   "coordinator"
+   "coordinator",
+   "ended"
   ],
   "output_schema": {
    "type": "object",
@@ -2511,6 +2512,7 @@
     "fleet_total": {},
     "resume": {},
     "coordinator": {},
+    "ended": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2890,6 +2892,37 @@
     "repointed": {},
     "dry_run": {},
     "released_parent_lease": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_checkpoint": {
+  "command": "checkpoint",
+  "schema": "checkpoint@1",
+  "shape": "object",
+  "payload": [
+   "committed",
+   "note",
+   "pushed",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "checkpoint@1"
+    },
+    "committed": {},
+    "note": {},
+    "pushed": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

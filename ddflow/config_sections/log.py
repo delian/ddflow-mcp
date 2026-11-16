@@ -44,6 +44,18 @@ class LogConfig:
         "events: {reason}",
         doc="The commit message of an event-log commit; `{reason}` is the door and item, e.g. `complete T1`. Keep it short.",
     )
+    checkpoint_push: bool = knob(
+        False,
+        doc="Let `ddflow checkpoint --push` push the checkpoint commit. Off by default: pushing is the operator's word, so with it off the verb only commits the event shards and says it did not push. On, the push goes to `checkpoint_remote` and never to the project's default branch unless `checkpoint_push_main` is on too. Never forced.",
+    )
+    checkpoint_push_main: bool = knob(
+        False,
+        doc="Let `ddflow checkpoint --push` push when the checked-out branch is the project's default branch (needs `checkpoint_push`). Off by default: nothing goes to main without the operator's explicit word.",
+    )
+    checkpoint_remote: str = knob(
+        "origin",
+        doc="The remote `ddflow checkpoint --push` pushes to (needs `checkpoint_push`).",
+    )
     pre_push_events: str = knob(
         "warn",
         choices=("warn", "block", "off"),

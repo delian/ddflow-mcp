@@ -60,5 +60,5 @@ does) and `ignore_stop=True` (`stop` answers `failed`, the lane keeps running).
 
 Known gaps are named in the `defect` field of the fixture rows (the table above is what passes today) and are not asserted as passing: the swarm launch tick drops
 the lane handle (`AD-launch-handle-guard`); `budgetstop.enforce` has no caller
-(`LB-lane-budget-stop`); no `lane.ended` record exists (`XA-lane-end-record`). Not covered yet:
+(`LB-lane-budget-stop`); the `lane.ended` record (`XA-lane-end-record`, `services/lanes/ended.py`) exists but no supervisor loop calls `ended.record` yet. Not covered yet:
 a worker that spawns a worker and a faulty ACP agent (they need `XA-spawn-run` and `XA-acp-lane`).
