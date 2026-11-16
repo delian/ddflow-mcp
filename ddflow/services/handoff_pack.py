@@ -25,17 +25,17 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from .. import __version__
 from ..config import Config
 from ..config_sections.handoff_pack import PACK_SECTIONS
 from ..core import provenance as PV
+from ..core import version as V
 from ..core.clock import fmt_age
 from ..core.events import Event
 from ..core.records import State
 from . import coordinator_view as CV
 from . import fleet as FL
 from . import lanes as LN
-from .redact_report import redactor
+from .sessions import redact
 
 SECTIONS = PACK_SECTIONS
 #: The `session.note` source that marks a lead's message to a lane as a directive.
@@ -52,8 +52,6 @@ def record_directive(
     log: Any, cfg: Config, session_id: str, to: str, text: str, *, item: str = ""
 ) -> None:
     """Write one lead-to-lane message into the log as a directive note, redacted like any note."""
-    from .sessions import redact
-
     clean, _ = redact(directive_text(to, text), cfg)
     log.append("session.note", session_id, {"text": clean, "item": item, "source": DIRECTIVE})
 
@@ -63,10 +61,7 @@ def _text(cfg: Config, raw: str) -> str:
     cap = int(cfg.handoff_pack.note_chars)
     if cap <= 0 or not raw:
         return ""
-    try:
-        clean = redactor("log", cfg).text(raw).text
-    except Exception:  # fail closed: a redactor that cannot run shows no text at all
-        return ""
+    clean, _n = redact(raw, cfg)  # fails closed: a placeholder, never the raw text
     return clean[:cap]
 
 
@@ -158,7 +153,7 @@ def _machine() -> dict[str, Any]:
     except (OSError, AttributeError):  # no getloadavg on this platform
         load = None
     return {
-        "ddflow": __version__,
+        "ddflow": V.running(),
         "python": platform.python_version(),
         "system": f"{platform.system()} {platform.machine()}".strip(),
         "cpus": os.cpu_count() or 0,
