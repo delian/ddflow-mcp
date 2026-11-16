@@ -50,11 +50,12 @@ def test_a_wake_without_a_commanded_sink_records_wake_failed(repo):
 
 def test_the_payload_is_bounded_and_free_of_secrets(repo, tmp_path):
     seen = tmp_path / "seen"
-    cfg = _cfg(repo, sink="command", command=f"cat > {seen}", max_payload=10)
+    cfg = _cfg(repo, sink="command", command=f"cat > {seen}", max_payload=100)
     log = EventLog(repo, "agent")
-    secret = "sk-abcdef0123456789abcdef0123456789"  # matches [session].redact_patterns
-    out = WS.wake(log, cfg, repo, "T1", "done", f"token={secret} " + "x" * 100)
+    secret = "sk-abcdef0123456789abcdef0123456789"  # matches [session].redact_patterns, fits under 100
+    out = WS.wake(log, cfg, repo, "T1", "done", f"token={secret} " + "y" * 200)
     assert out.exit == 0, out.reason
     got = seen.read_text()
-    assert len(got) <= 10  # bounded
-    assert secret not in got  # the secret is redacted, not merely cut
+    assert secret not in got  # redacted: fits the cap, so truncation alone would have kept it
+    assert "sk-" not in got  # no truncated fragment leaks
+    assert len(got) <= 100  # bounded
