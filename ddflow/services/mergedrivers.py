@@ -215,11 +215,12 @@ def duplicate_merge_attributes(repo: Path) -> list[str]:
         row = raw.strip()
         if not row or row.startswith("#"):
             continue
-        pat, _, rest = row.partition(" ")
         if row.startswith('"') and (end := row.find('"', 1)) > 0:
             pat, rest = row[: end + 1], row[end + 1 :]
-        m = _MERGE_ATTR.search(" " + rest.strip())
-        if m:
+        else:
+            parts = row.split(None, 1)
+            pat, rest = parts[0], (parts[1] if len(parts) > 1 else "")
+        for m in _MERGE_ATTR.finditer(" " + rest.strip()):
             seen.setdefault(pat, []).append((n, m[1]))
     return [
         f"{pat} has {len(rows)} merge attributes in .gitattributes ("
