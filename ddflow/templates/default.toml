@@ -59,6 +59,8 @@ require_approval = []
 keep = 14
 source = "recorded"
 measure = "auto"
+single_flight = "on"
+max_behind = 150
 
 [bugs]
 file_task = true
