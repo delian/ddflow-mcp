@@ -32,9 +32,7 @@ def run_reviewers(
     recorded chunks asks the reviewer that ran them: it never fails over."""
     rc = cfg.review
     gate_order = RP.parse_gate_order(rc.gate_order)
-    chain, rest = RP.order(
-        revs, gate, default=list(rc.priority_default), gate_order=gate_order
-    )
+    chain, rest = RP.order(revs, gate, default=list(rc.priority_default), gate_order=gate_order)
     if rerun:
         chain, rest = [], list(revs)
     elif gate in gate_order:
