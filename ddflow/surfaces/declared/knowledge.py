@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from ...core.budget import RECALL_MAX_CHARS
 from ...core.model import LINK_RELATIONS
+from ...views.markdown.report import correction_lines
 from ..registry import Command, Param, by_tool
 from ..tools._common import _answer, _api
 from .answer import ANSWER_FLAG_EXEMPT, ANSWER_PARAMS, candidate_lines
@@ -53,8 +54,6 @@ def _contested_decision_text(d) -> str:
 
 
 def _decision_text(out, a) -> str:
-    from ...views.markdown.report import correction_lines
-
     d = out.data["decision"]
     corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
     if d.get("contested"):
@@ -114,8 +113,6 @@ _LESSON_FIELDS = (
 
 
 def _lesson_text(out, a) -> str:
-    from ...views.markdown.report import correction_lines
-
     lesson = out.data["lesson"]
     corr = correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
     if lesson.get("contested"):
