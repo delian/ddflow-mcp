@@ -1,0 +1,2 @@
+{"agent":"pins-refresh2","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"ee27fe0b6aacf6545032e1619","kind":"ddflow.seen","lamport":213122,"schema":1,"subject":"ddflow","ts":"2026-11-16T22:55:19.712094Z"}
+{"agent":"pins-refresh2","data":{"by":"pins-refresh2","digest":"dd886637def6886870245c8a9334622cc518b9337ce2f9b157475ab4d5d7ead9","id":"Q3c7a9f196e","verb":"pins.regenerate"},"id":"e0ecf68b7f7e2c6132a3df14e","kind":"ask.consumed","lamport":213123,"schema":1,"subject":"Q3c7a9f196e","ts":"2026-11-16T22:55:19.806353Z"}
