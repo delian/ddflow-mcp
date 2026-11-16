@@ -21,6 +21,7 @@ from ...config import Config
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import ci_scope as CS
+from .. import durations as DU
 from .. import suitelock as SL
 from .. import workers as WK
 from ..cmdrunner import TIMEOUT, CommandRunner, Declared
@@ -28,7 +29,9 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
+from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from .owner_watchdog import owner_env
 from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
 from .scratch import merge_tree
 from .shell import scope_to_diff, tool_missing
@@ -136,6 +139,8 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     changed_from: str = "",
     tick: tuple[Callable[[], None], float] | None = None,
     rates: Sequence[float] = (),
+    extra_env: dict[str, str] | None = None,
+    klass: str | None = None,
 ) -> Result:
     """Run the CI command on `ref` merged with `base` (default: the repo's default branch).
     ``timeout_s`` replaces `[ci].timeout_s` for this run when it is positive, and budgets the
@@ -154,7 +159,16 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     the caller renews its lease there (DX-long-op-renew).
 
     ``rates`` is what past runs measured (`admission.measured_rates`), for the decision whether
-    a selected run takes the suite slot; none: the file count decides."""
+    a selected run takes the suite slot; none: the file count decides.
+
+    ``extra_env`` is added to the environment of the command (the failed-first plugin's,
+    `ci.failed_first`), after the merge-range variables.
+
+    ``klass`` (default: read from the holder label by `[suites].class_patterns`) names the
+    priority class this run queues as when it takes the host suite slot: a phase's closing
+    full-suite run passes ``phase`` (DX-suite-queue-callers-pass-class); an item's run leaves
+    it empty so a surrounding `suite_class("integrator")` block and a red-main fix's branch
+    name still win."""
     repo = Path(repo)
     cmd, why = (command.strip(), "") if command.strip() else resolve_command(repo, cfg)
     if not cmd:
@@ -172,21 +186,24 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     base, refused = _merge_base(repo, cfg, base, cmd, sha)
     if refused is not None:
         return refused
-    return _settle(
-        cfg,
-        repo,
-        sha,
-        base,
-        cmd,
-        command=command,
-        ref=ref,
-        timeout_s=timeout_s,
-        tick=tick,
-        changed_from=changed_from,
-        full=full,
-        for_item=for_item,
-        rates=rates,
-    )
+    with DU.capturing(repo, cfg, gate="ci"):  # SEG-durations-record: the stages' junit is folded in
+        return _settle(
+            cfg,
+            repo,
+            sha,
+            base,
+            cmd,
+            command=command,
+            ref=ref,
+            timeout_s=timeout_s,
+            tick=tick,
+            changed_from=changed_from,
+            full=full,
+            for_item=for_item,
+            rates=rates,
+            extra_env=extra_env,
+            klass=klass,
+        )
 
 
 def _busy_result(cmd: str, sha: str, busy) -> Result:
@@ -244,6 +261,8 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     full,
     for_item,
     rates,
+    extra_env=None,
+    klass=None,
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -253,7 +272,14 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    env_extra = _merged_range_env(repo, changed_from)
+    # The suite-side watchdog handoff: every test stage gets the owner pid and the OVERALL
+    # deadline (start + budget), so a pytest session ends when its run is gone or over even
+    # where this process's own timeout could not reach it (DX-ci-suite-owner-watchdog).
+    env_extra = {
+        **_merged_range_env(repo, changed_from),
+        **(extra_env or {}),
+        **owner_env(CLOCK.monotonic() + budget),
+    }
 
     def plan(tree):
         return _plan(
@@ -270,12 +296,12 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         )
 
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         return plan(tree)
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -288,6 +314,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             used,
             False,
             env_extra,
+            klass=klass,
         )
         return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
 
@@ -330,6 +357,8 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             used,
             plan=merged,
             env_extra=env_extra,
+            klass=klass,
+            suite_scope="ci:selected" if for_item and not full else "ci:full",
         )
     except SL.SuiteBusy as busy:
         return _busy_result(cmd, sha, busy)
@@ -340,7 +369,20 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
-    cfg, holder, repo, sha, base, cmd, budget, tick, used, *, plan, env_extra=None
+    cfg,
+    holder,
+    repo,
+    sha,
+    base,
+    cmd,
+    budget,
+    tick,
+    used,
+    *,
+    plan,
+    env_extra=None,
+    klass=None,
+    suite_scope="ci:full",
 ):
     """A full-suite run: hold the host suite slot, merge ``sha`` with ``base`` INSIDE it (not
     before the queue wait, so a base that moved while the run queued cannot leave the tree stale:
@@ -352,7 +394,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     budget however long it queued (B4f35548c0a)."""
     waited = None
     queued_at = CLOCK.monotonic()
-    with SL.hold(cfg, holder, scope="ci"):
+    with SL.hold(cfg, holder, scope=suite_scope, klass=klass):
         waited = round(CLOCK.monotonic() - queued_at, 6)
         with merge_tree(repo, sha, base, lambda: pin_files(repo, cfg)) as (tree, failure):
             if tree is None:
@@ -377,7 +419,9 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     raise AssertionError("unreachable: SL.hold raises SuiteBusy instead of yielding past here")
 
 
-def _run_locked(cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None):
+def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder + facets
+    cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None, klass=None
+):
     """`_execute`, holding a host suite slot when it runs the whole suite. Returns the process,
     its output prefix, the seconds spent queued for the slot (None without one), and the run's
     own elapsed seconds (B28537b615d). ``holder``
@@ -387,7 +431,7 @@ def _run_locked(cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, e
     alone (B4f35548c0a)."""
     waited: float | None = None
     queued_at = CLOCK.monotonic()
-    with SL.hold(cfg, holder, scope="ci") if full_suite else nullcontext():
+    with SL.hold(cfg, holder, scope="ci:full", klass=klass) if full_suite else nullcontext():
         if full_suite:  # the slot is held: everything before this was queueing
             waited = round(CLOCK.monotonic() - queued_at, 6)
         p, out_prefix, elapsed = _execute(
@@ -419,7 +463,9 @@ def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
     return None
 
 
-def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> str:
+def _stale_pins(
+    tree: Path, cfg: Config, base: str, *, custom: bool = False, repo: Path | None = None
+) -> str:
     """Why the merge result's pinned outputs are stale, or "" (current, none, or not checkable).
 
     A read-only `pins regenerate --check` in the scratch tree, each recipe bounded by
@@ -434,6 +480,10 @@ def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> 
         return ""
     if not rep.stale:  # a run-wide problem beside a stale pin does not hide it
         return ""
+    if repo is not None:  # a pin stale on main, with an owner refreshing it, is not this item's
+        note = precheck_note(repo, cfg, base=base, stale=[p.name for p in rep.stale])
+        if note:
+            return note
     names = ", ".join(p.name for p in rep.stale)
     return (
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "
@@ -620,6 +670,7 @@ def _run_stages(
             **child_env(cfg, ci=True),
             **(env_extra or {}),
             **({"SKIP": scope.skip} if selected else {}),
+            **DU.stage_env(),
         },
         timeout_s=budget,
         check_installed=False,  # checked before the scratch worktree was made
@@ -637,7 +688,9 @@ def _run_stages(
         if selected:
             _say_what_ran(scope, unran)
         return p, "", spent
-    return _run_test_stages(cfg, tree, scope, budget, used, tick, p, spent, unran, holding_suite)
+    return _run_test_stages(
+        cfg, tree, scope, budget, used, tick, (p, spent), unran, holding_suite, env_extra
+    )
 
 
 def _run_test_stages(
@@ -647,14 +700,15 @@ def _run_test_stages(
     budget: int,
     used,
     tick,
-    p,
-    spent,
+    hooks,
     unran: set[str],
     holding_suite,
+    env_extra=None,
 ):
     """Run the selected-then-always test stages after the hooks passed, and fold the verdict
     into ``scope``. Extracted from `_run_stages` so the stage fan-out stays under the
-    complexity ratchet."""
+    complexity ratchet. ``hooks`` is the hook stage's ``(run, elapsed seconds)``."""
+    p, spent = hooks
     on_tick, tick_s = tick or (None, 0)
     before = p.output
     stages = ((scope.command, "selected"), (scope.always_command, "always"))
@@ -666,7 +720,7 @@ def _run_test_stages(
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env=child_env(cfg, ci=True),
+            env={**child_env(cfg, ci=True), **(env_extra or {}), **DU.stage_env()},
             timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,

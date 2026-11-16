@@ -71,7 +71,7 @@ def heartbeat_text(out, a) -> str:
     item = out.data.get("id") or a["id"]
     waiters = out.data.get("waiters", [])
     return (
-        (f"renewed {item}" if out.data["renewed"] else out.reason)
+        (f"renewed {item}" if out.data["renewed"] else out.data.get("note") or out.reason)
         + waiting(
             waiters,
             f"{len(waiters)} agent(s) are waiting on {item}. Finishing, narrowing its "
@@ -495,9 +495,10 @@ def claim_via_bug(repo, a: dict, agent: str, called_from=None):
 
 
 def claim_text(out, a, ctx) -> str:
-    # a claim of a bug's fix task starts from how the bug was seen (DX-bug-repro-bundle)
+    # A claim of a bug's fix task already leads with its repro bundle in `out.data["guidance"]`
+    # (wired in `api/lifecycle/claim.py`, so MCP and --json claims carry it too: DX-bug-repro-gate-and-mcp).
     item = out.data["item"]  # `claim <bug id>` claims the bug's fix task
-    d = _api().knowledge.repro_lead(ctx.repo, out, ctx.log.read_all(), item).data
+    d = out.data
     msg = _claimed_line(item, d)
     for b in d.get("broke") or []:
         msg += (
@@ -806,6 +807,8 @@ def merge_notes(out, a, ctx) -> Iterator[str]:
         yield f"  ci on {d['base']}: {said}" + (
             f": {', '.join(ci['failed'])}" if ci.get("failed") else ""
         )
+        if ci.get("output_log"):
+            yield f"    full output: {ci['output_log']}"
         for bug in ci.get("bugs", []):
             task = ci.get("fix_tasks", {}).get(bug)
             yield f"    bug {bug} filed" + (f" ({task} is queued)" if task else "")

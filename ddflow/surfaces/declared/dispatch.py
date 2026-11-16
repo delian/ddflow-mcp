@@ -34,6 +34,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_dispatch",
         family="ddflow_view",
         action="dispatch",
+        wire_shape=(["dispatch"], {}),
         tier="all",
         help_group="Doing the work",
         description=(
@@ -44,7 +45,7 @@ COMMANDS: tuple[Command, ...] = (
             "audit note. Never starts or claims an agent."
         ),
         call=_call,
-        payload=("mode", "free", "limit", "starts", "moves", "text"),
+        payload=("mode", "free", "limit", "starts", "moves", "chains", "text"),
         render=_text,
         params=(
             Param(

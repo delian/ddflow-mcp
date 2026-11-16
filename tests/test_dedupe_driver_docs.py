@@ -35,7 +35,7 @@ def test_the_driver_teaches_closing_a_duplicate_bug():
 def test_the_manual_teaches_closing_a_duplicate_bug():
     s = MANUAL.read_text("utf-8")
     assert "ddflow_similar" in s
-    assert "duplicate" in s and "action=duplicate" in s.replace("`", "").replace(" ", "")
+    assert "ddflow_bug_duplicate" in s
     assert "open_duplicates" in s
 
 
@@ -60,21 +60,21 @@ def test_every_ddflow_command_the_dedupe_text_names_parses():
     assert seen >= 3
 
 
-def test_the_manual_names_a_real_tool_action_and_argument(repo, monkeypatch):
-    """Every `ddflow_bug action=X key=value` snippet of the manual's dedupe paragraph is
-    checked against the live tool schema."""
+def test_the_manual_names_a_real_tool_and_arguments(repo, monkeypatch):
+    """Every `ddflow_bug_duplicate key=value` snippet of the manual's dedupe paragraph is
+    checked against the live tool schema (the tool's own name, listed by the `full` tier: `ddflow_bug_duplicate` is a rarely
+    used tool, `[mcp].rare_tools`, which `all` leaves out)."""
     from ddflow.surfaces.mcp import Server
 
     text = MANUAL.read_text("utf-8")
     para = _section(text, "A duplicate bug closes only once", "\n\n")
-    snippets = re.findall(r"`ddflow_bug ([^`]+)`", para)
-    assert snippets, "the manual no longer shows a ddflow_bug call"
-    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "families")
+    snippets = re.findall(r"`ddflow_bug_duplicate ([^`]+)`", para)
+    assert snippets, "the manual no longer shows a ddflow_bug_duplicate call"
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
     run_cli(repo, "init")
     reply = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    spec = next(t for t in reply["result"]["tools"] if t["name"] == "ddflow_bug")
+    spec = next(t for t in reply["result"]["tools"] if t["name"] == "ddflow_bug_duplicate")
     props = spec["inputSchema"]["properties"]
     for snippet in snippets:
         pairs = dict(w.split("=", 1) for w in snippet.split() if "=" in w)
-        assert pairs.get("action") in props["action"]["enum"], snippet
-        assert all(k in props for k in pairs), snippet
+        assert pairs and all(k in props for k in pairs), snippet

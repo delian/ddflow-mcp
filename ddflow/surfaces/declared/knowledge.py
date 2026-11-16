@@ -53,9 +53,13 @@ def _contested_decision_text(d) -> str:
 
 
 def _decision_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
     d = out.data["decision"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(d.get("history")))
     if d.get("contested"):
-        return _contested_decision_text(d)
+        base = _contested_decision_text(d)
+        return "\n".join([base, *corr]) if corr else base
     head = f"{d['id']} — {d['title']}\n  status {d['status']}"
     if d.get("superseded_by"):
         head += f" (superseded by {d['superseded_by']})"
@@ -67,6 +71,7 @@ def _decision_text(out, a) -> str:
             lines.append(f"\n{label}:\n  {d[key]}")
     if d.get("globs"):
         lines.append(f"\nGoverns: {', '.join(d['globs'])}")
+    lines += corr
     return "\n".join(lines)
 
 
@@ -109,9 +114,13 @@ _LESSON_FIELDS = (
 
 
 def _lesson_text(out, a) -> str:
+    from ...views.markdown.report import correction_lines
+
     lesson = out.data["lesson"]
+    corr = correction_lines(out.data.get("corrections") or [], bool(lesson.get("history")))
     if lesson.get("contested"):
-        return _contested_record_text(lesson, _LESSON_FIELDS)
+        base = _contested_record_text(lesson, _LESSON_FIELDS)
+        return "\n".join([base, *corr]) if corr else base
     head = f"{lesson['id']} — {lesson['title']}"
     if lesson.get("superseded_by"):
         head += f" (superseded by {lesson['superseded_by']})"
@@ -131,6 +140,7 @@ def _lesson_text(out, a) -> str:
         lines.append(f"\nGlobs: {', '.join(lesson['globs'])}")
     if lesson.get("sites"):
         lines.append(f"\nSites: {', '.join(lesson['sites'])}")
+    lines += corr
     return "\n".join(lines)
 
 
@@ -300,12 +310,13 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_lesson_show",
         family="ddflow_memory",
         action="lesson_show",
+        wire_shape=(["lesson", "show", "L1"], {"id": "L1"}),
         tier="standard",
         description="Read ONE lesson in full by its id — its rule, why and how. `ddflow lesson list` "
         "gives you the titles; this is a lesson a recall hit or a link cited by id. "
         "Read it before re-learning it.",
         call=lambda repo, a, agent: _api().lesson_show(repo, a["id"]),
-        payload="lesson",
+        payload=("lesson", "corrections"),
         params=(Param("id", help="Lesson id.", cli_help="", positional=True),),
     ),
     Command(
@@ -638,7 +649,7 @@ COMMANDS: tuple[Command, ...] = (
         "you the titles; this is what you read before working against one, and "
         "especially before proposing something it already considered.",
         call=lambda repo, a, agent: _api().decision_show(repo, a["id"]),
-        payload="decision",
+        payload=("decision", "corrections"),
         params=(Param("id", help="Decision id.", cli_help="", positional=True),),
     ),
     Command(

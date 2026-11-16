@@ -17,6 +17,7 @@ from ...core import kindrules as KR
 from ...core import outcome as O
 from ...core import rank, textsim
 from ...core.textcut import clip
+from ...services import identity as ID
 from ...services.searchcore import SearchError, check_regex
 from .. import _dedupe as DD
 from .. import defs as DEFS
@@ -166,6 +167,30 @@ def _body(kind: RecordKind, fields: Mapping[str, Any]) -> str:
     return _text(kind, {k: v for k, v in fields.items() if k != kind.title})
 
 
+def _weakening(
+    kind: RecordKind, before: Mapping[str, Any], after: Mapping[str, Any], agent: str
+) -> str:
+    """Why ``after`` is weaker than ``before`` for an AGENT's write, or "" when the kind has no
+    hook, nothing is weaker, or the writer is the operator (an operator edit is never flagged).
+    The hook is not consulted at all for the operator: the marker is checked first."""
+    if kind.weakening is None:
+        return ""
+    if ID.agent_marker(agent):
+        return (kind.weakening(dict(before), dict(after)) or "").strip()
+    return ""
+
+
+def _readonly(kind: RecordKind, rec: Any, verb: str) -> O.Outcome | None:
+    """The refusal of mutating verb ``verb`` when the kind's ``readonly`` hook says ``rec`` is
+    org-sourced, or None. With no provider registered (`kind.readonly is None`) nothing changes."""
+    if kind.readonly is None:
+        return None
+    why = (kind.readonly(rec) or "").strip()
+    if not why:
+        return None
+    return O.refused(_event(kind, verb), why, record_kind=kind.name, id=rec.id)
+
+
 # -- the verbs -----------------------------------------------------------------------
 
 
@@ -213,6 +238,7 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
     is the count)."""
     if (pre := _pre(kind, "show", repo, id=rid, agent=agent)) is not None:
         return pre
+    _log, _cfg, st = _load(repo, agent)
     out = DEFS.def_show(repo, kind.def_kind, rid, agent=agent)
     if out.exit != 0:
         return O.failed(
@@ -220,7 +246,15 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
         )
     data = dict(out.data)
     history = data.get("history") or []
-    data.update(history=history[-HISTORY_SHOWN:], history_total=len(history), record_kind=kind.name)
+    from ..reporting.records import _corrected
+
+    data.update(
+        history=history[-HISTORY_SHOWN:],
+        history_total=len(history),
+        record_kind=kind.name,
+        awaiting_ack=bool(data.get("weakening")),
+        **_corrected(st, kind.def_kind, rid),
+    )
     if kind.rules is not None and kind.rules.render:
         data["rendered"] = KR.render(
             kind.rules, rid, str(data.get("status", "")), data.get("fields") or {}
@@ -322,10 +356,30 @@ def record_edit(
         return pre
     if not fields:
         return O.nothing(ev, f"{kind.name} {rid}: no field given to change", id=rid)
+    # the readonly guard is consulted BEFORE field validation: an org-sourced record is refused
+    # (exit 3, naming source and revision) whatever the edit asks, so the RC9 refusal is not
+    # masked by a malformed field.
+    _log, _cfg, st = _load(repo, agent)
+    rec = _exists(st, kind, rid)
+    if rec is not None and (refusal := _readonly(kind, rec, "edit")) is not None:
+        return refusal
     stored, why = RR.checked(repo, kind, rid, *_checked(kind, fields, whole=False), agent=agent)
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=rid)
-    return _as(DEFS.def_update(repo, kind.def_kind, rid, stored, agent=agent), kind, "edit", rid)
+    if rec is not None:
+        # the post-edit record: the ORIGINAL's fields under the changed ones, minus a field the
+        # edit removed (set to None). `after` must be the WHOLE record, not only the named
+        # fields, so a weakening hook can compare every field it reads.
+        after = {k: v for k, v in {**rec.fields, **stored}.items() if v is not None}
+        weakening = _weakening(kind, rec.fields, after, agent)
+    else:
+        weakening = ""
+    return _as(
+        DEFS.def_update(repo, kind.def_kind, rid, stored, weakening=weakening, agent=agent),
+        kind,
+        "edit",
+        rid,
+    )
 
 
 def record_remove(
@@ -334,8 +388,19 @@ def record_remove(
     """Retire a record: kept, with its history, no longer in force. Needs a reason."""
     if (pre := _pre(kind, "remove", repo, id=rid, reason=reason, agent=agent)) is not None:
         return pre
+    _log, _cfg, st = _load(repo, agent)
+    weakening = ""
+    if (rec := _exists(st, kind, rid)) is not None:
+        if (refusal := _readonly(kind, rec, "remove")) is not None:
+            return refusal
+        # a remove retires the record: the post-remove state is gone, so the hook compares the
+        # fields against an empty mapping and can flag "enforcement removed" if it chooses.
+        weakening = _weakening(kind, rec.fields, {}, agent)
     return _as(
-        DEFS.def_retire(repo, kind.def_kind, rid, reason=reason, agent=agent), kind, "remove", rid
+        DEFS.def_retire(repo, kind.def_kind, rid, reason=reason, weakening=weakening, agent=agent),
+        kind,
+        "remove",
+        rid,
     )
 
 
@@ -365,6 +430,9 @@ def record_revise(
     prev = _exists(st, kind, rid)
     if prev is None:
         return O.refused(ev, f"no {kind.name} {rid!r}; add files a new one", id=rid)
+    if (refusal := _readonly(kind, prev, "revise")) is not None:
+        return refusal
+    weakening = _weakening(kind, prev.fields, stored, agent)
     out = DEFS.def_record(
         repo,
         kind.def_kind,
@@ -372,9 +440,36 @@ def record_revise(
         stored,
         source=prev.source,
         provenance={"revised": reason.strip()},
+        weakening=weakening,
         agent=agent,
     )
     return _as(out, kind, "revise", rid)
+
+
+def record_ack(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O.Outcome:
+    """The OPERATOR acknowledges an agent's weakening of the record (`def.acked`): it is no
+    longer awaiting acknowledgement. Where the kind declares ``ack`` operator-only, an agent's
+    call is refused (exit 3) — over MCP always, naming the marker."""
+    ev = _event(kind, "ack")
+    if (pre := _pre(kind, "ack", repo, id=rid, agent=agent)) is not None:
+        return pre
+    # `ack` is always the operator's act (an agent cannot acknowledge its own weakening); the
+    # kind declares it in `operator_only`, and an agent's call is refused here (exit 3).
+    if why := ID.agent_marker(agent):
+        return O.refused(
+            ev,
+            f"{kind.name} ack is the operator's act, and this call is an agent's ({why}); "
+            "the operator runs `ddflow record ack` from their own terminal",
+            record_kind=kind.name,
+            id=rid,
+        )
+    _log, _cfg, st = _load(repo, agent)
+    rec = _exists(st, kind, rid)
+    if rec is None:
+        return O.refused(ev, f"no {kind.name} {rid!r}", record_kind=kind.name, id=rid)
+    if (refusal := _readonly(kind, rec, "ack")) is not None:
+        return refusal
+    return _as(DEFS.def_ack(repo, kind.def_kind, rid, agent=agent), kind, "ack", rid)
 
 
 def _scored(kind: RecordKind, recs: list[Any], query: str, mode: str) -> list[tuple[float, Any]]:

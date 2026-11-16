@@ -22,6 +22,10 @@ from ddflow.infra.log import EventLog
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
 
+# The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
+# inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
+pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
 
 @pytest.fixture(autouse=True)
 def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,6 +73,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
     call of a connection; the suite's many tests that read a call's content blocks would each
     see one extra. tests/test_mcp_first_call.py turns it back on."""
     monkeypatch.setenv("DDFLOW_SESSION_FIRST_CALL", "false")
+
+
+@pytest.fixture(autouse=True)
+def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
+    a failure on a sha with no record; a test that fails a gate must not leave one running.
+    tests/test_gate_baseline_wire.py turns it back on with a fake starter."""
+    monkeypatch.setenv("DDFLOW_BASELINE_MEASURE", "off")
 
 
 @pytest.fixture(autouse=True)

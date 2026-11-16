@@ -108,6 +108,10 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    stream_rules_dir: str = knob(
+        ".ddflow/streams.d",
+        doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
+    )
     endpoint_slots: int = knob(
         1,
         doc="Lanes a local endpoint serves at once when its route declares no `concurrency` fact and `[schedule] resources` names no capacity for it (pool `ep-<route>`). The scheduler never plans more lanes than this on one endpoint, and a launched lane takes one flock slot of it.",
@@ -147,4 +151,27 @@ class LanesConfig:
     release_machine_gates: list[str] = knob(
         factory=lambda: ["standards"],
         doc="Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that the integrator runs itself for a released item when they carry no passed outcome. Every other gate must carry an outcome before release.",
+    )
+    chain_max_items: int = knob(
+        6,
+        doc="Most items one lane chain holds (`ddflow next` / `ddflow dispatch` `chains`). Items that depend on each other, or write the same files, are placed one after another in the same lane; a longer run is cut here into consecutive chains, the later one carrying an `after` edge to the earlier. The operator's answer is 6 (D-autodrive-answers).",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1
+            else "a whole number of one or more"
+        ),
+    )
+    chain_max_est_tokens: int = knob(
+        0,
+        doc="Estimated tokens one lane chain may hold, the lane's budget; a chain is cut where the next item would pass it. 0 (the default) is unset: no token cut, because nothing estimates an item yet. With a budget set an item with no estimate counts as the whole budget and stands alone: unknown is not unlimited.",
+        check=_whole,
+    )
+    chain_exclude_globs: list[str] = knob(
+        factory=list,
+        doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
+    )
+    chain_max_rows: int = knob(
+        20,
+        doc="Most chains `ddflow next --json` and `ddflow dispatch --json` return under `chains`, the earliest first (a chain's `after` edges only name earlier chains, so the cut list stays consistent); `chains_total` says how many there are. 0 returns every chain.",
+        check=_whole,
     )

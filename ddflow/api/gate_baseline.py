@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
-from ..services import autosync as AS
+from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
@@ -33,6 +33,8 @@ def apply(  # noqa: PLR0913, PLR0917
     result, why = PF.apply(repo, cfg, it, gate, gdef, result, ev, rerun)
     if result != "failed":
         return result, why
+    if note := _split_note(ev):
+        return result, (why + "; " if why else "") + note
     # After a rerun the tests in doubt are the ones that failed ALONE, not the whole listing.
     seen = (
         {
@@ -48,19 +50,18 @@ def apply(  # noqa: PLR0913, PLR0917
     if not ids:
         return result, why
     base = it.base or W.default_branch(repo)
-    at = AS.fork_point(repo, cwd or repo, base)
-    found = BR.on_base(
+    found = BW.compare(
         repo,
-        at or base,
+        cfg,
+        gate,
+        base,
         probe,
+        lambda: _unit_tests_def(repo, cfg),
         ids,
         rerun,
-        cfg.gates.baseline_cache_ttl_s,
         cwd or repo,
         BR._failure_sigs(seen),
     )
-    if at:
-        found["base"], found["fork_point"] = base, True
     ev["baseline"] = found
     if not found["red"]:
         return _not_red(ev, found, base, ids, result, why)
@@ -80,6 +81,15 @@ def apply(  # noqa: PLR0913, PLR0917
     return "partial", reason
 
 
+def _split_note(ev: dict[str, Any]) -> str:
+    """Notes ``baseline_split`` in ``ev`` and returns its sentence when a non-test check failed
+    beside the tests: a lint failure is nobody's baseline, so the gate stays failed and names it."""
+    split = BL.check_split(ev.get("checks_failed") or [], len(ev.get("failed_tests") or []))
+    if split:
+        ev["baseline_split"] = split
+    return split.get("note", "")
+
+
 def _not_red(
     ev: dict[str, Any], found: dict[str, Any], base: str, ids: list[str], result: str, why: str
 ) -> tuple[str, str]:
@@ -97,7 +107,8 @@ def _not_red(
         return (
             result,
             (why + "; " if why else "")
-            + _new_reason(base, found.get("base_sha", ""), plain, changed, blind),
+            + _new_reason(base, found.get("base_sha", ""), plain, changed, blind)
+            + _stale(found, base),
         )
     if not blind:
         return result, why
@@ -107,6 +118,13 @@ def _not_red(
     if why:
         ev["reason"] = reason
     return "unavailable", reason
+
+
+def _stale(found: dict[str, Any], base: str) -> str:
+    """``; <note>`` for the facts the record adds to a new failure: ids recorded flaky on the base,
+    and the exact next call for a branch that lags ``base``; "" for neither."""
+    texts = [t for t in (BW.flaky_text(found, base), BW.stale_text(found, base)) if t]
+    return "".join(f"; {t}" for t in texts)
 
 
 def _new_reason(

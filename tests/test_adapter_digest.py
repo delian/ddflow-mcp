@@ -37,6 +37,17 @@ def test_the_default_adapter_passes_the_digest_cases(monkeypatch):
     digest_cases(_real(monkeypatch))
 
 
+def test_identity_algos_sha1_and_md5_are_not_refused():
+    """B7c052d3b34: sha1/md5 are identity/storage algorithms (git's blob ids, short ids, the
+    roborev lock key), never secrets; `content_digest` must hash them, not raise. A strong
+    algorithm is the caller's job where the input is a secret (`token_hash` uses sha256)."""
+    from ddflow.adapters import digest
+
+    assert len(digest.content_digest("hello", "sha1")) == 40
+    assert len(digest.content_digest("hello", "md5")) == 32
+    assert len(digest.content_digest("hello", "sha1", length=12)) == 12
+
+
 def test_the_fake_passes_the_digest_cases():
     digest_cases(FakeDigest())
 

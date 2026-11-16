@@ -163,3 +163,17 @@ yourself before running ddflow; a value you set is never overridden.
 `embed.extra_installed()` (used by `ddflow doctor`) no longer imports the `[rag]` extra: before the
 first embedding it answers "the package is findable", so `ddflow doctor` may say installed for a
 findable but broken install; the first embedding request reports that as unavailable, with the reason.
+
+## MCP protocol checks without an LLM
+
+`tests/compat/mcp/` drives the stdio server (`ddflow mcp`) with a raw client at every pinned
+protocol revision (the legacy ones through `initialize`, 2026-07-28 per request): handshake,
+name-ordered `tools/list`, a read-only call, an unknown tool, an unknown method, version
+negotiation and refusal. No node, no network, no credentials; it runs in the normal suite.
+
+`scripts/ci/mcp-conformance run` adds the MCP inspector CLI (pinned
+`@modelcontextprotocol/inspector`), one process per assertion. node/npx are optional: when they
+or the package are missing the row is `unavailable` and the exit code is 2, never a pass;
+`--fetch` lets npx download the package (the `mcp-protocol` ci job does). The official
+conformance runner tests a server by URL only, so its row stays `unavailable` until the HTTP
+transport (B-mcp-http-transport) exists. Nothing here adds an MCP tool or a setting.

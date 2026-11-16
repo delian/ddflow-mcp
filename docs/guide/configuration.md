@@ -64,6 +64,44 @@ directory install reinstalls from its source. `ddflow doctor` also lists the fie
 ddflow skipped in `[gate.*]`, `[[reviewer]]`, `[[companion]]` and `[[macro]]`, not only on
 stderr.
 
+**Secrets in a gate's environment (SEC-gate-env-secrets).** A gate or CI command is project code
+run through a shell, and a reviewer key exported into your shell (the kimi and gemini key practice)
+is in its environment; the command's output is kept in the committed log. `[gates].scrub_secret_names`
+is `off | warn | on`, default `warn`: `warn` leaves the environment alone and records the NAMES (never
+a value) of the secret-shaped variables in the gate's evidence (`env_secret_mode`, `env_secret_names`)
+and `ddflow doctor` notes them; `on` removes them from every gate and CI child; `off` does neither.
+`[gates].secret_name_patterns` says which names match (default `_API_KEY`, `_TOKEN`, `_SECRET`,
+`_PASSWORD`, `_PASSWD`; a variable whose name contains one, compared case-blind), and
+`[gates].keep_env` (`[ci].keep_env` for CI) preserves one a gate needs (a gate that runs `ddflow review` lists its reviewer key variable there; `[ci].keep_env` applies to a bare `ddflow ci run`, while the `ci` gate's command is built from `[gates].keep_env` and its evidence names what that command saw). Names in `keep_env` and `scrub_env` are exact (environment variables are case-sensitive; only the patterns match case-blind), and a variable a gate declares itself (`env` in its definition, or a one-off `--env`) is the project's own choice: it is neither scrubbed nor named, and the evidence names the AMBIENT variables the command inherited; the environment variable of a knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES`) never matches. Four ways to set it:
+
+- the file: `[gates]` `scrub_secret_names = "on"` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
+- the CLI: `ddflow config --set gates.scrub_secret_names on`; per run, `DDFLOW_GATES_SCRUB_SECRET_NAMES=on`;
+- MCP: `ddflow_configure` with `toml: '[gates]\nscrub_secret_names = "on"'` (an existing tool, no new one);
+- a prompt: "stop gates seeing API keys" -- ask the agent to set `gates.scrub_secret_names` to `on`, and
+  to list in `gates.keep_env` the one variable a gate really needs.
+
+**The whole output of a ci run (B70792e9e7e).** A ci run prints and records only the last
+`[ci].tail_chars` characters (default 4000) of its command's output, and the scratch tree it ran in
+is deleted when it ends, so the step of a multi-step command that failed first used to leave no
+trace. `[ci].keep_log` is `off | failed | always` (default `failed`): the COMPLETE output of the run
+is written to `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no item;
+`ci-merge-output-...` for the after-merge check), by the same writer as the gate run logs, so
+only the newest 10 per item and kind are kept and the directory is machine-local and never
+committed. The text is redacted like the other logs and bounded by `[ci].log_max_bytes` (default
+5000000: a longer output keeps its first and last half with a line saying what was left out). The
+path is in the failure message (`ci: full output: <path>`), in the result (`output_log`), in the
+`ci.result` event of the after-merge check, in the ci gate's evidence note and in the merge
+queue's line; `ddflow ci log [item]` lists the newest. The merge queue keeps its own log per entry
+(`.ddflow/local/mergequeue/logs`), now redacted and bounded the same way. A gate that runs
+`ddflow ci run` as its command keeps, in its own run log, only what that command printed: read the
+`ci: full output:` line in it.
+
+- the file: `[ci]` `keep_log = "always"`, `log_max_bytes = 2000000`, `tail_chars = 8000` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
+- the CLI: `ddflow config --set ci.keep_log always`; per run, `DDFLOW_CI_KEEP_LOG=always`; read it back with `ddflow ci log <item>`;
+- MCP: `ddflow_configure` with `toml: '[ci]\nkeep_log = "always"'` and `ddflow_ci` with `action: "log"` (existing tools, no new one);
+- a prompt: "keep the full output of every ci run" -- ask the agent to set `ci.keep_log` to `always`;
+  "show me the log of the last failed ci run of T1" -- ask it to run `ddflow ci log T1` and read the file it names.
+
 ### The README and these guides are managed documents
 
 `README.md` and `docs/guide/*.md` are registered as evergreen document types (the contract the docs check validates, not a lock

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "log.checkpoint_push"
+new = "false"
+why = "Let ddflow checkpoint --push push the event-log commit; off, so checkpoint only commits. (B189)"
+impact = "additive"
