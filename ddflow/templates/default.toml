@@ -87,6 +87,13 @@ every_days = []
 recall_recheck_s = 1800
 recall_recheck_max = 3
 
+[changes]
+enabled = true
+min_interval_s = 60
+brief_max_lines = 5
+hook_max_tokens = 200
+inject_binding_only = true
+
 [chore]
 globs = [".ddflow/rules/**", ".mailmap", "DDFLOW.md", "docs/ddflow/decisions/**", "docs/ddflow/QUEUE.md", "docs/ddflow/LESSONS.md", "docs/ddflow/LESSONS-SUMMARY.md"]
 skip_gates = ["research", "rules", "implement", "rubber_duck", "critic", "verify", "standards", "ci", "unit_tests", "bug_hunt", "dedupe"]
