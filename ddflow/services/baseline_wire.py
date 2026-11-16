@@ -65,11 +65,8 @@ def settings(cfg: Any) -> tuple[str, str, int]:
 def limits(cfg: Any) -> tuple[int, bool]:
     """``([baseline].max_behind, [baseline].single_flight == "on")``; a bare test double reads
     as ``(0, True)``: exact-sha records only, one run at a time."""
-    section = getattr(cfg, "baseline", None)
-    if section is None:
-        return 0, True
     try:
-        return int(section.max_behind), section.single_flight != "off"
+        return int(cfg.baseline.max_behind), cfg.baseline.single_flight != "off"
     except AttributeError:  # a double that predates the knobs
         return 0, True
 
