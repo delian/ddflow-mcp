@@ -3372,9 +3372,8 @@
   options:
     -h, --help            show this help message and exit
     --plan                Plan a worker (starts nothing).
-    --run                 Start one worker from an approved lane template (template, item), detached
-                          from the caller.
-    --template TEMPLATE   With run: the approved lane template (swarm.launch_templates_file).
+    --run                 Start a worker from template + item, detached.
+    --template TEMPLATE   With run: the approved lane template.
     --worker WORKER       the worker's harness id (ddflow harness list)
     --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
                           environment)
