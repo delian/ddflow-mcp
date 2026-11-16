@@ -60,3 +60,73 @@ sources = ["https://github.com/google-gemini/gemini-cli/tree/main/docs/hooks"]
 record = "R-hx-gemini"
 unverified = ["bash-tool session id env"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "unknown"
+"native.blocking" = "unknown"
+"native.background" = "unknown"
+"native.steer" = "unknown"
+"native.resume" = "unknown"
+"native.abort" = "unknown"
+"native.result" = "the subagent reports its findings back to the main agent (final result only)"
+"native.depth" = "1"
+"native.isolation" = "own context loop; tools inherited from the parent when tools is omitted"
+
+[facts."spawn.native.tool"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents are static definitions called as tool calls; the call name was not read"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page does not say whether the parent turn waits"
+
+[facts."spawn.native.background"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://geminicli.com/docs/core/subagents/"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page also says Gemini CLI was replaced by Antigravity CLI on 2026-06-18"
+
+[facts."spawn.native.depth"]
+s = "documented"
+src = "https://geminicli.com/docs/core/subagents/"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents cannot call other subagents, even with the * tool wildcard; max_turns 30 and timeout_mins 10 by default"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://geminicli.com/docs/core/subagents/"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "model defaults to inherit"
