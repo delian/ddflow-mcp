@@ -882,8 +882,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=22c8f0fe1064 -->
-<details><summary>All 784 knobs across 72 sections</summary>
+<!-- ddflow:begin README/knobs sha=c0f693eddae4 -->
+<details><summary>All 819 knobs across 76 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1075,6 +1075,7 @@ long default is left to `ddflow config --explain`.
 | `flow.pr_body_cell_max` | `200` |  |
 | `flow.version_files` | `{}` |  |
 | `gates.max_run_timeout_s` | `21600` |  |
+| `gates.record_kill_facts` | `true` |  |
 | `gates.task_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_globs` | `["docs/**", "*.md", "**/*.md"]` |  |
@@ -1182,6 +1183,12 @@ long default is left to `ddflow config --explain`.
 | `importer.journal_globs` | `[]` |  |
 | `importer.memory_globs` | `[]` |  |
 | `importer.archive_globs` | `[]` |  |
+| `inflight.enabled` | `true` |  |
+| `inflight.wait_s` | `3600` |  |
+| `inflight.poll_s` | `0.5` |  |
+| `inflight.stale_s` | `86400` |  |
+| `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
+| `intake.freeze_at` | `1500` |  |
 | `lanes.window_s` | `86400` |  |
 | `lanes.stale_after_s` | `0` |  |
 | `lanes.fleet_window_s` | `0` |  |
@@ -1287,7 +1294,8 @@ long default is left to `ddflow config --explain`.
 | `loops.wait_cycle_shown` | `5` |  |
 | `loops.wait_alarm_s` | `1200` |  |
 | `loops.on_detect` | `"warn"` | `warn` \| `block` |
-| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` |
+| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` \| `full` |
+| `mcp.rare_tools` | (long: see `ddflow config --explain`) |  |
 | `mcp.worker_tools` | `"core"` | `core` \| `standard` \| `all` |
 | `mcp.lane_tools` | `""` |  |
 | `mcp.profile_lean_budget_tokens` | `16000` |  |
@@ -1298,6 +1306,11 @@ long default is left to `ddflow config --explain`.
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
+| `mcp.shim_restart_max` | `3` |  |
+| `mcp.shim_restart_window_s` | `60.0` |  |
+| `mcp.shim_hello_timeout_s` | `30.0` |  |
+| `mcp.shim_drain_timeout_s` | `30.0` |  |
+| `mcp.shim_max_line_bytes` | `16777216` |  |
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
@@ -1472,6 +1485,10 @@ long default is left to `ddflow config --explain`.
 | `review.chunk_max_tokens` | `0` |  |
 | `review.split_rounds` | `2` |  |
 | `review.degraded_cooldown_s` | `3600` |  |
+| `review.priority_default` | `[]` |  |
+| `review.gate_order` | `[]` |  |
+| `review.failover_cooldown_s` | `300` |  |
+| `review.failover_retries` | `1` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |
@@ -1561,6 +1578,21 @@ long default is left to `ddflow config --explain`.
 | `slo.target_review_finding_rate` | `0.6` |  |
 | `slo.burn_rate_window_s` | `2592000` |  |
 | `slo.burn_rate_exhaust_s` | `3600.0` |  |
+| `smoke.enabled` | `true` |  |
+| `smoke.budget_s` | `60` |  |
+| `smoke.on_unavailable` | `"unavailable"` | `unavailable` \| `refuse` |
+| `smoke.probe` | `true` |  |
+| `smoke.ruff_command` | `"ruff"` |  |
+| `smoke.bandit_command` | `"bandit -q -ll"` |  |
+| `smoke.test_command` | `"python -m pytest -q -x"` |  |
+| `spawn.route_order` | `["native", "process", "manual"]` |  |
+| `spawn.max_children` | `3` |  |
+| `spawn.max_depth` | `1` |  |
+| `spawn.default_profile` | `""` |  |
+| `spawn.require_model` | `true` |  |
+| `spawn.require_budget_cap` | `true` |  |
+| `spawn.where` | `"auto"` | `auto` \| `local` \| `remote` |
+| `spawn.brief_chars` | `4000` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
 | `suites.max_concurrent` | `0` |  |
@@ -1574,6 +1606,9 @@ long default is left to `ddflow config --explain`.
 | `suites.failed_first` | `true` |  |
 | `suites.failed_first_max_ids` | `50` |  |
 | `suites.class_patterns` | (long: see `ddflow config --explain`) |  |
+| `suites.record_durations` | `true` |  |
+| `suites.durations_keep` | `5` |  |
+| `suites.durations_max_mb` | `8.0` |  |
 | `swarm.w_critical` | `3.0` |  |
 | `swarm.w_fit` | `2.0` |  |
 | `swarm.w_cost` | `1.0` |  |

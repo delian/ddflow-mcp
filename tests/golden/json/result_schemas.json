@@ -3288,6 +3288,35 @@
   },
   "array_schema": null
  },
+ "ddflow_bug_search": {
+  "command": "bug_search",
+  "schema": "bug_search@1",
+  "shape": "object",
+  "payload": [
+   "query",
+   "rows",
+   "total"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "bug_search@1"
+    },
+    "query": {},
+    "rows": {},
+    "total": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_bug_dedupe": {
   "command": "bug_dedupe",
   "schema": "bug_dedupe@1",
