@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.record_directives"
+new = 'true'
+why = "Whether ddflow session message also records the message as a directive note in the log, so a fresh lead session finds what the previous one told each lane."
+impact = "additive"
