@@ -26,7 +26,11 @@ class WakeConfig:
     )
     command: str = knob(
         "",
-        doc="The shell command the 'command' sink runs, with `{target}`, `{reason}` and `{payload}` substituted. Empty: a wake with sink 'command' records `wake.failed`.",
+        doc="The shell command the 'command' sink runs, with `{target}`, `{reason}` and `{payload}` substituted. The values never pass through the shell's parser: each placeholder becomes a reference to the environment variable `DDFLOW_WAKE_TARGET`, `DDFLOW_WAKE_REASON` or `DDFLOW_WAKE_PAYLOAD` (quoted for you, also inside the template's own quotes), so a value with `$(...)`, backticks, `;` or newlines is data and is never executed; a script may read those variables itself. Empty: a wake with sink 'command' records `wake.failed`.",
+    )
+    command_timeout_s: float = knob(
+        30.0,
+        doc="The longest the 'command' sink's command may run, in seconds; the run is killed and the wake records `wake.failed` ('timed out'). Its output is redacted and never recorded.",
     )
     steer: str = knob(
         "",
@@ -35,4 +39,8 @@ class WakeConfig:
     max_payload_chars: int = knob(
         2000,
         doc="A wake payload is cut to this many characters and its redact keys stripped before it leaves the machine, so a wake can never carry unbounded text or a secret. 0 keeps one character of last resort.",
+    )
+    subscriptions: dict = knob(
+        factory=dict,
+        doc="Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the event keys are `gate_end`, `approval`, `main_red`, `lease_released`, `suite_finished`. Empty (the default) wakes nobody: set it with `ddflow config wake.subscriptions '{coordinator: [approval, main_red, gate_end], agent: [gate_end, lease_released]}'`.",
     )

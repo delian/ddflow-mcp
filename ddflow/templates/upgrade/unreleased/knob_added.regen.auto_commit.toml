@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.auto_commit"
+new = '"off"'
+why = "what ddflow does with a verified regeneration: off, propose or commit."
+effect = "off: nothing is regenerated or committed on its own."
+impact = "additive"

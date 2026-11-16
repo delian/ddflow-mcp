@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "metrics.contention_phase"
+new = '"B-hot-files"'
+why = "The phase the contention trigger files each DX-split-hot-file research task under; empty files unphased."
+impact = "additive"
