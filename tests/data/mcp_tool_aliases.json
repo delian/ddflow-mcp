@@ -69,6 +69,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_changes": [
+  "ddflow_view action=changes",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_ci": [
   "ddflow_gate action=ci",
   "0.2.8",
