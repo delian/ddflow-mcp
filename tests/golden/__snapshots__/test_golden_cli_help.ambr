@@ -3363,11 +3363,17 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] --worker WORKER [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [{status}] [lane]
+  
+  positional arguments:
+    {status}              `status <lane>`: read a lane started with --run
+    lane                  with status: the lane id a run returned
   
   options:
     -h, --help            show this help message and exit
-    --plan                Plan only (the only mode: no worker is started).
+    --plan                Plan a worker (starts nothing).
+    --run                 Start a worker from template + item, detached.
+    --template TEMPLATE   With run: the approved lane template.
     --worker WORKER       the worker's harness id (ddflow harness list)
     --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
                           environment)
@@ -4131,8 +4137,8 @@
       digest              the operator queue: what waits on a person, as askable entries
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
-      spawn               plan how a caller starts a worker agent (harness, model, effort,
-                          permissions, budget): exact argv or native call; starts nothing
+      spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
+                          template, detached (--run); `status <lane>` reads it
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       sync                merge the item's recorded base into its branch when that is safe; --check

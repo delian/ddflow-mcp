@@ -274,6 +274,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -328,6 +330,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -383,6 +387,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -5221,6 +5227,28 @@
       smoke.test_command = 'python -m pytest -q -x'   [default]
           The command run with the changed or new test files of the item appended. No
           such file: the check is skipped, not passed.
+      spawn.enabled = False   [default]
+          Whether `ddflow spawn --run` may start a worker agent as a detached process
+          on this machine. false (the default: starting an agent is a person's choice)
+          refuses every run and names this knob. true still refuses a run while the
+          kill file exists, a cap is reached (`max_children`, `max_depth`,
+          `max_total_budget_usd`, the endpoint's slots), the template is not approved
+          at its digest or a key variable NAME the route needs is unset.
+      spawn.max_total_budget_usd = 20.0   [default]
+          The most USD the live spawned workers may be approved to spend together: the
+          sum of their templates' `budget_usd`, plus the new worker's, may not exceed
+          it, or `spawn --run` is refused. 0 refuses every run.
+      spawn.kill_file = '.ddflow/local/spawn.off'   [default]
+          The kill switch file, relative to the project: while it exists `ddflow spawn
+          --run` refuses every run. It stops no worker that already runs (`ddflow
+          spawn stop` does). Create it (`touch`) to stop spawning at once; remove it
+          to allow runs again (with `enabled`, the knob, the other half of the
+          switch).
+      spawn.event_log_bytes = 1000000   [default]
+          Most bytes of a spawned worker's events a lane keeps under
+          `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
+          counted, not kept. The committed record of the run is its `lane.ended`
+          event.
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`

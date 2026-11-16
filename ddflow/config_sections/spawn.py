@@ -27,11 +27,37 @@ def _whole(v: object) -> str:
     return "" if ok else "a whole number of zero or more"
 
 
+def _usd(v: object) -> str:
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    return "" if ok else "a number of USD, zero or more"
+
+
 @declare("spawn")
 @dataclass
 class SpawnConfig:
     """Starting a worker agent from a caller: the plan (`ddflow spawn --plan`), its caps and defaults."""
 
+    enabled: bool = knob(
+        False,
+        doc="Whether `ddflow spawn --run` may start a worker agent as a detached process on this machine. false (the default: starting an agent is a person's choice) refuses every run and names this knob. true still refuses a run while the kill file exists, a cap is reached (`max_children`, `max_depth`, `max_total_budget_usd`, the endpoint's slots), the template is not approved at its digest or a key variable NAME the route needs is unset.",
+    )
+    max_total_budget_usd: float = knob(
+        20.0,
+        doc="The most USD the live spawned workers may be approved to spend together: the sum of their templates' `budget_usd`, plus the new worker's, may not exceed it, or `spawn --run` is refused. 0 refuses every run.",
+        check=_usd,
+    )
+    kill_file: str = knob(
+        ".ddflow/local/spawn.off",
+        doc="The kill switch file, relative to the project: while it exists `ddflow spawn --run` refuses every run. It stops no worker that already runs (`ddflow spawn stop` does). Create it (`touch`) to stop spawning at once; remove it to allow runs again (with `enabled`, the knob, the other half of the switch).",
+        check=lambda v: (
+            "" if isinstance(v, str) and v and not v.startswith("/") else "a relative path"
+        ),
+    )
+    event_log_bytes: int = knob(
+        1_000_000,
+        doc="Most bytes of a spawned worker's events a lane keeps under `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are counted, not kept. The committed record of the run is its `lane.ended` event.",
+        check=_whole,
+    )
     route_order: list[str] = knob(
         factory=lambda: ["native", "process", "manual"],
         doc="The routes `ddflow spawn --plan` tries, first usable wins: `native` (the caller's own harness starts a subagent with its built-in call), `process` (an argv run as a separate process, through the shell tool of the caller or by ddflow itself), `manual` (a printed brief a person carries to the worker). A route left out is never chosen. `manual` is the last resort a plan may always fall back to.",
