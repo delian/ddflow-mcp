@@ -124,6 +124,7 @@ from .handlers.knowledge import (
 )
 from .handlers.lane import LANE_HANDLERS
 from .handlers.lanerelease import LANERELEASE_HANDLERS
+from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.leases import (  # noqa: F401
     _displace,
     _h_lease_acquired,
@@ -312,6 +313,7 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     # first writer: api/mergequeue_add.py (`queue add --release`)
     **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
+    **PAUSE_HANDLERS,
     **WAKE_HANDLERS,
     # first writer: services/batchgate.py (the batch record of batched gates)
     **BATCH_HANDLERS,

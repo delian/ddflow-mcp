@@ -517,6 +517,19 @@
    },
    "v": 1
   },
+  "item.paused": {
+   "fields": {
+    "branch": ["str"],
+    "committed": ["int"],
+    "holder": ["str"],
+    "not_committed": ["str"],
+    "note": ["str"],
+    "sha": ["str"],
+    "uncommitted": ["int"],
+    "worktree": ["str"]
+   },
+   "v": 1
+  },
   "item.reopened": {
    "fields": {
     "claims": ["list"],

@@ -563,7 +563,7 @@ def test_only_a_landing_of_this_stop_excuses_a_missing_lease(repo, monkeypatch):
     assert _item(repo).lease is not None
 
     def released():
-        assert _as(repo, OTHER, "release", "T1")[0] == 0
+        assert _as(repo, OTHER, "release", "T1", "--force", "--reason", "test")[0] == 0
 
     monkeypatch.setattr(P, "_not_done", _on_the_second_look(released, "a gate is open"))
     out = A.stop(repo, agent=AGENT)
@@ -580,7 +580,7 @@ def test_a_landing_that_kept_the_lease_excuses_nothing(repo, monkeypatch):
     _ready_to_land(repo)
 
     def released():
-        assert _as(repo, OTHER, "release", "T1")[0] == 0
+        assert _as(repo, OTHER, "release", "T1", "--force", "--reason", "test")[0] == 0
 
     monkeypatch.setattr(P, "_not_done", _on_the_second_look(released))
     out = A.stop(repo, model="claude-opus-5", agent=AGENT)
