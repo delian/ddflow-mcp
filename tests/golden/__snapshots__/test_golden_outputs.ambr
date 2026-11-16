@@ -611,6 +611,24 @@
           the last expired. A same-user process can still edit config and the store:
           this stops accidents and prompt injection, not a hostile process of the same
           user.
+      agents.detect = True   [default]
+          Whether an MCP connection is told apart as an agent. When on (the default)
+          the connecting client's `clientInfo`, the environment markers, the process
+          ancestry and a hook's `--harness` argument are resolved against the
+          descriptors' `[detect]` tables into (descriptor id, version, confidence),
+          and the result is recorded once per distinct connection in the git-ignored
+          `.ddflow/local/agents_seen.jsonl`. The record is an OBSERVATION: it never
+          proves the agent is onboarded and nothing is written for it. A client no
+          descriptor names resolves to `generic` with the MCP-only ladder. Off:
+          nothing is resolved or recorded.
+      agents.detect_max_rows = 200   [default]
+          The most rows `.ddflow/local/agents_seen.jsonl` keeps; the oldest are
+          dropped when a new observation would pass it. 0 records nothing.
+      agents.detect_process_depth = 6   [default]
+          How many ancestors of the server process are read (their command names, from
+          /proc) to recognise a harness by a descriptor's `[detect] process_names`. 0
+          reads none, so only `clientInfo`, the environment and the hook argument
+          decide.
       approvals.use_ttl_s = 3600   [default]
           How many seconds after a person answered an approval it can still be spent
           (default 3600, one hour; D-RA-Q9). A later use is refused and the agent
@@ -4522,15 +4540,15 @@
           The project's ordered reviewer priority (DX-reviewer-failover): reviewer
           names, first = tried first. For a gate with no `gate_order` entry (an entry
           replaces all of this for that gate), a reviewer joins an ordered CHAIN when
-          it has a `priority` field in reviewers.toml (a number, lower = tried first)
-          or, after those, is named here. They are tried in order and the first that
-          ANSWERS is the review; one that is unavailable (HTTP 401/403/429/5xx, quota,
-          a key reported as leaked, a missing key, a timeout, unreachable) is skipped
-          for `failover_cooldown_s` and the next tried, and the chain is tried again
-          after the cool-down (`failover_retries`). A reviewer that answered with
-          findings is never failed over. This list empty AND no reviewer has a
-          `priority` field AND no `gate_order` entry names the gate = no chain: every
-          reviewer of the gate runs, as before. Change it for the project (`ddflow
+          it is named here. They are tried in order and the first that ANSWERS is the
+          review; one that is unavailable (HTTP 401/403/429/5xx, quota, a key reported
+          as leaked, a missing key, a timeout, unreachable) is skipped for
+          `failover_cooldown_s` and the next tried, and the chain is tried again after
+          the cool-down (`failover_retries`). A reviewer that answered with findings
+          is never failed over. This list empty AND no `gate_order` entry names the
+          gate = no chain: every reviewer of the gate runs, as before (a reviewer's
+          `priority` field does not place it in the chain -- it only orders the gate's
+          pool within its cross-family tier). Change it for the project (`ddflow
           config --set review.priority_default ...`), for this machine (add --local),
           per run (DDFLOW_REVIEW_PRIORITY_DEFAULT), or over MCP with
           `ddflow_configure`.
@@ -5661,8 +5679,17 @@
           records `wake.failed` (no recipient).
       wake.command = ''   [default]
           The shell command the 'command' sink runs, with `{target}`, `{reason}` and
-          `{payload}` substituted. Empty: a wake with sink 'command' records
+          `{payload}` substituted. The values never pass through the shell's parser:
+          each placeholder becomes a reference to the environment variable
+          `DDFLOW_WAKE_TARGET`, `DDFLOW_WAKE_REASON` or `DDFLOW_WAKE_PAYLOAD` (quoted
+          for you, also inside the template's own quotes), so a value with `$(...)`,
+          backticks, `;` or newlines is data and is never executed; a script may read
+          those variables itself. Empty: a wake with sink 'command' records
           `wake.failed`.
+      wake.command_timeout_s = 30.0   [default]
+          The longest the 'command' sink's command may run, in seconds; the run is
+          killed and the wake records `wake.failed` ('timed out'). Its output is
+          redacted and never recorded.
       wake.steer = ''   [default]
           The steer file the 'steer' sink appends one line to. Empty: a wake with sink
           'steer' records `wake.failed`.
