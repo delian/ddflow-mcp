@@ -42,5 +42,14 @@ def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Ou
     ):
         return O.nothing("final.report", "already noted this run", id=item)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
-    S.note(log, cfg, sid, _MARK + " " + text[:cap], item=item)
+    note_text = _MARK + " " + text[:cap]
+    if any(
+        e.kind == "session.note"
+        and e.subject == sid
+        and (e.data or {}).get("item") == item
+        and (e.data or {}).get("text") == note_text
+        for e in evs
+    ):
+        return O.nothing("final.report", "already noted this run", id=item)
+    S.note(log, cfg, sid, note_text, item=item)
     return O.ok("final.report", id=item, session=sid, chars=min(len(text), cap))
