@@ -329,33 +329,12 @@ def _shell_group(
         kwargs["start_new_session"] = True
     if input is not None:
         kwargs["stdin"] = _proc.PIPE
-    # A scoped run wraps the operator's line in `systemd-run --user --scope`: `shell=False` and an
-    # argv list (the shell is ``sh -c <line>`` inside the scope), the cgroup named by ``scope``.
-    if scope:
-        argv: list[str] = [
-            "systemd-run",
-            "--user",
-            "--scope",
-            "--quiet",
-            f"--unit={scope}",
-            f"--property=RuntimeMaxSec={max(1, int(timeout or 0))}",
-            "--property=KillMode=control-group",
-            "--",
-            "sh",
-            "-c",
-            command,
-        ]
-        shell = False
-    else:
-        argv, shell = [command], True
     watcher = _start_watcher()
     before = R.children_snapshot()
+    spawn, shell = _spawn(command, scope, timeout)
     try:
         p = _proc.popen(
-            argv if scope else command,
-            cls=_proc.MeteredPopen,
-            shell=shell,
-            **kwargs,
+            spawn, cls=_proc.MeteredPopen, shell=shell, **kwargs
         )  # nosec B604 - the operator's line, or its systemd scope
     except BaseException:
         _arm_watcher(watcher, None)
@@ -387,6 +366,30 @@ def _shell_group(
         _proc.kill_group(p)
         _drain(p)
         raise
+
+
+def _spawn(command: str, scope: str | None, timeout: float | None) -> tuple:
+    """(what `_shell_group` hands `popen`, whether the shell parses it): the argv of one run.
+    With ``scope`` (a transient systemd USER scope's unit name) it is a `systemd-run --scope`
+    argv with a hard `RuntimeMaxSec` and `kill-on-owner-exit` (`KillMode=control-group`), the
+    operator's line as the scope's single ``sh -c`` word, and no `shell=True`; without it the
+    line runs as a shell line as before."""
+    if scope:
+        argv = [
+            "systemd-run",
+            "--user",
+            "--scope",
+            "--quiet",
+            f"--unit={scope}",
+            f"--property=RuntimeMaxSec={max(1, int(timeout or 0))}",
+            "--property=KillMode=control-group",
+            "--",
+            "sh",
+            "-c",
+            command,
+        ]
+        return argv, False
+    return command, True  # nosec B604 - the operator's line
 
 
 def _note_cost(cost: list[R.Resources] | None, p: subprocess.Popen, before: Any) -> None:
