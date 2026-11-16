@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.data_only"
+new = '"additions"'
+why = "what a golden-snapshot regeneration may change: additions only (operator 2026-11-16) or any diff."
+effect = "a regeneration that edits or removes an existing line stays blocking."
+impact = "additive"

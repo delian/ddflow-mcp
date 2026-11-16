@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.recipe_classes"
+new = '[]'
+why = "per-recipe 'recipe=class' overrides of regen.conflict_class."
+effect = "an empty list: every recipe takes regen.conflict_class."
+impact = "additive"
