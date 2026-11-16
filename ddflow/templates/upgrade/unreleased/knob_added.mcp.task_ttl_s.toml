@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.task_ttl_s"
+new = "3600"
+why = "How long a task id answers tasks/get. (XA-mcp-tasks)"
+effect = "None unless [mcp].tasks is auto."
+impact = "additive"
