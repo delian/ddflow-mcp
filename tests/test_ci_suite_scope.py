@@ -101,7 +101,7 @@ def test_a_scoped_true_runs_through_systemd_run_real():
     runs it (the process-group watcher path), which the two decision tests above already prove."""
     if not S.systemd_available():
         pytest.skip("no usable systemd user scope on this host")
-    line = _spawn("echo scoped-ok; true", "ddflow-ci-real", 60)
+    line = _spawn("echo scoped-ok; true", S.unit("test"), 60)
     out = subprocess.run(  # nosec B603 - a fixed command string
         ["sh", "-c", line], capture_output=True, text=True, timeout=30
     )
