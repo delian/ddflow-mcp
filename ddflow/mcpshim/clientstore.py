@@ -131,7 +131,8 @@ class FileStore(MutableMapping):  # type: ignore[type-arg]
         tmp = self.file.with_name(f"{self.file.name}.{secrets.token_hex(4)}.tmp")
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(text + "\n", encoding="utf-8")
+            with tmp.open("w", encoding="utf-8") as out:
+                out.write(text + "\n")
             tmp.replace(self.file)
         except OSError as exc:
             log(f"could not save the client store ({type(exc).__name__})")
