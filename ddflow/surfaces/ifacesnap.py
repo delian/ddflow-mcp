@@ -43,8 +43,8 @@ def limits(server: Any) -> dict[str, Any]:
             "observe_cache_days": mcp.observe_cache_days,
             "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
         }
-    except Exception:
-        return {}  # the shim falls back to its defaults
+    except (OSError, ValueError, LookupError, AttributeError, TypeError):
+        return {}  # an unreadable config: the shim falls back to its defaults
 
 
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
