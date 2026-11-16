@@ -111,7 +111,7 @@ def test_a_long_note_is_cut():
         cfg.handoff_pack.note_chars = 50
 
     pack, _ = _pack(g, edit=edit)
-    note = next(r for r in pack["reports"] if r["by"] == "lane-gone")["fenced"]
+    note = next(r for r in pack["reports"] if "xxx" in r["fenced"])["fenced"]
     assert note.count("x") == 50  # the body is exactly the configured cut
 
 
@@ -238,9 +238,12 @@ def test_every_free_text_section_and_asks_are_capped():
     def edit(cfg):
         cfg.handoff_pack.max_rows = 2
 
-    pack, _ = _pack(g, edit=edit)
-    for name in ("directives", "preferences", "asks"):
+    defs = [{"id": f"j{i}", "title": "t", "enabled": True, "cadence": {}} for i in range(6)]
+    pack, _ = _pack(g, edit=edit, defs=defs)
+    text = HP.render(pack)
+    for name in ("directives", "preferences", "asks", "schedules"):
         assert len(pack[name]) == 2 and pack["partial"][name] >= 4, name
+        assert f"more {name} not shown" in text, name
 
 
 def test_risks_do_not_point_at_a_section_the_config_dropped():
