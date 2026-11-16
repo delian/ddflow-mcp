@@ -18,6 +18,7 @@ from ...core.model import DONE, REVIEW, Item, Lease, State
 from ...infra import worktree as W
 from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
+from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
 from .common import _fold
@@ -517,6 +518,15 @@ def _measure(
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
+    # The stale-backlog split (DX-orphan-auto-abandon): WHEN the branch holds no
+    # merge-ready commits, ask `drift` for the behind vs code_behind split the abandon
+    # policy keys off. Only then, and only the cheap direction first -- `drift.measure`
+    # counts `behind` with one rev-list before it ever lists the commits, and a
+    # merge-ready tree (unmerged != 0) is never abandoned, so it never pays for the scan.
+    if rec.unmerged_commits == 0:
+        rep = DRIFT.measure(repo, wt, base, cfg=cfg)
+        rec.behind = rep.behind
+        rec.code_behind = rep.code_behind
     if rec.salvageable:
         rec.advice = (
             f"INSPECT FIRST — {rec.dirty_files} uncommitted file(s), "
