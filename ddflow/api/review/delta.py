@@ -222,8 +222,7 @@ def _delta_diff(repo: Path, it, branch: str, head: str, base: str = "") -> str:
     # tree (other items' commits and their uncommitted event logs) as THIS item's change and
     # let the reviewer record a PASS on it (Bb3e1554cf0).
     raise RuntimeError(
-        "the item has no worktree and no branch to diff: pass --branch <branch> or "
-        "--commit <sha>"
+        "the item has no worktree and no branch to diff: pass --branch <branch> or --commit <sha>"
     )
 
 
