@@ -17,3 +17,4 @@
 {"agent":"recover-2230","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ee458c05561c7b45d068372de","kind":"cadence.ran","lamport":213686,"schema":1,"subject":"recall_recheck:fix-B6cf0b2a732","ts":"2026-11-17T23:22:55.190793Z"}
 {"agent":"recover-2230","data":{"at":1794957794.6453497,"holder":"recover-2230"},"id":"ef88ed092c265c8894eefa41d","kind":"lease.renewed","lamport":213687,"schema":1,"subject":"P-spawn.descriptor","ts":"2026-11-17T23:23:14.856848Z"}
 {"agent":"recover-2230","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"ed75c5bd5bf33dbe8e48d5dde","kind":"cadence.ran","lamport":213688,"schema":1,"subject":"recall_recheck:P-spawn.descriptor","ts":"2026-11-17T23:23:23.582563Z"}
+{"agent":"recover-2230","data":{"at":1794958212.555905,"holder":"recover-2230"},"id":"e5b8a7221b58b37119fe6ec25","kind":"lease.renewed","lamport":213699,"schema":1,"subject":"fix-B6cf0b2a732","ts":"2026-11-17T23:30:12.689351Z"}
