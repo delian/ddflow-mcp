@@ -32,8 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as G
 from ...core import outcome as O
-from ...infra import git as G
 from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L

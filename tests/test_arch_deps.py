@@ -331,7 +331,12 @@ def test_default_scan_reports_every_family():
 
 def test_violations_are_importers_outside_the_home():
     reports = _families(A.scan(ROOT))
-    assert reports["subprocess"].home == ("ddflow.adapters.proc", "ddflow.adapters.proc_server")
+    assert reports["subprocess"].home == (
+        "ddflow.adapters.proc",
+        "ddflow.adapters.proc_server",
+        "ddflow.mcpshim.child",  # the stdlib-only shim's permanent homes
+        "ddflow.mcpshim.wire",
+    )
     assert reports["subprocess"].violations == ()
     assert reports["fsio"].home == ("ddflow.adapters.fsio",)
     assert reports["hashlib"].home == ("ddflow.adapters.digest",)
