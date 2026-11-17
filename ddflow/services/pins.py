@@ -289,22 +289,6 @@ def _regenerate_locked(
     return rep
 
 
-def _spend_refuse(states, chosen, say, spend) -> list[PinState] | None:
-    """Spend ``spend`` inside the tree lock, once the checks ran: "" (landed) and nothing to
-    re-record both carry on (the stale ones are re-recorded at most once under one use); a
-    refusal short-circuits with the refusal recorded only on the STALE pins it stops from
-    re-recording -- a fresh pin keeps the "current" result its check just found (B91ec37faa1)."""
-    if not any(s.stale for s in states.values()):
-        return None
-    if why := spend():
-        for r in chosen:
-            if states[r.name].stale:
-                states[r.name].unavailable = why
-                say(f"pins: {r.name}: refused, {why}")
-        return [states[r.name] for r in chosen]
-    return None
-
-
 def _pmap(fn, recipes: list[Recipe], workers: int, say, every: int, what: str) -> list:
     """``fn(recipe)`` for each recipe, ``workers`` at once, the answers in the recipes' order; a
     line naming the recipes still running every ``every`` seconds (0: none)."""
@@ -382,8 +366,6 @@ def _run_all(
     _pmap(checked, chosen, workers, say, every, "checks")
     if check:
         return [states[r.name] for r in chosen]
-    if spend is not None and (refused := _spend_refuse(states, chosen, say, spend)):
-        return refused
     redone: list[Recipe] = []
     for r in (r for r in chosen if states[r.name].stale):
         say(f"pins: {r.name}: re-recording")
@@ -421,7 +403,17 @@ def _run_all(
             say(f"pins: {r.name}: re-recorded ({elapsed:.0f}s)")
             redone.append(r)
     _pmap(again, redone, workers, say, every, "re-checks")
+    if spend is not None:
+        _spend_after(redone, say, spend)
     return [states[r.name] for r in chosen]
+
+
+def _spend_after(redone: list[Recipe], say, spend) -> None:
+    """The single use, once a recipe re-recorded (all inside the tree lock): a use already
+    consumed elsewhere is only said -- the record is kept, not rolled back (B91ec37faa1), and a
+    run whose re-record failed never reaches this (Bebbcb8261c)."""
+    if redone and (why := spend()):
+        say(why)
 
 
 _REFUSED_RECORDING = (
