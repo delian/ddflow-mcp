@@ -238,3 +238,14 @@ def test_a_worktree_delta_with_nothing_merged_that_cannot_run_is_refused(
     )  # fmt: skip
     with pytest.raises(RuntimeError, match="boom"):
         RV._delta_diff(repo, _item(tree), "", head)
+
+
+def test_a_tree_less_branch_less_item_delta_is_refused_not_the_primary(repo):
+    """A `--no-worktree` item has no worktree and no branch of its own: a delta from its
+    recorded head must not fall back to diffing the PRIMARY checkout -- other items' commits
+    read as this item's PASS (Bb3e1554cf0). It is refused, naming `--branch`/`--commit`."""
+    head = _git(repo, "rev-parse", "HEAD")
+    it = SimpleNamespace(id="T1", worktree="", branch="")
+    _commit(repo, "theirs.py", "unrelated = 1\n", "main: other item")
+    with pytest.raises(RuntimeError, match="no worktree and no branch"):
+        RV._delta_diff(repo, it, "", head)
