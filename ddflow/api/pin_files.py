@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -325,7 +326,15 @@ def _regenerate_tail(
     # cannot run; what is written is reported. A refused `--only nosuch` writes nothing.
     attr_actions = [] if check else _follow_the_recipes(repo, cfg, only)
     tick = _lease_tick(primary, agent)
-    rep = PN.regenerate(repo, cfg, only=only, check=check, tick=tick, on_progress=on_progress)
+    rep = PN.regenerate(
+        repo,
+        cfg,
+        only=only,
+        check=check,
+        tick=tick,
+        on_progress=on_progress,
+        spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
+    )
     if not check:
         _record_written(primary, repo, before, watched)
     if rep.problem:
@@ -409,11 +418,10 @@ def _regenerate_approval(
         state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
     if approval and approval != CN.REQUEST:
-        # An operator-granted approval is one use: validate it now but spend it only once the
-        # per-tree lock is taken and a recipe has re-recorded (B91ec37faa1). A concurrent
-        # regeneration refuses the lock and re-records nothing, so the use must stay available;
-        # `_regenerate_approval` spends it after the fact, exactly as the standing rule's
-        # deferred spend does (Bebbcb8261c).
+        # An operator-granted approval is one use: validate it here for an early refusal, and
+        # spend it only inside the per-tree lock, once a stale recipe is about to re-record
+        # (B91ec37faa1). A concurrent regeneration refuses the lock and re-records nothing, so
+        # the use stays available; the single use cannot cover two re-recordings.
         d = CN.check(log, canon, approval, cfg=cfg)
         if not d.ok:
             return O.refused("pins", d.message)
@@ -430,31 +438,43 @@ class _PendingSpend:
     actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
 
     stamp: dict
-    #: An operator-granted approval id to spend after the re-recording, re-validated with
-    #: ``canon`` ("" = a standing rule answered deferred, spent by ``PO.consume_policy``).
+    #: An operator-granted approval id spent INSIDE the per-tree lock once a stale recipe is
+    #: about to re-record, re-validated with ``canon`` ("" = a standing rule answered deferred,
+    #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
     spend: str = ""
     canon: Canon | None = None
 
 
+def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
+    """The `pins.regenerate` ``spend`` callback for pending ``spend``: spend the operator-granted
+    approval (one use, under the log lock) INSIDE the per-tree lock, once a stale recipe is about
+    to re-record. "" when it lands, else the refusal -- a run that reaches the lock after the
+    single use went somewhere else is refused before re-recording anything (B91ec37faa1)."""
+
+    def spend_once() -> str:
+        log, cfg, _st = _load(primary, agent)
+        spent = CN.spend(log, pending.canon, pending.spend, cfg=cfg)
+        return "" if spent.ok else spent.message
+
+    return spend_once
+
+
 def _spend_deferred(primary: Path, agent: str, pending: _PendingSpend, out: O.Outcome) -> None:
-    """Spend a validated pins approval only once a recipe has ACTUALLY re-recorded: a current
-    pin or a refused/failed recipe re-records nothing, so the single use stays available for the
-    retry (Bebbcb8261c). An operator-granted approval is spent the same way (B91ec37faa1); a
-    person's approval's spend in `operator_gate` is replaced by this deferred one exactly as the
-    standing rule's is."""
-    if not any(p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)):
+    """Spend a deferred standing-rule pins `stamp` only once a recipe has ACTUALLY re-recorded: a
+    current pin or a refused/failed recipe re-records nothing, so the single use stays available
+    for the retry (Bebbcb8261c)."""
+    if not pending.stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
         return
-    log, cfg, _st = _load(primary, agent)
-    if pending.spend:
-        CN.spend(log, pending.canon, pending.spend, cfg=cfg)
-    elif pending.stamp.get("deferred"):
-        PO.consume_policy(
-            log,
-            pending.stamp["ask"],
-            agent=log.agent_id,
-            verb=PO.PINS_VERB,
-            digest=pending.stamp["digest"],
-        )
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log,
+        pending.stamp["ask"],
+        agent=log.agent_id,
+        verb=PO.PINS_VERB,
+        digest=pending.stamp["digest"],
+    )
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:
