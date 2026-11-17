@@ -94,6 +94,34 @@ def release_text(out, a) -> str:
     )
 
 
+def pause_text(out, a) -> str:
+    d = out.data
+    if not d["paused"]:
+        return out.reason
+    n = d["committed_count"]
+    saved = f"{n} file(s) committed on {d['branch']}" if n else "nothing to commit"
+    left = (
+        f"\n  NOT committed ({d['uncommitted_count']} file(s)), still in {d['worktree']}: "
+        f"{', '.join(d['uncommitted'][:MAX_LISTED_FILES])}\n  why: {d['not_committed']}"
+        if d["not_committed"]
+        else ""
+    )
+    return (
+        f"paused {a['id']}: {saved}; the tree and branch are kept and the item is open{left}"
+        + waiting(d.get("woke", []), "woke:")
+        + wake_text(d.get("wake"))
+    )
+
+
+def stop_text(out, a) -> str:
+    d = out.data
+    if not d["actions"]:
+        return out.reason
+    return "\n".join(
+        f"{r['did']} {r['item']}" + (f": {r['why']}" if r["why"] else "") for r in d["actions"]
+    )
+
+
 def heartbeat_call(repo, a, agent, called_from=None, start=None):
     """`heartbeat`: renew from where the caller ACTUALLY stands, not from the primary its
     shell was redirected to because the tree is another identity's (`Ctx.called_from`). The
@@ -439,7 +467,9 @@ CLAIM_BODY = (
 def claim_body(out, a) -> Any:
     # `guidance` only when something governs the item: the body is what it was otherwise.
     extra = tuple(
-        k for k in ("guidance", "glob_warnings", "globs_from_bug", "bug") if out.data.get(k)
+        k
+        for k in ("guidance", "glob_warnings", "globs_from_bug", "bug", "paused")
+        if out.data.get(k)
     )
     return out.body(CLAIM_BODY + extra)
 
@@ -494,10 +524,16 @@ def claim_via_bug(repo, a: dict, agent: str, called_from=None):
     return out
 
 
+def _paused_note(paused: dict | None) -> str:
+    """What the agent that paused the item left for the claimant, "" when it paused nothing."""
+    return f"\n\n  paused by {paused['by']}, who left: {paused['note']}" if paused else ""
+
+
 def claim_text(out, a, ctx) -> str:
-    # a claim of a bug's fix task starts from how the bug was seen (DX-bug-repro-bundle)
+    # A claim of a bug's fix task already leads with its repro bundle in `out.data["guidance"]`
+    # (wired in `api/lifecycle/claim.py`, so MCP and --json claims carry it too: DX-bug-repro-gate-and-mcp).
     item = out.data["item"]  # `claim <bug id>` claims the bug's fix task
-    d = _api().knowledge.repro_lead(ctx.repo, out, ctx.log.read_all(), item).data
+    d = out.data
     msg = _claimed_line(item, d)
     for b in d.get("broke") or []:
         msg += (
@@ -558,7 +594,7 @@ def claim_text(out, a, ctx) -> str:
         msg += f"\n  {d['port_advice']}"
     if d.get("guidance"):
         msg += "\n\n" + d["guidance"].rstrip()
-    return msg
+    return msg + _paused_note(d.get("paused"))
 
 
 # -- complete --------------------------------------------------------------------------
@@ -806,6 +842,8 @@ def merge_notes(out, a, ctx) -> Iterator[str]:
         yield f"  ci on {d['base']}: {said}" + (
             f": {', '.join(ci['failed'])}" if ci.get("failed") else ""
         )
+        if ci.get("output_log"):
+            yield f"    full output: {ci['output_log']}"
         for bug in ci.get("bugs", []):
             task = ci.get("fix_tasks", {}).get(bug)
             yield f"    bug {bug} filed" + (f" ({task} is queued)" if task else "")

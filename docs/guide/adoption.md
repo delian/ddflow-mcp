@@ -17,7 +17,7 @@ Installing, Docker, wiring ddflow into an agent, adopting a project that already
 `uvx` fetches and runs the published package in an ephemeral environment on first use —
 no clone, no virtualenv, no `PYTHONPATH`, no install step for an operator to forget, and
 no vendored copy to drift from upstream. ddflow needs **two runtime dependencies**
-beyond `python3` and `git` (Jinja2 and tomlkit, both pure Python), which is what lets it install inside
+beyond `python3` and `git` (Jinja2, tomlkit and PyYAML, the last used only by the skills commands and imported lazily), which is what lets it install inside
 sandboxes, CI images and other tools' ephemeral containers.
 
 Then, from the agent, with no shell at all:

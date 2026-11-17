@@ -198,10 +198,12 @@ def test_the_tools_that_need_to_know_where_the_caller_stands_still_say_so():
         "ddflow_gate_run",
         "ddflow_gate_record",
         "ddflow_merge",
+        "ddflow_pause",
         "ddflow_precommit",
         "ddflow_remove",
         "ddflow_review",
         "ddflow_setup",
+        "ddflow_stop",
         "ddflow_tests",
     }
 

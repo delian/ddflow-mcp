@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/seen.py:_NAME_MAX" = 'characters of a reader name kept in its cursor file name (a file-name length bound; a longer or altered name gets a hash suffix)'

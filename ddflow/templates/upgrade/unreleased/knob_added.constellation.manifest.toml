@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "constellation.manifest"
+new = "\".ddflow/constellation.toml\""
+why = "The committed manifest of sibling projects (CN-manifest): one [[member]] each with name, remote, role and trust; the file stays inside the project."
+impact = "additive"

@@ -51,7 +51,13 @@ def test_schema_has_the_action_enum_and_the_union_of_the_members_arguments(famil
     action = schema["properties"]["action"]
     assert action["type"] == "string"
     assert action["enum"] == list(F.FAMILIES[family].actions())
-    union = {n for t in members.values() for n in TOOLS[t]["properties"]}
+    # D-mtd-narrow-families-test-edit: an optional argument of a rarely used tool is not listed
+    union = {
+        n
+        for t in members.values()
+        for n, (_kind, _text, req) in TOOLS[t]["properties"].items()
+        if not FS.unlisted_arg(t, n, req)
+    }
     if "action" in union:
         union = (union - {"action"}) | {"op"}
     union |= {"as_agent"} if any(not TOOLS[t].get("identify") for t in members.values()) else set()
@@ -172,7 +178,9 @@ def test_the_whole_families_surface_is_much_smaller_than_the_flat_one():
     # description clause and enum value; the list measures 56,774 with them.
     # 59_000 (raised, B92ab2d8f54): the view family grew again (ddflow_perf joined);
     # the list measures 58,178 on main.
-    assert fams + singles < 59_000
+    # 60_000 (raised, CO-phase-close): ddflow_phase_close gained --base and --dry-run args
+    # (the worked door); the list measures 59,232 with them.
+    assert fams + singles < 60_000
 
 
 def _flat(tool):

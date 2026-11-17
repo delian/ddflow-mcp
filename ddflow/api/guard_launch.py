@@ -18,32 +18,41 @@ from ..services import install_info as I
 
 
 def _deliberate_outside_launch(foreign: I.ForeignLaunch) -> bool:
-    """A launcher put the tree on PYTHONPATH itself and the caller stands outside this
-    checkout's family: the code was chosen on purpose and no lane of this checkout is running
-    it by accident (a test's sandbox runs the tree under test from its own temp repository).
+    """A launcher put the tree on PYTHONPATH (or named it ``DDFLOW_LAUNCH_ROOT``) itself and
+    the caller stands outside this checkout's family: the code was chosen on purpose and no
+    lane of this checkout is running it by accident (a test's sandbox runs the tree under test
+    from its own temp repository).
 
     Both halves are needed. A tree that came through the shared editable install is the
     redirect this guard exists for, and a caller inside the checkout (the primary, any lane)
     running another lane's tree by PYTHONPATH is still running another lane's code.
     """
     try:
-        return I.named_on_pythonpath(foreign.worktree) and not I.in_checkout_family(
-            Path.cwd(), foreign.primary
-        )
+        named = I.named_on_pythonpath(foreign.worktree) or I.named_launch_root(foreign.worktree)
+        return named and not I.in_checkout_family(Path.cwd(), foreign.primary)
     except OSError:
         return False
 
 
 def _callers_own_tree(foreign: I.ForeignLaunch) -> bool:
     """The import root is the caller's OWN worktree: the very tree this code came from is
-    legitimate, not foreign. ``None``/unidentifiable answers False — an import that IS from
-    a linked worktree while the caller's tree cannot be told apart is not evidence it is the
-    caller's own, so it stays foreign (it is refused, not excused)."""
+    legitimate, not foreign. Identified by the linked worktree the caller stands in
+    (``W.current``), which names a tree only when it sits on a branch. A DETACHED tree the
+    caller stands IN is still their own — ``W.current`` reports it as "no adoptable worktree"
+    because it has no branch to merge later, not because it is foreign — so the same
+    membership is then read from the resolved ancestor chain, with no ``git`` round-trip, the
+    one case the branch-requiring check cannot see (B8f627bb7fa). An import from a linked
+    worktree while the caller's tree still cannot be told apart stays foreign (refused, not
+    excused)."""
     try:
         own = W.current(Path.cwd())
     except Exception:
-        return False
-    return own is not None and own.path.resolve() == foreign.worktree.resolve()
+        own = None
+    if own is not None:
+        return own.path.resolve() == foreign.worktree.resolve()
+    here = Path.cwd().resolve()
+    want = foreign.worktree.resolve()
+    return any(d == want for d in (here, *here.parents))
 
 
 def would_run(foreign: I.ForeignLaunch) -> bool:

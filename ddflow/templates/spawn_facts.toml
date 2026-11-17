@@ -1,0 +1,73 @@
+# What `ddflow spawn --plan` knows about starting a worker beyond a harness descriptor
+# (ddflow/harnesses/<id>.toml). A descriptor with a [headless] section WINS: its argv, model flag,
+# effort flag, output format and autonomy profiles are used as they are (claude and kilo have them
+# since XA-headless-facts). This file only supplies what a descriptor has no field for yet -- a
+# budget flag, a cwd flag, the effort values, the native subagent call -- and is the whole answer
+# for a harness whose descriptor has no [headless]. A harness in neither is planned as a printed
+# manual brief, never guessed.
+#
+# Every entry cites where it was read. Nothing was run beyond `--version` and `--help`.
+# An argv word `{binary}` is the worker's executable and `{brief}` the task text; every other
+# word is literal. A flag a harness lacks is simply absent: the plan then refuses or lists the
+# request as unverified, it does not invent one.
+
+[harness.claude]
+binary = "claude"
+argv = ["{binary}", "-p", "{brief}", "--output-format", "json"]
+model_flag = "--model"
+effort_flag = "--effort"
+effort_values = ["low", "medium", "high", "xhigh", "max"]
+budget_flag = "--max-budget-usd"
+cwd = "process"
+status = "verified"
+source = "claude --help, Claude Code 2.1.323"
+read = "2026-11-14"
+unverified = [
+  "--max-turns: not listed by `claude --help` 2.1.323, so no turn cap is passed",
+]
+
+[harness.claude.permissions]
+acceptEdits = ["--permission-mode", "acceptEdits"]
+auto = ["--permission-mode", "auto"]
+bypassPermissions = ["--permission-mode", "bypassPermissions"]
+manual = ["--permission-mode", "manual"]
+dontAsk = ["--permission-mode", "dontAsk"]
+plan = ["--permission-mode", "plan"]
+
+[harness.claude.permission_notes]
+bypassPermissions = "skips every permission check (claude --help recommends sandboxes only)"
+
+# The caller's own subagent call, for a caller of the same harness: ddflow cannot make the call, it
+# prints the arguments. A native call cannot set effort, a permissions profile or a budget per call,
+# so a request for one of those moves the plan to the process route.
+[harness.claude.native]
+tool = "Agent"
+status = "documented"
+source = "ddflow/harnesses/claude.toml [orchestration].dispatch, R-spawn"
+unverified_args = ["subagent_type"]
+[harness.claude.native.arguments]
+subagent_type = "general-purpose"
+isolation = "worktree"
+run_in_background = true
+
+[harness.kilo]
+binary = "kilo"
+argv = ["{binary}", "run", "{brief}", "--format", "json"]
+model_flag = "--model"
+model_format = "provider/model"
+effort_flag = "--variant"
+effort_values = []
+cwd_flag = "--dir"
+cwd = "flag"
+status = "verified"
+source = "kilo run --help, 7.8.27"
+read = "2026-11-14"
+unverified = [
+  "kilo run has no budget flag: a cost cap is not enforced by the process",
+]
+
+[harness.kilo.permissions]
+auto = ["--auto"]
+
+[harness.kilo.permission_notes]
+auto = "auto-approves every permission not explicitly denied (dangerous, per kilo run --help)"

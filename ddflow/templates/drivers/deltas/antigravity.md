@@ -25,3 +25,6 @@ Written automatically into `.agents/mcp_config.json`, the workspace-local config
 
 Documented per-server keys are `command`, `args`, `env` and `cwd`. Remote transports need
 `serverUrl` — the legacy `url` / `httpUrl` keys are not supported.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

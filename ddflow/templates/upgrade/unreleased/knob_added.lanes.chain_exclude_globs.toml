@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_exclude_globs"
+new = '[]'
+why = "AD-lane-chain-model: globs that never join two items into one lane chain, besides [lease] shared_globs."
+impact = "additive"

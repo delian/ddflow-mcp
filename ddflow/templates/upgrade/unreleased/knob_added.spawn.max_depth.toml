@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.max_depth"
+new = "1"
+why = "Deepest chain of spawns; a worker at the cap may not spawn. (XA-spawn-plan)"
+effect = "Additive: `ddflow spawn --plan` is new and reads this knob; nothing else changes."
+impact = "additive"

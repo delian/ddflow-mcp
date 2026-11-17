@@ -24,3 +24,6 @@ which is ZCode's native shape:
 
 ZCode also accepts the industry-standard `.agents/mcp.json` with a top-level
 `mcpServers`. The native file is the one that binds, so that is the one written.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

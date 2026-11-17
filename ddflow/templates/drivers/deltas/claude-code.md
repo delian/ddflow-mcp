@@ -72,3 +72,6 @@ Register the MCP server in `.mcp.json`:
     "command": "python3", "args": ["-m", "ddflow", "--repo", ".", "mcp"],
     "env": { "PYTHONPATH": "vendor/ddflow" } } } }
 ```
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

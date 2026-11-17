@@ -24,3 +24,6 @@ Only the items below differ.
 servers added by URL**, not local stdio processes. ddflow's server is stdio, so on Replit
 the practical route is the **CLI**: `ddflow brief`, `ddflow next`, `ddflow claim`, which
 needs no MCP client at all.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

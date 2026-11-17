@@ -45,6 +45,9 @@ def _item_tree(repo: Path, item: str) -> Path:
 def _setup(repo: Path, old: str) -> Path:
     """`repo` with `unit_tests = old` committed and T1 claimed into its own worktree."""
     run_cli(repo, "init")
+    # The drift is what a branch that was NOT brought up to date meets: with auto-sync (the
+    # default) the lane would take main in before the gate and have none (GM-auto-sync-main).
+    run_cli(repo, "config", "--local", "--set", "worktree.auto_sync", "false")
     _commit_gates(repo, old, "gate config")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
     code, out, err = run_cli(repo, "claim", "T1", agent="worker")
@@ -190,6 +193,7 @@ def test_a_branch_with_its_own_gate_edit_is_still_behind_a_base_change(repo):
 def test_drift_is_found_in_config_toml_too(repo):
     """The live case: main's `[gate.unit_tests]` lives in `.ddflow/config.toml`."""
     run_cli(repo, "init")
+    run_cli(repo, "config", "--local", "--set", "worktree.auto_sync", "false")  # see `_setup`
     cfg = repo / ".ddflow" / "config.toml"
     cfg.write_text(cfg.read_text() + '\n[gate.unit_tests]\ncommand = "true"\n')
     _git(repo, "add", "-A")

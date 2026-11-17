@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.suite_scope"
+new = "\"auto\""
+why = "Each ci/unit_tests suite runs in a transient systemd user scope (a cgroup) with a hard wall-clock cap and kill-on-owner-exit where systemd-run is usable, and the process-group watcher otherwise (DX-ci-suite-cgroup-scope)."
+impact = "additive"

@@ -21,6 +21,7 @@ interpreter that has none.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -29,8 +30,10 @@ from typing import Any
 from ..config import Config
 from ..core import progress as PR
 from ..core.model import State, fold
+from ..infra import fsio
 from ..infra.log import EventLog
 from ..services import adopt as AD
+from ..services import agentdetect as AG
 from ..services import companions as CO
 from ..services import gates as GA
 from ..services import importer as IM
@@ -65,6 +68,42 @@ def profile_inputs(repo: Path, client_info: dict[str, Any]) -> tuple[int, tuple[
         cfg.mcp.profile_lean_budget_tokens,
         cfg.mcp.profile_mid_budget_tokens,
     )
+
+
+def record_client(repo: Path, info: dict[str, Any], caps: dict[str, Any]) -> None:
+    """Append the connecting client (name, version, capabilities) to `.ddflow/local/mcp_clients.jsonl`
+    once per distinct row, for lifecycle detection (P-agent-lifecycle.detect). Best effort."""
+    name = str(info.get("name", ""))[:200]
+    if not name or not (repo / ".ddflow").is_dir():  # a handshake adopts nothing
+        return
+    row = {
+        "name": name,
+        "version": str(info.get("version", ""))[:200],
+        "capabilities": {k: caps[k] for k in sorted(caps)},
+    }
+    path = repo / ".ddflow" / "local" / "mcp_clients.jsonl"
+    line = json.dumps(row, sort_keys=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with fsio.file_lock(fsio.lock_path_for(path), 5.0):  # check-then-append is one step
+        if not path.exists() or line not in path.read_text(encoding="utf-8").splitlines():
+            fsio.append_line(path, line)
+    observe_agent(repo, info)
+
+
+def observe_agent(repo: Path, info: dict[str, Any]) -> AG.Detection | None:
+    """Resolve which agent connected (clientInfo, environment markers, process ancestry) and record
+    it once as an observation in `.ddflow/local/agents_seen.jsonl` (`[agents].detect`). Never proof of
+    onboarding. None when off."""
+    cfg = Config.load(repo)  # the caller (`_learn_client`) never lets a failure out
+    if not cfg.agents.detect:
+        return None
+    det = AG.resolve(
+        client=info,
+        environ=os.environ,
+        processes=AG.ancestry_names(os.getppid(), cfg.agents.detect_process_depth),
+    )
+    AG.observe(repo, det, max_rows=cfg.agents.detect_max_rows)
+    return det
 
 
 def prompt_commands(repo: Path) -> dict[str, tuple[str, str, list[str]]]:

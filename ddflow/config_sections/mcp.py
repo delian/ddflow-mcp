@@ -16,11 +16,36 @@ MCP_TOOL_TIERS = ("core", "standard", "all")
 
 #: What `[mcp].tools` accepts: the profiles of `surfaces/tools/profiles.py` (`auto` is the lean
 #: core unless the client table names another) and the flat tiers above.
-MCP_TOOL_CHOICES = ("auto", "lean", "families", "hot+families", *MCP_TOOL_TIERS)
+MCP_TOOL_CHOICES = ("auto", "lean", "families", "hot+families", *MCP_TOOL_TIERS, "full")
+#: The default of `[mcp].rare_tools`: the tools an agent's daily loop never reaches, measured
+#: (MTD-move-rare-tools-out-of-default: one MCP call (metrics) of 5,826 in 1,335 Claude Code transcripts and, by
+#: the CLI, a handful to a few hundred against thousands for the loop's own verbs). The first three
+#: are 7 KB of the flat list on their own.
+MCP_RARE_TOOLS = (
+    "ddflow_hooks",
+    "ddflow_metrics",
+    "ddflow_perf",
+    "ddflow_vigil",
+    "ddflow_digest",
+    "ddflow_dispatch",
+    "ddflow_restart",
+    "ddflow_kill",
+    "ddflow_bug_duplicate",
+    "ddflow_paths",
+    "ddflow_archdeps",
+    "ddflow_constellation",
+    "ddflow_watch",
+    "ddflow_render",
+    "ddflow_correct",
+)
+#: A tool name of `[mcp].rare_tools`, with or without the `ddflow_` prefix.
+_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: `[mcp].next_hints`: how many next-step hints a state-changing result may carry.
 MCP_NEXT_HINTS = ("off", "on", "1", "2", "3")
 #: `[mcp].output_schemas`.
 MCP_OUTPUT_SCHEMAS = ("off", "on")
+#: `[mcp].tasks`.
+MCP_TASKS = ("off", "auto")
 #: `[mcp].on_upgrade`.
 MCP_ON_UPGRADE = ("notify", "reexec", "off")
 #: A lane name of `[mcp].lane_tools` becomes part of a file name: no separators, and it starts
@@ -58,6 +83,20 @@ def _lane_tools_problem(v: object) -> str:
     return ""
 
 
+def _positive(v: object) -> str:
+    """The `check` of a knob that is a finite number above 0."""
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < float("inf")
+    return "" if ok else "must be a finite number above 0"
+
+
+def _rare_tools_problem(v: object) -> str:
+    """The `check` of `[mcp].rare_tools`: empty when it is a list of tool names."""
+    if not isinstance(v, list):
+        return "must be a list of tool names"
+    bad = [n for n in v if not isinstance(n, str) or not _TOOL_NAME.fullmatch(n.strip().lower())]
+    return f"not a tool name: {bad[0]!r}" if bad else ""
+
+
 @declare("mcp")
 @dataclass
 class McpConfig:
@@ -65,9 +104,15 @@ class McpConfig:
 
     tools: str = knob(
         "auto",
-        doc="Which tools `tools/list` advertises. `auto` (default) is `lean`, the 9 hot single tools plus the gate, bug, session, task, view and memory families (15 tools, about 30 KB), unless the client table names another profile for the connecting client. `families` is every family (24 tools), `hot+families` adds the 12 most-called direct tools (36). A family is ONE tool with an `action` (`ddflow_gate` with `action=record`); nothing is removed by a profile: every tool, every family action and every old tool name stays callable, and `ddflow_help` names what a profile hides. The flat tiers: `core` (the ~30 tools of the daily loop: brief, next, claim, gates, complete, merge, recall, bugs, lessons, decisions, sessions, setup, help), `standard` (core plus the commonly used rest) or `all` (every tool). A tool outside the tier is NOT removed: it stays callable by name, and `ddflow_help` and the connection instructions name what the tier hides. Read once at server start, so change it and restart the server; `listChanged` stays false. Set it to cut the ~90 KB tool list a client without deferred tool search pays in context every session (core is under 40 KB). A newer release's tier in a config file is tolerated (see below).",
+        doc="Which tools `tools/list` advertises. `auto` (default) is `lean`, the 9 hot single tools plus the gate, bug, session, task, view and memory families (15 tools, about 30 KB), unless the client table names another profile for the connecting client. `families` is every family (24 tools), `hot+families` adds the 12 most-called direct tools (36). A family is ONE tool with an `action` (`ddflow_gate` with `action=record`); nothing is removed by a profile: every tool, every family action and every old tool name stays callable, and `ddflow_help` names what a profile hides. The flat tiers: `core` (the ~30 tools of the daily loop: brief, next, claim, gates, complete, merge, recall, bugs, lessons, decisions, sessions, setup, help), `standard` (core plus the commonly used rest) `all` (every tool except the rarely used ones, `[mcp].rare_tools`) or `full` (every tool, the rarely used ones included). A tool outside the tier is NOT removed: it stays callable by name, and `ddflow_help` and the connection instructions name what the tier hides. Read once at server start, so change it and restart the server; `listChanged` stays false. Set it to cut the ~90 KB tool list a client without deferred tool search pays in context every session (core is under 40 KB). A newer release's tier in a config file is tolerated (see below).",
         choices=MCP_TOOL_CHOICES,
-        strictest=("all", "no safety dimension; every tool advertised, as without the knob"),
+        strictest=("full", "no safety dimension; every tool advertised, as without the knob"),
+    )
+
+    rare_tools: list[str] = knob(
+        factory=lambda: list(MCP_RARE_TOOLS),
+        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
+        check=_rare_tools_problem,
     )
 
     worker_tools: str = knob(
@@ -111,6 +156,31 @@ class McpConfig:
         strictest=("off", "no safety dimension; the unchanged result"),
     )
 
+    tasks: str = knob(
+        "off",
+        doc='Whether a long operation (`ddflow_gate_run`, `ddflow_review`, `ddflow_job_run`) is answered with an MCP Task (extension `io.modelcontextprotocol/tasks`, stable at protocol revision 2026-07-28) instead of blocking: `resultType: "task"` with a `taskId`, `pollIntervalMs` and `ttlMs`, which the client polls with `tasks/get` and stops with `tasks/cancel`. `off` (default, r-safe-by-default: nothing changes until you choose): no task is ever returned and the server does not advertise the extension. `auto`: a task is returned ONLY to a client that declared the extension in the `_meta` of that very request on a 2026-07-28 connection; every other client, and every older revision, gets the plain result as before. The task id is the id of a detached ddflow job, so it survives a client reconnect and a server restart. Read per call.',
+        choices=MCP_TASKS,
+        strictest=("off", "no task is returned; the plain blocking result, as before"),
+    )
+
+    task_ttl_s: int = knob(
+        3600,
+        doc="How long, in seconds, a task id stays answerable by `tasks/get` (reported as `ttlMs`); past it the id is unknown. The job and its log stay in the event log and `ddflow job list`. Read per call.",
+        check=int_at_least(1),
+    )
+
+    task_poll_ms: int = knob(
+        2000,
+        doc="The `pollIntervalMs` a task asks its client to wait between `tasks/get` calls, in milliseconds. Read per call.",
+        check=int_at_least(100),
+    )
+
+    task_max: int = knob(
+        4,
+        doc="At most this many tasks still running per project at once; the next long call is answered with a plain error naming the cap rather than a task (r-bounded-everything). Read per call.",
+        check=int_at_least(1),
+    )
+
     on_upgrade: str = knob(
         "notify",
         doc="What a running MCP server does once ddflow was upgraded under it (the installed package, or this project's log, is newer than the code the server imported). `notify` (default): a write the old code would refuse on version skew is answered with the one fix instead (reconnect the MCP server), flagged `restart_required` in the result meta, and every other call carries a one-line note; reads keep working. `reexec`: after answering the current call, once no other request is in flight or waiting, the server replaces itself with the installed code on the same stdio (same protocol, client and declared identity), so the next call just works; with no newer installed package (a restart would change nothing) it behaves as `notify`. `off`: no check, the skew refusal is shown as it is. Checked on a call at most once per `stale_check_every_s`, and on every skew refusal. Unlike `tools`, read per call, so a change applies to a running server.",
@@ -141,4 +211,59 @@ class McpConfig:
             if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
             else "must be a number, 0 or more, and finite"
         ),
+    )
+
+    shim_restart_max: int = knob(
+        3,
+        doc="How many times the `ddflow-mcp` shim restarts its worker within `shim_restart_window_s` after it stopped (the first start is not counted). Past it, calls get a typed `worker_unavailable` error instead of another start, and the connection stays up; the budget refills as the window passes. 0 never restarts a stopped worker. The shim reads it from the interface snapshot the worker writes (ceiling 20).",
+        check=int_at_least(0),
+    )
+    shim_restart_window_s: float = knob(
+        60.0,
+        doc="The window, in seconds, over which `shim_restart_max` counts worker starts (ceiling 3600). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_hello_timeout_s: float = knob(
+        30.0,
+        doc="Seconds the shim waits for a started worker's hello before it kills it and answers the call with a typed `worker_unavailable` error, and also the longest a write to a worker may stay blocked (a worker that stops reading its stdin that long is killed; the worker reads in its own thread, so a long tool never blocks it) (ceiling 300, floor 0.1). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_drain_timeout_s: float = knob(
+        30.0,
+        doc="Seconds the shim lets a worker finish its calls and drain when the client disconnects, before it kills the worker and answers what was in flight with a typed `worker_lost` error (ceiling 600). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_max_line_bytes: int = knob(
+        16777216,
+        doc="The longest line, in bytes, the shim accepts from the client or from a worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole with a JSON-RPC error; a worker line over it stops that worker. Read by the shim from the interface snapshot.",
+        check=int_at_least(1024),
+    )
+    announce_list_changed: bool = knob(
+        True,
+        doc="Announce a changed interface to the client after the shim swaps its worker for one with a different interface digest (SU-announce). The worker then declares `listChanged` true for tools and prompts; the shim sends `notifications/tools/list_changed` (and `prompts/list_changed`, best effort) on the legacy revisions, serves `subscriptions/listen` on 2026-07-28 and sends only the types the client asked for, and a client known to ignore it gets the restart notice instead (hard upgrade). Bursts are debounced (Cline 300 ms/2 s, opencode 100 ms). false: nothing is announced and `listChanged` stays false. Read by the shim from the interface snapshot, once per connection.",
+    )
+    tools_list_ttl_ms: int = knob(
+        30000,
+        doc="The `ttlMs` of a 2026-07-28 `tools/list` result from a worker behind the shim, in milliseconds, replacing the fixed one hour so a client's cached list converges after an upgrade; the result also carries the interface digest in `_meta['ddflow/interfaceDigest']`. 0 means do not cache. Has no effect when `announce_list_changed` is false (the fixed hour stays).",
+        check=int_at_least(0),
+    )
+    observe_timeout_s: float = knob(
+        10.0,
+        doc="Seconds after an announced `list_changed` within which a `tools/list` from the same client counts as honouring it (one re-fetch = honours, recorded as observed); silence past it is one silent notification (ceiling 300, floor 0.05). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    observe_silent_sessions: int = knob(
+        2,
+        doc="How many silent notifications in DIFFERENT sessions make a client count as ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch overrides it. A verified or source row of the client table is never overwritten by silence. Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
+    )
+    observe_cache_rows: int = knob(
+        64,
+        doc="The most clients the observation cache `.ddflow/local/mcp-clients.json` remembers (ceiling 1024; the oldest rows are dropped past it). The cache holds, per client name and version, what was learned of its `list_changed` handling (honours, ignores, probe-silent) and the random ids of the sessions that were notified in silence, so that two silent sessions can be told apart across restarts. Names, versions and counters only; git-ignored. 0 keeps nothing on disk: the shim then only counts the sessions of its own process, so a client can never be learned to ignore. A file over 256 KiB, unreadable or of the wrong shape is ignored. Read by the shim from the interface snapshot.",
+        check=int_at_least(0),
+    )
+    observe_cache_days: int = knob(
+        90,
+        doc="Days a client's row stays in the observation cache after it was last written (ceiling 3650, floor 1); a row older than this is dropped, so a client that changed is learned afresh. Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
     )
