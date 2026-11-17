@@ -61,6 +61,13 @@ from .mcp_wire import (  # noqa: F401 -- the wire framing, re-exported; mcp_clie
 )
 from .ports import port
 
+#: Method names of the MCP requests the server answers by name: the one home of the literals
+#: (the interface census counts a hand-written method name anywhere else).
+TOOLS_CALL = "tools/call"
+TASKS_GET = "tasks/get"
+TASKS_UPDATE = "tasks/update"
+TASKS_CANCEL = "tasks/cancel"
+
 # -- the server side ---------------------------------------------------------------------
 
 

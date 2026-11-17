@@ -31,6 +31,11 @@ pair_max_attempts = 5
 capability_verbs = {read = ["help", "brief", "next", "status", "show", "board", "progress", "history", "list", "search", "recall", "similar", "gate status", "gate list", "decision list", "decision show", "decision search", "decision applicable", "rule list", "rule show", "rule search", "lesson search", "memory list", "version show", "flow show", "job list"], claim = ["claim", "heartbeat", "release", "wait", "gate record", "gate run", "merge", "complete"], note = ["session note", "session message", "bug found"], start_lane = [], approve_marked = []}
 require_operator_token = false
 
+[agents]
+detect = true
+detect_max_rows = 200
+detect_process_depth = 6
+
 [approvals]
 use_ttl_s = 3600
 auto_request = true
@@ -54,6 +59,8 @@ require_approval = []
 keep = 14
 source = "recorded"
 measure = "auto"
+single_flight = "on"
+max_behind = 150
 
 [bugs]
 file_task = true
@@ -79,6 +86,13 @@ max_missed = 1
 every_days = []
 recall_recheck_s = 1800
 recall_recheck_max = 3
+
+[changes]
+enabled = true
+min_interval_s = 60
+brief_max_lines = 5
+hook_max_tokens = 200
+inject_binding_only = true
 
 [chore]
 globs = [".ddflow/rules/**", ".mailmap", "DDFLOW.md", "docs/ddflow/decisions/**", "docs/ddflow/QUEUE.md", "docs/ddflow/LESSONS.md", "docs/ddflow/LESSONS-SUMMARY.md"]
@@ -108,6 +122,7 @@ suite_queue_grace_s = 120
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
+suite_scope = "auto"
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -295,6 +310,13 @@ reject_breaker = 3
 ttl_s = 86400
 kinds = ["fix", "gate_fix", "refactor", "doc"]
 
+[handoff_pack]
+max_rows = 10
+note_chars = 300
+sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "reports", "preferences", "machine", "risks"]
+preference_tag = "preference"
+record_directives = true
+
 [health]
 mode = "propose"
 stall_s = 3600
@@ -370,6 +392,8 @@ fleet_max_rows = 18
 fleet_items = 5
 fleet_failed_patterns = ["\\b429\\b", "rate.?limit", "spend.?limit", "quota", "overloaded", "context (window|length|exhaust)", "max.?tokens", "crash", "\\bOOM\\b"]
 fleet_reason_chars = 120
+end_record = true
+end_model_patterns = ["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]
 watch_interval_s = 5
 advise_max = 10
 idle_s = 1800
@@ -406,6 +430,9 @@ wait_queue = false
 idle_max_s = 900
 hold_max_s = 3600
 release_at_merge = true
+pause_commit_message = "wip {item}"
+pause_brief_items = 5
+pause_listed_files = 50
 break_on_timeout = false
 reconcile_tests = "affected"
 inbox_max_chars = 2000
@@ -436,6 +463,8 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+acquire = "declared"
+hot_files = []
 undeclared_write = "warn"
 suggest_globs = true
 suggest_history = 30
@@ -491,6 +520,10 @@ profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
 next_hints = "off"
+tasks = "off"
+task_ttl_s = 3600
+task_poll_ms = 2000
+task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
@@ -500,6 +533,12 @@ shim_restart_window_s = 60.0
 shim_hello_timeout_s = 30.0
 shim_drain_timeout_s = 30.0
 shim_max_line_bytes = 16777216
+announce_list_changed = true
+tools_list_ttl_ms = 30000
+observe_timeout_s = 10.0
+observe_silent_sessions = 2
+observe_cache_rows = 64
+observe_cache_days = 90
 
 [memory]
 max_chars = 280
@@ -538,6 +577,10 @@ lock_falsifier_conflict_pct = 5
 lock_falsifier_red_main_pct = 10
 lock_revert_key = "locks.mode"
 lock_revert_value = "strict"
+contention_threshold = 3
+contention_backoff_min_s = 7200
+contention_backoff_max_s = 604800
+contention_phase = "B-hot-files"
 
 [naming]
 template = "{role}-{family}-{host}-{rand}"
@@ -653,6 +696,7 @@ agent_report = ""
 
 [quality]
 max_file_bytes = 30000
+default_toml_max_bytes = 40000
 
 [quota]
 stale_after_s = 900
@@ -681,6 +725,17 @@ correct_digest_old = false
 correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
+
+[regen]
+conflict_class = "report"
+recipe_classes = []
+stale_status = "warn"
+main_red_exempt = false
+auto_commit = "off"
+data_only = "additions"
+max_regens_per_day = 10
+max_regens_per_sha = 1
+max_diff_lines = 2000
 
 [reinstruct]
 enabled = true
@@ -733,6 +788,12 @@ max_rules = 200
 max_size_bytes = 50000
 tags_allowed = []
 scopes_allowed = ["project", "phase", "task"]
+
+[safeguards]
+default_trigger = "session_start"
+max_text_chars = 600
+door_max_chars = 2000
+agent_actions = ["inject", "consult", "require_ack"]
 
 [schedule]
 parallel = "auto"
@@ -834,6 +895,10 @@ bandit_command = "bandit -q -ll"
 test_command = "python -m pytest -q -x"
 
 [spawn]
+enabled = false
+max_total_budget_usd = 20.0
+kill_file = ".ddflow/local/spawn.off"
+event_log_bytes = 1000000
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_depth = 1
@@ -955,6 +1020,15 @@ test_cmd = ""
 [wait]
 max_call_seconds = 240
 
+[wake]
+sink = ""
+inbox_agent = ""
+command = ""
+command_timeout_s = 30.0
+steer = ""
+max_payload_chars = 2000
+subscriptions = {}
+
 [waves]
 auto_stamp = true
 
@@ -972,6 +1046,10 @@ stash_retries = 4
 stash_retry_pause_s = 0.25
 max_parallel = 0
 sync_before_start = true
+auto_sync = true
+auto_sync_when = "both"
+auto_sync_strategy = "merge"
+auto_sync_refuse_on_conflict = true
 adopt_existing = true
 local_files = []
 behind_ignore_globs = [".ddflow/"]

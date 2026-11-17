@@ -24,9 +24,16 @@ writes and the instant the suite compares agree without any clock discipline bet
 
 from __future__ import annotations
 
-import os
 import threading
-import time
+from pathlib import Path
+
+from ...adapters import env as ENV
+from ...adapters import proc as PROC
+from ...adapters.clock import DEFAULT as CLOCK
+
+#: The hooks pytest calls by name when this module is loaded with `-p`: nothing in ddflow calls
+#: them, so the unreferenced-function census reads them here.
+__all__ = ("pytest_configure", "pytest_unconfigure")
 
 #: The pid of the `ddflow ci run` process that owns the suite.
 OWNER_PID_VAR = "DDFLOW_CI_OWNER_PID"
@@ -47,7 +54,7 @@ def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
     (the `ddflow ci run` that hands the deadline over is the owner). ``repr`` of the float keeps
     the value exact across the process boundary."""
     return {
-        OWNER_PID_VAR: str(os.getpid() if owner_pid is None else owner_pid),
+        OWNER_PID_VAR: str(PROC.current_pid() if owner_pid is None else owner_pid),
         DEADLINE_VAR: repr(float(deadline)),
     }
 
@@ -58,12 +65,8 @@ def pid_alive(pid: int) -> bool:
     exited and awaits reaping -- is GONE, so its /proc state is read, not just its entry."""
     if pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, OverflowError):
+    if not PROC.pid_exists(pid):
         return False
-    except PermissionError:
-        return True  # exists but hidden: not killable, and whether it is a zombie is untold
     return not _is_zombie(pid)
 
 
@@ -71,8 +74,8 @@ def _is_zombie(pid: int) -> bool:
     """Whether ``pid``'s /proc state is ``Z`` (exited, un-reaped): ``kill(pid, 0)`` still sees
     its entry, but the owner is gone. Without /proc (not Linux) it cannot be told: not a zombie."""
     try:
-        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
-            state = fh.read().rsplit(")", 1)[-1].split()[0]
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        state = stat.rsplit(")", 1)[-1].split()[0]
     except (OSError, IndexError):
         return False
     return state == "Z"
@@ -80,7 +83,7 @@ def _is_zombie(pid: int) -> bool:
 
 def deadline_passed(deadline: float, now: float | None = None) -> bool:
     """Whether the run's overall deadline has passed at ``now`` (default the monotonic now)."""
-    return (time.monotonic() if now is None else now) >= float(deadline)
+    return (CLOCK.monotonic() if now is None else now) >= float(deadline)
 
 
 def abort_reason(owner_pid: int, deadline: float, now: float | None = None) -> str:
@@ -116,7 +119,7 @@ def _save_stderr() -> int | None:
     simply not written then, the exit code still ends the run. Deferred from import time so a
     suite loaded with fd 2 closed imports clean (pytest's own capture `dup2`s onto fd 2 and runs)."""
     try:
-        return os.dup(2)
+        return PROC.duplicate_fd(2)
     except OSError:
         return None
 
@@ -131,17 +134,17 @@ def _abort(reason: str) -> None:
     fd = _state["stderr_fd"]
     if fd is not None:
         try:
-            os.write(fd, f"ddflow: {reason}\n".encode())
+            PROC.write_fd(fd, f"ddflow: {reason}\n".encode())
         except OSError:
             pass
-    os._exit(1)
+    PROC.hard_exit(1)
 
 
 def _handoff() -> _Watchdog | None:
     """The watchdog the environment arms, or None: absent or unparseable is NOT an error, it is a
     run ddflow did not hand this suite, and the suite goes unwatched rather than crash."""
-    raw_pid = os.environ.get(OWNER_PID_VAR)
-    raw_deadline = os.environ.get(DEADLINE_VAR)
+    raw_pid = ENV.DEFAULT.get(OWNER_PID_VAR)
+    raw_deadline = ENV.DEFAULT.get(DEADLINE_VAR)
     if raw_pid is None or raw_deadline is None:
         return None
     try:

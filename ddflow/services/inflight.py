@@ -22,15 +22,15 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
-import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters import entropy as ENTROPY
 from ..adapters import git as G
+from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import fsio
 from ..infra import worktree as W
@@ -50,7 +50,7 @@ def registry_dir(cwd: Path) -> Path:
 
 def _read(path: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads(path.read_text("utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -131,11 +131,17 @@ def _takeable(res: dict[str, Any] | None, key: str, seen_token: str, arrival: fl
 def _become_owner(d: Path, key: str, who: str) -> str:
     """Mark ``key`` as run by this process (the lock is held): clear any result of an earlier run
     and write who runs it. Returns the token that ties the coming result to this run."""
-    token = uuid.uuid4().hex
+    token = ENTROPY.DEFAULT.uuid4().replace("-", "")
     with contextlib.suppress(OSError):
         (d / f"{key}.result.json").unlink(missing_ok=True)
     with contextlib.suppress(OSError, ValueError):
-        row = {"key": key, "token": token, "pid": os.getpid(), "who": who, "started": CLOCK.wall()}
+        row = {
+            "key": key,
+            "token": token,
+            "pid": PROC.current_pid(),
+            "who": who,
+            "started": CLOCK.wall(),
+        }
         fsio.replace_text(d / f"{key}.json", json.dumps(row), fsync=False)
     return token
 

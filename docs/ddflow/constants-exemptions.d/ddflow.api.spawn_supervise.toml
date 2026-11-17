@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/spawn_supervise.py:EXIT_POLL_S" = "XA-spawn-run: the interval of a poll for an agent's exit after its stream ended; the wait it is bounded by is lanes.stop_grace_s"

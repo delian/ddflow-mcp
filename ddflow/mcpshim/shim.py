@@ -33,8 +33,10 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from . import announce as A
 from . import proto as WP
 from . import snapshot as S
+from . import swap as SW
 from .child import Worker
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
 from .wire import (  # noqa: F401
@@ -148,7 +150,7 @@ class Shim:
         if msg is None:
             return
         try:
-            self.route(msg)
+            A.of(self).intercept(msg) or self.route(msg)  # (a listen is answered there)
         except Exception as exc:  # the caller is owed an answer: say what kind, never what
             log(f"internal error ({type(exc).__name__})")
             if "id" in msg:
@@ -302,11 +304,13 @@ class Shim:
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
         if kind == "hello":
-            w.worker_proto = frame.get("worker_proto")
+            w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
             w.ready.set()
         elif kind == "note":
             msg = frame["msg"]
-            if isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
+            if msg.get("method") == SW.METHOD and "id" not in msg:  # a worker asks for a swap
+                SW.start(self, w)
+            elif isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
                 self.write(msg)
             else:
                 log("dropped a worker note that was not a notification")
@@ -372,10 +376,10 @@ def main(argv: list[str] | None = None) -> int:
         os.execv(sys.executable, [sys.executable, "-m", "ddflow.surfaces.mcp", *args])
         return 1
     if "--version" in args:
-        print(__version__)
+        sys.stdout.write(__version__ + "\n")
         return 0
     if "--repo" in args and args.index("--repo") == len(args) - 1:
-        print("ddflow-mcp: --repo needs a path", file=sys.stderr)
+        sys.stderr.write("ddflow-mcp: --repo needs a path\n")
         return 2
     repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
     for stream in (sys.stdin, sys.stdout):

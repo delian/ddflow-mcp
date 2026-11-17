@@ -13,9 +13,11 @@ domain testable, and the layering test caught it the moment the layers were name
 
 from __future__ import annotations
 
+import importlib
 import json
+import pkgutil
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +50,63 @@ TAIL_MAX_BYTES = 65536
 #: `events` imported `HANDLERS` inside a function. One eager edge in a mutual pair loads
 #: today and becomes an ImportError at startup the moment somebody makes the other eager.
 #: Moving the derivation to `model` removes the pair rather than balancing it (B127).
+
+#: The package a per-domain event FAMILY lives in. `discover_handlers` scans its modules
+#: for `<DOMAIN>_HANDLERS` mappings, so `model.HANDLERS` derives the family kinds instead
+#: of importing and `**`-splatting each one: a new family then edits only its own
+#: `handlers/<domain>.py` and `templates/events/<domain>.toml`.
+_HANDLERS_PACKAGE = "ddflow.core.handlers"
+_HANDLERS_SUFFIX = "_HANDLERS"
+
+
+def module_handlers(module: Any) -> dict[str, Callable]:
+    """The `<DOMAIN>_HANDLERS` mappings ONE handler module exports, keyed by event kind.
+
+    A family is a `handlers/<domain>.py` module exporting one or more `dict[str,
+    Callable]` whose name ends in ``_HANDLERS``. A value that is not a dict, or a kind
+    that maps to a non-callable, is a module bug and is named here (with the module), not
+    silently skipped: the fold would ``TypeError`` on first use.
+    """
+    out: dict[str, Callable] = {}
+    for name, value in vars(module).items():
+        if not name.endswith(_HANDLERS_SUFFIX) or name == _HANDLERS_SUFFIX:
+            continue
+        if not isinstance(value, dict):
+            raise ValueError(f"{module.__name__}.{name}: a *_HANDLERS name must hold a dict")
+        for kind, fn in value.items():
+            if not isinstance(kind, str) or not callable(fn):
+                raise ValueError(f"{module.__name__}.{name}: {kind!r} must map to a callable")
+            out[kind] = fn
+    return out
+
+
+def discover_handlers(package: str = _HANDLERS_PACKAGE) -> dict[str, Callable]:
+    """Every per-domain event-family handler the `handlers/*.py` modules export, merged.
+
+    The family kinds of the fold's vocabulary (``HANDLERS``) were hand-assembled: one
+    ``**<DOMAIN>_HANDLERS`` splat per `handlers/*.py` import in ``core.model``, so two
+    lanes adding different families contended on that one dict. Each family is instead a
+    `handlers/<domain>.py` module exporting `<DOMAIN>_HANDLERS` mappings, and this scan
+    DERIVES the family kinds from them, so adding a family edits only its own module and
+    `templates/events/<domain>.toml`. The core kinds that predate the family split stay
+    beside this derivation in ``core.model``.
+
+    Two modules exporting the same kind to the SAME callable is a re-export (``approvals``
+    re-exports ``asks``) and is kept; the same kind to two DIFFERENT callables is refused:
+    the fold must have one interpreter per kind.
+    """
+    pkg = importlib.import_module(package)
+    out: dict[str, Callable] = {}
+    for info in pkgutil.iter_modules(pkg.__path__, f"{package}."):
+        if info.name.rsplit(".", 1)[-1].startswith("_"):
+            continue  # the `_common` helper, not a family
+        module = importlib.import_module(info.name)
+        for kind, fn in module_handlers(module).items():
+            if kind in out and out[kind] is not fn:
+                raise ValueError(f"event kind {kind!r} is folded by two handler modules")
+            out[kind] = fn
+    return out
+
 
 #: Kinds that carry operator intent and must survive every compaction, because they
 #: are the input to `ddflow replay` — the from-scratch reconstruction path.
