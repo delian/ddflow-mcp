@@ -165,6 +165,11 @@ def refuse_local_from_worktree(
     tree = W.current(where)
     if tree is None:
         return None
+    # ``where`` must be a linked worktree of ``repo``: a caller standing in one repo's
+    # worktree while ``--repo`` names another is configuring THAT repo's own primary
+    # layer, which is the "run it from the primary checkout" case, not a shared-layer write.
+    if W.repo_root(repo) != W.repo_root(where):
+        return None
     return O.refused(
         "config",
         "--local writes the machine-local layer, which resolves to the PRIMARY checkout's "
