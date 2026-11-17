@@ -14,6 +14,7 @@ from typing import Any
 from ...config import ReviewConfig, is_source_tree
 from ...core import outcome as O
 from ...infra import tomlcfg as TC
+from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import configwrite as CW
 from ...services.approvals import class_states as APCS
@@ -140,6 +141,41 @@ def _rows(cfg, explained, origin: bool, *, root):
     complexity budget is already at its ceiling)."""
     rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
     return _with_origins(cfg, rows, origin, root=root)
+
+
+def refuse_local_from_worktree(
+    repo: Path, edit: ConfigEdit, where: Path | None
+) -> O.Outcome | None:
+    """Refuse a `--local` write a linked worktree asked for, naming the shared layer.
+
+    The machine-local layer (`.ddflow/local/config.toml`) is read from the PRIMARY checkout:
+    `Config.load` resolves `--repo <worktree>` and a worktree cwd to the primary -- the shared
+    event-log root -- so a lane writing `--local` from its own tree changes the file every
+    other lane reads (bug B6cf0b2a732). Writing the WORKTREE's own `.ddflow/local/config.toml`
+    instead would write a file nothing reads, which is worse than an error, so the write is
+    refused rather than pointed anywhere else.
+
+    Only the EXPLICIT `--local` write is judged here: it names the target in the command
+    line, so the refusal names what it would change. ``where`` is the caller's own start
+    (`--repo` / `DDFLOW_REPO` / cwd), the surface passes it so this does not run for a bare
+    in-process `configure` call that has no caller location.
+    """
+    if not edit.local or not (edit.set or edit.append_toml) or where is None:
+        return None
+    tree = W.current(where)
+    if tree is None:
+        return None
+    return O.refused(
+        "config",
+        "--local writes the machine-local layer, which resolves to the PRIMARY checkout's "
+        f"shared {TC.layer_path(repo, 'local')} (read by every worktree); writing it from "
+        f"the linked worktree {tree.path} would change every other lane. Run the command "
+        "from the primary checkout to set it, or drop --local for the committed "
+        ".ddflow/config.toml.",
+        key=edit.set,
+        rows=[],
+        text="",
+    )
 
 
 def configure(
