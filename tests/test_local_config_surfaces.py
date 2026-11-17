@@ -317,19 +317,20 @@ def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo
 
 
 def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
-    """The MCP `ddflow_configure` route (`_configure_reported`) reaches `refuse_local_from_worktree`
-    with the caller's `called_from`, so a linked-worktree `local=true` write is refused there too,
-    and a bare in-process call (no caller location) is deliberately left alone -- `where=None` is
-    the documented fail-open for a call that has no start to judge."""
+    """The MCP `ddflow_configure` route (`_configure_reported`) forwards the caller's
+    `called_from` into `refuse_local_from_worktree`, so a linked-worktree `local=true` write
+    is refused through that route -- not only through the CLI subprocess path."""
     from helpers import git_quiet as _git
+
+    from ddflow.surfaces.tools import _common as TC
 
     tree = repo.parent / "lane"
     _git(repo, "worktree", "add", "-q", "-b", "lane", str(tree))
-    edit = AS.ConfigEdit(set="review.priority_default", value='["kimi-k3.1-pro"]', local=True)
-    refused = AS.refuse_local_from_worktree(repo, edit, tree)
+    refused = TC._configure_reported(
+        repo,
+        {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},
+        "",
+        called_from=tree,
+    )
     assert refused is not None and refused.exit == 3
     assert ".ddflow/local/config.toml" in refused.reason
-    bare = AS.refuse_local_from_worktree(repo, edit, None)
-    assert bare is None
-    primary = AS.refuse_local_from_worktree(repo, edit, repo)
-    assert primary is None
