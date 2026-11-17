@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from ...infra import worktree as W
-from ...services.enforce import SELF_MANAGED
 from ...services.review_noise import registered_submodules, without_stray_gitlinks
 from .diff import _NOISE_PATHSPEC, _NOISE_PREFIXES, commit_diff, diff_for
 from .records import _last_review, _prior_evidence
@@ -217,7 +216,15 @@ def _delta_diff(repo: Path, it, branch: str, head: str, base: str = "") -> str:
     tip = branch or (it.branch if it and it.branch else "")
     if tip:
         return _delta_of_branch(repo, tip, head, base)
-    return W.capture_diff(repo, head, include_untracked=False, exclude=SELF_MANAGED)
+    # No tree and no branch: the delta cannot name the item's own work. The primary checkout
+    # is NOT an item without one (B60de9a57ed): the full path refuses it, and a delta must
+    # too, not fall back to `capture_diff(repo, head)` -- which diffed the PRIMARY's working
+    # tree (other items' commits and their uncommitted event logs) as THIS item's change and
+    # let the reviewer record a PASS on it (Bb3e1554cf0).
+    raise RuntimeError(
+        "the item has no worktree and no branch to diff: pass --branch <branch> or "
+        "--commit <sha>"
+    )
 
 
 def _delta_of_tree(wt: Path, head: str, base: str) -> str:
