@@ -314,3 +314,22 @@ def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo
     assert not (tree / ".ddflow" / "local" / "config.toml").exists(), (
         "writing the worktree's own file would be a file nothing reads"
     )
+
+
+def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
+    """The MCP `ddflow_configure` route (`_configure_reported`) reaches `refuse_local_from_worktree`
+    with the caller's `called_from`, so a linked-worktree `local=true` write is refused there too,
+    and a bare in-process call (no caller location) is deliberately left alone -- `where=None` is
+    the documented fail-open for a call that has no start to judge."""
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane"
+    _git(repo, "worktree", "add", "-q", "-b", "lane", str(tree))
+    edit = AS.ConfigEdit(set="review.priority_default", value='["kimi-k3.1-pro"]', local=True)
+    refused = AS.refuse_local_from_worktree(repo, edit, tree)
+    assert refused is not None and refused.exit == 3
+    assert ".ddflow/local/config.toml" in refused.reason
+    bare = AS.refuse_local_from_worktree(repo, edit, None)
+    assert bare is None
+    primary = AS.refuse_local_from_worktree(repo, edit, repo)
+    assert primary is None
