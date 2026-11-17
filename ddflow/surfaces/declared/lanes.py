@@ -60,13 +60,14 @@ COMMANDS: tuple[Command, ...] = (
             "fleet_total",
             "resume",
             "coordinator",
+            "ended",
         ),
         render=_text,
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template).",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane> or approve <template>",
+                help="state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template).",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -78,6 +79,7 @@ COMMANDS: tuple[Command, ...] = (
                     "lead",
                     "approve",
                     "coordinator",
+                    "ended",
                 ),
                 default=None,
             ),

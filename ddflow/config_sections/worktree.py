@@ -106,6 +106,26 @@ class WorktreeConfig:
         True,
         doc="Merge the base branch into the task branch before work starts. Prevents the 98-commits-behind-and-unmergeable failure that motivated this knob.",
     )
+    auto_sync: bool = knob(
+        True,
+        doc="Bring a lane that is behind its base up to date ONCE, before its ci / unit_tests gates start (and at claim, see `auto_sync_when`), so a failing test is compared with the base the branch actually contains, not a main that has moved on (B1c1e1c9213). A conflict is reported, never resolved; uncommitted work, a merge already in progress and the primary checkout stop it without touching anything; a branch whose ci or unit_tests already passed is left alone (a pass names a commit). Off: nothing is moved, and the baseline is measured at the branch's merge-base with its base. Set with `ddflow config --set worktree.auto_sync false` or `ddflow_configure`.",
+    )
+    auto_sync_when: str = knob(
+        "both",
+        doc="When auto-sync runs: 'claim' (a claim that binds an existing tree), 'gate' (before a ci or unit_tests gate starts) or 'both'.",
+        choices=("claim", "gate", "both"),
+        strictest=("both", "syncs at every moment, so no gate judges a lagging lane"),
+    )
+    auto_sync_strategy: str = knob(
+        "merge",
+        doc="How auto-sync brings the base in: 'merge' (default; never rewrites history, leases and recorded gates keep naming real commits) or 'rebase', which REWRITES the branch's unmerged commits and so is used only when you choose it. A rebase that conflicts is aborted and reported.",
+        choices=("merge", "rebase"),
+        strictest=("merge", "never rewrites a branch's history"),
+    )
+    auto_sync_refuse_on_conflict: bool = knob(
+        True,
+        doc="When auto-sync finds a conflict, refuse to start the gate (the conflict is named, the branch left as it was). Off: the conflict is reported and the gate runs on the branch as it is, measured against its merge-base.",
+    )
     adopt_existing: bool = knob(
         True,
         doc="When the caller is already inside a linked git worktree, bind the item to THAT tree and branch instead of creating another. Agent harnesses (Claude Code, Cursor) often isolate the agent themselves; without this, claim builds a rival tree and tells the agent to leave the one holding its uncommitted work. Turn off to always create ddflow's own.",

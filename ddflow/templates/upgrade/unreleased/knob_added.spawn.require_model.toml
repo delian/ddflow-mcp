@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.require_model"
+new = "true"
+why = "A spawn plan with no model is refused (a hidden model cannot be costed). (XA-spawn-plan)"
+effect = "Additive: `ddflow spawn --plan` is new and reads this knob; nothing else changes."
+impact = "additive"

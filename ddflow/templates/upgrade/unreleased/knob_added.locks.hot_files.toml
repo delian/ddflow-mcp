@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "locks.hot_files"
+new = '[]'
+why = "Whole-directory leases over these globs stall many waiters at once; a claim that covers one is warned and proposed the file-level alternative (LK-measure)."
+impact = "additive"

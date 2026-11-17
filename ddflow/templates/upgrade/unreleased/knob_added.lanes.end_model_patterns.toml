@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.end_model_patterns"
+new = '["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]'
+why = "XA-lane-end-record: error-event messages that end a lane's run as model_unavailable."
+impact = "additive"

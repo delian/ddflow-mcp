@@ -45,6 +45,7 @@ TOPICS: dict[str, str] = {
     "cli": "driving it from a terminal, a Makefile or CI, with no agent at all",
     "completion": "shell TAB completion for commands, options, values and ids (bash, zsh, fish)",
     "mcp": "driving it as an MCP server, and what to put in AGENTS.md / CLAUDE.md",
+    "tasks": "MCP Tasks: long calls answered with a task handle a client polls, and how to turn them on",
     "export": "project documents (roadmap, bugs, status, log, ...) generated from the log",
     "verify": "checking that a done task is really done, and what to do when it is not",
     "constellation": "the manifest of sibling projects: members with remote, role and trust",
@@ -53,6 +54,7 @@ TOPICS: dict[str, str] = {
     "viewers": "list and show: tasks, phases, bugs, research, sessions and the log, on CLI and MCP",
     "update": "ddflow update: the same edit operations on every record kind, from one catalogue",
     "upgrade": "newer releases, upgrading it and the project, watching and resuming an upgrade",
+    "hooks": "what the commit and harness hooks enforce, and who refreshes them on upgrade",
 }
 
 #: Tool-name prefix -> the group it is printed under. Ordered: the first match wins, so
@@ -105,6 +107,8 @@ _GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "claim",
             "heartbeat",
             "release",
+            "pause",
+            "stop",
             "wait",
             "complete",
             "block",

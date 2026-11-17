@@ -139,6 +139,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="Write `set`/`toml` to the git-ignored .ddflow/local/config.toml instead of the committed config: for this machine's endpoints, hosts, key variables and sizing.",
                 mcp_only=True,
             ),
+            Param(
+                "defaults",
+                type="boolean",
+                help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",
+                mcp_only=True,
+            ),
         ),
     ),
     Command(

@@ -9,6 +9,7 @@ from pathlib import Path
 from ...config import Config
 from ...core.outcome import FAIL, OK, Verdict
 from ...infra import worktree as W
+from .. import changes as CH
 from .. import drift as D
 from .hooks import MAX_LISTED_PATHS
 from .staged import _committing_tree
@@ -61,6 +62,10 @@ class Drift:
     #: of the `behind` commits, those touching code (outside `[worktree].behind_ignore_globs`,
     #: the event log by default); None = not measured, read as `behind`.
     code_behind: int | None = None
+    #: the paths `git diff HEAD...<base>` differs on, i.e. what THE BASE changed since the
+    #: fork (not this branch's own edits): the files a local change to keeps `git merge
+    #: <base>` from starting with "would be overwritten".
+    touched: tuple[str, ...] = ()
 
     @property
     def code(self) -> int | None:
@@ -78,7 +83,11 @@ def drift(repo: Path, here: Path, base: str = "", cfg: Config | None = None) -> 
     rulebooks changed there since the fork. Any checkout, the primary included: the
     primary ON the base branch is simply 0 behind. The calculation is `drift.measure`."""
     r = D.measure(repo, here, base, cfg=cfg, rulebooks=rulebooks())
-    return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind)
+    touched: tuple[str, ...] = ()
+    if r.behind:
+        got = CH.changed_paths(here, "HEAD", tip=r.base, include=("committed",))
+        touched = tuple(got) if got is not None else ()
+    return Drift(r.base, r.behind, r.ahead, r.rules, r.detail, r.code_behind, touched)
 
 
 def _concludes_merge_of(here: Path, base: str) -> bool:
@@ -107,6 +116,41 @@ def _sync_remedy(item: str) -> str:
     """`    ddflow sync {item} --keep-local`, the stale-rules remedy: it names the item when
     ``here`` is its worktree (`ddflow sync <id>` works from anywhere), else is bare."""
     return f"    ddflow sync {item} --keep-local" if item else "    ddflow sync --keep-local"
+
+
+def _committed_paths(here: Path) -> set[str] | None:
+    """The tracked paths this commit WRITES that it truly CLEANS: `git diff --cached` (the
+    index vs HEAD) minus `git diff` (the worktree vs index) -- a path staged AND further
+    edited unstaged is still dirty after the commit, so committing it does not clear the
+    `git merge <base>` "local changes would be overwritten" refusal, and counting it would
+    exempt a commit that does not advance the merge (rubber_duck/critic on B50609aa611).
+    None when git could not say, which is NEVER read as "clean"."""
+    staged = W.git(here, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "HEAD")
+    unstaged = W.git(here, "-c", "core.quotepath=off", "diff", "--name-only")
+    if not staged.ok or not unstaged.ok:
+        return None
+    return set(staged.out.splitlines()) - set(unstaged.out.splitlines())
+
+
+def _merging_blocked(here: Path, d: Drift) -> tuple[str, ...]:
+    """The committed paths that keep `git merge <d.base>` from STARTING, and that this commit
+    clears: this commit writes (`_committed_paths`) files the base changed since this branch
+    forked (`d.touched`). Git refuses those before judging the branch ("local changes would
+    be overwritten by merge"), so the merge's dirty-tree refusal and this block deadlock:
+    committing them is the only path INTO the merge the block names, and refusing it would
+    make the refusal impossible to clear (B50609aa611).
+
+    () when git could not tell, which is never read as "the merge could start": the block
+    then stays, as a gate that refuses on missing evidence should. A merge already underway
+    (a MERGE_HEAD exists) is not this: the commit is then a merge CONCLUDING, governed by
+    `_concludes_merge_of` above -- a side branch the base already merged must not open the
+    exemption."""
+    if W.git(here, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
+        return ()
+    committed = _committed_paths(here)
+    if not committed or not d.touched:
+        return ()
+    return tuple(sorted(committed & set(d.touched)))
 
 
 def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -> Verdict:
@@ -148,6 +192,23 @@ def _rules_verdict(repo: Path, here: Path, cfg: Config, d: Drift, policy: str) -
                 ]
             ),
         )
+    if policy == "block":
+        blocked = _merging_blocked(here, d)
+        if blocked:
+            return Verdict(
+                OK,
+                "\n".join(
+                    [
+                        *lines,
+                        "",
+                        "(warning only: this commit clears the staged change(s) below that "
+                        f"`git merge {shlex.quote(d.base)}` refuses to overwrite, so it is "
+                        "the path into the merge the block names; once it lands, run that",
+                        "merge and re-read the rulebooks)",
+                        *(f"  {p}" for p in blocked[:MAX_LISTED_PATHS]),
+                    ]
+                ),
+            )
     return _verdict(policy, lines, "stale_rules")
 
 

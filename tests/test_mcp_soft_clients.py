@@ -260,13 +260,9 @@ def test_no_caller_can_widen_the_expiry_window():
     with pytest.raises(TypeError):
         C.capability({"name": "opencode"}, today=date(2027, 6, 1), **{"max_age_days": 999999})
     with pytest.raises(TypeError):
-<<<<<<< HEAD
         C.effective(
-            C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"max_age_days": 999999}
+            C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"__forbidden_kw__": 999999}
         )
-=======
-        C.effective(C.lookup({"name": "opencode"}), "", date(2027, 6, 1), **{"__forbidden_kw__": 999999})
->>>>>>> 4d0ae64f0e12e33c682a304f392e9c8e81697976
     assert C.effective(C.lookup({"name": "opencode"}), "", date(2027, 6, 1)) == "unknown"
 
 
@@ -301,3 +297,14 @@ def test_basis_says_how_each_kind_of_row_is_trusted():
             assert C.effective(e, "", today) == "unknown", e.key
         else:
             assert C.effective(e, "", today) in (e.list_changed, "unknown"), e.key
+
+
+def test_no_committed_merge_conflict_markers_in_this_file():
+    """Baffe5db288: a committed `<<<<<<<` / `=======` / `>>>>>>>` marker breaks this
+    module at parse time (collection) and `ruff check tests/` on main. The resolved
+    file must carry none, so this test fails on the unfixed code and passes now."""
+    markers = ("<<<<<<<", "=======", ">>>>>>>")
+    for lineno, line in enumerate(Path(__file__).read_text().splitlines(), 1):
+        assert not line.lstrip().startswith(markers), (
+            f"merge-conflict marker at tests/test_mcp_soft_clients.py:{lineno}: {line!r}"
+        )

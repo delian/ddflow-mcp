@@ -15,6 +15,9 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
     ddflow lanes fleet           every agent the log has seen, past the lane window: role, harness,
                                  model, items, lease, stop reason; lost and live work first
     ddflow lanes resume <lane>   how to resume a stopped lane, or who took its item over; read-only
+    ddflow handoff               the handoff pack for a fresh lead session: queue, fleet, what to resume
+                                 (with the command), pending asks, schedules, directives, reports,
+                                 preferences, machine profile, risks; fenced as data; see [handoff_pack]
     ddflow lanes --coordinator   the coordinator's screen: running suites, lease holders (idle ones
                                  flagged after lanes.idle_s), pending approvals with their commands,
                                  ready work per phase and, with `--item ID`, that item's blocked-by
@@ -32,7 +35,8 @@ States:
 - `gone` — holds nothing and has written no event for `lanes.ghost_after_s` (default 7200):
   history, not a lane. The default table leaves it out and its footer says how many
   (`N gone ... --all`); the table is also cut at `[output].max_rows` (working lanes first) with
-  an `N more` footer. `--all` (MCP `ddflow_lanes all=true`) lists every lane. 0 turns ghosts off.
+  an `N more` footer. `--all` (MCP `ddflow_lanes all=true`) lists every lane (still cut at
+  the cap when `[output].allow_full` is false). 0 turns ghosts off.
 - `stopped (done)` / `stopped (session ended, item unfinished)` — its session ended.
 - `stopped (reason unknown)` — the lease lapsed and no `session.ended` says why. Never
   guessed as context exhaustion or a crash: the log does not record those.
@@ -89,6 +93,28 @@ Four `[lanes]` knobs shape it, set in `.ddflow/config.toml`, by `ddflow config`,
 Example prompts: "cut the lane chains at 4 items" (`ddflow config lanes.chain_max_items 4`),
 "stop docs/** from chaining items into one lane" (`ddflow config lanes.chain_exclude_globs
 '["docs/**"]'`), "show me the lane chains" (`ddflow dispatch`).
+
+## Release at enqueue and wake reasons
+
+When only machine gates remain, holding a lease while the integrator waits for the suite
+is hold-and-wait. Release at enqueue hands the item to the merge queue and frees the lane:
+
+    ddflow queue add ITEM --release       MCP: ddflow_queue action=add id=ITEM release=true
+    ddflow queue run                      the integrator: runs the machine gates left, merges, completes
+
+The release ends the lease and the lane may `ddflow next`; the integrator runs under the
+author identity recorded at release. Judgement gates (`lanes.release_gates`, default
+rubber_duck, critic, bug_hunt, dedupe) must be passed on the CURRENT tree or the release
+is refused (exit 3) with the reason; `lanes.release_machine_gates` (standards) plus ci and
+unit_tests are the integrator's own. A red run PARKS the entry with a resume brief and
+wakes the lane. `[lanes].release_mode` is `off` (never), `flag` (`--release` only) or
+`auto` (every eligible enqueue); `release_max` caps how many wait. The full reference is
+`docs/ddflow/lane-consolidation.md`.
+
+A wait wakes with a **reason** delivered through the lane inbox (one file per message,
+fenced as untrusted data): `ready`, `merge_offer`, `yield`, `message`; the most urgent
+(yield, then merge_offer, then ready, then message) is the wake reason. `ddflow wait`,
+`watch` and `heartbeat` all deliver through the one inbox door.
 
 ## Role packs
 

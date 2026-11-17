@@ -40,7 +40,7 @@
     'ddflow_bug': '''
       {
        "name": "ddflow_bug",
-       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
+       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, search(text), dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -171,6 +171,10 @@
           "type": "boolean",
           "description": "List what would be filed; write nothing."
          },
+         "text": {
+          "type": "string",
+          "description": "Text to find in a bug's summary, title, scope, globs or tags (case-insensitive)."
+         },
          "apply": {
           "type": "boolean",
           "description": "Link each younger duplicate onto its cluster's canonical member (a `duplicate_of` link; nothing is closed)."
@@ -190,6 +194,7 @@
            "invalid",
            "found",
            "file_tasks",
+           "search",
            "dedupe",
            "status",
            "duplicate",
@@ -987,7 +992,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id,imported), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1156,15 +1161,19 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Required: closes an IMPORTED phase; its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+         },
+         "base": {
+          "type": "string",
+          "description": "The base ref a worked phase's merge shas must be ancestors of."
+         },
+         "dry_run": {
+          "type": "boolean",
+          "description": "Run the worked-door checks and print the result, writing nothing."
          },
          "edits": {
           "type": "string",
           "description": "JSON array of edit objects, each with an 'id'."
-         },
-         "dry_run": {
-          "type": "boolean",
-          "description": "Plan and show the diff; record nothing."
          },
          "dup": {
           "type": "string",
@@ -1220,7 +1229,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1382,7 +1391,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste."
+          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
@@ -1426,7 +1435,9 @@
            "health",
            "docs",
            "archdeps",
+           "changes",
            "dispatch",
+           "handoff",
            "vigil",
            "paths",
            "perf",

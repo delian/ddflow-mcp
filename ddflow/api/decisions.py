@@ -21,6 +21,7 @@ import ddflow.api._dedupe as DD
 from ..config import Config, csv_list
 from ..core import ids as IDS
 from ..core import outcome as O
+from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
 from ..infra.store import Store
 from ..services import searchcore as SC
@@ -176,7 +177,7 @@ def decision_show(repo: Path, item: str) -> O.Outcome:
     d = st.decisions.get(item)
     if not d:
         return O.failed("decision.show", f"no such decision {item!r}", id=item, decision=None)
-    return O.ok("decision.show", id=item, decision=_plain(d))
+    return O.ok("decision.show", id=item, decision=_plain(d), **_corrected(st, "decision", item))
 
 
 def decision_applicable(repo: Path, item: str) -> O.Outcome:

@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 from ...config import csv_list
 from ...core import globspec as GS
 from ...core import outcome as O
+from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
@@ -24,6 +25,7 @@ from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
+from ...services import reprobundle as RB
 from ...services import tree_bin as TB
 from ...services import waiting as WG
 from ...services.approvals import consume as CN
@@ -31,11 +33,12 @@ from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import missing_globs
+from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
+    _bring_local_files,
     _in_leased_tree,
     _is_items_tree,
     _recorded_tree,
@@ -44,6 +47,7 @@ from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` re
     callers_tree,
 )
 from .planning import alternatives_offer
+from .sync import note_on_claim
 
 
 def _merged_by(events, item: str) -> str:
@@ -123,17 +127,6 @@ def _undo_claim(log, item: str, held_before: bool, note: str) -> None:
     """
     if not held_before:
         L.release(log, item, note=note)
-
-
-def _bring_local_files(repo: Path, cfg, wt: W.Worktree | None) -> None:
-    """`[worktree].local_files` into the tree a claim bound, however it was bound.
-
-    Not only `W.create`'s tree: an adopted harness tree and the item's own tree rebound
-    on a re-claim are checkouts too, missing the same git-ignored files (bug
-    B41902e229d). The copy never overwrites, so a second pass over a tree is harmless.
-    """
-    if wt is not None and not wt.local_files:
-        wt.local_files = W.copy_local_files(repo, wt.path, cfg.worktree.local_files)
 
 
 class _Bound(NamedTuple):
@@ -343,6 +336,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return bound
     wt = bound.wt
     _bring_local_files(repo, cfg, wt)
+    note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
         PM.ensure_driver(Path(wt.path), cfg)
     log.append("item.started", item, {})
@@ -352,6 +346,12 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
+    # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
+    # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
+    # `out.data["item"]` is the item actually claimed (the fix task; `claim <bug id>` resolves
+    # to it in the surface before `_claim_once`), the same value the old surface hook used.
+    out = RB.lead_with(out, repo, events, out.data["item"])
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
@@ -361,13 +361,24 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [*missing_globs(stand, cfg, lz.globs), *stale_notes]
+    warned = [*missing_globs(stand, cfg, lz.globs), *hot_file_warnings(cfg, lz.globs), *stale_notes]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
+    out.data.update(_paused_fields(target_item))
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
+
+
+def _paused_fields(it) -> dict[str, Any]:
+    """What the agent that paused this item left for whoever takes it, {} when nothing: the
+    claim repeats the brief's note, for a caller that claimed without reading one."""
+    if it is None or not it.paused:
+        return {}
+    p = it.paused
+    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    return {"paused": {**p, "note": note}}
 
 
 def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:

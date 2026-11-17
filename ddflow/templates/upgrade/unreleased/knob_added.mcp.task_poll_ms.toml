@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.task_poll_ms"
+new = "2000"
+why = "The pollIntervalMs a task asks of its client. (XA-mcp-tasks)"
+effect = "None unless [mcp].tasks is auto."
+impact = "additive"

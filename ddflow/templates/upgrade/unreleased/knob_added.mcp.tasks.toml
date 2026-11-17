@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.tasks"
+new = '"off"'
+why = "Whether long MCP calls (gate run, review, job run) are answered with an MCP Task to a client that declared the extension. Off by default (r-safe-by-default). (XA-mcp-tasks)"
+effect = "None: off keeps the plain blocking result."
+impact = "additive"

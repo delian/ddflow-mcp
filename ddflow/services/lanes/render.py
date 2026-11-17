@@ -23,6 +23,16 @@ def _span(seconds: float) -> str:
     return fmt_age(seconds, "days")
 
 
+def _state(ln: Lane) -> str:
+    """The state; a stopped lane whose run left a `lane.ended` record names its class, not
+    "reason unknown"."""
+    if ln.end_class and ln.state == S.STOPPED_UNKNOWN:
+        return f"stopped ({ln.end_class})"
+    if ln.end_class and ln.state == S.STOPPED_ENDED:
+        return f"stopped ({ln.end_class}, item unfinished)"
+    return ln.state
+
+
 def _row(ln: Lane, now: float) -> tuple[str, ...]:
     beat = _span(now - ln.heartbeat) + " ago" if ln.heartbeat else "-"
     held = _span(now - ln.since) if ln.since else "-"
@@ -33,7 +43,7 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
         safe(ln.item) or "-",
         safe(ln.step) or "-",
         beat,
-        ln.state,
+        _state(ln),
         held,
     )
 
@@ -69,3 +79,29 @@ def render_advice(moves: Sequence[Move]) -> str:
         if m.command:
             out.append(f"   run: {m.command}")
     return "\n".join(out)
+
+
+def render_ended(rows: Sequence[dict]) -> str:
+    """One line per run end record (newest first): lane, item, class, exit, limit, cost."""
+    if not rows:
+        return "no lane run has ended on record"
+    head = ("LANE", "ITEM", "CLASS", "EXIT", "LIMIT", "TOKENS", "COST_USD")
+    body = [
+        (
+            safe(r["lane"]),
+            safe(r["item"]) or "-",
+            safe(r["class"]),
+            "-"
+            if r["exit_code"] is None
+            else safe(f"{r['exit_code']} {r['exit_meaning']}".strip()),
+            safe(f"{r['limit']} {r['reset']}".strip()) or "-",
+            "n/a" if not r["tokens"] else safe(r["tokens"].get("total", "n/a")),
+            "n/a" if r["cost_usd"] is None else f"{r['cost_usd']:.4f}",
+        )
+        for r in rows
+    ]
+    table = [head, *body]
+    widths = [max(len(r[i]) for r in table) for i in range(len(head))]
+    return "\n".join(
+        "  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in table
+    )
