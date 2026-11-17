@@ -8,13 +8,21 @@ from __future__ import annotations
 import subprocess
 import threading
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from . import proto as WP
 from .wire import log, read_line
 
-if TYPE_CHECKING:
-    from .shim import Shim
+
+class Shim(Protocol):
+    """What a worker needs of the shim that owns it (the shim imports this module, so the
+    type is named here rather than imported back)."""
+
+    lim: dict[str, Any]
+
+    def on_frame(self, worker: Any, frame: dict[str, Any]) -> None: ...
+
+    def on_exit(self, worker: Any) -> None: ...
 
 
 class Worker:

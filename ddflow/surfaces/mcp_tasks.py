@@ -24,13 +24,13 @@ connection at a revision in `REVISIONS`, with `[mcp].tasks = auto`.
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
-from ..adapters.fsio import file_lock
+from ..adapters import mcp as MCP
+from ..adapters.fsio import atomic_write, file_lock
 from ..api.task_jobs import (  # noqa: F401  (the durable half, re-exported for callers and tests)
     FRAME_ID,
     MARK,
@@ -94,7 +94,7 @@ def enabled(repo: Path) -> bool:
 def mode_of(srv: Any, msg: dict[str, Any]) -> str:
     """The task mode of a `tools/call` (`worker`, `job`), or "" when it answers a plain result."""
     params = msg.get("params")
-    if msg.get("method") != "tools/call" or not isinstance(params, dict) or not declared(msg):
+    if msg.get("method") != MCP.TOOLS_CALL or not isinstance(params, dict) or not declared(msg):
         return ""
     if not isinstance(params.get("name"), str) or getattr(srv, "_no_task", False):
         return ""
@@ -172,9 +172,8 @@ def _launch_worker(srv: Any, msg: dict[str, Any], agent: str, local: Path) -> di
         "protocol": srv.protocol,
         "state_key": protocol.state_key().hex(),
     }
-    fd = os.open(job_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # the call's arguments
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(job, fh)
+    # the call's arguments: private to this user, and never over a file that is already there
+    atomic_write(job_file, json.dumps(job), mode=0o600, exclusive=True)
     args = (msg.get("params") or {}).get("arguments") or {}
     item = args.get("id") if isinstance(args.get("id"), str) else ""
     try:

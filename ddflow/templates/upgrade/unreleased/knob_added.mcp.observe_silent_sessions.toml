@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.observe_silent_sessions"
+new = "2"
+why = "Silent notifications in different sessions that make a client count as ignoring list_changed. (SU-announce)"
+impact = "additive"

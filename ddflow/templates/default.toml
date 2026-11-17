@@ -59,6 +59,8 @@ require_approval = []
 keep = 14
 source = "recorded"
 measure = "auto"
+single_flight = "on"
+max_behind = 150
 
 [bugs]
 file_task = true
@@ -84,6 +86,13 @@ max_missed = 1
 every_days = []
 recall_recheck_s = 1800
 recall_recheck_max = 3
+
+[changes]
+enabled = true
+min_interval_s = 60
+brief_max_lines = 5
+hook_max_tokens = 200
+inject_binding_only = true
 
 [chore]
 globs = [".ddflow/rules/**", ".mailmap", "DDFLOW.md", "docs/ddflow/decisions/**", "docs/ddflow/QUEUE.md", "docs/ddflow/LESSONS.md", "docs/ddflow/LESSONS-SUMMARY.md"]
@@ -421,6 +430,9 @@ wait_queue = false
 idle_max_s = 900
 hold_max_s = 3600
 release_at_merge = true
+pause_commit_message = "wip {item}"
+pause_brief_items = 5
+pause_listed_files = 50
 break_on_timeout = false
 reconcile_tests = "affected"
 inbox_max_chars = 2000
@@ -521,6 +533,12 @@ shim_restart_window_s = 60.0
 shim_hello_timeout_s = 30.0
 shim_drain_timeout_s = 30.0
 shim_max_line_bytes = 16777216
+announce_list_changed = true
+tools_list_ttl_ms = 30000
+observe_timeout_s = 10.0
+observe_silent_sessions = 2
+observe_cache_rows = 64
+observe_cache_days = 90
 
 [memory]
 max_chars = 280

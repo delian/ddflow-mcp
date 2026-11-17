@@ -32,6 +32,7 @@ import hmac
 import json
 import secrets
 import time
+from collections.abc import Callable
 from typing import Any
 
 # Absolute on purpose: `ddflow/__init__.py` is the one declaration of the version and has no
@@ -82,6 +83,9 @@ META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 #: with no connection to declare it on, a stateless request names its caller itself --
 #: here, or with the `as_agent` argument, which wins when both are given.
 META_AGENT = "ddflow/agent"
+#: The interface digest a `tools/list` result carries when its ttl is short (SU-announce): a
+#: client's cached list is current while this value is unchanged.
+META_DIGEST = "ddflow/interfaceDigest"
 
 #: `ttlMs` per cacheable method (`CacheableResult`). The tool list and the resource list
 #: are fixed for the life of the process (`listChanged` is false), so a client may keep
@@ -99,16 +103,18 @@ CACHE_TTL_MS = {
 CACHE_SCOPE = "private"
 
 
-def capabilities() -> dict[str, Any]:
-    """What this server offers, for `initialize` and `server/discover` alike."""
+def capabilities(list_changed: bool = False) -> dict[str, Any]:
+    """What this server offers, for `initialize` and `server/discover` alike. `list_changed` is
+    true only for a worker behind the shim, which announces a changed interface (SU-announce);
+    resources never are."""
     return {
-        "tools": {"listChanged": False},
+        "tools": {"listChanged": list_changed},
         "resources": {"listChanged": False},
         # Prompts are how a client surfaces a workflow as a slash command. Omitting the
         # capability means a spec-respecting client never calls prompts/list, so the
         # commands exist and are unreachable — which is indistinguishable, from the
         # operator's side, from not having written them.
-        "prompts": {"listChanged": False},
+        "prompts": {"listChanged": list_changed},
     }
 
 
@@ -120,23 +126,25 @@ def legacy_version(want: Any) -> str:
     return want if want in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0]
 
 
-def initialize_result(version: str, instructions: str) -> dict[str, Any]:
+def initialize_result(
+    version: str, instructions: str, *, list_changed: bool = False
+) -> dict[str, Any]:
     """The `initialize` result for a negotiated legacy `version`."""
     return {
         "protocolVersion": version,
-        "capabilities": capabilities(),
+        "capabilities": capabilities(list_changed),
         "serverInfo": SERVER_INFO,
         "instructions": instructions,
     }
 
 
-def discover(instructions: str) -> dict[str, Any]:
+def discover(instructions: str, *, list_changed: bool = False) -> dict[str, Any]:
     """`server/discover`: the versions, capabilities, identity and instructions a modern
     client would otherwise have learned from `initialize`. `resultType`, the identity in
     `_meta` and the cache hints are added by `modernize`, like every modern result's."""
     return {
         "supportedVersions": [*MODERN_PROTOCOLS, *SUPPORTED_PROTOCOLS],
-        "capabilities": capabilities(),
+        "capabilities": capabilities(list_changed),
         "instructions": instructions,
     }
 
@@ -205,11 +213,47 @@ def elicits(caps: dict[str, Any]) -> bool:
     return isinstance(el, dict) and (not el or "form" in el)
 
 
-def modernize(method: str, reply: dict[str, Any] | None) -> dict[str, Any] | None:
+def short_ttl(res: dict[str, Any], ttl_ms: int | None, digest: str) -> None:
+    """Replace a `tools/list` result's fixed hour with `ttl_ms` and carry the interface `digest`
+    (SU-announce). `ttl_ms` None leaves the result alone."""
+    if ttl_ms is None:
+        return
+    res["ttlMs"] = ttl_ms
+    if digest:
+        meta = res.get("_meta")
+        res["_meta"] = {**(meta if isinstance(meta, dict) else {}), META_DIGEST: digest}
+
+
+def announce_reply(
+    method: str, reply: dict[str, Any] | None, *, ttl_ms: int | None, digest: Callable[[], str]
+) -> dict[str, Any] | None:
+    """A worker behind the shim announces a changed interface (SU-announce): its `initialize` and
+    `server/discover` replies declare `listChanged` for tools and prompts, and a modern
+    `tools/list` gets the short ttl and the digest. Anything else passes through."""
+    res = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(res, dict):
+        return reply
+    caps = res.get("capabilities")
+    if isinstance(caps, dict):
+        res["capabilities"] = {**caps, **{k: capabilities(True)[k] for k in ("tools", "prompts")}}
+    elif method == "tools/list" and "ttlMs" in res:  # only the modern shape has a ttl
+        short_ttl(res, ttl_ms, digest() if ttl_ms is not None else "")
+    return reply
+
+
+def modernize(
+    method: str,
+    reply: dict[str, Any] | None,
+    *,
+    ttl_ms: int | None = None,
+    digest: str = "",
+) -> dict[str, Any] | None:
     """A reply as the modern revision shapes it: every result carries `resultType`
     ("complete" unless `input_required` said otherwise) and the server's identity in
     `_meta`; a cacheable method's result carries `ttlMs` and `cacheScope`. Errors and
-    silence pass through unchanged."""
+    silence pass through unchanged. `ttl_ms` replaces the fixed hour of `tools/list` (a worker
+    behind the shim, whose list can change under a swap) and `digest` is then carried in `_meta`
+    so a cached list converges (SU-announce)."""
     if reply is None or not isinstance(reply.get("result"), dict):
         return reply
     res = reply["result"]
@@ -217,7 +261,11 @@ def modernize(method: str, reply: dict[str, Any] | None) -> dict[str, Any] | Non
     meta = res.get("_meta")
     res["_meta"] = {**(meta if isinstance(meta, dict) else {}), META_SERVER_INFO: dict(SERVER_INFO)}
     if method in CACHE_TTL_MS:
-        res["ttlMs"] = CACHE_TTL_MS[method]
+        res["ttlMs"] = (
+            ttl_ms if ttl_ms is not None and method == "tools/list" else CACHE_TTL_MS[method]
+        )
+        if ttl_ms is not None and method == "tools/list" and digest:
+            res["_meta"][META_DIGEST] = digest
         res["cacheScope"] = CACHE_SCOPE
     return reply
 

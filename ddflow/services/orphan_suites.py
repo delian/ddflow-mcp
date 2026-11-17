@@ -18,6 +18,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .ci import suite_scope as SS
+
 
 @dataclass(frozen=True)
 class Orphan:
@@ -302,6 +304,4 @@ def notes(finished: Iterable[str] = ()) -> list[str]:
 
 def suite_scope_notes() -> list[str]:
     """The ddflow ci suite SCOPES of this host (DX-ci-suite-cgroup-scope), named by `doctor`."""
-    from .ci import suite_scope as SS
-
     return SS.scope_notes()

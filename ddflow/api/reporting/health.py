@@ -36,6 +36,7 @@ from ...services import launchers as LA
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import logblobs as LB
+from ...services import mergedrivers as MD
 from ...services import pins_merge as PM
 from ...services import rates as RT
 from ...services import repairs as RP
@@ -509,7 +510,12 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra
-    notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
+    notes += (
+        _driver_drift_notes(repo)
+        + PM.driver_notes(repo, cfg)
+        + MD.duplicate_merge_attributes(repo)
+        + PM.hook_notes(repo, cfg)
+    )
     notes += CH.hook_drift_lines(
         repo, set(AD.adopted_agents(repo))
     )  # stale or missing harness hooks

@@ -1,0 +1,25 @@
+# Event kinds owned by the wake sink (services/wake/sinks.py). One [[kind]] per kind.
+
+[[kind]]
+name = "wake.sent"
+doc = "A wake was delivered to the selected [wake].sink: the sink kind and the reason the operator wanted the wake."
+fields = { "kind" = ["str"], "reason" = ["str"] }
+text = ["reason"]
+lookup = { "kind" = "the selected [wake].sink kind" }
+exempt = "a delivery record; the reason is redacted as text"
+
+[[kind]]
+name = "wake.failed"
+doc = "The selected [wake].sink could not deliver the wake: the sink kind, the reason asked, and the delivery failure."
+fields = { "kind" = ["str"], "reason" = ["str"], "fail" = ["str"] }
+text = ["reason", "fail"]
+lookup = { "kind" = "the selected [wake].sink kind" }
+exempt = "a delivery failure record; the reason and failure are redacted as text"
+
+[[kind]]
+name = "wake.unavailable"
+doc = "No sink is selected in [wake], so the wake was not delivered: the reason it was asked."
+fields = { "reason" = ["str"] }
+text = ["reason"]
+lookup = { }
+exempt = "a no-sink record; the reason is redacted as text"

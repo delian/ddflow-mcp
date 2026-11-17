@@ -8,6 +8,7 @@ Every JSON-RPC method handler (`tools/list`, `tools/call`, `resources/*`, `promp
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import Any, ClassVar
 from ddflow.core import agentname as AN
 from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 
+from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
 from .. import mcp_next as _NEXT
@@ -97,10 +99,9 @@ class _Handlers:
             return
         self.client_info, self.client_caps = info, caps
         self._client_learned = True
-        try:
+        # a label for lifecycle detection: a file or lock trouble never fails a handshake
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, LookupError):
             _surf().record_client(self.repo, info, caps)
-        except Exception:
-            pass  # a label for lifecycle detection: never fails a handshake
         if self._tier_auto:
             budget, limits = _surf().profile_inputs(self.repo, self.client_info)
             self.tier = _PROFILES.settle(
@@ -537,7 +538,7 @@ class _Handlers:
         "resources/read": _m_resources_read,
         "prompts/list": _m_prompts_list,
         "prompts/get": _m_prompts_get,
-        "tasks/get": _m_tasks_get,
-        "tasks/update": _m_tasks_update,
-        "tasks/cancel": _m_tasks_cancel,
+        MCP.TASKS_GET: _m_tasks_get,
+        MCP.TASKS_UPDATE: _m_tasks_update,
+        MCP.TASKS_CANCEL: _m_tasks_cancel,
     }
