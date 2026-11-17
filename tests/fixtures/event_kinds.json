@@ -1236,6 +1236,27 @@
    "fields": {},
    "v": 1
   },
+  "wake.failed": {
+   "fields": {
+    "fail": ["str"],
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.sent": {
+   "fields": {
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.unavailable": {
+   "fields": {
+    "reason": ["str"]
+   },
+   "v": 1
+  },
   "worktree.adopted": {
    "fields": {
     "base": ["str"],
