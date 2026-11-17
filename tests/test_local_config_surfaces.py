@@ -326,6 +326,11 @@ def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
 
     tree = repo.parent / "lane"
     _git(repo, "worktree", "add", "-q", "-b", "lane", str(tree))
+    edit = AS.ConfigEdit(set="review.priority_default", value='["kimi-k3.1-pro"]', local=True)
+    # the documented fail-open stays: a bare in-process call with no caller location, and a
+    # primary-checkout caller, still write -- no refusal the route must not produce.
+    assert AS.refuse_local_from_worktree(repo, edit, None) is None
+    assert AS.refuse_local_from_worktree(repo, edit, repo) is None
     refused = TC._configure_reported(
         repo,
         {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},
