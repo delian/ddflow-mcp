@@ -517,6 +517,19 @@
    },
    "v": 1
   },
+  "item.paused": {
+   "fields": {
+    "branch": ["str"],
+    "committed": ["int"],
+    "holder": ["str"],
+    "not_committed": ["str"],
+    "note": ["str"],
+    "sha": ["str"],
+    "uncommitted": ["int"],
+    "worktree": ["str"]
+   },
+   "v": 1
+  },
   "item.reopened": {
    "fields": {
     "claims": ["list"],
@@ -1221,6 +1234,27 @@
   },
   "upgrade.applied": {
    "fields": {},
+   "v": 1
+  },
+  "wake.failed": {
+   "fields": {
+    "fail": ["str"],
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.sent": {
+   "fields": {
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.unavailable": {
+   "fields": {
+    "reason": ["str"]
+   },
    "v": 1
   },
   "worktree.adopted": {

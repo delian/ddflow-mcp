@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "dep-pyyaml"
+why = "The skills commands must read and write YAML (SKILL.md front matter, sync sidecars, skills-lock.json) and the standard library has no YAML parser."
+effect = "PyYAML (>=6.0) is now a required runtime dependency, installed with ddflow. Only the skills code imports it, inside the functions that need it: starting ddflow, ddflow --version, brief and the hooks do not load it. ddflow's own configuration and everything it manages stay TOML."
+impact = "additive"

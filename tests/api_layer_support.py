@@ -276,6 +276,9 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_claim",
     "ddflow_heartbeat",
     "ddflow_release",
+    # Commit, pause and release: a second call finds nothing held.
+    "ddflow_pause",
+    "ddflow_stop",
     "ddflow_complete",
     "ddflow_abandon",
     "ddflow_remove",

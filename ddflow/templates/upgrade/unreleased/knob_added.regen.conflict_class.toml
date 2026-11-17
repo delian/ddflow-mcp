@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.conflict_class"
+new = '"report"'
+why = "what a merge conflict in a pin-recipe-owned file is: reported (default), re-derived by its recipe, or blocking."
+effect = "nothing changes until the sync path reads it; the default only names conflicted pin files."
+impact = "additive"

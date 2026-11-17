@@ -19,10 +19,10 @@ import contextlib
 import json
 import re
 import shlex
-import time
 from pathlib import Path
 
-from ..infra import git as G
+from ..adapters import git as G
+from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
 
@@ -57,7 +57,7 @@ def uncommitted_shards_named(repo: Path) -> list[dict[str, object]] | None:
     listed = uncommitted_shards(repo)
     if listed is None:
         return None
-    now = time.time()
+    now = CLOCK.wall()
     out: list[dict[str, object]] = []
     for rel in listed:
         try:

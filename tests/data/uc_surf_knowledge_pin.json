@@ -16,17 +16,17 @@
  ],
  "--json decision show D-one": [
   0,
-  "{\n  \"schema\": \"decision_show@1\",\n  \"id\": \"D-one\",\n  \"title\": \"Use X\",\n  \"context\": \"\",\n  \"decision\": \"we use X for storage\",\n  \"consequences\": \"\",\n  \"alternatives\": \"\",\n  \"globs\": [\n    \"src/x/*\"\n  ],\n  \"tags\": [],\n  \"sources\": [],\n  \"status\": \"accepted\",\n  \"decided_by\": \"\",\n  \"supersedes\": [],\n  \"superseded_by\": \"\",\n  \"at\": \"<ts>\",\n  \"item\": \"\",\n  \"by\": \"pin\"\n}\n",
+  "{\n  \"schema\": \"decision_show@1\",\n  \"decision\": {\n    \"id\": \"D-one\",\n    \"title\": \"Use X\",\n    \"context\": \"\",\n    \"decision\": \"we use X for storage\",\n    \"consequences\": \"\",\n    \"alternatives\": \"\",\n    \"globs\": [\n      \"src/x/*\"\n    ],\n    \"tags\": [],\n    \"sources\": [],\n    \"status\": \"accepted\",\n    \"decided_by\": \"\",\n    \"supersedes\": [],\n    \"superseded_by\": \"\",\n    \"at\": \"<ts>\",\n    \"item\": \"\",\n    \"by\": \"pin\"\n  },\n  \"corrections\": null\n}\n",
   ""
  ],
  "--json decision show D-one (again)": [
   0,
-  "{\n  \"schema\": \"decision_show@1\",\n  \"id\": \"D-one\",\n  \"title\": \"Use X\",\n  \"context\": \"\",\n  \"decision\": \"we use X for storage\",\n  \"consequences\": \"\",\n  \"alternatives\": \"\",\n  \"globs\": [\n    \"src/x/*\"\n  ],\n  \"tags\": [],\n  \"sources\": [],\n  \"status\": \"superseded\",\n  \"decided_by\": \"\",\n  \"supersedes\": [],\n  \"superseded_by\": \"D-two\",\n  \"at\": \"<ts>\",\n  \"item\": \"\",\n  \"by\": \"pin\"\n}\n",
+  "{\n  \"schema\": \"decision_show@1\",\n  \"decision\": {\n    \"id\": \"D-one\",\n    \"title\": \"Use X\",\n    \"context\": \"\",\n    \"decision\": \"we use X for storage\",\n    \"consequences\": \"\",\n    \"alternatives\": \"\",\n    \"globs\": [\n      \"src/x/*\"\n    ],\n    \"tags\": [],\n    \"sources\": [],\n    \"status\": \"superseded\",\n    \"decided_by\": \"\",\n    \"supersedes\": [],\n    \"superseded_by\": \"D-two\",\n    \"at\": \"<ts>\",\n    \"item\": \"\",\n    \"by\": \"pin\"\n  },\n  \"corrections\": null\n}\n",
   ""
  ],
  "--json decision show D-three": [
   0,
-  "{\n  \"schema\": \"decision_show@1\",\n  \"id\": \"D-three\",\n  \"title\": \"Use Z\",\n  \"context\": \"\",\n  \"decision\": \"we use Z for caches\",\n  \"consequences\": \"\",\n  \"alternatives\": \"\",\n  \"globs\": [],\n  \"tags\": [],\n  \"sources\": [],\n  \"status\": \"superseded\",\n  \"decided_by\": \"\",\n  \"supersedes\": [],\n  \"superseded_by\": \"D-two\",\n  \"at\": \"<ts>\",\n  \"item\": \"\",\n  \"by\": \"pin\"\n}\n",
+  "{\n  \"schema\": \"decision_show@1\",\n  \"decision\": {\n    \"id\": \"D-three\",\n    \"title\": \"Use Z\",\n    \"context\": \"\",\n    \"decision\": \"we use Z for caches\",\n    \"consequences\": \"\",\n    \"alternatives\": \"\",\n    \"globs\": [],\n    \"tags\": [],\n    \"sources\": [],\n    \"status\": \"superseded\",\n    \"decided_by\": \"\",\n    \"supersedes\": [],\n    \"superseded_by\": \"D-two\",\n    \"at\": \"<ts>\",\n    \"item\": \"\",\n    \"by\": \"pin\"\n  },\n  \"corrections\": null\n}\n",
   ""
  ],
  "--json decision supersede D-nope --by D-two": [

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.observe_cache_days"
+new = "90"
+why = "Days a client's row stays in the observation cache after it was last written. (SU-announce)"
+impact = "additive"

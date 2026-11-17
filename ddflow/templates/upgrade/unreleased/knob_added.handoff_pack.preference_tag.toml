@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.preference_tag"
+new = '"preference"'
+why = "The memory tag that marks an operator preference shown in the handoff pack."
+impact = "additive"

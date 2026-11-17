@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 from ...config import csv_list
 from ...core import globspec as GS
 from ...core import outcome as O
+from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
@@ -32,7 +33,7 @@ from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import missing_globs
+from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
@@ -360,13 +361,24 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [*missing_globs(stand, cfg, lz.globs), *stale_notes]
+    warned = [*missing_globs(stand, cfg, lz.globs), *hot_file_warnings(cfg, lz.globs), *stale_notes]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
+    out.data.update(_paused_fields(target_item))
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
+
+
+def _paused_fields(it) -> dict[str, Any]:
+    """What the agent that paused this item left for whoever takes it, {} when nothing: the
+    claim repeats the brief's note, for a caller that claimed without reading one."""
+    if it is None or not it.paused:
+        return {}
+    p = it.paused
+    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    return {"paused": {**p, "note": note}}
 
 
 def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
