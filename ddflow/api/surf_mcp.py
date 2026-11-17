@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters import env as ENV
+from ..adapters import proc as PROC
 from ..config import Config
 from ..core import progress as PR
 from ..core.model import State, fold
@@ -99,8 +101,8 @@ def observe_agent(repo: Path, info: dict[str, Any]) -> AG.Detection | None:
         return None
     det = AG.resolve(
         client=info,
-        environ=os.environ,
-        processes=AG.ancestry_names(os.getppid(), cfg.agents.detect_process_depth),
+        environ=ENV.DEFAULT.snapshot(),
+        processes=AG.ancestry_names(PROC.parent_pid(), cfg.agents.detect_process_depth),
     )
     AG.observe(repo, det, max_rows=cfg.agents.detect_max_rows)
     return det
