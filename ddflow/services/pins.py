@@ -292,14 +292,15 @@ def _regenerate_locked(
 def _spend_refuse(states, chosen, say, spend) -> list[PinState] | None:
     """Spend ``spend`` inside the tree lock, once the checks ran: "" (landed) and nothing to
     re-record both carry on (the stale ones are re-recorded at most once under one use); a
-    refusal short-circuits with the refusal recorded as each pin's ``unavailable`` — the answer is
-    spent/revoked (another run consumed it first), so nothing is re-recorded (B91ec37faa1)."""
+    refusal short-circuits with the refusal recorded only on the STALE pins it stops from
+    re-recording -- a fresh pin keeps the "current" result its check just found (B91ec37faa1)."""
     if not any(s.stale for s in states.values()):
         return None
     if why := spend():
         for r in chosen:
-            states[r.name].unavailable = why
-            say(f"pins: {r.name}: refused, {why}")
+            if states[r.name].stale:
+                states[r.name].unavailable = why
+                say(f"pins: {r.name}: refused, {why}")
         return [states[r.name] for r in chosen]
     return None
 
