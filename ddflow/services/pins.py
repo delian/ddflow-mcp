@@ -289,6 +289,21 @@ def _regenerate_locked(
     return rep
 
 
+def _spend_refuse(states, chosen, say, spend) -> list[PinState] | None:
+    """Spend ``spend`` inside the tree lock, once the checks ran: "" (landed) and nothing to
+    re-record both carry on (the stale ones are re-recorded at most once under one use); a
+    refusal short-circuits with the refusal recorded as each pin's ``unavailable`` — the answer is
+    spent/revoked (another run consumed it first), so nothing is re-recorded (B91ec37faa1)."""
+    if not any(s.stale for s in states.values()):
+        return None
+    if why := spend():
+        for r in chosen:
+            states[r.name].unavailable = why
+            say(f"pins: {r.name}: refused, {why}")
+        return [states[r.name] for r in chosen]
+    return None
+
+
 def _pmap(fn, recipes: list[Recipe], workers: int, say, every: int, what: str) -> list:
     """``fn(recipe)`` for each recipe, ``workers`` at once, the answers in the recipes' order; a
     line naming the recipes still running every ``every`` seconds (0: none)."""
@@ -366,17 +381,8 @@ def _run_all(
     _pmap(checked, chosen, workers, say, every, "checks")
     if check:
         return [states[r.name] for r in chosen]
-    if spend is not None and not any(states[r.name].stale for r in chosen):
-        return [states[r.name] for r in chosen]  # nothing re-records: the use stays available
-    if spend is not None and (why := spend()):
-        # the approval is spent (or found already consumed) inside the tree lock, BEFORE any
-        # recipe re-records: a spent/revoked answer refuses the run with nothing written
-        # (B91ec37faa1). The winner of a concurrent regeneration consumed it first; a run that
-        # reaches the lock later is refused here rather than asking its use to cover two.
-        for r in chosen:
-            states[r.name].unavailable = why
-            say(f"pins: {r.name}: refused, {why}")
-        return [states[r.name] for r in chosen]
+    if spend is not None and (refused := _spend_refuse(states, chosen, say, spend)):
+        return refused
     redone: list[Recipe] = []
     for r in (r for r in chosen if states[r.name].stale):
         say(f"pins: {r.name}: re-recording")
