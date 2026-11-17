@@ -107,6 +107,8 @@ _GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "claim",
             "heartbeat",
             "release",
+            "pause",
+            "stop",
             "wait",
             "complete",
             "block",

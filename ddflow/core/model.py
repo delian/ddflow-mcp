@@ -148,6 +148,7 @@ from .handlers.links import (  # noqa: F401
     _links,
     link_targets,
 )
+from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.sessions import (  # noqa: F401
@@ -312,6 +313,7 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     # first writer: api/mergequeue_add.py (`queue add --release`)
     **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
+    **PAUSE_HANDLERS,
     **WAKE_HANDLERS,
     # first writer: services/batchgate.py (the batch record of batched gates)
     **BATCH_HANDLERS,

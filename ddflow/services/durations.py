@@ -64,7 +64,7 @@ def load(repo: Path | str) -> dict[str, Any]:
     """The store, or an empty one when it is absent or corrupt (a bad file or row never blocks a
     run): only well-formed rows survive."""
     try:
-        data = json.loads(path(repo).read_text())
+        data = json.loads(path(repo).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return _empty()
     if not (isinstance(data, dict) and isinstance(data.get("tests"), dict)):
@@ -196,7 +196,7 @@ def _fold_reports(repo: Path | str, cap: Capture, gate: str, cfg: Any) -> dict[s
     texts: list[str] = []
     for report in cap.reports:
         with contextlib.suppress(OSError, ValueError):  # not written, or not text
-            texts.append(report.read_text())
+            texts.append(report.read_text(encoding="utf-8"))
     got = record_junit(repo, texts, gate=gate, cfg=cfg)
     got["reports_missing"] = len(cap.reports) - len(texts) + got.get("reports_missing", 0)
     return got

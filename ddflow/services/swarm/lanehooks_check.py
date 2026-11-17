@@ -40,6 +40,10 @@ REFUSE = 2
 NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allowed (not checked)."
 
 
+#: What unreadable or malformed lease data and hook input raise: a hook fails open on these.
+_DATA_ERRORS = (OSError, LookupError, AttributeError, TypeError, ValueError)
+
+
 def paths_of(payload: Any) -> list[str]:
     """File paths named by a tool call: ``tool_input`` (or ``args``) of the payload."""
     if not isinstance(payload, dict):
@@ -107,7 +111,7 @@ def _holder(repo: Path, agent: str, rel: str) -> str:
                     return str(lz.get("holder", ""))
             elif any(inside(rel, g) for g in lz.get("globs", [])):
                 return str(lz.get("holder", ""))
-    except Exception:  # a holder hint is never worth stopping the refusal over
+    except _DATA_ERRORS:  # a hint is never worth the refusal
         return ""
     return ""
 
@@ -162,7 +166,7 @@ def _acquire(
         acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
     except LeaseError as why:
         return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
-    except Exception:
+    except _DATA_ERRORS:  # a hook fails open: a crash never blocks the agent
         return 0, NOTE_CRASH
     return 0, ""
 
@@ -249,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         code, msg = verdict(
             Path(a.repo), a.agent, paths_of(payload), cwd, Path(a.worktree) if a.worktree else None
         )
-    except Exception:  # never the traceback: it may carry paths or values
+    except _DATA_ERRORS:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0
     if msg:

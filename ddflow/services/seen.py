@@ -15,17 +15,18 @@ not seen by this cursor; `ddflow changes --since <lamport>` reads from any mark.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.digest import content_digest
 from ..infra.localstore import LocalStore, StoreUnreadable
 
 _SCHEMA = 1
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_NAME_MAX = 64
 
 
 @dataclass(frozen=True)
@@ -52,10 +53,10 @@ def _name(reader: str) -> str:
     """The cursor file of ``reader``. A name the sanitising changes (or cuts) gets a short hash
     of the original, so two readers whose names differ only in punctuation never share one."""
     plain = _SAFE.sub("_", reader).strip("._")
-    if plain == reader and len(plain) <= 64:
+    if plain == reader and len(plain) <= _NAME_MAX:
         return plain + ".json"
-    tag = hashlib.sha256(reader.encode("utf-8", "replace")).hexdigest()[:8]
-    return f"{(plain or 'reader')[:55]}-{tag}.json"
+    tag = content_digest(reader, errors="replace", length=8)
+    return f"{(plain or 'reader')[: _NAME_MAX - 9]}-{tag}.json"
 
 
 def read(repo: Path, reader: str) -> Seen:

@@ -28,6 +28,7 @@ from pathlib import Path
 from ...config import Config
 from ...core import ids as IDS
 from ...core.admission import is_shared
+from ...core.flowsignals import MERGE_GATE
 from ...core.model import Item, State
 from ...core.records.gates import GateOutcome
 from ...infra import worktree as W
@@ -357,6 +358,20 @@ def _push_reconciled_blocker(cfg: Config, it: Item, blockers: list[str]) -> None
         blockers.append(blocker)
 
 
+def _inert_requirement_blockers(cfg) -> list[str]:
+    """The blocker for a `[gates].required` name no pipeline runs, [] when none. Extracted so
+    `verdict` stays under the complexity limit."""
+    inert = G.inert_requirements(cfg)
+    if not inert:
+        return []
+    return [
+        f"[gates].required names {', '.join(inert)}, which no pipeline runs — "
+        f"so that requirement enforces nothing. Add it to a pipeline (task_pipeline, "
+        f"phase_pipeline, or promotion_pipeline with flow.environments set), or drop "
+        f"it from required."
+    ]
+
+
 def verdict(
     state: State,
     cfg: Config,
@@ -365,12 +380,16 @@ def verdict(
     repo: Path,
     model: str = "",
     cache: dict | None = None,
+    landing: bool = False,
 ) -> Verdict:
     """Why this item may or may not complete. Reads only; writes nothing.
 
     ``cache`` is a per-scan memo shared across every item a scan weighs (recover's
     `_note_landed`, Bc52bf2ef41): the diff each probe below reads is derived once per item,
-    not once per probe."""
+    not once per probe.
+
+    ``landing`` asks the question `stop` has before a merge: what stands in the way APART from
+    the landing itself, so the merge gate and the unmerged branch are not counted."""
     it = state.items.get(item_id)
     if it is None or it.removed:
         return Verdict(item=item_id, blockers=[f"no such item {item_id!r}"])
@@ -393,7 +412,9 @@ def verdict(
     excused, v.chore, why_not = CO.judge(state, cfg, it, changed_paths(repo, it, cache=cache))
     v.warnings += why_not
 
-    missing = _unsettled(cfg, it, excused, s, required, state)
+    skip = {MERGE_GATE} if landing else set()
+    missing = [g for g in _unsettled(cfg, it, excused, s, required, state) if g not in skip]
+    silent = [g for g in s.silent if g not in skip]
     v.unmet_gates = missing
     # Coverage gaps are the unmet required gates that did not pass but are on the record:
     # `unavailable`/`partial` (the whole `s.unavailable` set) AND a `skipped` required gate
@@ -427,9 +448,9 @@ def verdict(
     # critic, the standards pass, the bug hunt or the dedupe check — six of ten steps
     # omitted with no trace. An explicit `gate skip --reason` is still an outcome, so
     # the escape hatch is the auditable one rather than the invisible one.
-    if cfg.gates.require_outcome and s.silent:
-        human = [g for g in s.silent if g in gdefs and gdefs[g].is_human_gate]
-        other = [g for g in s.silent if g not in human]
+    if cfg.gates.require_outcome and silent:
+        human = [g for g in silent if g in gdefs and gdefs[g].is_human_gate]
+        other = [g for g in silent if g not in human]
         if other:
             v.blockers.append(
                 f"gate(s) never run and never skipped: {', '.join(other)}. "
@@ -465,17 +486,10 @@ def verdict(
         # not in `api.complete`, so the PR-merge settle path enforces it too.
 
         v.blockers += phase_overdue(state, cfg)
-    else:
+    elif not landing:
         v.blockers += _own_branch_unmerged(state, cfg, it, repo)
 
-    inert = G.inert_requirements(cfg)
-    if inert:
-        v.blockers.append(
-            f"[gates].required names {', '.join(inert)}, which no pipeline runs — "
-            f"so that requirement enforces nothing. Add it to a pipeline (task_pipeline, "
-            f"phase_pipeline, or promotion_pipeline with flow.environments set), or drop "
-            f"it from required."
-        )
+    v.blockers += _inert_requirement_blockers(cfg)
 
     if blocker := _coverage_gap_blocker(cfg, v.coverage_gaps):
         v.blockers.append(blocker)

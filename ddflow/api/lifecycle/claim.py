@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 from ...config import csv_list
 from ...core import globspec as GS
 from ...core import outcome as O
+from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
@@ -364,9 +365,20 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
+    out.data.update(_paused_fields(target_item))
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
+
+
+def _paused_fields(it) -> dict[str, Any]:
+    """What the agent that paused this item left for whoever takes it, {} when nothing: the
+    claim repeats the brief's note, for a caller that claimed without reading one."""
+    if it is None or not it.paused:
+        return {}
+    p = it.paused
+    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    return {"paused": {**p, "note": note}}
 
 
 def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
