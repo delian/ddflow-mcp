@@ -64,6 +64,11 @@ from .ports import port
 #: Method names of the MCP requests the server answers by name: the one home of the literals
 #: (the interface census counts a hand-written method name anywhere else).
 TOOLS_CALL = "tools/call"
+TOOLS_LIST = "tools/list"
+RESOURCES_LIST = "resources/list"
+RESOURCES_READ = "resources/read"
+PROMPTS_LIST = "prompts/list"
+PROMPTS_GET = "prompts/get"
 TASKS_GET = "tasks/get"
 TASKS_UPDATE = "tasks/update"
 TASKS_CANCEL = "tasks/cancel"
