@@ -16,6 +16,7 @@ what runs, refuses anything new, then says `drained` and `bye`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import threading
@@ -68,10 +69,8 @@ def server_handler(repo: Path) -> Handler:
             )
         if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
             due, srv.snapshot_due = srv.snapshot_due, None
-            try:
+            with contextlib.suppress(OSError, ValueError):  # a cache never costs the answer
                 _snapfast.write_after(srv, due)
-            except Exception:  # a cache that cannot be written never costs the answer
-                pass
         return reply
 
     return handle

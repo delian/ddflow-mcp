@@ -13,7 +13,9 @@ domain testable, and the layering test caught it the moment the layers were name
 
 from __future__ import annotations
 
+import importlib
 import json
+import pkgutil
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -93,9 +95,6 @@ def discover_handlers(package: str = _HANDLERS_PACKAGE) -> dict[str, Callable]:
     re-exports ``asks``) and is kept; the same kind to two DIFFERENT callables is refused:
     the fold must have one interpreter per kind.
     """
-    import importlib
-    import pkgutil
-
     pkg = importlib.import_module(package)
     out: dict[str, Callable] = {}
     for info in pkgutil.iter_modules(pkg.__path__, f"{package}."):

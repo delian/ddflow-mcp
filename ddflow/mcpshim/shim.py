@@ -376,10 +376,10 @@ def main(argv: list[str] | None = None) -> int:
         os.execv(sys.executable, [sys.executable, "-m", "ddflow.surfaces.mcp", *args])
         return 1
     if "--version" in args:
-        print(__version__)
+        sys.stdout.write(__version__ + "\n")
         return 0
     if "--repo" in args and args.index("--repo") == len(args) - 1:
-        print("ddflow-mcp: --repo needs a path", file=sys.stderr)
+        sys.stderr.write("ddflow-mcp: --repo needs a path\n")
         return 2
     repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
     for stream in (sys.stdin, sys.stdout):
