@@ -331,6 +331,9 @@ def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     # primary-checkout caller, still write -- no refusal the route must not produce.
     assert AS.refuse_local_from_worktree(repo, edit, None) is None
     assert AS.refuse_local_from_worktree(repo, edit, repo) is None
+    # a lone key (read/explain) has ``set`` but no ``value`` and writes nothing: not refused.
+    read = AS.ConfigEdit(set="review.priority_default", local=True)
+    assert AS.refuse_local_from_worktree(repo, read, tree) is None
     refused = TC._configure_reported(
         repo,
         {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},

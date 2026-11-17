@@ -160,7 +160,11 @@ def refuse_local_from_worktree(
     (`--repo` / `DDFLOW_REPO` / cwd), the surface passes it so this does not run for a bare
     in-process `configure` call that has no caller location.
     """
-    if not edit.local or not (edit.set or edit.append_toml) or where is None:
+    if not edit.local or where is None:
+        return None
+    # Only an actual WRITE is judged: ``set`` reads with no ``value`` (a lone key, or
+    # ``--explain``/``--origin``) write nothing. ``append_toml`` names its text, a write.
+    if not edit.append_toml and not (edit.set and edit.value):
         return None
     tree = W.current(where)
     if tree is None:
