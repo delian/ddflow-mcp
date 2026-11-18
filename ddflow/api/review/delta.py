@@ -22,7 +22,14 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     recorded delta (`_delta_cut`), a commit, or the item's whole change."""
     item, gate = a["item"], a["gate"]
     if delta:
-        return _delta_scope(repo, it, gate, a["branch"], cfg.worktree.base_ref or "")
+        return _delta_scope(
+            repo,
+            it,
+            gate,
+            a["branch"],
+            cfg.worktree.base_ref or "",
+            worktrees_enabled=cfg.worktree.enabled,
+        )
     if (
         a["chunks"]
         and not a["commit"]
@@ -53,7 +60,14 @@ def _delta_cut(repo, cfg, it, a: dict[str, Any]) -> tuple[str, str, str] | None:
     if not start:
         return None
     try:
-        diff = _delta_diff(repo, it, a["branch"], start, cfg.worktree.base_ref or "")
+        diff = _delta_diff(
+            repo,
+            it,
+            a["branch"],
+            start,
+            cfg.worktree.base_ref or "",
+            worktrees_enabled=cfg.worktree.enabled,
+        )
     except RuntimeError as exc:
         return (
             "",
@@ -107,7 +121,9 @@ def _kind(repo, cfg, it, item, gate, chunks, delta, commit, base) -> str:
     return "delta" if inside else "full"
 
 
-def _delta_scope(repo, it, gate, branch, base: str = "") -> tuple[str, str, str]:
+def _delta_scope(
+    repo, it, gate, branch, base: str = "", *, worktrees_enabled: bool = True
+) -> tuple[str, str, str]:
     """(diff, how, why not) for `--delta`: the item's own changes since the recorded
     review's head -- never what a merge brought in from ``base`` (Bccf6d1aec7)."""
     head = _last_head(it, gate)
@@ -119,7 +135,7 @@ def _delta_scope(repo, it, gate, branch, base: str = "") -> tuple[str, str, str]
             "review, and none is on record: run the full review first.",
         )
     try:
-        diff = _delta_diff(repo, it, branch, head, base)
+        diff = _delta_diff(repo, it, branch, head, base, worktrees_enabled=worktrees_enabled)
     except RuntimeError as exc:
         return "", "", f"the delta could not be produced ({exc}); `--full` reviews the whole diff."
     if not diff.strip():
@@ -205,7 +221,9 @@ def _head_of(repo: Path, it, branch: str, commit: str) -> str:
     return r.out.strip() if r.ok else ""
 
 
-def _delta_diff(repo: Path, it, branch: str, head: str, base: str = "") -> str:
+def _delta_diff(
+    repo: Path, it, branch: str, head: str, base: str = "", *, worktrees_enabled: bool = True
+) -> str:
     """What the item changed since `head`: its branch or tree against that commit --
     against `head` merged with ``base``'s incoming work when the branch merged ``base``
     since (`_delta_start`), so other items' commits are never sent (Bccf6d1aec7)."""
@@ -217,6 +235,22 @@ def _delta_diff(repo: Path, it, branch: str, head: str, base: str = "") -> str:
     tip = branch or (it.branch if it and it.branch else "")
     if tip:
         return _delta_of_branch(repo, tip, head, base)
+    if worktrees_enabled:
+        # No tree and no branch: the delta cannot name the item's own work. The primary checkout
+        # is NOT an item without one (B60de9a57ed): the full path refuses it, and a delta must
+        # too, not fall back to `capture_diff(repo, head)` -- which diffed the PRIMARY's working
+        # tree (other items' commits and their uncommitted event logs) as THIS item's change and
+        # let the reviewer record a PASS on it (Bb3e1554cf0).
+        raise RuntimeError(
+            "the item has no worktree and no branch to diff: pass --branch <branch> or "
+            "--commit <sha>"
+        )
+    # Worktrees off: the primary checkout IS where items are worked (the full path reads the
+    # same tree, ddflow's own bookkeeping excluded), so its diff since the reviewed head is the
+    # item's own change and must NOT raise (Bb3e1554cf0 fixed the other case -- a worktree item
+    # reviewed from the primary). `head` is the range directly: in this mode the primary's HEAD
+    # advances on the base branch, so `_delta_start` would read its own commits as "incoming from
+    # base" -- not the branch case it exists for.
     return W.capture_diff(repo, head, include_untracked=False, exclude=SELF_MANAGED)
 
 

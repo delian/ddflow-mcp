@@ -14,7 +14,7 @@ import time
 from ...api import reporting as A
 from ...api import surf_reporting as R
 from ...views import output_caps as OC
-from ...views.markdown import addenda_lines, cap_held, may_hold_work
+from ...views.markdown import addenda_lines, cap_held, may_hold_work, needs_salvage
 from ...views.progress import status_tasks_note
 from ..context import FAIL, OK, REFUSED, Ctx
 from ..declared.setup import doctor_history_kwargs
@@ -294,7 +294,7 @@ def cmd_research_show(a, c: Ctx) -> int:
     return _show(a, c, only="research")
 
 
-def _show(a, c: Ctx, only: str = "") -> int:
+def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, one branch per field
     out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
@@ -318,6 +318,11 @@ def _show(a, c: Ctx, only: str = "") -> int:
     print(f"{it.id} [{it.kind}] {it.title}\n  state {it.state}")
     if it.needs:
         print(f"  needs {', '.join(it.needs)}")
+    blocker = out.data["item"].get("blocker")
+    if blocker:
+        # Who works the unmet dep, not only the dep's state (Bc19d52bc58): `next` says why
+        # an item is blocked, so `show` says it too.
+        print(f"  blocker {blocker['detail']}")
     if it.globs:
         print(f"  globs {', '.join(it.globs)}")
     if it.lease:
@@ -458,7 +463,7 @@ def render_recover(out, a) -> str:
     may = out.data.get("salvageable", len(salvageable))
     lines = [f"{total} recoverable situation(s); {may} may contain work:\n"]
     for r in found:
-        flag = "!! " if may_hold_work(r) else "   "
+        flag = "!! " if needs_salvage(r) else "   "
         lines.append(f"{flag}{r.item}  [{r.kind}]  was: {r.holder}")
         if r.worktree:
             lines.append(f"     worktree {r.worktree}")

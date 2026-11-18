@@ -25,6 +25,9 @@ from .. import jobs as J
 DIR = Path(".ddflow") / "local" / "lanes"
 SUFFIX = ".json"
 EVENTS_SUFFIX = ".events.jsonl"
+#: ``<lane>.stop``: a stop asked for while the supervisor was still starting (it has no pid to
+#: signal yet); the supervisor reads it once its signal handler is in place.
+STOP_SUFFIX = ".stop"
 #: Registry files read at most (a listing never walks an unbounded directory).
 MAX_ENTRIES = 500
 #: Most bytes of one registry file read (a bigger file is not ours: it reads as missing).
@@ -80,6 +83,30 @@ def path(repo: Path | str, lane: str) -> Path:
 
 def events_path(repo: Path | str, lane: str) -> Path:
     return directory(repo) / f"{lane}{EVENTS_SUFFIX}"
+
+
+def stop_path(repo: Path | str, lane: str) -> Path:
+    return directory(repo) / f"{lane}{STOP_SUFFIX}"
+
+
+def request_stop(repo: Path | str, lane: str) -> bool:
+    """Leave the stop marker for a supervisor that is still starting (False if it cannot be written)."""
+    if not valid_name(lane):
+        return False
+    try:
+        fsio.atomic_write(stop_path(repo, lane), "stop\n", mode=0o600)
+    except OSError:
+        return False
+    return True
+
+
+def stop_requested(repo: Path | str, lane: str) -> bool:
+    return valid_name(lane) and stop_path(repo, lane).exists()
+
+
+def clear_stop(repo: Path | str, lane: str) -> None:
+    if valid_name(lane):
+        stop_path(repo, lane).unlink(missing_ok=True)
 
 
 def valid_name(lane: str) -> bool:

@@ -14,5 +14,6 @@ def test_mcp_wire_is_the_jsonrpc_home_and_nothing_else_is_added() -> None:
     now = I.counts(I.scan(ROOT))
     assert not [k for k in now if k[:2] == ("protocol", "jsonrpc") and k[2].endswith("mcp_wire.py")]
     _task, homes = I.home_of("protocol", "jsonrpc")
-    assert homes == ("ddflow.adapters.mcp_wire",)
+    # plus the stdlib-only shim's own framing (permanent home, D-soft-upgrade-architecture)
+    assert homes == ("ddflow.adapters.mcp_wire", "ddflow.mcpshim.wire")
     assert now.get(("protocol", "jsonrpc", "ddflow/surfaces/worker.py")) == 1

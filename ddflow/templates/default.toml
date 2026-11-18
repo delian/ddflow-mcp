@@ -329,10 +329,10 @@ reply_s = 600
 crash_s = 300
 orphan_s = 300
 mode_idle = "inherit"
-mode_stalled = "inherit"
+mode_stalled = "apply"
 mode_unresponsive = "inherit"
 mode_locked = "inherit"
-mode_crashed = "inherit"
+mode_crashed = "apply"
 mode_runaway = "inherit"
 mode_orphan_wait = "inherit"
 
@@ -911,6 +911,10 @@ brief_chars = 4000
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0
+
+[submodules]
+cross_lease = "refuse"
+verify_tree = "refuse"
 
 [suites]
 max_concurrent = 0

@@ -1,5 +1,6 @@
 """A claimed worktree of ddflow gets a `ddflow` that runs its own code (DX-worktree-bin-on-path)."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -42,6 +43,24 @@ def test_no_warning_in_the_running_tree():
     from ddflow.infra import paths as PA
 
     assert TB.stale_notes(PA.package_parent()) == []
+
+
+def test_shim_does_not_export_pythonpath_for_the_tree(tmp_path):
+    """Bce40f8487c: the shim put the tree on PYTHONPATH to run its own code, and that export
+    reached the gate process and every child. The ci gate's baseline measurement on the base
+    then saw the branch named in its inherited environment and declined it as a leak, so ci
+    recorded unavailable and unit_tests refused. The shim must still run the tree's own code,
+    without exporting PYTHONPATH and without moving the caller's directory."""
+    tree = _tree(tmp_path)
+    (tree / "ddflow" / "__main__.py").write_text(
+        "import os; print(os.environ.get('PYTHONPATH') or ''); print(os.getcwd())\n"
+    )
+    shim = TB.write_shim(tree)
+    env = {**os.environ, "PYTHONPATH": ""}
+    r = subprocess.run([str(shim)], capture_output=True, text=True, cwd="/", env=env)
+    printed_path, cwd = r.stdout.splitlines()
+    assert printed_path.strip(":") == "", r.stdout or r.stderr
+    assert cwd == "/", r.stdout or r.stderr  # the caller's cwd is not the tree
 
 
 def test_shim_wins_over_a_ddflow_in_the_callers_directory(tmp_path):
