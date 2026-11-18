@@ -39,12 +39,13 @@ def write_shim(tree: Path) -> Path | None:
     shim = tree / SHIM_REL
     # `-P` keeps safe path: `python -c` must NOT prepend the caller's cwd (a stray `yaml.py`
     # there would shadow a dependency), so `sys.path.insert(0, tree)` alone puts the tree's
-    # code first, then `runpy` runs `ddflow` without `-c` taking over argv[0]. The caller's
+    # code first, then `runpy` runs `ddflow` without `-c` taking over argv[0] (alter_sys
+    # restores the `-m`-equivalent argv[0] and `__main__`, review finding #1). The caller's
     # cwd is untouched and PYTHONPATH is never written (Bce40f8487c).
     script = (
         "import runpy, sys; sys.path.insert(0, "
         + repr(str(tree))
-        + '); runpy.run_module("ddflow", run_name="__main__")'
+        + '); runpy.run_module("ddflow", run_name="__main__", alter_sys=True)'
     )
     body = (
         "#!/bin/sh\n# runs the ddflow code of the tree this file lives in\n"
