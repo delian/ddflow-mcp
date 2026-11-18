@@ -58,6 +58,10 @@ UNROUTABLE = {
     "977bb788 tests/test_reviewer_quota_failover.py": (
         "shed-degraded re-probe's behaviour tests, cut at the selection budget"
     ),
+    "ccc024bd tests/test_spawn_run.py": (
+        "`ddflow spawn --run`'s end-to-end lane test: reaches the changed "
+        "`ddflow/services/lanes/registry` by direct import, cut at the selection budget"
+    ),
 }
 #: A test that drives the program in a SUBPROCESS (`run_cli(...)`, `subprocess.run`) imports
 #: nothing it exercises: the selector's stated blind spot (`testselect`, "What it misses"), a
