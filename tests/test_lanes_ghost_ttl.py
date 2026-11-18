@@ -18,6 +18,7 @@ from conftest import run_cli
 from lanes_fixture import T0, Log, build_inputs
 
 from ddflow.services import lanes as LN
+from ddflow.services.lanes import lead as LD
 from ddflow.services.lanes import states as S
 
 H = 3600.0
@@ -127,6 +128,23 @@ def test_the_cut_keeps_working_lanes_before_idle_ones():
     lanes, cfg = _ledger(g)
     cfg.output.max_rows = 2
     assert [ln.name for ln in LN.select_roster(lanes, cfg).shown] == ["live-0", "live-1"]
+
+
+def test_lead_eta_reads_the_full_ledger_not_the_capped_table():
+    """The row cap is a display limit, not a lead-selection one: a lane whose held item is
+    last on the critical path still gets its ETA when the table cut it (WF critic #2)."""
+    g = Log()
+    g.task("A", "a.py", needs="B")
+    g.task("B", "b.py")
+    g.claim("lead-a", "A", NOW - 60, "a.py")
+    g.claim("busy-0", "B", NOW - 60, "b.py")
+    st, cfg, _plan = build_inputs(g.events, NOW)
+    lanes = LN.build(g.events, st, cfg, NOW, _plan)
+    cfg.output.max_rows = 1
+    roster = LN.select_roster(lanes, cfg)
+    assert [ln.name for ln in roster.shown] == ["busy-0"]
+    text = LD.summary(roster.shown, st, NOW, footer=roster.footer, eta_over=lanes)
+    assert "lead-a: ETA:" in text
 
 
 def test_cli_and_json_leave_the_ghost_out_and_all_brings_it_back(repo):
