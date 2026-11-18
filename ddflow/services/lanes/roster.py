@@ -69,7 +69,7 @@ def select_roster(lanes: Sequence[Lane], cfg: Config, *, show_all: bool = False)
     notes = []
     if gone:
         notes.append(
-            f"{gone} gone (no event for lanes.ghost_after_s={cfg.lanes.ghost_after_s}s): "
+            f"{gone} gone (no event or heartbeat for lanes.ghost_after_s={cfg.lanes.ghost_after_s}s): "
             "`ddflow lanes --all` (MCP: `ddflow_lanes all=true`) lists them"
             + (" up to the row cap" if locked else "")
         )

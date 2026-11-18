@@ -5,7 +5,7 @@ alone, so there is nothing to register and nothing that can drift; it never star
 resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) is a different command, still to come.
 
     ddflow lanes                 each lane: harness, model, item, last heartbeat, state, how long
-    ddflow lanes --all           every lane: the gone ones (no event for lanes.ghost_after_s) too, and
+    ddflow lanes --all           every lane: the gone ones (no event or heartbeat for lanes.ghost_after_s) too, and
                                  past the [output].max_rows row cap (the cap stays when
                                  [output].allow_full is false)
     ddflow lanes --watch         the same, redrawn when the log changes (or every watch_interval_s)
@@ -32,7 +32,7 @@ States:
   globs (the holder is named) or by an unfinished dependency.
 - `idle-with-ready-work` — holds nothing, was heard from (an event or a heartbeat) inside
   `lanes.idle_s`, and `ddflow next` has something to offer. A longer silence is plain `idle`.
-- `gone` — holds nothing and has written no event for `lanes.ghost_after_s` (default 7200):
+- `gone` — holds nothing and has written no event or heartbeat for `lanes.ghost_after_s` (default 7200):
   history, not a lane. The default table leaves it out and its footer says how many
   (`N gone ... --all`); the table is also cut at `[output].max_rows` (working lanes first) with
   an `N more` footer. `--all` (MCP `ddflow_lanes all=true`) lists every lane (still cut at
