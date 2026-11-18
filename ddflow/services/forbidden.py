@@ -31,6 +31,7 @@ from ..adapters import git
 from ..config import Config
 from ..infra.log import EventLog
 from . import sessions as S
+from .gates import running as R
 
 SOURCE = "forbidden-command"
 #: `DDFLOW_HOOKS_ALLOW=pkill,git stash` lifts those entries for one session; `all` lifts all.
@@ -106,8 +107,15 @@ class Refusal:
     command: str  #: the command (one pipeline element) that matched it
     instead: str  #: the safe alternative
     data_aware: bool = False  #: a data-aware refusal (Ba34619983b), not a static-list entry
+    gate_run: bool = False  #: a kill of a live gate run's pid (Bdc36133113)
 
     def message(self) -> str:
+        if self.gate_run:
+            return (
+                f"ddflow refused `{self.command}`: {self.entry} names a live gate run. "
+                f"Instead: {self.instead}. (A data-aware guard, not a "
+                "[hooks].forbidden_commands entry.)"
+            )
         if self.data_aware:
             return (
                 f"ddflow refused `{self.command}`: {self.entry} would discard uncommitted "
@@ -1025,6 +1033,37 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     return None
 
 
+def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+    """A `kill` naming the pid of a live gate run recorded in the running registry (Bdc36133113):
+    a shell under another agent SIGTERMed detached gate runs, each loss 1-4 hours of queue.
+    Looked up in this checkout's `.ddflow/runs` and the primary's. Only plain numeric pids are
+    resolved; a `pkill` pattern is already a forbidden entry."""
+    if not words or words[0].rsplit("/", 1)[-1] != "kill":
+        return None
+    pids = [int(w) for w in _args(words) if w.isdigit()]
+    if not pids:
+        return None
+    here = Path(cwd or Path.cwd())
+    top = git.run(here, "rev-parse", "--show-toplevel", "--git-common-dir")
+    roots = [here]
+    lines = top.out.split("\n")
+    if top.ok and len(lines) > 1:
+        roots = [Path(lines[0]), (here / lines[1]).resolve().parent]
+    for pid in pids:
+        for root in roots:
+            m = R.gate_run_for_pid(root, pid)
+            if m is not None:
+                return Refusal(
+                    f"kill {pid}",
+                    " ".join(words)[:200],
+                    f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a "
+                    "process you started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all",
+                    True,
+                    gate_run=True,
+                )
+    return None
+
+
 def check(
     command: str,
     cfg: Config,
@@ -1034,11 +1073,13 @@ def check(
 ) -> Refusal | None:
     """The first forbidden command in `command`, or None. `cwd` decides `@primary` entries."""
     entries = [e for e in cfg.hooks.forbidden_commands if e.strip()]
-    if not entries or not command.strip():
+    if not command.strip():
         return None
     everything, lifted = _lifted(os.environ if env is None else env)
     if everything:
         return None
+    if not entries:
+        return next((r for w in _commands(command) if (r := _gate_kill_refusal(w, cwd))), None)
     primary: bool | None = None
     cmds = _commands(command)
     for words in cmds:
@@ -1056,6 +1097,8 @@ def check(
                     continue
             return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
         if r := _discard_refusal(words, cwd or Path.cwd()):
+            return r
+        if r := _gate_kill_refusal(words, cwd or Path.cwd()):
             return r
     return None
 
