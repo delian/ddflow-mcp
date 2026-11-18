@@ -912,6 +912,10 @@ brief_chars = 4000
 stale_index_days = 7.0
 index_touch_s = 86400.0
 
+[submodules]
+cross_lease = "refuse"
+verify_tree = "refuse"
+
 [suites]
 max_concurrent = 0
 cores_per_suite = 96
