@@ -148,7 +148,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
             f"pass --plan (a plan), --run --template T --item I (start a worker), `status <lane>` or `stop <lane>`. "
             f"Next: {nxt}",
             plan=None,
-            text=f"spawn needs --plan, --run or status; next call: {nxt}",
+            text=f"spawn needs --plan, --run, status or stop; next call: {nxt}",
         )
     if not worker:
         return O.refused("spawn", "a plan needs --worker <harness>", plan=None, text="")

@@ -20,7 +20,6 @@ from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
-from ..services import jobs as J
 from ..services import modelreg
 from ..services.lanes import capacity as CAP
 from ..services.lanes import endpoint as E
@@ -136,11 +135,10 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         release(repo, item, note=f"spawn {lane} did not start", agent=lane)
         return O.failed("spawn", why)
     pid = int(job.data["pid"])
-    now = REG.read(repo, lane)  # the supervisor may already have recorded ITS pid (not the shell's)
-    if now is not None and not now.supervisor_pid:
-        REG.update(repo, lane, supervisor_pid=pid, supervisor_start=J.proc_start(pid))
+    # the SUPERVISOR records its own pid and start time (spawn_supervise): the job's pid is its
+    # `sh` wrapper, and two writers of one file lose updates, so this verb writes none after the start
     text = (
-        f"started lane {lane} on {item}: supervisor pid {pid}, worktree {worktree}, "
+        f"started lane {lane} on {item}: job pid {pid}, worktree {worktree}, "
         f"log {entry.log}\n  watch: ddflow spawn status {lane}"
     )
     return O.ok(

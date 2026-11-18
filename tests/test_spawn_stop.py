@@ -192,6 +192,7 @@ def test_the_cli_names_stop_in_its_help(repo):
     assert "stop" in run_cli(repo, "spawn", "--help")[1]
 
 
+@pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="needs /proc")
 def test_the_registry_names_the_python_supervisor_not_the_jobs_shell(proj):
     """The job's pid is a `sh -c` wrapper; a stop that signalled it would leave the lane running."""
     st = _running(proj, "")
