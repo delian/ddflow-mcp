@@ -220,12 +220,17 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
                 f"the stop marker for {lane} could not be written -- next: ddflow spawn stop {lane}"
             )
             return O.failed("spawn.stop", why)
-        e = REG.read(repo, lane)  # it may have registered while the marker was written
-        pid = e.supervisor_pid if e is not None and REG.supervisor_alive(e) else 0
+        e = REG.read(repo, lane)  # it may have registered (or ended) while the marker was written
+        if e is None or e.state not in REG.LIVE_STATES:
+            REG.clear_stop(repo, lane)  # an end that ran before the marker would never clear it
+            why = f"ended: lane {lane} ended before the stop could be queued -- next: ddflow spawn status {lane}"
+            return O.refused("spawn.stop", why, lane={}, text=why)
+        pid = e.supervisor_pid if REG.supervisor_alive(e) else 0
     elif e is None or not REG.supervisor_alive(e):
         why = f"gone: the supervisor of {lane} ended before it could be signalled"
         return O.refused("spawn.stop", why, lane={}, text=why)
-    if pid and not _proc.signal_pid(pid, signal.SIGTERM) and not v.queued:
+    if pid and not _proc.signal_pid(pid, signal.SIGTERM):
+        REG.clear_stop(repo, lane)
         why = f"gone: the supervisor of {lane} ended before it could be signalled"
         return O.refused("spawn.stop", why, lane={}, text=why)
     _log, cfg, _st = _load(repo, agent)
