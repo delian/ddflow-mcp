@@ -273,19 +273,35 @@ def dep_status(
         if not kids and it.state != DONE:
             return False, f"phase {dep} has no open tasks but is not marked done"
         return False, f"phase {dep} has {len(kids)} open task(s)"
-    # The dep is a live work item that is not done, not settled, not in review and not a
-    # phase. Say WHO is on it, so "wait for the holder" is distinguishable from "start it
-    # yourself" (Bc19d52bc58).
+    return False, _dep_who(state, dep, it.state, cfg, now, live)
+
+
+def _dep_who(
+    state: State,
+    dep: str,
+    dep_state: str,
+    cfg: Config,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
+) -> str:
+    """How to name an unmet work-item dependency: WHO works it, not only its state
+    (Bc19d52bc58).
+
+    "X is running" is ambiguous: a live lane holds it (name the holder) or nobody does
+    (interrupted -- the dependent must start it, not wait for it). Extracted from
+    :func:`dep_status` so the lease wording does not push its cyclomatic complexity past
+    the architecture guard's grade-D ceiling.
+    """
     leases = (
         live if live is not None else state.active_leases(now or time.time(), cfg.lease.grace_s)
     )
     if dep in leases:
-        return False, f"{dep} is {it.state} (leased by {leases[dep].holder})"
-    if it.state == RUNNING:
-        return False, f"{dep} is running with no live lease (interrupted -- nobody is working it)"
-    if it.state == OPEN:
-        return False, f"{dep} is open (unclaimed)"
-    return False, f"{dep} is {it.state}"
+        return f"{dep} is {dep_state} (leased by {leases[dep].holder})"
+    if dep_state == RUNNING:
+        return f"{dep} is running with no live lease (interrupted -- nobody is working it)"
+    if dep_state == OPEN:
+        return f"{dep} is open (unclaimed)"
+    return f"{dep} is {dep_state}"
 
 
 def _docs_only_exempt(it: Item, cfg: Config | None) -> bool:
