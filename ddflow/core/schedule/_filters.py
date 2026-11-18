@@ -105,7 +105,9 @@ def order_terms(ctx: PlanCtx) -> Callable[[Item], tuple[tuple[str, object], ...]
 
 
 def _f_deps(ctx: PlanCtx, it: Item) -> Blocked | None:
-    return plan_blocker(ctx.state, ctx.cfg, it, in_cycle=ctx.in_cycle, cycles=ctx.cycles)
+    return plan_blocker(
+        ctx.state, ctx.cfg, it, in_cycle=ctx.in_cycle, cycles=ctx.cycles, now=ctx.now, live=ctx.live
+    )
 
 
 def _f_lease(ctx: PlanCtx, it: Item) -> Blocked | None:
