@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=ec17285fdc78 -->
-<details><summary>All 889 knobs across 83 sections</summary>
+<!-- ddflow:begin README/knobs sha=20901f7d5ee2 -->
+<details><summary>All 890 knobs across 83 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1218,6 +1218,7 @@ long default is left to `ddflow config --explain`.
 | `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
 | `intake.freeze_at` | `1500` |  |
 | `lanes.window_s` | `86400` |  |
+| `lanes.ghost_after_s` | `7200` |  |
 | `lanes.stale_after_s` | `0` |  |
 | `lanes.fleet_window_s` | `0` |  |
 | `lanes.fleet_max_rows` | `18` |  |

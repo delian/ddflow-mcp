@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.ghost_after_s"
+new = '7200'
+why = "WF-lanes-roster-cap: a free lane with no event or heartbeat for this long is `gone`: left out of the default `ddflow lanes` table (counted in a footer; `--all` lists it) and never `idle-with-ready-work`; the table is also cut at [output].max_rows."
+effect = "`ddflow lanes` no longer lists a lane that holds nothing and has had no event or heartbeat for 2 hours (a footer counts them; `--all` lists them), and the table is cut at [output].max_rows."
+impact = "additive"

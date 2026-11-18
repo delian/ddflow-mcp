@@ -386,6 +386,7 @@ freeze_at = 1500
 
 [lanes]
 window_s = 86400
+ghost_after_s = 7200
 stale_after_s = 0
 fleet_window_s = 0
 fleet_max_rows = 18

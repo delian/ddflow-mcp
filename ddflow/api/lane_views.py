@@ -43,9 +43,12 @@ VIEWS = (
 NOBODY = "\0lanes"
 
 
-def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> str:
-    """The lead rollup: the ledger with every lane's honest ETA, then its inbox."""
-    text = LD.summary(ledger, st, at)
+def _lead_text(ledger, roster, st, at: float, agent: str, max_asks: int, repo: Path) -> str:
+    """The lead rollup: the capped lane table with every lane's honest ETA, then its inbox.
+
+    ``roster.shown`` is the capped display; ``ledger`` is the full pool the ETA reads, so the
+    row cap never hides a lane that should lead (it is a display limit, not a selection one)."""
+    text = LD.summary(roster.shown, st, at, footer=roster.footer, eta_over=ledger)
     if not agent:
         return text
     msgs = LD.pending(repo, agent)
@@ -69,10 +72,12 @@ def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> 
     return text + "\n\n" + head + ("\n" + body if body else "")
 
 
-def _lead_outcome(ledger, st, at: float, agent: str, cfg, repo: Path, data: dict) -> O.Outcome:
+def _lead_outcome(ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict) -> O.Outcome:
     """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
-    data["text"] = _lead_text(ledger, st, at, agent, cfg.lanes.advise_max, repo)
-    if not ledger:
+    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data.update(roster.counts())
+    data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
 
@@ -147,9 +152,17 @@ def _advise(data: dict, ledger, limit, ctx) -> O.Outcome:
 
 
 def lanes(
-    repo: Path, *, view: str = "state", lane: str = "", now: float | None = None, agent: str = ""
+    repo: Path,
+    *,
+    view: str = "state",
+    lane: str = "",
+    now: float | None = None,
+    agent: str = "",
+    show_all: bool = False,
 ) -> O.Outcome:
-    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``)."""
+    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
+
+    ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only)."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
@@ -167,6 +180,8 @@ def lanes(
         "view": view,
         "now": at,
         "lanes": [ln.as_dict(at) for ln in ledger],
+        "gone": 0,
+        "more": 0,
         "lane": "",
         "brief": "",
         "moves": [],
@@ -200,9 +215,13 @@ def lanes(
     if view == "advise":
         return _advise(data, ledger, limit, (log, st, cfg, events, at))
     if view == "lead":
-        return _lead_outcome(ledger, st, at, agent, cfg, Path(repo), data)
-    data["text"] = LN.render_ledger(ledger, at)
-    if not ledger:
+        roster = LN.select_roster(ledger, cfg, show_all=show_all)
+        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
+    roster = LN.select_roster(ledger, cfg, show_all=show_all)
+    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data.update(roster.counts())
+    data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
+    if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
 
