@@ -289,8 +289,12 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )
     L.release(log, item, note="completed")
     SF.settle(log, st, cfg, item)
-    _final_report_note(repo, item, agent)
+    final_report = _final_report_note(repo, item, agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
+    if final_report is not None and final_report.exit and final_report.kind == "final.report":
+        # AM-final-report-note: "a crashed agent with no report records nothing and says
+        # so" -- the completion names why it recorded nothing instead of staying silent.
+        extra["final_report"] = final_report.reason
     extra.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
     extra.update(_refuted_extra(st, item))
 
@@ -322,15 +326,16 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     return O.ok("item.completed", forced=forced, woke=waiting, **base, **extra)
 
 
-def _final_report_note(repo: Path, item: str, agent: str) -> None:
+def _final_report_note(repo: Path, item: str, agent: str):
     """Record the final report as a session note, best-effort: a report that cannot be built
-    must never make the completion look failed (AM-final-report-note)."""
+    must never make the completion look failed (AM-final-report-note). The outcome is
+    returned to the caller so it can say when NOTHING was recorded (a crashed agent)."""
     from ...services import session_note_report as FNR
 
     try:
-        FNR.record(repo, item, agent=agent)
+        return FNR.record(repo, item, agent=agent)
     except Exception:  # informational only
-        pass
+        return None
 
 
 def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> dict[str, Any]:

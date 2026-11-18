@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.core import outcome as O
 from ddflow.infra.log import EventLog
 from ddflow.services import session_note_report as FNR
 
@@ -28,24 +29,52 @@ def _notes(repo: Path, session: str, item: str):
     return [
         e
         for e in EventLog(repo).read_all()
-        if e.kind == "session.note" and (e.data or {}).get("item") == item
+        if e.kind == "session.note"
+        and e.subject == session
+        and (e.data or {}).get("item") == item
     ]
 
 
-def test_the_report_is_a_session_note_and_a_secret_is_redacted(repo):
+def test_the_report_is_a_session_note_and_a_secret_is_redacted(repo, monkeypatch):
     _fixture(repo)
-    out = FNR.record(repo, "T1")
+    secret = "gsk_0123456789ABCDEFabcdef"  # a groq shape the log redactor matches
+    monkeypatch.setattr(
+        FNR.API_report,
+        "item_report",
+        lambda repo, item=None, agent="": O.ok("report", text=f"did it; secret {secret}"),
+    )
+    out = FNR.record(repo, "T1", session="S")
     assert out.exit == 0, out.reason
-    notes = _notes(repo, out.data["session"], "T1")
+    notes = _notes(repo, "S", "T1")
     assert notes, "no report note recorded"
-    assert "abcd1234ef" not in " ".join(n.data["text"] for n in notes)  # the value was redacted
+    text = " ".join(n.data["text"] for n in notes)
+    assert "did it" in text  # the report body reached the note
+    assert secret not in text  # the secret value was redacted
+
+
+def test_a_secret_cut_at_the_cap_is_redacted_not_truncated(repo, monkeypatch):
+    # r-secrets: redaction runs on the FULL report before the cap, so a secret cut at the
+    # boundary is replaced whole -- a truncate-first cut would keep its surviving head.
+    secret = "gsk_0123456789ABCDEFabcdef"
+    monkeypatch.setattr(
+        FNR.API_report,
+        "item_report",
+        lambda repo, item=None, agent="": O.ok("report", text=secret),
+    )
+    run_cli(repo, "config", "--set", "session.report_note_chars", "1")  # cap = max(1, 1) * 4
+    EventLog(repo, "alice").append("task.added", "T1", {"title": "t", "globs": "x.py"})
+    out = FNR.record(repo, "T1", session="S")
+    assert out.exit == 0, out.reason
+    text = " ".join(n.data["text"] for n in _notes(repo, "S", "T1"))
+    assert "gsk_" not in text  # the head a truncate-first cap would have stored
 
 
 def test_a_second_record_adds_no_duplicate(repo):
     _fixture(repo)
-    FNR.record(repo, "T1")
-    first = _notes(repo, FNR.record(repo, "T1") if False else "S", "T1")
-    out = FNR.record(repo, "T1")
+    FNR.record(repo, "T1", session="S")
+    first = _notes(repo, "S", "T1")
+    assert first, "the first record for this run landed its note"
+    out = FNR.record(repo, "T1", session="S")
     assert out.exit == 2, out  # already noted this run
     assert len(_notes(repo, "S", "T1")) == len(first)
 

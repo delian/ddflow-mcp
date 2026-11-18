@@ -40,7 +40,10 @@ def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Ou
     evs = log.read_all()
     run = sum(1 for e in evs if e.subject == item and e.kind in _TERMINAL)
     cap = max(1, int(cfg.session.report_note_chars)) * 4  # the note cap: a few times a gate note
-    note_text = f"{_MARK} (run {run}) {text[:cap]}"
+    # Redact the FULL text before the cap: truncating first would cut a secret at the
+    # boundary and store a fragment the redactor then never matches (r-secrets).
+    clean, _ = S.redact(text, cfg)
+    note_text = f"{_MARK} (run {run}) {clean[:cap]}"
     if any(
         e.kind == "session.note"
         and e.subject == sid
