@@ -4151,9 +4151,11 @@
           pin is current) and `regen` (an argv that re-records it, touching only what
           differs), and optionally `env` (a table of environment variables given to
           `regen` only, never to `check`, so a check can not re-record what it is
-          checking). `{python}` in an argv is this interpreter. `ddflow pins
-          regenerate [--check] [--only NAME]` runs them; a new kind of pin is a new
-          table, no code. Relative to the repository root.
+          checking). `{python}` in an argv is this interpreter; in ddflow's own
+          checkout it runs that checkout's code (not the installed ddflow's), so a
+          clone verifies its own pins. `ddflow pins regenerate [--check] [--only
+          NAME]` runs them; a new kind of pin is a new table, no code. Relative to the
+          repository root.
       pins.timeout_s = 900   [default]
           Seconds one recipe's check or regeneration may run before it is stopped and
           reported as failed.
