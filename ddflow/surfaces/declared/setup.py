@@ -110,6 +110,7 @@ COMMANDS: tuple[Command, ...] = (
         kind="config",
         prose=True,
         call=_configure_reported,
+        wants_called_from=True,
         # PROSE, and `explain=True`: the string path was `config --explain`, which is
         # every knob with its documentation AND its source. The source is the half an
         # operator debugging a setting cannot do without.

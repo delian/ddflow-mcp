@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 from ...config import csv_list
 from ...core import globspec as GS
 from ...core import outcome as O
+from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
@@ -32,10 +33,11 @@ from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import missing_globs
+from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
+from .claim_submodules import _claim_warnings, _tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _bring_local_files,
     _in_leased_tree,
@@ -334,6 +336,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
+    checked = _tree_check(cfg, item, wt)
+    if isinstance(checked, O.Outcome):  # an unusable submodule: undone, the tree kept
+        _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
+        return checked
     _bring_local_files(repo, cfg, wt)
     note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
@@ -360,13 +366,29 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [*missing_globs(stand, cfg, lz.globs), *stale_notes]
+    warned = [
+        *missing_globs(stand, cfg, lz.globs),
+        *hot_file_warnings(cfg, lz.globs),
+        *stale_notes,
+        *_claim_warnings(notes, checked),
+    ]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
+    out.data.update(_paused_fields(target_item))
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
+
+
+def _paused_fields(it) -> dict[str, Any]:
+    """What the agent that paused this item left for whoever takes it, {} when nothing: the
+    claim repeats the brief's note, for a caller that claimed without reading one."""
+    if it is None or not it.paused:
+        return {}
+    p = it.paused
+    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    return {"paused": {**p, "note": note}}
 
 
 def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:

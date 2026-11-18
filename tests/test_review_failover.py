@@ -8,8 +8,8 @@ from ddflow.services import review as RV
 from ddflow.services import review_priority as RP
 
 
-def rev(name, family="x", priority=None, gates=("critic",)):
-    return RV.Reviewer(name=name, family=family, priority=priority, gates=list(gates))
+def rev(name, family="x", gates=("critic",)):
+    return RV.Reviewer(name=name, family=family, gates=list(gates))
 
 
 def res(r, status, reason="", findings=0):
@@ -154,19 +154,21 @@ def test_malformed_cooldown_value_is_no_memory(tmp_path):
     assert store.left("a", 0.0) == 0.0
 
 
-def test_ordering_default_gate_and_field():
-    k, g, n, d = rev("kimi", priority=1), rev("gem"), rev("qwen"), rev("deep")
+def test_ordering_name_lists_only():
+    k, g, n, d = rev("kimi"), rev("gem"), rev("qwen"), rev("deep")
     allr = [d, n, g, k]
+    # `priority_default` names the chain in ITS order; whatever a reviewer's `priority`
+    # field says, a reviewer no name list places is `rest`.
     chain, rest = RP.order(allr, "critic", default=["gem", "kimi", "qwen"], gate_order={})
-    assert [r.name for r in chain] == ["kimi", "gem", "qwen"] and [r.name for r in rest] == ["deep"]
+    assert [r.name for r in chain] == ["gem", "kimi", "qwen"] and [r.name for r in rest] == ["deep"]
     chain, rest = RP.order(allr, "critic", default=[], gate_order={"critic": ["qwen", "deep"]})
     assert [r.name for r in chain] == ["qwen", "deep"]
     assert {r.name for r in rest} == {"gem", "kimi"}
     chain, rest = RP.order([rev("p"), rev("q")], "critic", default=[], gate_order={})
-    assert chain == [] and len(rest) == 2  # nothing prioritised: run-all as before
-    z, o = rev("z", priority=0), rev("o", priority=1)  # 0 is a REAL lower-first value, None = unset
-    chain, _ = RP.order([o, z], "critic", default=[], gate_order={})
-    assert [r.name for r in chain] == ["z", "o"]
+    assert chain == [] and len(rest) == 2  # nothing named: run-all as before
+    # A `priority` FIELD alone does not place a reviewer in the chain, so none forms here.
+    chain, rest = RP.order([rev("o"), rev("z")], "critic", default=[], gate_order={})
+    assert chain == [] and [r.name for r in rest] == ["o", "z"]
 
 
 def test_parse_gate_order():

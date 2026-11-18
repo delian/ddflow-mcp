@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.task_max"
+new = "4"
+why = "How many tasks may run at once before a long call is answered with a plain error. (XA-mcp-tasks)"
+effect = "None unless [mcp].tasks is auto."
+impact = "additive"

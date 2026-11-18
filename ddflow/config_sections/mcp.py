@@ -44,6 +44,8 @@ _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
 MCP_NEXT_HINTS = ("off", "on", "1", "2", "3")
 #: `[mcp].output_schemas`.
 MCP_OUTPUT_SCHEMAS = ("off", "on")
+#: `[mcp].tasks`.
+MCP_TASKS = ("off", "auto")
 #: `[mcp].on_upgrade`.
 MCP_ON_UPGRADE = ("notify", "reexec", "off")
 #: A lane name of `[mcp].lane_tools` becomes part of a file name: no separators, and it starts
@@ -154,6 +156,31 @@ class McpConfig:
         strictest=("off", "no safety dimension; the unchanged result"),
     )
 
+    tasks: str = knob(
+        "off",
+        doc='Whether a long operation (`ddflow_gate_run`, `ddflow_review`, `ddflow_job_run`) is answered with an MCP Task (extension `io.modelcontextprotocol/tasks`, stable at protocol revision 2026-07-28) instead of blocking: `resultType: "task"` with a `taskId`, `pollIntervalMs` and `ttlMs`, which the client polls with `tasks/get` and stops with `tasks/cancel`. `off` (default, r-safe-by-default: nothing changes until you choose): no task is ever returned and the server does not advertise the extension. `auto`: a task is returned ONLY to a client that declared the extension in the `_meta` of that very request on a 2026-07-28 connection; every other client, and every older revision, gets the plain result as before. The task id is the id of a detached ddflow job, so it survives a client reconnect and a server restart. Read per call.',
+        choices=MCP_TASKS,
+        strictest=("off", "no task is returned; the plain blocking result, as before"),
+    )
+
+    task_ttl_s: int = knob(
+        3600,
+        doc="How long, in seconds, a task id stays answerable by `tasks/get` (reported as `ttlMs`); past it the id is unknown. The job and its log stay in the event log and `ddflow job list`. Read per call.",
+        check=int_at_least(1),
+    )
+
+    task_poll_ms: int = knob(
+        2000,
+        doc="The `pollIntervalMs` a task asks its client to wait between `tasks/get` calls, in milliseconds. Read per call.",
+        check=int_at_least(100),
+    )
+
+    task_max: int = knob(
+        4,
+        doc="At most this many tasks still running per project at once; the next long call is answered with a plain error naming the cap rather than a task (r-bounded-everything). Read per call.",
+        check=int_at_least(1),
+    )
+
     on_upgrade: str = knob(
         "notify",
         doc="What a running MCP server does once ddflow was upgraded under it (the installed package, or this project's log, is newer than the code the server imported). `notify` (default): a write the old code would refuse on version skew is answered with the one fix instead (reconnect the MCP server), flagged `restart_required` in the result meta, and every other call carries a one-line note; reads keep working. `reexec`: after answering the current call, once no other request is in flight or waiting, the server replaces itself with the installed code on the same stdio (same protocol, client and declared identity), so the next call just works; with no newer installed package (a restart would change nothing) it behaves as `notify`. `off`: no check, the skew refusal is shown as it is. Checked on a call at most once per `stale_check_every_s`, and on every skew refusal. Unlike `tools`, read per call, so a change applies to a running server.",
@@ -210,4 +237,33 @@ class McpConfig:
         16777216,
         doc="The longest line, in bytes, the shim accepts from the client or from a worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole with a JSON-RPC error; a worker line over it stops that worker. Read by the shim from the interface snapshot.",
         check=int_at_least(1024),
+    )
+    announce_list_changed: bool = knob(
+        True,
+        doc="Announce a changed interface to the client after the shim swaps its worker for one with a different interface digest (SU-announce). The worker then declares `listChanged` true for tools and prompts; the shim sends `notifications/tools/list_changed` (and `prompts/list_changed`, best effort) on the legacy revisions, serves `subscriptions/listen` on 2026-07-28 and sends only the types the client asked for, and a client known to ignore it gets the restart notice instead (hard upgrade). Bursts are debounced (Cline 300 ms/2 s, opencode 100 ms). false: nothing is announced and `listChanged` stays false. Read by the shim from the interface snapshot, once per connection.",
+    )
+    tools_list_ttl_ms: int = knob(
+        30000,
+        doc="The `ttlMs` of a 2026-07-28 `tools/list` result from a worker behind the shim, in milliseconds, replacing the fixed one hour so a client's cached list converges after an upgrade; the result also carries the interface digest in `_meta['ddflow/interfaceDigest']`. 0 means do not cache. Has no effect when `announce_list_changed` is false (the fixed hour stays).",
+        check=int_at_least(0),
+    )
+    observe_timeout_s: float = knob(
+        10.0,
+        doc="Seconds after an announced `list_changed` within which a `tools/list` from the same client counts as honouring it (one re-fetch = honours, recorded as observed); silence past it is one silent notification (ceiling 300, floor 0.05). Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    observe_silent_sessions: int = knob(
+        2,
+        doc="How many silent notifications in DIFFERENT sessions make a client count as ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch overrides it. A verified or source row of the client table is never overwritten by silence. Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
+    )
+    observe_cache_rows: int = knob(
+        64,
+        doc="The most clients the observation cache `.ddflow/local/mcp-clients.json` remembers (ceiling 1024; the oldest rows are dropped past it). The cache holds, per client name and version, what was learned of its `list_changed` handling (honours, ignores, probe-silent) and the random ids of the sessions that were notified in silence, so that two silent sessions can be told apart across restarts. Names, versions and counters only; git-ignored. 0 keeps nothing on disk: the shim then only counts the sessions of its own process, so a client can never be learned to ignore. A file over 256 KiB, unreadable or of the wrong shape is ignored. Read by the shim from the interface snapshot.",
+        check=int_at_least(0),
+    )
+    observe_cache_days: int = knob(
+        90,
+        doc="Days a client's row stays in the observation cache after it was last written (ceiling 3650, floor 1); a row older than this is dropped, so a client that changed is learned afresh. Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
     )

@@ -25,3 +25,6 @@ args = ["-m", "ddflow", "--repo", ".", "mcp"]
 ```
 
 **Cross-family note:** a GPT reviewer does not satisfy gate 4 for a GPT author.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

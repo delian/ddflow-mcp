@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.note_chars"
+new = '300'
+why = "Characters of one agent-written text the handoff pack keeps (redacted, fenced as untrusted data); 0 keeps none."
+impact = "additive"

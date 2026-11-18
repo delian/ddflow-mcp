@@ -39,3 +39,15 @@ class BaselineConfig:
         choices=("auto", "off"),
         strictest=("off", "no extra suite run is started by a gate"),
     )
+
+    single_flight: str = knob(
+        "on",
+        doc="Whether at most ONE baseline measurement runs per project at a time (B2520186988). 'on' (default): a gate that would start a measurement while another one is alive (any sha; the claim is a pid-checked marker under `.ddflow/local/baseline-store/`, a marker whose run is gone is cleared) starts nothing and reports the running one. Main moves every few minutes and a whole-suite measurement takes hours under load, so one run per new sha piled up and slowed every other suite run. 'off': one run per sha, as before. Change it for the project (`ddflow config baseline.single_flight off`), for this machine (add --local), per run (DDFLOW_BASELINE_SINGLE_FLIGHT), or over MCP with `ddflow_configure`.",
+        choices=("on", "off"),
+        strictest=("on", "at most one baseline measurement is alive at a time"),
+    )
+    max_behind: int = knob(
+        150,
+        doc="How many commits behind a gated sha a recorded baseline may be and still answer for it (B2520186988). A gate whose sha has no record reads the NEWEST complete record of an ANCESTOR of that sha at most this many commits back and compares failing tests by name: a test red there and red now is baseline-red, a test red now and not red there is new and still fails; the gate evidence names the sha the record came from and how far behind it was. A record of a commit that is not an ancestor is never read. The same number caps a measurement: a sha more than this many commits behind its branch's tip is not measured (it is obsolete before it would finish). 0 reads exact-sha records only and measures every sha. Change it for the project (`ddflow config baseline.max_behind 0`), for this machine (add --local), per run (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.",
+        check=int_at_least(0),
+    )

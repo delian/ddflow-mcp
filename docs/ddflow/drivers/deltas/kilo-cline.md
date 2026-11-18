@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.10 fmt=1 sha=049997a7403d -->
+<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.12 fmt=1 sha=42a968c767c3 -->
 # Delta: Kilo / Cline / Roo
 
 The driver is `templates/drivers/implement-phase.md`. Read and follow it in full.
@@ -48,4 +48,7 @@ MCP registration in `.kilo/kilo.json`:
 The key is `mcp`, not `mcpServers`: Kilo silently ignores an `mcpServers` block. `command`
 is ONE array including the arguments. `timeout`, if you add one, is in MILLISECONDS
 (default 10000). Source: https://kilo.ai/docs/automate/mcp/using-in-cli
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.
 <!-- ddflow:end drivers/deltas/kilo-cline -->

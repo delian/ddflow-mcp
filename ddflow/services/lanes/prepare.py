@@ -23,7 +23,6 @@ reached here: the binary and the driver are the caller's.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -32,6 +31,7 @@ from typing import Any
 
 from ...adapters import env as ENV
 from ...adapters import toml as TOML
+from ...adapters.fs import is_executable_file
 from ...adapters.registry import Registry
 from ...config import Config
 from ...infra import fsio
@@ -219,8 +219,8 @@ def _which(name: str, path: str | None = None) -> str | None:
         candidates = [Path(name)]
     else:
         search = (ENV.DEFAULT.get("PATH") or "") if path is None else path
-        candidates = [Path(d) / name for d in search.split(os.pathsep) if d]
-    return next((str(c) for c in candidates if c.is_file() and os.access(c, os.X_OK)), None)
+        candidates = [Path(d) / name for d in search.split(ENV.PATH_SEP) if d]
+    return next((str(c) for c in candidates if is_executable_file(c)), None)
 
 
 def select_binary(
@@ -239,7 +239,7 @@ def select_binary(
     environ = ENV.DEFAULT.snapshot() if environ is None else environ
     which = which or _which
     command = h.headless.argv[0]
-    dirs = os.pathsep.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
+    dirs = ENV.PATH_SEP.join(str(Path(d).expanduser()) for d in OC.EXTRA_DIRS)
     override = environ.get(OC.ENV_PATTERN.format(_env_name(harness)), "")
     if (override == "~" or override.startswith("~/")) and environ.get("HOME"):
         override = environ["HOME"] + override[1:]  # the HOME of the mapping given, not ours

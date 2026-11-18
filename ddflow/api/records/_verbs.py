@@ -16,6 +16,7 @@ from ...core import defs as D
 from ...core import kindrules as KR
 from ...core import outcome as O
 from ...core import rank, textsim
+from ...core.corrections import corrected as _corrected
 from ...core.textcut import clip
 from ...services import identity as ID
 from ...services.searchcore import SearchError, check_regex
@@ -246,8 +247,6 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
         )
     data = dict(out.data)
     history = data.get("history") or []
-    from ..reporting.records import _corrected
-
     data.update(
         history=history[-HISTORY_SHOWN:],
         history_total=len(history),

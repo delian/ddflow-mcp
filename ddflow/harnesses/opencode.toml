@@ -114,3 +114,109 @@ sources = ["https://github.com/anomalyco/opencode"]
 record = "R-hx-opencode"
 unverified = ["worktree dir", "session id env var", "[headless] effort_flag, resume_flag, max_turns_flag and exit codes (not read on opencode; probe: opencode run --help on a machine that has it)"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "task"
+"native.blocking" = "yes"
+"native.background" = "no"
+"native.steer" = "yes"
+"native.resume" = "yes"
+"native.abort" = "yes"
+"native.result" = "tool return into the parent turn (1.19.0)"
+"native.depth" = "unknown"
+"native.isolation" = "unknown"
+"process.session" = "opencode serve; opencode run --attach <url> / -s <id> / --fork; POST /session; GET /event"
+"process.steer" = "POST /session/{id}/prompt_async"
+"process.abort" = "POST /session/{id}/abort"
+
+[facts."spawn.native.tool"]
+s = "verified"
+src = "R-opencode-blocking-observed (opencode 1.19.0, free model)"
+d = "2026-11-16"
+ver = "1.19.0"
+probe = "model-backed run, record R-opencode-blocking-observed"
+by = "docs read, lane-spawn-facts"
+note = "docs read 2026-11-16 call the tool `subagent`; the 1.19.0 observation used task"
+
+[facts."spawn.native.blocking"]
+s = "verified"
+src = "R-opencode-blocking-observed (opencode 1.19.0, free model)"
+d = "2026-11-16"
+ver = "1.19.0"
+probe = "model-backed run, record R-opencode-blocking-observed"
+by = "docs read, lane-spawn-facts"
+note = "parent busy 2 s to 44 s while the child ran. DIFFERENCE: the docs read 2026-11-16 (https://opencode.ai/docs/agents/) say subagents always run in the background and the parent gets a report when a child goes idle; that describes a later version than 1.19.0 and is NOT observed here (no opencode binary is installed). Treat the value as 1.19.0 only"
+
+[facts."spawn.native.background"]
+s = "verified"
+src = "R-opencode-blocking-observed (opencode 1.19.0)"
+d = "2026-11-16"
+ver = "1.19.0"
+probe = "model-backed run, record R-opencode-blocking-observed"
+by = "docs read, lane-spawn-facts"
+note = "POST /experimental/session/{id}/background returned false and freed nothing"
+
+[facts."spawn.native.steer"]
+s = "documented"
+src = "R-spawn-opencode-probe (opencode 1.19.0 schema)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "prompt_async exists on the child session route; its effect on a running child was not observed"
+
+[facts."spawn.native.resume"]
+s = "documented"
+src = "R-spawn-opencode-probe (opencode 1.19.0)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents are child sessions (GET /session/{id}/children); opencode run -s continues a session"
+
+[facts."spawn.native.abort"]
+s = "verified"
+src = "R-opencode-blocking-observed (opencode 1.19.0)"
+d = "2026-11-16"
+ver = "1.19.0"
+probe = "model-backed run, record R-opencode-blocking-observed"
+by = "docs read, lane-spawn-facts"
+note = "POST /session/{child}/abort freed the parent in about 2 s"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "R-opencode-blocking-observed"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the docs read 2026-11-16 describe a report when a child goes idle instead"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.isolation"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "child session in the parent's checkout is assumed, not read"
+
+[facts."spawn.process.session"]
+s = "documented"
+src = "R-spawn-opencode-probe (opencode 1.19.0)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "parallel sessions under one server work"
+
+[facts."spawn.process.steer"]
+s = "documented"
+src = "R-spawn-opencode-probe (opencode 1.19.0 schema)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.process.abort"]
+s = "verified"
+src = "R-opencode-blocking-observed (opencode 1.19.0)"
+d = "2026-11-16"
+ver = "1.19.0"
+probe = "model-backed run, record R-opencode-blocking-observed"
+by = "docs read, lane-spawn-facts"
+note = "observed on a child session"
