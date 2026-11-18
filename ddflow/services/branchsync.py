@@ -17,6 +17,7 @@ from pathlib import Path
 from ..adapters import git as G
 from ..infra import worktree as W
 from . import drift as D
+from . import probe as PR
 from .enforce.driftchecks import rulebooks
 from .pins import pin_files
 
@@ -51,6 +52,10 @@ class SyncResult:
     #: `--keep-local`: the work is back but the stash bookkeeping is not finished (an entry
     #: left behind, or another session's entry that could not be stored back); "" when clean.
     stash_note: str = ""
+    #: The resume-vs-restart verdict of `branchsync.merge_back` -- ``up_to_date`` |
+    #: ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable`` -- filled for the
+    #: `--check` path, where no merge runs; "" elsewhere (the real merge names its outcome).
+    merge_back: str = ""
 
 
 def tree_item(st, repo: Path, tree: Path):
@@ -301,6 +306,9 @@ def sync(
         return SyncResult(rep.base, "current", rep.behind, 0, detail=NO_CODE)
     out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
     if check:
+        out.merge_back = merge_back(
+            repo, tree, base, timeout_s=getattr(cfg.locks, "probe_timeout_s", 30)
+        ).verdict
         return out
     if (refusal := _unsafe(out, tree, keep_local)) is not None:
         return refusal
@@ -363,3 +371,74 @@ def _stop(out: SyncResult, status: str, **kw) -> SyncResult:
 def _inside_dir(pin: str, paths: set[str]) -> bool:
     """A pin that names a directory (`tests/golden/__snapshots__/`) is touched by any path under it."""
     return pin.endswith("/") and any(p.startswith(pin) for p in paths)
+
+
+@dataclass
+class MergeBack:
+    """The resume-vs-restart verdict for folding ``base`` back into a branch's ``head``.
+
+    Computed with the cheap dry-run primitives that already exist -- the two ancestry
+    questions, then the ``git merge-tree`` conflict probe -- so a parked/stalled branch is
+    resumed, restarted or abandoned on an ANSWER, not on judgement (B909a5afe72). ``verdict``
+    is ``up_to_date`` | ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable``;
+    "" only when it was never asked (the caller sets it). ``unavailable`` is never a wrong
+    "clean": a probe that could not run leaves the verdict unresolved so the caller decides.
+    """
+
+    verdict: str = ""
+    base: str = ""
+    #: merge-tree | scratch-merge | none (the probe's own `method`); none for the ancestry
+    #: answers, which need no merge at all.
+    method: str = ""
+    detail: str = ""
+
+
+def merge_back_note(verdict: str) -> str:
+    """The one human sentence for a verdict (no trailing period); "" when unknown/empty."""
+    if not verdict or verdict == "unavailable":
+        return ""
+    if verdict.startswith("conflicts:"):
+        return f"merge-back {verdict}: restart it, or resolve the conflicts deliberately"
+    return {
+        "up_to_date": "merge-back up_to_date: the base is already in its branch",
+        "superseded": "merge-back superseded: its work is already in the base — abandon",
+        "clean": "merge-back clean: resuming it is low-risk",
+    }.get(verdict, "")
+
+
+def _is_ancestor(tree: Path, a: str, b: str) -> bool | None:
+    """Is ``a`` an ancestor of ``b``? True/False; None when git could not tell."""
+    r = W.git(tree, "merge-base", "--is-ancestor", a, b)
+    return r.code == 0 if r.code in (0, 1) else None
+
+
+def merge_back(
+    repo: Path,
+    tree: Path,
+    base: str,
+    head: str = "HEAD",
+    timeout_s: float = 30.0,
+) -> MergeBack:
+    """Would the current ``base`` merge back into ``tree``'s ``head`` cleanly?
+
+    The resume path (a parked branch folded with the main that moved on) is only safe when
+    this is clean. Two `git merge-base --is-ancestor` answers settle it without a merge --
+    ``base`` already in ``head`` -> ``up_to_date``, ``head`` already in ``base`` ->
+    ``superseded`` (abandon) -- and the conflict probe's dry run then says ``clean`` (resume
+    is low-risk) vs ``conflicts:<n>`` (restart, or resolve deliberately). ``unavailable``
+    when git could not say; never a guessed ``clean``.
+    """
+    up = _is_ancestor(tree, base, head)
+    if up is True:
+        return MergeBack("up_to_date", base, "none")
+    sup = _is_ancestor(tree, head, base)
+    if sup is True:
+        return MergeBack("superseded", base, "none")
+    if up is None or sup is None:
+        return MergeBack("unavailable", base, "none", "git could not ask merge-base --is-ancestor")
+    p = PR.run(tree, head, base, timeout_s=timeout_s)
+    if p.result == PR.CLEAN:
+        return MergeBack("clean", base, p.method)
+    if p.result == PR.CONFLICT:
+        return MergeBack(f"conflicts:{len(p.paths)}", base, p.method, p.reason)
+    return MergeBack("unavailable", base, p.method, p.reason)

@@ -103,6 +103,7 @@ def _sync_item(
         "aborted": r.aborted,
         "kept_stash": r.kept_stash,
         "stash_note": r.stash_note,
+        "merge_back": r.merge_back,
     }
     if r.status in ("merged", "rebased"):
         notes = GO.stale_evidence_detail(st, cfg, it.id, tree, landed="HEAD")

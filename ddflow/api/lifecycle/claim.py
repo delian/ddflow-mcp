@@ -18,6 +18,7 @@ from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
+from ...services import branchsync as BS
 from ...services import choices as CHO
 from ...services import claimguards as GD
 from ...services import flow as FS
@@ -345,7 +346,18 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     CHO.adopt_defaults(log, cfg, ["model", "integration"])
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
-    out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
+    # holds, is kept): fold this back into the answer as the `merge_back` verdict, so the
+    # resuming lane decides resume-vs-restart on an answer, not judgement (B909a5afe72).
+    merge_back = ""
+    if wt is not None and (bound.rebound or bound.was_adopted):
+        merge_back = BS.merge_back(
+            repo, Path(wt.path), wt.base or W.default_branch(repo),
+            timeout_s=cfg.locks.probe_timeout_s,
+        ).verdict
+    out = _claimed(
+        cfg, st, item, lz, bound, port, target_item, called_from or repo, broke, merge_back
+    )
     # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
     # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
     # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
@@ -381,7 +393,18 @@ def _paused_fields(it) -> dict[str, Any]:
     return {"paused": {**p, "note": note}}
 
 
-def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
+def _claimed(
+    cfg,
+    st,
+    item,
+    lz,
+    bound: _Bound,
+    port,
+    target_item,
+    stands: Path,
+    broke,
+    merge_back: str = "",
+) -> O.Outcome:
     """The success answer of a claim: the lease, the tree and what governs the item."""
     wt = bound.wt
     guidance = GI.for_work(
@@ -396,6 +419,7 @@ def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, 
         "item.claimed",
         # Only when something governs the item: the key is absent otherwise, as it always was.
         **({"guidance": guidance} if guidance else {}),
+        **({"merge_back": merge_back} if merge_back else {}),
         port=port,
         port_advice=TB.with_advice(PT.advice(port, item) if port else "", wt),
         item=item,
