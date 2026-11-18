@@ -395,7 +395,11 @@ def _gone_tree(
             f"the worktree is gone but its branch {rec.branch} holds {ahead} "
             f"unmerged commit(s) — resume it: "
             f"`git -C {repo} log {base}..{rec.branch}`"
-            + (f", then `ddflow release {rec.item} --note salvaged`." if held else ".")
+            + (
+                f" (`ddflow recover --apply` releases the claim automatically)."
+                if held
+                else "."
+            )
         )
         return
     rec.salvageable = False  # measured (the branch is gone or fully merged): genuinely empty

@@ -59,6 +59,24 @@ def test_a_dirty_expired_lease_is_still_parked_for_salvage():
     assert a.evidence["effect"] == "resume"
 
 
+def test_an_orphan_worktree_with_committed_work_is_reoffered_resume():
+    """An orphan worktree whose branch carries unmerged commits (0 dirty files) is a
+    RESUME, never parked with a "salvage"/session note (B4e7c440b3d requirement 2)."""
+    row = {
+        "item": "T2",
+        "kind": "orphan_worktree",
+        "worktree": "/wt/T2",
+        "holder": "(none)",
+        "salvageable": True,
+        "unmerged_commits": 2,
+        "dirty_files": 0,
+    }
+    (a,) = RP.triage(RP.Facts(recoveries=[row]), now=1000.0, limits=RP.Limits())
+    assert a.cls == RP.PROPOSE
+    assert a.evidence["effect"] == "resume"
+    assert "ddflow claim T2" in a.command
+
+
 def test_health_default_auto_recovers_stalled_and_crashed():
     from ddflow.config import Config
     from ddflow.core import health as H
@@ -102,6 +120,8 @@ def test_recover_apply_releases_a_zero_dirty_expired_lease_end_to_end(repo: Path
     st = fold(EventLog(repo, "r").read_all())
     lease = st.items["T1"].lease
     assert lease is not None and lease.expired_at  # released: ready for resume
+    code, _o, err = run_cli(repo, "claim", "T1", agent="crashed")
+    assert code == 0, err  # the released item is re-claimed by its own plain claim (ready)
     head = subprocess.run(
         ["git", "-C", str(repo), "log", "--format=%s", f"main..{out.data['branch']}"],
         capture_output=True,
