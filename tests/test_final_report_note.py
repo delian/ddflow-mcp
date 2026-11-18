@@ -50,6 +50,22 @@ def test_a_second_record_adds_no_duplicate(repo):
     assert len(_notes(repo, "S", "T1")) == len(first)
 
 
+def test_a_retried_release_records_its_new_report(repo):
+    # A stopped (released) agent that retries and stops again with a different report is a new
+    # run, so its report is recorded too -- not silently dropped as "already noted this run".
+    run_cli(repo, "init")
+    log = EventLog(repo, "alice")
+    log.append("task.added", "T1", {"title": "t", "globs": "x.py"})
+    log.append("lease.released", "T1", {"reason": "stopped"})
+    out1 = FNR.record(repo, "T1", session="S")
+    assert out1.exit == 0, out1.reason
+    assert len(_notes(repo, "S", "T1")) == 1
+    log.append("lease.released", "T1", {"reason": "stopped again"})
+    out2 = FNR.record(repo, "T1", session="S")
+    assert out2.exit == 0, out2
+    assert len(_notes(repo, "S", "T1")) == 2
+
+
 def test_an_uncrappable_report_records_nothing(repo):
     run_cli(repo, "init")
     out = FNR.record(repo, "NOPE")

@@ -19,9 +19,10 @@ from ..services import sessions as S
 #: note (or an ordinary note with the same item) for the report.
 _MARK = "[final-report]"
 
-#: A completion ends a run; a `lease.released` is part of the same run (the complete release
-#: follows the completion), so only the completion counts toward the run id.
-_TERMINAL = ("item.completed",)
+#: A run ends at its completion, but a released-without-completing item starts the NEXT run
+#: (pause / a retry), so a release is a run-ender too: both count toward the run id, and a
+#: retried release carrying a different report records a new note, not "already noted".
+_TERMINAL = ("item.completed", "lease.released")
 
 
 def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
