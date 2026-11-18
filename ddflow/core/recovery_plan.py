@@ -94,15 +94,26 @@ class Action:
         }
 
 
+def _dirty(r: dict[str, Any]) -> int:
+    """Uncommitted (dirty) files in the tree, 0 when there are none: the one thing a
+    release/expiry does NOT keep. Unmerged commits live on the branch and survive the
+    release, so they never make a tree `_dirty` (B4e7c440b3d)."""
+    return r.get("dirty_files", 0) or 0
+
+
 def _expiry(r: dict[str, Any], attempts: int) -> Action:
-    what = "its tree was measured clean" if r.get("salvageable") is False else "nothing to lose"
+    unmerged = r.get("unmerged_commits", 0) or 0
+    if unmerged:
+        what = f"0 uncommitted files; its {unmerged} commit(s) stay on the branch"
+    else:
+        what = "its tree was measured clean"
     return Action(
         r["item"],
         SAFE_AUTO,
-        f"record `lease.expired` for {r['holder']}'s lease (the tree holds no work; "
-        "only the claim is freed)",
-        f"lease lapsed {r.get('age_s', 0.0):.0f}s ago and {what}; the worktree exists "
-        f"nowhere needed — expiry lets the next `ddflow claim {r['item']}` take over",
+        f"record `lease.expired` for {r['holder']}'s lease (the tree holds no uncommitted "
+        "work; the branch keeps its commits and only the claim is freed)",
+        f"lease lapsed {r.get('age_s', 0.0):.0f}s ago and {what} — expiry lets the next "
+        f"`ddflow claim {r['item']}` resume it",
         attempts,
         {"effect": "expire", "holder": r.get("holder"), "worktree": r.get("worktree", "")},
     )
@@ -227,11 +238,20 @@ def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
             if attempts >= limits.max_attempts:
                 out.append(_capped(r["item"], attempts, limits))
                 capped.add(r["item"])  # a shown line is not an attempt: never counted
-            elif r.get("salvageable") is False:
-                out.append(_expiry(r, attempts))
+            elif r.get("salvageable") is None:
+                # could not measure is never clean: nothing automatic, ever.
+                out.append(_resume(r, attempts))
+                spent[r["item"]] = spent.get(r["item"], 0) + 1
+            elif _dirty(r) > 0 or r.get("adopted"):
+                # dirty files must be salvaged first; an adopted tree is the harness's own
+                # working directory, never ddflow's -- leave it to the harness.
+                out.append(_resume(r, attempts))
                 spent[r["item"]] = spent.get(r["item"], 0) + 1
             else:
-                out.append(_resume(r, attempts))
+                # 0 uncommitted files: auto-release. Unmerged commits stay on the branch
+                # (the lease is dead), so expiry frees only the claim and the item
+                # re-enters the ready/resume set (B4e7c440b3d).
+                out.append(_expiry(r, attempts))
                 spent[r["item"]] = spent.get(r["item"], 0) + 1
         elif r.get("salvageable") is False:
             # A clean orphan / stale RUNNING item: nothing to lose, but taking it is
