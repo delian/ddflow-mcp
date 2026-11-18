@@ -246,13 +246,12 @@ def _delta_diff(
             "--commit <sha>"
         )
     # Worktrees off: the primary checkout IS where items are worked (the full path reads the
-    # same tree), so its changes since the reviewed head are the item's own (Bb3e1554cf0 fixed
-    # the other case -- a worktree item reviewed from the primary). A base merge's incoming
-    # work is left out (`_delta_start`, Bccf6d1aec7) and ddflow's own bookkeeping is excluded,
-    # exactly as the full path's `exclude=SELF_MANAGED` does.
-    start = _delta_start(repo, "HEAD", head, base)
-    diff = W.capture_diff(repo, include_untracked=False, since=start, exclude=SELF_MANAGED)
-    return without_stray_gitlinks(diff, registered_submodules(repo, base, "HEAD", start, head))
+    # same tree, ddflow's own bookkeeping excluded), so its diff since the reviewed head is the
+    # item's own change and must NOT raise (Bb3e1554cf0 fixed the other case -- a worktree item
+    # reviewed from the primary). `head` is the range directly: in this mode the primary's HEAD
+    # advances on the base branch, so `_delta_start` would read its own commits as "incoming from
+    # base" -- not the branch case it exists for.
+    return W.capture_diff(repo, head, include_untracked=False, exclude=SELF_MANAGED)
 
 
 def _delta_of_tree(wt: Path, head: str, base: str) -> str:
