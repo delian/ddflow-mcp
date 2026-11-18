@@ -1041,7 +1041,10 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     hook cannot expand; a `pkill` pattern is already a forbidden entry."""
     if not words or words[0].rsplit("/", 1)[-1] != "kill":
         return None
-    pids = [int(w.lstrip("-")) for w in _args(words) if w.lstrip("-").isdigit()]
+    args = _args(words)
+    if "-0" in args or "-s0" in args:  # signal 0 only probes liveness: the wait-loop idiom
+        return None
+    pids = [int(w.lstrip("-")) for w in args if w.lstrip("-").isdigit()]
     if not pids:
         return None
     here = Path(cwd or Path.cwd())
@@ -1049,7 +1052,9 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     roots = [here]
     lines = top.out.split("\n")
     if top.ok and len(lines) > 1:
-        roots = [Path(lines[0]), (here / lines[1]).resolve().parent]
+        primary = (here / lines[1]).resolve().parent
+        wts = primary / ".ddflow" / "worktrees"  # a lane's gate run marks its own tree
+        roots = [Path(lines[0]), primary, *(sorted(wts.iterdir()) if wts.is_dir() else [])]
     for pid in pids:
         for root in roots:
             m = R.gate_run_for_pid(root, pid)

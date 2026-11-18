@@ -30,6 +30,7 @@ def test_a_kill_of_a_live_gate_run_pid_is_refused(tmp_path):
         r = FB.check(f"kill -TERM {os.getpid()}", Config(), cwd=repo)
         assert r is not None and "T1 unit_tests" in r.message()
         assert FB.check(f"kill -9 -- -{os.getpid()}", Config(), cwd=repo) is not None
+        assert FB.check(f"kill -0 {os.getpid()}", Config(), cwd=repo) is None  # a liveness probe
         assert FB.check("kill 999999", Config(), cwd=repo) is None
         assert FB.check(f"echo kill {os.getpid()}", Config(), cwd=repo) is None
     finally:
@@ -43,5 +44,17 @@ def test_the_session_lift_lets_a_gate_kill_through(tmp_path):
     try:
         env = {FB.ENV_ALLOW: "all"}
         assert FB.check(f"kill {os.getpid()}", Config(), cwd=repo, env=env) is None
+    finally:
+        R.clear_started(m)
+
+
+def test_a_gate_run_in_a_lane_worktree_is_seen_from_the_primary(tmp_path):
+    repo = _repo(tmp_path)
+    lane = repo / ".ddflow" / "worktrees" / "lane1"
+    lane.mkdir(parents=True)
+    m = R.mark_started(lane, "T2", "ci")
+    try:
+        r = FB.check(f"kill {os.getpid()}", Config(), cwd=repo)
+        assert r is not None and "T2 ci" in r.message()
     finally:
         R.clear_started(m)
