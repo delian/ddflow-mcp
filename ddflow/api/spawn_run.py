@@ -11,14 +11,15 @@ event; it is a separate process, so the lane outlives its caller and the MCP ser
 from __future__ import annotations
 
 import shlex
+import signal
 import sys
 from pathlib import Path
 from typing import Any
 
+from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
-from ..services import jobs as J
 from ..services import modelreg
 from ..services.lanes import capacity as CAP
 from ..services.lanes import endpoint as E
@@ -26,6 +27,7 @@ from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import registry as REG
 from ..services.spawn import run as R
+from ..services.spawn import stop as ST
 from ._base import _load
 from .jobs import job_detach
 from .lifecycle.claim import claim
@@ -133,9 +135,10 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         release(repo, item, note=f"spawn {lane} did not start", agent=lane)
         return O.failed("spawn", why)
     pid = int(job.data["pid"])
-    REG.update(repo, lane, supervisor_pid=pid, supervisor_start=J.proc_start(pid))
+    # the SUPERVISOR records its own pid and start time (spawn_supervise): the job's pid is its
+    # `sh` wrapper, and two writers of one file lose updates, so this verb writes none after the start
     text = (
-        f"started lane {lane} on {item}: supervisor pid {pid}, worktree {worktree}, "
+        f"started lane {lane} on {item}: job pid {pid}, worktree {worktree}, "
         f"log {entry.log}\n  watch: ddflow spawn status {lane}"
     )
     return O.ok(
@@ -191,3 +194,60 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
         lines.append(f"  {e.detail}")
     lines += [f"  event {r.get('event')}: {r.get('fields')}" for r in events[-5:]]
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
+
+
+def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
+    """Ask the lane's supervisor to stop its agent: the interrupt first, then a stop after
+    ``lanes.stop_grace_s`` (the supervisor's SIGTERM handler). The only process signalled is the
+    supervisor pid the registry says ddflow started, re-proven (its start time) just before the
+    signal; the answer is "stopping", the lane's end is read with ``spawn status``."""
+    repo = Path(repo)
+    e = REG.read(repo, lane)
+    known = ", ".join(x.lane for x in REG.entries(repo)[-5:])
+    v = ST.judge(
+        lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
+        starting=e is not None and REG.live(e, CLOCK.wall()),
+    )  # fmt: skip
+    if not v.ok:
+        why = f"{v.code}: {v.reason} -- next: {v.next}"
+        return O.refused(
+            "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
+        )
+    pid = v.pid
+    if v.queued:  # still starting: the marker is read once its handler is in place
+        if not REG.request_stop(repo, lane):
+            why = (
+                f"the stop marker for {lane} could not be written -- next: ddflow spawn stop {lane}"
+            )
+            return O.failed("spawn.stop", why)
+        e = REG.read(repo, lane)  # it may have registered (or ended) while the marker was written
+        if e is None or e.state not in REG.LIVE_STATES:
+            REG.clear_stop(repo, lane)  # an end that ran before the marker would never clear it
+            why = f"ended: lane {lane} ended before the stop could be queued -- next: ddflow spawn status {lane}"
+            return O.refused("spawn.stop", why, lane={}, text=why)
+        pid = e.supervisor_pid if REG.supervisor_alive(e) else 0
+        if e.supervisor_pid and not pid:  # it registered, then ended: a marker would never be read
+            REG.clear_stop(repo, lane)
+            why = f"gone: the supervisor of {lane} ended before it could be signalled"
+            return O.refused("spawn.stop", why, lane={}, text=why)
+    elif e is None or not REG.supervisor_alive(e):
+        why = f"gone: the supervisor of {lane} ended before it could be signalled"
+        return O.refused("spawn.stop", why, lane={}, text=why)
+    if pid and not _proc.signal_pid(pid, signal.SIGTERM):
+        REG.clear_stop(repo, lane)
+        why = f"gone: the supervisor of {lane} ended before it could be signalled"
+        return O.refused("spawn.stop", why, lane={}, text=why)
+    _log, cfg, _st = _load(repo, agent)
+    grace = cfg.lanes.stop_grace_s
+    text = (
+        f"stopping lane {lane}: interrupt sent, a stop follows after {grace}s if the agent "
+        f"keeps running\n  watch: ddflow spawn status {lane}"
+        if pid
+        else f"stop queued for lane {lane}: it is still starting and reads the request as it "
+        f"starts\n  watch: ddflow spawn status {lane}"
+    )
+    return O.ok(
+        "spawn.stop", text=text,
+        lane={"id": lane, "supervisor_pid": pid, "queued": v.queued, "stop_grace_s": grace,
+              "poll": f"ddflow spawn status {lane}"},
+    )  # fmt: skip

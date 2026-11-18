@@ -306,19 +306,20 @@ def cmd_config(a, c: Ctx) -> int:
     if getattr(a, "value", None) and not key:
         print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
         return FAIL
+    edit = A.ConfigEdit(
+        set=key,
+        value=value,
+        append_toml=a.append_toml or "",
+        filter=a.filter or "",
+        explain=bool(a.explain),
+        origin=bool(getattr(a, "origin", False)),
+        local=bool(getattr(a, "local", False)),
+    )
+    if (refused := A.refuse_local_from_worktree(c.repo, edit, c._start)) is not None:
+        print(refused.reason, file=sys.stderr)
+        return refused.exit
     out = A.configure(
-        c.repo,
-        A.ConfigEdit(
-            set=key,
-            value=value,
-            append_toml=a.append_toml or "",
-            filter=a.filter or "",
-            explain=bool(a.explain),
-            origin=bool(getattr(a, "origin", False)),
-            local=bool(getattr(a, "local", False)),
-        ),
-        agent=c.requested_agent,
-        approval=getattr(a, "approval", "") or "",
+        c.repo, edit, agent=c.requested_agent, approval=getattr(a, "approval", "") or ""
     )
     if out.exit != OK:  # failed (1), nothing (2) or refused (3): never collapsed into 0
         print(out.reason, file=sys.stderr)

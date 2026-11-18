@@ -329,10 +329,10 @@ reply_s = 600
 crash_s = 300
 orphan_s = 300
 mode_idle = "inherit"
-mode_stalled = "inherit"
+mode_stalled = "apply"
 mode_unresponsive = "inherit"
 mode_locked = "inherit"
-mode_crashed = "inherit"
+mode_crashed = "apply"
 mode_runaway = "inherit"
 mode_orphan_wait = "inherit"
 
