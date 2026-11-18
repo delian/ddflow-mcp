@@ -61,7 +61,12 @@ def _delta_cut(repo, cfg, it, a: dict[str, Any]) -> tuple[str, str, str] | None:
         return None
     try:
         diff = _delta_diff(
-            repo, it, a["branch"], start, cfg.worktree.base_ref or "", worktrees_enabled=cfg.worktree.enabled
+            repo,
+            it,
+            a["branch"],
+            start,
+            cfg.worktree.base_ref or "",
+            worktrees_enabled=cfg.worktree.enabled,
         )
     except RuntimeError as exc:
         return (

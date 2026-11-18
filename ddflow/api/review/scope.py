@@ -87,7 +87,12 @@ def _superseded(repo, cfg, it, a) -> tuple[set[str], set[str]]:
         return set(), old
     try:
         diff = _delta_diff(
-            repo, it, a["branch"], head, cfg.worktree.base_ref or "", worktrees_enabled=cfg.worktree.enabled
+            repo,
+            it,
+            a["branch"],
+            head,
+            cfg.worktree.base_ref or "",
+            worktrees_enabled=cfg.worktree.enabled,
         )
     except RuntimeError:
         return set(), old
