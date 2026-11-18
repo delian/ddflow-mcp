@@ -21,6 +21,7 @@ losing their work. The asymmetry is not close, so the comparison errs toward "ye
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -29,7 +30,7 @@ from ..autoorder import is_decide
 from ..flow import stack_base, unknown_line
 from ..globs import inside as path_in_glob
 from ..graph import find_cycles
-from ..model import ABANDONED, BLOCKED, DONE, REVIEW, Item, State
+from ..model import ABANDONED, BLOCKED, DONE, OPEN, REVIEW, RUNNING, Item, Lease, State
 
 
 @dataclass
@@ -216,12 +217,25 @@ def is_external(dep: str) -> bool:
     return bool(sep and repo and item)
 
 
-def dep_status(state: State, dep: str, cfg: Config) -> tuple[bool, str]:
+def dep_status(
+    state: State,
+    dep: str,
+    cfg: Config,
+    *,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
+) -> tuple[bool, str]:
     """Is one dependency satisfied? Returns (satisfied, explanation).
 
     An UNKNOWN id is unmet by default (``schedule.unknown_dep_policy``), so a typo in
     ``needs`` surfaces as a blocked item rather than as an item that silently starts
     early. Treating unknown as satisfied is the vacuous-truth trap in its purest form.
+
+    The explanation a caller reads for an unmet dep must say WHO works it, not only its
+    state: a dep "running" is either held by a live lane (name it) or interrupted
+    (RUNNING with no live lease, nobody on it), and a dep "open" is unclaimed. Told only
+    "X is running", a dependent cannot tell "just wait" from "start X first" and waits
+    on a requirement no one is going to fulfil (Bc19d52bc58).
     """
     if is_external(dep) and dep not in state.items:
         seen = state.external.get(dep)
@@ -259,6 +273,18 @@ def dep_status(state: State, dep: str, cfg: Config) -> tuple[bool, str]:
         if not kids and it.state != DONE:
             return False, f"phase {dep} has no open tasks but is not marked done"
         return False, f"phase {dep} has {len(kids)} open task(s)"
+    # The dep is a live work item that is not done, not settled, not in review and not a
+    # phase. Say WHO is on it, so "wait for the holder" is distinguishable from "start it
+    # yourself" (Bc19d52bc58).
+    leases = (
+        live if live is not None else state.active_leases(now or time.time(), cfg.lease.grace_s)
+    )
+    if dep in leases:
+        return False, f"{dep} is {it.state} (leased by {leases[dep].holder})"
+    if it.state == RUNNING:
+        return False, f"{dep} is running with no live lease (interrupted -- nobody is working it)"
+    if it.state == OPEN:
+        return False, f"{dep} is open (unclaimed)"
     return False, f"{dep} is {it.state}"
 
 

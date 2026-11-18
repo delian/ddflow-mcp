@@ -11,6 +11,7 @@ from ...core import corrections as CORR
 from ...core import outcome as O
 from ...core.plain import plain
 from ...core.records import contested_summary, record_pools
+from ...core.schedule import plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
@@ -159,6 +160,11 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     # A task's effective dependencies are its own `needs` plus every phase ancestor's;
     # print that, not only what the task declares itself (B8981fa81bd).
     shown["needs"] = inherited_need_ids(st, it)
+    # The blocker, so `show` is not blocker-blind (Bc19d52bc58): the direct unmet
+    # dependencies with the same lease-holder / interrupted / open wording `next --blocked`
+    # reports, or None when nothing blocks it.
+    blocker = plan_blocker(st, cfg, it)
+    shown["blocker"] = plain(blocker) if blocker else None
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",
