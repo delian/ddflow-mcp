@@ -557,6 +557,12 @@ def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
             f"{rec.unmerged_commits} unmerged commit(s) on the branch, no uncommitted "
             f"files — resume it"
             + (f" (`ddflow recover --apply` releases the claim automatically)." if held else ".")
+            + (
+                " The tree is adopted: the agent harness's own working tree, not "
+                "ddflow's -- leave the tree to the harness."
+                if rec.adopted
+                else ""
+            )
         )
     if rec.adopted:
         return (
