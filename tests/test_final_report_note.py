@@ -29,9 +29,7 @@ def _notes(repo: Path, session: str, item: str):
     return [
         e
         for e in EventLog(repo).read_all()
-        if e.kind == "session.note"
-        and e.subject == session
-        and (e.data or {}).get("item") == item
+        if e.kind == "session.note" and e.subject == session and (e.data or {}).get("item") == item
     ]
 
 
@@ -66,7 +64,9 @@ def test_a_secret_cut_at_the_cap_is_redacted_not_truncated(repo, monkeypatch):
     out = FNR.record(repo, "T1", session="S")
     assert out.exit == 0, out.reason
     notes = _notes(repo, "S", "T1")
-    assert notes, "no report note recorded"  # a truncate-first regression must land a note to be caught
+    assert notes, (
+        "no report note recorded"
+    )  # a truncate-first regression must land a note to be caught
     text = " ".join(n.data["text"] for n in notes)
     assert text.startswith("[final-report]")  # the report marker, not an empty or stray note
     assert "gsk_" not in text  # the head a truncate-first cap would have stored
