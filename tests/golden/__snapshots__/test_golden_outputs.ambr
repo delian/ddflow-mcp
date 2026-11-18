@@ -303,7 +303,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
@@ -360,7 +360,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
@@ -417,7 +417,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
