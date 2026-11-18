@@ -349,12 +349,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
     # holds, is kept): fold this back into the answer as the `merge_back` verdict, so the
     # resuming lane decides resume-vs-restart on an answer, not judgement (B909a5afe72).
-    merge_back = ""
-    if wt is not None and (bound.rebound or bound.was_adopted):
-        merge_back = BS.merge_back(
-            repo, Path(wt.path), wt.base or W.default_branch(repo),
-            timeout_s=cfg.locks.probe_timeout_s,
-        ).verdict
+    merge_back = _resume_merge_back(repo, cfg, wt, bound)
     out = _claimed(
         cfg, st, item, lz, bound, port, target_item, called_from or repo, broke, merge_back
     )
@@ -391,6 +386,20 @@ def _paused_fields(it) -> dict[str, Any]:
     p = it.paused
     note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
     return {"paused": {**p, "note": note}}
+
+
+def _resume_merge_back(repo: Path, cfg, wt, bound: _Bound) -> str:
+    """The `merge_back` verdict for a REBOUND or ADOPTED tree (the resume path), "" elsewhere.
+
+    That tree's branch, and whatever committed work it still holds, is kept on the claim, so
+    folding the base back into it only succeeds when the base merges cleanly: the verdict
+    (`up_to_date` | `superseded` | `clean` | `conflicts:<n>` | `unavailable`) lets the
+    resuming lane decide resume-vs-restart on an answer, not judgement (B909a5afe72)."""
+    if wt is None or not (bound.rebound or bound.was_adopted):
+        return ""
+    return BS.merge_back(
+        repo, Path(wt.path), wt.base or W.default_branch(repo), timeout_s=cfg.locks.probe_timeout_s
+    ).verdict
 
 
 def _claimed(
