@@ -33,7 +33,7 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped, gone). A lane silent past [lanes].ghost_after_s is left out and "
+            "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. Never starts or stops an agent. Exit 2: nothing to show."
@@ -100,7 +100,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "all",
                 type="boolean",
-                help="List every lane: the ghosts too (no event for [lanes].ghost_after_s), and past the [output].max_rows cap (unless [output].allow_full is false).",
+                help="List every lane: the ghosts too (no event or heartbeat for [lanes].ghost_after_s), and past the [output].max_rows cap (unless [output].allow_full is false).",
                 cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
                 default=False,
             ),

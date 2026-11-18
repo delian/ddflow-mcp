@@ -120,6 +120,16 @@ def test_a_heartbeat_keeps_a_free_lane_from_being_a_ghost():
     assert [ln.state for ln in lanes] != [S.GONE]
 
 
+def test_a_stopped_unfinished_lane_silent_past_the_ttl_is_gone():
+    g = Log()
+    g.task("U", "u.py")
+    g.session("ended", "sN", NOW - 20100, ended=NOW - 20000)
+    g.claim("ended", "U", NOW - 20100, "u.py")
+    g.release("ended", "U", NOW - 20000)
+    lanes, _cfg = _ledger(g)
+    assert [ln.state for ln in lanes if ln.name == "ended"] == [S.GONE]
+
+
 def test_the_cut_keeps_working_lanes_before_idle_ones():
     g = _roster_log(ghosts=0, live=2)
     g.task("Q", "q.py")
