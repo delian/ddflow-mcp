@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_added"
+key = "submodules.cross_lease"
+new = '"refuse"'
+why = "A lease whose globs reach into a git submodule and beyond it puts two repositories' files under one lease, and the parent's commit hook and gates cannot see into the submodule (CN-submodule-detect, D-constellation)."
+effect = "a claim whose globs cross a submodule boundary is refused, naming the paired-item and narrowing calls; `warn` claims and says so, `off` checks nothing."
+impact = "additive"
