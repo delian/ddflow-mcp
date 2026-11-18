@@ -29,6 +29,7 @@ def test_a_kill_of_a_live_gate_run_pid_is_refused(tmp_path):
     try:
         r = FB.check(f"kill -TERM {os.getpid()}", Config(), cwd=repo)
         assert r is not None and "T1 unit_tests" in r.message()
+        assert FB.check(f"kill -9 -- -{os.getpid()}", Config(), cwd=repo) is not None
         assert FB.check("kill 999999", Config(), cwd=repo) is None
         assert FB.check(f"echo kill {os.getpid()}", Config(), cwd=repo) is None
     finally:

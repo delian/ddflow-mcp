@@ -1036,11 +1036,12 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
 def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     """A `kill` naming the pid of a live gate run recorded in the running registry (Bdc36133113):
     a shell under another agent SIGTERMed detached gate runs, each loss 1-4 hours of queue.
-    Looked up in this checkout's `.ddflow/runs` and the primary's. Only plain numeric pids are
-    resolved; a `pkill` pattern is already a forbidden entry."""
+    Looked up in this checkout's `.ddflow/runs` and the primary's. Only literal numeric pids (and a
+    `-PGID` group, whose leader a gate run is) are resolved, not `$VAR` or `$(cat f)`, which a
+    hook cannot expand; a `pkill` pattern is already a forbidden entry."""
     if not words or words[0].rsplit("/", 1)[-1] != "kill":
         return None
-    pids = [int(w) for w in _args(words) if w.isdigit()]
+    pids = [int(w.lstrip("-")) for w in _args(words) if w.lstrip("-").isdigit()]
     if not pids:
         return None
     here = Path(cwd or Path.cwd())
