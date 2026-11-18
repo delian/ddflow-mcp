@@ -14,7 +14,7 @@ import time
 from ...api import reporting as A
 from ...api import surf_reporting as R
 from ...views import output_caps as OC
-from ...views.markdown import addenda_lines, cap_held, may_hold_work
+from ...views.markdown import addenda_lines, cap_held, may_hold_work, needs_salvage
 from ...views.progress import status_tasks_note
 from ..context import FAIL, OK, REFUSED, Ctx
 from ..declared.setup import doctor_history_kwargs
@@ -463,7 +463,7 @@ def render_recover(out, a) -> str:
     may = out.data.get("salvageable", len(salvageable))
     lines = [f"{total} recoverable situation(s); {may} may contain work:\n"]
     for r in found:
-        flag = "!! " if may_hold_work(r) else "   "
+        flag = "!! " if needs_salvage(r) else "   "
         lines.append(f"{flag}{r.item}  [{r.kind}]  was: {r.holder}")
         if r.worktree:
             lines.append(f"     worktree {r.worktree}")

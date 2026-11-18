@@ -169,3 +169,16 @@ _recovery_band = recovery_band
 def may_hold_work(r) -> bool:
     """A recovery entry that may hold work nobody else has: every band but the quiet one."""
     return recovery_band(r) is not None
+
+
+def needs_salvage(r) -> bool:
+    """A recovery entry a person must look at before ddflow may act on it: uncommitted
+    (dirty) files, a tree that could not be measured, or a RUNNING item nobody holds.
+    A clean-of-dirty tree whose branch holds only unmerged COMMITS is NOT here: releasing
+    or expiring its lease keeps the branch, so no salvage is owed and `recover --apply`
+    resumes it instead of parking it behind '!!' (B4e7c440b3d)."""
+    if r.kind == "stale_running":  # never measured: its `salvageable` says nothing
+        return True
+    if r.salvageable is None:  # could not measure: treat as work until looked at
+        return True
+    return (r.dirty_files or 0) > 0

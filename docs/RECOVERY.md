@@ -37,9 +37,11 @@ $ ddflow recover
      then `ddflow release P2.T3 --note salvaged`.
 ```
 
-Entries marked `!!` may contain work: the tree was **measured** to hold it, git **could
-not measure** it (treat it as holding work), or the item is RUNNING with nobody on it.
-ddflow will not touch them.
+Entries marked `!!` may contain **uncommitted** work: the tree was measured to hold dirty
+files, git **could not measure** it (treat it as holding work), or the item is RUNNING
+with nobody on it. ddflow will not touch them. A stalled lease whose tree is clean of
+dirty files but whose branch holds unmerged commits is NOT `!!`: `ddflow recover --apply`
+releases it automatically (the branch keeps the commits) and it re-enters the ready set.
 
 **Procedure.**
 
@@ -73,9 +75,13 @@ ddflow will not touch them.
    git worktree remove <worktree>
    ```
 
-**Bulk case.** `ddflow recover --apply` expires only the leases whose trees it measured
-as *empty*. Anything marked `!!` is left for you, whatever the configured policy — the
-knob controls convenience, never safety.
+**Bulk case.** `ddflow recover --apply` expires every leased tree whose worktree holds no
+**uncommitted** files — including one whose branch still holds unmerged commits, which stay
+on the branch and resume when the item is next claimed. Only a tree with dirty files is
+left for you (`!!`), whatever the configured policy — the knob controls convenience, never
+safety. The `[health]` watchdog defaults `mode_stalled` and `mode_crashed` to `apply`, so a
+stalled or crashed lane's lease is auto-expired and `ddflow recover` can pick its work up;
+the other finding kinds keep `propose` (report-only).
 
 ---
 

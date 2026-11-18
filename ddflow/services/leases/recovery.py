@@ -393,7 +393,7 @@ def _gone_tree(
         base = facts.base(cfg.worktree.base_ref)
         rec.advice = (
             f"the worktree is gone but its branch {rec.branch} holds {ahead} "
-            f"unmerged commit(s) — salvage them before sweeping: "
+            f"unmerged commit(s) — resume it: "
             f"`git -C {repo} log {base}..{rec.branch}`"
             + (f", then `ddflow release {rec.item} --note salvaged`." if held else ".")
         )
@@ -531,7 +531,7 @@ def _measure(
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
     _note_stale_backlog(rec, repo, wt, base, cfg)
-    if rec.salvageable:
+    if rec.dirty_files > 0:
         rec.advice = (
             f"INSPECT FIRST — {rec.dirty_files} uncommitted file(s), "
             f"{rec.unmerged_commits} unmerged commit(s). "
@@ -543,6 +543,14 @@ def _measure(
                 if rec.adopted
                 else ""
             )
+        )
+    elif rec.unmerged_commits > 0:
+        # Committed-only: nothing to salvage, the branch keeps the commits, so this is a
+        # RESUME, never "INSPECT FIRST ... salvage" (B4e7c440b3d).
+        rec.advice = (
+            f"{rec.unmerged_commits} unmerged commit(s) on the branch, no uncommitted "
+            f"files — resume it"
+            + (f" (`ddflow recover --apply` releases the claim automatically)." if held else ".")
         )
     elif rec.adopted:
         rec.advice = (
@@ -563,16 +571,21 @@ def _measure(
 
 
 def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
-    """Report recoverable state; with ``apply``, record expiry for the UNSALVAGEABLE
-    ones only. Salvageable trees are never touched automatically, whatever the policy —
-    the knob controls convenience, not safety."""
+    """Report recoverable state; with ``apply``, record expiry for an expired lease whose
+    tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
+    automatically, whatever the policy -- the knob controls convenience, not safety. A
+    clean-of-dirty tree whose branch holds unmerged COMMITS is also expired: the release
+    frees only the claim and the branch keeps the commits, so the item re-enters the
+    ready/resume set (B4e7c440b3d)."""
     state = _fold(log)
     found = scan(log, cfg, repo, state=state)
     if apply:
         for rec in found:
-            # `is False` NOT `not ...` -- None means "could not measure" and must never
-            # be swept. `not None` is True, which is how unknown became clean.
-            if rec.kind == "expired_lease" and rec.salvageable is False:
+            # `dirty_files == 0` and `salvageable is not None` NOT `salvageable is False`:
+            # None means "could not measure" and must never be swept, while unmerged commits
+            # (branch work survives the release) must be expired, not parked (`not ...` is
+            # True for None, which is how unknown became clean and how branch work got parked).
+            if rec.kind == "expired_lease" and rec.dirty_files == 0 and rec.salvageable is not None:
                 # The fold keeps an expired lease on its item so recovery still reports
                 # it; recording its expiry again every pass wrote 333 of 350 lease.expired
                 # events as repeats (WF-lease-expired-once). One expiry per lease: a later
