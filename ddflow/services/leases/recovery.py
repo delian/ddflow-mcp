@@ -532,6 +532,7 @@ def _measure(
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
     _note_stale_backlog(rec, repo, wt, base, cfg)
     rec.advice = _measured_advice(rec, base, wt, held)
+    _note_stale_base_ref(rec)
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
@@ -571,7 +572,6 @@ def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
     return f"clean and fully merged — safe to remove: `git worktree remove {wt}`" + (
         f" then `ddflow release {rec.item}`." if held else " (no lease is held on it)."
     )
-    _note_stale_base_ref(rec)
 
 
 def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
