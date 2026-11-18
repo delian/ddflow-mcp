@@ -85,4 +85,11 @@ def test_shim_import_detector_sees_every_spelling() -> None:
 
 def test_dynamic_program_home_is_only_the_runner_and_the_which_port() -> None:
     _task, homes = I.home_of("program", "<dynamic>")
-    assert set(homes) == {"ddflow.infra.proc", "ddflow.infra.git", "ddflow.adapters.fs"}
+    # plus the stdlib-only shim's `child`, which starts the worker from a fixed argv (permanent
+    # home, D-soft-upgrade-architecture; operator decision 2026-11-17)
+    assert set(homes) == {
+        "ddflow.infra.proc",
+        "ddflow.infra.git",
+        "ddflow.adapters.fs",
+        "ddflow.mcpshim.child",
+    }

@@ -256,7 +256,9 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         # `ddflow claim <that item>` granted it a worktree a second later, so any
         # agent choosing work by id rather than by asking `next` bypassed the
         # dependency graph entirely.
-        blocked = plan_blocker(state, cfg, it)
+        blocked = plan_blocker(
+            state, cfg, it, now=now, live=state.active_leases(now, cfg.lease.grace_s)
+        )
         if blocked is not None and not force:
             raise LeaseError(
                 f"{item_id} is not ready: {blocked.reason} — {blocked.detail}"

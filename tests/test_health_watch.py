@@ -195,11 +195,15 @@ def test_mode_propose_says_what_it_would_do_and_changes_nothing(repo):
     assert not _state(repo).items["T1"].lease.expired_at
 
 
-def test_default_mode_is_propose(repo):
+def test_default_mode_is_propose_stalled_and_crashed_apply(repo):
     assert Config.load(repo).health.mode == "propose"
+    assert Config.load(repo).health.mode_stalled == "apply"
+    assert Config.load(repo).health.mode_crashed == "apply"
     _contended(repo)
     d = _health(repo, "--run")
-    assert d["mode"] == "propose" and not _state(repo).items["T1"].lease.expired_at
+    assert d["mode"] == "propose"  # the global default stays propose
+    # but a stalled lane is auto-expired now: mode_stalled defaults to apply (B4e7c440b3d)
+    assert _state(repo).items["T1"].lease.expired_at
 
 
 def test_mode_apply_parks_then_breaks_the_stalled_lease_and_keeps_its_work(repo):
@@ -455,7 +459,7 @@ def test_each_finding_kind_has_its_own_mode(repo):
     run_cli(repo, "config", "health.mode_stalled", "apply", agent=A)
     d = _health(repo, "--run")
     assert d["modes"]["stalled"] == "apply" and d["modes"]["locked"] == "propose"
-    assert d["modes"]["crashed"] == "propose"
+    assert d["modes"]["crashed"] == "apply"  # mode_crashed ships 'apply' by default (B4e7c440b3d)
     assert _records(repo, "health_stop:") == [
         "health_stop:T1"
     ]  # stalled acted, the rest only proposed

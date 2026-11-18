@@ -4,7 +4,7 @@
 It reads the lane's registry entry, starts the agent through ``lanes.launch`` (the one guard: template
 approval, hooks, the endpoint slots it then HOLDS for the lane's lifetime), copies every canonical
 event to the lane's bounded events file (what ``spawn status`` reads), feeds the same stream to the
-runtime budget stop (``lanes.budgetstop.enforce``), stops the lane when it is sent SIGTERM (what ``spawn stop`` will send), and when the lane ends writes the ONE ``lane.ended`` event
+runtime budget stop (``lanes.budgetstop.enforce``), stops the lane when it is sent SIGTERM (what ``spawn stop`` sends: the interrupt, then a stop after ``lanes.stop_grace_s``), and when the lane ends writes the ONE ``lane.ended`` event
 (``Launched.end_record``), frees the slots and records the end in the registry.
 
 No key value is read here beyond what ``lanes.launch`` hands the child by env NAME; nothing printed
@@ -21,7 +21,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
+from ..services import jobs as J
 from ..services import modelreg
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
@@ -75,6 +77,13 @@ def _world(repo: Path, lane: str, st: Any, templates: dict[str, T.Template]) -> 
     return score.World(live=tuple(live))
 
 
+def _self() -> dict[str, Any]:
+    """This process as the registry's supervisor: its pid and kernel start time (the identity a
+    ``spawn stop`` proves before it signals anything)."""
+    pid = _proc.current_pid()
+    return {"supervisor_pid": pid, "supervisor_start": J.proc_start(pid)}
+
+
 def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: str) -> int:
     """The lane never ran: record it, free the item."""
     status = SimpleNamespace(state="failed", exit_code=None, exit_meaning="", limit="", detail=why)
@@ -82,6 +91,7 @@ def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: s
         log.append, cfg, lane=e.lane, item=e.item, status=status, harness="", model="", route=e.route,
         usage=EN.usage_of([], cfg.lanes.end_model_patterns), signals=(signal_name,),
     )  # fmt: skip
+    REG.clear_stop(repo, e.lane)
     REG.update(repo, e.lane, state=REG.FAILED, detail=why, ended_at=CLOCK.wall())
     release(repo, e.item, note=f"spawn {e.lane} did not start: {why}", agent=e.holder or e.lane)
     sys.stderr.write(f"spawn: lane {e.lane} did not start: {why}\n")
@@ -120,6 +130,7 @@ def supervise(repo: Path, lane: str) -> int:
         return _fail(
             repo, e, log, cfg, "refused", "the template changed since the run was admitted"
         )
+    REG.update(repo, lane, **_self())
     early_term: list[int] = []
     signal.signal(signal.SIGTERM, lambda *_: early_term.append(1))  # until the agent runs
     run_cfg = copy.deepcopy(cfg)
@@ -135,20 +146,36 @@ def supervise(repo: Path, lane: str) -> int:
     if isinstance(r, LN.Refused):
         return _fail(repo, e, log, cfg, "refused", "; ".join(r.reasons)[:500])
     handle, driver = r.handle, r.driver
-    REG.update(repo, lane, state=REG.RUNNING, lane_pid=int(driver.status(handle).pid or 0))
+    REG.update(
+        repo, lane, state=REG.RUNNING, lane_pid=int(driver.status(handle).pid or 0), **_self()
+    )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
     signals: list[str] = []
     stopped: list[str] = []
 
     def stop(why: str) -> None:
+        """The operator's stop: the interrupt first (the Lane contract), the stop after the grace
+        when the agent is still running; an adapter without an interrupt is stopped at once."""
         if stopped:
             return
         stopped.append(why)
         signals.append("operator_stopped")
+        caps = getattr(handle, "capabilities", frozenset())
+        if "interrupt" in caps and callable(getattr(driver, "interrupt", None)):
+            try:
+                driver.interrupt(handle)
+                t = threading.Timer(cfg.lanes.stop_grace_s, _stop_if_running, (driver, handle, cfg))
+                t.daemon = True
+                t.start()
+                return
+            except (OSError, RuntimeError):  # the agent just exited, or no thread: stop it now
+                pass
         driver.stop(handle, cfg.lanes.stop_grace_s)
 
     signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
     if early_term:  # stopped while the agent was starting (checked AFTER the handler is in place)
         stop("sigterm")
+    if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
+        stop("marker")
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
     verdict = BS.enforce(
         tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
@@ -181,6 +208,7 @@ def supervise(repo: Path, lane: str) -> int:
     if not isinstance(ext, Result):
         ext.cleanup(Path(e.home))
     r.release()
+    REG.clear_stop(repo, lane)
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",

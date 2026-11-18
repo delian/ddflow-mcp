@@ -201,7 +201,7 @@ the same implementation, so neither drifts from the other.
 | **know what to work on** | `ddflow next` | `ddflow_next` |
 | **start a task** | `ddflow claim <id>` → work → `ddflow gate …` → `ddflow merge` → `ddflow complete` | `ddflow_claim`, `ddflow_gate_*`, `ddflow_merge`, `ddflow_complete` |
 | **turn on shell completion** (bash · zsh · fish: commands, options, values and ids) | `ddflow completion install [<shell>]` · `uninstall [<shell>]` · `bash`/`zsh`/`fish` — one guarded startup-file line, applied only with `--yes` consent; see `ddflow help completion` | none: a person's act |
-| **see everything about one item or bug** (a done task's author model; each field `ddflow correct` replaced is marked with who, when and why, never with its old text, and `--secret` corrections carry no digest) | `ddflow show <id>` (phase, task, bug or research id); `--history` lists every correction in order; `--json` and the MCP show carry the same `corrections` field | `ddflow_show` |
+| **see everything about one item or bug** (a done task's author model; each field `ddflow correct` replaced is marked with who, when and why, never with its old text, and `--secret` corrections carry no digest; a blocked item names its unmet dependency and whether it is `leased by <holder>`, `running with no live lease (interrupted)` or `open (unclaimed)`) | `ddflow show <id>` (phase, task, bug or research id); `--history` lists every correction in order; `--json` and the MCP show carry the same `corrections` field | `ddflow_show` |
 | **see progress / effort** | `ddflow progress` · `ddflow status` · `ddflow board` | `ddflow_progress` · `ddflow_status` · `ddflow_board` |
 | **find out if we're going in circles** | `ddflow loops` | `ddflow_loops` |
 | **see which agents are working, and what each needs next** | `ddflow lanes [--watch]` · `ddflow lanes brief <lane>` · `ddflow lanes advise` · `ddflow lanes lead` · `ddflow lanes ended` (read-only; see [Lanes](docs/guide/parallelism.md#lanes-who-is-working-and-what-to-do-next)) | `ddflow_lanes` (`view`, `lane`) |
@@ -694,7 +694,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=30c820596cd8 -->
+<!-- ddflow:begin README/tools sha=24de6d2c7537 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -784,7 +784,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_dispatch` | all | Compute which queue items to start right now from the free slots, the ready set, conflicts and pin waits… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
 | Doing the work | `ddflow_probe` | standard | Conflict probe: runs `git merge-tree --write-tree` between an item's branch and main (default) or another… |
-| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status with lane reads one. |
+| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|stop with lane reads or… |
 | Doing the work | `ddflow_suggest` | standard | Suggest a change to the agent that holds the item's lease: cut your patch onto their tip (commit-tree… |
 | Doing the work | `ddflow_sync` | standard | Merge the item's recorded base branch into its worktree branch (never rebase) when safe: refuses with… |
 | Doing the work | `ddflow_watch` | all | Wait for ONE thing and return what happened, renewing your leases meanwhile: a job (job: exit status), a… |
@@ -893,7 +893,7 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=968beba28c3f -->
+<!-- ddflow:begin README/knobs sha=6a956bc99984 -->
 <details><summary>All 887 knobs across 82 sections</summary>
 
 | Knob | Default | Values |
@@ -1171,10 +1171,10 @@ long default is left to `ddflow config --explain`.
 | `health.crash_s` | `300` |  |
 | `health.orphan_s` | `300` |  |
 | `health.mode_idle` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_stalled` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_stalled` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_unresponsive` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_locked` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_crashed` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_crashed` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |

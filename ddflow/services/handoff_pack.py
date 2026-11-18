@@ -19,12 +19,12 @@ files, local-layer overrides: WD-pack) is a separate task and is not built here.
 from __future__ import annotations
 
 import copy
-import os
 import platform
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from ..adapters.proc import cpu_count
 from ..config import Config
 from ..config_sections.handoff_pack import PACK_SECTIONS
 from ..core import provenance as PV
@@ -153,7 +153,7 @@ def _machine() -> dict[str, Any]:
         "ddflow": V.running(),
         "python": platform.python_version(),
         "system": f"{platform.system()} {platform.machine()}".strip(),
-        "cpus": os.cpu_count() or 0,
+        "cpus": cpu_count(),
     }
 
 

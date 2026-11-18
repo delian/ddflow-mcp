@@ -39,6 +39,7 @@ from typing import Any
 # dependencies, so this cannot cycle; a relative `from .. import` would read as a layer.
 # A plain import, never importlib.metadata: installed metadata is stale in a source tree.
 from ddflow import __version__ as _VERSION
+from ddflow.adapters import mcp as MCP
 from ddflow.adapters.mcp import (  # noqa: F401 -- the one wire encoder, re-exported
     INVALID_PARAMS,
     SERVED_VERSIONS,
@@ -94,10 +95,10 @@ META_DIGEST = "ddflow/interfaceDigest"
 #: work left over from a crash -- so it is fresh on every read. `private` throughout: the
 #: content is one operator's repository, never something a shared cache should hold.
 CACHE_TTL_MS = {
-    "tools/list": 3_600_000,
-    "resources/list": 3_600_000,
-    "resources/read": 0,
-    "prompts/list": 0,
+    MCP.TOOLS_LIST: 3_600_000,
+    MCP.RESOURCES_LIST: 3_600_000,
+    MCP.RESOURCES_READ: 0,
+    MCP.PROMPTS_LIST: 0,
     "server/discover": 0,
 }
 CACHE_SCOPE = "private"
@@ -236,7 +237,7 @@ def announce_reply(
     caps = res.get("capabilities")
     if isinstance(caps, dict):
         res["capabilities"] = {**caps, **{k: capabilities(True)[k] for k in ("tools", "prompts")}}
-    elif method == "tools/list" and "ttlMs" in res:  # only the modern shape has a ttl
+    elif method == MCP.TOOLS_LIST and "ttlMs" in res:  # only the modern shape has a ttl
         short_ttl(res, ttl_ms, digest() if ttl_ms is not None else "")
     return reply
 
@@ -262,9 +263,9 @@ def modernize(
     res["_meta"] = {**(meta if isinstance(meta, dict) else {}), META_SERVER_INFO: dict(SERVER_INFO)}
     if method in CACHE_TTL_MS:
         res["ttlMs"] = (
-            ttl_ms if ttl_ms is not None and method == "tools/list" else CACHE_TTL_MS[method]
+            ttl_ms if ttl_ms is not None and method == MCP.TOOLS_LIST else CACHE_TTL_MS[method]
         )
-        if ttl_ms is not None and method == "tools/list" and digest:
+        if ttl_ms is not None and method == MCP.TOOLS_LIST and digest:
             res["_meta"][META_DIGEST] = digest
         res["cacheScope"] = CACHE_SCOPE
     return reply
@@ -285,7 +286,7 @@ def modernize(
 # which ddflow never sent -- so this is modern-only by construction.
 
 #: The only methods that MAY answer `InputRequiredResult`.
-INPUT_REQUIRED_METHODS = ("prompts/get", "resources/read", "tools/call")
+INPUT_REQUIRED_METHODS = (MCP.PROMPTS_GET, MCP.RESOURCES_READ, MCP.TOOLS_CALL)
 #: The client capability each kind of input request needs declared.
 _INPUT_CAPABILITY = {
     "elicitation/create": "elicitation",

@@ -142,6 +142,11 @@ def write_fd(fd: int, data: bytes) -> int:
     return os.write(fd, data)
 
 
+def cpu_count() -> int:
+    """The logical cores this host reports (`os.cpu_count`), 0 when it cannot say."""
+    return os.cpu_count() or 0
+
+
 def parent_pid() -> int:
     """The id of this process's parent (`os.getppid`): 1 or a subreaper's once it was orphaned."""
     return os.getppid()

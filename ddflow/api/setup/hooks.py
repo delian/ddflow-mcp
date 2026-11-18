@@ -373,8 +373,8 @@ def _with_changes(
         )
         paths = CK.paths_of(p.raw)
         text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
-    except Exception:
-        return res
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return res  # the dispatcher still answers any other failure with a skipped hook
     return (
         _HookResult(context=text, note=res.note, result=res.result, deny=res.deny) if text else res
     )
