@@ -293,7 +293,9 @@ def _dep_who(
     the architecture guard's grade-D ceiling.
     """
     leases = (
-        live if live is not None else state.active_leases(now or time.time(), cfg.lease.grace_s)
+        live
+        if live is not None
+        else state.active_leases(time.time() if now is None else now, cfg.lease.grace_s)
     )
     if dep in leases:
         return f"{dep} is {dep_state} (leased by {leases[dep].holder})"
