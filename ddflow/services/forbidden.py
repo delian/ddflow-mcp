@@ -1064,6 +1064,11 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     return None
 
 
+def _data_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate run."""
+    return _discard_refusal(words, cwd) or _gate_kill_refusal(words, cwd)
+
+
 def check(
     command: str,
     cfg: Config,
@@ -1078,8 +1083,6 @@ def check(
     everything, lifted = _lifted(os.environ if env is None else env)
     if everything:
         return None
-    if not entries:
-        return next((r for w in _commands(command) if (r := _gate_kill_refusal(w, cwd))), None)
     primary: bool | None = None
     cmds = _commands(command)
     for words in cmds:
@@ -1096,9 +1099,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
-        if r := _discard_refusal(words, cwd or Path.cwd()):
-            return r
-        if r := _gate_kill_refusal(words, cwd or Path.cwd()):
+        if r := _data_refusal(words, cwd or Path.cwd()):
             return r
     return None
 
