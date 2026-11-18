@@ -181,4 +181,4 @@ def needs_salvage(r) -> bool:
         return True
     if r.salvageable is None:  # could not measure: treat as work until looked at
         return True
-    return (r.dirty_files or 0) > 0
+    return (getattr(r, "dirty_files", 0) or 0) > 0
