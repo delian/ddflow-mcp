@@ -242,7 +242,9 @@ def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
                 # could not measure is never clean: nothing automatic, ever.
                 out.append(_resume(r, attempts))
                 spent[r["item"]] = spent.get(r["item"], 0) + 1
-            elif _dirty(r) > 0:
+            elif _dirty(r) > 0 or r.get("adopted"):
+                # dirty files must be salvaged first; an adopted tree is the harness's own
+                # working directory, never ddflow's -- leave it to the harness.
                 out.append(_resume(r, attempts))
                 spent[r["item"]] = spent.get(r["item"], 0) + 1
             else:

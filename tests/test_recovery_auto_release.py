@@ -77,6 +77,25 @@ def test_an_orphan_worktree_with_committed_work_is_reoffered_resume():
     assert "ddflow claim T2" in a.command
 
 
+def test_an_adopted_expired_lease_is_not_auto_released_but_resumed():
+    """An adopted tree is the harness's own working directory, never ddflow's: an expired
+    lease on one is parked (resume), never auto-released (the "leave it to the harness"
+    principle)."""
+    row = {
+        "item": "T1",
+        "kind": "expired_lease",
+        "worktree": "/wt/T1",
+        "holder": "a",
+        "salvageable": True,
+        "unmerged_commits": 2,
+        "dirty_files": 0,
+        "adopted": True,
+    }
+    (a,) = RP.triage(RP.Facts(recoveries=[row]), now=1000.0, limits=RP.Limits())
+    assert a.cls == RP.PROPOSE
+    assert a.evidence["effect"] == "resume"
+
+
 def test_health_default_auto_recovers_stalled_and_crashed():
     from ddflow.config import Config
     from ddflow.core import health as H

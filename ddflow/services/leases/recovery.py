@@ -599,7 +599,12 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
             # None means "could not measure" and must never be swept, while unmerged commits
             # (branch work survives the release) must be expired, not parked (`not ...` is
             # True for None, which is how unknown became clean and how branch work got parked).
-            if rec.kind == "expired_lease" and rec.dirty_files == 0 and rec.salvageable is not None:
+            if (
+                rec.kind == "expired_lease"
+                and rec.dirty_files == 0
+                and rec.salvageable is not None
+                and not rec.adopted
+            ):
                 # The fold keeps an expired lease on its item so recovery still reports
                 # it; recording its expiry again every pass wrote 333 of 350 lease.expired
                 # events as repeats (WF-lease-expired-once). One expiry per lease: a later
