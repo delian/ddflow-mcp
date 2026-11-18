@@ -30,6 +30,7 @@ from typing import Any
 from ..adapters import git
 from ..config import Config
 from ..infra.log import EventLog
+from . import gate_kill_guard as GK
 from . import sessions as S
 
 SOURCE = "forbidden-command"
@@ -106,8 +107,15 @@ class Refusal:
     command: str  #: the command (one pipeline element) that matched it
     instead: str  #: the safe alternative
     data_aware: bool = False  #: a data-aware refusal (Ba34619983b), not a static-list entry
+    gate_run: bool = False  #: a kill of a live gate run's pid (Bdc36133113)
 
     def message(self) -> str:
+        if self.gate_run:
+            return (
+                f"ddflow refused `{self.command}`: {self.entry} names a live gate run. "
+                f"Instead: {self.instead}. (A data-aware guard, not a "
+                "[hooks].forbidden_commands entry.)"
+            )
         if self.data_aware:
             return (
                 f"ddflow refused `{self.command}`: {self.entry} would discard uncommitted "
@@ -1025,6 +1033,26 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     return None
 
 
+def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+    """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`."""
+    if not words or words[0].rsplit("/", 1)[-1] != "kill":
+        return None
+    hit = GK.live_target(_args(words), cwd)
+    if hit is None:
+        return None
+    pid, m = hit
+    instead = (
+        f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a process you "
+        "started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all"
+    )
+    return Refusal(f"kill {pid}", " ".join(words)[:200], instead, True, gate_run=True)
+
+
+def _data_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate run."""
+    return _discard_refusal(words, cwd) or _gate_kill_refusal(words, cwd)
+
+
 def check(
     command: str,
     cfg: Config,
@@ -1034,7 +1062,7 @@ def check(
 ) -> Refusal | None:
     """The first forbidden command in `command`, or None. `cwd` decides `@primary` entries."""
     entries = [e for e in cfg.hooks.forbidden_commands if e.strip()]
-    if not entries or not command.strip():
+    if not command.strip():
         return None
     everything, lifted = _lifted(os.environ if env is None else env)
     if everything:
@@ -1055,7 +1083,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
-        if r := _discard_refusal(words, cwd or Path.cwd()):
+        if r := _data_refusal(words, cwd or Path.cwd()):
             return r
     return None
 

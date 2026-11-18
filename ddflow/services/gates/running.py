@@ -127,6 +127,23 @@ def dead_runs(repo: Path, item: str = "") -> list[Marker]:
     return out
 
 
+def gate_run_for_pid(repo: Path, pid: int) -> Marker | None:
+    """The live gate run on THIS host whose process is ``pid``, else None (Bdc36133113).
+
+    The question a lane kill-guard asks before it lets an agent's kill command reach ``pid``:
+    a kilo agent's shell was SIGTERMing detached gate runs. The running registry is the
+    truth (pid and start time verified, so a reused pid does not match); a process
+    environment is not, since `/proc/<pid>/environ` never shows a later edit."""
+    root = Path(repo) / ".ddflow" / RUNS_DIR
+    if pid <= 0 or not root.is_dir():
+        return None
+    for path in sorted(root.glob("*/*.running.*.json")):
+        m = _read(path)
+        if m is not None and m.pid == pid and H.same_host(m.host) and _is_live(m):
+            return m
+    return None
+
+
 def live_runs(repo: Path, item: str) -> list[Marker]:
     """Markers of ``item`` whose process is still alive on this host (the reverse of
     `dead_runs`): a running gate is work in flight, whatever commit it runs on. A marker
