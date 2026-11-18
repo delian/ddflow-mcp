@@ -30,8 +30,8 @@ from typing import Any
 from ..adapters import git
 from ..config import Config
 from ..infra.log import EventLog
+from . import gate_kill_guard as GK
 from . import sessions as S
-from .gates import running as R
 
 SOURCE = "forbidden-command"
 #: `DDFLOW_HOOKS_ALLOW=pkill,git stash` lifts those entries for one session; `all` lifts all.
@@ -1034,40 +1034,18 @@ def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
 
 
 def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
-    """A `kill` naming the pid of a live gate run recorded in the running registry (Bdc36133113):
-    a shell under another agent SIGTERMed detached gate runs, each loss 1-4 hours of queue.
-    Looked up in this checkout's `.ddflow/runs` and the primary's. Only literal numeric pids (and a
-    `-PGID` group, whose leader a gate run is) are resolved, not `$VAR` or `$(cat f)`, which a
-    hook cannot expand; a `pkill` pattern is already a forbidden entry."""
+    """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`."""
     if not words or words[0].rsplit("/", 1)[-1] != "kill":
         return None
-    args = _args(words)
-    if "-0" in args or "-s0" in args:  # signal 0 only probes liveness: the wait-loop idiom
+    hit = GK.live_target(_args(words), cwd)
+    if hit is None:
         return None
-    pids = [int(w.lstrip("-")) for w in args if w.lstrip("-").isdigit()]
-    if not pids:
-        return None
-    here = Path(cwd or Path.cwd())
-    top = git.run(here, "rev-parse", "--show-toplevel", "--git-common-dir")
-    roots = [here]
-    lines = top.out.split("\n")
-    if top.ok and len(lines) > 1:
-        primary = (here / lines[1]).resolve().parent
-        wts = primary / ".ddflow" / "worktrees"  # a lane's gate run marks its own tree
-        roots = [Path(lines[0]), primary, *(sorted(wts.iterdir()) if wts.is_dir() else [])]
-    for pid in pids:
-        for root in roots:
-            m = R.gate_run_for_pid(root, pid)
-            if m is not None:
-                return Refusal(
-                    f"kill {pid}",
-                    " ".join(words)[:200],
-                    f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a "
-                    "process you started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all",
-                    True,
-                    gate_run=True,
-                )
-    return None
+    pid, m = hit
+    instead = (
+        f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a process you "
+        "started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all"
+    )
+    return Refusal(f"kill {pid}", " ".join(words)[:200], instead, True, gate_run=True)
 
 
 def _data_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
