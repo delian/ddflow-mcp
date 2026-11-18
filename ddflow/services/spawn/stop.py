@@ -16,12 +16,14 @@ from ..lanes import registry as REG
 
 @dataclass(frozen=True)
 class Verdict:
-    """``pid`` is the supervisor to signal when ``code`` is empty; else why not, and the next call."""
+    """``pid`` is the supervisor to signal when ``code`` is empty; else why not, and the next call.
+    ``queued``: no pid exists yet (the supervisor is starting): leave a marker it reads at start."""
 
     code: str = ""
     reason: str = ""
     next: str = ""
     pid: int = 0
+    queued: bool = False
 
     @property
     def ok(self) -> bool:
@@ -29,9 +31,15 @@ class Verdict:
 
 
 def judge(
-    lane: str, entry: REG.Entry | None, *, supervisor_alive: bool, known: str = ""
+    lane: str,
+    entry: REG.Entry | None,
+    *,
+    supervisor_alive: bool,
+    known: str = "",
+    starting: bool = False,
 ) -> Verdict:
-    """May ``lane`` be stopped, and which pid carries the signal."""
+    """May ``lane`` be stopped, and which pid carries the signal. ``starting``: the lane is still
+    inside its start grace (``registry.live``), so a missing pid means "not yet", not "never"."""
     if entry is None:
         return Verdict(
             "unknown_lane",
@@ -45,10 +53,12 @@ def judge(
             f"ddflow spawn status {lane}",
         )
     if not entry.supervisor_pid:
+        if starting:  # registered a moment ago: the supervisor reads the marker as it starts
+            return Verdict(queued=True)
         return Verdict(
             "not_started",
-            f"lane {lane} has no supervisor recorded yet: it is still starting",
-            f"ddflow spawn stop {lane}  (again, in a moment)",
+            f"lane {lane} never recorded a supervisor: its start failed",
+            f"ddflow spawn status {lane}",
         )
     if not entry.supervisor_start:
         return Verdict(

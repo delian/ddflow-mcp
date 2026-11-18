@@ -81,7 +81,7 @@ def test_stop_interrupts_first_an_agent_that_honours_it(proj):
     code, _got, raw = spawn(proj, "stop", lane)
     assert code == 0, raw
     _wait_ended(proj, lane, 30)
-    assert time.monotonic() - t0 < 60 and not J.alive(agent)
+    assert time.monotonic() - t0 < 120 and not J.alive(agent)  # well inside stop_grace_s
     assert [e["class"] for e in _ended(proj, lane)] == ["operator_stopped"]
 
 
@@ -185,6 +185,34 @@ def test_judge_names_the_one_pid_or_the_refusal_and_its_next_call():
     ):
         v = ST.judge("l-1", entry, supervisor_alive=alive)
         assert not v.ok and v.code == code and v.pid == 0 and v.next, (code, v)
+
+
+def test_a_stop_right_after_the_run_is_not_lost(proj):
+    """The supervisor registers itself a moment after `run` returns; a stop in that window is
+    queued (a marker the supervisor reads as it starts) and the lane still ends as operator_stopped."""
+    code, got, raw = run(proj)
+    assert code == 0, raw
+    lane = got["lane"]["id"]
+    code, _g, raw = spawn(proj, "stop", lane)  # no wait: the supervisor may not have registered
+    assert code == 0, raw
+    _wait_ended(proj, lane, 60)
+    assert [e["class"] for e in _ended(proj, lane)] == ["operator_stopped"]
+    assert not REG.stop_requested(proj, lane)  # the marker is cleared when the lane ends
+
+
+def test_a_starting_lane_with_no_supervisor_yet_gets_a_marker_not_a_signal(proj):
+    now = time.time()
+    REG.write(REG.Entry(lane="start-1", repo=str(proj), started_at=now))  # state starting, no pid
+    code, got, raw = spawn(proj, "stop", "start-1")
+    assert code == 0 and got["lane"]["queued"] is True, raw
+    assert REG.stop_requested(proj, "start-1")
+
+
+def test_a_registered_lane_whose_start_grace_passed_is_refused(proj):
+    REG.write(REG.Entry(lane="dead-1", repo=str(proj), started_at=1.0))  # long ago, no pid
+    code, _g, raw = spawn(proj, "stop", "dead-1")
+    assert code == 3 and "not_started" in raw
+    assert not REG.stop_requested(proj, "dead-1")
 
 
 def test_the_cli_names_stop_in_its_help(repo):

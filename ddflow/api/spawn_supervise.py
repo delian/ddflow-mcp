@@ -91,6 +91,7 @@ def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: s
         log.append, cfg, lane=e.lane, item=e.item, status=status, harness="", model="", route=e.route,
         usage=EN.usage_of([], cfg.lanes.end_model_patterns), signals=(signal_name,),
     )  # fmt: skip
+    REG.clear_stop(repo, e.lane)
     REG.update(repo, e.lane, state=REG.FAILED, detail=why, ended_at=CLOCK.wall())
     release(repo, e.item, note=f"spawn {e.lane} did not start: {why}", agent=e.holder or e.lane)
     sys.stderr.write(f"spawn: lane {e.lane} did not start: {why}\n")
@@ -160,16 +161,21 @@ def supervise(repo: Path, lane: str) -> int:
         signals.append("operator_stopped")
         caps = getattr(handle, "capabilities", frozenset())
         if "interrupt" in caps and callable(getattr(driver, "interrupt", None)):
-            driver.interrupt(handle)
-            t = threading.Timer(cfg.lanes.stop_grace_s, _stop_if_running, (driver, handle, cfg))
-            t.daemon = True
-            t.start()
-            return
+            try:
+                driver.interrupt(handle)
+                t = threading.Timer(cfg.lanes.stop_grace_s, _stop_if_running, (driver, handle, cfg))
+                t.daemon = True
+                t.start()
+                return
+            except (OSError, RuntimeError):  # the agent just exited, or no thread: stop it now
+                pass
         driver.stop(handle, cfg.lanes.stop_grace_s)
 
     signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
     if early_term:  # stopped while the agent was starting (checked AFTER the handler is in place)
         stop("sigterm")
+    if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
+        stop("marker")
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
     verdict = BS.enforce(
         tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
@@ -202,6 +208,7 @@ def supervise(repo: Path, lane: str) -> int:
     if not isinstance(ext, Result):
         ext.cleanup(Path(e.home))
     r.release()
+    REG.clear_stop(repo, lane)
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",

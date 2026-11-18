@@ -83,10 +83,12 @@ an operator stopped it.
 
     ddflow spawn stop cheap-impl-20261116T054311Z-1f1c35a5
 
+A stop asked while the supervisor is still starting is QUEUED: a marker file `.ddflow/local/lanes/<lane>.stop` that the supervisor reads once its signal handler is in place, so a `run` followed at once by a `stop` is not lost.
+
 Only what ddflow itself started is ever signalled: the one pid is the supervisor the registry
 (`.ddflow/local/lanes/<lane>.json`) names, re-proven by its kernel start time just before the signal. An
 unknown lane, an ended lane, a lane whose supervisor is gone or whose pid has been reused by another
-process, a lane still starting (its supervisor has not recorded itself yet: retry in a moment) and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
+process, a lane that never recorded a supervisor within its start grace and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
 signalled: no process is found by a name or pattern, and nothing else is ever killed. The one knob is
 the existing `lanes.stop_grace_s` (`ddflow config lanes.stop_grace_s 30`, 0 stops at once); there is no new
 knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own).

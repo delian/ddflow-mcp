@@ -204,13 +204,28 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     repo = Path(repo)
     e = REG.read(repo, lane)
     known = ", ".join(x.lane for x in REG.entries(repo)[-5:])
-    v = ST.judge(lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known)
+    v = ST.judge(
+        lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
+        starting=e is not None and REG.live(e, CLOCK.wall()),
+    )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
         return O.refused(
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
-    if e is None or not REG.supervisor_alive(e) or not _proc.signal_pid(v.pid, signal.SIGTERM):
+    pid = v.pid
+    if v.queued:  # still starting: the marker is read once its handler is in place
+        if not REG.request_stop(repo, lane):
+            why = (
+                f"the stop marker for {lane} could not be written -- next: ddflow spawn stop {lane}"
+            )
+            return O.failed("spawn.stop", why)
+        e = REG.read(repo, lane)  # it may have registered while the marker was written
+        pid = e.supervisor_pid if e is not None and REG.supervisor_alive(e) else 0
+    elif e is None or not REG.supervisor_alive(e):
+        why = f"gone: the supervisor of {lane} ended before it could be signalled"
+        return O.refused("spawn.stop", why, lane={}, text=why)
+    if pid and not _proc.signal_pid(pid, signal.SIGTERM) and not v.queued:
         why = f"gone: the supervisor of {lane} ended before it could be signalled"
         return O.refused("spawn.stop", why, lane={}, text=why)
     _log, cfg, _st = _load(repo, agent)
@@ -218,9 +233,12 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     text = (
         f"stopping lane {lane}: interrupt sent, a stop follows after {grace}s if the agent "
         f"keeps running\n  watch: ddflow spawn status {lane}"
+        if pid
+        else f"stop queued for lane {lane}: it is still starting and reads the request as it "
+        f"starts\n  watch: ddflow spawn status {lane}"
     )
     return O.ok(
         "spawn.stop", text=text,
-        lane={"id": lane, "supervisor_pid": v.pid, "stop_grace_s": grace,
+        lane={"id": lane, "supervisor_pid": pid, "queued": v.queued, "stop_grace_s": grace,
               "poll": f"ddflow spawn status {lane}"},
     )  # fmt: skip
