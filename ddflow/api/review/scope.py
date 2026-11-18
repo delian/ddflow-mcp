@@ -86,7 +86,9 @@ def _superseded(repo, cfg, it, a) -> tuple[set[str], set[str]]:
     if not tip or not W.git(repo, "merge-base", "--is-ancestor", head, tip).ok:
         return set(), old
     try:
-        diff = _delta_diff(repo, it, a["branch"], head, cfg.worktree.base_ref or "")
+        diff = _delta_diff(
+            repo, it, a["branch"], head, cfg.worktree.base_ref or "", worktrees_enabled=cfg.worktree.enabled
+        )
     except RuntimeError:
         return set(), old
     return superseded_digests(list(found), diff) - old, old
