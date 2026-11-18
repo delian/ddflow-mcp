@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.inbox_agent"
+new = "\"\""
+why = "The agent id the 'inbox' sink delivers to (part of CO-wake-sinks)."
+impact = "additive"
