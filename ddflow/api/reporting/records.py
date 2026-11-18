@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -163,7 +164,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     # The blocker, so `show` is not blocker-blind (Bc19d52bc58): the direct unmet
     # dependencies with the same lease-holder / interrupted / open wording `next --blocked`
     # reports, or None when nothing blocks it.
-    blocker = plan_blocker(st, cfg, it)
+    now = time.time()
+    blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     shown["blocker"] = plain(blocker) if blocker else None
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(

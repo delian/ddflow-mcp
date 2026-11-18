@@ -21,7 +21,6 @@ losing their work. The asymmetry is not close, so the comparison errs toward "ye
 
 from __future__ import annotations
 
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -291,12 +290,14 @@ def _dep_who(
     (interrupted -- the dependent must start it, not wait for it). Extracted from
     :func:`dep_status` so the lease wording does not push its cyclomatic complexity past
     the architecture guard's grade-D ceiling.
+
+    With neither ``now`` nor ``live`` the caller has no live-lease view and must not read
+    the wall clock (the roadmap's no-clock invariant reads a dep's SATISFIED flag only), so
+    the plain wording is returned unconsulted.
     """
-    leases = (
-        live
-        if live is not None
-        else state.active_leases(time.time() if now is None else now, cfg.lease.grace_s)
-    )
+    if live is None and now is None:
+        return f"{dep} is {dep_state}"
+    leases = live if live is not None else state.active_leases(now, cfg.lease.grace_s)
     if dep in leases:
         return f"{dep} is {dep_state} (leased by {leases[dep].holder})"
     if dep_state == RUNNING:
@@ -426,6 +427,8 @@ def plan_blocker(
     *,
     in_cycle: set[str] | None = None,
     cycles: list[list[str]] | None = None,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
 ) -> Blocked | None:
     """Why the PLAN forbids starting this item — umbrella, cycle or dependency.
 
@@ -483,7 +486,7 @@ def plan_blocker(
     unmet: list[str] = []
     details: list[str] = []
     for owner, dep in inherited_deps(state, it, cfg):
-        ok, why = dep_status(state, dep, cfg)
+        ok, why = dep_status(state, dep, cfg, now=now, live=live)
         if not ok:
             unmet.append(dep)
             details.append(why if owner == it.id else f"{why} (inherited from {owner})")
