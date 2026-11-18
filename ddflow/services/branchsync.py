@@ -340,11 +340,14 @@ def _checked(rep, repo: Path, tree: Path, base: str, timeout_s: float) -> SyncRe
     out = SyncResult(
         rep.base, "current" if current else "behind", rep.behind, rep.code_behind, len(rep.relevant)
     )
-    if rep.behind == 0:
+    if current:
+        # "current" is "nothing in CODE to fold": the verdict is ``up_to_date``, never the
+        # empty sentinel, and never a probe conflict over the ignored paths `code_behind`
+        # already excluded (behind only in the event log: ``code_behind == 0``).
         out.merge_back = "up_to_date"
+        out.detail = NO_CODE if rep.behind else ""
     else:
         out.merge_back = merge_back(repo, tree, base, timeout_s=timeout_s).verdict
-        out.detail = NO_CODE if current else ""
     return out
 
 
