@@ -293,7 +293,9 @@ def _dep_who(
 
     With neither ``now`` nor ``live`` the caller has no live-lease view and must not read
     the wall clock (the roadmap's no-clock invariant reads a dep's SATISFIED flag only), so
-    the plain wording is returned unconsulted.
+    the plain wording is returned unconsulted. Every caller that PRODUCES this wording
+    threads ``now``/``live`` in (``plan_blocker`` from ``item_blocker``, ``show``,
+    ``claim`` and ``contests``), so none of them is silently downgraded.
     """
     if live is None and now is None:
         return f"{dep} is {dep_state}"
