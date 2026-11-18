@@ -1,0 +1,2 @@
+{"agent":"cron-recover","data":{"format_level":1,"install":"source-tree","version":"0.2.12"},"id":"eef8188dbad4b6ecdbebc4f1d","kind":"ddflow.seen","lamport":213894,"schema":1,"subject":"ddflow","ts":"2026-11-18T09:58:30.060646Z"}
+{"agent":"cron-recover","data":{"by":"cron-recover","event":"ef0005345a65913c109700677","holder":"finisher-0300","note":"cron recovery: expired lease, 0 dirty files, commits kept on branch"},"id":"e1917254f616bb920cb0e8d0e","kind":"lease.released","lamport":213895,"schema":1,"subject":"fix-Bc1b60506aa","ts":"2026-11-18T09:58:30.160865Z"}
