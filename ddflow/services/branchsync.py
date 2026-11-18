@@ -299,17 +299,14 @@ def sync(
     rep = D.measure(repo, tree, base, cfg=cfg, globs=globs, rulebooks=rulebooks())
     if rep.behind is None or rep.code_behind is None:
         return SyncResult(rep.base, "unknown", None, None, detail=rep.detail)
+    if check:
+        return _checked(rep, repo, tree, base, getattr(cfg.locks, "probe_timeout_s", 30))
     if rep.behind == 0:
         return SyncResult(rep.base, "current", 0, 0)
     if rep.code_behind == 0 and not rep.rules:
         # Only the ignored paths (the event log) moved: nothing to bring in (GM-code-behind).
         return SyncResult(rep.base, "current", rep.behind, 0, detail=NO_CODE)
     out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
-    if check:
-        out.merge_back = merge_back(
-            repo, tree, base, timeout_s=getattr(cfg.locks, "probe_timeout_s", 30)
-        ).verdict
-        return out
     if (refusal := _unsafe(out, tree, keep_local)) is not None:
         return refusal
     tag = ""
@@ -331,6 +328,23 @@ def sync(
     out.merged_pins = sorted(
         f for f in set(pin_files(repo, cfg)) if f in moved or _inside_dir(f, moved)
     )
+    return out
+
+
+def _checked(rep, repo: Path, tree: Path, base: str, timeout_s: float) -> SyncResult:
+    """The `--check` answer: measured, no merge, with the ``merge_back`` verdict computed ONCE,
+    so the already-current branch reads ``up_to_date`` (nothing to fold) instead of the empty
+    sentinel that says "never computed" (a consumer keys resume-vs-restart off it). ``check``
+    broken out so `sync` stays under the complexity ratchet."""
+    current = rep.behind == 0 or (rep.code_behind == 0 and not rep.rules)
+    out = SyncResult(
+        rep.base, "current" if current else "behind", rep.behind, rep.code_behind, len(rep.relevant)
+    )
+    if rep.behind == 0:
+        out.merge_back = "up_to_date"
+    else:
+        out.merge_back = merge_back(repo, tree, base, timeout_s=timeout_s).verdict
+        out.detail = NO_CODE if current else ""
     return out
 
 

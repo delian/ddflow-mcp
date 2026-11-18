@@ -121,6 +121,24 @@ def test_sync_check_reports_merge_back_for_a_code_behind_branch(repo: Path) -> N
     assert got.data["merge_back"] == "clean"
 
 
+def test_sync_check_reports_up_to_date_for_an_already_current_branch(repo: Path) -> None:
+    """`up_to_date` is the already-current answer, not the "never computed" empty sentinel:
+    `sync --check` of a branch main has not moved past names the verdict too."""
+    from ddflow.api.lifecycle.sync import sync
+
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "src/")
+    from ddflow.api import lifecycle as LC
+
+    out = LC.claim(repo, "T1", agent="agent-mergeback")
+    assert out.ok, out.reason
+    got = sync(repo, item="T1", check=True, agent="agent-mergeback")
+    assert got.data["status"] == "current"
+    assert got.data["merge_back"] == "up_to_date"
+
+
 def test_claim_resume_reports_merge_back_on_a_rebound_tree(repo: Path) -> None:
     """The resume/claim path is the verdict's other surface: re-claiming an item whose tree
     was recorded (a resume, not a fresh branch) names the verdict in the claim answer."""
