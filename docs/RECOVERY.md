@@ -77,11 +77,12 @@ releases it automatically (the branch keeps the commits) and it re-enters the re
 
 **Bulk case.** `ddflow recover --apply` expires every leased tree whose worktree holds no
 **uncommitted** files — including one whose branch still holds unmerged commits, which stay
-on the branch and resume when the item is next claimed. Only a tree with dirty files is
-left for you (`!!`), whatever the configured policy — the knob controls convenience, never
-safety. The `[health]` watchdog defaults `mode_stalled` and `mode_crashed` to `apply`, so a
-stalled or crashed lane's lease is auto-expired and `ddflow recover` can pick its work up;
-the other finding kinds keep `propose` (report-only).
+on the branch and resume when the item is next claimed. A tree with dirty files, a tree
+git could not measure, or a RUNNING item nobody holds is left for you (`!!`), whatever the
+configured policy — the knob controls convenience, never safety. The `[health]` watchdog
+defaults `mode_stalled` and `mode_crashed` to `apply`, so a stalled or crashed lane's
+lease is auto-expired and `ddflow recover` can pick its work up; the other finding kinds
+keep `propose` (report-only).
 
 ---
 
