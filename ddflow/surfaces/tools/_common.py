@@ -153,7 +153,7 @@ def _cut_defaults(text: str) -> str:
     return clip_lines(text, CONFIGURE_DEFAULTS_MAX_BYTES, footer)
 
 
-def _configure_reported(repo, a, agent):
+def _configure_reported(repo, a, agent, called_from=None):
     """`ddflow_configure`, telling the operator when it changed the review budget."""
     from ...api.setup import report_budget_change
 
@@ -177,7 +177,14 @@ def _configure_reported(repo, a, agent):
             rows=[],
             text="",
         )
-    out = report_budget_change(repo, edit, _api().configure(repo, edit, agent=agent), agent=agent)
+    if (refused := _api().refuse_local_from_worktree(repo, edit, called_from)) is not None:
+        return refused
+    out = report_budget_change(
+        repo,
+        edit,
+        _api().configure(repo, edit, agent=agent),
+        agent=agent,
+    )
     if edit.defaults and out.exit == O.OK and isinstance(out.data.get("text"), str):
         out.data["text"] = _cut_defaults(out.data["text"])
     return out
