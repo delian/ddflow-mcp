@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "health.mode_crashed"
+old = '"inherit"'
+new = '"apply"'
+why = "A crashed lane (a lease that ran out over a worktree that holds work) is the other half: its lease is auto-recorded expired so ddflow recover and any claim pick the work up. The old default inherited [health].mode (propose: report only), which left the work parked until a person touched it."
+effect = "With no per-kind override, a crashed lane's lease is now recorded expired (worktree, branch and commits kept) by default, and ddflow recover lists it ready to resume. Set health.mode_crashed = 'propose' (or 'off') to keep report-only on a project that must never act on a crashed lane by default; [health].mode = 'off' still disables the whole watchdog. ddflow recover --apply still never acts on a tree with uncommitted files."
