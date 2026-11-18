@@ -34,3 +34,6 @@ Only the items below differ.
 
 None — there is nothing to register. The commit hook `ddflow adopt` installs still works,
 which is what enforces "claim before you edit" regardless of the agent.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

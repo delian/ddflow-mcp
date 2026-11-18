@@ -101,7 +101,7 @@ def test_the_standards_prompt_names_the_branch_review_base():
 
 def test_the_file_stays_under_the_size_limit():
     size = PACKAGED_DEFAULTS.stat().st_size
-    limit = Config().quality.max_file_bytes
+    limit = Config().quality.default_toml_max_bytes
     assert size < limit
 
 
@@ -118,6 +118,16 @@ def test_the_size_limit_assert_renders_no_config_repr():
     (assert_node,) = (n for n in ast.walk(fn) if isinstance(n, ast.Assert))
     names_config = any(isinstance(n, ast.Name) and n.id == "Config" for n in ast.walk(assert_node))
     assert not names_config
+
+
+def test_the_default_toml_size_bound_has_no_zero_off_meaning():
+    """B9c002fb8a5: `max_file_bytes` lets 0 turn its check off, but `default_toml_max_bytes`
+    bounds a generated file that is never empty, so a 0 here (accepted while the check was
+    `int_at_least(0)`) makes `test_the_file_stays_under_the_size_limit` fail unconditionally.
+    The check must reject 0 instead of silently accepting a bound no file can meet."""
+    import ddflow.config as C
+
+    assert C._KNOB_CHECKS["quality.default_toml_max_bytes"](0) == "must be an integer >= 1"
 
 
 @pytest.mark.parametrize("damage", [b"\xff\xfe not utf-8", b""], ids=["bytes", "empty"])
@@ -354,7 +364,7 @@ def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
     whole = PACKAGED_DEFAULTS.read_text("utf-8")
     text = _mcp_configure(_project(tmp_path), defaults=True)["content"][0]["text"]
     assert text != whole  # the file is over the ceiling: the answer must be cut
-    assert len(text) < 20_000, len(text)
+    assert len(text) <= 20_000, len(text)  # "cut to this many bytes": the ceiling is inclusive (B851cb0b3ad)
     shown = text.split("[...]")[0].rstrip("\n")
     assert shown and whole.startswith(shown)  # the file's own head, not a tail
     assert whole[len(shown)] == "\n"  # cut on a line boundary: the kept head ends at a line end

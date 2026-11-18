@@ -1229,7 +1229,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, dispatch, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, rules_inventory, stacks, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1391,7 +1391,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste or killed."
+          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
@@ -1435,7 +1435,9 @@
            "health",
            "docs",
            "archdeps",
+           "changes",
            "dispatch",
+           "handoff",
            "vigil",
            "paths",
            "perf",

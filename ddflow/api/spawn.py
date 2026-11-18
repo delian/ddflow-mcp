@@ -21,6 +21,7 @@ from ..services.perf.env import in_container
 from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
+from . import spawn_run as SR
 from ._base import _load
 from .briefing import agent_brief
 from .model_cmds import LOCAL
@@ -99,10 +100,25 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     )
 
 
-def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
+def _shape(out: O.Outcome) -> O.Outcome:
+    """The same keys in every mode (the CLI prints an absent payload key as null, the MCP omits
+    it): `plan` and `lane` are objects, `refused` a list."""
+    plan = out.data.get("plan")
+    from_plan = plan.get("refused") if isinstance(plan, dict) else None
+    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or [])):
+        if out.data.get(key) is None:
+            out.data[key] = empty
+    return out
+
+
+def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     repo: Path,
     *,
     plan: bool = False,
+    run: bool = False,
+    verb: str = "",
+    lane: str = "",
+    template: str = "",
     worker: str = "",
     master: str = AUTO,
     model: str = "",
@@ -117,15 +133,25 @@ def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
     depth: int = 0,
     agent: str = "",
 ) -> O.Outcome:
-    """The plan for a worker spec, or a refusal that names the next call. Starts nothing."""
+    """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
+    an approved template; `status <lane>`: read a started lane. A refusal names the next call."""
+    if run:
+        return SR.run(Path(repo), template=template, item=item, depth=depth, agent=agent)
+    if verb == "status":
+        return SR.status(Path(repo), lane, agent)
+    if verb == "stop":
+        return SR.stop(Path(repo), lane, agent)
     if not plan:
         nxt = "ddflow spawn --plan --worker <harness> --model <model>"
         return O.refused(
             "spawn",
-            f"spawn only plans: pass --plan (MCP: plan=true). Next: {nxt}",
+            f"pass --plan (a plan), --run --template T --item I (start a worker), `status <lane>` or `stop <lane>`. "
+            f"Next: {nxt}",
             plan=None,
-            text=f"spawn only plans yet; next call: {nxt}",
+            text=f"spawn needs --plan, --run, status or stop; next call: {nxt}",
         )
+    if not worker:
+        return O.refused("spawn", "a plan needs --worker <harness>", plan=None, text="")
     given = "" if master in ("", AUTO) else master
     spec = P.Spec(
         worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth, given
@@ -142,3 +168,8 @@ def spawn(  # noqa: PLR0913 -- one parameter per field of the worker spec
         why = "; ".join(f"{r['code']}: {r['reason']} -- next: {r['next']}" for r in plan_.refused)
         return O.refused("spawn", why, plan=data, text=text)
     return O.ok("spawn", plan=data, text=text)
+
+
+def spawn(repo: Path, **kw: Any) -> O.Outcome:
+    """`_dispatch` with the same payload keys in every mode (see `_shape`)."""
+    return _shape(_dispatch(repo, **kw))

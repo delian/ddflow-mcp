@@ -286,7 +286,7 @@ lanes than the adaptive parallelism limit. Over MCP it is `ddflow_lanes` (`view`
 `end_record`, `end_model_patterns`.
 
 **How a lane ended.** A lane supervisor writes one `lane.ended` event when a launched lane's run ends
-(`Launched.end_record`; no supervisor loop calls it yet; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
+(`Launched.end_record`, called by the `spawn --run` supervisor; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
 `refused`, `auth`, `quota_limit`, `model_unavailable`, `crash`, `idle_timeout`, `lease_lost`,
 `budget_stopped`, `permission_stall`, `operator_stopped`, `no_result`, `unchecked`), the exit
 code and its meaning, the limit and its reset text, the session id, token and cost totals

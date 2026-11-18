@@ -16,13 +16,13 @@ unknown path or node id makes pytest abort every id beside it.
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...core import digest as D
 from ...infra import worktree as W
 from .. import testselect as TS
@@ -86,13 +86,13 @@ def leaked_by_env(branch: Path, env: Mapping[str, str] | None = None) -> list[st
     base. An EMPTY ``PYTHONPATH`` entry names nothing (``''`` puts the SUBPROCESS's own cwd --
     the scratch tree -- first on ``sys.path``), so an agent shell's ``PYTHONPATH=:`` is not a
     leak; a ``DDFLOW_LAUNCH_ROOT`` or non-empty entry that resolves to the branch is."""
-    base_env = dict(os.environ) if env is None else dict(env)
+    base_env = ENV.DEFAULT.snapshot() if env is None else dict(env)
     want = Path(branch).resolve()
     leaks: list[str] = []
     forced = (base_env.get("DDFLOW_LAUNCH_ROOT") or "").strip()
     if forced and _same_tree(forced, want):
         leaks.append(f"DDFLOW_LAUNCH_ROOT={forced}")
-    for entry in filter(None, (base_env.get("PYTHONPATH") or "").split(os.pathsep)):
+    for entry in filter(None, (base_env.get("PYTHONPATH") or "").split(ENV.PATH_SEP)):
         if _same_tree(entry, want):
             leaks.append(f"PYTHONPATH={entry}")
     return leaks

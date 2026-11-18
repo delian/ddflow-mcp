@@ -18,6 +18,7 @@ from ...services import claudehooks as CH
 from ...services import enforce as E
 from ...services import forbidden as FB
 from ...services import harnessreg as HR
+from ...services import hookdoors as HD
 from ...services import hookio as HI
 from ...services import hookwriters as HW
 from ...services import identity as ID
@@ -359,6 +360,34 @@ def _on_nothing(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _H
     return _HookResult(result="no handler")
 
 
+#: The events whose hook may carry the change feed (B-rc-changes): a push, not a start.
+_PUSH_EVENTS = ("prompt", "pre_tool", "post_tool")
+
+
+def _with_changes(
+    repo: Path, agent: str, event: str, p, plan, res: _HookResult, *, dry_run: bool
+) -> _HookResult:
+    """``res`` with the change feed's push added as context: only for a harness whose
+    descriptor lists ``event`` in ``inject``, never for a refusal or a probe, and never able
+    to fail the hook (a feed problem is no reason to stop the turn)."""
+    if dry_run or res.deny or res.context or event not in plan.inject:
+        return res
+    try:
+        cfg = Config.load(repo)
+        if not cfg.changes.enabled:
+            return res
+        log, who = ID.open_log(
+            repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
+        )
+        paths = CK.paths_of(p.raw)
+        text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return res  # the dispatcher still answers any other failure with a skipped hook
+    return (
+        _HookResult(context=text, note=res.note, result=res.result, deny=res.deny) if text else res
+    )
+
+
 #: One handler per canonical event (`harnessreg.CANONICAL_EVENTS`).
 _HOOK_HANDLERS = {
     "session_start": _on_session_start,
@@ -403,9 +432,10 @@ def _run_hook(
                 note=f"no command-hook descriptor for harness {harness!r}",
                 dry_run=dry_run,
             )
-        res = handler(
-            repo, agent, HI.normalize(plan.normalizer, event, harness, stdin), plan, dry_run=dry_run
-        )
+        payload = HI.normalize(plan.normalizer, event, harness, stdin)
+        res = handler(repo, agent, payload, plan, dry_run=dry_run)
+        if event in _PUSH_EVENTS:
+            res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
         if res.deny:
             denied = HI.emit_deny(plan, event, res.deny)

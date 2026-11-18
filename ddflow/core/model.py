@@ -148,6 +148,7 @@ from .handlers.links import (  # noqa: F401
     _links,
     link_targets,
 )
+from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.sessions import (  # noqa: F401
@@ -167,6 +168,7 @@ from .handlers.sessions import (  # noqa: F401
 from .handlers.suggestions import SUGGESTION_HANDLERS
 from .handlers.tokens import TOKEN_HANDLERS
 from .handlers.waiting import WAITING_HANDLERS
+from .handlers.wake import WAKE_HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
@@ -311,6 +313,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     # first writer: api/mergequeue_add.py (`queue add --release`)
     **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
+    **PAUSE_HANDLERS,
+    **WAKE_HANDLERS,
     # first writer: services/batchgate.py (the batch record of batched gates)
     **BATCH_HANDLERS,
     # first writer: services/installmanifest.py (an onboarding writer's run)

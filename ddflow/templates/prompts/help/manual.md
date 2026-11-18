@@ -42,6 +42,15 @@ the request and parks the item IN REVIEW with your lease released: do not wait a
 completes, and an item with requested changes returns to the queue with the review at the
 top of its `ddflow_brief`.
 
+**Before ending, for any reason** — tokens running out, compaction, end of turn, a person's
+stop — call `ddflow_stop`: it merges and completes what the gates allow and pauses the rest,
+so no item stays RUNNING. `ddflow_pause` does that for one item: uncommitted work is committed
+on its branch, your `note` is shown first to the next agent, the tree and branch are kept
+and the lease is released. If a hook refuses the commit, or the tree is mid-conflict or off
+its branch, the files stay in the tree and the answer says so (`not_committed`). Nothing is
+pushed. `auto` (from a harness hook) pauses what you hold and lands nothing. A contested
+item stays held, named under `left`, until `ddflow_resolve` settles it.
+
 How THIS project works — branching model, release lines, how fixes reach older lines — is
 `ddflow_flow_show`. A choice nobody has made is listed in `ddflow_brief`: ask the operator,
 or choose what suits the project with `ddflow_flow_choose` and a reason. Left alone, the

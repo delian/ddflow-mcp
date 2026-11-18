@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.kill_file"
+new = '".ddflow/local/spawn.off"'
+why = "The kill switch file: while it exists `ddflow spawn --run` refuses every run. (XA-spawn-run)"
+effect = "Additive: `ddflow spawn --run` and `spawn status` are new and read this knob; nothing else changes."
+impact = "additive"

@@ -120,9 +120,7 @@ def test_a_throwaway_family_handler_is_discovered_and_edits_no_shared_file() -> 
     import types
 
     source = (
-        "def _h(_state, _event):\n"
-        "    return None\n"
-        'ZZZ_THROWAWAY_HANDLERS = {"zzz.throwaway": _h}\n'
+        'def _h(_state, _event):\n    return None\nZZZ_THROWAWAY_HANDLERS = {"zzz.throwaway": _h}\n'
     )
     module = types.ModuleType("zzz_throwaway")
     exec(source, module.__dict__)

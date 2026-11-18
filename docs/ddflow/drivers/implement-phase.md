@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.12 fmt=1 sha=197ab715d8e0 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.12 fmt=1 sha=d5150fb71db2 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -99,6 +99,16 @@ ddflow next --phase <NAME>                       # [ddflow_next]
   blocked list: it says whether each item waits on a dependency, on another agent's
   lease, or on a file conflict. Do not invent work.
 - **exit 1** — failure: `--phase` names no phase or item. A typo, not an empty queue.
+
+When driving **a phase that depends on work outside it**, `next --phase <NAME>` also
+returns a `blocking_deps` list: the ready upstream work that blocks the phase. **Start
+those first** — they are outside the phase, so `next --phase` never offers them as
+in-phase work, and a lane that ignores them idles. For what is blocked and why, run
+`ddflow next --blocked` [`ddflow_next`]: each row names the unmet dependency AND whether
+that dep is `leased by <holder>`, `running with no live lease (interrupted)` (recover it
+first — nobody is working it) or `open (unclaimed)` (start it first). A dep that is only
+`running` with no holder is one **you** must start, not wait for; do not sit on it.
+
 
 Never take an item that `next` did not offer.
 
@@ -343,7 +353,19 @@ and paste what it printed.
 
 ## 4. Close the session
 
+**Before ending for any reason** -- tokens running out, compaction, end of turn, a person's
+stop -- run `ddflow stop` [ddflow_stop]. For every item you hold it merges and completes what
+is finished (every gate settled, no blocker), and pauses the rest: work committed on the
+item's branch and never discarded (if a hook refuses the commit, or the tree is mid-conflict
+or off its branch, the files stay in the tree and the answer and the next brief say so), your
+`--note` shown first to the next agent, tree and branch kept, lease released. Nothing is
+forced and nothing is pushed, and only a contested item stays held, named until `ddflow
+resolve` settles it. To step away from one item and keep working, `ddflow pause <id> --note
+"<where I stopped, next step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it
+pauses what you hold and lands nothing, because nobody is there to look at the gates.
+
 ```sh
+ddflow stop --note "<where I stopped, next step>"
 ddflow session end "$SESSION" --summary "<what shipped>"
 ddflow render && ddflow doctor
 git add .ddflow/events docs/ddflow && git commit -m "ddflow: session log"

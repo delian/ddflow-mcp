@@ -15,8 +15,8 @@ def _run(revs, gate, c, tmp_path, one, say, **kw):
     return list(FO.run_reviewers(revs, gate, c, tmp_path, one, say, ev, **kw)), ev
 
 
-def rev(name, priority=None):
-    return RV.Reviewer(name=name, family=name, priority=priority, gates=["critic"])
+def rev(name):
+    return RV.Reviewer(name=name, family=name, gates=["critic"])
 
 
 def res(r, status, reason=""):
@@ -37,14 +37,14 @@ def cfg(default=(), order=()):
 
 
 def test_first_403_second_answers_gate_records_second(tmp_path):
-    a, b = rev("a", 1), rev("b", 2)
+    a, b = rev("a"), rev("b")
     calls = []
 
     def one(r):
         calls.append(r.name)
         return res(r, RV.UNAVAILABLE, "HTTP 403: quota") if r.name == "a" else res(r, RV.REVIEWED)
 
-    pairs, ev = _run([a, b], "critic", cfg(), tmp_path, one, lambda s: None)
+    pairs, ev = _run([a, b], "critic", cfg(default=["a", "b"]), tmp_path, one, lambda s: None)
     assert calls == ["a", "b"]
     assert [(r.name, x.status) for r, x in pairs] == [("b", RV.REVIEWED)]
     assert ev["failover"]["answered_by"] == "b" and ev["failover"]["chain"] == ["a", "b"]
@@ -52,9 +52,14 @@ def test_first_403_second_answers_gate_records_second(tmp_path):
 
 
 def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
-    a, b, c = rev("a", 1), rev("b"), rev("c")
+    a, b, c = rev("a"), rev("b"), rev("c")
     pairs, _ev = _run(
-        [a, b, c], "critic", cfg(), tmp_path, lambda r: res(r, RV.REVIEWED), lambda s: None
+        [a, b, c],
+        "critic",
+        cfg(default=["a"]),
+        tmp_path,
+        lambda r: res(r, RV.REVIEWED),
+        lambda s: None,
     )
     assert sorted(r.name for r, _ in pairs) == ["a", "b", "c"]
     plain, ev2 = _run(
@@ -68,15 +73,39 @@ def test_reviewers_outside_chain_still_run_and_no_chain_is_plain(tmp_path):
     assert [r.name for r, _ in plain] == ["x", "y"] and "failover" not in ev2
 
 
+def test_gate_order_entry_limits_the_gate_to_the_named_reviewers(tmp_path):
+    # A `gate_order` entry NAMES the gate: only those reviewers run (bug B96f607edf1 ran the
+    # gate's other reviewers -- including a slow local model -- and merged their findings),
+    # unlike `priority_default`, which forms a chain of the named reviewers but still runs
+    # the unnamed ones.
+    a, b, c = rev("a"), rev("b"), rev("c")
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.REVIEWED)
+
+    pairs, ev = _run(
+        [a, b, c],
+        "critic",
+        cfg(order=["critic=a"]),
+        tmp_path,
+        one,
+        lambda s: None,
+    )
+    assert calls == ["a"] and [(r.name, x.status) for r, x in pairs] == [("a", RV.REVIEWED)]
+    assert ev["failover"]["chain"] == ["a"]
+
+
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
-    a, b = rev("a", 1), rev("b", 2)
+    a, b = rev("a"), rev("b")
     calls = []
 
     def one(r):
         calls.append(r.name)
         return res(r, RV.UNAVAILABLE, "timeout")
 
-    pairs, ev = _run([a, b], "critic", cfg(), tmp_path, one, lambda s: None)
+    pairs, ev = _run([a, b], "critic", cfg(default=["a", "b"]), tmp_path, one, lambda s: None)
     assert calls == ["a", "b"]
     assert [x.status for _, x in pairs] == [RV.UNAVAILABLE]
     assert [t.get("reviewer") for t in ev["failover"]["attempts"]] == ["a", "b"]
@@ -85,7 +114,7 @@ def test_whole_chain_down_gate_gets_unavailable(tmp_path):
 
 
 def test_rerun_never_fails_over(tmp_path):
-    a = rev("a", 1)
+    a = rev("a")
     calls = []
 
     def one(r):
@@ -94,6 +123,24 @@ def test_rerun_never_fails_over(tmp_path):
 
     pairs, ev = _run([a], "critic", cfg(), tmp_path, one, lambda s: None, rerun=True)
     assert calls == ["a"] and "failover" not in ev and len(pairs) == 1
+
+
+def test_rerun_keeps_every_reviewer_even_with_a_gate_order_entry(tmp_path):
+    # The gate_order restriction must not discard `rest` on a rerun, which re-runs the
+    # recorded chunks with the reviewers that handled them (critic finding on the B96f607edf1
+    # fix: `rest = []` was applied after the rerun branch and would re-run nobody).
+    a, b = rev("a"), rev("b")
+    calls = []
+
+    def one(r):
+        calls.append(r.name)
+        return res(r, RV.REVIEWED)
+
+    pairs, ev = _run(
+        [a, b], "critic", cfg(order=["critic=a"]), tmp_path, one, lambda s: None, rerun=True
+    )
+    assert calls == ["a", "b"] and len(pairs) == 2
+    assert {r.name for r, _ in pairs} == {"a", "b"} and "failover" not in ev
 
 
 def test_rerun_stops_later_reviewers_when_caller_stops(tmp_path):
@@ -113,7 +160,7 @@ def test_rerun_stops_later_reviewers_when_caller_stops(tmp_path):
 def test_chain_reviewer_is_not_also_marked_degraded():
     from ddflow.api.review import run as RUN
 
-    r = rev("a", 1)
+    r = rev("a")
     out = res(r, RV.UNAVAILABLE, "HTTP 403")
     out.degraded = "HTTP 403"
     ev = {"failover": {"chain": ["a"]}}
