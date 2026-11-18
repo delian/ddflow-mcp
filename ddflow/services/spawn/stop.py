@@ -1,0 +1,67 @@
+"""``ddflow spawn stop <lane>``: the refusals, judged before anything is signalled.
+
+Pure: the caller (``ddflow.api.spawn_run.stop``) reads the registry entry and whether its supervisor
+is the SAME process still running, and hands both in. The one target a stop may signal is the
+supervisor pid the registry says ddflow itself started, proven by its kernel start time; nothing
+is found by a name or a pattern, and no other process is ever a target. The supervisor then does
+the contract's stop: the interrupt first, then a stop after ``[lanes].stop_grace_s``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..lanes import registry as REG
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """``pid`` is the supervisor to signal when ``code`` is empty; else why not, and the next call."""
+
+    code: str = ""
+    reason: str = ""
+    next: str = ""
+    pid: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return not self.code
+
+
+def judge(
+    lane: str, entry: REG.Entry | None, *, supervisor_alive: bool, known: str = ""
+) -> Verdict:
+    """May ``lane`` be stopped, and which pid carries the signal."""
+    if entry is None:
+        return Verdict(
+            "unknown_lane",
+            f"no spawned lane {lane!r} (known: {known or 'none'})",
+            "ddflow lanes",
+        )
+    if entry.state not in REG.LIVE_STATES:
+        return Verdict(
+            "ended",
+            f"lane {lane} already ended ({entry.state}): there is nothing to stop",
+            f"ddflow spawn status {lane}",
+        )
+    if not entry.supervisor_pid:
+        return Verdict(
+            "not_started",
+            f"lane {lane} has no supervisor recorded yet: it is still starting",
+            f"ddflow spawn stop {lane}  (again, in a moment)",
+        )
+    if not entry.supervisor_start:
+        return Verdict(
+            "no_identity",
+            f"lane {lane} has no recorded start time for its supervisor pid {entry.supervisor_pid}: "
+            "ddflow cannot prove that pid is still its own process, so it signals nothing",
+            f"ddflow spawn status {lane}",
+        )
+    if not supervisor_alive:
+        return Verdict(
+            "gone",
+            f"lane {lane}: its supervisor (pid {entry.supervisor_pid}) is no longer the process "
+            "ddflow started; nothing it owns is signalled",
+            f"ddflow lanes brief {lane}",
+        )
+    return Verdict(pid=entry.supervisor_pid)

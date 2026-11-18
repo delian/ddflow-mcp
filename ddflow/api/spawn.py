@@ -139,11 +139,13 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return SR.run(Path(repo), template=template, item=item, depth=depth, agent=agent)
     if verb == "status":
         return SR.status(Path(repo), lane, agent)
+    if verb == "stop":
+        return SR.stop(Path(repo), lane, agent)
     if not plan:
         nxt = "ddflow spawn --plan --worker <harness> --model <model>"
         return O.refused(
             "spawn",
-            f"pass --plan (a plan), --run --template T --item I (start a worker) or `status <lane>`. "
+            f"pass --plan (a plan), --run --template T --item I (start a worker), `status <lane>` or `stop <lane>`. "
             f"Next: {nxt}",
             plan=None,
             text=f"spawn needs --plan, --run or status; next call: {nxt}",
