@@ -247,8 +247,12 @@ def _delta_diff(
         )
     # Worktrees off: the primary checkout IS where items are worked (the full path reads the
     # same tree), so its changes since the reviewed head are the item's own (Bb3e1554cf0 fixed
-    # the other case -- a worktree item reviewed from the primary).
-    return W.capture_diff(repo, head, include_untracked=False, exclude=SELF_MANAGED)
+    # the other case -- a worktree item reviewed from the primary). A base merge's incoming
+    # work is left out (`_delta_start`, Bccf6d1aec7) and ddflow's own bookkeeping is excluded,
+    # exactly as the full path's `exclude=SELF_MANAGED` does.
+    start = _delta_start(repo, "HEAD", head, base)
+    diff = W.capture_diff(repo, include_untracked=False, since=start, exclude=SELF_MANAGED)
+    return without_stray_gitlinks(diff, registered_submodules(repo, base, "HEAD", start, head))
 
 
 def _delta_of_tree(wt: Path, head: str, base: str) -> str:
