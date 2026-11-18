@@ -893,7 +893,7 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=968beba28c3f -->
+<!-- ddflow:begin README/knobs sha=6a956bc99984 -->
 <details><summary>All 887 knobs across 82 sections</summary>
 
 | Knob | Default | Values |
@@ -1171,10 +1171,10 @@ long default is left to `ddflow config --explain`.
 | `health.crash_s` | `300` |  |
 | `health.orphan_s` | `300` |  |
 | `health.mode_idle` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_stalled` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_stalled` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_unresponsive` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_locked` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_crashed` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_crashed` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |

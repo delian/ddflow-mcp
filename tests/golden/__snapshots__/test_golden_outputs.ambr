@@ -2357,14 +2357,18 @@
           never acted on, by a typo); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      health.mode_stalled = 'inherit'   [default]
-          The mode for a stalled lane (stop request): 'inherit' (default) takes
-          [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this
-          finding kind alone. An unrecognised value in a config file is warned about,
-          reported by `doctor` and falls back to 'propose', the strictest (a finding
-          is reported, never acted on, by a typo); `config --set`, `ddflow_configure`
-          and the environment refuse it, and so does loading ddflow's own source tree,
-          where the file and the code are one commit.
+      health.mode_stalled = 'apply'   [default]
+          The mode for a stalled lane (stop request): 'apply' (default) acts as mode's
+          'apply' — it asks a stalled lane a waiter needs to stop and, once that
+          request has gone unanswered for reply_s, parks the holder and breaks its
+          lease (worktree, branch and commits kept), so the lease is auto-expired and
+          the work becomes recoverable; 'inherit' takes [health].mode; otherwise
+          'off', 'propose' or 'apply' as for mode, for this finding kind alone. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'propose', the strictest (a finding is reported, never
+          acted on, by a typo); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       health.mode_unresponsive = 'inherit'   [default]
           The mode for an unresponsive lane (park, then break): 'inherit' (default)
           takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for
@@ -2381,14 +2385,17 @@
           finding is reported, never acted on, by a typo); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      health.mode_crashed = 'inherit'   [default]
-          The mode for a crashed lane (record its lease expired): 'inherit' (default)
-          takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for
-          this finding kind alone. An unrecognised value in a config file is warned
-          about, reported by `doctor` and falls back to 'propose', the strictest (a
-          finding is reported, never acted on, by a typo); `config --set`,
-          `ddflow_configure` and the environment refuse it, and so does loading
-          ddflow's own source tree, where the file and the code are one commit.
+      health.mode_crashed = 'apply'   [default]
+          The mode for a crashed lane (record its lease expired): 'apply' (default)
+          acts as mode's 'apply' — it records the dead holder's lease as expired (the
+          worktree, branch and commits kept), so `ddflow recover` and any claim can
+          pick the work up; 'inherit' takes [health].mode; otherwise 'off', 'propose'
+          or 'apply' as for mode, for this finding kind alone. An unrecognised value
+          in a config file is warned about, reported by `doctor` and falls back to
+          'propose', the strictest (a finding is reported, never acted on, by a typo);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
       health.mode_runaway = 'inherit'   [default]
           The mode for a runaway job (report only): 'inherit' (default) takes
           [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this

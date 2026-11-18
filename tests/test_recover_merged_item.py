@@ -221,7 +221,7 @@ def test_a_gone_worktree_whose_branch_holds_unmerged_commits_is_salvageable(repo
     assert rec.salvageable is True, rec.advice
     assert rec.unmerged_commits >= 1, rec.advice
     assert "ddflow/T3" in rec.advice, rec.advice
-    assert "ddflow release T3" in rec.advice, rec.advice
+    assert "resume it" in rec.advice and "recover --apply" in rec.advice, rec.advice
 
 
 def test_a_gone_worktree_whose_branch_could_not_be_measured_is_not_called_empty(repo, monkeypatch):
