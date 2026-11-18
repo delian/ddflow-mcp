@@ -51,6 +51,7 @@ from .config import (  # noqa: F401
     _extra_keys,
     _said,
     configure,
+    refuse_local_from_worktree,
     report_budget_change,
 )
 from .hooks import (  # noqa: F401
@@ -147,6 +148,7 @@ __all__ = [
     "hooks",
     "init_project",
     "prompts",
+    "refuse_local_from_worktree",
     "release_proposal",
     "report_budget_change",
     "setup",
