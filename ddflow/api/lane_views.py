@@ -72,7 +72,9 @@ def _lead_text(ledger, roster, st, at: float, agent: str, max_asks: int, repo: P
     return text + "\n\n" + head + ("\n" + body if body else "")
 
 
-def _lead_outcome(ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict) -> O.Outcome:
+def _lead_outcome(
+    ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict
+) -> O.Outcome:
     """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
     data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
     data.update(roster.counts())

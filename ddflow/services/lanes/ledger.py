@@ -274,7 +274,8 @@ def _free(
     quiet = now - max(last, base["heartbeat"])
     ghost = _is_ghost(cfg, quiet)  # a heartbeat is an event too: the quiet span counts both
     if ended:
-        if ghost:  # a stop past the ghost TTL is history -- done or unfinished: its resume signal is stale
+        if ghost:
+            # A stop past the ghost TTL is history, done or unfinished: its resume signal is stale.
             return Lane(state=S.GONE, detail="its last session ended", **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
         return Lane(state=state, detail="its last session ended", **base)
