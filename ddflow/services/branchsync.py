@@ -427,6 +427,13 @@ def merge_back(
     ``superseded`` (abandon) -- and the conflict probe's dry run then says ``clean`` (resume
     is low-risk) vs ``conflicts:<n>`` (restart, or resolve deliberately). ``unavailable``
     when git could not say; never a guessed ``clean``.
+
+    ``up_to_date``/``superseded``/``clean`` describe the COMMITTED ``head`` only: the two
+    ancestry answers and the conflict probe all read refs, not the working tree. A caller
+    that reads ``superseded`` as "abandon" must ALSO know the tree is measured clean -- a
+    worktree holding uncommitted edits is not in ``head``, so "already in the base" is not a
+    fact about it (the adopt/adoption resume paths refuse a dirty tree on that before they
+    act on the verdict).
     """
     up = _is_ancestor(tree, base, head)
     if up is True:

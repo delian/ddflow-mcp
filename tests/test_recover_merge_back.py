@@ -46,7 +46,8 @@ def test_up_to_date_when_main_is_already_an_ancestor(repo: Path) -> None:
     _git(repo, "add", "a.txt")
     _git(repo, "commit", "-qm", "a")
     _branch(repo, "ddflow/clean", "mine.txt", "mine\n")
-    # HEAD is the branch tip, which main is an ancestor of (main has not moved): nothing to fold.
+    _git(repo, "checkout", "-q", "ddflow/clean")  # HEAD ON the branch, not on main
+    # main is an ancestor of this branch's tip (main has not moved past it): nothing to fold.
     assert BS.merge_back(repo, repo, "main").verdict == "up_to_date"
 
 
@@ -118,6 +119,29 @@ def test_sync_check_reports_merge_back_for_a_code_behind_branch(repo: Path) -> N
     assert got.data["status"] == "behind"
     assert got.data["code_behind"] > 0
     assert got.data["merge_back"] == "clean"
+
+
+def test_claim_resume_reports_merge_back_on_a_rebound_tree(repo: Path) -> None:
+    """The resume/claim path is the verdict's other surface: re-claiming an item whose tree
+    was recorded (a resume, not a fresh branch) names the verdict in the claim answer."""
+    from ddflow.api import lifecycle as LC
+
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "src/")
+    out = LC.claim(repo, "T1", agent="agent-mergeback")
+    assert out.ok, out.reason
+    wt = Path(out.data["worktree"])
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "shared.py").write_text("branch\n")
+    _git(wt, "add", "src/shared.py")
+    _git(wt, "commit", "-qm", "branch shared")
+    _main_edit(repo, "src/shared.py", "main\n")  # SAME path the branch committed: fold conflicts
+    run_cli(repo, "release", "T1", "--note", "resume test released")
+    rebind = LC.claim(repo, "T1", agent="agent-mergeback")
+    assert rebind.ok, rebind.reason
+    assert rebind.data.get("merge_back") == "conflicts:1"
 
 
 def test_sync_check_distinguishes_clean_from_conflict(repo: Path) -> None:
