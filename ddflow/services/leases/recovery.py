@@ -531,8 +531,15 @@ def _measure(
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
     _note_stale_backlog(rec, repo, wt, base, cfg)
+    rec.advice = _measured_advice(rec, base, wt, held)
+
+
+def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
+    """What to do with a measured tree, by what it holds: salvage only UNCOMMITTED work;
+    unmerged COMMITS on a clean tree are a RESUME, never "INSPECT FIRST ... salvage"
+    (B4e7c440b3d)."""
     if rec.dirty_files > 0:
-        rec.advice = (
+        return (
             f"INSPECT FIRST — {rec.dirty_files} uncommitted file(s), "
             f"{rec.unmerged_commits} unmerged commit(s). "
             f"`git -C {wt} diff {base}` then salvage"
@@ -544,16 +551,14 @@ def _measure(
                 else ""
             )
         )
-    elif rec.unmerged_commits > 0:
-        # Committed-only: nothing to salvage, the branch keeps the commits, so this is a
-        # RESUME, never "INSPECT FIRST ... salvage" (B4e7c440b3d).
-        rec.advice = (
+    if rec.unmerged_commits > 0:
+        return (
             f"{rec.unmerged_commits} unmerged commit(s) on the branch, no uncommitted "
             f"files — resume it"
             + (f" (`ddflow recover --apply` releases the claim automatically)." if held else ".")
         )
-    elif rec.adopted:
-        rec.advice = (
+    if rec.adopted:
+        return (
             "clean and fully merged, but adopted: this is the agent harness's own working "
             "tree, not ddflow's -- leave it to the harness. "
         ) + (
@@ -561,12 +566,11 @@ def _measure(
             if held
             else "No lease is held on it."
         )
-    else:
-        # `git worktree remove`, not `ddflow cleanup --apply`: that one removes EVERY
-        # merged tree, a live agent's freshly claimed one included (B5a009b185a).
-        rec.advice = f"clean and fully merged — safe to remove: `git worktree remove {wt}`" + (
-            f" then `ddflow release {rec.item}`." if held else " (no lease is held on it)."
-        )
+    # `git worktree remove`, not `ddflow cleanup --apply`: that one removes EVERY
+    # merged tree, a live agent's freshly claimed one included (B5a009b185a).
+    return f"clean and fully merged — safe to remove: `git worktree remove {wt}`" + (
+        f" then `ddflow release {rec.item}`." if held else " (no lease is held on it)."
+    )
     _note_stale_base_ref(rec)
 
 
