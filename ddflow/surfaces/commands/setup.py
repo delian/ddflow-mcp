@@ -53,6 +53,10 @@ def _companion_lines(statuses) -> list[str]:
                 f"       installed ({st.detail}). A {st.companion.kind} tool — the agent "
                 f"shells out to it, so there is nothing to register."
             )
+            if st.companion.configure:
+                lines.append(f"       -> configure: {st.companion.configure}")
+            if st.companion.note:
+                lines.append(f"          note: {st.companion.note}")
         elif st.state == "installed":
             lines.append(f"       installed ({st.detail}) but no agent is configured to launch it.")
             lines.append(f"       -> ddflow companions add --id {st.companion.id}")
@@ -61,6 +65,8 @@ def _companion_lines(statuses) -> list[str]:
         else:
             lines.append(f"       not here: {st.detail}")
             lines.append(f"       -> ask the operator, then: {st.companion.install}")
+            if st.companion.configure:
+                lines.append(f"          then configure: {st.companion.configure}")
             if st.companion.note:
                 lines.append(f"          note: {st.companion.note}")
             if st.companion.is_mcp:
