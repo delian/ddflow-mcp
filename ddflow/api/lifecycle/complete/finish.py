@@ -16,10 +16,12 @@ from ....services import leases as L
 from ....services import ledger as LG
 from ....services import progress_line as PL
 from ....services import umbrella as UM
+from ....services import session_note_report as FNR
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
+from ...report import item_report
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
@@ -330,10 +332,9 @@ def _final_report_note(repo: Path, item: str, agent: str) -> str:
     """Record the final report as a session note, best-effort: a report that cannot be built
     must never make the completion look failed (AM-final-report-note). Returns the text the
     completion says when NOTHING was recorded (a crashed agent), else ""."""
-    from ....services import session_note_report as FNR
-
     try:
-        fr = FNR.record(repo, item, agent=agent)
+        rep = item_report(repo, item=item, agent=agent)
+        fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
     except Exception:  # informational only
         return ""
     return fr.reason if fr.exit and fr.kind == "final.report" else ""

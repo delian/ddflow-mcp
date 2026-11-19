@@ -18,9 +18,11 @@ from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import recall as RC
 from ...services import waits as WT
+from ...services import session_note_report as FNR
 from ...services.cleanup import stranded_text
 from ...services.leaseclock import localize
 from .._base import _load
+from ..report import item_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
 
 
@@ -376,9 +378,8 @@ def release(
     if released:
         said = ""
         try:  # best-effort: released, never blocking (AM-final-report-note)
-            from ...services import session_note_report as FNR
-
-            fr = FNR.record(repo, item, agent=agent)
+            rep = item_report(repo, item=item, agent=agent)
+            fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
             if fr.exit and fr.kind == "final.report":
                 said = fr.reason
         except Exception:  # informational only
