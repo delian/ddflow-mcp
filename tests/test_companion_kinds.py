@@ -494,6 +494,13 @@ def test_roborev_install_fetches_the_latest_release_and_configures_roborev_toml(
     # (not a stray sibling of the example), and the copy must not overwrite an existing
     # repo-local config an operator already pinned.
     conf = roborev.configure
-    assert ".roborev.toml.example" in conf, conf
-    assert ".roborev.toml" in conf.split(), conf
-    assert "cp" in conf.split() and "||" in conf, conf
+    toks = conf.split()
+    # The copy is guarded, so it never overwrites an existing repo-local .roborev.toml an
+    # operator already pinned.
+    assert "||" in toks, conf
+    # The destination is `.roborev.toml` itself, positionally the target of `cp`, not a
+    # stray sibling of the example (a bare `cp .roborev.toml.example roborev.toml` must
+    # not satisfy this). `.roborev.toml.example` may also appear in the guard, so the
+    # source is anchored to the tokens after `cp` rather than to a substring match.
+    i = toks.index("cp")
+    assert toks[i + 1] == ".roborev.toml.example" and toks[i + 2] == ".roborev.toml", conf

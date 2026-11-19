@@ -55,6 +55,8 @@ def _companion_lines(statuses) -> list[str]:
             )
             if st.companion.configure:
                 lines.append(f"       -> configure: {st.companion.configure}")
+            if st.companion.note:
+                lines.append(f"          note: {st.companion.note}")
         elif st.state == "installed":
             lines.append(f"       installed ({st.detail}) but no agent is configured to launch it.")
             lines.append(f"       -> ddflow companions add --id {st.companion.id}")
