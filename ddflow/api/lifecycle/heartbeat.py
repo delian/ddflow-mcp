@@ -17,8 +17,8 @@ from ...services import inbox as IB
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import recall as RC
-from ...services import waits as WT
 from ...services import session_note_report as FNR
+from ...services import waits as WT
 from ...services.cleanup import stranded_text
 from ...services.leaseclock import localize
 from .._base import _load
