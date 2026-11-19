@@ -73,8 +73,8 @@ kind = "cli"
 detect = ["roborev", "version"]
 command = "roborev"
 install = "curl -fsSL https://roborev.io/install.sh | bash"
-configure = "cp .roborev.toml.example .roborev.toml"
-note = "Prebuilt binary, fetched as the LATEST GitHub release by the install script into ~/.local/bin (never pin a version; upgrade an installed roborev with `roborev update`). Then set `agent` (and `model`) in .roborev.toml to one you have, from the commented lines — an unpinned repo falls back to the machine-global agent, and roborev exits 0 while reporting it cannot review."
+configure = "test -e .roborev.toml || cp .roborev.toml.example .roborev.toml"
+note = "Prebuilt binary, fetched as the LATEST GitHub release by the install script into ~/.local/bin (never pin a version; upgrade an installed roborev with `roborev update`). `configure` never overwrites an existing .roborev.toml; then set `agent` (and `model`) in it to one you have, from the commented .roborev.toml.example lines — an unpinned repo falls back to the machine-global agent, and roborev exits 0 while reporting it cannot review."
 url = "https://github.com/roborev-dev/roborev"
 default = true
 

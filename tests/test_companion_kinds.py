@@ -490,6 +490,10 @@ def test_roborev_install_fetches_the_latest_release_and_configures_roborev_toml(
     # It never pins a version: no v1.2.3 tag anywhere in what the operator pastes.
     assert re.search(r"v?\d+\.\d+\.\d+", inst) is None, inst
     # It configures .roborev.toml from the committed example (agent+model) rather than
-    # leaving the pin as a manual note.
-    assert ".roborev.toml.example" in roborev.configure, roborev.configure
-    assert "cp" in roborev.configure, roborev.configure
+    # leaving the pin as a manual note. The destination must be `.roborev.toml` itself
+    # (not a stray sibling of the example), and the copy must not overwrite an existing
+    # repo-local config an operator already pinned.
+    conf = roborev.configure
+    assert ".roborev.toml.example" in conf, conf
+    assert ".roborev.toml" in conf.split(), conf
+    assert "cp" in conf.split() and "||" in conf, conf
