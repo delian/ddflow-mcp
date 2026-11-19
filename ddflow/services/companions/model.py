@@ -59,6 +59,12 @@ class Companion:
     #: preferring, a licence to check. Separate from `install` because that field is
     #: read as something to paste.
     note: str = ""
+    #: The COMMAND a human runs to CONFIGURE the companion for this repository — a
+    #: `cli` tool's repo-local config file (roborev's `.roborev.toml`, seeded from the
+    #: committed `.roborev.toml.example`). Empty for a companion with no per-repo file.
+    #: Like `install`, it is quoted verbatim under "ask the operator, then:" — a
+    #: sentence that belongs in `note` must not land here.
+    configure: str = ""
     url: str = ""
     default: bool = False
     #: ``mcp`` (default) or ``cli`` — see :data:`KINDS`. Defaulting to ``mcp`` keeps
