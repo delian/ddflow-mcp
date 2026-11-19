@@ -61,6 +61,8 @@ def _companion_lines(statuses) -> list[str]:
         else:
             lines.append(f"       not here: {st.detail}")
             lines.append(f"       -> ask the operator, then: {st.companion.install}")
+            if st.companion.configure:
+                lines.append(f"          then configure: {st.companion.configure}")
             if st.companion.note:
                 lines.append(f"          note: {st.companion.note}")
             if st.companion.is_mcp:

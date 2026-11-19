@@ -42,6 +42,10 @@
 #               then:" and read as something to paste.
 #   note        one optional line of context under it: a gotcha, a wrapper worth
 #               preferring. Anything that is not a command belongs here.
+#   configure   the COMMAND a human runs to configure the companion FOR THIS REPO — a
+#               `cli` tool's per-repo config (roborev's `.roborev.toml`, seeded from the
+#               committed `.roborev.toml.example`). Empty when a companion needs no
+#               per-repo file. Like `install`, it is a command to paste, not a sentence.
 #   url         where to read about it before installing something on your machine
 #   default     true = proposed by `adopt`; false = known but only on request
 #   kind        "mcp" (default) = an MCP server, registrable into an agent's config;
@@ -68,9 +72,10 @@ kind = "cli"
 # non-zero, so an installed roborev was reported NOT installed.
 detect = ["roborev", "version"]
 command = "roborev"
-install = "cargo install roborev"
-note = "Or see the project README for prebuilt binaries. Pin the review agent per repo in .roborev.toml — the machine-global default may name an agent you do not have, and roborev exits 0 while reporting it cannot review."
-url = "https://github.com/steipete/roborev"
+install = "curl -fsSL https://roborev.io/install.sh | bash"
+configure = "cp .roborev.toml.example .roborev.toml"
+note = "Prebuilt binary, fetched as the LATEST GitHub release by the install script into ~/.local/bin (never pin a version; upgrade an installed roborev with `roborev update`). Then set `agent` (and `model`) in .roborev.toml to one you have, from the commented lines — an unpinned repo falls back to the machine-global agent, and roborev exits 0 while reporting it cannot review."
+url = "https://github.com/roborev-dev/roborev"
 default = true
 
 [[companion]]
