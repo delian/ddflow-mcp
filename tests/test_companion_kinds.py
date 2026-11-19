@@ -495,12 +495,16 @@ def test_roborev_install_fetches_the_latest_release_and_configures_roborev_toml(
     # repo-local config an operator already pinned.
     conf = roborev.configure
     toks = conf.split()
-    # The copy is guarded, so it never overwrites an existing repo-local .roborev.toml an
-    # operator already pinned.
-    assert "||" in toks, conf
+    # The `cp` must be GUARDED by an existence test on the destination, so it never
+    # overwrites a repo-local .roborev.toml an operator already pinned. The guard is
+    # asserted positionally (every token before `cp`), not by the mere presence of a
+    # `||` somewhere: `cp .roborev.toml.example .roborev.toml || echo seeded` copies
+    # unconditionally and must not satisfy this.
+    i = toks.index("cp")
+    assert toks[:i] == ["test", "-e", ".roborev.toml", "||"], conf
     # The destination is `.roborev.toml` itself, positionally the target of `cp`, not a
     # stray sibling of the example (a bare `cp .roborev.toml.example roborev.toml` must
     # not satisfy this). `.roborev.toml.example` may also appear in the guard, so the
     # source is anchored to the tokens after `cp` rather than to a substring match.
-    i = toks.index("cp")
-    assert toks[i + 1] == ".roborev.toml.example" and toks[i + 2] == ".roborev.toml", conf
+    assert toks[i + 1] == ".roborev.toml.example", conf
+    assert toks[i + 2] == ".roborev.toml", conf
