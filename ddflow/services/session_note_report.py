@@ -10,9 +10,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..api import report as API_report
-from ..api._base import _load
+from ..config import Config
 from ..core import outcome as O
+from ..core.model import fold
+from ..services import identity as ID
+from ..services import prompts as P
+from ..services import report as R
+from ..services import report_render as RT
 from ..services import sessions as S
 
 #: The marker a final-report note carries, so the deduplication never mistakes an unrelated
@@ -25,17 +29,40 @@ _MARK = "[final-report]"
 _TERMINAL = ("item.completed", "lease.released")
 
 
+def _report(repo: Path, cfg: Config, log, item: str, agent: str) -> O.Outcome:
+    """The report text ``ddflow report ITEM`` renders (DX-agent-final-report-rounds), built
+    from the same `services.report` and `services.report_render` pieces `api.report.item_report`
+    uses -- reused, not a second report built here. The pieces are imported here, in
+    `services`, because a `services` module may not import `api` above it (test_layering)."""
+    st = fold(log.read_all(), strict=False)
+    data = R.collect(repo, log.read_all(), st, cfg, item, "")
+    if data is None:
+        return O.failed("report", f"no item {item!r}: `ddflow list` shows the ids", text="")
+    try:
+        text = RT.render(
+            P.resolve("agent_report", repo, P.overrides_from(cfg)),
+            data,
+            cfg.session.report_test_files,
+        )
+    except P.TemplateError as exc:
+        return O.failed("report", str(exc), text="")
+    return O.ok("report", text=text, **data)
+
+
 def record(repo: Path, item: str, *, session: str = "", agent: str = "") -> O.Outcome:
     """Write the report of ``item`` as a redacted, size-capped session note. `nothing` (and
     no event) for a report that could not be rendered (a crashed agent with nothing to say);
     a no-op when the run already recorded its final report (the `[final-report]` marker)."""
-    out = API_report.item_report(repo, item=item, agent=agent)
+    # `Config` then the log, as `api._base._load_fresh` does -- re-derived here so this
+    # `services` module never imports the `api` layer.
+    cfg = Config.load(repo)
+    log, _who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    out = _report(repo, cfg, log, item, agent)
     if out.exit:
         return out
     text = (out.data.get("text") or "").strip()
     if not text:
         return O.nothing("final.report", "no report text to record", id=item)
-    log, cfg, _st = _load(repo, agent)
     sid, _how = S.resolve(log, session)
     evs = log.read_all()
     run = sum(1 for e in evs if e.subject == item and e.kind in _TERMINAL)

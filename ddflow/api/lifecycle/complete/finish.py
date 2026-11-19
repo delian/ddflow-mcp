@@ -330,7 +330,7 @@ def _final_report_note(repo: Path, item: str, agent: str) -> str:
     """Record the final report as a session note, best-effort: a report that cannot be built
     must never make the completion look failed (AM-final-report-note). Returns the text the
     completion says when NOTHING was recorded (a crashed agent), else ""."""
-    from ...services import session_note_report as FNR
+    from ....services import session_note_report as FNR
 
     try:
         fr = FNR.record(repo, item, agent=agent)

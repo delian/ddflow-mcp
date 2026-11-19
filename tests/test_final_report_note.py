@@ -37,9 +37,9 @@ def test_the_report_is_a_session_note_and_a_secret_is_redacted(repo, monkeypatch
     _fixture(repo)
     secret = "gsk_0123456789ABCDEFabcdef"  # a groq shape the log redactor matches
     monkeypatch.setattr(
-        FNR.API_report,
-        "item_report",
-        lambda repo, item=None, agent="": O.ok("report", text=f"did it; secret {secret}"),
+        FNR,
+        "_report",
+        lambda repo, cfg, log, item, agent="": O.ok("report", text=f"did it; secret {secret}"),
     )
     out = FNR.record(repo, "T1", session="S")
     assert out.exit == 0, out.reason
@@ -55,9 +55,9 @@ def test_a_secret_cut_at_the_cap_is_redacted_not_truncated(repo, monkeypatch):
     # boundary is replaced whole -- a truncate-first cut would keep its surviving head.
     secret = "gsk_0123456789ABCDEFabcdef"
     monkeypatch.setattr(
-        FNR.API_report,
-        "item_report",
-        lambda repo, item=None, agent="": O.ok("report", text=secret),
+        FNR,
+        "_report",
+        lambda repo, cfg, log, item, agent="": O.ok("report", text=secret),
     )
     run_cli(repo, "config", "--set", "session.report_note_chars", "1")  # cap = max(1, 1) * 4
     EventLog(repo, "alice").append("task.added", "T1", {"title": "t", "globs": "x.py"})
