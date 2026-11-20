@@ -27,7 +27,7 @@ def _state(repo) -> State:
 
 def test_a_mutual_pair_is_an_edge_each_way_and_a_two_cycle(repo):
     run_cli(repo, "init")
-    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b", "--allow-unknown-needs")
     run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
     st = _state(repo)
     assert phase_edges(st)["P-a"] == ["P-b"]
@@ -38,7 +38,7 @@ def test_a_mutual_pair_is_an_edge_each_way_and_a_two_cycle(repo):
 
 def test_a_three_phase_ring_is_a_cycle_but_not_a_pair(repo):
     run_cli(repo, "init")
-    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-c")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-c", "--allow-unknown-needs")
     run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
     run_cli(repo, "phase", "add", "P-c", "--title", "c", "--needs", "P-b")
     st = _state(repo)
@@ -59,7 +59,7 @@ def test_an_acyclic_dag_layers_dependency_first(repo):
 
 def test_a_cycle_places_the_cycle_and_what_waits_on_it_as_one_final_layer(repo):
     run_cli(repo, "init")
-    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b", "--allow-unknown-needs")
     run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
     run_cli(repo, "phase", "add", "P-c", "--title", "c", "--needs", "P-a")
     st = _state(repo)
@@ -72,7 +72,7 @@ def test_a_cycle_places_the_cycle_and_what_waits_on_it_as_one_final_layer(repo):
 
 def test_duplicate_needs_do_not_double_count_a_pair(repo):
     run_cli(repo, "init")
-    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b,P-b")
+    run_cli(repo, "phase", "add", "P-a", "--title", "a", "--needs", "P-b,P-b", "--allow-unknown-needs")
     run_cli(repo, "phase", "add", "P-b", "--title", "b", "--needs", "P-a")
     st = _state(repo)
     assert phase_edges(st)["P-a"] == ["P-b"]
