@@ -80,7 +80,9 @@ def test_the_initialize_request_reaches_the_spies_for_a_counting_template(adopte
     must fire the spies -- so `calls == []` there is a measurement, not a dead patch."""
     prompts = adopted / ".ddflow" / "prompts"
     prompts.mkdir(parents=True, exist_ok=True)
-    (prompts / "mcp_instructions.md").write_text("{{ recoverable }} {{ loops }}\n", encoding="utf-8")
+    (prompts / "mcp_instructions.md").write_text(
+        "{{ recoverable }} {{ loops }}\n", encoding="utf-8"
+    )
     calls = _spy(monkeypatch)
     _initialize(adopted)
     assert "scan view=True" in calls and "detect" in calls
