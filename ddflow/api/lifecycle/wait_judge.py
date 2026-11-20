@@ -69,31 +69,8 @@ def _overlap_note(st, cfg, me: str, it, kind: str, now: float, repo: Path | None
     return ""
 
 
-def _judge_wait(
-    st,
-    cfg,
-    me: str,
-    item: str,
-    phase: str,
-    kind: str,
-    globs: list[str] | None = None,
-    repo: Path | None = None,
-    *,
-    now: float,
-) -> dict[str, Any]:
-    """Can the caller start work NOW, must it wait, or would waiting never end?
-
-    Returns {"status": "ready"|"blocked"|"hopeless", "why", "waiting_on", "ready",
-    "blocked"}. "hopeless" is the case that matters most: a wait that no other agent's
-    progress can end is a stall dressed as patience, so it is refused up front with the
-    move that WOULD help.
-    """
-    live = st.active_leases(now, cfg.lease.grace_s)
-    others = {i: lz for i, lz in live.items() if lz.holder != me}
-    if not item:
-        return _judge_any(st, cfg, me, phase, kind, now, live, repo)
-    it = st.items.get(item)
-    out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
+def _finished_verdict(it, item: str, out: dict[str, Any]) -> dict[str, Any] | None:
+    """The hopeless verdict for an item that is removed, done, abandoned or in review, else None."""
     if it is None or it.removed:
         return {**out, "status": "hopeless", "why": f"{item} was removed from the queue"}
     if it.state in (DONE, ABANDONED):
@@ -105,17 +82,14 @@ def _judge_wait(
             "why": f"{item} is in review: its reviewers have it, not an agent. "
             f"`ddflow pr sync` brings it back if they request changes.",
         }
-    mine = live.get(item)
-    if mine is not None and mine.holder == me:
-        return _judge_held(st, cfg, it, me, now, globs, out)
-    b = _claim_blocker(st, cfg, it, me, live, now, globs=globs, repo=repo)
-    if b is None:
-        # A NAMED claim of the item ignores the plan's offered-overlap, so the claim will
-        # succeed and READY stays truthful; `next` withholds it when it overlaps an item
-        # offered in the same plan. Name both (B-wait-ready-contradicts-next-blocked):
-        # READY, plus the plan-level conflict `next` would report.
-        out["note"] = _overlap_note(st, cfg, me, it, kind, now, repo)
-        return {**out, "status": "ready", "why": f"{item} is free to claim", "ready": [item]}
+    return None
+
+
+def _blocked_verdict(
+    st, item: str, b, out: dict[str, Any], live, others, me: str
+) -> dict[str, Any]:
+    """The verdict for a claim that ``b`` blocks: hopeless unless another agent's progress can
+    clear it (`_judge_wait`'s tail)."""
     out["blocked"] = [plain(b)]
     if b.reason == "expired":
         return {**out, "status": "hopeless", "why": b.detail}
@@ -172,6 +146,47 @@ def _judge_wait(
             f"and nobody is working on them. Take one of them instead of waiting.",
         }
     return {**out, "status": "blocked", "why": f"{item}: deps — {b.detail}", "waiting_on": moving}
+
+
+def _judge_wait(
+    st,
+    cfg,
+    me: str,
+    item: str,
+    phase: str,
+    kind: str,
+    globs: list[str] | None = None,
+    repo: Path | None = None,
+    *,
+    now: float,
+) -> dict[str, Any]:
+    """Can the caller start work NOW, must it wait, or would waiting never end?
+
+    Returns {"status": "ready"|"blocked"|"hopeless", "why", "waiting_on", "ready",
+    "blocked"}. "hopeless" is the case that matters most: a wait that no other agent's
+    progress can end is a stall dressed as patience, so it is refused up front with the
+    move that WOULD help.
+    """
+    live = st.active_leases(now, cfg.lease.grace_s)
+    others = {i: lz for i, lz in live.items() if lz.holder != me}
+    if not item:
+        return _judge_any(st, cfg, me, phase, kind, now, live, repo)
+    it = st.items.get(item)
+    out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
+    if (done := _finished_verdict(it, item, out)) is not None:
+        return done
+    mine = live.get(item)
+    if mine is not None and mine.holder == me:
+        return _judge_held(st, cfg, it, me, now, globs, out)
+    b = _claim_blocker(st, cfg, it, me, live, now, globs=globs, repo=repo)
+    if b is None:
+        # A NAMED claim of the item ignores the plan's offered-overlap, so the claim will
+        # succeed and READY stays truthful; `next` withholds it when it overlaps an item
+        # offered in the same plan. Name both (B-wait-ready-contradicts-next-blocked):
+        # READY, plus the plan-level conflict `next` would report.
+        out["note"] = _overlap_note(st, cfg, me, it, kind, now, repo)
+        return {**out, "status": "ready", "why": f"{item} is free to claim", "ready": [item]}
+    return _blocked_verdict(st, item, b, out, live, others, me)
 
 
 def _judge(st, cfg, me: str, item: str, phase: str, kind: str, want, repo, lease: str, now: float):
