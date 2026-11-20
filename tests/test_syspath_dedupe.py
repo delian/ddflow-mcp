@@ -1,5 +1,7 @@
 """The suite's sys.path stays small enough to hand to a child process (E2BIG, forkserver)."""
 
+import sys
+
 from conftest import COLLECTED_SYS_PATH, dedupe_sys_path
 
 
@@ -15,3 +17,9 @@ def test_the_collected_sys_path_has_no_repeats():
     assert COLLECTED_SYS_PATH, "tests/conftest.py snapshots sys.path after collection"
     assert len(COLLECTED_SYS_PATH) == len(set(COLLECTED_SYS_PATH)), "collection dedupes"
     assert len(COLLECTED_SYS_PATH) < 200, "small enough to hand to a child process"
+
+
+def test_the_live_sys_path_stays_small_enough_to_hand_to_a_child_process():
+    """The bound that matters (E2BIG) holds at any point of the run, so it is checked live;
+    repeats are not, since later tests may insert a directory again."""
+    assert sum(len(p) + 1 for p in sys.path) < 64 * 1024
