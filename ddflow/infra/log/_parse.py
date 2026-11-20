@@ -151,6 +151,23 @@ class _ParseCache(dict):
         super().__delitem__(key)
         self.total -= self._counts.pop(key, 0)
 
+    def update(self, *args, **kwargs) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, key, default=None):
+        if key not in self:
+            self[key] = default
+        return super().__getitem__(key)
+
+    def popitem(self):
+        key = next(reversed(self))
+        return key, self.pop(key)
+
     def pop(self, key, *default):
         if key in self:
             v = super().__getitem__(key)

@@ -63,7 +63,7 @@ def read_memo() -> Iterator[None]:
     re-reading every shard: one read command (`brief`, `status`) asks the log several times
     (load, projection, health, progress, contests) and each used to re-hash and re-merge
     all of it. Honest, not assumed: a call re-stats every shard and re-reads when any
-    shard's size, mtime or inode differs from what the memo was made on, so an append
+    shard's size, mtime, ctime (which no write or `utime` can hide) or inode differs from what the memo was made on, so an append
     (this process's or another's) is never missed. Gone when the scope exits."""
     if _READ_MEMO.get() is not None:  # nested: the outer scope's memo keeps serving
         yield
@@ -93,7 +93,7 @@ def _signature(live: list[Path]) -> tuple | None:
             st = p.stat()
         except OSError:
             return None
-        sig.append((p.name, st.st_size, st.st_mtime_ns, st.st_ino))
+        sig.append((p.name, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
     return tuple(sig)
 
 

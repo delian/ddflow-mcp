@@ -47,9 +47,10 @@ def _shard_reads(monkeypatch, repo: Path, *argv: str) -> int:
 
 @pytest.mark.parametrize("cmd", [("brief",), ("status",), ("status", "--full")])
 def test_a_read_command_reads_each_shard_once(project, monkeypatch, cmd):
-    _run(project, *cmd)  # warm: a first run builds the index and the snapshot
     shards = len(list((project / ".ddflow" / "events").glob("*.jsonl")))
     assert shards
+    # the COLD run is counted too (it builds the index): no uncounted warm-up to hide a re-read
+    assert _shard_reads(monkeypatch, project, *cmd) <= 2 * shards  # was 6 x shards
     assert _shard_reads(monkeypatch, project, *cmd) <= shards
 
 
@@ -87,3 +88,32 @@ def test_the_parse_cache_total_follows_its_entries():
     c[Path("b")] = a
     c.clear()
     assert c.total == 0 and not c
+
+
+def test_a_same_size_same_mtime_rewrite_is_not_served_from_the_memo(project):
+    import os
+
+    log = EventLog(project, "tester")
+    shard = sorted((project / ".ddflow" / "events").glob("*.jsonl"))[0]
+    with R.read_memo():
+        before = log.read_all()
+        st = shard.stat()
+        data = shard.read_bytes()
+        swapped = data.replace(b"claim", b"CLAIM", 1)
+        assert swapped != data and len(swapped) == len(data)
+        shard.write_bytes(swapped)
+        os.utime(shard, ns=(st.st_atime_ns, st.st_mtime_ns))  # size and mtime restored
+        assert [e.data for e in log.read_all()] != [e.data for e in before]
+
+
+def test_the_parse_cache_total_survives_every_dict_mutator():
+    from ddflow.infra.log import _parse as P
+
+    c = P._ParseCache()
+    mk = lambda n: P._Parsed(0, "d", [object()] * n, 0, gen=object())  # noqa: E731
+    c.update({Path("a"): mk(2)})
+    c.setdefault(Path("b"), mk(3))
+    c |= {Path("c"): mk(4)}
+    assert c.total == 9
+    c.popitem()
+    assert c.total == 5
