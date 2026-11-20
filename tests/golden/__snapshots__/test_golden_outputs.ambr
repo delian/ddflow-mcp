@@ -1182,10 +1182,10 @@
           (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap
           (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit
           (`KillMode=control-group`, `systemctl --user stop`), which reaches children
-          that left the process group -- and falls back to the process-group watcher
-          where it is not. required refuses the run (never runs uncontained) rather
-          than fall back. off is the watcher alone. The scope's unit name is recorded
-          in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
+          that left the process group -- and otherwise runs under the process-group
+          watcher alone. required refuses the run (never runs uncontained) rather than
+          fall back. off is the watcher alone. The scope's unit name is recorded in
+          the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
           scope that outlived its run. Never kills a live owner's suite: the scope's
           RuntimeMax is the run's own budget, and a stop is only issued by the run
           that owns it. An unrecognised value in a config file is warned about,
@@ -2740,6 +2740,11 @@
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
           lanes.
+      lanes.ghost_after_s = 7200   [default]
+          Seconds without any event after which a lane that holds nothing is `gone`:
+          left out of the default `ddflow lanes` table (counted in its footer, `--all`
+          lists it), never offered work and never called `idle-with-ready-work`. A
+          lane holding a lease is never gone. 0 keeps every lane in the window a lane.
       lanes.stale_after_s = 0   [default]
           Seconds without a heartbeat after which a lane that still holds its lease is
           reported `stale` instead of `working`. 0 (the default) uses lease.ttl_s, the
@@ -2790,8 +2795,9 @@
           work).
       lanes.idle_s = 1800   [default]
           Seconds a lane holding a lease may go without writing an event or
-          heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags
-          none.
+          heartbeating before `ddflow lanes --coordinator` flags it `idle`; the same
+          silence turns a free lane's `idle-with-ready-work` into plain `idle`. 0
+          flags none (and puts no age limit on `idle-with-ready-work`).
       lanes.coordinator_max_rows = 15   [default]
           Most rows each section of `ddflow lanes --coordinator` (suites, holders,
           approvals, ready phases, chain) prints; the cut says how many more there
@@ -3476,7 +3482,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -3485,10 +3491,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct: one
-          MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool
-          you use daily belongs out of the list. Read once at server start, like
-          `tools`.
+          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
+          spawn, checkpoint, submodules, handoff: one MCP call of 5,826 in 1,335
+          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
+          the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
@@ -5465,6 +5471,33 @@
           An index in use is `touch`ed (its mtime refreshed) at most this often, so
           its mtime means 'last used', not 'last rebuilt', and `stale_index_days` of
           silence really is disuse.
+      submodules.cross_lease = 'refuse'   [default]
+          What a claim does when its globs reach into a git submodule AND beyond it
+          (`**`, `vendor/**` over a submodule at `vendor/lib`, or one lease naming
+          files on both sides). `refuse` (default, D-constellation) turns the claim
+          away and names the next calls: narrow the globs, or split the item into
+          paired items, one per repository. `warn` claims and says so in the answer.
+          `off` checks nothing. A lease wholly inside ONE submodule crosses nothing
+          and is only noted. A person's `--force`, and a holder re-claiming its own
+          live lease, skip this check. Only the operator weakens it. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'refuse', the strictest (a lease over two repositories' files is turned
+          away, never granted); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      submodules.verify_tree = 'refuse'   [default]
+          What a claim does when the worktree it binds holds a submodule that is not
+          initialised (an empty directory, or a `.git` pointer that is missing,
+          dangling or answers for the parent repository). `refuse` (default) releases
+          the claim and names the exact `git submodule update --init --recursive` to
+          run, then `ddflow claim` again. `warn` claims and lists each problem. `off`
+          checks nothing. `--force` does not skip it: a force cannot vouch for the
+          tree. Only the operator weakens it. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'refuse', the
+          strictest (a tree that silently answers for the parent repository is never
+          handed over); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
       suites.max_concurrent = 0   [default]
           How many full test suites may run at once on this host, counted across every
           project and agent of the user. 0 (default) derives it from the core count:
