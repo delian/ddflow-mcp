@@ -5,15 +5,16 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, knob
 
 
 def _positive_seconds(v: object) -> str:
-    """The `check=` of a timeout in seconds: a real number above zero."""
-    ok = isinstance(v, int | float) and not isinstance(v, bool) and v > 0
-    return "" if ok else "must be a number of seconds above 0"
+    """The `check=` of a timeout in seconds: a finite number above zero."""
+    ok = isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < math.inf
+    return "" if ok else "must be a finite number of seconds above 0"
 
 
 @declare("wake")
