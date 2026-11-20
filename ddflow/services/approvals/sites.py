@@ -384,6 +384,11 @@ TERMINAL_ONLY: dict[str, str] = {
         "T3: minting or ending a credential prints or relies on a secret, and a token that "
         "passed through chat sits in an agent's context and transcript (P-remote.auth)"
     ),
+    "ddflow/api/records/_verbs.py:record_ack": (
+        "T3: acknowledging an agent's weakening of a record is the operator's own act (the kind "
+        "declares `ack` operator_only); an agent cannot be approved to acknowledge its own "
+        "change, so the refusal names the terminal and there is no chat route"
+    ),
 }
 
 #: Refusals NOT yet routed, honestly listed with the follow-up that routes them (not T3: the
