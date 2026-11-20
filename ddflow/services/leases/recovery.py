@@ -532,7 +532,11 @@ def _measure(
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
-    _note_stale_backlog(rec, repo, wt, base, cfg)
+    if budget is None or budget.trees is None:
+        # Only the unbudgeted scans (`recover`, `sweep`) feed the abandon policy: the
+        # drift measurement costs ~3 git processes per tree, which a read-only view
+        # (`status`, `brief`) must not pay for every stale lease it lists.
+        _note_stale_backlog(rec, repo, wt, base, cfg)
     rec.advice = _measured_advice(rec, base, wt, held)
     _note_stale_base_ref(rec)
 

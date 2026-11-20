@@ -67,11 +67,14 @@ def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
     owner-only permissions (less the umask). The name is unique per call: a FIXED name is
     shared by concurrent writers, and one renames the other's half-written file into place."""
-    safe_perm = (perm & (stat.S_IRUSR | stat.S_IWUSR)) | stat.S_IRUSR | stat.S_IWUSR
+    # `perm` is 0600 when the caller sets the final mode itself (private until chmod'd), and
+    # 0666 when it wants what `write_text` gives a new file: 0666 less the umask. Clamping
+    # it to 0600 here would hand every new file owner-only bits (a regression the mode
+    # tests pin); the umask is the user's own choice of how open a new file may be.
     while True:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
-            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, safe_perm), tmp
+            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, perm), tmp
         except FileExistsError:  # pragma: no cover - 48 random bits colliding
             continue
 
