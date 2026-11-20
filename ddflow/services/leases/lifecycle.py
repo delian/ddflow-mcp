@@ -17,6 +17,7 @@ from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
+from .. import leases as _leases
 from .. import waiting as WG
 from ..leaseclock import foreign
 from ..logcoalesce import quiet_renewal, renew_window
@@ -74,7 +75,7 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
         # on the globs the lease held: paths the item gained while it lapsed are the
         # heartbeat catch-up's, which keeps the lease on its held globs and says why
         # when any new one is taken (`globs_withheld`).
-        now = CLOCK.wall()
+        now = _leases.time.time()
         lease = it.lease
         if lease is None or lease.live(now):
             return False  # live even before any grace: no config to read
@@ -89,11 +90,11 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
         "lease.renewed",
         mine=True,
         holder=holder,
-        payload=lambda _lease: {"at": CLOCK.wall(), "holder": holder},
+        payload=lambda _lease: {"at": _leases.time.time(), "holder": holder},
         refuse=lapsed_onto_a_live_claim,
         quiet=lambda lease: quiet_renewal(
             lease,
-            CLOCK.wall(),
+            _leases.time.time(),
             renew_window(Config.load(log.root)),
             log.clone_id(create=False),
         ),
@@ -101,7 +102,7 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
     if ok:
         # A claim someone else took over on the remote is not renewed: False, as for any
         # lease we no longer hold.
-        return not _remote_renew(log, Config.load(log.root), item_id, holder, CLOCK.wall())
+        return not _remote_renew(log, Config.load(log.root), item_id, holder, _leases.time.time())
     return ok
 
 
@@ -171,7 +172,7 @@ def plan_retarget(
     TTL and grace -- is left for recovery rather than touched, so no lease is brought
     back by an edit. An unclaimed item's globs are not checked, as before.
     """
-    now = CLOCK.wall() if now is None else now
+    now = _leases.time.time() if now is None else now
     state = _fold(log)
     it = state.items.get(item_id)
     lz = it.lease if it else None
@@ -307,7 +308,7 @@ def settle_remote(
         _remote_drop(log, item_id, holder)
     if kept:
         with contextlib.suppress(LeaseError):
-            _remote_take(log, cfg, item_id, kept, CLOCK.wall())
+            _remote_take(log, cfg, item_id, kept, _leases.time.time())
 
 
 def transfer(
@@ -532,7 +533,7 @@ def acquire_files(
     of ``files`` -- the files must be FREE at first write. Safe to call repeatedly:
     already-held files drop out. The declared mode never calls this (its ``globs`` are its
     exclusive lease)."""
-    now = CLOCK.wall() if now is None else now
+    now = _leases.time.time() if now is None else now
     holder = holder or log.agent_id
     with log.decide_then_append(lambda: _fold(log)) as state:
         it = state.items.get(item_id)

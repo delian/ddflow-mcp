@@ -27,8 +27,16 @@ from .wait_approval import (
     _wait_approval,
     _wait_job,
 )
-from .wait_judge import (
+from .wait_judge import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _blocked_verdict,
+    _finished_verdict,
     _judge,
+    _judge_any,
+    _judge_held,
+    _judge_lease,
+    _judge_wait,
+    _overlap_note,
+    _stuck_text,
 )
 
 

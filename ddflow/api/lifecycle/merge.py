@@ -41,14 +41,20 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
-from .merge_records import (
+from .merge_records import (  # noqa: F401  (the names this module's callers and tests still read here)
     _record_forced,
     _record_moves,
     _record_reconciled,
     _spend_after_land,
 )
 from .merge_refresh import _refresh_documents
-from .merge_target import _open_request_outcome, _what_to_land
+from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _branch_to_land,
+    _open_request,
+    _open_request_outcome,
+    _outside_globs,
+    _what_to_land,
+)
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
