@@ -2502,6 +2502,8 @@
    "view",
    "now",
    "lanes",
+   "gone",
+   "more",
    "lane",
    "brief",
    "moves",
@@ -2522,6 +2524,8 @@
     "view": {},
     "now": {},
     "lanes": {},
+    "gone": {},
+    "more": {},
     "lane": {},
     "brief": {},
     "moves": {},
@@ -3795,6 +3799,39 @@
     "warnings": {},
     "evidence": {},
     "steps": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_submodules": {
+  "command": "submodules",
+  "schema": "submodules@1",
+  "shape": "object",
+  "payload": [
+   "tree",
+   "submodules",
+   "problems",
+   "crossings",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "submodules@1"
+    },
+    "tree": {},
+    "submodules": {},
+    "problems": {},
+    "crossings": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
