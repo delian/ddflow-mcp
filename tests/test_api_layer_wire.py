@@ -23,6 +23,32 @@ from conftest import run_cli
 
 from ddflow.surfaces.mcp import TOOLS
 
+#: How far apart the CLI's and the MCP call's readings of one clock age may be (seconds):
+#: they run one after the other, so a loaded host gives seconds, never minutes.
+MAX_AGE_SKEW_S = 60
+
+#: doctor's uncommitted-shard note: "... shard(s) not committed (agent-x (2s)): ...".
+_SHARD_AGE = re.compile(r"(shard\(s\) not committed \(\S+ \()(\d+)s\)")
+
+
+def _same_document(tool: str, cli_out: str, text: str) -> None:
+    """The CLI's and the MCP call's text are one document. `run_cli` strips nothing, so the
+    only permitted difference is the trailing newline and ONE clock reading, the shard age,
+    which the two calls read seconds apart: that phrase is masked and its two ages must
+    still be within `MAX_AGE_SKEW_S`, so a wrong age is still caught."""
+    ages = [[int(m.group(2)) for m in _SHARD_AGE.finditer(t)] for t in (cli_out, text)]
+    assert len(ages[0]) == len(ages[1]) and all(
+        abs(a - b) <= MAX_AGE_SKEW_S for a, b in zip(*ages, strict=True)
+    ), f"{tool}: shard ages {ages[0]} vs {ages[1]} differ by more than {MAX_AGE_SKEW_S}s"
+
+    def mask(doc: str) -> str:
+        return _SHARD_AGE.sub(r"\g<1>Ns)", doc.rstrip("\n"))
+
+    assert mask(text) == mask(cli_out), (
+        f"{tool}: the two surfaces render different documents\n"
+        f"CLI: {cli_out[:300]!r}\nMCP: {text[:300]!r}"
+    )
+
 
 @pytest.mark.parametrize("tool", sorted(MIGRATED_WIRE_SHAPES))
 def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
@@ -126,15 +152,9 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     text = reply["result"]["content"][0]["text"]
 
     if tool in TEXT_BODIED:
-        # Document against document. `run_cli` strips nothing, so the only permitted
-        # difference is the trailing newline `print` adds.
-        # A shard's age ("(2s)", doctor's uncommitted-shard note) is read from the clock, and
-        # the CLI and the MCP call run seconds apart on a loaded host: it is not content.
-        aged = re.compile(r"\(\d+s\)")
-        assert aged.sub("(Ns)", text.rstrip("\n")) == aged.sub("(Ns)", cli_out.rstrip("\n")), (
-            f"{tool}: the two surfaces render different documents\n"
-            f"CLI: {cli_out[:300]!r}\nMCP: {text[:300]!r}"
-        )
+        # Document against document: the trailing newline `print` adds and one bounded clock
+        # reading (doctor's shard age) are the only permitted differences.
+        _same_document(tool, cli_out, text)
         assert text.strip(), f"{tool} returned an empty document"
         return
 
