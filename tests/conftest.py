@@ -42,8 +42,14 @@ def dedupe_sys_path(path: list[str]) -> int:
     return dropped
 
 
+COLLECTED_SYS_PATH: list[str] = []
+"""A copy of ``sys.path`` taken right after collection deduped it. Tests that run later may
+insert repo directories again, so a test cannot judge the live path; it judges this snapshot."""
+
+
 def pytest_collection_finish(session: pytest.Session) -> None:
     dedupe_sys_path(sys.path)
+    COLLECTED_SYS_PATH[:] = sys.path
 
 
 @pytest.fixture(autouse=True)
