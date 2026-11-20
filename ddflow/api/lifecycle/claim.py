@@ -34,7 +34,7 @@ from ...services.leaseclock import localize
 from .._base import _load
 from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
-from ._claim_helpers import _apply_port, _bind_tree, _Bound
+from ._claim_helpers import _apply_port, _bind_tree, _Bound, _undo_claim
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
 from .claim_submodules import _claim_warnings, _tree_check
