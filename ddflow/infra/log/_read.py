@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import contextvars
+import functools
 import itertools
 import json
 import marshal
@@ -47,6 +49,52 @@ from ._parse import (
     _sorted_unique,
 )
 from ._skew import running_version
+
+#: The merged answer of one `read_all`, valid only inside `read_memo()`: (dir, snapshot flag)
+#: -> (signature of every live shard, events, skipped lines). None outside any scope.
+_READ_MEMO: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "ddflow_read_memo", default=None
+)
+
+
+@contextlib.contextmanager
+def read_memo() -> Iterator[None]:
+    """Within it, `read_all` of an unchanged log returns the earlier merge instead of
+    re-reading every shard: one read command (`brief`, `status`) asks the log several times
+    (load, projection, health, progress, contests) and each used to re-hash and re-merge
+    all of it. Honest, not assumed: a call re-stats every shard and re-reads when any
+    shard's size, mtime or inode differs from what the memo was made on, so an append
+    (this process's or another's) is never missed. Gone when the scope exits."""
+    if _READ_MEMO.get() is not None:  # nested: the outer scope's memo keeps serving
+        yield
+        return
+    token = _READ_MEMO.set({})
+    try:
+        yield
+    finally:
+        _READ_MEMO.reset(token)
+
+
+def reads_once(fn):
+    """Decorator: `fn` runs inside `read_memo()` (signature and docstring kept)."""
+
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with read_memo():
+            return fn(*args, **kwargs)
+
+    return inner
+
+
+def _signature(live: list[Path]) -> tuple | None:
+    sig = []
+    for p in live:
+        try:
+            st = p.stat()
+        except OSError:
+            return None
+        sig.append((p.name, st.st_size, st.st_mtime_ns, st.st_ino))
+    return tuple(sig)
 
 
 class _ReadMixin:
@@ -420,13 +468,28 @@ class _ReadMixin:
         self.skipped_lines = 0
         self._discard_disabled_snapshots()
         live = self.shards()
+        memo = _READ_MEMO.get()
+        sig = _signature(live) if memo is not None else None
+        if sig is not None:
+            hit = memo.get((self.dir, snapshot))
+            if hit is not None and hit[0] == sig:
+                self.skipped_lines = hit[2]
+                return list(hit[1])
+        events = self._read_all_uncached(live, snapshot)
+        if sig is not None:
+            memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
+            return list(events)
+        return events
+
+    def _read_all_uncached(self, live: list[Path], snapshot: bool) -> list[Event]:
         # A deleted shard's entry would otherwise live for the process lifetime: nothing
         # visits a path `shards()` no longer returns, so `_read_delta` never sees it. That
         # is a slow leak, and it is also a trap -- `rm -rf .ddflow && ddflow init` under a
         # running server can land a NEW shard on the SAME path, and the digest check would
         # then be the only thing standing between it and the old events.
         if self.log_cfg.reuse_parsed:
-            for gone in [p for p in _PARSE_CACHE if p.parent == self.dir and p not in live]:
+            alive = set(live)
+            for gone in [p for p in _PARSE_CACHE if p.parent == self.dir and p not in alive]:
                 del _PARSE_CACHE[gone]
         deltas: list[tuple[Path, _Delta]] = []
         for p in live:

@@ -229,6 +229,8 @@ from ._parse import (
 )
 from ._read import _last_line as _last_line
 from ._read import _ReadMixin as _ReadMixin
+from ._read import read_memo as read_memo
+from ._read import reads_once as reads_once
 from ._skew import (
     _SKEW_WARNED as _SKEW_WARNED,
 )
@@ -284,5 +286,7 @@ __all__ = [
     "canonical",
     "clear_parse_cache",
     "default_agent_id",
+    "read_memo",
+    "reads_once",
     "utcnow",
 ]

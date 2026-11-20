@@ -117,6 +117,19 @@ Measured, one appended event, `tests/bench_log_read.py`: 20,000 events 14.8 ms t
 100,000 events 75.9 ms to 19.5 ms. What remains is reading and hashing the log's bytes,
 which is the price of verifying them and is linear in the log.
 
+**One read per command, and no quadratic scans (B7d27cdbbcf).** `ddflow brief` and
+`ddflow status` ask the log several times (load, index, health, progress, contests), and on a
+216,000-event, 2,000-shard log each ask re-read every shard. Every CLI command, and the
+`brief` and `status` operations themselves, now run inside `read_memo()`: a repeat
+`read_all` re-stats every shard and returns the earlier merge only when no shard's size,
+mtime or inode changed, so an append by this process or another is never missed; the memo
+is gone when the command ends. The parse cache's ceiling check and the stale-shard sweep were
+quadratic in the number of shards; they are now constant and linear. The glob overlap test
+the scheduler repeats pairwise is memoised (bounded, pure). Measured on this repository:
+`brief` 45-69 s to 15-18 s, `status` 15 s to 13 s; what remains is one parse of the log
+(`max_cached_events` is below this log's size, so no process keeps it), two folds and the
+scheduler's pass.
+
 **A one-shot CLI call no longer parses everything (B166).** Once a log has 5,000+ events,
 `read_all` writes a snapshot of the parsed events and their merged order to
 `.ddflow/local/read-snapshot.bin` (machine-local, git-ignored, never merged). A later
