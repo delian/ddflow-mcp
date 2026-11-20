@@ -16,6 +16,9 @@ this without special support:
   that is the difference between a blocked agent and a re-ordered one.
 """
 
+# the names imported below are read as `cli.X` by the parsers and tests (tests/test_foreign_worktree_import.py, tests/test_update_edit_parity.py)
+# ruff: noqa: F401
+
 from __future__ import annotations
 
 import argparse
@@ -24,22 +27,33 @@ import sys
 from pathlib import Path
 
 from ..api import cap_blas_threads
+from ..api import items as A_ITEMS
+from ..api import loops as _loops
+from ..api import progress as _progress
+from ..api import surf_setup as SS
 from ..api.cmdlog import cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.refs import provide_upgrade_vocabulary
 from ..api.waves_auto import scope_of
 from ..config_sections._layers import tolerating_conflicts
+from ..core import clock
+from ..core import progress as PR
+from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
-from .cli_pipe import PIPE_CLOSED, run_quietly  # noqa: F401
+from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
+from .cli_pipe import PIPE_CLOSED, run_quietly
 from .context import (
+    FAIL,
     NOTHING,
     OK,
     REFUSED,
     Ctx,
+    _require_item,
 )
+from .declared.queue import item_edit
 from .exemptions import COVERING_TOOLS, ROUTED_PATHS
 from .parsers import REGISTER_ORDER
-from .parsers._common import GLOBS_HELP, _Globs, _positive_int  # noqa: F401
+from .parsers._common import GLOBS_HELP, _Globs, _positive_int
 from .registry import (
     Notices,
     SuggestingParser,
@@ -55,6 +69,7 @@ from .render import (
     set_command,
 )
 from .tools import TOOLS, families
+from .update_message import update_message
 from .vocabulary import provide
 
 

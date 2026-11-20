@@ -17,21 +17,38 @@ representable by making a phase's task depend on another's, and the extra level 
 more in bookkeeping than it buys.
 """
 
+# the handler and event names imported below are re-exported on purpose: `from ddflow.core.model import ...` keeps working (tests/test_model_layout.py)
+# ruff: noqa: F401
+
 from __future__ import annotations
 
 from collections.abc import Callable
 
 from .events import (
+    CAPABILITIES_KIND,
     OLDER_MARK,
+    REPAIR_APPLIED_KIND,
     SCHEMA_VERSION,
+    SEEN_KIND,
+    SKEW_OVERRIDDEN_KIND,
+    UPGRADE_APPLIED_KIND,
     Event,
-    changelog_of,  # noqa: F401  -- re-exported: model.py imported it before the split
-    version_key,  # noqa: F401  -- re-exported: model.py imported it before the split
+    changelog_of,
+    version_key,
 )
-from .handlers._common import (  # noqa: F401
+from .handlers._common import (
     _item,
 )
-from .handlers.flow import (  # noqa: F401
+from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
+from .handlers.approvals import APPROVAL_HANDLERS
+from .handlers.batch import BATCH_HANDLERS
+from .handlers.defs import DEF_HANDLERS
+from .handlers.exports import (
+    _h_export_acknowledged,
+    _h_export_disabled,
+    _h_export_enabled,
+)
+from .handlers.flow import (
     _PR_FIELDS,
     _h_back_merge_recorded,
     _h_branch_synced,
@@ -55,7 +72,7 @@ from .handlers.flow import (  # noqa: F401
     _h_worktree_removed,
     _pr,
 )
-from .handlers.gates import (  # noqa: F401
+from .handlers.gates import (
     _count_recording,
     _h_cadence,
     _h_gate,
@@ -64,7 +81,8 @@ from .handlers.gates import (  # noqa: F401
     _h_reviewer_approved,
     _h_reviewer_configured,
 )
-from .handlers.items import (  # noqa: F401
+from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
+from .handlers.items import (
     _apply_definition,
     _definition,
     _h_added,
@@ -76,7 +94,7 @@ from .handlers.items import (  # noqa: F401
     _h_updated,
     _safe_parent,
 )
-from .handlers.jobs import (  # noqa: F401
+from .handlers.jobs import (
     SCHEDULE_FIELDS,
     TRIGGER_FIRES_KEPT,
     TRIGGER_RUNS_KEPT,
@@ -92,7 +110,24 @@ from .handlers.jobs import (  # noqa: F401
     _h_trigger_suppressed,
     _schedule_with,
 )
-from .handlers.leases import (  # noqa: F401
+from .handlers.knowledge import (
+    _h_bug_fixed,
+    _h_bug_found,
+    _h_bug_invalid,
+    _h_bug_reopened,
+    _h_bug_reported_upstream,
+    _h_bug_tagged,
+    _h_decision,
+    _h_decision_superseded,
+    _h_lesson,
+    _h_memory,
+    _h_memory_forgotten,
+    _h_memory_redacted,
+    _h_research,
+)
+from .handlers.lane import LANE_HANDLERS
+from .handlers.lanerelease import LANERELEASE_HANDLERS
+from .handlers.leases import (
     _displace,
     _h_lease_acquired,
     _h_lease_gone,
@@ -108,7 +143,7 @@ from .handlers.leases import (  # noqa: F401
     _widen,
     _withdraw_claim,
 )
-from .handlers.links import (  # noqa: F401
+from .handlers.links import (
     _h_link_recorded,
     _h_record_extended,
     _link,
@@ -116,7 +151,10 @@ from .handlers.links import (  # noqa: F401
     _links,
     link_targets,
 )
-from .handlers.sessions import (  # noqa: F401
+from .handlers.pausing import PAUSE_HANDLERS
+from .handlers.probe import PROBE_HANDLERS
+from .handlers.record_update import UPDATE_HANDLERS
+from .handlers.sessions import (
     CI_RESULTS_KEPT,
     _h_ci_result,
     _h_ddflow_capabilities,
@@ -130,11 +168,15 @@ from .handlers.sessions import (  # noqa: F401
     _h_upgrade_applied,
     _session,
 )
+from .handlers.suggestions import SUGGESTION_HANDLERS
+from .handlers.tokens import TOKEN_HANDLERS
+from .handlers.waiting import WAITING_HANDLERS
+from .handlers.wake import WAKE_HANDLERS
 from .model_handlers import HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
-from .records import (  # noqa: F401
+from .records import (
     ABANDONED,
     ADD_RELATIONS,
     BLOCKED,
