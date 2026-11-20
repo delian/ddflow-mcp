@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from posixpath import normpath
 
 from ..api import items as A_ITEMS
 from ..api import loops as _loops
@@ -36,8 +37,8 @@ def cmd_item_update(a, c: Ctx) -> int:
             {
                 **vars(a),
                 # Relative to where the caller stands, like any path typed in a shell.
-                # An empty value stays empty, for the api to refuse: Path("") is the cwd.
-                "worktree": a.worktree and str(Path(a.worktree).absolute()),
+                # An empty value stays empty, for the api to refuse: normpath of "" is the cwd.
+                "worktree": a.worktree and normpath(Path.cwd() / a.worktree),
             }
         ),
         agent=c.requested_agent,
