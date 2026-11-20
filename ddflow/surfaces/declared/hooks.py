@@ -224,7 +224,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("help",),
         tool="ddflow_help",
         summary="what ddflow is, what it can do, and the workflow (try: ddflow help workflow)",
-        description="What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the other descriptions explain one tool each and the connection instructions describe THIS repository; neither answers 'how am I meant to work here'. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
+        description="What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the tool descriptions explain one tool each and the connection instructions describe THIS repository; neither says how to work here. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
         params=(
             Param(
                 "topic",
@@ -272,7 +272,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor: what each agent gets, at which fallback level, and what is broken; harness_facts: every descriptor value and control-plane fact with status, source, tool version and date (read-only); harness_add (skeleton into .ddflow/local/harnesses), harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it); model_show: a catalog row with provenance; model_list: the catalog's models and routes (family filter); model_resolve: what harness + route (+ model) mean, with price, window, tool_call status, key name presence and the provider block shape, each fact with its source and date.",
+                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor (what each agent gets and what is broken), harness_facts (every descriptor value and control-plane fact, with source and date; read-only), harness_add, harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it), model_show (a catalog row), model_list (models and routes; family filter) or model_resolve (what harness + route (+ model) mean: price, window, tool_call status, key presence).",
             ),
             Param(
                 "harness",
