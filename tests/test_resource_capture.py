@@ -73,7 +73,10 @@ def test_measure_prefers_wait4_then_delta_then_unavailable(monkeypatch):
 
 @posix_only
 def test_real_child_that_allocates_and_burns_cpu_is_measured():
-    r = P.run_shell(f"{_PY} -c '{_BURN}'", timeout_s=60)
+    # Sized past this process's own peak: a number at or below what a spawn inherits is
+    # unknown by design, and a suite worker's peak is far above a fixed 150 MB.
+    burn = _BURN.replace("150 * 1024 * 1024", f"({_self_peak_kb() // 1024} + 150) * 1024 * 1024")
+    r = P.run_shell(f"{_PY} -c '{burn}'", timeout_s=60)
     assert r.ok, r.err
     res = r.resources
     assert res is not None and res.source == "wait4"
