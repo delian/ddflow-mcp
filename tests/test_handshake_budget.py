@@ -56,11 +56,10 @@ def test_a_project_template_that_renders_the_counts_gets_a_bounded_scan(adopted,
     assert "scan view=None" not in calls and "scan view=False" not in calls
 
 
-def test_the_initialize_request_itself_runs_no_queue_scan(adopted, monkeypatch):
+def _initialize(repo):
     from ddflow.surfaces.mcp import Server
 
-    calls = _spy(monkeypatch)
-    reply = Server(adopted).handle(
+    return Server(repo).handle(
         {
             "jsonrpc": "2.0",
             "id": 1,
@@ -68,5 +67,20 @@ def test_the_initialize_request_itself_runs_no_queue_scan(adopted, monkeypatch):
             "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {}},
         }
     )
-    assert "instructions" in reply["result"]
+
+
+def test_the_initialize_request_itself_runs_no_queue_scan(adopted, monkeypatch):
+    calls = _spy(monkeypatch)
+    assert "instructions" in _initialize(adopted)["result"]
     assert calls == []
+
+
+def test_the_initialize_request_reaches_the_spies_for_a_counting_template(adopted, monkeypatch):
+    """The canary of the test above: the same request, a template that renders the counts,
+    must fire the spies -- so `calls == []` there is a measurement, not a dead patch."""
+    prompts = adopted / ".ddflow" / "prompts"
+    prompts.mkdir(parents=True, exist_ok=True)
+    (prompts / "mcp_instructions.md").write_text("{{ recoverable }} {{ loops }}\n", encoding="utf-8")
+    calls = _spy(monkeypatch)
+    _initialize(adopted)
+    assert "scan view=True" in calls and "detect" in calls
