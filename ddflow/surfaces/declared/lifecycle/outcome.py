@@ -318,7 +318,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (bound to this exact merge, single-use, not spent by a refused call).",
+                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use).",
                 cli_help="an agent: 'request' files an approval request for forcing this merge (the operator answers in chat), then the approval id",
                 default="",
             ),

@@ -5,6 +5,7 @@ Split from tests/test_api_layer.py (rule r-small-files); helpers live in api_lay
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -127,7 +128,10 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     if tool in TEXT_BODIED:
         # Document against document. `run_cli` strips nothing, so the only permitted
         # difference is the trailing newline `print` adds.
-        assert text.rstrip("\n") == cli_out.rstrip("\n"), (
+        # A shard's age ("(2s)", doctor's uncommitted-shard note) is read from the clock, and
+        # the CLI and the MCP call run seconds apart on a loaded host: it is not content.
+        aged = re.compile(r"\(\d+s\)")
+        assert aged.sub("(Ns)", text.rstrip("\n")) == aged.sub("(Ns)", cli_out.rstrip("\n")), (
             f"{tool}: the two surfaces render different documents\n"
             f"CLI: {cli_out[:300]!r}\nMCP: {text[:300]!r}"
         )
