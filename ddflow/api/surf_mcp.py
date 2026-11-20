@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -131,6 +132,23 @@ def instructions_template(repo: Path) -> str:
     """The UNRENDERED `mcp_instructions` template (override or shipped): what the interface
     digest fingerprints, so the per-session variables of the rendered text do not move it."""
     return P.resolve("mcp_instructions", repo).text
+
+
+_QUEUE_VARS = re.compile(
+    r"\b(?:recoverable|loops|ready|running|blocked|open_bugs|queue_is_empty|imported_\w+)\b"
+)
+_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
+
+
+def instructions_use_queue(repo: Path) -> bool:
+    """Does the resolved `mcp_instructions` template (override or shipped) render any of the
+    queue counts `fill_queue` computes? Names inside `{# #}` comments do not count: the
+    shipped charter documents them there and renders none (Bdd0dbf56e8)."""
+    try:
+        text = _JINJA_COMMENT.sub("", P.resolve("mcp_instructions", repo).text)
+    except P.TemplateError:  # cannot tell which: the full block, never a silent zero
+        return True
+    return bool(_QUEUE_VARS.search(text))
 
 
 def instructions_override(repo: Path) -> str:
@@ -265,11 +283,13 @@ def _recoverable(log: EventLog, cfg: Config, repo: Path, st: State | None = None
     """Trees that may hold work: one per tree (path compared after `normpath`), not per
     item, and never a tree measured clean (B904edd649c). One that could not be measured
     (None) counts: `recover` says to treat it as containing work until someone has looked.
-    A record with no tree is not a tree and is not counted."""
+    A record with no tree is not a tree and is not counted. The read-only bounded view
+    (`lease.scan_view_trees_max`): this runs inside a handshake, which must not spend a git
+    process per tree."""
     return len(
         {
             os.path.normpath(r.worktree)
-            for r in L.scan(log, cfg, repo, state=st)
+            for r in L.scan(log, cfg, repo, state=st, view=True)
             if r.worktree and r.salvageable is not False
         }
     )
