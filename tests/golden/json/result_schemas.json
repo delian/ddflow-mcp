@@ -1614,28 +1614,9 @@
  "ddflow_decision_show": {
   "command": "decision_show",
   "schema": "decision_show@1",
-  "shape": "object",
-  "payload": [
-   "decision",
-   "corrections"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "decision_show@1"
-    },
-    "decision": {},
-    "corrections": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "nested",
+  "payload": "decision",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_prompts": {
@@ -3174,30 +3155,9 @@
  "ddflow_lesson_show": {
   "command": "lesson_show",
   "schema": "lesson_show@1",
-  "shape": "object",
-  "payload": [
-   "id",
-   "lesson",
-   "corrections"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "lesson_show@1"
-    },
-    "id": {},
-    "lesson": {},
-    "corrections": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "nested",
+  "payload": "lesson",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_pause": {
