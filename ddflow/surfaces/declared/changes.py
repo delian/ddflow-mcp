@@ -37,12 +37,12 @@ COMMANDS: tuple[Command, ...] = (
         cli=CliPolicy(shown=(O.OK, O.FAIL)),
         flag_exempt=dict.fromkeys(
             ("--mine", "--others", "--ack", "--weakening", "--kind", "--limit"),
-            "CLI flag; over MCP use op (mine|others|weakening|ack); kind and limit are CLI only",
+            "CLI flag; over MCP use which (mine|others|weakening|ack); kind and limit are CLI only",
         ),
         params=(
             Param("since", help="Changed at/after this ISO date.", default=""),
             Param("kind", cli_only=True, help="Kinds.", default=""),
-            Param("op", mcp_only=True, help="mine|others|weakening|ack."),
+            Param("which", mcp_only=True, help="mine|others|weakening|ack."),
             Param("mine", type="boolean", cli_only=True, help="Only my own changes."),
             Param("others", type="boolean", cli_only=True, help="Only other readers' changes."),
             Param("all", type="boolean", help="All."),

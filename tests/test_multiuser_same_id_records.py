@@ -70,7 +70,7 @@ def test_rival_decisions_are_contested_not_mixed(repo):
 
     # no field of one definition appears on the other
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     rivals = {d["agent"]: d["data"] for d in shown["contested"]}
     assert rivals["alice"].get("context") == "ALICE-CONTEXT"
     assert not rivals["bob"].get("context")
@@ -99,7 +99,7 @@ def test_resolve_settles_a_decision_contest(repo):
     code, out, err = run_cli(repo, "resolve", "D-x", "--keep", "bob")
     assert code == 0, out + err
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     assert not shown.get("contested")
     assert shown["title"] == "use postgres" and not shown["context"]
     assert run_cli(repo, "doctor")[0] == 0
@@ -116,7 +116,7 @@ def test_identical_readd_and_same_agent_rerecord_are_not_contests(repo):
     _rivals(repo, add)
     _add_decision(repo, "alice", "use sqlite", "Use sqlite, revised")  # a revision
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     assert not shown.get("contested")
     assert run_cli(repo, "doctor")[0] == 0
 
@@ -164,7 +164,7 @@ def test_revision_by_the_kept_author_after_a_settlement_is_not_a_contest(repo):
     assert run_cli(repo, "resolve", "D-x", "--keep", "bob")[0] == 0
     _add_decision(repo, "bob", "use postgres", "Use postgres 16")
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     assert not shown.get("contested")
     assert shown["decision"] == "Use postgres 16"
     assert run_cli(repo, "doctor")[0] == 0
@@ -177,7 +177,7 @@ def test_revision_by_either_author_of_an_agreed_definition_is_not_a_contest(repo
     _rivals(repo, add)
     _add_decision(repo, "bob", "use sqlite", "Use sqlite 3")
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     assert not shown.get("contested")
     assert shown["decision"] == "Use sqlite 3"
     assert run_cli(repo, "doctor")[0] == 0
@@ -188,7 +188,7 @@ def test_rivals_that_converge_are_no_longer_a_contest(repo):
     assert run_cli(repo, "doctor")[0] == 1
     _add_decision(repo, "bob", "use sqlite", "Use sqlite", context="ALICE-CONTEXT")
     _code, out, _ = run_cli(repo, "--json", "decision", "show", "D-x")
-    shown = json.loads(out)["decision"]
+    shown = json.loads(out)
     assert not shown.get("contested")
     assert shown["title"] == "use sqlite"
     assert run_cli(repo, "doctor")[0] == 0
