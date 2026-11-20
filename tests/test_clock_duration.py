@@ -124,7 +124,9 @@ def test_a_wait_longer_than_the_cap_is_shortened_and_says_so(repo, monkeypatch):
     blocked = {"status": "blocked", "why": "x", "ready": [], "waiting_on": [], "blocked": []}
     from ddflow.api.lifecycle import wait_judge as WJ
 
-    monkeypatch.setattr(WJ, "_judge_wait", lambda *a, **k: blocked)  # the judgement moved out of wait.py
+    monkeypatch.setattr(
+        WJ, "_judge_wait", lambda *a, **k: blocked
+    )  # the judgement moved out of wait.py
     monkeypatch.setattr(W.time, "monotonic", tick)
     monkeypatch.setattr(W.time, "sleep", lambda _s: None)
     out = W.wait(repo, item="", timeout_s=10**6, poll_s=1, on_progress=seen.append)

@@ -22,28 +22,14 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .events import (
-    CAPABILITIES_KIND,
     OLDER_MARK,
-    REPAIR_APPLIED_KIND,
     SCHEMA_VERSION,
-    SEEN_KIND,
-    SKEW_OVERRIDDEN_KIND,
-    UPGRADE_APPLIED_KIND,
     Event,
     changelog_of,  # noqa: F401  -- re-exported: model.py imported it before the split
     version_key,  # noqa: F401  -- re-exported: model.py imported it before the split
 )
 from .handlers._common import (  # noqa: F401
     _item,
-)
-from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
-from .handlers.approvals import APPROVAL_HANDLERS
-from .handlers.batch import BATCH_HANDLERS
-from .handlers.defs import DEF_HANDLERS
-from .handlers.exports import (
-    _h_export_acknowledged,
-    _h_export_disabled,
-    _h_export_enabled,
 )
 from .handlers.flow import (  # noqa: F401
     _PR_FIELDS,
@@ -78,7 +64,6 @@ from .handlers.gates import (  # noqa: F401
     _h_reviewer_approved,
     _h_reviewer_configured,
 )
-from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
 from .handlers.items import (  # noqa: F401
     _apply_definition,
     _definition,
@@ -107,23 +92,6 @@ from .handlers.jobs import (  # noqa: F401
     _h_trigger_suppressed,
     _schedule_with,
 )
-from .handlers.knowledge import (
-    _h_bug_fixed,
-    _h_bug_found,
-    _h_bug_invalid,
-    _h_bug_reopened,
-    _h_bug_reported_upstream,
-    _h_bug_tagged,
-    _h_decision,
-    _h_decision_superseded,
-    _h_lesson,
-    _h_memory,
-    _h_memory_forgotten,
-    _h_memory_redacted,
-    _h_research,
-)
-from .handlers.lane import LANE_HANDLERS
-from .handlers.lanerelease import LANERELEASE_HANDLERS
 from .handlers.leases import (  # noqa: F401
     _displace,
     _h_lease_acquired,
@@ -148,9 +116,6 @@ from .handlers.links import (  # noqa: F401
     _links,
     link_targets,
 )
-from .handlers.pausing import PAUSE_HANDLERS
-from .handlers.probe import PROBE_HANDLERS
-from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.sessions import (  # noqa: F401
     CI_RESULTS_KEPT,
     _h_ci_result,
@@ -165,10 +130,7 @@ from .handlers.sessions import (  # noqa: F401
     _h_upgrade_applied,
     _session,
 )
-from .handlers.suggestions import SUGGESTION_HANDLERS
-from .handlers.tokens import TOKEN_HANDLERS
-from .handlers.waiting import WAITING_HANDLERS
-from .handlers.wake import WAKE_HANDLERS
+from .model_handlers import HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
@@ -210,9 +172,6 @@ from .records import (  # noqa: F401
     work_kind,
 )
 from .upcasters import NewerPayload, upcast
-
-from .model_handlers import HANDLERS
-
 
 
 def known_kinds() -> frozenset[str]:
