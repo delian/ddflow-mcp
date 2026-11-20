@@ -117,3 +117,5 @@ def test_the_parse_cache_total_survives_every_dict_mutator():
     assert c.total == 9
     c.popitem()
     assert c.total == 5
+    with pytest.raises(KeyError):
+        P._ParseCache().popitem()

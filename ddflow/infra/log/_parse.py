@@ -165,6 +165,8 @@ class _ParseCache(dict):
         return super().__getitem__(key)
 
     def popitem(self):
+        if not self:
+            raise KeyError("popitem(): dictionary is empty")
         key = next(reversed(self))
         return key, self.pop(key)
 
