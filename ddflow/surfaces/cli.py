@@ -67,7 +67,16 @@ from .render import (
 from .tools import TOOLS, families
 from .update_message import update_message
 from .vocabulary import provide
-from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_mcp, cmd_progress
+from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
+
+
+def cmd_mcp(a, c: Ctx) -> int:
+    from ..surfaces.mcp import serve  # deferred: the MCP engine loads only for `ddflow mcp`
+
+    # The caller's own start (--repo, DDFLOW_REPO or cwd), as ddflow-mcp passes it: without it every
+    # called_from-aware tool treats the caller as standing in the primary (Bc1fe69741f).
+    serve(c.repo, called_from=c._start)
+    return OK
 
 
 class _PrintVersion(argparse.Action):

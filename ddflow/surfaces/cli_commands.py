@@ -9,8 +9,8 @@ and every other call site are unchanged.
 
 from __future__ import annotations
 
-import os
 import sys
+from pathlib import Path
 
 from ..api import items as A_ITEMS
 from ..api import loops as _loops
@@ -36,8 +36,8 @@ def cmd_item_update(a, c: Ctx) -> int:
             {
                 **vars(a),
                 # Relative to where the caller stands, like any path typed in a shell.
-                # An empty value stays empty, for the api to refuse: abspath("") is the cwd.
-                "worktree": a.worktree and os.path.abspath(a.worktree),
+                # An empty value stays empty, for the api to refuse: Path("") is the cwd.
+                "worktree": a.worktree and str(Path(a.worktree).absolute()),
             }
         ),
         agent=c.requested_agent,
@@ -168,11 +168,3 @@ def cmd_loops(a, c: Ctx) -> int:
     )
     return out.exit
 
-
-def cmd_mcp(a, c: Ctx) -> int:
-    from ..surfaces.mcp import serve  # deferred: the MCP engine loads only for `ddflow mcp`
-
-    # The caller's own start (--repo, DDFLOW_REPO or cwd), as ddflow-mcp passes it: without it every
-    # called_from-aware tool treats the caller as standing in the primary (Bc1fe69741f).
-    serve(c.repo, called_from=c._start)
-    return OK

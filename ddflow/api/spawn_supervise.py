@@ -23,6 +23,7 @@ from typing import Any
 
 from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core import outcome as O
 from ..services import jobs as J
 from ..services import modelreg
 from ..services.lane_driver import Result
@@ -37,7 +38,6 @@ from ._base import _load
 from .lifecycle.heartbeat import release
 from .model_cmds import LOCAL
 
-EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 ARGS = 2  #: <repo> <lane>
 #: How long after the stream ends the supervisor waits for the agent's own exit before stopping it.
 EXIT_POLL_S = 0.1
@@ -95,7 +95,7 @@ def _fail(repo: Path, e: REG.Entry, log: Any, cfg: Any, signal_name: str, why: s
     REG.update(repo, e.lane, state=REG.FAILED, detail=why, ended_at=CLOCK.wall())
     release(repo, e.item, note=f"spawn {e.lane} did not start: {why}", agent=e.holder or e.lane)
     sys.stderr.write(f"spawn: lane {e.lane} did not start: {why}\n")
-    return EXIT_FAILED
+    return O.FAIL
 
 
 def _stop_if_running(driver: Any, handle: Any, cfg: Any) -> None:
@@ -122,7 +122,7 @@ def supervise(repo: Path, lane: str) -> int:
     e = REG.read(repo, lane)
     if e is None:
         sys.stderr.write(f"spawn: no registry entry for lane {lane!r}\n")
-        return EXIT_FAILED
+        return O.FAIL
     log, cfg, st = _load(repo, e.holder or lane)
     templates, _ = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(e.template)
@@ -213,14 +213,14 @@ def supervise(repo: Path, lane: str) -> int:
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
-    return EXIT_OK
+    return O.OK
 
 
 def main(argv: list[str] | None = None) -> int:
     a = sys.argv[1:] if argv is None else argv
     if len(a) != ARGS:
         sys.stderr.write("usage: python -m ddflow.api.spawn_supervise <repo> <lane>\n")
-        return EXIT_USAGE
+        return O.NOTHING
     return supervise(Path(a[0]), a[1])
 
 

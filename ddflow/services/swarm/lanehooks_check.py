@@ -163,7 +163,8 @@ def _acquire(
     if not new:
         return 0, ""
     try:
-        acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
+        cfg = Config.load(repo)
+        acquire_files(EventLog(repo, log_cfg=cfg.log), cfg, item_id, agent, new)
     except LeaseError as why:
         return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
     except _DATA_ERRORS:  # a hook fails open: a crash never blocks the agent
