@@ -167,4 +167,3 @@ def cmd_loops(a, c: Ctx) -> int:
         f"\n{out.reason}. Thresholds are [loops] knobs; `ddflow config --explain --filter loops`."
     )
     return out.exit
-

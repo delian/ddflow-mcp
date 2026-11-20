@@ -1,3 +1,4 @@
+# ruff: noqa: F811  -- `conn` is the fixture imported from the harness module, used as a test argument
 """SU-shim, continued: finding the project, the fallback and the real worker, and the review-finding
 regressions (split out of `test_mcp_soft_shim.py`, r-small-files). Same fixture workers."""
 
