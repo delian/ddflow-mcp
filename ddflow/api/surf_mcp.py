@@ -285,7 +285,8 @@ def _recoverable(log: EventLog, cfg: Config, repo: Path, st: State | None = None
     (None) counts: `recover` says to treat it as containing work until someone has looked.
     A record with no tree is not a tree and is not counted. The read-only bounded view
     (`lease.scan_view_trees_max`): this runs inside a handshake, which must not spend a git
-    process per tree."""
+    process per tree. Past the cap a tree is unmeasured (unknown), and unknown counts as work,
+    so the number is an upper bound, never an undercount."""
     return len(
         {
             os.path.normpath(r.worktree)

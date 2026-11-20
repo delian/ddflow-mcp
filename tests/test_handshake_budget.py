@@ -51,5 +51,22 @@ def test_a_project_template_that_renders_the_counts_gets_a_bounded_scan(adopted,
     (prompts / "mcp_instructions.md").write_text(tpl.read_text(encoding="utf-8"), encoding="utf-8")
     calls = _spy(monkeypatch)
     _instructions(adopted)
+    assert "plan" in calls and "detect" in calls  # canary: the spies are on the real path
     assert "scan view=True" in calls
     assert "scan view=None" not in calls and "scan view=False" not in calls
+
+
+def test_the_initialize_request_itself_runs_no_queue_scan(adopted, monkeypatch):
+    from ddflow.surfaces.mcp import Server
+
+    calls = _spy(monkeypatch)
+    reply = Server(adopted).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {}},
+        }
+    )
+    assert "instructions" in reply["result"]
+    assert calls == []
