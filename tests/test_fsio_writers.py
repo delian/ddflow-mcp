@@ -76,7 +76,9 @@ def test_the_flow_ring_rewrite_keeps_its_mode_and_leaves_no_temp(tmp_path):
     assert ring.read_text() == '{"at": 2}\n'
     assert stat.S_IMODE(ring.stat().st_mode) == 0o640
     FS._replace(tmp_path / "fresh.jsonl", "x\n")
-    assert stat.S_IMODE((tmp_path / "fresh.jsonl").stat().st_mode) == 0o644
+    # A new ring is owner-only (ff55edac23 tightened it from 0644 on a code-scanning alert:
+    # the ring is private runtime state), whatever the umask.
+    assert stat.S_IMODE((tmp_path / "fresh.jsonl").stat().st_mode) == 0o600
     assert _tmp_leftovers(tmp_path) == []
 
 
