@@ -23,6 +23,7 @@ from typing import Any, NoReturn
 
 from . import proc as _proc
 from . import resources as R
+from .proc_stdin import feed_stdin as _feed_stdin
 
 
 def spawn_stdio(
@@ -471,39 +472,6 @@ def _arm_watcher(w: subprocess.Popen | None, p: subprocess.Popen | None) -> None
                 w.stdin.write(f"{p.pid}\n")
         finally:
             w.stdin.close()
-
-
-def _feed_stdin(p: subprocess.Popen, text: str | bytes) -> None:
-    """Write ``text`` to ``p``'s stdin on a daemon thread, then close it (end of file).
-
-    The pipe is taken off ``p`` so `communicate` leaves it alone (it would close it before
-    the first write, or, resumed, fail to keep writing: B-proc-stdin-resume). The text is
-    encoded HERE, on the caller's thread, so a character the pipe's codec refuses raises to
-    the caller as `communicate(input=)` did, never inside the writer where nobody sees it.
-    Only a broken pipe ends the writer quietly: the child exited, or was killed, before it
-    read everything.
-    """
-    pipe = p.stdin
-    p.stdin = None
-    if pipe is None:
-        return
-    raw = getattr(pipe, "buffer", pipe)
-    data = text
-    if isinstance(text, str):
-        if raw is pipe:  # a binary pipe: what `communicate(input=str)` refused, loudly
-            raise TypeError("run_shell: a str on stdin needs text mode (text=True)")
-        data = text.encode(pipe.encoding, pipe.errors)
-
-    def write() -> None:
-        with contextlib.suppress(OSError):
-            try:
-                raw.write(data)
-                raw.flush()
-            finally:
-                with contextlib.suppress(OSError):
-                    pipe.close()
-
-    threading.Thread(target=write, name="run_shell-stdin", daemon=True).start()
 
 
 def _drain(p: subprocess.Popen) -> tuple[Any, Any]:

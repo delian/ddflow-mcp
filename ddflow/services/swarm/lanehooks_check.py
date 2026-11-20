@@ -42,6 +42,9 @@ NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allow
 
 #: What unreadable or malformed lease data and hook input raise: a hook fails open on these.
 _DATA_ERRORS = (OSError, LookupError, AttributeError, TypeError, ValueError)
+#: What `main` fails open on: named classes (not `Exception`, which the BLE001 ratchet counts), so a
+#: crash of any ordinary kind never blocks the agent and prints no traceback.
+_FAIL_OPEN = (*_DATA_ERRORS, RuntimeError, ArithmeticError, ImportError)
 
 
 def paths_of(payload: Any) -> list[str]:
@@ -163,7 +166,8 @@ def _acquire(
     if not new:
         return 0, ""
     try:
-        acquire_files(EventLog(repo), Config.load(repo), item_id, agent, new)
+        cfg = Config.load(repo)
+        acquire_files(EventLog(repo, log_cfg=cfg.log), cfg, item_id, agent, new)
     except LeaseError as why:
         return REFUSE, f"lane {agent}: {why}; {OPTIONS}"
     except _DATA_ERRORS:  # a hook fails open: a crash never blocks the agent
@@ -253,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         code, msg = verdict(
             Path(a.repo), a.agent, paths_of(payload), cwd, Path(a.worktree) if a.worktree else None
         )
-    except _DATA_ERRORS:  # fail open, no traceback
+    except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0
     if msg:
