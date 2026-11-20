@@ -131,6 +131,8 @@ from ._lock import (
 from ._lock import (
     _still_locked as _still_locked,
 )
+from ._memo import read_memo as read_memo
+from ._memo import reads_once as reads_once
 from ._parse import (
     _EVENT_FIELDS as _EVENT_FIELDS,
 )
@@ -229,8 +231,6 @@ from ._parse import (
 )
 from ._read import _last_line as _last_line
 from ._read import _ReadMixin as _ReadMixin
-from ._read import read_memo as read_memo
-from ._read import reads_once as reads_once
 from ._skew import (
     _SKEW_WARNED as _SKEW_WARNED,
 )
