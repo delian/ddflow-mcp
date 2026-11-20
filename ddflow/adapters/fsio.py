@@ -65,7 +65,7 @@ class LockTimeout(TimeoutError):
 
 def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
-    owner-only permissions (less the umask). The name is unique per call: a FIXED name is
+    `perm` (less the umask): 0600 where the caller sets the final mode itself. The name is unique per call: a FIXED name is
     shared by concurrent writers, and one renames the other's half-written file into place."""
     # `perm` is 0600 when the caller sets the final mode itself (private until chmod'd), and
     # 0666 when it wants what `write_text` gives a new file: 0666 less the umask. Clamping
