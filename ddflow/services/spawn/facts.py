@@ -117,24 +117,35 @@ def _unset(value: str | None) -> bool:
     return value is None or value == "unknown"
 
 
-def _native_of(h: Any, spawn: harnessv2.Spawn | None, tab: Native | None) -> Native | None:
-    """The native call: the descriptor's `[spawn] native.tool` wins; `none` documents that the
-    native route is not provided (no native call — not even the table's top-up); a key left
-    out (`None`) or `unknown` tops up from the table. Its status and source follow the winner."""
+def _native_of(
+    h: Any, spawn: harnessv2.Spawn | None, tab: Native | None, over: dict[str, str] | None = None
+) -> Native | None:
+    """The native call: the descriptor's `[spawn] native.tool` wins; `none` (or `none = true` for
+    the whole section) documents that the native route is not provided (no native call, not even
+    the table's top-up); a key left out (`None`) or `unknown` tops up from the table. Its status
+    and source follow the winner: a tool given by an override is `unverified` and says so, never
+    the provenance the descriptor recorded for the value it replaced."""
+    if spawn is not None and spawn.none:
+        return None
     tool = spawn.get("native.tool") if spawn else None
     if tool == "none":
         return None
     if _unset(tool):
         return tab
-    got = h.facts.get("spawn.native.tool", {})
     if tab is not None and tab.tool == tool:
         return tab
-    status, source = got.get("s", "unverified"), got.get("src", f"descriptor {h.id} [spawn]")
+    if over and "native.tool" in over:
+        status, source = "unverified", f"override of {h.id} [spawn] native.tool"
+    else:
+        got = h.facts.get("spawn.native.tool", {})
+        status, source = got.get("s", "unverified"), got.get("src", f"descriptor {h.id} [spawn]")
     args = tab.arguments if tab else {}
     return Native(tool=str(tool), arguments=dict(args), status=status, source=source)
 
 
-def _native_only(h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool) -> Facts:
+def _native_only(
+    h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool, over: dict[str, str] | None = None
+) -> Facts:
     """Facts for a descriptor with no `[headless]` process route. ``none`` is the descriptor
     documenting the process route as not provided (no table top-up); an absent `[headless]`
     tops up the table's process fields, as the `[headless]` path does."""
@@ -153,7 +164,7 @@ def _native_only(h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool) -> Fact
         cwd_flag="" if none else tab.cwd_flag,
         permissions={} if none else dict(tab.permissions),
         permission_notes={} if none else dict(tab.permission_notes),
-        native=_native_of(h, spawn, tab.native),
+        native=_native_of(h, spawn, tab.native, over),
         unverified=() if none else tuple(tab.unverified),
         spawn=spawn,
     )
@@ -169,9 +180,12 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
     tab = _from_table(h.id, raw) if raw else _NONE
     spawn = harnessv2.with_spawn_overrides(getattr(h, "spawn", None), over or {})
     if hl is None or hl.none or not hl.argv:
-        if spawn is None or spawn.none:
+        headless_none = hl is not None and hl.none
+        # `[spawn] none = true` alone says nothing about the process route (the table may answer);
+        # with `[headless] none = true` too both routes are documented absent: no table top-up.
+        if spawn is None or (spawn.none and not headless_none):
             return None
-        return _native_only(h, spawn, tab, hl is not None and hl.none)
+        return _native_only(h, spawn, tab, headless_none, over or {})
     got = h.facts.get("headless.argv", {})
     stream = hl.output_format.startswith("stream")
     unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)
@@ -197,7 +211,7 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
         cwd_flag=tab.cwd_flag,
         permissions=_descriptor_permissions(h) or dict(tab.permissions),
         permission_notes=dict(tab.permission_notes),
-        native=_native_of(h, spawn, tab.native),
+        native=_native_of(h, spawn, tab.native, over),
         unverified=(*tab.unverified, *no_budget, *table_status, *((note,) if stream else ())),
         spawn=spawn,
     )

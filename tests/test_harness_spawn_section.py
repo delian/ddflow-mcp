@@ -150,3 +150,33 @@ def test_a_spawn_section_reads_for_a_harness_without_headless():
     got = F.load("codex")
     assert got is not None and got.spawn.get("native.tool") == "spawn_agent"
     assert got.native is not None and got.native.tool == "spawn_agent"
+
+
+def _claude_documented_absent() -> harnessreg.Harness:
+    """claude with `[headless] none = true` and `[spawn] none = true`: nothing to launch, no native call."""
+    text = _with(CLAUDE_TEXT, "[spawn]\n", "[spawn]\nnone = true\n#")
+    text = re.sub(r'^"(native|process)\.[^\n]*\n', "", text, flags=re.M)
+    text = re.sub(r'\[facts\."(spawn|headless)\.[^\]]*\]\n(?:[^\[\n][^\n]*\n)*', "", text)
+    text = re.sub(
+        r"^\[headless\]\n(?:[^\[\n][^\n]*\n)*", "[headless]\nnone = true\n\n", text, flags=re.M
+    )
+    return _parse(text)
+
+
+def test_headless_and_spawn_both_none_stay_authoritative_over_the_table():
+    # claude has a table entry (binary, argv, native call); a descriptor that documents both
+    # routes absent must not fall back to it as if it had said nothing.
+    got = F._from_descriptor(_claude_documented_absent())
+    assert got is not None, "documented absence was handled as 'no descriptor facts'"
+    assert got.argv == () and got.binary == "" and got.native is None
+    assert got.spawn is not None and got.spawn.none
+
+
+def test_an_override_supplied_native_tool_is_not_given_the_descriptor_provenance():
+    got = F.load("claude", ("claude.native.tool=Custom",))
+    assert got.native.tool == "Custom"
+    assert got.native.status == "unverified"
+    assert "override" in got.native.source
+    # untouched: the descriptor's own tool keeps the provenance it recorded
+    plain = F.load("claude")
+    assert plain.native.tool == "Agent" and plain.native.status != "unverified"
