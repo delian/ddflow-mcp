@@ -3175,10 +3175,12 @@
 # ---
 # name: test_help[ddflow roadmap review]
   '''
-  usage: ddflow roadmap review [-h] [--limit LIMIT] [{lint}]
+  usage: ddflow roadmap review [-h] [--limit LIMIT] [{lint,check}] [id]
   
   positional arguments:
-    {lint}         lint (default): report what the review finds, change nothing
+    {lint,check}   lint (default): report what the review finds; check [FILE]: validate a findings
+                   file (default: the lint's own)
+    id             check: the findings file (JSON; `lint --json` output qualifies)
   
   options:
     -h, --help     show this help message and exit

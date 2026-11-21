@@ -62,3 +62,8 @@ class RoadmapConfig:
         doc="The most findings of one kind that a roadmap review run lists as proposals (default 50). Every finding is still counted and the report says how many were cut, so a run over a queue with thousands of overlaps stays readable and bounded. 0 lists none.",
         check=_count,
     )
+    check_max_bytes: int = knob(
+        4_000_000,
+        doc="The largest findings file `ddflow roadmap review check` reads, in bytes (default 4 MB). A larger file is refused by name instead of read, so a reviewer cannot make the check load an unbounded document. 0 means no cap.",
+        check=_count,
+    )
