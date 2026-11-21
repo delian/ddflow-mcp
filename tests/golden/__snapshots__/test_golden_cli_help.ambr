@@ -707,6 +707,16 @@
     --timeout TIMEOUT     run: seconds this run may take instead of [ci].timeout_s (at most
                           [gates].max_run_timeout_s)
   
+  Taking the WHOLE suite instead of the tests a change reaches (the default,
+  [ci].tests_scope = selected), safest first:
+    ddflow ci run --ref <item> --full   this run only; records the item's ci gate
+    ddflow config ci.tests_scope full   every item's ci, until set back (add the local layer for this machine only)
+    DDFLOW_CI_TESTS_SCOPE=full ddflow   the same knob for one process; the variable is
+                                        inherited by the tests the suite runs and fails
+                                        those that expect the default: never export it
+  `ddflow gate run <id> ci` has no per-run flag: use the first line.
+  See docs/guide/contributing.md, 'Running the whole suite in ci'.
+  
   '''
 # ---
 # name: test_help[ddflow claim]
@@ -741,7 +751,26 @@
   
   options:
     -h, --help  show this help message and exit
-    --apply
+    --apply     perform the safe actions listed below (default: report only)
+  
+  Each ddflow worktree, branch and ci scratch tree is classified:
+    merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
+    unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide
+    dirty         uncommitted edits: they exist nowhere else, so a person looks
+    unreadable    git could not measure it: never removed on a guess
+    held          a live lease holds it: an agent is working there
+    adopted       an agent harness's own tree: the harness removes it
+    stranded      a removed item whose holder still has its lease and branch
+    scratch       a ci run's leftover tree: pruned once its owner process is gone
+    orphan        a tree no item claims, fully merged
+    stale_branch  a merged ddflow branch with no tree
+  Without --apply nothing changes. --apply removes the merged trees and merged branches,
+  lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it
+  re-checks every lease under the log lock and never touches a dirty tree, a held or an
+  unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds
+  (git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the
+  tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports
+  and does'.
   
   '''
 # ---
@@ -1293,6 +1322,10 @@
     --rerun-failed     when the gate fails, run ONLY the failed tests once more and record both
                        outcomes (the gate stays failed; a test that passes alone goes to the flake
                        log)
+  
+  The ci gate takes the tests a change reaches; this command has no per-run flag for the
+  whole suite. `ddflow ci run --ref <id> --full` runs it and records the same gate: see
+  `ddflow ci --help` and docs/guide/contributing.md, 'Running the whole suite in ci'.
   
   '''
 # ---

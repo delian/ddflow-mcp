@@ -685,6 +685,20 @@ pytest. `scope_why` names which.
 | `gates.unit_tests_scope` | `"selected"` | `"full"` = every item's unit_tests gate runs the whole suite |
 | `gates.unit_tests_small_lines` | `150` | changed lines under which a task is small; `0` = only bug fixes select |
 
+**Running the whole suite in ci.** An item's `ci` gate takes only the tests its change reaches
+plus the always-run guards (`[ci].tests_scope = "selected"`, the default), and widens itself to
+the whole suite for a hub, a conftest or a change nothing selects. To ask for the whole suite
+yourself there are three ways, safest first:
+
+| way | reaches | note |
+|---|---|---|
+| `ddflow ci run --ref <item> --full [--timeout N]` | this one run | records the item's `ci` gate like `gate run <id> ci` does; changes nothing else. **Use this.** |
+| `ddflow config ci.tests_scope full` (`--local`: this machine only) | every item's ci, until set back | the project-wide switch; the unit_tests gate has its own, `gates.unit_tests_scope` |
+| `DDFLOW_CI_TESTS_SCOPE=full ddflow ...` | the one process | the same knob through the environment. The variable is **inherited by every process that run starts, the tests included**, and tests that expect the default scope then fail; put it in front of one command, never `export` it, and prefer the first way |
+
+`ddflow gate run <id> ci` has no per-run flag, so for that gate the knob or the variable is the
+only route; `ddflow ci run --ref <item> --full` gives the same record without either.
+
 The demos invent whole projects and drive them for real — real git worktrees, real
 `pytest` and `npm test` runs, real merges, real concurrent processes:
 
