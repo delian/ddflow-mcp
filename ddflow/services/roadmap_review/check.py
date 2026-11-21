@@ -131,7 +131,29 @@ def _shape(raw: Any) -> str:
     if not isinstance(op.get("id"), str) or op["id"] not in ids:
         return "op.id must be one of the finding's ids"
     missing = [k for k in OPS[op["op"]] if k not in op]
-    return f"op {op['op']} lacks {', '.join(missing)}" if missing else ""
+    if missing:
+        return f"op {op['op']} lacks {', '.join(missing)}"
+    return _field_types(op)
+
+
+def _strs(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _field_types(op: dict[str, Any]) -> str:
+    """Why an op's fields are of the wrong type, or ''. The file is written by an agent: a list
+    where an id belongs must be a schema problem, not a crash further down."""
+    for name in ("dep", "repoint_to"):
+        if name in op and not isinstance(op[name], str):
+            return f"op {op['op']}: {name} must be an item id"
+    for name in ("before", "after", "add_tags", "remove_tags"):
+        if name in op and not _strs(op[name]):
+            return f"op {op['op']}: {name} must be a list of strings"
+    if "priority" in op and (
+        isinstance(op["priority"], bool) or not isinstance(op["priority"], int)
+    ):
+        return f"op {op['op']}: priority must be an integer"
+    return ""
 
 
 def _live(snap: Snap, iid: str) -> bool:

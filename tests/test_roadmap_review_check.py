@@ -259,6 +259,25 @@ def test_malformed_findings_are_refused_by_name():
     assert [p.index for p in out.problems] == list(range(len(bad)))
 
 
+def test_an_op_field_of_the_wrong_type_is_a_schema_problem_not_a_crash():
+    """An agent writes the findings file: a list where a string belongs (an unhashable `dep`), a
+    number where a list belongs (`before`) must be refused by name, never raise."""
+    snap = queue(item("A", globs=["a/*"]), item("B"))
+    ops = [
+        {"op": "needs_remove", "id": "A", "dep": ["x"]},
+        {"op": "needs_add", "id": "A", "dep": 5},
+        {"op": "globs", "id": "A", "before": 5, "after": []},
+        {"op": "globs", "id": "A", "before": ["a/*"], "after": "b/*"},
+        {"op": "priority", "id": "A", "priority": "high"},
+        {"op": "priority", "id": "A", "priority": True},
+        {"op": "abandon", "id": "A", "repoint_to": ["B"]},
+        {"op": "tags", "id": "A", "add_tags": "x"},
+    ]
+    bad = [{"kind": "x", "ids": ["A"], "class": "proposal", "op": op} for op in ops]
+    out = check(bad, snap)
+    assert codes(out) == ["schema"] * len(bad)
+
+
 def test_a_findings_document_is_a_list_or_an_object_with_findings():
     assert K.findings_of([{"a": 1}]) == [{"a": 1}]
     assert K.findings_of({"findings": [{"a": 1}], "items": 3}) == [{"a": 1}]
