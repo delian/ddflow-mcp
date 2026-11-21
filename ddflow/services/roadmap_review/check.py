@@ -50,9 +50,11 @@ OPS: dict[str, tuple[str, ...]] = {
     "complete_phase": (),
 }
 
+#: Only an EXPLICIT instruction not to abandon: a reason that merely contains "not stale" or "keep"
+#: may argue FOR abandoning, and refusing it would drop a good finding.
 _NOT_ABANDON = re.compile(
-    r"\b(?:do(?:es)?\s*n[o']?t\s+abandon|not\s+(?:stale|obsolete)|keep\s+(?:it|this)(?:\s+open)?"
-    r"|still\s+(?:needed|relevant|referenced))\b",
+    r"\b(?:do(?:es)?\s*n[o']?t\s+abandon|must\s+not\s+be\s+abandoned|not\s+to\s+abandon"
+    r"|never\s+abandon)\b",
     re.IGNORECASE,
 )
 
@@ -185,6 +187,13 @@ def _ids_problem(
             return "closed_id", f"{t} is {snap[t]['state']}: only a live item can be changed"
     if kind == "needs_remove" and op["dep"] not in snap[op["id"]]["needs"]:
         return "changed", f"{op['id']} no longer needs {op['dep']}"
+    if (
+        kind == "needs_remove"
+        and cls == C.CLS_MECHANICAL
+        and op["dep"] in snap
+        and not snap[op["dep"]]["terminal"]
+    ):
+        return "changed", f"{op['dep']} is still open: the need is not stale"
     if kind == "globs" and list(op["before"]) != list(snap[op["id"]]["globs"]):
         return "changed", f"{op['id']}'s globs are no longer {op['before']}"
     return None

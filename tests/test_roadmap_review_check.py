@@ -189,7 +189,11 @@ def test_an_edge_that_already_holds_is_a_stale_finding():
 
 def test_a_stale_finding_whose_reason_says_not_to_abandon_is_refused():
     snap = queue(item("T"))
-    for why in ("do not abandon: still referenced", "Not obsolete; keep it open"):
+    for why in (
+        "do not abandon: still referenced",
+        "Never abandon this one",
+        "must not be abandoned",
+    ):
         ab = f("obsolete", ["T"], {"op": "abandon", "id": "T"}, detail="landed", evidence=why)
         assert codes(check([ab], snap)) == ["do_not_abandon"], why
     ok = f("obsolete", ["T"], {"op": "abandon", "id": "T"}, evidence="added by commit abc1234")
@@ -380,6 +384,45 @@ def test_check_writes_nothing(repo, tmp_path):
     before = sorted(p.read_bytes() for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
     path = tmp_path / "f.json"
     path.write_text(json.dumps([edge("A", "NOPE")]))
-    run_cli(repo, "roadmap", "review", "check", str(path))
-    run_cli(repo, "roadmap", "review", "check")
+    assert run_cli(repo, "roadmap", "review", "check", str(path))[0] == 1  # it ran, and refused
+    assert run_cli(repo, "roadmap", "review", "check")[0] == 0
     assert sorted(p.read_bytes() for p in (repo / ".ddflow" / "events").glob("*.jsonl")) == before
+
+
+def test_a_reason_that_merely_contains_not_stale_or_keep_may_argue_for_abandoning():
+    snap = queue(item("T"))
+    for why in (
+        "The task is not stale, it is simply wrong: the API was deleted, so abandon it",
+        "We cannot keep it in the queue; the feature was cut",
+    ):
+        ab = f("obsolete", ["T"], {"op": "abandon", "id": "T"}, evidence=why)
+        assert check([ab], snap).clean, why
+
+
+def test_a_stale_need_removal_on_a_still_open_dependency_is_refused_even_when_it_is_claimed():
+    snap = queue(item("T1", needs=["D1"]), item("D1", claimed=True))
+    fs = [
+        f(
+            "stale_needs",
+            ["T1", "D1"],
+            {"op": "needs_remove", "id": "T1", "dep": "D1"},
+            cls="mechanical",
+        )
+    ]
+    assert codes(check(fs, snap)) == ["changed"]
+
+
+def test_an_unreadable_shape_of_file_is_refused_not_crashed(repo, tmp_path):
+    import os
+
+    from conftest import run_cli
+
+    _filed(repo)
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 200000 + "]" * 200000)
+    code, out, err = run_cli(repo, "roadmap", "review", "check", str(deep))
+    assert code == 1 and "findings document" in out + err
+    fifo = tmp_path / "fifo.json"
+    os.mkfifo(fifo)
+    code, out, err = run_cli(repo, "roadmap", "review", "check", str(fifo))
+    assert code == 1 and "regular file" in out + err

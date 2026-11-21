@@ -70,13 +70,19 @@ def _read(repo: Path, name: str, cap: int) -> list[Any] | str:
     if not path.is_absolute() and not (Path.cwd() / path).exists():
         path = repo / path
     try:
-        if cap and path.stat().st_size > cap:
+        if not path.is_file():
+            return f"{name} is not a regular file"
+        with path.open("rb") as fh:
+            data = fh.read(
+                cap + 1 if cap else -1
+            )  # never more than the cap, whatever the size says
+        if cap and len(data) > cap:
             return f"{name} is larger than [roadmap].check_max_bytes ({cap} bytes)"
-        return K.findings_of(json.loads(path.read_text(encoding="utf-8")))
+        return K.findings_of(json.loads(data.decode("utf-8")))
     except OSError as exc:
         return f"cannot read {name}: {exc.strerror or exc}"
-    except (ValueError, UnicodeDecodeError) as exc:
-        return f"{name} is not a findings document (json): {exc}"
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+        return f"{name} is not a findings document (json): {type(exc).__name__}: {str(exc)[:120]}"
 
 
 def _check(repo: Path, cfg, st, name: str) -> O.Outcome:
