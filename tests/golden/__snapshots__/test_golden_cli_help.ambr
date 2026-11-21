@@ -3133,6 +3133,33 @@
   
   '''
 # ---
+# name: test_help[ddflow roadmap review]
+  '''
+  usage: ddflow roadmap review [-h] [--limit LIMIT] [{lint}]
+  
+  positional arguments:
+    {lint}         lint (default): report what the review finds, change nothing
+  
+  options:
+    -h, --help     show this help message and exit
+    --limit LIMIT  rows shown per class in the text view (default 15; 0 = all)
+  
+  '''
+# ---
+# name: test_help[ddflow roadmap]
+  '''
+  usage: ddflow roadmap [-h] {review} ...
+  
+  positional arguments:
+    {review}
+      review    the periodic review of the work queue: lint reports what it finds, mechanical
+                findings and proposals
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow rule add]
   '''
   usage: ddflow rule add [-h] --id ID --title TITLE [--content CONTENT] [--tags TAGS] [--scope SCOPE] [--priority PRIORITY] [--globs GLOBS] [--enforcement ENFORCEMENT] [--pin] [--new | --extends ID | --duplicate-of ID | --related ID | --check]
@@ -4502,6 +4529,8 @@
     'ddflow reviewers list',
     'ddflow reviewers presets',
     'ddflow reviewers test',
+    'ddflow roadmap',
+    'ddflow roadmap review',
     'ddflow rule',
     'ddflow rule add',
     'ddflow rule edit',

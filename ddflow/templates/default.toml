@@ -793,6 +793,8 @@ failover_retries = 1
 [roadmap]
 review_every_days = 7.0
 full_review_every_days = 21.0
+mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
+max_proposals = 50
 
 [roles]
 budget_tokens = 600

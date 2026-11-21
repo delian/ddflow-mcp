@@ -3692,6 +3692,41 @@
   "output_schema": null,
   "array_schema": null
  },
+ "ddflow_roadmap_review": {
+  "command": "roadmap_review",
+  "schema": "roadmap_review@1",
+  "shape": "object",
+  "payload": [
+   "action",
+   "items",
+   "by_class",
+   "counts",
+   "notes",
+   "findings"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "roadmap_review@1"
+    },
+    "action": {},
+    "items": {},
+    "by_class": {},
+    "counts": {},
+    "notes": {},
+    "findings": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_rule_inventory": {
   "command": "rule_inventory",
   "schema": "rule_inventory@1",
