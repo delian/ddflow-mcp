@@ -1,0 +1,182 @@
+"""The event log is protected by its PATH, not by one spelling of `rm -rf` (B8844810c49).
+
+Two readings added to the forbidden-command check (split out of `forbidden.py`):
+
+* the short flags of one command are one set whatever the spelling: `rm -r -f`, `rm -fr` and
+  the long spellings of the same two flags are `rm -rf` to an entry such as `rm -rf .ddflow`;
+* a command that moves, unlinks, shreds or truncates a path under `.ddflow/`, a recursive `rm`
+  of `.ddflow` or any `rm` in `.ddflow/events`, or `find ... -delete`/`-exec rm`/`git clean`
+  over one, is refused as data loss (scratch under `.ddflow/local` and `.ddflow/worktrees` is
+  still removable with `rm`) (a data-aware guard, lifted with
+  `DDFLOW_HOOKS_ALLOW=ddflow-dir` or the entry text `mv .ddflow`; `all` lifts it too).
+
+Not read: a `cd .ddflow` then `rm -rf .`, a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
+(`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete`, a `find .` that sweeps the directory
+by position, and an interpreter's own file calls (`python -c`).
+"""
+
+from __future__ import annotations
+
+import posixpath
+
+from .forbidden_compound import find_parts
+from .forbidden_discard import Refusal, _args, _head
+
+PROTECTED = ".ddflow"
+#: The lift name of the whole path guard (`DDFLOW_HOOKS_ALLOW=ddflow-dir`).
+LIFT = "ddflow-dir"
+
+#: Commands whose arguments are paths they move, empty or destroy.
+_DESTROYERS = frozenset({"mv", "unlink", "shred", "truncate"})
+#: A long `rm` flag is the short flag of the same letter.
+_RM_LONG = {"--recursive": "r", "--force": "f"}
+#: The log's own directory: a single shard removed from it is lost history too.
+_EVENTS = "events"
+_INSTEAD = (
+    "`.ddflow/` holds the event log, the source of truth: change it through ddflow commands "
+    "(an operator who means it runs the line themselves, or lifts it: DDFLOW_HOOKS_ALLOW=ddflow-dir)"
+)
+
+
+def merge_short_flags(head: list[str]) -> list[str]:
+    """`head` with ONE extra word, the union of its separate short flags (`rm -r -f` gains
+    `-rf`; a long `--recursive` counts as `r` for rm), put where the first of them stood. An
+    entry's flag word then matches however the flags were split. `git` is left alone: its
+    options take values."""
+    if not head or head[0].rsplit("/", 1)[-1] == "git":
+        return head
+    rm = head[0].rsplit("/", 1)[-1] == "rm"
+    letters: list[str] = []
+    first = -1
+    flags = 0
+    for i, w in enumerate(head[1:], 1):
+        if w == "--":
+            break
+        if rm and w in _RM_LONG:
+            got = _RM_LONG[w]
+        elif w.startswith("-") and not w.startswith("--") and w[1:].isalpha():
+            got = w[1:]
+        else:
+            continue
+        letters.extend("r" if rm and c == "R" else c for c in got)
+        flags += 1
+        first = first if first >= 0 else i
+    if flags <= 1:  # one flag word alone is already a whole set
+        return head
+    return [*head[:first], "-" + "".join(dict.fromkeys(letters)), *head[first:]]
+
+
+def _parts(word: str) -> list[str]:
+    """The path components of `word` with `.` and `..` resolved by position (`.ddflow/local/../events`
+    is `.ddflow/events`), an option's `=value` taken for the path (`--target-directory=.ddflow`)."""
+    if word.startswith("--") and "=" in word:
+        word = word.split("=", 1)[1]
+    return [p for p in posixpath.normpath(word).split("/") if p not in {"", "."}] if word else []
+
+
+def reaches(word: str) -> bool:
+    """Whether the path `word` is `.ddflow` or lies under it (`./.ddflow/events`, `~/x/.ddflow`)."""
+    return PROTECTED in _parts(word) or PROTECTED in word.split("/")
+
+
+def _climbs_out(word: str) -> bool:
+    """Whether `word` leaves `.ddflow` upward and ends at the directory that holds it or above
+    (`.ddflow/events/..`, `.ddflow/../scratch/..`), not one that goes on into a sibling
+    (`.ddflow/../scratch`). Read by depth, so the spelling of the way back does not matter."""
+    word = word.split("=", 1)[1] if word.startswith("--") and "=" in word else word
+    stack: list[str] = []
+    depth = 0
+    left_at: int | None = None  #: the shallowest depth a `.ddflow` was left at
+    for c in (c for c in word.split("/") if c not in {"", "."}):
+        if c != "..":
+            stack.append(c)
+            depth += 1
+            continue
+        depth -= 1
+        if stack and stack[-1] != "..":
+            gone = stack.pop()
+            if gone == PROTECTED:
+                left_at = depth if left_at is None else min(left_at, depth)
+        else:
+            stack.append(c)
+    return left_at is not None and depth <= left_at
+
+
+def _log_part(word: str) -> bool:
+    """Whether `word` is `.ddflow` itself or lies in its event log (`.ddflow/events/...`), not
+    the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
+    parts = _parts(word)
+    if PROTECTED not in parts:
+        return _climbs_out(word)
+    after = parts[parts.index(PROTECTED) + 1 :]
+    return not after or after[0] == _EVENTS
+
+
+def _rm_hits(args: list[str]) -> bool:
+    """An `rm` that removes `.ddflow` or its event log: `-r`/`-R`/`--recursive` on the
+    directory (`rm -rf` is an entry of its own; this adds the split, capital and force-less
+    spellings), or any `rm` of a shard inside `.ddflow/events`."""
+    flags: list[str] = []
+    targets: list[str] = []
+    for i, a in enumerate(args):
+        if a == "--":
+            targets.extend(args[i + 1 :])
+            break
+        (flags if a.startswith("-") else targets).append(a)
+    recursive = any(
+        a == "--recursive" or (not a.startswith("--") and ("r" in a or "R" in a)) for a in flags
+    )
+    return any(_log_part(a) and (recursive or _EVENTS in _parts(a)) for a in targets)
+
+
+def _find_entry(head: list[str]) -> str:
+    """The entry a `find` over the log matches: `-delete`, or an action that removes or moves."""
+    paths, actions, delete = find_parts(head)
+    if delete and any(reaches(p) for p in paths):
+        return f"find {PROTECTED} -delete"
+    destroys = any(a and a[0].rsplit("/", 1)[-1] in _DESTROYERS | {"rm"} for a in actions)
+    if destroys and any(_log_part(p) for p in paths):
+        return f"find {PROTECTED} -exec rm"
+    return ""
+
+
+def _dry(arg: str) -> bool:
+    """`--dry-run`, or a short cluster that holds `n` before any `-e` (whose value is the rest of
+    the word: `-femaint.notes` is `-f -e maint.notes`, not a dry run)."""
+    if arg == "--dry-run":
+        return True
+    if not arg.startswith("-") or arg.startswith("--"):
+        return False
+    return "n" in arg[1:].split("e", 1)[0]
+
+
+def _clean_entry(head: list[str]) -> str:
+    """The entry a `git clean` over the log matches (a dry run `-n` is allowed)."""
+    args = _args(head)
+    dry = any(_dry(a) for a in args)
+    if args[:1] == ["clean"] and not dry and any(reaches(a) for a in args[1:]):
+        return f"git clean {PROTECTED}"
+    return ""
+
+
+def _entry(head: list[str]) -> str:
+    """The path-guard entry the command `head` matches, or ''."""
+    name = head[0].rsplit("/", 1)[-1]
+    if name in _DESTROYERS:
+        return f"{name} {PROTECTED}" if any(reaches(a) for a in head[1:]) else ""
+    if name == "rm":
+        return f"rm -r {PROTECTED}" if _rm_hits(head[1:]) else ""
+    if name == "find":
+        return _find_entry(head)
+    return _clean_entry(head) if name == "git" else ""
+
+
+def refusal(words: list[str], lifted: set[str]) -> Refusal | None:
+    """The data-loss refusal for a command that destroys the event log by its path, or None."""
+    head = _head(words)
+    if not head or LIFT in lifted:
+        return None
+    entry = _entry(head)
+    if not entry or entry in lifted:
+        return None
+    return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
