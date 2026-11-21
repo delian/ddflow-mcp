@@ -1309,6 +1309,27 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      dispatch.nudge = False   [default]
+          Turn the dispatch hint on (default off). When on, the SessionStart and
+          UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
+          what could start now and show the session one short line, `N slots free;
+          start: A, B`, only when a slot is free AND an item is ready AND the line
+          changed since it was last shown. It starts nothing: the session spawns the
+          agents with its own tools. It never nags when nothing is startable, honours
+          `schedule` caps and reserved slots (the plan already does), and a failure
+          inside it is swallowed. Set it per project in .ddflow/config.toml, per
+          machine in .ddflow/local/config.toml, or with `ddflow config --set
+          dispatch.nudge=true`.
+      dispatch.nudge_cooldown_s = 1200   [default]
+          Seconds a CHANGED hint waits after the last one shown before it is shown
+          (default 1200, 20 minutes). An unchanged hint is never repeated, whatever
+          this says; 0 shows every change at once.
+      dispatch.nudge_max_chars = 400   [default]
+          Longest hint in characters (default 400, about 100 tokens); a longer line is
+          cut with an ellipsis so the hint can never crowd the session's context.
+      dispatch.nudge_max_items = 5   [default]
+          Most item ids the hint names (default 5); the rest are counted as `(+N
+          more)`. The hint also never names more ids than there are free slots.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
