@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.max_proposals"
+new = '50'
+why = "The most findings of one kind a roadmap review run lists as proposals (bounded and visible)."
+impact = "additive"
