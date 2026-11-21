@@ -336,10 +336,11 @@ def _filtered_moved(repo: Path, it, wt, ev: dict[str, Any], cfg) -> list[str] | 
     ignores (triage_ignore_globs); [] when none differ, None when they cannot be read (an
     older round without `reviewed_paths`, or a tree gone): the caller reads None as
     "cannot compare" and [] as "compare, none relevant differ"."""
-    moved = _moved_paths(repo, it, wt, ev.get(RP.REVIEWED_PATHS_FIELD))
+    seen = LB.value(ev, RP.REVIEWED_PATHS_FIELD)  # out of line: a stub's keys read as moved paths
+    moved = _moved_paths(repo, it, wt, seen)
     if not moved:  # a test the round did not review is not new work (triage_ignore_globs)
         return moved
-    seen, ignore = ev.get(RP.REVIEWED_PATHS_FIELD), cfg.review.triage_ignore_globs or []
+    ignore = cfg.review.triage_ignore_globs or []
     gone = {p for p in moved if not (wt / p).exists()} if wt is not None else set()
     return [p for p in moved if not RP.ignorable(p, seen, ignore, cfg.review.doc_globs or [], gone)]
 

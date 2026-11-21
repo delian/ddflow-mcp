@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_changed"
+key = "log.evidence_blob_keys"
+old = '["chunk_findings", "tail", "selected_tests"]'
+new = '["chunk_findings", "tail", "selected_tests", "reviewed_paths", "ci_scope", "note", "baseline"]'
+why = "With log.evidence_blobs on, four more evidence keys (a review round's reviewed_paths, a ci run's ci_scope and baseline, a gate's note) may go out of line, another third of the gate-evidence bytes. Every reader of them reads the blob back (PS-evidence-readers-resolve). log.evidence_blobs itself stays off by default, and events already written are untouched."
+effect = "only with log.evidence_blobs on, and note that turning it on records the evidence-blobs capability, so an OLDER ddflow writer is refused gate events on that log: upgrade every checkout that writes the log first. Rollback: ddflow config log.evidence_blobs false (new evidence is inline again; existing references keep resolving), or set log.evidence_blob_keys to the previous three keys to keep only those out of line."

@@ -13,6 +13,7 @@ from functools import partial
 from typing import Any
 
 from ...core.records.gates import GateOutcome
+from .. import logblobs as LB
 from ..gates.reviewers import REVIEWER_GATES
 from .canon import Canon
 
@@ -33,7 +34,7 @@ def _flat(text: str, limit: int) -> str:
 
 
 def _baseline(ev: dict[str, Any], flat: Flat) -> str:
-    base = ev.get("baseline")
+    base = LB.value(ev, "baseline")  # out of line: the person must read the real comparison
     if not isinstance(base, dict):
         return ""
     if base.get("compared") is False or (base.get("why") and not flat(base.get("base_sha"))):
