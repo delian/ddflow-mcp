@@ -396,6 +396,7 @@ def test_a_reason_that_merely_contains_not_stale_or_keep_may_argue_for_abandonin
         "We cannot keep it in the queue; the feature was cut",
         "The upstream API was deleted; there is no reason not to abandon this task",
         "we never abandon work without cause, and the cause here is decisive",
+        "The prior cleanup does not abandon the obsolete task; abandon it in this pass",
     ):
         ab = f("obsolete", ["T"], {"op": "abandon", "id": "T"}, evidence=why)
         assert check([ab], snap).clean, why

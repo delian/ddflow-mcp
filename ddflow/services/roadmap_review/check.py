@@ -54,7 +54,7 @@ OPS: dict[str, tuple[str, ...]] = {
 #: still referenced", "Verdict: never abandon"). A reason that merely mentions the words ("no reason
 #: not to abandon", "we never abandon without cause") may argue FOR abandoning: not refused.
 _NOT_ABANDON = re.compile(
-    r"(?:^|[.;:!]\s*|\n\s*)(?:please\s+)?(?:do(?:es)?\s*n[o']?t|never)\s+abandon\b",
+    r"(?:^|[.;:!]\s*|\n\s*)(?:please\s+)?(?:do\s*n[o']?t|never)\s+abandon\b",
     re.IGNORECASE,
 )
 
