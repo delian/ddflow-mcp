@@ -379,7 +379,7 @@ def release(
         said = ""
         try:  # best-effort: released, never blocking (AM-final-report-note)
             rep = item_report(repo, item=item, agent=agent)
-            fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
+            fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
             if fr.exit and fr.kind == "final.report":
                 said = fr.reason
         except FNR.SOFT_ERRORS as exc:  # informational only; say so, not silence

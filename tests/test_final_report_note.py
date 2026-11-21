@@ -35,7 +35,7 @@ def _notes(repo: Path, session: str, item: str):
 def test_the_report_is_a_session_note_and_a_secret_is_redacted(repo):
     _fixture(repo)
     secret = "gsk_0123456789ABCDEFabcdef"  # a groq shape the log redactor matches
-    out = FNR.record(repo, "T1", session="S", report_text=f"did it; secret {secret}")
+    out = FNR.record(repo, "T1", session="S", report_body=f"did it; secret {secret}")
     assert out.exit == 0, out.reason
     notes = _notes(repo, "S", "T1")
     assert notes, "no report note recorded"
@@ -50,7 +50,7 @@ def test_a_secret_cut_at_the_cap_is_redacted_not_truncated(repo):
     secret = "gsk_0123456789ABCDEFabcdef"
     run_cli(repo, "config", "--set", "session.report_note_chars", "1")  # cap = max(1, 1) * 4
     EventLog(repo, "alice").append("task.added", "T1", {"title": "t", "globs": "x.py"})
-    out = FNR.record(repo, "T1", session="S", report_text=secret)
+    out = FNR.record(repo, "T1", session="S", report_body=secret)
     assert out.exit == 0, out.reason
     notes = _notes(repo, "S", "T1")
     assert notes, (
@@ -63,10 +63,10 @@ def test_a_secret_cut_at_the_cap_is_redacted_not_truncated(repo):
 
 def test_a_second_record_adds_no_duplicate(repo):
     _fixture(repo)
-    FNR.record(repo, "T1", session="S", report_text="did it")
+    FNR.record(repo, "T1", session="S", report_body="did it")
     first = _notes(repo, "S", "T1")
     assert first, "the first record for this run landed its note"
-    out = FNR.record(repo, "T1", session="S", report_text="did it")
+    out = FNR.record(repo, "T1", session="S", report_body="did it")
     assert out.exit == 2, out  # already noted this run
     assert len(_notes(repo, "S", "T1")) == len(first)
 
@@ -78,11 +78,11 @@ def test_a_retried_release_records_its_new_report(repo):
     log = EventLog(repo, "alice")
     log.append("task.added", "T1", {"title": "t", "globs": "x.py"})
     log.append("lease.released", "T1", {"reason": "stopped"})
-    out1 = FNR.record(repo, "T1", session="S", report_text="stopped")
+    out1 = FNR.record(repo, "T1", session="S", report_body="stopped")
     assert out1.exit == 0, out1.reason
     assert len(_notes(repo, "S", "T1")) == 1
     log.append("lease.released", "T1", {"reason": "stopped again"})
-    out2 = FNR.record(repo, "T1", session="S", report_text="stopped again")
+    out2 = FNR.record(repo, "T1", session="S", report_body="stopped again")
     assert out2.exit == 0, out2
     assert len(_notes(repo, "S", "T1")) == 2
 

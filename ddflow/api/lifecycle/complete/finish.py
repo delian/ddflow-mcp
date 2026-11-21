@@ -334,7 +334,7 @@ def _final_report_note(repo: Path, item: str, agent: str) -> str:
     completion says when NOTHING was recorded (a crashed agent), else ""."""
     try:
         rep = item_report(repo, item=item, agent=agent)
-        fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
+        fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
     except FNR.SOFT_ERRORS as exc:  # informational only; say so instead of staying silent
         return f"no final report recorded ({type(exc).__name__})"
     return fr.reason if fr.exit and fr.kind == "final.report" else ""

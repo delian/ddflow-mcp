@@ -44,16 +44,16 @@ def record(
     *,
     session: str = "",
     agent: str = "",
-    report_text: str = "",
+    report_body: str = "",
 ) -> O.Outcome:
     """Write the report of ``item`` as a redacted, size-capped session note. `nothing` (and
     no event) for a report that could not be rendered (a crashed agent with nothing to say);
     a no-op when the run already recorded its final report (the `[final-report]` marker).
 
-    ``report_text`` is the report text ``ddflow report ITEM`` already renders (rendered by
+    ``report_body`` is the report text ``ddflow report ITEM`` already renders (rendered by
     the api layer and passed in: this `services` module may not import `api` above it, and
     it must not build a second report)."""
-    text = report_text.strip()
+    text = report_body.strip()
     if not text:
         return O.nothing("final.report", "no report text to record", id=item)
     cfg = Config.load(repo)
