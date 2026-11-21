@@ -29,6 +29,7 @@ def _row(
     age_s=10.0,
     adopted=False,
     unmerged=0,
+    dirty=0,
 ):
     return {
         "item": item,
@@ -40,6 +41,7 @@ def _row(
         "adopted": adopted,
         "age_s": age_s,
         "unmerged_commits": unmerged,
+        "dirty_files": dirty,
     }
 
 
@@ -98,9 +100,17 @@ class TestExpiredLease:
         assert [(a.cls, a.attempts) for a in out] == [(RP.OPERATOR, 2)]
 
     def test_dirty_tree_is_propose_resume_with_the_exact_claim(self):
-        (a,) = _one(_facts(recoveries=[_row(salvageable=True, unmerged=3)]))
+        (a,) = _one(_facts(recoveries=[_row(salvageable=True, unmerged=3, dirty=2)]))
         assert a.cls == RP.PROPOSE
         assert "ddflow claim T1 --force" in a.command
+        assert a.attempts == 0
+
+    def test_zero_dirty_committed_only_expired_lease_is_auto_released(self):
+        """A clean-of-dirty expired lease with unmerged commits is SAFE_AUTO expire: the
+        branch keeps the commits, so the claim is freed, never parked (B4e7c440b3d)."""
+        (a,) = _one(_facts(recoveries=[_row(salvageable=True, unmerged=3, dirty=0)]))
+        assert a.cls == RP.SAFE_AUTO
+        assert a.evidence["effect"] == "expire"
         assert a.attempts == 0
 
     def test_unmeasurable_tree_is_never_safe_auto(self):
@@ -118,7 +128,7 @@ class TestExpiredLease:
         assert "<operator> settle" in a.reason or "cap" in a.reason
 
     def test_attempts_under_cap_stay_propose(self):
-        facts = _facts(recoveries=[_row(salvageable=True)], attempts={"T1": 1})
+        facts = _facts(recoveries=[_row(salvageable=True, dirty=2)], attempts={"T1": 1})
         (a,) = _one(facts)
         assert a.cls == RP.PROPOSE
         assert a.attempts == 1

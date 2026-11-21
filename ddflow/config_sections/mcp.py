@@ -37,6 +37,10 @@ MCP_RARE_TOOLS = (
     "ddflow_watch",
     "ddflow_render",
     "ddflow_correct",
+    "ddflow_spawn",
+    "ddflow_checkpoint",
+    "ddflow_submodules",
+    "ddflow_handoff",
 )
 #: A tool name of `[mcp].rare_tools`, with or without the `ddflow_` prefix.
 _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -111,7 +115,7 @@ class McpConfig:
 
     rare_tools: list[str] = knob(
         factory=lambda: list(MCP_RARE_TOOLS),
-        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
+        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
         check=_rare_tools_problem,
     )
 

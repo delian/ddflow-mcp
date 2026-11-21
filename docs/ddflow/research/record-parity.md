@@ -13,6 +13,7 @@ Capabilities, in column order: create, edit, append, filter, revise, supersede, 
 | attention | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | attestation | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | commlog | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
+| constellation_member | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | contract | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | evalfixture | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | fitness | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
@@ -21,6 +22,7 @@ Capabilities, in column order: create, edit, append, filter, revise, supersede, 
 | risk | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | stakeholder | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | vendor | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
+| safeguard | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | task | yes | yes | yes | yes | yes | - | yes | yes | yes | yes | - | - | yes | yes | - | - | - | yes | yes |
 | phase | yes | yes | yes | yes | yes | - | yes | - | - | yes | - | - | yes | yes | - | - | - | yes | yes |
 | bug | yes | - | - | yes | yes | - | yes | yes | - | yes | yes | - | yes | yes | - | - | - | yes | yes |

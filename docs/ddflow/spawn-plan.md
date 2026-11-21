@@ -70,8 +70,30 @@ on X1 and tell me when it is done" -> `ddflow spawn --run ...`, then poll `spawn
 
 The supervisor feeds the lane's `usage` events to the runtime budget stop (the template's `budget_usd`)
 and writes the lane's one `lane.ended` event when it ends. The kill switch is the knob `spawn.enabled`
-plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
-a later item (XA-spawn-stop).
+plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane is `spawn stop`.
+
+## Stopping a worker (XA-spawn-stop)
+
+`ddflow spawn stop <lane>` ends one running lane the way the Lane contract says: the supervisor
+INTERRUPTS the agent first (an adapter without the capability is stopped at once), and when the agent is
+still running `lanes.stop_grace_s` seconds later it STOPS it (SIGTERM to the agent's process group, SIGKILL
+after the grace). The verb itself returns at once ("stopping"); read the end with `spawn status <lane>`.
+The lane's one `lane.ended` event carries class `operator_stopped`, so `ddflow lanes brief <lane>` says
+an operator stopped it.
+
+    ddflow spawn stop cheap-impl-20261116T054311Z-1f1c35a5
+
+A stop asked while the supervisor is still starting is QUEUED: a marker file `.ddflow/local/lanes/<lane>.stop` that the supervisor reads once its signal handler is in place, so a `run` followed at once by a `stop` is not lost.
+
+Only what ddflow itself started is ever signalled: the one pid is the supervisor the registry
+(`.ddflow/local/lanes/<lane>.json`) names, re-proven by its kernel start time just before the signal. An
+unknown lane, an ended lane, a lane whose supervisor is gone or whose pid has been reused by another
+process, a lane that never recorded a supervisor within its start grace and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
+signalled: no process is found by a name or pattern, and nothing else is ever killed. The one knob is
+the existing `lanes.stop_grace_s` (`ddflow config lanes.stop_grace_s 30`, 0 stops at once); there is no new
+knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own).
+Prompt: "stop lane cheap-impl-2026... and tell me when it has ended" -> `ddflow spawn stop <lane>`, then
+poll `spawn status <lane>` until its state is `ended`.
 
 ## Knobs
 
@@ -87,7 +109,7 @@ call) and answers alone for a harness whose descriptor has no `[headless]`.
 descriptor `[headless]` section first and `ddflow/templates/spawn_facts.toml` (each fact with the
 source and tool version it was read from) second, `render.py` is the text form,
 `ddflow/api/spawn.py` resolves the caller, the machine and the item, and
-`ddflow/services/spawn/run.py` is the pure set of `--run` refusals, `ddflow/api/spawn_run.py` starts the lane and reads `status`, `ddflow/api/spawn_supervise.py` is the detached supervisor process, `ddflow/services/lanes/registry.py` the per-lane registry file under `.ddflow/local/lanes/`, and
+`ddflow/services/spawn/run.py` is the pure set of `--run` refusals, `ddflow/services/spawn/stop.py` the pure judgement of `stop`, `ddflow/api/spawn_run.py` starts the lane and reads `status`, `ddflow/api/spawn_supervise.py` is the detached supervisor process, `ddflow/services/lanes/registry.py` the per-lane registry file under `.ddflow/local/lanes/`, and
 `ddflow/surfaces/declared/spawn.py` is the one declaration of the CLI command and the
 `ddflow_admin action=spawn` entry. A harness in neither facts source is planned as a printed brief,
 never guessed. The row in `docs/ddflow/lane-driver.md` follows when that file is free.

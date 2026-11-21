@@ -75,7 +75,7 @@ def _render_plan(out) -> str:
 def register(s: argparse._SubParsersAction) -> None:
     """Add the reporting subcommands to `s`, the root `ddflow` subparsers."""
     # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli import cmd_loops, cmd_progress
+    from ..cli_commands import cmd_loops, cmd_progress
 
     HANDLERS = {
         ("replay",): cmd_replay,

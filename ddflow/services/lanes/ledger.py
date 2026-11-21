@@ -245,7 +245,22 @@ def _stalls(st: State, plan: Plan) -> tuple[Stall, ...]:
     return tuple(out)
 
 
-def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float) -> Lane:
+def _is_ghost(cfg: Config, silent_s: float) -> bool:
+    """A free lane with no event or heartbeat for `[lanes].ghost_after_s` (0: never) is history."""
+    limit = int(cfg.lanes.ghost_after_s)
+    return limit > 0 and silent_s >= limit
+
+
+def _heard_from(cfg: Config, quiet_s: float) -> bool:
+    """ "Idle with ready work" is a claim about NOW: the lane must have written an event or a
+    heartbeat inside `[lanes].idle_s`, else it is only idle (idle_s 0: no age limit)."""
+    limit = int(cfg.lanes.idle_s)
+    return limit <= 0 or quiet_s < limit
+
+
+def _free(
+    name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
+) -> Lane:
     it = st.items.get(f.item)
     finished = it is None or it.terminal
     since = max(epoch(f.released_ts), last) if f.released_ts else last
@@ -256,11 +271,18 @@ def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float)
         "last_event": last,
         "heartbeat": epoch(f.beat_ts) if f.beat_ts else 0.0,
     }
+    quiet = now - max(last, base["heartbeat"])
+    ghost = _is_ghost(cfg, quiet)  # a heartbeat is an event too: the quiet span counts both
     if ended:
+        if ghost:
+            # A stop past the ghost TTL is history, done or unfinished: its resume signal is stale.
+            return Lane(state=S.GONE, detail="its last session ended", **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
         return Lane(state=state, detail="its last session ended", **base)
+    if ghost:
+        return Lane(state=S.GONE, **base)
     ready = tuple(i.id for i in plan.ready)
-    if ready:
+    if ready and _heard_from(cfg, quiet):
         return Lane(state=S.IDLE_READY, ready=ready, **base)
     stalls = _stalls(st, plan)
     if stalls:
@@ -282,7 +304,7 @@ def _lane(
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
     if held is None or held.lease is None:
-        lane = _free(name, f, st, plan, ended, last)
+        lane = _free(name, f, st, plan, ended, last, cfg, now)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s

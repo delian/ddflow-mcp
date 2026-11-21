@@ -222,6 +222,7 @@ from .setup import (
     help_topic,
     hooks,
     prompts,
+    refuse_local_from_worktree,
     release_proposal,
     stale_server_facts,
     stale_server_note,
@@ -231,6 +232,7 @@ from .setup import (
 )
 from .setup import companions as companions_list
 from .setup import setup as adopt_project
+from .submodules import submodules_view
 from .threads import cap_blas_threads
 from .verify import refuse_sweep_args, verify_sweep, verify_tool
 from .verify import verify as verify_item
@@ -380,6 +382,7 @@ __all__ = [
     "record_resource_listing",
     "record_resource_read",
     "recover",
+    "refuse_local_from_worktree",
     "refuse_sweep_args",
     "release_item",
     "release_proposal",
@@ -422,6 +425,7 @@ __all__ = [
     "stale_server_facts",
     "stale_server_note",
     "status",
+    "submodules_view",
     "task_add",
     "unblock",
     "update",
