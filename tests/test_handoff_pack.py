@@ -55,7 +55,7 @@ def test_resume_lists_stopped_lanes_with_the_command_and_skips_taken_over_items(
     g = _log()
     pack, _ = _pack(g)
     cmds = {r["lane"]: r["command"] for r in pack["resume"]}
-    assert cmds["lane-gone"] == "ddflow lanes brief lane-gone"
+    assert cmds["lane-gone"] == "DDFLOW_AGENT=lane-gone ddflow lanes brief lane-gone"
     assert "lane-work" not in cmds  # working: nothing to resume
     g.claim("lane-new", "U", T0 + 1800, "u.py")  # picks up lane-gone's item
     pack, _ = _pack(g, T0 + 1850)

@@ -24,11 +24,13 @@ from ..services.lanes import lead as LD
 from ..services.lanes.redraw import watch as _watch
 from ._base import _load
 from .fleet import fleet_view
+from .lanes_directive import lane_directive
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
+    "directive",
     "ended",
     "lease",
     "coordinator",
@@ -167,13 +169,18 @@ def lanes(
     now: float | None = None,
     agent: str = "",
     show_all: bool = False,
+    directive: dict | None = None,
 ) -> O.Outcome:
     """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
 
-    ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only)."""
+    ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only).
+    ``directive`` (view ``directive``, the one write besides ``approve``): text, text_file,
+    item, agent_id and brief of the launch directive to record for ``lane``."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
+    if view == "directive":
+        return lane_directive(Path(repo), lane, agent=agent, **(directive or {}))
     log, cfg, st = _load(repo, agent)
     if view == "approve":
         return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)
