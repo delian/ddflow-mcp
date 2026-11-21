@@ -165,13 +165,17 @@ def _renames(moves: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, str]]:
             new = new[0]
         if not isinstance(new, str) or not new or old == new:
             continue
+        if new.startswith(old.rstrip("/") + "/"):
+            continue  # a path moved INTO itself is a split, not a rename: nothing to follow
         dest.setdefault(old, set()).add(new)
         sha[old] = str(m.get("sha", ""))
     return {o: (next(iter(n)), sha[o]) for o, n in dest.items() if len(n) == 1 and "" not in n}
 
 
 def _follow(glob: str, renames: Mapping[str, tuple[str, str]]) -> tuple[str, list[str]]:
+    start = glob
     shas: list[str] = []
+    seen = {glob}
     for _ in range(MAX_RENAME_HOPS):
         hits = [o for o in renames if glob == o or glob.startswith(o.rstrip("/") + "/")]
         if not hits:
@@ -179,6 +183,9 @@ def _follow(glob: str, renames: Mapping[str, tuple[str, str]]) -> tuple[str, lis
         old = max(hits, key=len)  # the most specific rename wins, whatever the record order
         new, sha = renames[old]
         glob = new.rstrip("/") + glob[len(old.rstrip("/")) :]
+        if glob in seen:  # a cycle of renames (a -> b, b -> a): no net move to report
+            return start, []
+        seen.add(glob)
         shas.append(f"{old} -> {new} ({sha[:12] or 'no sha'})")
     return glob, shas
 

@@ -484,3 +484,23 @@ def test_limit_zero_lists_every_row_and_a_negative_limit_is_refused(repo):
     assert full.exit == 0 and "more (--limit 0" not in _text(full, {})
     assert "stale_needs" in _text(one, {})
     assert review(repo, {"limit": -1}).exit == 3
+
+
+def test_a_cycle_or_self_nesting_rename_reports_no_move():
+    snap = queue(item("A", globs=["a/x.py"]))
+    cycle = [
+        {"old": "a", "new": "b", "sha": "1", "how": "move"},
+        {"old": "b", "new": "a", "sha": "2", "how": "move"},
+    ]
+    nest = [{"old": "a", "new": "a/b", "sha": "3", "how": "move"}]
+    assert "moved_globs" not in kinds(run(snap, moves=cycle))
+    assert "moved_globs" not in kinds(run(snap, moves=nest))
+
+
+def test_a_float_or_boolean_limit_is_refused_and_a_numeric_string_is_taken(repo):
+    from ddflow.api.roadmap import review
+
+    assert review(repo, {"limit": 2.9}).exit == 3
+    assert review(repo, {"limit": True}).exit == 3
+    _filed(repo)
+    assert review(repo, {"limit": "2"}).data["limit"] == 2
