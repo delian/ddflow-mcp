@@ -650,7 +650,7 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
-<!-- ddflow:begin README/agents sha=d6d716d6e6ce -->
+<!-- ddflow:begin README/agents sha=e419ef04f6f4 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -662,7 +662,7 @@ Both surfaces are one implementation — the MCP server maps each tool onto the 
 | Cursor | `cursor` | `.cursor/mcp.json` | cursor | native hook |
 | Kimi Code | `kimi` | `.kimi-code/mcp.json` | claude | native hook |
 | opencode | `opencode` | `opencode.json` | plugin | plugin |
-| Z Code (GLM) | `glm` | `.zcode/config.json` | not verified | nv |
+| Z Code (GLM) (suspended) | `glm` | `.zcode/config.json` | not verified | nv |
 | Qwen Code | `qwen` | `.qwen/settings.json` | claude | native hook |
 | Google Antigravity | `antigravity` | `.agents/mcp_config.json` | antigravity | declared, not delivering |
 | Devin | `devin` | `.devin/mcp_config.json` | claude | native hook |
@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=af29ed06444e -->
-<details><summary>All 895 knobs across 84 sections</summary>
+<!-- ddflow:begin README/knobs sha=aef5ba776656 -->
+<details><summary>All 896 knobs across 85 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1167,6 +1167,7 @@ long default is left to `ddflow config --explain`.
 | `handoff_pack.sections` | (long: see `ddflow config --explain`) |  |
 | `handoff_pack.preference_tag` | `"preference"` |  |
 | `handoff_pack.record_directives` | `true` |  |
+| `harness.suspended` | `["glm"]` |  |
 | `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
 | `health.stall_s` | `3600` |  |
 | `health.runaway_s` | `14400` |  |

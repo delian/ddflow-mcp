@@ -30,6 +30,16 @@ verb, a denied, withdrawn, expired, revoked or already spent approval is refused
 spends nothing. A successor agent may spend a predecessor's unspent approval: the digest binds the
 action, not the actor. Take one back with `ddflow approvals revoke ID` while it is unspent.
 
+Because spending is not bound to an identity, a lane whose `DDFLOW_AGENT` is unset or differs
+from the one that asked is not the reason an approval was refused. `ddflow approvals show ID`
+prints `requested by:` (the identity the request was filed under), and a refusal of an approval
+filed by another identity says `requested by X, presented as Y` and that the identity is not the
+cause. What IS identity-bound is the standing `pins_regenerate` rule: it answers only the agent
+holding exactly one live lease, so under any other identity it steps aside and a request for a
+person is filed; that refusal now says so and names the fix (`export DDFLOW_AGENT=<the agent
+holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what). Request
+dedupe and `approvals withdraw` are per requester too.
+
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
 approves nothing beyond what the Limits section says.

@@ -22,6 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.config import Config
+
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
 
@@ -208,8 +210,17 @@ def test_the_companion_reader_and_writer_agree_on_the_config_field(repo):
     # rather than assumed: `register` must REFUSE and say so, not silently write nothing.
     # Reading "nothing was written" as agreement would make this pass for an agent whose
     # config path we simply forgot to fill in.
-    writers = [a for a, t in AGENT_TARGETS.items() if t.writes_config]
+    # ZCode (`glm`) is SUSPENDED (`[harness].suspended`, ZC-suspend): `register` refuses it and
+    # says so, and nothing is written; the resumed behaviour is pinned in the next test.
+    suspended = set(Config.load(repo).harness.suspended)
+    writers = [a for a, t in AGENT_TARGETS.items() if t.writes_config and a not in suspended]
     assert len(writers) >= 15, f"only {len(writers)} agents write a config; did the registry break?"
+    assert suspended == {"glm"}, suspended
+    for agent in suspended:
+        outcome, message = CO.register(repo, comp, agent)
+        assert outcome == "refused" and "support is suspended" in message, (outcome, message)
+        assert agent not in CO.registered_in(repo, comp.id)
+    assert not (repo / ".zcode").exists()
     for agent in writers:
         CO.register(repo, comp, agent)
         assert agent in CO.registered_in(repo, comp.id), (
@@ -245,6 +256,8 @@ def test_each_agent_gets_the_field_name_it_actually_reads(repo):
 
     run_cli(repo, "init")
     comp = next(c for c in CO.load(repo) if c.id == "context7")
+    # ZCode (`glm`) is suspended by default: resume it (the config file line) to pin its shape.
+    assert run_cli(repo, "harness", "resume", "glm")[0] == 0
     for agent in ("vscode", "copilot", "claude", "opencode", "glm"):
         CO.register(repo, comp, agent)
 

@@ -442,3 +442,14 @@ def test_a_refused_registration_carries_the_entry_to_paste(repo):
     assert status == "refused", (status, message)
     assert not _unresolved(message), message
     assert json.dumps(comp.entry()) in message, message
+
+
+def test_the_suspended_zcode_note_names_a_resume_command_that_exists():
+    """ZC-suspend: the delta note of the suspended `glm` harness says so at its head and names
+    the one-line resume; that command is real (the advice scan above judges the same text)."""
+    from ddflow.surfaces.cli import build_parser
+
+    text = (PACKAGE / "templates/drivers/deltas/zcode-glm.md").read_text("utf-8")
+    assert text.split("\n\n", 2)[1].startswith("> **SUSPENDED")
+    assert "ddflow harness resume glm" in text
+    build_parser().parse_args(["harness", "resume", "glm"])
