@@ -86,7 +86,9 @@ def _writer(root: str, name: str, n: int) -> None:
 def test_concurrent_slow_folders_lose_no_write_and_keep_the_clock_ordered(tmp_path):
     writers, each = 6, 6
     ctx = mp.get_context("spawn")
-    procs = [ctx.Process(target=_writer, args=(str(tmp_path), f"w{k}", each)) for k in range(writers)]
+    procs = [
+        ctx.Process(target=_writer, args=(str(tmp_path), f"w{k}", each)) for k in range(writers)
+    ]
     for p in procs:
         p.start()
     for p in procs:
