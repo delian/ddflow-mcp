@@ -13,12 +13,12 @@ is the layer check doing exactly what it is for.
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import clock
 from ..core.model import DONE, State
@@ -225,7 +225,7 @@ def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:
                 "unit": "a calendar date (YYYY-MM-DD); `ddflow cadence` cannot list unproven phases",
             }
         ]
-    now = time.time() if ctx.now is None else ctx.now
+    now = CLOCK.wall() if ctx.now is None else ctx.now
     since = now - window * 86400
     out: list[dict[str, Any]] = []
     for phase in sorted(ctx.st.phases(), key=lambda p: p.id):
