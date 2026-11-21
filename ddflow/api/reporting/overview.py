@@ -22,7 +22,7 @@ from ...services.approvals import view as V
 from ...services.cleanup import removed_with_live_lease
 from ...services.leaseclock import localize
 from ...views.markdown import may_hold_work
-from .._base import _load
+from .._base import _load, events_of
 from ..lifecycle.planning import plan_for
 from .waitcycles import health_lines, wait_findings, wait_report, wait_rows
 
@@ -126,8 +126,10 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     # The fold `_load` made (localized, overlaid) answers every part of this view: the log
     # is folded ONCE per command (B-gap-log-scale; tests/test_fold_once.py).
     log, cfg, st = _load(repo, agent)
-    events = log.read_all()
-    if st.event_count != len(events):  # an append landed between `_load`'s read and this one
+    # The events `_load` folded, not a second read of the log: an append by another agent since
+    # would make this read newer than `st` and fold the whole log again for nothing.
+    events = events_of(st) or log.read_all()
+    if st.event_count != len(events):  # a State not folded from these events
         st = localize(fold(events, strict=False), log, time.time())
     tracked = PR.work(events, st)
     findings = PR.detect(events, st, cfg)

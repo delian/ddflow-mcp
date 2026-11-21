@@ -86,3 +86,5 @@
 {"agent":"rec-b","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e8d2a29f4834d286c1c721195","kind":"cadence.ran","lamport":216737,"schema":1,"subject":"recall_recheck:MT-ci-self-pin","ts":"2026-11-21T08:37:18.984901Z"}
 {"agent":"rec-b","data":{"at":1795251390.1919396,"holder":"rec-b"},"id":"ef5d37e4e29ddd5ed0319199c","kind":"lease.renewed","lamport":216831,"schema":1,"subject":"MT-ci-self-pin","ts":"2026-11-21T08:56:30.349897Z"}
 {"agent":"rec-b","data":{"at":1795251574.9575474,"holder":"rec-b"},"id":"ef27ea1d55a0f2b20f347938a","kind":"lease.renewed","lamport":216856,"schema":1,"subject":"MT-ci-self-pin","ts":"2026-11-21T08:59:35.304920Z"}
+{"agent":"rec-b","data":{"at":1795252481.3542452,"holder":"rec-b"},"id":"ef19d6a7bd9a2f8d447ff8971","kind":"lease.renewed","lamport":216930,"schema":1,"subject":"MT-ci-self-pin","ts":"2026-11-21T09:14:41.830760Z"}
+{"agent":"rec-b","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"eed998291372694debbfbf925","kind":"cadence.ran","lamport":216936,"schema":1,"subject":"recall_recheck:MT-ci-self-pin","ts":"2026-11-21T09:15:31.903554Z"}

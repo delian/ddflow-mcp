@@ -18,6 +18,8 @@ from ddflow.services import adopt as A
 from ddflow.services import enforce as E
 from ddflow.services import flowstate as FS
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 
 def _tmp_leftovers(d: Path) -> list[str]:
     return sorted(p.name for p in d.rglob("*.tmp"))

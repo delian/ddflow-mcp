@@ -16,6 +16,8 @@ from pathlib import Path
 from ddflow.services import harnessreg as HR
 from tests import test_no_agent_literals as NAL
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 DOC = Path(NAL.PKG).parent / "docs" / "ddflow" / "research" / "driver-inventory.md"
 
 #: ids shorter than this are not counted as substrings (`pi`, `amp` hit ordinary words)

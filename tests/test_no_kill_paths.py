@@ -15,6 +15,8 @@ from pathlib import Path
 
 import ddflow
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(ddflow.__file__).parent
 
 #: (file under ddflow/, enclosing function): a signal sent to a process that code started.
