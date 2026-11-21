@@ -25,6 +25,7 @@ from ..leaseclock import foreign
 from .common import _fold
 from .lifecycle import expire
 from .model import Recovery
+from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
 
 
 def _expired_lease(it: Item, lease: Lease | None, now: float, grace_s: int) -> bool:
@@ -409,29 +410,6 @@ def _gone_tree(
     )
 
 
-def _no_git_entry(wt: Path) -> bool:
-    """True when the directory holds no usable ``.git`` entry (a file or directory; a
-    dangling symlink counts as none, git walks past it too): it is not a worktree, and
-    ``git -C`` it would walk UP and answer for the repository above it (B9954673d0e). A
-    ``.git`` FILE naming a missing gitdir is not this case: git refuses there, which the
-    measure path already reports as "could not measure"."""
-    return not (wt / ".git").exists()
-
-
-def _note_no_git(rec: Recovery, wt: Path, held: bool) -> None:
-    """Name a directory that is not a worktree and measure NOTHING of it. ``salvageable`` is
-    None (unknown, never swept): its files were not looked at, and the parent repo's state
-    must never stand in for them."""
-    rec.dirty_files = 0
-    rec.unmerged_commits = 0
-    rec.salvageable = None
-    rec.advice = (
-        f"not a worktree (no .git): nothing measured, leave it. {wt} has no .git entry, so "
-        f"git there would answer for the repository above it"
-        + (f"; `ddflow release {rec.item}` clears the claim." if held else ".")
-    )
-
-
 def _stale_base_ref(wt: Path) -> str:
     """The worktree's own ``[worktree] base_ref`` when it is a CLI flag (``--local``),
     which the `base_ref` knob now refuses to load; empty when the tree is clean, has no
@@ -442,18 +420,6 @@ def _stale_base_ref(wt: Path) -> str:
         return ""
     value = (raw.get("worktree") or {}).get("base_ref", "")
     return value if isinstance(value, str) and value.startswith("-") else ""
-
-
-def _note_stale_base_ref(rec: Recovery) -> None:
-    """Append the stale base_ref remedy once every other sentence is set, so a clean,
-    dirty or adopted tree each names the repair (kept out of `_measure` itself: the one
-    branch is cheap, but it must not tip a measured function into a guard grade)."""
-    if rec.stale_base_ref:
-        rec.advice += (
-            f" Its .ddflow/config.toml holds stale worktree.base_ref = "
-            f"{rec.stale_base_ref!r} (a CLI flag, refused) — `ddflow recover --apply` "
-            "repairs it to the default."
-        )
 
 
 def _measure_past_cap(
