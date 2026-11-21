@@ -325,6 +325,7 @@ note_chars = 300
 sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "reports", "preferences", "machine", "risks"]
 preference_tag = "preference"
 record_directives = true
+max_directive_bytes = 4000
 
 [harness]
 suspended = ["glm"]
