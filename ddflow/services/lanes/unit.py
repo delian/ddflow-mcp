@@ -42,6 +42,9 @@ _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 #: Distinct tokens tried before every candidate name proves taken (one random token is enough; a
 #: second try covers the collision, the third is the bound).
 _TRIES = 3
+#: The resume text a park record carries is cut here (a hint to run, not a document; the log's
+#: park line must stay small).
+RESUME_MAX = 300
 
 
 def _token() -> str:
@@ -96,6 +99,7 @@ def plan(cfg, *, owner: str, item: str, resume: str = "") -> UnitPlan:
     if mode not in JOB_UNIT_MODES:
         mode = "auto"
     park = bool(cfg.lanes.job_park)
+    resume = resume[:RESUME_MAX]
     if mode == "off":
         return UnitPlan("off", park=park, resume=resume)
     if not systemd_available():

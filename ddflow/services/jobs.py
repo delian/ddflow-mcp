@@ -58,6 +58,9 @@ _UNIT_RE = re.compile(rf"^{re.escape(UNIT_MARK)}\s*(ddflow-job-\S+)\s*$", re.M)
 #: The park record: a stop signal reached the wrapper, which wrote this before the job ended.
 PARK_MARK = "ddflow-job-parked:"
 _PARK_RE = re.compile(rf"^{re.escape(PARK_MARK)}\s*(.+?)\s*$", re.M)
+#: How much of the log's end `logged_park` reads: the park line is bounded (`unit.RESUME_MAX`), and
+#: output a surviving child writes after it must not push it out of view.
+_PARK_WINDOW = 32768
 
 
 def _wrapped(command: str) -> str:
@@ -85,6 +88,7 @@ def _wrapped_planned(command: str, plan: UnitPlan) -> str:
         "park() {\n"
         f"  printf '\\n{PARK_MARK} %s by SIG%s; resume: %s\\n' "
         f'"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" {resume}\n'
+        f'  if [ -n "$fin" ]; then printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"; fi\n'
         '  if [ -n "$c" ]; then kill -TERM "$c" 2>/dev/null; wait "$c"; rc=$?; else rc=143; fi\n'
         f'  printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
         "}\n"
@@ -92,7 +96,7 @@ def _wrapped_planned(command: str, plan: UnitPlan) -> str:
         "trap 'park HUP' HUP\n"
         f"(\n{command}\n) &\n"
         "c=$!\n"
-        'wait "$c"; rc=$?\n'
+        'wait "$c"; rc=$?; fin=1\n'
         f'printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
     )
 
@@ -192,7 +196,7 @@ def logged_park(log: str) -> str:
     """The park record the wrapper wrote when a stop signal reached it (`<time> by SIGTERM;
     resume: <command>`), or ""."""
     try:
-        tail = Path(log).read_bytes()[-4096:].decode("utf-8", "replace")
+        tail = Path(log).read_bytes()[-_PARK_WINDOW:].decode("utf-8", "replace")
     except OSError:
         return ""
     found = _PARK_RE.findall(tail)

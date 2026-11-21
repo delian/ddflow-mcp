@@ -121,7 +121,7 @@ def _wait(pred, timeout=15.0):
         if pred():
             return True
         time.sleep(0.05)
-    return False
+    return bool(pred())
 
 
 def _job(pid: int, log: Path) -> Job:
@@ -317,3 +317,23 @@ def test_the_suite_never_reaches_the_hosts_user_manager():
 def test_the_knobs_default_to_a_unit_and_a_park_record():
     cfg = Config()
     assert cfg.lanes.job_unit == "auto" and cfg.lanes.job_park is True
+
+
+def test_a_stop_after_the_command_ended_writes_no_park_line(fake_systemd, tmp_path):
+    """The window between the command's exit and the wrapper's own: the trap must not report a
+    job that finished by itself as parked."""
+    plan = U.plan(_cfg("auto"), owner="w", item="T")
+    script = J._wrapped_planned("true", plan)
+    assert 'wait "$c"; rc=$?; fin=1' in script
+    assert 'if [ -n "$fin" ]' in script.split("park() {")[1].split("}")[0]
+
+
+def test_a_very_long_resume_text_is_cut_so_the_park_line_stays_readable(fake_systemd, tmp_path):
+    plan = U.plan(_cfg("auto"), owner="w", item="T", resume="r" * 10_000)
+    assert len(plan.resume) == U.RESUME_MAX
+    out = tmp_path / "j.log"
+    pid = J.launch("echo up; sleep 20", tmp_path, out, plan=plan)
+    assert _wait(lambda: "up" in out.read_text(encoding="utf-8"))
+    os.kill(pid, signal.SIGTERM)
+    assert _wait(lambda: not J.alive(pid))
+    assert J.logged_park(str(out)).endswith("r" * U.RESUME_MAX)
