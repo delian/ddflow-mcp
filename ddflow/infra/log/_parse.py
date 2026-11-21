@@ -419,6 +419,10 @@ def _parse_lines(chunk: bytes) -> tuple[list[Event], int]:
     return out, skipped
 
 
+#: `Event.sort_key` for an event that has its id: (lamport, agent, id), without a Python call.
+_ADDRESSED_KEY = operator.attrgetter("lamport", "agent", "id")
+
+
 def _sorted_unique(events: list[Event]) -> list[Event]:
     """Lamport-sorted and de-duplicated by content address -- the reference definition.
 
@@ -427,7 +431,10 @@ def _sorted_unique(events: list[Event]) -> list[Event]:
     """
     seen: set[str] = set()
     uniq: list[Event] = []
-    for e in sorted(events, key=Event.sort_key):
+    # Every event read from a shard carries its address, so the key is three attribute reads
+    # done in C; one without (hand-built, never persisted) is addressed by its hash as before.
+    key = _ADDRESSED_KEY if all(e.id for e in events) else Event.sort_key
+    for e in sorted(events, key=key):
         eid = e.id or e.compute_id()
         if eid in seen:
             continue

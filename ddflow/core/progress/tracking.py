@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import weakref
+
 from ..events import Event
 from ..model import GATE_OUTCOMES, State
 from .models import Attempt, ItemWork, _epoch
@@ -80,7 +82,36 @@ def _absorb(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
         rec(subj).add_commit(d["sha"])
 
 
+#: The last answer: (State weakly, its event count, the log's length / first / last event,
+#: the per-item records). `status` asked three times (its own tally, the loop detector, the
+#: health pass's loop detector) and each walked the whole log; the same State folded from the
+#: same events answers the same, so the second and third ask are served from here. One entry,
+#: weak on the State, so a long-lived server keeps nothing but the small records.
+_LAST: list[tuple] = []
+
+
 def work(events: list[Event], state: State) -> dict[str, ItemWork]:
+    """`_work`, remembered for the last State and events it was asked about. The records are
+    shared between callers, which only read them."""
+    n = len(events)
+    last = _LAST[0] if _LAST else None
+    if (
+        last is not None
+        and last[0]() is state
+        and last[1] == state.event_count
+        and last[2] == n
+        and n
+        and last[3] is events[0]
+        and last[4] is events[-1]
+    ):
+        return dict(last[5])
+    out = _work(events, state)
+    if n:
+        _LAST[:] = [(weakref.ref(state), state.event_count, n, events[0], events[-1], out)]
+    return dict(out)
+
+
+def _work(events: list[Event], state: State) -> dict[str, ItemWork]:
     """Aggregate every item's history from the log.
 
     A single forward pass. Attempts are opened by ``lease.acquired`` and closed by the

@@ -130,6 +130,34 @@ the scheduler repeats pairwise is memoised (bounded, pure). Measured on this rep
 (`max_cached_events` is below this log's size, so no process keeps it), two folds and the
 scheduler's pass.
 
+**`brief` and `status` on a big log, second pass (Bperf-brief-status-warm).** Measured on the
+same 216,000-event log, what each of the two commands still did more than once, and what now
+happens once:
+
+- **Inside one command the parse cache ignores `max_cached_events`.** The ceiling is for a
+  long-lived server; one command's read scope already holds every event in its memo, so
+  keeping the parse adds none, and a re-read after an append (another lane's, found in every
+  command on a busy project) now parses only the appended lines instead of the whole log
+  again. What the scope kept past the ceiling is dropped when the scope ends, so a server
+  still ends each call at its ceiling.
+- **One fold.** `brief` handed the loaded state to the index (`Store.ensure(log, folded=...)`,
+  used only when it has the log's event count and no lease was re-timed), and `status` answers
+  from the events its load folded instead of reading again and folding whatever another agent
+  appended in between.
+- **The shard loss check skips shards nobody touched** (same size as the mark, last event
+  still last) and reads the rest once instead of three times; the work of every item is
+  aggregated once per state (`status` asked three times); the health pass's ready-to-land
+  probe asks git for the base and every branch's lead once instead of per item; the log
+  signals of the flow controller come from one pass over the log; the index projection no
+  longer deep-copies every gate record's evidence; the merged order is sorted with a C-level
+  key; the cyclic garbage collector is paused while the log is parsed and folded (it found
+  nothing and was a fifth of the time); `globs.overlap` is the literal-prefix rule alone (the
+  `fnmatch` pair it also asked is implied by it).
+- No knob was added and no on-disk format changed. A faster on-disk parse cache was measured
+  and not built: a pickled event list loads in 1.5 s and a marshalled one in 1.9 s against a
+  3.4 s parse, because 60% of the log's 235 MB is gate-outcome evidence that has to be
+  materialised either way, and any such cache is invalidated by the next append of any lane.
+
 **A one-shot CLI call no longer parses everything (B166).** Once a log has 5,000+ events,
 `read_all` writes a snapshot of the parsed events and their merged order to
 `.ddflow/local/read-snapshot.bin` (machine-local, git-ignored, never merged). A later
