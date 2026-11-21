@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 from ddflow.api import schedule as A
+from ddflow.config import Config
 from ddflow.core.events import Event
 from ddflow.core.model import HANDLERS, Schedule, fold
 from ddflow.infra.log import EventLog
@@ -384,7 +385,8 @@ def test_the_evaluator_decides_outside_the_lock_and_again_under_it_if_the_log_gr
     A.trigger_evaluate(proj)
     # decided outside the lock (roborev: no O(all events) read under it) ...
     assert seen == [False]
-    # ... and decided AGAIN under it when another writer got there first
+    # ... and, when another writer keeps getting there first, decided again OUTSIDE it
+    # `[lease].fold_retries` times, then once more under it (lock-fold-outside)
     seen.clear()
     real_mark = EventLog.mark
     calls = iter(range(100))
@@ -395,7 +397,8 @@ def test_the_evaluator_decides_outside_the_lock_and_again_under_it_if_the_log_gr
 
     monkeypatch.setattr(EventLog, "mark", growing)
     A.trigger_evaluate(proj)
-    assert seen == [False, True]
+    retries = Config().lease.fold_retries
+    assert seen == [False] * (retries + 1) + [True]
 
 
 def test_hop_counts_every_new_event_of_the_key_not_only_the_cluster():
