@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.nudge"
+new = "false"
+why = "Turn the dispatch hint for the master session on (default off): the SessionStart and UserPromptSubmit hooks show one 'N slots free; start: ids' line when a slot is free and an item is ready (DX-dispatch-nudge)."
+impact = "additive"
