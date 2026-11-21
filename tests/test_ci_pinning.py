@@ -88,7 +88,7 @@ def _pip_audit_statements() -> list[tuple[int, str]]:
 
 
 def test_pip_audit_is_blocking() -> None:
-    """Deliberately conservative: `set +e`, `set +o errexit` and `continue-on-error: true`
+    """Deliberately conservative: `set +e`, `set +o errexit` and any `continue-on-error` but a literal false
     are refused anywhere in ci.yml, not only around pip-audit, so no step of the pinned
     pipeline can be turned advisory by a neighbour's setting."""
     cmds = _pip_audit_statements()
