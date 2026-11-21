@@ -109,6 +109,7 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_workflow": (["workflow"], {}),
     "ddflow_workflow_state": (["workflow", "state"], {}),
     "ddflow_verify": (["verify", "T1"], {"id": "T1"}),
+    "ddflow_verify_filed": (["verify-filed", "T1"], {"ids": "T1"}),
     "ddflow_ci": (["ci", "status"], {"action": "status"}),
     "ddflow_bug_file_tasks": (["bug", "file-tasks"], {}),
     "ddflow_bug_search": (["bug", "search", "fixture"], {"text": "fixture"}),
