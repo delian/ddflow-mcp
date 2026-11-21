@@ -119,9 +119,10 @@ def retriage_settles_hint(it, cfg: Config, gate: str) -> str:
         return ""
     return (
         f"every finding of {gate} already has a verdict and its review budget is spent "
-        f"({used} of {cap} rounds), so no further round is needed: re-state one verdict "
+        f"({used} of {cap} rounds), so a further round would add nothing: re-state one verdict "
         f"(`ddflow review triage {it.id} --gate {gate} --finding 1 --refuted|--confirmed "
-        '--probe "..."`) and the gate settles from the verdicts on record'
+        '--probe "..."`) and the gate settles from the verdicts on record. A confirmed verdict '
+        "says the finding is FIXED: fix it first, and the triage names what still holds the gate"
     )
 
 
