@@ -5,6 +5,6 @@ scope = "project"
 priority = 100
 globs = ["ddflow/**"]
 created = "2026-11-03T16:24:29.159768+00:00"
-updated = "2026-11-21T13:26:50.899013+00:00"
+updated = "2026-11-03T16:24:29.159780+00:00"
 
-R-agent-parity-ops 5. RULE: a cadence or scheduled review's output is a proposal in the inbox, deduped against open items; applying it is a separate claimed task or an operator-approved apply. AMENDED 2026-11-21 (D-roadmap-review-modes, the operator's words): the roadmap review is the one allowed exception to proposals-only, and only for an allow-list of MECHANICAL classes (stale needs on done, abandoned or missing ids; wave re-stamp of incomplete tasks; globs moved by a recorded rename; exact duplicates of an older open unclaimed task abandoned with repoint-to the older), applied under a snapshot with an audit event and an exact rollback, never on a claimed or leased item, an item with an unmerged branch, or an item modified since the snapshot, and refused on a changing queue. Anything that changes intent (abandon of a plausible task, combine, a new dependency, a description rewrite, phase retargeting, closing a bug) stays a proposal until the operator approves it through the approvals flow. CHECK: a review job's write set outside the mechanical allow-list is only proposal records; a mechanical apply is snapshot-backed and rolls back exactly. VERIFY: could this review job change intent, or touch a claimed item, without a recorded approval?
+R-agent-parity-ops 5. RULE: a cadence or scheduled review's output is a proposal in the inbox, deduped against open items; applying it is a separate claimed task. CHECK: a test that a review job's write set is only proposal records (SCH-review-catalog). VERIFY: could this review job modify the tree or the queue directly?
