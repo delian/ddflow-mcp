@@ -14,7 +14,7 @@ from ...core import globspec as GS
 from ...core import outcome as O
 from ...core import provenance as PV
 from ...core.digest import content_digest
-from ...core.model import REVIEW, fold
+from ...core.model import ABANDONED, REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
@@ -115,6 +115,28 @@ def _reopen_stale_merge(log, claimed, item: str) -> dict[str, str]:
         "reopened_merge": (
             f"{item} had already merged ({claimed.merged_sha[:12]}); the re-claim reopened "
             f"it: merged_sha and the item's gates are cleared, so it re-merges from scratch."
+        )
+    }
+
+
+def _restarted_abandoned(events, claimed, item: str) -> dict[str, str]:
+    """A claim of an ABANDONED item restarts it, and says so (DG-abandon-restart).
+
+    `abandon` records that work will not resume, yet a claim takes the item up again with no
+    other ceremony: the revival is visible in the answer (`restarted_abandoned`: why it was
+    abandoned and what stays on record), never silent, so a mistyped id is noticed."""
+    if claimed is None or claimed.state != ABANDONED:
+        return {}
+    why = ""
+    for ev in events:
+        if ev.kind == "item.abandoned" and ev.subject == item:
+            why = str(ev.data.get("reason") or "")
+    return {
+        "restarted_abandoned": (
+            f"{item} was abandoned"
+            + (f" ({why})" if why else "")
+            + "; this claim restarts it. The abandon stays in the log. Wrong item? "
+            f"`ddflow abandon {item} --reason ...` drops it again."
         )
     }
 
@@ -347,6 +369,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
     out.data.update(_reopen_stale_merge(log, claimed, item))
+    out.data.update(_restarted_abandoned(events, claimed, item))
     # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
     # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
     # branch but missing (or moved) on main warns that it does not exist

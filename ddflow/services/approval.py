@@ -169,10 +169,10 @@ def use(log, state, subject: str, digest: str, token: str) -> Verdict:
     verdict = check(state, subject, digest, token=token)
     if not (verdict.ok and verdict.row is not None and verdict.row["token_hash"]):
         return verdict
-    with log.transaction():
-        # Checked again under the log's lock: two agents presenting one token at once
-        # must not both spend it.
-        verdict = check(fold(log.read_all(), strict=False), subject, digest, token=token)
+    # Checked again under the log's lock: two agents presenting one token at once must not
+    # both spend it. The fold is made outside the lock and the log proved unchanged under it.
+    with log.decide_then_append(lambda: fold(log.read_all(), strict=False)) as locked:
+        verdict = check(locked, subject, digest, token=token)
         if verdict.ok and verdict.row is not None and verdict.row["token_hash"]:
             log.append(
                 "approval.used",

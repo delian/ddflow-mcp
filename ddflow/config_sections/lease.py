@@ -39,6 +39,11 @@ class LeaseConfig:
         30,
         doc="How long to block on the flock arbitrating lease acquisition before giving up. On NFS a contended acquire measured ~135 ms, so 30 s is ~200x headroom.",
     )
+    fold_retries: int = knob(
+        3,
+        doc="A write that decides from a read of the log (a heartbeat, a claim, an update) folds the log OUTSIDE the append lock, then takes the lock only to check that nothing was appended meanwhile. When something was, it lets go and folds again outside the lock, up to this many times; the last try folds inside the lock, so the write is always judged on the log it lands on. On a big log a fold takes seconds, and folding inside the lock stalled every other writer (a 197 MB log: holds of 4-13 s, lock busy 80% of the time). 0 folds inside the lock whenever the log moved (the old behaviour).",
+        check=int_at_least(0),
+    )
     record_lock_wait_s: int = knob(
         180,
         doc="How long the record step of a FINISHED gate outcome (a measured run, a review, a merge, a person clearing a human gate) keeps trying to acquire the events append lock when it is contended. The outcome is work already done: losing it to a transient timeout -- a lane heartbeat holding the lock under load, in `record_measured` after a command ran to completion (B0b0b67d5e7) -- wastes the whole run. Each attempt waits the time left in this budget (not `acquire_timeout_s`), so the TOTAL wait across attempts never exceeds it; a record that still cannot get the lock gives up once the budget is spent and reports 'could not run' rather than wedging forever. 0 appends once with `acquire_timeout_s`, as before.",

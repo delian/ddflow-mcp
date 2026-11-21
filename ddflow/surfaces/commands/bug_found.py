@@ -7,6 +7,18 @@ from .. import dedupe_flags as D
 from ..context import OK, Ctx
 
 
+def _filed_hint(fix: str, test: str | None) -> str:
+    """The line after a filed fix task: how to close the bug, naming the candidate regression
+    test the bug was filed with (`--test`), as a pytest node id (DG-regtest-nodeid-help)."""
+    named = (test or "").strip() or "<path/to/test_x.py::test_name>"
+    if "::" not in named and not named.startswith("<"):
+        named = f"<{named}::test_name>"  # a bare file is not a node id: name the form
+    return (
+        f"\nfix task {fix} filed in the queue (claim it to fix; "
+        f"`complete {fix} --regression-test {named}` closes the bug)"
+    )
+
+
 def _bug_found(a, c: Ctx) -> int:
     out = D.run(
         a,
@@ -38,7 +50,7 @@ def _bug_found(a, c: Ctx) -> int:
     fix = out.data.get("fix_task", "")
     task = ""
     if fix and out.data.get("fix_task_filed"):
-        task = f"\nfix task {fix} filed in the queue (claim it to fix; `complete {fix} --regression-test <test>` closes the bug)"
+        task = _filed_hint(fix, a.test)
     elif fix:
         task = f"\nfix task: {fix}"
     link = out.data.get("repro") or {}

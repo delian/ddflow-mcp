@@ -13,8 +13,17 @@ from ._shared import (
     L,
     Param,
     _api,
+    argparse,
     mutation_of,
 )
+
+_ABANDON_EPILOG = (
+    "To restart an abandoned item: `ddflow claim <id>` takes it up again (its branch and\n"
+    "worktree are kept when they held work, and the claim says the item was abandoned and\n"
+    "why), or `ddflow block <id> --reopen --reason ...` then `ddflow unblock <id>` puts it\n"
+    "back in the queue unclaimed. Either way the abandon stays in the log."
+)
+
 
 COMMANDS: tuple[Command, ...] = (
     Command(
@@ -97,7 +106,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "regression_test",
                 help="Fix task: the test guarding its bug(s); closes them.",
-                cli_help="for a fix task: the test that now guards the bug(s) it fixes; closes them (as `bug fixed` would) and completes. Repeat for several.",
+                cli_help="for a fix task: the test that now guards the bug(s) it fixes, as a pytest node id (path/to/test_x.py::test_name; a bare file is refused); closes them (as `bug fixed` would) and completes. Repeat for several.",
                 action="append",
                 default=[],
             ),
@@ -124,6 +133,11 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("abandon",),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_ABANDON_EPILOG,
+        flag_exempt={
+            "--reopen": "belongs to `block` (ddflow_lease block, reopen=true); the abandon help epilog only names it as the restart route"
+        },
         summary="stop work on an item without completing it",
         tool="ddflow_abandon",
         description="Stop work on an item without completing it, with a reason. Use when a "
