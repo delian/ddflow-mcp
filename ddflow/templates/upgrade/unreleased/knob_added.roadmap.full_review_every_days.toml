@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.full_review_every_days"
+new = "21.0"
+why = "The full agent review of every phase, task and open bug (cadence pass roadmap_full_review) falls due every 21 days by default; its findings are proposals for the operator (D-roadmap-review-modes)."
+impact = "additive"
