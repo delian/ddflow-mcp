@@ -235,7 +235,7 @@ def summary(bundle: Any, link: dict[str, Any] | None = None) -> str:
             + (
                 "  (the candidate for `--regression-test`)"
                 if "::" in tid
-                else "  (a bare file is no node id: close with `--regression-test path::test_name`)"
+                else "  (not a pytest node id: close with `--regression-test path/to/test_x.py::test_name`)"
             )
         )
     if bundle.get("repro_cmd"):
