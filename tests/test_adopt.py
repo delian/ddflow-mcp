@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.config import Config
 from ddflow.services.adopt import (
     AGENT_TARGETS,
     NATIVE_RULES,
@@ -28,8 +29,26 @@ def test_every_agent_has_a_delta_document():
         assert (templates / "deltas" / target.delta).is_file(), f"{key} has no delta doc"
 
 
+#: Harnesses `[harness].suspended` lists by default (ZC-suspend): ZCode. Their descriptors and
+#: AGENT_TARGETS entries stay, but adopt writes nothing for them until they are resumed.
+SUSPENDED = sorted(Config().harness.suspended)
+
+
+@pytest.mark.parametrize("agent", SUSPENDED)
+def test_adopt_writes_nothing_for_a_suspended_agent(repo, agent):
+    rc, out, _err = run_cli(repo, "adopt", "--agents", agent)
+    assert rc == 0
+    target = AGENT_TARGETS[agent]
+    assert target.config and not (repo / target.config).exists(), f"{agent} was written"
+    assert "support is suspended" in out, out
+    assert f"ddflow harness resume {agent}" in out, out
+
+
 @pytest.mark.parametrize("agent", sorted(AGENT_TARGETS))
 def test_adopt_writes_a_usable_mcp_config(repo, agent):
+    if agent in SUSPENDED:  # the same checks after the one-line resume
+        assert run_cli(repo, "init")[0] == 0
+        assert run_cli(repo, "harness", "resume", agent)[0] == 0
     rc, out, _err = run_cli(repo, "adopt", "--agents", agent)
     assert rc == 0
     target = AGENT_TARGETS[agent]
@@ -178,6 +197,12 @@ def test_every_supported_agent_is_named_where_a_user_would_look(repo):
     for agent in AGENT_TARGETS:
         for where, text in surfaces.items():
             assert re.search(agent, text, re.I), f"{agent!r} is supported but absent from {where}"
+    # A suspended agent is named AS suspended where a user looks, never offered as a plain
+    # choice: the help and the tool spec say so, and so does the README row.
+    for agent in SUSPENDED:
+        for where in ("--agents help", "ddflow_setup spec"):
+            assert re.search(rf"suspended[^)]*{agent}", surfaces[where], re.I), (agent, where)
+        assert re.search(rf"\(suspended\).*`{agent}`", readme), f"README row of {agent}"
 
 
 # -- the 22-agent registry ------------------------------------------------------------

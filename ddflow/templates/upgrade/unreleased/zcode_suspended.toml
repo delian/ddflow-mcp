@@ -1,0 +1,11 @@
+# One unreleased change; cutting a version folds it into that release.
+# Soft upgrade: nothing is rewritten or deleted; only what adopt, setup and onboard offer shrinks.
+
+[[change]]
+kind = "knob_added"
+key = "harness.suspended"
+new = '["glm"]'
+why = "Harness ids whose support is suspended: not offered or written by adopt, setup, onboard, the companion writer or the docs refresh. Shipped as glm (ZCode) until the agent's code is of good quality; resume with ddflow harness resume glm."
+effect = "ddflow adopt, setup and onboard no longer write .zcode/config.json or the ZCode delta note, and say that ZCode support is suspended. A .zcode/config.json an earlier adopt wrote stays untouched (doctor notes it; nothing deletes it). The glm descriptor, its delta note and research are kept."
+impact = "deprecating"
+enable = "ddflow harness resume glm"

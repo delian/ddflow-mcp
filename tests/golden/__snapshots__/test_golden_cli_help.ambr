@@ -23,8 +23,8 @@
   options:
     -h, --help            show this help message and exit
     --agents AGENTS       comma-separated: claude,gemini,codex,copilot,vscode,kilo,cursor,kimi,openc
-                          ode,glm,qwen,antigravity,devin,qodo,tabnine,aider,cline,windsurf,replit,op
-                          enhands,goose,cody,dsh,grok,vibe (default: all)
+                          ode,qwen,antigravity,devin,qodo,tabnine,aider,cline,windsurf,replit,openha
+                          nds,goose,cody,dsh,grok,vibe (suspended, skipped: glm) (default: all)
     --docs DOCS           where to write the drivers
     --launch {auto,uvx,docker,python}
                           how agents spawn the MCP server: 'auto' prefers uvx for an install from a
@@ -1499,9 +1499,33 @@
   
   '''
 # ---
+# name: test_help[ddflow harness resume]
+  '''
+  usage: ddflow harness resume [-h] id
+  
+  positional arguments:
+    id          the agent's descriptor id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow harness show]
   '''
   usage: ddflow harness show [-h] id
+  
+  positional arguments:
+    id          the agent's descriptor id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow harness suspend]
+  '''
+  usage: ddflow harness suspend [-h] id
   
   positional arguments:
     id          the agent's descriptor id
@@ -1525,10 +1549,10 @@
 # ---
 # name: test_help[ddflow harness]
   '''
-  usage: ddflow harness [-h] {list,show,doctor,facts,add,lint,test,probe,record} ...
+  usage: ddflow harness [-h] {list,show,doctor,facts,add,lint,test,probe,suspend,resume,record} ...
   
   positional arguments:
-    {list,show,doctor,facts,add,lint,test,probe,record}
+    {list,show,doctor,facts,add,lint,test,probe,suspend,resume,record}
       list                every agent and whether this project is adopted for it
       show                per event the ladder level in effect, and per feature the support
       doctor              drift, missing hooks and dangling commands (exit 1 = findings)
@@ -1539,6 +1563,8 @@
                           problems)
       test                the offline conformance of one descriptor
       probe               what the agent's binary would be asked; runs nothing without --run
+      suspend             stop offering and writing an agent: [harness].suspended
+      resume              offer and write again an agent: [harness].suspended
       record              live payload fixtures: what is recorded, --prepare a scratch project, or
                           take --from
   
@@ -4347,7 +4373,9 @@
     'ddflow harness list',
     'ddflow harness probe',
     'ddflow harness record',
+    'ddflow harness resume',
     'ddflow harness show',
+    'ddflow harness suspend',
     'ddflow harness test',
     'ddflow health',
     'ddflow heartbeat',

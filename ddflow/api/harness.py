@@ -14,13 +14,16 @@ The ladder (docs/ddflow/RESEARCH.md R-hx) is: native hook > declared, not delive
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from ..core import outcome as O
 from ..mcpshim import clients
 from ..services import adopt as AD
 from ..services import claudehooks as CH
+from ..services import harness_suspend as HS
 from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
 from ..services import permissions as PERM
@@ -29,6 +32,7 @@ from ..services.harness import mcp_registered
 from ..services.harnessreg import Harness
 from ..services.hookio import DENY_EMITTERS, Plan, emit, fieldmap
 from .harness_drv import harness_add, harness_lint, harness_probe, harness_test
+from .setup.config import ConfigEdit, configure
 
 NATIVE = "native hook"
 DECLARED = "declared, not delivering"
@@ -113,10 +117,13 @@ def best_level(h: Harness) -> str:
 
 def agent_table() -> list[tuple[str, str, str, str, str]]:
     """(title, id, MCP config path, hook style, best level) per descriptor, in rank order:
-    the rows of the README's table of supported agents."""
+    the rows of the README's table of supported agents. A harness the shipped default
+    suspends (`[harness].suspended`) says so in its title cell: the table is the same
+    for every project, so it reads the default, not a project's override."""
+    off = HS.default_suspended()
     return [
         (
-            h.title or h.id,
+            (h.title or h.id) + (" (suspended)" if h.id in off else ""),
             h.id,
             h.mcp.path or "none",
             h.hooks.style if h.hooks else "not verified",
@@ -126,11 +133,13 @@ def agent_table() -> list[tuple[str, str, str, str, str]]:
     ]
 
 
-def _row(h: Harness, adopted: set[str]) -> dict[str, Any]:
+def _row(h: Harness, adopted: set[str], suspended: frozenset[str] = frozenset()) -> dict[str, Any]:
     return {
         "id": h.id,
         "family": h.family,
         "adopted": h.id in adopted,
+        "suspended": h.id in suspended,
+        "resume": HS.resume_hint(h.id) if h.id in suspended else "",
         "mcp": h.mcp.shape,
         "hooks": h.hooks.style if h.hooks else NV,
         "best": best_level(h),
@@ -139,10 +148,17 @@ def _row(h: Harness, adopted: set[str]) -> dict[str, Any]:
 
 def harness_list(repo: Path) -> O.Outcome:
     adopted = set(AD.adopted_agents(repo))
-    rows = [_row(h, adopted) for h in HR.load_in(repo)]
+    off = HS.suspended_ids(Config.load(repo))
+    rows = [_row(h, adopted, off) for h in HR.load_in(repo)]
     lines = [
         f"{r['id']:<12} {'adopted' if r['adopted'] else '-':<8} mcp={r['mcp']:<12} "
         f"hooks={r['hooks']:<11} best={r['best']}"
+        + (
+            f"  SUSPENDED by [harness].suspended (nothing is installed or updated): "
+            f"resume with `{r['resume']}`"
+            if r["suspended"]
+            else ""
+        )
         for r in rows
     ]
     return O.ok("harness_list", harnesses=rows, message="\n".join(lines))
@@ -177,6 +193,8 @@ def harness_show(repo: Path, which: str) -> O.Outcome:
         "subagents": _feature(h.subagents),
     }
     lines = [f"{h.id} ({h.family}), adopted: {h.id in AD.adopted_agents(repo)}"]
+    if h.id in HS.suspended_ids(Config.load(repo)):
+        lines.append("  " + HS.note(h.id))
     lines += [f"  {e:<13} {lv[e]}" for e in HR.CANONICAL_EVENTS]
     lines += [f"  {k:<13} {v}" for k, v in feats.items()]
     lines.append("  " + _list_changed_line(h.id))
@@ -251,24 +269,51 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     return out + _hook_findings(repo, h) + _permission_findings(repo, h)
 
 
-def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
-    """Drift for ``which``, or for every agent this project was adopted for."""
+def _doctor_scope(repo: Path, which: str, cfg: Config) -> tuple[list[Harness], list[str]] | str:
+    """The harnesses ``harness_doctor`` looks at and the suspended-harness notes, or an error text."""
     merged = {h.id: h for h in HR.load_in(repo)}
+    off = HS.suspended_ids(cfg)
     if which:
         h = merged.get(which)
         if h is None:
-            return O.failed("harness_doctor", f"no harness {which!r}; known: {', '.join(merged)}")
-        targets = [h]
+            return f"no harness {which!r}; known: {', '.join(merged)}"
+        targets, notes = [h], ([HS.note(which)] if which in off else [])
     else:
         adopted = set(AD.adopted_agents(repo))
-        targets = [x for x in merged.values() if x.id in adopted]
-    found = [f for h in targets for f in _findings(repo, h)]
-    unchecked = [h.id for h in targets if PERM.verify(repo, h).state == "unverified"]
-    note = f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
+        targets, notes = [x for x in merged.values() if x.id in adopted], []
+    stale = HS.doctor_notes(repo, cfg)
+    return targets, notes + [n for n in stale if not which or n.startswith(f"{which}:")]
+
+
+def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
+    """Drift for ``which``, or for every agent this project was adopted for.
+
+    A SUSPENDED harness (`[harness].suspended`) is not checked for drift: ddflow installs and
+    updates nothing for it, so a missing server is not a defect. It is noted instead, with the
+    config file an earlier adopt wrote (nothing deletes it)."""
+    cfg = Config.load(repo)
+    scope = _doctor_scope(repo, which, cfg)
+    if isinstance(scope, str):
+        return O.failed("harness_doctor", scope)
+    targets, notes = scope
+    off = HS.suspended_ids(cfg)
+    checked = [t for t in targets if t.id not in off]
+    found = [f for h in checked for f in _findings(repo, h)]
+    unchecked = [h.id for h in checked if PERM.verify(repo, h).state == "unverified"]
+    perm_note = (
+        f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
+    )
+    note_text = "".join(f"\nnote: {n}" for n in notes)
     if not found:
-        msg = f"{len(targets)} harness(es) checked: nothing is broken"
-        msg += f"; {note}" if note else ""
-        return O.ok("harness_doctor", findings=[], message=msg, permissions_unverified=unchecked)
+        msg = f"{len(checked)} harness(es) checked: nothing is broken"
+        msg += (f"; {perm_note}" if perm_note else "") + note_text
+        return O.ok(
+            "harness_doctor",
+            findings=[],
+            notes=notes,
+            message=msg,
+            permissions_unverified=unchecked,
+        )
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
         for f in found
@@ -277,7 +322,8 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
         kind="harness_doctor",
         data={
             "findings": found,
-            "message": "\n".join([*lines, *([note] if note else [])]),
+            "notes": notes,
+            "message": "\n".join([*lines, *([perm_note] if perm_note else [])]) + note_text,
             "permissions_unverified": unchecked,
         },
         exit=O.FAIL,
@@ -316,8 +362,11 @@ def harness_view(
     title: str = "",
     directory: str = "",
     run: bool = False,
+    agent: str = "",
 ) -> O.Outcome:
     """The views behind one entry point (the CLI verb and the MCP action)."""
+    if what in ("suspend", "resume"):
+        return harness_suspension(repo, what, id, agent)
     if what in ("add", "lint", "test", "probe"):
         return _author(repo, what, id, family, title, directory, run)
     if what == "facts":
@@ -329,8 +378,35 @@ def harness_view(
     if what == "doctor":
         return harness_doctor(repo, id)
     return O.failed(
-        "harness", f"unknown view {what!r}: list, show, doctor, facts, add, lint, test or probe"
+        "harness",
+        f"unknown view {what!r}: list, show, doctor, facts, add, lint, test, probe, suspend or resume",
     )
+
+
+def harness_suspension(repo: Path, what: str, hid: str, agent: str = "") -> O.Outcome:
+    """`suspend` | `resume` one harness: the `[harness].suspended` knob, written through
+    `configure` (the same route as `ddflow config --set`: validated, logged, restorable)."""
+    kind = f"harness_{what}"
+    if not hid:
+        return O.failed(kind, f"{what} needs a harness id")
+    if hid not in {h.id for h in HR.load_in(repo)}:
+        return O.failed(kind, f"no harness {hid!r}; known: {', '.join(HR.ids())}")
+    cur = list(Config.load(repo).harness.suspended)
+    new = [*cur, hid] if what == "suspend" and hid not in cur else cur
+    if what == "resume":
+        new = [x for x in cur if x != hid]
+    if new == cur:
+        word = "already suspended" if what == "suspend" else "not suspended"
+        return O.ok(kind, id=hid, suspended=cur, message=f"{hid} is {word}; nothing changed")
+    out = configure(repo, ConfigEdit(set=HS.KNOB, value=json.dumps(new)), agent=agent)
+    if out.exit != O.OK:
+        return out
+    msg = (
+        f"{hid}: {HS.note(hid)}"
+        if what == "suspend"
+        else f"{hid}: support resumed; `ddflow adopt --agents {hid}` installs it"
+    )
+    return O.ok(kind, id=hid, suspended=new, message=msg)
 
 
 def _author(repo: Path, what: str, id: str, family: str, title: str, directory: str, run: bool):
