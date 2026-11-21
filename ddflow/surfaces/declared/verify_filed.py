@@ -57,21 +57,18 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "kind",
-                cli_only=True,
                 help="Required kind.",
                 cli_help="With ids: the kind each must be.",
                 default="",
             ),
             Param(
                 "phase",
-                cli_only=True,
                 help="Required phase.",
                 cli_help="With ids: the phase each must be under.",
                 default="",
             ),
             Param(
                 "tag",
-                cli_only=True,
                 help="Required tag.",
                 cli_help="with ids: a tag each must carry (repeatable)",
                 repeat=True,
