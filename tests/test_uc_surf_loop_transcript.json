@@ -439,7 +439,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -488,7 +488,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -533,7 +533,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -563,7 +563,7 @@
   ],
   1,
   "",
-  "no such item 'T8' (it was removed from the queue)\n"
+  "no such item 'T8' (it was removed from the queue)\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -572,7 +572,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -603,7 +603,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -811,7 +811,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -861,7 +861,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -1166,7 +1166,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
@@ -1200,7 +1200,7 @@
   ],
   1,
   "",
-  "no such item 'nope'\n"
+  "no such item 'nope'\n  (looked in the repo at <repo>; a command works on the repo of the current directory unless `--repo <path>` names another)\n"
  ],
  [
   [
