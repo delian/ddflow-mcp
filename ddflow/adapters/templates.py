@@ -131,19 +131,27 @@ def _tidy(env: Any) -> None:
     env.globals.pop("lipsum", None)
 
 
-def _violation(exc: Exception, name: str, source: str) -> SandboxViolation:
+def _violation(
+    exc: Exception, name: str, source: str, directory: Path | str | None = None
+) -> SandboxViolation:
     """The refusal: template, line, the line's text and Jinja's reason -- never a traceback
-    and never a variable's value (the reason names a type, not the value)."""
-    lineno = 0
+    and never a variable's value (the reason names a type, not the value). The INNERMOST
+    template frame decides the file, so a refusal inside an `{% include %}` names the
+    included file and its line, not the includer."""
+    lineno, filename = 0, ""
     tb = exc.__traceback__
     while tb is not None:
-        code = tb.tb_frame.f_code
-        if code.co_filename in ("<template>", name) or code.co_name in (
-            "root",
-            "top-level template code",
-        ):
-            lineno = tb.tb_lineno
+        if "__jinja_exception__" in tb.tb_frame.f_globals:  # a compiled template's frame
+            lineno, filename = tb.tb_lineno, tb.tb_frame.f_code.co_filename
         tb = tb.tb_next
+    if filename and filename != "<template>":
+        path = Path(filename)
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError:
+            pass  # keep the top-level source: the line may then be the includer's
+        else:
+            name = path.name if directory is None else _relative(path, directory)
     lines = source.splitlines()
     where = f" line {lineno}" if lineno else ""
     shown = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else ""
@@ -151,6 +159,13 @@ def _violation(exc: Exception, name: str, source: str) -> SandboxViolation:
         shown = shown[:_EXPR_CUT] + "..."
     ctx = f" in `{shown}`" if shown else ""
     return SandboxViolation(f"template {name}{where}: refused by the template sandbox{ctx}: {exc}")
+
+
+def _relative(path: Path, directory: Path | str) -> str:
+    try:
+        return path.relative_to(Path(directory)).as_posix()
+    except ValueError:
+        return path.name
 
 
 class JinjaRenderer:
@@ -202,7 +217,7 @@ class JinjaRenderer:
         try:
             return env.get_template(template).render(**vars)
         except jinja2.exceptions.SecurityError as exc:
-            raise _violation(exc, template, _read(directory, template)) from None
+            raise _violation(exc, template, _read(directory, template), directory) from None
         except jinja2.TemplateError as exc:
             raise TemplateError(str(exc)) from exc
 

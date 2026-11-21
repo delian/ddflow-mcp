@@ -28,7 +28,20 @@ class _Thing:
         raise AssertionError("a template called a method of a caller's object")
 
 
-VARS = {"danger": _danger, "thing": _Thing(), "items": [1, 2], "x": 1, "d": {"k": "v"}}
+class _Callable:
+    def __call__(self) -> str:
+        raise AssertionError("a template called a caller-supplied callable object")
+
+
+VARS = {
+    "danger": _danger,
+    "callme": _Callable(),
+    "thing": _Thing(),
+    "lam": lambda: 1,
+    "items": [1, 2],
+    "x": 1,
+    "d": {"k": "v"},
+}
 
 #: (why, template text): every one renders on a plain jinja2.Environment.
 ESCAPES = [
@@ -41,6 +54,10 @@ ESCAPES = [
     ("tuple base", "{{ ().__class__.__base__ }}"),
     ("private attribute", "{{ thing._secret }}"),
     ("a caller's function", "{{ danger() }}"),
+    ("a callable object", "{{ callme() }}"),
+    ("a lambda", "{{ lam() }}"),
+    ("format string attribute walk", "{{ '{0.__class__}'.format(x) }}"),
+    ("format_map attribute walk", "{{ '{a.__class__}'.format_map({'a': x}) }}"),
     ("a method of a caller's object", "{{ thing.method() }}"),
     ("mutation of a list", "{% set _u = items.append(3) %}{{ items }}"),
     ("mutation of a dict", "{% set _u = d.update({'a': 1}) %}{{ d }}"),
@@ -84,6 +101,15 @@ def test_a_refusal_from_a_file_template_names_the_file(tmp_path):
         T.DEFAULT.render_from(tmp_path, "evil.md.j2", x=1)
     msg = str(err.value)
     assert "evil.md.j2" in msg and "line 2" in msg and "x.__class__" in msg
+
+
+def test_an_include_refusal_names_the_included_file(tmp_path):
+    (tmp_path / "main.md").write_text("fine\n{% include 'evil.md' %}\n", encoding="utf-8")
+    (tmp_path / "evil.md").write_text("a\nb {{ x.__class__ }}\n", encoding="utf-8")
+    with pytest.raises(T.SandboxViolation) as err:
+        T.DEFAULT.render_from(tmp_path, "main.md", x=1)
+    msg = str(err.value)
+    assert "evil.md" in msg and "line 2" in msg and "x.__class__" in msg
 
 
 def test_a_long_offending_line_is_cut():
