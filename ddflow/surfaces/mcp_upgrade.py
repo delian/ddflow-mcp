@@ -17,6 +17,9 @@ a sibling session) already moved on. `[mcp].on_upgrade` says what it does about 
 * ``off``: neither.
 
 Everything here swallows its failures: a courtesy never turns a call into an error.
+
+Code changed on disk WITHOUT a version change is `mcp_codeskew` (B57502a8f4d); it reuses the
+`on_upgrade` and `stale_check_every_s` settings.
 """
 
 from __future__ import annotations

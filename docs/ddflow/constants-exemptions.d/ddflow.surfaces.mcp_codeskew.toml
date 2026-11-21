@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/surfaces/mcp_codeskew.py:MAX_FILES" = 'a safety bound on the walk of ddflow own package (about 1.4k python files) for the stale-code look; it only stops a runaway tree and is never a workload setting (r-bounded-everything)'
+"ddflow/surfaces/mcp_codeskew.py:WAIT_S" = 'how long a look waits for the start snapshot thread, which finishes in about 10 ms; a deadlock guard, after which the look says nothing, not a workload setting'
