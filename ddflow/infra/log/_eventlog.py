@@ -265,7 +265,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         if self._fold_retries is None:
             try:
                 self._fold_retries = max(0, int(Config.load(self.root).lease.fold_retries))
-            except Exception:
+            except (OSError, ValueError, TypeError, AttributeError):
                 self._fold_retries = DEFAULT_FOLD_RETRIES
         return self._fold_retries
 
