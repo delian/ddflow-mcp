@@ -90,6 +90,24 @@ def test_an_expired_lease_on_a_no_git_dir_is_never_swept(repo):
     assert "not a worktree (no .git)" in rec.advice, rec.advice
 
 
+def test_a_dangling_git_symlink_is_not_a_worktree_either(repo):
+    """git walks UP past a dangling `.git` symlink exactly as past a missing one."""
+    _seed(repo, "T1")
+    wt = _no_git_orphan(repo, "T1")
+    (wt / ".git").symlink_to(repo / "no-such-gitdir")
+    rec = _rec(repo, "T1")
+    assert rec.dirty_files == 0 and "INSPECT FIRST" not in rec.advice, rec.advice
+    assert "not a worktree (no .git)" in rec.advice, rec.advice
+
+
+def test_a_git_file_naming_a_missing_gitdir_stays_unmeasurable(repo):
+    _seed(repo, "T1")
+    wt = _no_git_orphan(repo, "T1")
+    (wt / ".git").write_text("gitdir: /nonexistent/broken\n")
+    rec = _rec(repo, "T1")
+    assert rec.salvageable is None and "COULD NOT MEASURE" in rec.advice, rec.advice
+
+
 def test_a_real_worktree_with_a_git_entry_is_still_measured(repo):
     _seed(repo, "T2")
     out = LC.claim(repo, "T2", agent="crashed")

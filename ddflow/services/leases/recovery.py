@@ -410,10 +410,12 @@ def _gone_tree(
 
 
 def _no_git_entry(wt: Path) -> bool:
-    """True when the directory holds no ``.git`` entry (file or directory, even a broken
-    link): it is not a worktree, and ``git -C`` it would walk UP and answer for the
-    repository above it (B9954673d0e)."""
-    return not (wt / ".git").exists() and not (wt / ".git").is_symlink()
+    """True when the directory holds no usable ``.git`` entry (a file or directory; a
+    dangling symlink counts as none, git walks past it too): it is not a worktree, and
+    ``git -C`` it would walk UP and answer for the repository above it (B9954673d0e). A
+    ``.git`` FILE naming a missing gitdir is not this case: git refuses there, which the
+    measure path already reports as "could not measure"."""
+    return not (wt / ".git").exists()
 
 
 def _note_no_git(rec: Recovery, wt: Path, held: bool) -> None:
