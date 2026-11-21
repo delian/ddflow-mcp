@@ -445,3 +445,19 @@ def test_the_store_folds_again_unless_the_events_are_the_ones_folded(project):
     assert store._state_of(log, same, list(events)) is same
     assert store._state_of(log, other, [*events[1:], events[0]]) is not other  # other objects order
     assert store._state_of(log, other, None) is not other
+
+
+def test_events_of_never_answers_for_another_state_that_reuses_an_id():
+    import gc
+
+    from ddflow.api import _base
+    from ddflow.core.model import State
+
+    first = State()
+    _base.remember_events(first, ["the events of the first"])
+    assert _base.events_of(first) == ["the events of the first"]
+    stale_id = id(first)
+    del first
+    gc.collect()
+    assert stale_id not in _base._FOLDED_FROM  # dropped with its State
+    assert _base.events_of(State()) is None
