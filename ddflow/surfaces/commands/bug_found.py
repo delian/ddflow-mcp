@@ -38,7 +38,10 @@ def _bug_found(a, c: Ctx) -> int:
     fix = out.data.get("fix_task", "")
     task = ""
     if fix and out.data.get("fix_task_filed"):
-        task = f"\nfix task {fix} filed in the queue (claim it to fix; `complete {fix} --regression-test <test>` closes the bug)"
+        test = (a.test or "").strip() or "<path/to/test_x.py::test_name>"
+        if "::" not in test and not test.startswith("<"):
+            test = f"<{test}::test_name>"  # a bare file is not a node id: name the form
+        task = f"\nfix task {fix} filed in the queue (claim it to fix; `complete {fix} --regression-test {test}` closes the bug)"
     elif fix:
         task = f"\nfix task: {fix}"
     link = out.data.get("repro") or {}

@@ -59,7 +59,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "regression_test",
                 help="Test that now guards this. Several: separate with ',' or ';'.",
-                cli_help="the test that now guards this bug; repeat it, or separate with ',' or ';', for several",
+                cli_help="the test that now guards this bug, as a pytest node id (path/to/test_x.py::test_name; a bare file is refused); repeat it, or separate with ',' or ';', for several",
                 action="append",
                 default=[],
             ),
