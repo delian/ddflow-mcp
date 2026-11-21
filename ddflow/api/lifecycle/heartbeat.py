@@ -382,8 +382,8 @@ def release(
             fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
             if fr.exit and fr.kind == "final.report":
                 said = fr.reason
-        except FNR.SOFT_ERRORS:  # informational only
-            said = ""
+        except FNR.SOFT_ERRORS as exc:  # informational only; say so, not silence
+            said = f"no final report recorded ({type(exc).__name__})"
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(
             "lease.released",

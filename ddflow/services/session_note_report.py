@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..config import Config
+from ..config import Config, ConfigConflict
 from ..core import outcome as O
 from ..services import identity as ID
 from ..services import sessions as S
@@ -27,7 +27,15 @@ _TERMINAL = ("item.completed", "lease.released")
 #: What building or recording the report may raise without making a completion or a release
 #: look failed: the caller catches exactly these (not a bare `except Exception`), so a real
 #: programming error elsewhere is not swallowed along with them.
-SOFT_ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
+SOFT_ERRORS = (
+    OSError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+    RuntimeError,
+    ConfigConflict,
+)
 
 
 def record(
