@@ -25,12 +25,12 @@ def test_the_tokens_page_is_shipped():
 
 
 def test_the_tokens_page_names_the_cache_hygiene_habits():
-    text = (H.help_dir() / "tokens.md").read_text()
+    text = (H.help_dir() / "tokens.md").read_text(encoding="utf-8")
     for must in (
-        "mid-session",     # do not change model/effort/tool set mid-session
-        "deferred",        # keep MCP tools deferred (tool search)
+        "mid-session",  # do not change model/effort/tool set mid-session
+        "deferred",  # keep MCP tools deferred (tool search)
         "idleCompaction",  # compact while idle
-        "Prompt cache",    # read the cache line, not just the total
-        "list_changed",    # deferred tools + list_changed does not bust the cache
+        "Prompt cache",  # read the cache line, not just the total
+        "list_changed",  # deferred tools + list_changed does not bust the cache
     ):
         assert must in text, f"the tokens page does not name the habit {must!r}"
