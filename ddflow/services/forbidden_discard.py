@@ -49,8 +49,15 @@ class Refusal:
     data_aware: bool = False  #: a data-aware refusal (Ba34619983b), not a static-list entry
     gate_run: bool = False  #: a kill of a live gate run's pid (Bdc36133113)
     whole_suite: bool = False  #: a pytest with no target, which runs the whole suite (Bb1af01a9a1)
+    path_guard: bool = False  #: a move, delete or truncate of a path under .ddflow (B8844810c49)
 
     def message(self) -> str:
+        if self.path_guard:
+            return (
+                f"ddflow refused `{self.command}`: {self.entry} would destroy the event log. "
+                f"Instead: {self.instead}. (A data-aware guard, not a "
+                "[hooks].forbidden_commands entry.)"
+            )
         if self.whole_suite:
             return (
                 f"ddflow refused `{self.command}`: {self.instead}. (A data-aware guard, not a "

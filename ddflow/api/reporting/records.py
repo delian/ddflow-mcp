@@ -19,7 +19,7 @@ from ...services import ledger as LG
 from ...services import reprobundle as RB
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
-from .._base import _load
+from .._base import _load, missing_item_hint
 
 #: How much of one record's text a rendering carries. The record is whole in the log and
 #: in `show --json`; a brief is budgeted.
@@ -151,7 +151,12 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
             return O.failed(
                 "show", f"no such item {item!r} (it was removed from the queue)", id=item, item=None
             )
-        return O.failed("show", f"no such item or bug {item!r}", id=item, item=None)
+        return O.failed(
+            "show",
+            missing_item_hint(f"no such item or bug {item!r}", repo),
+            id=item,
+            item=None,
+        )
 
     def diff():
         return changed_paths(repo, it)

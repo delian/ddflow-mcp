@@ -59,6 +59,30 @@ def events_of(st: State) -> list | None:
     return held[1] if held is not None and held[0]() is st else None
 
 
+def missing_item_hint(reason: str, repo: Path) -> str:
+    """``reason`` with, when it says `no such item` and the caller is NOT standing in the repo
+    it asked, the repo ddflow looked in and `--repo` (DG-repo-hint-no-such-item). The repo is
+    taken from the current directory, so an item of another repo -- asked from /tmp, or with a
+    `--repo` somewhere else -- read as missing with nothing saying where it was looked for.
+    A typo inside the project keeps the short answer, as does a reason that already has the
+    hint."""
+    if "no such item" not in reason or "--repo <path>" in reason:
+        return reason
+    root = Path(repo).resolve()
+    has_project = (root / ".ddflow").exists()
+    try:
+        inside = Path.cwd().resolve().is_relative_to(root)
+    except OSError:
+        inside = False
+    if has_project and inside:
+        return reason
+    where = f"the repo at {root}" if has_project else f"{root}, which holds no ddflow project"
+    return (
+        f"{reason}\n  (looked in {where}; a command works on the repo of the current "
+        f"directory unless `--repo <path>` names another)"
+    )
+
+
 def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """`_load_fresh`, or this scope's earlier answer for the same project and agent."""
     scope = _SCOPE.get()
