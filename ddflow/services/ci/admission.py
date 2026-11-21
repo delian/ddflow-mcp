@@ -18,6 +18,7 @@ import statistics
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from .. import logblobs as LB
 from .. import workers as WK
 from ..gates.testcmd import counts_of
 
@@ -44,7 +45,9 @@ def _selection_finished(evidence: dict[str, Any], ran: Any) -> bool:
 def _rate(evidence: dict[str, Any]) -> float | None:
     """The worker-seconds per selected file of one recorded run; None when the record does not
     measure one."""
-    scope = evidence.get("ci_scope") or {}
+    scope = LB.value(evidence, "ci_scope") or {}  # out of line: a stub would read as unmeasured
+    if not isinstance(scope, dict):  # an unavailable blob: no measurement, not a guess
+        return None
     used = (scope.get("workers") or {}).get("selected") or {}
     took, files = _seconds(evidence.get("elapsed_s")), _seconds(scope.get("selected"))
     workers = _seconds(used.get("n"))
