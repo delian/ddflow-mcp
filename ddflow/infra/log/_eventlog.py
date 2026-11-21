@@ -38,10 +38,6 @@ _STAMP_EXEMPT = frozenset({SEEN_KIND, SKEW_OVERRIDDEN_KIND, CAPABILITIES_KIND})
 
 T = TypeVar("T")
 
-#: Fold attempts made outside the append lock before the last one is made inside it
-#: (`[lease].fold_retries` overrides it).
-DEFAULT_FOLD_RETRIES = 3
-
 
 @dataclass
 class _LocalReviewer:
@@ -266,7 +262,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             try:
                 self._fold_retries = max(0, int(Config.load(self.root).lease.fold_retries))
             except (OSError, ValueError, TypeError, AttributeError):
-                self._fold_retries = DEFAULT_FOLD_RETRIES
+                self._fold_retries = max(0, int(Config().lease.fold_retries))
         return self._fold_retries
 
     # -- transactions ---------------------------------------------------------------
