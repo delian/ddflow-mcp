@@ -391,6 +391,24 @@ def _rule_stamp(
     return None
 
 
+def pins_identity_note(state, cfg: Config, canon: Canon) -> str:
+    """Why the standing pins rule did not answer, when the identity presenting the command is
+    the reason (bug B52859d5e96): the rule answers the holder of exactly one live lease
+    (`_acting_item`), so under an identity holding none, or several, it silently stepped aside
+    and a request for a person was filed. "" when the rule is off, the verb is another, or
+    the identity does hold exactly one lease."""
+    if canon.verb != PINS_VERB or PINS_RULE_ID not in cfg.approvals.policy:
+        return ""
+    if _acting_item(state, canon, cfg) is not None:
+        return ""
+    return (
+        f" The standing pins rule answers only the agent holding exactly one live lease, and "
+        f"{canon.agent} does not: run as the lease holder (`export DDFLOW_AGENT=<the agent "
+        "holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what) "
+        "and re-run, or have the operator answer this request."
+    )
+
+
 def apply(
     log,
     cfg: Config,

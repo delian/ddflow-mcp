@@ -128,6 +128,18 @@ def _problem(
     return ""
 
 
+def _identity_note(row: dict[str, Any] | None, canon: Canon) -> str:
+    """Name who requested the approval and who presents it when they differ (bug B52859d5e96):
+    the digest binds the command, not the identity (B86be969daf), so a refusal is never
+    about the identity, and a lane running under another one must not chase it."""
+    if row is None or not row.get("requested_by") or row["requested_by"] == canon.agent:
+        return ""
+    return (
+        f" (requested by {row['requested_by']}, presented as {canon.agent}: an approval binds "
+        "the command, not the identity, so the identity is not why this was refused)"
+    )
+
+
 def _looked_up(log, ask_id: str, cfg: Config | None) -> tuple[dict | None, int]:
     """The ask's row and the level of its answer: the part of a check that READS the log (a
     fold of every event) and a file outside it. Run it outside the lock (`spend`)."""
@@ -141,7 +153,7 @@ def _judged(
 ) -> Decision:
     """The verdict on a looked-up ask at ``now``: pure, so it can run under the lock."""
     if why := _problem(row, canon, now, level, cfg):
-        return Decision(False, f"refusing: {why}.", ask_id=ask_id)
+        return Decision(False, f"refusing: {why}.{_identity_note(row, canon)}", ask_id=ask_id)
     assert row is not None
     grade = H.GRADE_T3_CHAT if H.typed_t3(row, cfg or Config(), level) else ""
     return Decision(
@@ -265,6 +277,7 @@ def operator_gate(
             new=filed.new,
             chat=H.chat_t3(cfg),
             repo=_route_repo(log),
-        ),
+        )
+        + PO.pins_identity_note(state, cfg, canon),
         ask_id=filed.id,
     )
