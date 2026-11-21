@@ -35,7 +35,7 @@ def verify_filed(
         return O.refused(KIND, "kind, phase and tags apply to ids; a manifest states its own")
     try:
         _log, cfg, st = _load(repo, agent)
-    except Exception as e:  # any failure to read the state is "could not run"
+    except (OSError, ValueError, TimeoutError) as e:  # an unreadable log or a lock timeout
         return O.nothing(KIND, f"cannot read the state, so nothing was verified: {e}")
     try:
         if manifest:

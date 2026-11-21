@@ -5,14 +5,14 @@ a verb of its own on the command line. Rule r-never-trust-reports."""
 
 from __future__ import annotations
 
-from ...api.verify_filed import verify_filed
 from ..registry import Command, Param
+from ..tools._common import _api
 
 
 def _call(repo, a, agent):
     ids = a.get("ids") or []
     tag = a.get("tag") or []
-    return verify_filed(
+    return _api().verify_filed_check(
         repo,
         ids=[ids] if isinstance(ids, str) else list(ids),
         manifest=a.get("manifest", "") or "",

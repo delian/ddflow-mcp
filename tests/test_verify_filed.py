@@ -207,7 +207,9 @@ def test_the_surface_call_keeps_a_bare_string_tag_whole(filed, monkeypatch):
     from ddflow.surfaces.declared import verify_filed as SURF
 
     seen = {}
-    monkeypatch.setattr(SURF, "verify_filed", lambda repo, **kw: seen.update(kw) or O.ok("x"))
+    monkeypatch.setattr(
+        "ddflow.api.verify_filed_check", lambda repo, **kw: seen.update(kw) or O.ok("x")
+    )
     SURF._call(filed, {"ids": "T1", "tag": "wave:1"}, "")
     assert seen["tags"] == ["wave:1"]
 

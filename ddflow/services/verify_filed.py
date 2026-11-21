@@ -139,7 +139,7 @@ def parse(text: str, *, toml: bool) -> list[dict[str, Any]]:
 def load(path: Path) -> list[dict[str, Any]]:
     """`parse` of a file; the format is its extension (.toml, else JSON)."""
     try:
-        text = Path(path).read_text("utf-8")
+        text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise ManifestError(f"cannot read the manifest {path}: {e}") from e
     return parse(text, toml=Path(path).suffix.lower() == ".toml")
