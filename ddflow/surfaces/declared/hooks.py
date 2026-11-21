@@ -272,11 +272,11 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor (what each agent gets and what is broken), harness_facts (every descriptor value and control-plane fact, with source and date; read-only), harness_add, harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it), model_show (a catalog row), model_list (models and routes; family filter) or model_resolve (what harness + route (+ model) mean: price, window, tool_call status, key presence).",
+                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor (what each agent gets and what is broken), harness_facts (every descriptor value and control-plane fact, with source and date; read-only), harness_add, harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it), harness_suspend / harness_resume (WRITE [harness].suspended), model_show (a catalog row), model_list (models and routes; family filter) or model_resolve (what harness + route (+ model) mean: price, window, tool_call status, key presence).",
             ),
             Param(
                 "harness",
-                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / run / model_resolve (required): the agent's descriptor id, or a control plane id for harness_facts.",
+                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / harness_suspend / harness_resume / run / model_resolve (required): the agent's descriptor id, or a control plane id for harness_facts.",
             ),
             Param(
                 "family",
@@ -331,6 +331,7 @@ COMMANDS: tuple[Command, ...] = (
                 unverified=bool(a.get("unverified")),
                 family=a.get("family", "") or "",
                 title=a.get("title", "") or "",
+                agent=agent,
             )
             if str(a.get("action", "")).startswith("harness_")
             else _api().hooks(
@@ -419,6 +420,8 @@ COMMANDS: tuple[Command, ...] = (
     Command(path=("harness", "lint"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "test"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("harness", "probe"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("harness", "suspend"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("harness", "resume"), reason=_COVERED.format("ddflow_hooks")),
     Command(
         path=("harness", "record"),
         reason="a person's step around a session they run and pay for, and it writes fixtures into a source tree; an agent never calls it",

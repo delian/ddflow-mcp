@@ -320,12 +320,20 @@ def test_verify_takes_an_optional_id_and_the_sweep_flags():
 
 
 def test_the_agent_lists_are_generated_from_the_registry_not_typed():
+    from ddflow.config import Config
     from ddflow.services.adopt import AGENT_TARGETS
 
-    listed = ",".join(AGENT_TARGETS)
-    assert listed in TOOLS["ddflow_setup"]["properties"]["agents"][1]
+    # The harnesses the shipped default SUSPENDS (`[harness].suspended`, ZC-suspend) are named
+    # as suspended, after the ones adopt offers; every other id is listed in registry order.
+    off = set(Config().harness.suspended)
+    listed = ",".join(k for k in AGENT_TARGETS if k not in off)
+    tail = f"(suspended, skipped: {','.join(k for k in AGENT_TARGETS if k in off)})"
     adopt = next(c for c in DECLARED if c.path == ("adopt",))
-    assert listed in next(p for p in adopt.params if p.name == "agents").help
+    for text in (
+        TOOLS["ddflow_setup"]["properties"]["agents"][1],
+        next(p for p in adopt.params if p.name == "agents").help,
+    ):
+        assert f"{listed} {tail}" in text
 
 
 def test_config_and_adopt_are_served_by_tools_of_other_names():
