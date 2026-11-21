@@ -176,3 +176,20 @@ def test_metrics_note_of_a_missing_blob_says_it_is_unavailable(repo):
     BS.BlobStore(Path(repo)).remove(ref)
     out = F._outcome(1.0, ev)
     assert out is not None and "evidence unavailable" in out.note
+
+
+def test_logblobs_value_reads_one_key_and_only_that_one(repo):
+    from ddflow.services import logblobs as LB
+
+    log = _log(repo)
+    ev = _gate(log, "ci", "partial", baseline={"red": True}, note="n")
+    evidence = ev.data["evidence"]
+    assert LB.value(evidence, "baseline") == {"red": True}
+    assert LB.value(evidence, "absent") is None
+    assert LB.value({"note": "inline"}, "note") == "inline"
+    assert LB.value(None, "note") is None
+    # only the asked key is read: remove the other blob, `baseline` still resolves
+    ((_k, ref),) = [(k, r) for k, r in B.stubs(evidence) if k == "note"]
+    BS.BlobStore(Path(repo)).remove(ref)
+    assert LB.value(evidence, "baseline") == {"red": True}
+    assert isinstance(LB.value(evidence, "note"), B.Unavailable)
