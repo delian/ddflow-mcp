@@ -138,6 +138,11 @@ class CiConfig:
             "systemd scope when available, never an unavailable run for its absence",
         ),
     )
+    covering_run_max: int = knob(
+        20,
+        doc="How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate run <merged item> unit_tests` examines (newest first) for one that settles the merged item without another suite (default 20, at most 500; 0 = never: every merged item runs its own). A run covers a merged item when ddflow can verify it from the log and git, never on an agent's word: its outcome is passed, `gate run` measured it (the command digest is recorded and equals this gate's command), it took the whole suite (`scope` full), exited 0, printed a pytest summary with passes and no failure, ran on a clean tree, and the item's merged commit is an ancestor of that tree's commit. The pass is recorded with scope `covered` and names the run (`covered_by`, `covering_item`, `covering_tree_sha`, `covering_output_digest`, `merged_sha`). A run that fails any check covers nothing and the gate runs as before.",
+        check=int_between(0, 500),
+    )
     always_tests: list[str] = knob(
         factory=lambda: [
             "tests/test_constants_ratchet.py",

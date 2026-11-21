@@ -4,9 +4,15 @@ Gated behind `[gates].skip_followup` (`auto` default | `warn` | `off`). One skip
 gate files ONE future task whose scope is only to re-run that gate on that item later --
 the log entry, the reminder and the effort to re-run the gate, never a repair of the
 gate-check code and never a redo of the item's payload. The follow-up is SETTLED --
-removed from the queue -- when its item is abandoned (`settle` from `abandon`),
-completed (`settle` from `complete`), or the gate is re-recorded non-skipped (`settle`
-from `gates.record`).
+removed from the queue -- when its item is abandoned (`settle` from `abandon`), the gate
+is re-recorded non-skipped (`settle` from `gates.record`), or its item completes with that
+gate settled anyway (`settle_completed` from `complete`: a NON-required gate that was
+skipped is answered by the skip itself).
+
+A REQUIRED gate that is still skipped when its item completes (a `--force` or approved
+completion) is the item's open skip debt: the follow-up outlives the completion until the
+gate is re-recorded non-skipped or a person waives it (`ddflow abandon <follow-up>`);
+`owed_for` names it for `ddflow verify` (bug B909b7e2666).
 """
 
 from __future__ import annotations
@@ -16,8 +22,10 @@ from typing import Any
 from ...config import Config
 from ...core import ids as IDS
 from ...core.model import Item, State, fold
+from ...core.records.gates import GateOutcome
 from ...infra.log import EventLog
 from ...services.items import TaskDraft, add_task
+from .defs import required_gates
 
 
 def _open(st: State, item: str, gate: str = "") -> list[Item]:
@@ -60,8 +68,9 @@ def _file(log: EventLog, st: State, cfg: Config, it: Item, gate: str) -> tuple[s
         f"Re-run the skipped gate {gate} on {it.id} and record the honest outcome: "
         f"`ddflow gate run {it.id} {gate}` (or skip it again with a reason). The follow-up "
         f"is ONLY the re-run -- do not repair the gate-check code, do not redo {it.id}'s "
-        f"payload. Settled automatically when {it.id} completes, is abandoned, or {gate} "
-        f"is re-recorded non-skipped."
+        f"payload. Settled automatically when {gate} is re-recorded non-skipped on {it.id} "
+        f"or {it.id} is abandoned (a REQUIRED gate's follow-up outlives {it.id}'s "
+        f"completion; waive it with `ddflow abandon <this task>`)."
     )
     draft = TaskDraft(
         tid,
@@ -130,6 +139,35 @@ def settle(log: EventLog, st: State, cfg: Config, item: str, gate: str = "") -> 
     for tid in ids:
         log.append("task.removed", tid, {"reason": why})
     return ids
+
+
+def _owed_after_completion(cfg: Config, it: Item, followup: Item) -> bool:
+    """True when ``followup`` re-runs a REQUIRED gate that ``it`` still has skipped (or
+    otherwise unsettled): a completion over it left a debt, not a settled gate."""
+    gate = followup.followup_gate
+    return gate in required_gates(cfg) and not GateOutcome.settled(it.gate_outcome(gate), True)
+
+
+def settle_completed(log: EventLog, st: State, cfg: Config, item: str) -> list[str]:
+    """Settle ``item``'s follow-ups when ``item`` completes, EXCEPT those owed: the
+    follow-up of a required gate still skipped survives until the gate is re-recorded
+    non-skipped or a person waives it. Returns the ids removed."""
+    it = st.items.get(item)
+    if it is None or cfg.gates.skip_followup == "off":
+        return []
+    ids = [f.id for f in _open(st, item) if not _owed_after_completion(cfg, it, f)]
+    for tid in ids:
+        log.append("task.removed", tid, {"reason": f"settled: its item {item} settled"})
+    return ids
+
+
+def owed_for(st: State, cfg: Config, item: str) -> list[Item]:
+    """The open follow-ups of ``item`` that re-run a REQUIRED gate it still has unsettled:
+    the skip debt a completion over a skipped gate left. `ddflow verify <item>` names them."""
+    it = st.items.get(item)
+    if it is None:
+        return []
+    return [f for f in _open(st, item) if _owed_after_completion(cfg, it, f)]
 
 
 def record_side_effect(

@@ -23,10 +23,11 @@ operator's declaration is journalled as the holder's too, marked `by: operator`.
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.entropy import DEFAULT as ENTROPY
+from ..config import LogConfig
 from ..core.agentname import is_valid
 from ..core.model import fold
 from ..infra.fsio import replace_text
@@ -41,14 +42,21 @@ def alias_dir(repo: Path | str) -> Path:
 
 
 def declare(
-    repo: Path | str, item: str, alias: str, *, by: str, operator: bool = False, grace_s: int = 0
+    repo: Path | str,
+    item: str,
+    alias: str,
+    *,
+    by: str,
+    operator: bool = False,
+    grace_s: int = 0,
+    log_cfg: LogConfig | None = None,
 ) -> tuple[bool, str]:
     """Bind ``alias`` to the live lease on ``item``. ``by`` is the declaring identity; the
     operator (a call that is not an agent's) passes ``operator=True``. (ok, why not)."""
     repo = Path(repo)
     if not is_valid(alias or ""):
         return False, f"{alias!r} is not a usable agent name"
-    events = EventLog(repo, "alias-check").read_all()
+    events = EventLog(repo, "alias-check", log_cfg=log_cfg).read_all()
     leases = _live_leases(events, grace_s)
     lease = leases.get(item)
     if lease is None:
@@ -70,11 +78,11 @@ def declare(
     other = _bound(events, leases, alias)
     if other and other != lease.holder:
         return False, f"{alias} is already an alias of another lease ({other})"
-    nonce = uuid.uuid4().hex  # names THIS declaration, so a revocation revokes only it
+    nonce = ENTROPY.token_hex(16)  # names THIS declaration, so a revocation revokes only it
     d = alias_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     replace_text(d / f"{alias}.json", "{}", fsync=False)  # the index entry, no authority
-    EventLog(repo, lease.holder).append(
+    EventLog(repo, lease.holder, log_cfg=log_cfg).append(
         "session.note",
         item,
         {
@@ -90,9 +98,9 @@ def declare(
     )
     # Another declaration may have landed between the read and the write: the earliest one in
     # the log wins, so verify ours stands, and revoke it (leaving nothing latent) if it lost.
-    after = EventLog(repo, "alias-check").read_all()
+    after = EventLog(repo, "alias-check", log_cfg=log_cfg).read_all()
     if _bound(after, _live_leases(after, grace_s), alias) != lease.holder:
-        EventLog(repo, lease.holder).append(
+        EventLog(repo, lease.holder, log_cfg=log_cfg).append(
             "session.note",
             item,
             {
@@ -157,14 +165,16 @@ def _bound(events, leases, alias: str) -> str:
     return ""
 
 
-def mapped(repo: Path | str, name: str, *, grace_s: int = 0) -> str:
+def mapped(
+    repo: Path | str, name: str, *, grace_s: int = 0, log_cfg: LogConfig | None = None
+) -> str:
     """The holder ``name`` is a declared alias of, or "" (no alias, a stale or forged record,
     or a name that is itself a live holder). Reads the log only when an index entry for
     ``name`` exists, so a project with no aliases pays one file check."""
     repo = Path(repo)
     if not name or not is_valid(name) or not (alias_dir(repo) / f"{name}.json").is_file():
         return ""
-    events = EventLog(repo, "alias-check").read_all()
+    events = EventLog(repo, "alias-check", log_cfg=log_cfg).read_all()
     leases = _live_leases(events, grace_s)
     if any(h.holder == name for h in leases.values()):
         return ""

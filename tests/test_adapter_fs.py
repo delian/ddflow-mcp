@@ -288,3 +288,22 @@ def test_fake_mirrors_shutil_on_directories():
     for call in (lambda: f.rmtree("/"), lambda: f.copy_tree("/", "/x"), lambda: f.move("/", "/x")):
         with pytest.raises(ValueError):
             call()
+
+
+def test_scan_files_lists_matching_files_by_relative_path_and_skips_pycache(tmp_path):
+    (tmp_path / "pkg" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pkg" / "b.txt").write_text("no", encoding="utf-8")
+    (tmp_path / "pkg" / "__pycache__" / "c.py").write_text("y", encoding="utf-8")
+    (tmp_path / "top.py").write_text("z = 22\n", encoding="utf-8")
+    got = F.scan_files(tmp_path, ".py", 100)
+    assert sorted(got) == ["pkg/a.py", "top.py"]
+    mtime_ns, size = got["top.py"]
+    assert size == 7 and mtime_ns == (tmp_path / "top.py").stat().st_mtime_ns
+
+
+def test_scan_files_stops_at_its_limit_and_tolerates_a_missing_root(tmp_path):
+    for n in range(5):
+        (tmp_path / f"f{n}.py").write_text("", encoding="utf-8")
+    assert len(F.scan_files(tmp_path, ".py", 3)) == 3
+    assert F.scan_files(tmp_path / "gone", ".py", 3) == {}
