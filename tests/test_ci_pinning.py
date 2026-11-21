@@ -102,7 +102,7 @@ def test_pip_audit_is_blocking() -> None:
     bad += [
         f"ci.yml:{n}: `{line}` lets a failing step pass"
         for n, line in _code_lines(CI)
-        if re.match(r"continue-on-error:\s*true\b", line)
+        if re.match(r"continue-on-error:\s*(?!false\b)", line)
     ]
     assert not bad, "\n".join(bad)
 
