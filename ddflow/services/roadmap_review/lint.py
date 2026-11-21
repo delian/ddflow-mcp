@@ -28,9 +28,6 @@ from . import snapshot as S
 Band = Callable[[str, tuple[str, ...]], str]
 Snap = Mapping[str, Mapping[str, Any]]
 
-#: The most hops a chain of recorded renames is followed (a rename of a rename of ...).
-MAX_RENAME_HOPS = 8
-
 
 @dataclass
 class Report:
@@ -176,7 +173,7 @@ def _follow(glob: str, renames: Mapping[str, tuple[str, str]]) -> tuple[str, lis
     start = glob
     shas: list[str] = []
     seen = {glob}
-    for _ in range(MAX_RENAME_HOPS):
+    for _ in range(len(renames) + 1):  # a chain cannot be longer than the records
         hits = [o for o in renames if glob == o or glob.startswith(o.rstrip("/") + "/")]
         if not hits:
             break
