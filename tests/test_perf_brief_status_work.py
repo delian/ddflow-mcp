@@ -355,3 +355,48 @@ def test_the_loss_check_does_not_read_a_shard_nobody_touched(project, monkeypatc
     lines = shard.read_bytes().splitlines(keepends=True)
     shard.write_bytes(b"".join(lines[:-2]))
     assert [g.shard for g in SM.lost(project, log)] == [shard.name]
+
+
+def test_the_collector_is_paused_while_the_log_is_parsed_and_folded(project, monkeypatch):
+    """Parsing and folding build millions of long-lived objects and drop none; the cyclic
+    collector re-examining them was a fifth of the time. It is off inside, on again after."""
+    import gc
+
+    from ddflow.core.model import fold
+
+    states: dict[str, list[bool]] = {"parse": [], "fold": []}
+    real = P._parse_event
+
+    def watching(line):
+        states["parse"].append(gc.isenabled())
+        return real(line)
+
+    monkeypatch.setattr(P, "_parse_event", watching)
+    assert gc.isenabled()
+    events = EventLog(project, "tester").read_all()
+    assert states["parse"] and not any(states["parse"])
+    assert gc.isenabled()
+    fold(events, strict=False, observe=lambda st, ev: states["fold"].append(gc.isenabled()))
+    assert states["fold"] and not any(states["fold"])
+    assert gc.isenabled()
+
+    def boom(st, ev):
+        raise RuntimeError("an observer that fails")
+
+    with pytest.raises(RuntimeError):
+        fold(events, strict=False, observe=boom)
+    assert gc.isenabled()  # never left off
+
+
+def test_a_collector_someone_else_turned_off_stays_off():
+    import gc
+
+    from ddflow.core import gcpause
+
+    gc.disable()
+    try:
+        with gcpause.paused():
+            assert not gc.isenabled()
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
