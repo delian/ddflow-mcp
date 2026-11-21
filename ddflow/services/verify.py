@@ -330,11 +330,7 @@ def _accepted(st: State, item_id: str, pipeline: Sequence[str], cfg=None) -> lis
 
 
 def _gates(
-    cfg: Config,
-    led: dict[str, Any],
-    pipeline: Sequence[str],
-    accepted: Sequence[str] = (),
-    owed: Sequence[str] = (),
+    cfg: Config, led: dict[str, Any], pipeline: Sequence[str], accepted: Sequence[str] = ()
 ) -> Claim:
     """What `complete` itself enforces, asked again of the record: every pipeline gate
     carries an outcome, every required gate PASSED, and a skip has a reason. A failed
@@ -356,11 +352,6 @@ def _gates(
         parts = []
         if required_bad:
             parts.append(f"required gate(s) not passed: {_trim(required_bad)}")
-            if owed:  # the follow-up that owes the re-run (B909b7e2666)
-                parts.append(
-                    f"re-run owed by {_trim(list(owed))}: re-record the gate non-skipped "
-                    f"to settle it, or `ddflow abandon <follow-up>` to waive it"
-                )
         if silent:
             parts.append(f"never run and never skipped: {_trim(silent)}")
         if unreasoned:
@@ -384,6 +375,18 @@ def _gates(
     if notes:
         return Claim("gates", WARN, "; ".join(notes))
     return Claim("gates", OK, f"{len(gates)} gate(s) recorded, none blocking")
+
+
+def _owed_note(claim: Claim, owed: Sequence[str]) -> Claim:
+    """The failing gates claim, naming the follow-up that owes the re-run (B909b7e2666)."""
+    if not owed or claim.status != FAIL or "required gate(s) not passed" not in claim.detail:
+        return claim
+    return Claim(
+        claim.id,
+        claim.status,
+        f"{claim.detail}; re-run owed by {_trim(list(owed))}: re-record the gate non-skipped "
+        f"to settle it, or `ddflow abandon <follow-up>` to waive it",
+    )
 
 
 def _survives(led: dict[str, Any], tracked: set[str] | None) -> Claim:
@@ -464,11 +467,8 @@ def check(
         _landed(repo, cfg, led),
         _declared(repo, led, tracked),
         _tests(led, tracked),
-        _gates(
-            cfg,
-            led,
-            pipeline,
-            _accepted(st, item_id, pipeline, cfg),
+        _owed_note(
+            _gates(cfg, led, pipeline, _accepted(st, item_id, pipeline, cfg)),
             [f.id for f in G.owed_for(st, cfg, item_id)],
         ),
         _survives(led, tracked),
