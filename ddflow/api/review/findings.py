@@ -322,7 +322,7 @@ def _merge_delta(log, it, gate: str, kind, status, ev: dict[str, Any], say) -> i
     ev["delta_findings"] = len(mine)
     # Which findings THIS round raised (digests): the merged list below cannot tell, and
     # `complete` needs it to know an earlier finding was not raised again (B85841c0846).
-    ev["delta_raised"] = _digests(mine)
+    ev["delta_raised"] = list(dict.fromkeys(_digests(mine)))  # a finding two chunks raised: once
     if prior.get("full_coverage") or prior.get("review_kind") in ("full", "full_unavailable"):
         ev["full_coverage"] = prior.get("full_coverage") or prior.get("coverage", "")
     if not kept:
@@ -336,8 +336,13 @@ def _merge_delta(log, it, gate: str, kind, status, ev: dict[str, Any], say) -> i
             have[f.get("digest")] = len(kept)
             if f.get("digest"):
                 new.add(f.get("digest"))
-        else:  # the earlier copy stays, numbered in the earlier cut (`merge_rerun`)
-            ev["delta_reraised"] = [*ev.get("delta_reraised", []), f.get("digest")]
+        elif f.get("digest") not in new:
+            # the earlier copy stays, numbered in the earlier cut (`merge_rerun`); two chunks of
+            # this delta raising it list it once, and a finding NEW in this delta that another
+            # of its chunks raised again is not a re-raise of an earlier one
+            reraised = ev.get("delta_reraised", [])
+            if f.get("digest") not in reraised:
+                ev["delta_reraised"] = [*reraised, f.get("digest")]
     gone = carry(ev, prior)
     ev["chunk_findings"] = kept
     ev["findings"] = len(kept)

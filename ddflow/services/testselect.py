@@ -46,8 +46,11 @@ What it misses, stated so nobody mistakes it for the suite -- the whole run catc
 
 A selection is also bounded: past `[gates].unit_tests_max_files` the farthest tests are
 cut (changed tests, then declared ones, then direct importers, then two-hop ones) and the
-cut set is reported with the selection. A changed hub or test infrastructure selects
-nothing short of the whole suite (`Selection.full`).
+cut set is reported with the selection. Within a rank a test some route backs (an import, a
+`GOVERNS`, a spelled name or phrase) is kept before one only a name word shares with a changed
+file, and a name that leads with the word (`test_mcp_*` for `mcp.py`) before one that holds it
+in the middle (`gate.py` is a word of 94 test names), then alphabetically. A changed hub or
+test infrastructure selects nothing short of the whole suite (`Selection.full`).
 
 The two import bounds are chosen: unbounded, the layer that imports everything (a CLI,
 an MCP registry) made one leaf module "reach" 42 of 87 test files on this repository.
@@ -188,13 +191,27 @@ def _listed(tree: Path) -> list[str] | None:
     return None if paths is None else sorted(set(paths))
 
 
+_NAMED_AFTER = "named after "
+
+
 class _Picks:
-    """Test -> (why, rank); the first reason stays, the nearest rank wins."""
+    """Test -> (why, rank); the first reason stays, the nearest rank wins. ``backed`` is the
+    tests some route OTHER than a shared name word picked, ``led`` the tests whose name BEGINS
+    with the word (`test_mcp_resources` for `mcp.py`: the file is its subject): within a rank
+    the budget cuts the tests only a name word reached first, a word in the middle of the
+    name before one that leads it (`weak`: 0 backed, 1 led, 2 the rest)."""
 
     def __init__(self) -> None:
         self.by: dict[str, tuple[str, int]] = {}
+        self.backed: set[str] = set()
+        self.led: set[str] = set()
+
+    def weak(self, test: str) -> int:
+        return 0 if test in self.backed else 1 if test in self.led else 2
 
     def __call__(self, test: str, why: str, rank: int) -> None:
+        if not why.startswith(_NAMED_AFTER):
+            self.backed.add(test)
         if test not in self.by:
             self.by[test] = (why, rank)
         elif rank < self.by[test][1]:
@@ -212,7 +229,13 @@ def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
         name = PurePosixPath(t).stem
         hit = next((s for s in sorted(stems) if len(s) >= _MIN_STEM and _named(s, name)), "")
         if hit:
-            pick(t, f"named after {hit}", RANK_DECLARED)
+            pick(t, f"{_NAMED_AFTER}{hit}", RANK_DECLARED)
+            lead = name.removeprefix("test_")
+            if any(
+                len(s) >= _MIN_STEM and re.match(rf"{re.escape(s)}s?(?:$|[_.-])", lead)
+                for s in stems
+            ):
+                pick.led.add(t)
 
 
 def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int) -> str:
@@ -232,9 +255,11 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
 
 
 def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
-    """Fill ``sel.tests`` from the picks, nearest first; the farthest past ``max_files``
-    go to ``sel.cut`` (a changed test is never one of them)."""
-    ordered = sorted(picks.by, key=lambda t: (picks.by[t][1], t))
+    """Fill ``sel.tests`` from the picks, nearest first, and within a rank the ones a route
+    backs before the ones only a name word shares with a changed file (`gate.py` is a word of
+    94 test names); the farthest past ``max_files`` go to ``sel.cut`` (a changed test is
+    never one of them)."""
+    ordered = sorted(picks.by, key=lambda t: (picks.by[t][1], picks.weak(t), t))
     keep = ordered
     if max_files > 0 and len(ordered) > max_files:
         floor = sum(1 for t in ordered if picks.by[t][1] == RANK_CHANGED)

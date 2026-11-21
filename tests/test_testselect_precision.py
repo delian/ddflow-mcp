@@ -285,3 +285,30 @@ def test_a_renamed_module_counts_as_a_removal_and_an_addition(listed):
     sel = T.select(listed, "main")
     assert sel is not None
     assert "tests/test_layout_of_zoo.py" in {t.path for t in sel.tests}
+
+
+def test_a_test_that_names_the_change_outranks_one_that_only_shares_a_word(repo):
+    """c87c12e9: a changed `gate.py` is a name word of 94 tests (`test_ci_gate`, ...), and
+    alphabetically they filled the budget ahead of `test_review_settled_hint`, which uses the
+    changed code. A pick no other route backs ("named after") is the first cut at a rank, a
+    word in the middle of a name (`test_a_gate`) before one that leads it (`test_gate_0`)."""
+    governs = 'GOVERNS = ("pkg/gate.py",)\n\ndef test_z():\n    pass\n'
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/gate.py": "GATE = 1\n",
+        "tests/conftest.py": "",
+        "tests/test_zz_other_name.py": governs,
+        "tests/test_gate_z_backed.py": governs,  # named after `gate` AND governs it
+        "tests/test_a_gate.py": "def test_n():\n    pass\n",  # `gate` in the middle of its name
+    }
+    for i in range(6):
+        files[f"tests/test_gate_{i}.py"] = "def test_n():\n    pass\n"
+    _write(repo, files)
+    (repo / "pkg/gate.py").write_text("GATE = 2\n")
+    sel = T.select(repo, "main", max_files=4)
+    assert sel is not None
+    got = {t.path for t in sel.tests}
+    assert {"tests/test_zz_other_name.py", "tests/test_gate_z_backed.py"} <= got, got
+    assert got >= {"tests/test_gate_0.py", "tests/test_gate_1.py"}, got
+    assert "tests/test_a_gate.py" in {t.path for t in sel.cut}
+    assert len(got) == 4 and len(sel.cut) == 5
