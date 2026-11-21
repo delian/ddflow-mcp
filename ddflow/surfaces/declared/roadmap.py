@@ -21,8 +21,19 @@ def _call(repo, args, agent):
     return importlib.import_module("ddflow.api.roadmap").review(repo, args, agent)
 
 
+def _check_text(out, d) -> str:
+    lines = [out.reason]
+    for p in d["problems"]:
+        lines.append(f"  #{p['index']} {p['code']}: {p['message']}")
+    for x in d["dropped"]:
+        lines.append(f"  dropped {x['key']}: {x['reason']}")
+    return "\n".join(lines)
+
+
 def _text(out, a) -> str:
     d = out.data
+    if "problems" in d:
+        return _check_text(out, d)
     if "findings" not in d:
         return out.reason
     lines = [out.reason]
@@ -53,21 +64,44 @@ COMMANDS: tuple[Command, ...] = (
         action="roadmap",
         tier="all",
         help_group="Reading the queue",
-        description="Roadmap review of the open queue. lint: read-only report of mechanical findings and proposals.",
+        description="Roadmap review. lint: read-only report. check: validate a findings file (id).",
         wire_shape=((["roadmap", "review"], {})),
         call=_call,
-        payload=("action", "items", "by_class", "counts", "notes", "findings"),
+        payload=(
+            "action",
+            "items",
+            "by_class",
+            "counts",
+            "notes",
+            "findings",
+            "clean",
+            "checked",
+            "by_code",
+            "problems",
+            "accepted",
+            "downgraded",
+            "dropped",
+            "skipped",
+        ),
         render=_text,
-        cli=CliPolicy(shown=(O.OK, O.NOTHING)),
+        cli=CliPolicy(shown=(O.OK, O.NOTHING, O.FAIL)),
         params=(
             Param(
                 "action",
                 positional=True,
                 nargs="?",
                 default="lint",
-                choices=("lint",),
-                help="lint (default).",
-                cli_help="lint (default): report what the review finds, change nothing",
+                choices=("lint", "check"),
+                help="lint (default)|check.",
+                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own)",
+            ),
+            Param(
+                "id",
+                positional=True,
+                nargs="?",
+                default="",
+                help="Item (add, remove).",
+                cli_help="check: the findings file (JSON; `lint --json` output qualifies)",
             ),
             Param(
                 "limit",
@@ -77,6 +111,6 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="rows shown per class in the text view (default 15; 0 = all)",
             ),
         ),
-        tool_order=("action", "limit"),
+        tool_order=("action", "id", "limit"),
     ),
 )
