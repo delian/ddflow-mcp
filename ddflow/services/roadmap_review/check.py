@@ -50,11 +50,11 @@ OPS: dict[str, tuple[str, ...]] = {
     "complete_phase": (),
 }
 
-#: Only an EXPLICIT instruction not to abandon: a reason that merely contains "not stale" or "keep"
-#: may argue FOR abandoning, and refusing it would drop a good finding.
+#: Only an IMPERATIVE not to abandon, at the start of the reason or of a clause ("Do not abandon:
+#: still referenced", "Verdict: never abandon"). A reason that merely mentions the words ("no reason
+#: not to abandon", "we never abandon without cause") may argue FOR abandoning: not refused.
 _NOT_ABANDON = re.compile(
-    r"\b(?:do(?:es)?\s*n[o']?t\s+abandon|must\s+not\s+be\s+abandoned|not\s+to\s+abandon"
-    r"|never\s+abandon)\b",
+    r"(?:^|[.;:!]\s*|\n\s*)(?:please\s+)?(?:do(?:es)?\s*n[o']?t|never)\s+abandon\b",
     re.IGNORECASE,
 )
 
