@@ -2,8 +2,9 @@
 
 The refusal said only "overlaps X held by Y", so the agent could neither tell how long the
 holder had had it nor that the overlap came from a directory glob covering files the
-holder never touched. It now names holder, age and every overlapping pair; allows files the
-holder's own changes do not include; and a finished holder's lease holds nothing.
+holder never touched. It now names holder, age and every overlapping pair, judges the overlap
+as `claim` does (B8111d43eea: the prefix rule, not the holder's changed files), and a finished
+holder's lease holds nothing.
 """
 
 from __future__ import annotations
@@ -70,13 +71,15 @@ def test_refusal_names_holder_age_pairs_and_a_narrower_glob(repo):
     assert "narrower" in text.lower()
 
 
-def test_files_the_holder_does_not_change_are_allowed(repo, monkeypatch):
+def test_files_the_holder_does_not_change_are_refused_like_claim_refuses_them(repo, monkeypatch):
+    """B8111d43eea: update applies claim's prefix rule. A file under a lease another agent
+    holds is refused whether or not the holder has changed it yet (it used to be accepted when
+    the holder's own changes did not include it, which a claim of the same file refused)."""
     _setup(repo)
     monkeypatch.setattr(L, "holder_changed_paths", lambda log, item: ["pkg/gates/other.py"])
-    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/x.py"]), agent=ME)
-    assert ok.ok, ok.reason
-    assert "pkg/gates/x.py" in _items(repo)["M1"].lease.globs
-    # but a file the holder DID change stays refused
+    bad = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/x.py"]), agent=ME)
+    assert not bad.ok and "pkg/gates/x.py' overlaps 'pkg/gates/**'" in bad.reason
+    assert "pkg/gates/x.py" not in _items(repo)["M1"].lease.globs
     bad = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/other.py"]), agent=ME)
     assert not bad.ok
 
@@ -113,13 +116,6 @@ def test_all_globs_clashing_does_not_promise_an_empty_acceptance(repo):
     assert not bad.ok and "would be accepted" not in bad.reason
 
 
-def test_bracket_filenames_are_matched_literally(repo, monkeypatch):
-    _setup(repo)
-    monkeypatch.setattr(L, "holder_changed_paths", lambda log, item: ["pkg/gates/f[1].py"])
-    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/f1.py"]), agent=ME)
-    assert ok.ok, ok.reason
-
-
 def test_holder_on_another_release_line_is_no_clash(repo):
     _setup(repo)
     log = EventLog(repo, "probe")
@@ -130,11 +126,10 @@ def test_holder_on_another_release_line_is_no_clash(repo):
     assert clash is None
 
 
-def test_a_shared_file_the_holder_changed_is_inert(repo, monkeypatch):
+def test_a_shared_file_under_the_holders_glob_is_inert(repo, monkeypatch):
     _setup(repo)
-    monkeypatch.setattr(L, "holder_changed_paths", lambda log, item: ["pkg/gates/CHANGELOG.md"])
     monkeypatch.setattr(L, "shared_globs", lambda cfg: ["pkg/gates/CHANGELOG.md"])
-    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/**"]), agent=ME)
+    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "pkg/gates/CHANGELOG.md"]), agent=ME)
     assert ok.ok, ok.reason
 
 
