@@ -382,7 +382,7 @@ def release(
             fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
             if fr.exit and fr.kind == "final.report":
                 said = fr.reason
-        except Exception:  # informational only
+        except FNR.SOFT_ERRORS:  # informational only
             said = ""
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(

@@ -1303,7 +1303,7 @@
          },
          "item": {
           "type": "string",
-          "description": "Judge this item: its own worktree, and its globs against the submodule paths."
+          "description": "With coordinator: an item whose blocked-by chain to show."
          },
          "match": {
           "type": "string",

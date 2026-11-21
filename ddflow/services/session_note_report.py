@@ -24,6 +24,11 @@ _MARK = "[final-report]"
 #: retried release carrying a different report records a new note, not "already noted".
 _TERMINAL = ("item.completed", "lease.released")
 
+#: What building or recording the report may raise without making a completion or a release
+#: look failed: the caller catches exactly these (not a bare `except Exception`), so a real
+#: programming error elsewhere is not swallowed along with them.
+SOFT_ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
+
 
 def record(
     repo: Path,

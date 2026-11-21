@@ -335,7 +335,7 @@ def _final_report_note(repo: Path, item: str, agent: str) -> str:
     try:
         rep = item_report(repo, item=item, agent=agent)
         fr = FNR.record(repo, item, agent=agent, report_text=(rep.data.get("text") or ""))
-    except Exception:  # informational only
+    except FNR.SOFT_ERRORS:  # informational only
         return ""
     return fr.reason if fr.exit and fr.kind == "final.report" else ""
 
