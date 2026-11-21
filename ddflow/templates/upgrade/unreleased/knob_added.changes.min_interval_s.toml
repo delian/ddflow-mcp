@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "changes.min_interval_s"
+new = "60"
+why = "The fewest seconds between two pushes of the change feed to one reader through a hook or MCP reply."
+effect = "a hook or MCP reply pushes at most one change notice a minute per reader; set 0 to push at every call."
+impact = "additive"

@@ -6,10 +6,13 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import clock
+from ...core import corrections as CORR
 from ...core import outcome as O
 from ...core.plain import plain
 from ...core.records import contested_summary, record_pools
+from ...core.schedule import plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
@@ -122,7 +125,11 @@ def new_reports(st, rid: str, since: float) -> dict[str, Any]:
     return {"count": len(adds) + len(linked), "additions": adds, "linked_from": linked}
 
 
-def show(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
+_corrections = CORR.corrections
+_corrected = CORR.corrected
+
+
+def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.Outcome:
     """One item, with its gate status -- or one bug or research note, by its id. The wire body is the item
     (or the bug's record) itself.
 
@@ -136,9 +143,9 @@ def show(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     defs = G.load_gates(repo, cfg)
     it = st.items.get(item)
     if it is None and item in st.bugs:
-        return _show_bug(st, st.bugs[item], repo, cfg)
+        return _show_bug(st, st.bugs[item], repo, cfg, history)
     if it is None and item in st.research:
-        return _show_research(st, st.research[item])
+        return _show_research(st, st.research[item], history)
     if it is None or it.removed:
         if it is not None:
             return O.failed(
@@ -154,31 +161,52 @@ def show(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     # A task's effective dependencies are its own `needs` plus every phase ancestor's;
     # print that, not only what the task declares itself (B8981fa81bd).
     shown["needs"] = inherited_need_ids(st, it)
+    # The blocker, so `show` is not blocker-blind (Bc19d52bc58): the direct unmet
+    # dependencies with the same lease-holder / interrupted / open wording `next --blocked`
+    # reports, or None when nothing blocks it.
+    now = CLOCK.wall()
+    blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
+    shown["blocker"] = plain(blocker) if blocker else None
+    fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",
         id=item,
         item={
             **shown,
             **addenda(st, item),
+            **fixed,
             **({"ledger": LG.summary(led)} if led else {}),
         },
         gates=plain(G.status(st, cfg, item, defs, diff=diff)),
         _render={
             "item": it,
             "gate_status": G.status(st, cfg, item, defs, diff=diff),
-            "addenda": addenda(st, item),
+            "addenda": {
+                **addenda(st, item),
+                **fixed,
+                "history": history,
+                "author": it.author_model if it.state == "done" else "",
+            },
         },
     )
 
 
-def _show_research(st, note) -> O.Outcome:
+def _show_research(st, note, history: bool = False) -> O.Outcome:
     """A research note id handed to `show`: the note, its verdict, and what was filed to
     extend it (the `addenda`). The wire body (`item`) is the record itself."""
-    record = {**plain(note), "kind": "research", "state": note.verdict, **addenda(st, note.id)}
-    return O.ok("show", id=note.id, item=record, _render={"research": record})
+    record = {
+        **plain(note),
+        "kind": "research",
+        "state": note.verdict,
+        **addenda(st, note.id),
+        **_corrected(st, "research", note.id),
+    }
+    return O.ok(
+        "show", id=note.id, item=record, _render={"research": {**record, "history": history}}
+    )
 
 
-def _show_bug(st, bug, repo=None, cfg=None) -> O.Outcome:
+def _show_bug(st, bug, repo=None, cfg=None, history: bool = False) -> O.Outcome:
     """A bug id handed to `show` (B-show-bug-id): its record, its state, and the item that
     REALLY fixes it -- the one `complete <task>` checks (`fix_task_for`: the bug's `fix_task`
     field, else a live task whose `fixes` lists it or whose id follows the `fix-<bug>`
@@ -201,9 +229,10 @@ def _show_bug(st, bug, repo=None, cfg=None) -> O.Outcome:
         "fixing": fixing,
         "mentioned_by": mentions,
         **addenda(st, bug.id),
+        **_corrected(st, "bug", bug.id),
         **RB.shown(repo, bug.repro),
     }
-    return O.ok("show", id=bug.id, item=record, _render={"bug": record})
+    return O.ok("show", id=bug.id, item=record, _render={"bug": {**record, "history": history}})
 
 
 def _contest_problems(st) -> list[str]:

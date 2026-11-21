@@ -61,6 +61,8 @@ narrower driver the project set for a file inside the glob: it is written before
 line, so the narrower one keeps winning. Only the committed config writes union lines; a
 `.ddflow/local` edit syncs nothing.
 
+**`claim` and `update --globs` judge an overlap the same way.** Another agent's live lease covers every file under its globs: a claim of such a file is refused, and so is a widening of your own claim by `ddflow update <id> --add-globs` or `--globs` (the files that do not clash are taken, the clashing ones are named and, with `--queue`, you wait for them). The holder's actually-changed files do not make a file free: an agent that has not touched `docs/guide/x.md` yet still holds it through `docs/**` until it narrows its globs or releases.
+
 **A contended file is served first come, first served.** An agent refused for an overlap
 used to have no place in line: it polled, and whoever polled first after the release took
 the file, so a hot file (the one every change touches) starved its longest waiter for
@@ -263,7 +265,10 @@ $ ddflow lanes advise
 
 States: `working`; `stale` (it holds its lease but has not beaten for `lanes.stale_after_s`,
 default `lease.ttl_s`); `waiting-on-glob` (names the holder) and `waiting-on-dep`;
-`idle-with-ready-work`; `stopped (done)`, `stopped (session ended, item unfinished)` and
+`idle-with-ready-work` (heard from inside `lanes.idle_s`, else plain `idle`); `gone` (holds
+nothing and silent for `lanes.ghost_after_s`, default 7200 s: left out of the table, counted in a
+footer, listed by `ddflow lanes --all`; the table is cut at `[output].max_rows` with an `N more`
+footer, working lanes first); `stopped (done)`, `stopped (session ended, item unfinished)` and
 `stopped (reason unknown)`. The last is what a lapsed lease with no `session.ended` reads:
 the log does not say whether the context ran out or the process died, and `lanes` does not
 guess. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
@@ -281,8 +286,30 @@ and notes). Every text an agent wrote is fenced as recorded data. `ddflow lanes 
 lists the moves, most urgent first (at most `lanes.advise_max`): a stopped lane with
 unfinished work, an item blocked by a named lane, lanes idle beside ready work, more working
 lanes than the adaptive parallelism limit. Over MCP it is `ddflow_lanes` (`view` = `state`,
-`brief` or `advise`; `lane`), in the full tool tier. `[lanes]` knobs: `window_s`,
-`stale_after_s`, `watch_interval_s`, `advise_max`, `brief_notes`, `brief_text_chars`.
+`brief`, `advise` or `ended`; `lane`), in the full tool tier. `[lanes]` knobs: `window_s`,
+`stale_after_s`, `watch_interval_s`, `advise_max`, `brief_notes`, `brief_text_chars`,
+`end_record`, `end_model_patterns`.
+
+**How a lane ended.** A lane supervisor writes one `lane.ended` event when a launched lane's run ends
+(`Launched.end_record`, called by the `spawn --run` supervisor; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
+`refused`, `auth`, `quota_limit`, `model_unavailable`, `crash`, `idle_timeout`, `lease_lost`,
+`budget_stopped`, `permission_stall`, `operator_stopped`, `no_result`, `unchecked`), the exit
+code and its meaning, the limit and its reset text, the session id, token and cost totals
+(null when the lane reported none, never 0) and the event counters. `ddflow lanes` then reads
+`stopped (quota_limit)` instead of "reason unknown", `ddflow lanes advise` maps the class to the
+move (retry another model family on `model_unavailable`, wait for the reset on `quota_limit`),
+`ddflow lanes ended` lists the records and `ddflow metrics swarm` shows dollars per item from
+their `cost_usd`. Set it per project with `ddflow config set lanes.end_record false`, or in
+`.ddflow/config.toml`:
+
+```toml
+[lanes]
+end_record = true
+end_model_patterns = ['\b404\b', "unknown model"]
+```
+
+Prompt example for an agent: "Call `ddflow_lanes` with `view=ended`, tell me which lanes ran out
+of quota or lost their model and what to do for each, then call `view=advise`."
 
 `ddflow lanes lead` is the lead's channel to the lanes: the same ledger plus, for a lane
 whose item sits on the schedule's critical path, an honest **ETA** — a floor in open items
@@ -309,6 +336,8 @@ How many items may be in flight adapts by default (decision D-adaptive-flow-acce
 | `signal_interval_s` | `60` | seconds between two samples (taken by next, brief, claim and heartbeat; no daemon) |
 | `reserved_slots` | `0` | slots of the limit only bug fixes and `reserved_tags` work may take; ordinary work holds at most limit minus this, an idle reserved slot stays free, and one slot of a cap always stays ordinary |
 | `reserved_tags` | `["ddflow-gap"]` | tags that make a task reserved work, beside bug fixes |
+| `order` | `["recover_first", "bugs_first", "unphased_first", "priority", "id"]` | the ordering keys ready work is ranked by, left to right; also selectable: `critical_path`, `waited`, `phase_priority`, `wave`. `id` is always last (appended when omitted, refused elsewhere); an unknown or repeated key is refused naming the known ones. `bugs_first = false` makes the `bugs_first` key neutral. `ddflow config --set schedule.order '["bugs_first","wave","priority","id"]'` (or `ddflow_configure` action set); `ddflow config` lists the effective value and its layer. Asking an agent "offer the critical path first" means setting it to `["critical_path","priority","id"]` |
+| `order_pin` | `[]` | keys pinned to the head of the order, ahead of `order` (same names minus `id`, which is always last and cannot be pinned); tighten-only: a layer's keys lead and no layer removes a lower layer's pin, so a company floor keeps `bugs_first` pinned (not necessarily first if a more-senior layer pins another key) |
 | `[schedule.signals]` | all enabled; `load_per_core` low 0.15, high 0.75 | `enabled = [...]` switches signals; per signal `low` / `high` / optional `critical` marks, higher worse |
 
 The shipped marks (decisions D-adaptive-flow-accepted and D-unify 8); `high` shrinks the limit,

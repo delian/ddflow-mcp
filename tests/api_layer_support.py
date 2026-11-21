@@ -25,6 +25,8 @@ _MEASURED_KEYS = {
     # Ages are measured against the clock of each call.
     "ddflow_lanes": frozenset({"now", "for_s", "heartbeat_age_s", "since"}),
     "ddflow_metrics": frozenset({"now"}),
+    # `now` is wall-clock at each call; the two surfaces run at different moments.
+    "ddflow_paths": frozenset({"now"}),
 }
 _MEASURED = "\x00measured"
 
@@ -109,6 +111,7 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_verify": (["verify", "T1"], {"id": "T1"}),
     "ddflow_ci": (["ci", "status"], {"action": "status"}),
     "ddflow_bug_file_tasks": (["bug", "file-tasks"], {}),
+    "ddflow_bug_search": (["bug", "search", "fixture"], {"text": "fixture"}),
     "ddflow_status": (["status"], {}),
     "ddflow_onboard": (["onboard"], {}),
     "ddflow_export": (["export"], {}),
@@ -181,10 +184,12 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_version_cut": (["version", "cut", "--dry-run"], {"dry_run": True}),
     "ddflow_flow_show": (["flow", "show"], {}),
     "ddflow_promote_status": (["promote", "status"], {}),
+    "ddflow_rule_inventory": (["rule", "inventory"], {}),
     "ddflow_rule_list": (["rule", "list"], {}),
     "ddflow_rule_search": (["rule", "search", "test"], {"query": "test"}),
     "ddflow_rule_sync": (["rule", "sync"], {}),
     "ddflow_rule_show": (["rule", "show", "r-test"], {"id": "r-test"}),
+    "ddflow_session_inbox": (["session", "inbox"], {}),
 }
 # A new command declares its own row (`Command.wire_shape`) instead of editing this table.
 MIGRATED_WIRE_SHAPES.update(
@@ -209,6 +214,8 @@ TEXT_BODIED = {
     # The sites a forbidden pattern reappeared at ARE the finding (B20): a caller reads
     # which, rather than parsing how many.
     "ddflow_lesson_verify",
+    # A rendered queue document meant to be put to a person as-is (`prose`).
+    "ddflow_digest",
     "ddflow_configure",
     "ddflow_reviewers_list",
     "ddflow_doctor",
@@ -220,6 +227,9 @@ TEXT_BODIED = {
 }
 
 WRITES_NOT_COMPARABLE = {
+    # Commits the shards: a second call finds nothing uncommitted and exits 2. Pinned by
+    # tests/test_checkpoint.py.
+    "ddflow_checkpoint",
     # Many edits / a fold in one transaction: a second call finds nothing to do. Pinned by
     # tests/test_batch_fold.py.
     "ddflow_batch",
@@ -267,6 +277,9 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_claim",
     "ddflow_heartbeat",
     "ddflow_release",
+    # Commit, pause and release: a second call finds nothing held.
+    "ddflow_pause",
+    "ddflow_stop",
     "ddflow_complete",
     "ddflow_abandon",
     "ddflow_remove",
@@ -278,6 +291,11 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_bug_found",
     "ddflow_bug_fixed",
     "ddflow_bug_invalid",
+    # Closes a bug / cuts a suggestion onto another agent's tip: the first call changes
+    # the state the second would again; pinned by tests/test_bug_duplicate.py and
+    # tests/test_suggest.py.
+    "ddflow_bug_duplicate",
+    "ddflow_suggest",
     "ddflow_session_start",
     "ddflow_session_prompt",
     "ddflow_session_note",

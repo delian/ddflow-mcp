@@ -38,7 +38,7 @@ import os
 from pathlib import Path
 
 from ..core.agentname import is_valid
-from .fsio import replace_text
+from .fsio import atomic_write, file_lock, replace_text
 from .paths import common_dir
 
 #: Under the primary checkout's `.git`.
@@ -104,6 +104,14 @@ def _matches(name: str, tags: set[str], scope: str) -> bool:
     return is_valid(name) and (not tags or (bool(scope) and scope in tags))
 
 
+def _mine(tags: set[str], scope: str) -> bool:
+    """A record carrying ``tags`` is THIS caller's to write or withdraw when it is scoped to
+    the same session, or when both are untagged (the shared namespace). Stricter than
+    `_matches`: a READER takes an untagged record, but a WRITER owns one only untagged too.
+    """
+    return scope in tags if scope else not tags
+
+
 def _gone(key: str) -> bool:
     """Has the process a record names DEFINITELY exited? Unsure is not gone."""
     pid, _, start = key.partition("-")
@@ -153,6 +161,39 @@ def _harness(pid: int) -> list[str]:
     return keys
 
 
+def _record(f: Path, key: str, agent: str, scope: str) -> str:
+    """Write ``agent`` on one record `d/key`, or (``agent`` "") withdraw it. "" when it did,
+    else a refusal naming the key and the agent still on it (Bf80dab81b4).
+
+    A record still present names a LIVE process (`declare` already removed the exited
+    ones). A fresh record is created exclusively, so the FIRST of two racing declares on
+    one key atomically wins (check and create are one step); an existing record naming a
+    DIFFERENT agent is another lane's live declaration on this shared key, and overwriting
+    it would silently re-attribute that lane's leases and flag it "RUNNING with no live
+    lease". Withdrawing removes only a record this caller PROVES it owns: one scoped to
+    its own session, or — when the caller too is untagged — the shared untagged namespace.
+    A scoped caller does not delete an untagged record, and no caller deletes a
+    differently-scoped one."""
+    tag = scope_marker(scope) + "\n" if scope else ""
+    if agent:
+        try:
+            atomic_write(f, agent + "\n" + tag, exclusive=True, fsync=False)
+        except FileExistsError:
+            holder, tags = _read(f)
+            if holder and holder != agent:
+                return f"{key} still identifies {holder!r}"
+            if not _mine(tags, scope):
+                return f"{key} still identifies {holder!r}"
+            replace_text(f, agent + "\n" + tag, fsync=False)
+        return ""
+    if f.exists():
+        name, tags = _read(f)
+        if name and not _mine(tags, scope):
+            return f"{key} still identifies {name!r}"
+    f.unlink(missing_ok=True)
+    return ""
+
+
 def declare(repo: Path | str, agent: str, scope: str = "") -> str:
     """Record `agent` for this process's harness; "" withdraws it. Never raises.
 
@@ -171,20 +212,27 @@ def declare(repo: Path | str, agent: str, scope: str = "") -> str:
     if d is None or not keys:
         return "not recorded for shell commands (needs a git repository and /proc)"
     try:
-        if d.is_dir():
-            for old in d.iterdir():  # harnesses that have exited
-                if _gone(old.name):
-                    old.unlink(missing_ok=True)
-        for key in keys:
-            f = d / key
-            if agent:
-                d.mkdir(exist_ok=True)
-                tag = scope_marker(scope) + "\n" if scope else ""
-                replace_text(f, agent + "\n" + tag, fsync=False)
-            else:
-                f.unlink(missing_ok=True)
+        # One lock for the whole read-modify-write: concurrent lanes share this directory,
+        # so a holder check plus the write (or delete) it decides on must be one atomic
+        # step, else a racing declare/withdraw slips between them (Bf80dab81b4). The block
+        # is a few tiny file ops, so the lock is held for microseconds per call. The lock
+        # file lives beside the records but is skipped by the sweep: it is the mutex, not a
+        # record.
+        lock = d / ".lock"
+        with file_lock(lock):
+            if d.is_dir():
+                for old in d.iterdir():  # harnesses that have exited
+                    if old.name != lock.name and _gone(old.name):
+                        old.unlink(missing_ok=True)
+            refused = []
+            d.mkdir(exist_ok=True)
+            for key in keys:
+                if why := _record(d / key, key, agent, scope):
+                    refused.append(why)
     except OSError as exc:
         return f"not recorded for shell commands: {exc}"
+    if refused:
+        return "not recorded for some shell commands: " + "; ".join(refused)
     return ""
 
 

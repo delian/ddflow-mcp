@@ -19,7 +19,7 @@ HANDLERS = {("wait",): cmd_wait}
 def register(s: argparse._SubParsersAction) -> None:
     """Add the lifecycle subcommands to `s`, the root `ddflow` subparsers."""
     # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli import cmd_approve
+    from ..cli_commands import cmd_approve
 
     add_commands(
         s,

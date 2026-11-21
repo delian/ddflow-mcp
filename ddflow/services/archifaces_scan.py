@@ -66,12 +66,19 @@ MCP_METHODS = frozenset(
         "resources/subscribe",
         "logging/setLevel",
         "completion/complete",
+        # the MCP Tasks extension (io.modelcontextprotocol/tasks, stable 2026-07-28) polls and
+        # stops a task with the same method names A2A uses: they are MCP here, ddflow speaks
+        # no A2A (the two sets must stay disjoint)
+        "tasks/get",
+        "tasks/update",
+        "tasks/cancel",
     }
 )
 # The programs ddflow knows by name (the program homes in `archifaces`). The agents are not
 # listed here: `agent_clis` reads them from the harness descriptors.
-#: An agent program with no descriptor: it is only ever driven over ACP, as a lane.
-ACP_ONLY_AGENTS = ("vibe",)
+#: An agent program with no descriptor: it is only ever driven over ACP, as a lane. None now:
+#: vibe has its descriptor (VB-descriptor), so `agent_clis` reads it there.
+ACP_ONLY_AGENTS: tuple[str, ...] = ()
 TOOLS = ("roborev", "gitleaks", "pre-commit", "pip-audit", "uv", "uvx", "npm", "npx", "node")
 PLATFORM = ("python", "ddflow", "ddflow-mcp", "docker", "systemd-run", "sh", "bash")
 
@@ -102,8 +109,6 @@ A2A_METHODS = frozenset(
     {
         "message/send",
         "message/stream",
-        "tasks/get",
-        "tasks/cancel",
         "tasks/resubscribe",
     }
 )

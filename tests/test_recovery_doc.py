@@ -29,7 +29,7 @@ def test_the_runbook_names_every_kind_of_entry_recover_flags():
     from ddflow.views import markdown as M
 
     phrase = {
-        M._HOLDING: "**measured** to hold it",
+        M._HOLDING: "**uncommitted** work",
         M._UNMEASURED: "**could\nnot measure**",
         M._UNHELD: "RUNNING with nobody on it",
     }

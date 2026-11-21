@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "wake.failed"
+why = "The selected sink could not deliver the wake (CO-wake-sinks)."
+impact = "additive"

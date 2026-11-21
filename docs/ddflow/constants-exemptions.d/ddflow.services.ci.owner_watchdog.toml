@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/ci/owner_watchdog.py:POLL_S" = "how often the suite-side watchdog thread wakes to see whether the owning ci run is gone, bounding how long an orphaned suite runs; an internal shutdown latency of the same kind as the signal watcher's poll, not a workload setting"

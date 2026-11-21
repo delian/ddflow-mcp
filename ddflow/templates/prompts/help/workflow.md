@@ -18,6 +18,19 @@ Two things make an item safe to hand out, and both are declared on it:
   `ddflow claim` refuses an item whose globs overlap something already in flight. A
   task with no globs is one the conflict detector cannot protect.
 
+## Pre-file triage
+
+Before you add a task or a bug, run this checklist first:
+
+1. Check existing tasks and bugs for a duplicate or a closable overlap.
+2. Check what is already planned.
+3. Identify reusable, extensible core modules.
+4. Reuse prior research and recorded best practice — never re-derive it.
+5. Ask the operator only for person-decisions.
+6. File a task in the right phase (create one if none fits) with its `--needs` and
+   the `no-deps` tag when it has no prerequisite; the `wave` tag is stamped for you.
+   A bug's phase and `--needs` go on its fix task.
+
 ## Picking work up
 
 `ddflow next` shows only what may actually start: dependencies met, no one else
@@ -38,6 +51,17 @@ dependency-blocked items are a count unless `--blocked`.
 `ddflow claim <id>` takes a lease and creates a git worktree for it. Leases expire, so
 a crashed agent's work is reclaimable; `ddflow heartbeat <id>` renews one during long
 work. `ddflow release <id>` gives it up without completing.
+
+## Reading a failed ci run
+
+A ci run prints only the last `[ci].tail_chars` characters of its command's output, in a scratch
+tree that is deleted when it ends. `[ci].keep_log` (`off | failed | always`, default `failed`) keeps
+the WHOLE output, redacted and bounded by `[ci].log_max_bytes`, in
+`.ddflow/runs/<item>/ci-output-*.log`; the failure message says `ci: full output: <path>`, and
+`ddflow ci log [item]` (MCP: `ddflow_ci` with `action: "log"`) lists the newest.
+
+- file: `[ci]` `keep_log = "always"` in `.ddflow/config.toml`; CLI: `ddflow config --set ci.keep_log always`; MCP: `ddflow_configure`.
+- prompt: "keep the full output of every ci run" (sets `ci.keep_log`), "show me why T1's ci failed" (runs `ddflow ci log T1`, reads the file).
 
 ## Putting it down
 

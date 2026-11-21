@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stdio ddflow MCP server with no arguments, for clients that take one command (the inspector
+# CLI): the repository comes from DDFLOW_MCP_REPO.
+exec "${DDFLOW_MCP_PYTHON:-python3}" -m ddflow --repo "${DDFLOW_MCP_REPO:?set DDFLOW_MCP_REPO}" mcp

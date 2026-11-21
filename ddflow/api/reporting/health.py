@@ -20,6 +20,7 @@ from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import adopt as AD
 from ...services import cachettl as CTL
+from ...services import claudehooks as CH
 from ...services import cleanup as CL
 from ...services import configcompat as CC
 from ...services import embed as EMB
@@ -28,12 +29,14 @@ from ...services import external as EX
 from ...services import file_size as FSZ
 from ...services import flakes as FK
 from ...services import flowstate as FL
+from ...services import gateenv as GENV
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
 from ...services import launchers as LA
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import logblobs as LB
+from ...services import mergedrivers as MD
 from ...services import pins_merge as PM
 from ...services import rates as RT
 from ...services import repairs as RP
@@ -275,17 +278,25 @@ _SHARDS_NAMED = 3
 
 def _loose_shards(repo: Path) -> list[str]:
     """Event shards git has not committed: a clone or a pull gets an incomplete log
-    (Bcd3512c891)."""
+    (Bcd3512c891). Each shard is named by OWNER and AGE (DX-agent-end-commit): the agent
+    whose shard it is, and how long it has sat uncommitted. A loose blob carries no owner of
+    its own, so its path names it, as before."""
 
-    loose = EC.uncommitted_shards(repo)
-    if loose is None:
+    shards = EC.uncommitted_shards_named(repo)
+    if shards is None:
         return ["could not tell whether the event shards are committed: git status failed"]
-    if not (loose := [*loose, *EC.uncommitted_blobs(repo)]):
+    blobs = EC.uncommitted_blobs(repo)
+    if not shards and not blobs:
         return []
-    named = ", ".join(loose[:_SHARDS_NAMED]) + (", ..." if len(loose) > _SHARDS_NAMED else "")
+    names = [
+        n["owner"] if n["age_s"] is None else f"{n['owner']} ({n['age_s']}s)" for n in shards
+    ] + list(blobs)
+    total = len(shards) + len(blobs)
+    text = ", ".join(names[:_SHARDS_NAMED]) + (", ..." if total > _SHARDS_NAMED else "")
+    stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
-        f"{len(loose)} event shard(s) not committed ({named}): a clone or a pull gets an "
-        "incomplete log; `git add .ddflow/events && git commit -m 'events' -- .ddflow/events`"
+        f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "
+        f"incomplete log; `git add {stage} && git commit -m 'events' -- {stage}`"
     ]
 
 
@@ -316,6 +327,11 @@ def _over_budget_notes(
         for name, secs in timings
         if secs > budget
     ]
+
+
+def _finished_ids(st) -> list[str]:
+    """Ids of items that are done or abandoned: their heartbeat loops are noise."""
+    return [i for i, it in st.items.items() if it.terminal]
 
 
 def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per findings source
@@ -406,11 +422,14 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     # The ring the adaptive limit is folded from: unwritable or not git-ignored (notes).
     notes += [*FL.doctor_notes(repo), *FL.history_notes(cfg, events)]  # history: too little yet
     notes.extend(FK.doctor_notes(repo))  # a test that keeps failing and then passing
+    notes.extend(GENV.doctor_notes(st, cfg))  # secret-shaped variables a gate ran with (warn)
     if not (repo / ".ddflow").exists():
         problems.append("no .ddflow directory — run `ddflow init`")
     _primary_mid_merge(repo, problems, notes)
     notes.extend(FSZ.doctor_notes(repo, cfg.quality.max_file_bytes))  # r-small-files
-    notes.extend([*RH.doctor_notes(repo), *RH.host_notes()])  # identity, core.bare, orphan suites
+    notes.extend(
+        [*RH.doctor_notes(repo), *RH.host_notes(_finished_ids(st))]
+    )  # identity, core.bare, orphan suites
     if store.stale(log):
         notes.append("index is stale; it rebuilds automatically on next read")
     notes += _loose_shards(repo)
@@ -491,7 +510,15 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra
-    notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
+    notes += (
+        _driver_drift_notes(repo)
+        + PM.driver_notes(repo, cfg)
+        + MD.duplicate_merge_attributes(repo)
+        + PM.hook_notes(repo, cfg)
+    )
+    notes += CH.hook_drift_lines(
+        repo, set(AD.adopted_agents(repo))
+    )  # stale or missing harness hooks
     notes += AD.adopt_notes(repo, cfg)
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)

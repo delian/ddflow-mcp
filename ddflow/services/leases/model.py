@@ -54,6 +54,18 @@ class Recovery:
     #: Empty means clean. Surfaced by `recover` and repaired by `recover --apply`
     #: (Bda0ba7b9eb); omitted from the wire when empty.
     stale_base_ref: str = field(default="", metadata={"omit_empty": True})
+    #: Commits its branch is behind its base (`DriftReport.behind`); None = not measured.
+    #: Filled only when the tree holds NO merge-ready commits (``unmerged_commits == 0``),
+    #: where it feeds the stale-backlog auto-abandon triage (DX-orphan-auto-abandon).
+    behind: int | None = None
+    #: Of those behind commits, how many touch a code path (`DriftReport.code_behind`).
+    #: 0 is a REAL answer ("behind only in event-log movement"), never "unknown".
+    code_behind: int | None = None
+    #: The resume-vs-restart verdict for folding the base back into this branch's HEAD,
+    #: from `branchsync.merge_back`: ``up_to_date`` | ``superseded`` | ``clean`` |
+    #: ``conflicts:<n>`` | ``unavailable`` (B909a5afe72). Empty means it was not computed
+    #: (omitted from the wire); computed for a measurable tree that holds work.
+    merge_back: str = field(default="", metadata={"omit_empty": True})
 
 
 #: Who says what a refused claimant could take instead: `(state, item_id, holder, now)` ->

@@ -71,7 +71,7 @@ def test_the_wheel_declares_both_entry_points(wheel):
         .decode()
     )
     assert "ddflow = ddflow.surfaces.cli:main" in entry
-    assert "ddflow-mcp = ddflow.surfaces.mcp:main" in entry
+    assert "ddflow-mcp = ddflow.mcpshim.shim:main" in entry
 
 
 #: Every runtime dependency, by distribution name. An ALLOWLIST, not a count.
@@ -87,7 +87,12 @@ def test_the_wheel_declares_both_entry_points(wheel):
 #: Kept as a ratchet rather than deleted, because the original point stands: a
 #: dependency must be a decision somebody made, not something that crept in with an
 #: import. Adding a name here should feel like this comment.
-ALLOWED_RUNTIME_DEPS = {"jinja2", "tomlkit"}
+ALLOWED_RUNTIME_DEPS = {
+    "jinja2",
+    "tomlkit",
+    "argcomplete",
+    "pyyaml",  # skills only (D-unify-deps-r2), imported lazily
+}  # argcomplete: the CLI completion engine
 
 
 def test_the_package_declares_only_the_dependencies_we_chose(wheel):
@@ -151,14 +156,14 @@ def test_the_declared_dependency_is_actually_installed_by_the_wheel(wheel, tmp_p
         [
             str(venv / "bin" / "python"),
             "-c",
-            "import jinja2, tomlkit; print(jinja2.__version__, tomlkit.__version__)",
+            "import jinja2, tomlkit, yaml; print(jinja2.__version__, tomlkit.__version__, yaml.__version__)",
         ],
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert got.returncode == 0, (
-        f"installing the wheel did not bring Jinja2 and tomlkit with it: {got.stderr.strip()}"
+        f"installing the wheel did not bring Jinja2, tomlkit and PyYAML with it: {got.stderr.strip()}"
     )
 
 

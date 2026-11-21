@@ -38,10 +38,22 @@ INFRASTRUCTURE: dict[str, int] = {
     # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
     # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
     "ddflow/api/lifecycle/merge.py:merge": 1,
+    # Record verbs with no approval route either. `record ack` is the operator's act alone (the kind
+    # declares it `operator_only`; an agent is refused, over MCP naming the marker): there is no
+    # verb an agent could be approved for, so nothing to digest. `_weakening` only reads the marker
+    # to decide whether an agent's weaker write is FLAGGED for that acknowledgement; it refuses
+    # nothing. `_prepare` limits an agent's safeguard `action` to `[safeguards].agent_actions`.
+    "ddflow/api/records/_verbs.py:record_ack": 1,
+    "ddflow/api/records/_verbs.py:_weakening": 1,
+    "ddflow/api/safeguards.py:_prepare": 1,
     # `output_budget.is_agent` reads the harness marker only to choose the OUTPUT form (bounded
     # for an agent, whole for a person); it refuses nothing and gates no verb.
     "ddflow/services/output_budget.py:apply": 1,
     "ddflow/services/output_budget.py:wants_bounded": 1,
+    # `identify --alias` reads the marker only to LABEL a declaration `by: operator` in the log
+    # (GR-identity); it refuses nothing a person-only rule guards, and an alias never opens a
+    # person-only act (`agent_marker` never reads the alias map).
+    "ddflow/surfaces/commands/identify.py:_declare_alias": 1,
 }
 
 #: Marker calls per enclosing function ("module:function" -> number of AST `Call` nodes naming
@@ -72,6 +84,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/services/export/select.py:disable": 1,
     "ddflow/services/export/select.py:acknowledge": 1,
     "ddflow/services/export/select.py:gate_force": 1,
+    "ddflow/api/review/scope.py:_review_force": 1,
     "ddflow/services/approvals/relayed.py:gate": 1,  # upgrade.self and plan.confirm
     "ddflow/surfaces/commands/review.py:_reviewers_add": 1,
     "ddflow/api/setup/config.py:configure": 1,
@@ -349,6 +362,15 @@ SITES: tuple[Site, ...] = (
         ("ddflow/api/record_correct.py:_permission",),
         "ddflow correct <id> --field NAME --text TEXT --reason WHY --approval request|ID",
     ),
+    Site(
+        "review.force",
+        "C",
+        T2,
+        L1,
+        "the item, the gate and the review rounds already spent (lifting the review-round budget belongs to the operator)",
+        ("ddflow/api/review/scope.py:_review_force",),
+        "ddflow review <id> --gate G --force --reason ... --approval request|ID",
+    ),
 )
 
 #: Refusals that name only a terminal because the act is T3 (D-RA-4, D-RA-Q6): no chat route
@@ -365,6 +387,11 @@ TERMINAL_ONLY: dict[str, str] = {
     "ddflow/services/auth.py:_person": (
         "T3: minting or ending a credential prints or relies on a secret, and a token that "
         "passed through chat sits in an agent's context and transcript (P-remote.auth)"
+    ),
+    "ddflow/api/records/_verbs.py:record_ack": (
+        "T3: acknowledging an agent's weakening of a record is the operator's own act (the kind "
+        "declares `ack` operator_only); an agent cannot be approved to acknowledge its own "
+        "change, so the refusal names the terminal and there is no chat route"
     ),
 }
 

@@ -24,6 +24,8 @@ from ddflow.core.model import (
     State,
 )
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 PKG = Path(__file__).resolve().parents[1] / "ddflow"
 
 

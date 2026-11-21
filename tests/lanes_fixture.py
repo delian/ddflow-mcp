@@ -97,7 +97,9 @@ def multi_lane() -> Log:
     g.session("lane-ended", "s3", T0 - 400, ended=T0 - 100, tool="claude-code", model="opus")
     g.claim("lane-ended", "V", T0 - 300, "v.py")
     g.claim("lane-idle", "Q", T0 - 50, "q.py")
-    g.release("lane-idle", "Q", T0 + 30)
+    # Released just before the tests' "now" (T0 + 1901): "idle with ready work" is a claim about
+    # the present, so the lane must have been heard from inside [lanes].idle_s.
+    g.release("lane-idle", "Q", T0 + 1850)
     return g
 
 

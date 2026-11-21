@@ -1,0 +1,5 @@
+[exempt]
+"ddflow/services/lanes/registry.py:MAX_ENTRIES" = "XA-spawn-run: structural bound on how many registry files one listing reads; the per-project lane count is capped by spawn.max_children, so this only guards a directory someone filled"
+"ddflow/services/lanes/registry.py:MAX_ENTRY_BYTES" = "XA-spawn-run: structural bound on one registry file read (a file this size is not ours); the entry is a few hundred bytes"
+"ddflow/services/lanes/registry.py:STARTING_GRACE_S" = "XA-spawn-run: how long a registered lane may lack a supervisor pid before it stops counting against the caps; covers only the window between two writes of the same verb"
+"ddflow/services/lanes/registry.py:MAX_EVENTS_READ" = "XA-spawn-run: structural bound on the tail of an events file read back by spawn status; the size kept is the knob spawn.event_log_bytes"

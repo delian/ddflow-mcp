@@ -12,6 +12,7 @@ sits below `config` in the layers).
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -49,6 +50,13 @@ def is_shared(glob: str, shared: list[str]) -> bool:
     still claims the rest of `docs/`, so it stays exclusive. Matched as git matches the
     `.gitattributes` line (`core.globs`), so "shared" and "merged with union" agree.
     """
+    return _inside(glob, tuple(shared))
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _inside(glob: str, shared: tuple[str, ...]) -> bool:
+    """`is_shared`, remembered: a scheduling pass asks it of every glob of every item against
+    every live lease (tens of thousands of times), and the answer depends on the two alone."""
     return any(glob_match(glob, s, bare_any_depth=True) for s in shared)
 
 

@@ -411,6 +411,16 @@ bug X", or names X in a fix list ("fixes bugs A, B and X"), is a fix, a mention 
 invalid closure a later fix superseded. `ddflow --json board` prints the board as JSON (a task under no phase is listed in an **Unphased** section of the board, and under `unphased` in the JSON);
 `--agent`, `--repo` and `--json` are accepted after the subcommand as well as before it.
 
+**The queue's totals are one number everywhere** (B6341fe42ca). `ddflow status` prints
+`N of M live tasks done (K abandoned and F fix tasks listed separately)`, then every bucket
+of every task record summing to the total (`done + running + ready + held by cap + blocked +
+review + abandoned`), then phases and bugs counted the same way. The prose, `--json status`
+(additive fields `tasks.live`, `tasks.live_done`, `tasks.fix`, `bugs`), the MCP tool, the
+`Progress:` block after `complete` (labelled "live tasks") and the STATUS.md export all read
+`core.progress.totals.queue_totals`. `Completed (last N of TOTAL)` says when its list is
+bounded. `[output].status_fix_tasks_in_headline` puts fix tasks in the headline pair;
+`[output].status_completed_shown` sets how many completions are listed.
+
 **A phase's done/total is the same number everywhere** — the board, `phase list` (and
 `ddflow_read kind=phase`), the progress line after `complete` and the ROADMAP export. A phase counts every live task nested any depth below it, sub-tasks and bug-fix
 tasks included; an abandoned task is settled, so it is out of the total and shown as
@@ -1249,6 +1259,18 @@ part that matters.
   in `.cursor/hooks.json`), Codex, Kilo and opencode have no wiring yet: known gaps.
   `ddflow hooks status` reports whether the prompt hook is installed, and
   `ddflow hooks uninstall --claude` (or `--gemini`) removes only ddflow's own hooks.
+* **A command guard** (the Claude `PreToolUse` hook that `ddflow hooks install --claude`
+  adds) refuses the Bash commands `[hooks].forbidden_commands` lists, a data-losing git
+  form, a `kill` of a live gate run, and a **pytest that would run the whole suite**
+  (D-agent-test-etiquette): `pytest`, `uv run pytest` or `python -m pytest` with no file,
+  directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
+  array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
+  what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
+  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
+  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
+  `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
+  session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
   `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's

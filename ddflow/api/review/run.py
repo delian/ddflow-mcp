@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import secrets
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,6 +30,7 @@ from .context import (
 )
 from .delta import _head_of
 from .diff import diff_for
+from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun, _link_refuted
 from .gate import (
     _claim_or_refuse_twin,
@@ -46,7 +46,6 @@ from .gate import (
 )
 from .records import (
     PROGRESS_EVERY_S,
-    _blocking_findings,
     _finding_rows,
     _gate_outcome,
     _item_intent,
@@ -56,7 +55,19 @@ from .records import (
     _say_result,
 )
 from .reviewers import _ReplyFile
+from .run_reviewers import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _TIER_RANK,
+    _empty_diff_report,
+    _failing_reviewer,
+    _fam,
+    _heard_first,
+    _identifying_reviewer,
+    _note_degraded,
+    _order_cross_family_first,
+    _shed_degraded,
+)
 from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
 
@@ -78,6 +89,7 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
     delta: bool = False,
     force: bool = False,
     reason: str = "",
+    approval: str = "",
     full: bool = False,
     exclude: str = "",
     include_pinned: bool = False,
@@ -339,154 +351,6 @@ def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     return O.Outcome(kind="review", data=data, exit=worst.exit, reason=worst.reason)
 
 
-def _shed_degraded(revs, st, gate: str, cooldown_s: float, say) -> tuple[list, list]:
-    """(reviewers, shed names) -- the gate's pool with reviewers a quota/exhaustion wall
-    already marked (``RV.degraded_marks``) dropped, and the shed names said, in pool order
-    (the next enabled cross-family reviewer serves). An unmarked reviewer is never dropped:
-    it still gets one run to fail honestly before being marked.
-
-    ``cooldown_s`` is `[review].degraded_cooldown_s`: a reviewer is shed only while its
-    mark is younger than that many seconds. A mark at or past the cooldown is EXPIRED,
-    so the reviewer is re-probed (and re-marked if the wall is still up) instead of shed
-    forever -- a transient 429 used to permanently disable a cross-family reviewer
-    (bug B066719c493). <= 0 re-probes on every review (the mark blocks no run).
-    """
-    degraded = {
-        name: row
-        for name, row in RV.active_degraded_marks(st, cooldown_s).items()
-        if any(r.name == name for r in revs)
-    }
-    for name in sorted(degraded):
-        say(f"→ shed {name}: degraded ({degraded[name].get('reason') or 'quota/exhaustion'})")
-    return [r for r in revs if r.name not in degraded], sorted(degraded)
-
-
-def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, say) -> None:
-    """Append the quota/exhaustion mark of one review to `extra_evidence` and SAY it, so a
-    degraded reviewer is recorded and surfaced instead of silently folded into
-    `unavailable` (B8efd3d1bc4). No mark for anything but a reviewer's own quota wall.
-
-    The mark carries ``at`` (the epoch second it was written) so it can EXPIRE after
-    `[review].degraded_cooldown_s` and the reviewer is re-probed (bug B066719c493)."""
-    if not res.degraded:
-        return
-    if extra_evidence is None:
-        extra_evidence = {}
-    extra_evidence.setdefault("review_degraded", []).append(
-        {
-            "reviewer": r.name,
-            "reason": res.degraded,
-            "gate": gate,
-            "model": r.model,
-            "family": r.resolved_family(),
-            "at": time.time(),
-        }
-    )
-    say(
-        f"→ {r.name} quota/exhaustion ({res.degraded}): marked degraded and shed from "
-        f"{gate} -- re-probed after {cooldown_s}s once the mark expires (the next enabled "
-        f"cross-family reviewer serves meanwhile)"
-    )
-
-
-#: Dispatch rank by independence tier: a reviewer OUTSIDE the author's family first, a
-#: different model of the same family next, and one that establishes nothing (the
-#: author's own model, or a model no map recognises) last. Falls back to the tail for a
-#: tier `review_tier` never returns, so an unknown enough reviewer still runs, just last.
-_TIER_RANK = {"family": 0, "model": 1, "none": 2}
-
-
-def _order_cross_family_first(revs, author_model: str, cfg, say) -> list:
-    """`revs` with the fast cross-family tier led, so a slow same-family reviewer is not
-    paid for before an outside-family one can serve (bug B19066e802f), and a reviewer
-    that establishes nothing runs last instead of first in config order.
-
-    The sort is STABLE: within a tier, config order survives, so order only yields when a
-    tier makes it. When the author cannot be named here (`[agent].family` and the session
-    model are both empty) `review_tier` returns `none` for every reviewer and the pool
-    keeps its config order -- a gate must not reorder on a guess about independence.
-
-    Degraded/429 reviewers are shed BEFORE this runs (`_shed_degraded`), so the cascade
-    B8efd3d1bc4 dropped decides the pool's members and this only orders what remains.
-    """
-
-    def rank(r):
-        return _TIER_RANK.get(GD.review_tier(cfg, author_model, r.model, r.family), 2)
-
-    ordered = sorted(revs, key=rank)
-    if [r.name for r in ordered] != [r.name for r in revs]:
-        say("→ order (cross-family first): " + ", ".join(r.name for r in ordered))
-    return ordered
-
-
-def _heard_first(r) -> tuple[int, int]:
-    """A reviewer's rank as the identifying pass: one that heard part of the diff (REVIEWED
-    or PARTIAL) outranks one that could not run (UNAVAILABLE/ERROR) -- the latter says
-    nothing about the change, and naming it over a PARTIAL peer that found a finding would
-    misstate coverage and hide the finding (bug B-review-worst-reviewer-misstates-coverage)."""
-    return (0 if getattr(r, "status", None) in (RV.REVIEWED, RV.PARTIAL) else 1, r.status)
-
-
-def _identifying_reviewer(results, author_model: str, cfg) -> Any:
-    """The review recorded as the gate's identifying pass.
-
-    The best review is the one with the fewest outstanding problems (its status is the
-    minimum of the run); when several tie -- every reviewer came back clean, the common
-    case -- a reviewer from a DIFFERENT family than the author is the one named, so a
-    clean cross-family review is not discarded when a same-family reviewer also ran
-    clean and happened to be listed first (bug Be2bb7ea786). The author is resolved as
-    `complete` resolves it (`[agent].family`, else the session model). The reviewer's
-    family is resolved as `review_tier` resolves it (declared family, else its model).
-    """
-    best = min(results, key=_heard_first)
-    tied = [r for r in results if r.status == best.status]
-    cross = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "family"]
-    if cross:
-        return cross[0]
-    # When the author cannot be named here (`[agent].family` and the session model are
-    # both empty) `review_tier` returns `none` for every reviewer, so `cross` is empty
-    # and the first tied reviewer would be the author's own family when the lane also
-    # serves its model (bug B2e5ca93520). The author then has exactly ONE family, so
-    # when the clean reviewers span two or more distinct families, name a reviewer whose
-    # family differs from the tied-first one. This is a heuristic: with the author
-    # unknown no choice provably names the cross-family reviewer, and `reviewer_families`
-    # still carries every family so `complete` reads the cross-family panel either way
-    # (bug B1a30dc3303).
-    first = _fam(tied[0]) or GD.family_of(tied[0].model, cfg).strip().lower()
-    fams = {_fam(r) or GD.family_of(r.model, cfg).strip().lower() for r in tied}
-    fams.discard("")
-    if len(fams) > 1:
-        for r in tied:
-            fam = _fam(r) or GD.family_of(r.model, cfg).strip().lower()
-            if fam and fam != first:
-                return r
-    return best
-
-
-def _fam(r) -> str:
-    """A reviewer's family as `review_tier` resolves it: a declared family, `unknown`
-    normalised to ``""`` so the model's family is consulted, stripped and lowercased."""
-    fam = (getattr(r, "family", "") or "").strip().lower()
-    return "" if fam == "unknown" else fam
-
-
-def _failing_reviewer(results, it, gate, converging, cfg, identifying, author_model: str = ""):
-    """The reviewer whose finding blocked the gate (bug B3113b1f522), else ``identifying``.
-    A failed review must name the reviewer that found the blocking defect, not a clean peer
-    that ranked first (or the author's own family, listed first), and must not re-purpose a
-    PARTIAL reviewer as the identifying pass (which would flip the run's exit code). The
-    findings `_blocking_findings` returns are the SAME objects each reviewer's ``findings``
-    held (matched by identity), so the return is one of ``results`` or ``identifying``. The
-    same ``author_model`` as `_gate_outcome` decides the discount (bug B7dbf432caa): a
-    same-family finding discounted over a clean cross-family verdict must not make the
-    same-family reviewer the named failing one on a passed gate."""
-    blocking = _blocking_findings(results, it, gate, converging, cfg, author_model)[0]
-    for r in results:
-        if any(b is f for b in blocking for f in r.findings):
-            return r
-    return identifying
-
-
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
     repo: Path,
     *,
@@ -504,6 +368,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     delta: bool = False,
     force: bool = False,
     reason: str = "",
+    approval: str = "",
     full: bool = False,
     exclude: str = "",
     include_pinned: bool = False,
@@ -551,9 +416,20 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     def unavailable(reason: str, **extra) -> O.Outcome:
         """Record it, then report it. An unrecorded UNAVAILABLE is indistinguishable
         from a gate nobody ran, which is how "we reviewed it" becomes true on paper."""
+        evidence = extra.pop("evidence", None)
         if item:
             _record(
-                repo, log, cfg, st, item, gate, "unavailable", called_from, gates, reason=reason
+                repo,
+                log,
+                cfg,
+                st,
+                item,
+                gate,
+                "unavailable",
+                called_from,
+                gates,
+                reason=reason,
+                evidence=evidence,
             )
         return O.nothing(
             "review",
@@ -616,6 +492,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "called_from": called_from,
         "force": force,
         "reason": reason,
+        "agent": agent,
+        "approval": approval,
         "full": full,
     }
     kind, done, forced, diff, how, why, rerun = _scope(
@@ -631,11 +509,11 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         diff, cfg, repo, say, extra_evidence, it.tags if it else None, exclude, include_pinned
     )
     if not diff.strip():
+        suffix, evidence = _empty_diff_report(kind)
         return unavailable(
-            f"Empty diff ({how}) — nothing to review"
-            + skipped.empty_note()
-            + ". Recording UNAVAILABLE.",
+            f"Empty diff ({how}) — nothing to review" + skipped.empty_note() + suffix,
             how=how,
+            evidence=evidence,
         )
 
     intent = intent or _item_intent(it)
@@ -675,10 +553,11 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # has one (B708761957b): a command reviewer must leave it as it found it, and only it
     # is watched -- the primary (repo) is the honest fallback for a review with no item.
     tree = _reviewed_tree(repo, cfg, st, it, called_from)
-    for r in revs:
+
+    def one(r):
         keep = keeps[r.name] = _ReplyFile(repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(diff)} chars from {how}")
-        res = RV.review(
+        return RV.review(
             r,
             diff,
             intent,
@@ -696,18 +575,14 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             chunk_max_tokens=cfg.review.chunk_max_tokens,
             split_rounds=cfg.review.split_rounds,
         )
-        if prior:
-            # An ERROR, or a cut that does not match, is refused WITHOUT recording: the
-            # record holds every other chunk's coverage, and a later --chunk needs it.
-            why = (
-                (res.reason or "the re-run errored")
-                if res.status == RV.ERROR
-                else RV.merge_rerun(prior, res)
-            )
-            if why:
-                return O.Outcome(
-                    kind="review", data={"id": item, "gate": gate}, exit=O.REFUSED, reason=why
-                )
+
+    extra_evidence = extra_evidence if extra_evidence is not None else {}
+    for r, res in _run_reviewers(
+        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior)
+    ):
+        refused = _rerun_refusal(prior, res, item, gate)
+        if refused is not None:
+            return refused
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
@@ -730,6 +605,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results, it, gate, _converges(kind, fix), cfg, identifying, author_model
     )
     if item:
+        extra_evidence = {
+            **(extra_evidence or {}),
+            **_tier_evidence(st, cfg, agent, identifying, results),
+        }
         outcome = _record_review(
             repo, log, cfg, st, it, item, gate, outcome,
             called_from=called_from, gates=gates, say=say, best=identifying, named=named, results=results, keeps=keeps, extra_evidence=extra_evidence,
@@ -747,6 +626,22 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "text": "\n".join(transcript),
     }
     return _answer_outcome(identifying, data)
+
+
+def _rerun_refusal(prior, res, item: str, gate: str):
+    """The refusal for a re-run result, or None. An ERROR, or a cut that does not match, is
+    refused WITHOUT recording: the record holds every other chunk's coverage, and a later
+    --chunk needs it."""
+    if not prior:
+        return None
+    why = (
+        (res.reason or "the re-run errored")
+        if res.status == RV.ERROR
+        else RV.merge_rerun(prior, res)
+    )
+    if not why:
+        return None
+    return O.Outcome(kind="review", data={"id": item, "gate": gate}, exit=O.REFUSED, reason=why)
 
 
 def _answer_outcome(identifying, data: dict[str, Any]):

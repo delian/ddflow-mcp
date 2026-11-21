@@ -34,9 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "ddflow"
 
 #: Layer -> what it may import. Lower layers appear in higher layers' lists, never the
-#: reverse. `config` is at the bottom: everything reads knobs, and it reads nobody.
+#: reverse. `config` may import `core` (config_sections reaches core's pure validators,
+#: e.g. core.naming, for a knob's `check=`); `core` still imports `config` (legacy knob
+#: reads, shrinking as code moves behind D-adapters-answers).
 ALLOWED: dict[str, set[str]] = {
-    "config": set(),
+    "config": {"core"},
     "core": {"config"},
     "infra": {"config", "core"},
     "views": {"config", "core", "infra", "services"},
@@ -118,6 +120,12 @@ def _imported_layers(path: Path) -> set[tuple[str, int]]:
     return out
 
 
+#: The ONE import the stdlib-only shim may take from the package: the version literal, which
+#: the interface snapshot's freshness check compares (operator decision 2026-11-17, on
+#: D-soft-upgrade-architecture; tests/test_mcp_soft_shim.py allows the same single name).
+SHIM_VERSION_IMPORT = ("mcpshim/shim.py", "__version__")
+
+
 @pytest.mark.parametrize("path", _modules(), ids=lambda p: str(p.relative_to(PKG)))
 def test_a_module_imports_only_from_below(path: Path):
     here = _layer(path)
@@ -127,7 +135,10 @@ def test_a_module_imports_only_from_below(path: Path):
     bad = [
         f"{path.relative_to(PKG)}:{line} imports `{there}`"
         for there, line in sorted(_imported_layers(path), key=lambda t: t[1])
-        if there not in allowed and there != here and (here, there) not in PEERS
+        if there not in allowed
+        and there != here
+        and (here, there) not in PEERS
+        and (str(path.relative_to(PKG)), there) != SHIM_VERSION_IMPORT
     ]
     assert not bad, (
         f"`{here}` may import {sorted(allowed) or 'nothing'} — not this:\n  "

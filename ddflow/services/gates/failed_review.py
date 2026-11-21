@@ -12,7 +12,9 @@ from ...config import Config
 from ...core import blobref as B
 from ...core.model import State
 from .. import logblobs as LB
+from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
+from .rounds import rounds_used
 
 #: How a blocker of `failed_review_blockers` begins; `complete` never lifts these with
 #: `--force` (decision D-failed-review-gate): only the operator's `gate skip --reason` does.
@@ -61,16 +63,25 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     are not: nothing re-reviewed them. ``confirmed_only`` looks at the confirmed findings
     alone: a hand PASS over findings nobody has triaged yet is an established way to settle
     them (B29667ba4b4), a hand PASS over a CONFIRMED defect nobody re-checked is not."""
+    return _failure_and_counts(it, gate, confirmed_only=confirmed_only)[0]
+
+
+def _failure_and_counts(
+    it, gate: str, *, confirmed_only: bool = False
+) -> tuple[str, dict[str, int] | None]:
+    """`unresolved_review_failure`'s answer with the triage counts it read (None when the
+    gate is not failed or reported no numbered findings), so a caller that also wants the
+    counts reads them once."""
     from .outcomes import is_triageable, triage_counts  # lazy: outcomes imports us back
 
     if it.gate_outcome(gate) != "failed":
-        return ""
+        return "", None
     counts = triage_counts(it, gate)
     if not confirmed_only:
         if counts is None:
-            return "failed with no triaged findings on record"
+            return "failed with no triaged findings on record", counts
         if counts["untriaged"]:
-            return f"{counts['untriaged']} finding(s) without a verdict"
+            return f"{counts['untriaged']} finding(s) without a verdict", counts
     mine = it.triage.get(gate, {})
     runs = it.runs_of(gate)
     # EVERY confirmed finding the gate ever recorded, not only those the latest round carries:
@@ -79,7 +90,7 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     for run in runs:
         found = LB.full(run.evidence or {}).get("chunk_findings")
         if isinstance(found, B.Unavailable):  # could not read back is not "no findings"
-            return f"findings that cannot be read back ({found})"
+            return f"findings that cannot be read back ({found})", counts
         for f in found if is_triageable(found) else []:
             seen.setdefault(f["digest"], str(f.get("title") or f.get("location") or "a finding"))
     left = [
@@ -89,11 +100,11 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
         and not _cleared_after_delta(runs, digest)
     ]
     if not left:
-        return ""
+        return "", counts
     return (
         f"confirmed finding(s) {', '.join(repr(t) for t in left)} have no later delta round "
         "that did not raise them"
-    )
+    ), counts
 
 
 def failed_review_blockers(
@@ -107,13 +118,18 @@ def failed_review_blockers(
     it = state.items.get(item_id)
     if it is None:
         return []
-    rows = []
+    rows: list[str] = []
+    notes: list[str] = []
     for g in pipeline_for(it, cfg):
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
-        if why := unresolved_review_failure(it, g):
+        why, counts = _failure_and_counts(it, g)
+        if why:
             rows.append(f"{g} ({why})")
+            used, cap = rounds_used(it, g), cfg.review.max_rounds
+            if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), counts, used, cap):
+                notes.append(hint)
     if not rows:
         return []
     # The re-run a refusal names must be one that actually works (B-merge-refusal-says-delta-
@@ -129,6 +145,7 @@ def failed_review_blockers(
     return [
         FAILED_REVIEW_BLOCKER
         + "; ".join(rows)
+        + ("".join(f". Note: {n}" for n in notes) if notes else "")
         + f". Fix, then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
         f"(always allowed) and, if the code changed, re-review with `ddflow review {item_id} "
         f'--gate <gate> --force --reason "..."`{fix_hint}, or the OPERATOR records the reason '

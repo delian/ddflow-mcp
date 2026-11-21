@@ -4,7 +4,11 @@ No process and no agent: ``start`` answers a handle at once, ``events`` replays 
 canonical `LaneEvent`s (numbered from 1, the buffer cap honoured with the same drop-oldest
 count), ``status`` reports the scripted exit once the script is read, ``steer`` is recorded when
 the fake is built with the ``steer`` capability and ``unavailable`` otherwise, like a real
-transport. Swarm, ETA and conformance tests drive a lane through it without spawning an agent.
+transport. Two scripted faults need no process: ``hang`` (the script ends but the lane never
+does: ``events`` waits out ``idle_s`` and returns, ``status`` stays ``running``) and
+``ignore_stop`` (``stop`` answers ``failed`` and the lane keeps running, a worker that ignores
+its cancel); a crash is a truncated transcript with a nonzero ``exit_code``. Swarm, ETA and
+conformance tests drive a lane through it without spawning an agent.
 Registered in `FAKES` under the port's name by `@fake`; the same cases run against it and the
 default adapter (tests/test_adapter_lanes.py).
 """
@@ -17,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import lanes as L
+from ..clock import DEFAULT as CLOCK
 from . import fake
 
 #: What a fake handle reports as its transport.
@@ -40,7 +45,8 @@ class FakeHandle:
 @fake
 class FakeLane:
     """A scripted `Lane`. ``transcript`` is ``(event, fields)`` pairs; ``exit_code`` is what
-    the "process" ends with; ``refuse`` makes every ``start`` return that `Result`."""
+    the "process" ends with; ``refuse`` makes every ``start`` return that `Result`; ``hang`` and
+    ``ignore_stop`` script the two faults described in the module doc."""
 
     def __init__(
         self,
@@ -49,11 +55,15 @@ class FakeLane:
         exit_code: int = 0,
         capabilities: Iterable[str] = ("interrupt", "usage", "tool_events"),
         refuse: L.Result | None = None,
+        hang: bool = False,
+        ignore_stop: bool = False,
     ) -> None:
         self.transcript = [(ev, dict(fields)) for ev, fields in transcript]
         self.exit_code = exit_code
         self.capabilities = frozenset(capabilities) & L.CAPABILITIES
         self.refuse = refuse
+        self.hang = hang
+        self.ignore_stop = ignore_stop
         self.started: list[L.LaunchSpec] = []
         self._ids = itertools.count(1)
 
@@ -85,6 +95,10 @@ class FakeLane:
             h.cursor += 1
             h.emitted += 1
             yield h.script[h.cursor - 1]
+        if self.hang and not h.stopped:
+            CLOCK.sleep(
+                0.05 if idle_s is None else min(max(idle_s, 0.0), 1.0)
+            )  # silent: the idle wait
 
     def steer(self, h: FakeHandle, text: str) -> L.Result:
         if "steer" not in h.capabilities:
@@ -95,17 +109,23 @@ class FakeLane:
         return L.ok("recorded")
 
     def stop(self, h: FakeHandle, grace_s: float | None = None) -> L.Result:
-        h.stopped = h.stopped or h.cursor < len(h.script)
+        if self.ignore_stop and not self._ended(h):
+            return L.failed("the fake lane ignored the stop and is still running")
+        h.stopped = h.stopped or h.cursor < len(h.script) or self.hang
         return L.ok(f"exit {self.exit_code}")
 
+    def _ended(self, h: FakeHandle) -> bool:
+        return h.stopped or (h.cursor >= len(h.script) and not self.hang)
+
     def status(self, h: FakeHandle) -> L.LaneStatus:
-        done = h.stopped or h.cursor >= len(h.script)
+        done = self._ended(h)
         if not done:
             state = "running"
         elif h.stopped:
             state = "stopped"
         else:
             state = "exited" if self.exit_code == 0 else "failed"
+        no_result = state == "exited" and not any(e.event == "settled" for e in h.script)
         session = next(
             (
                 e.fields["session"]
@@ -122,4 +142,5 @@ class FakeLane:
             events=h.emitted + h.dropped,
             dropped=h.dropped,
             capabilities=h.capabilities,
+            detail=L.NO_RESULT_DETAIL if no_result else "",
         )

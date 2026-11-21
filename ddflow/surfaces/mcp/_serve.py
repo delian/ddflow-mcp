@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from pathlib import Path
@@ -15,8 +16,10 @@ from typing import Any
 from ...adapters.mcp import StdioServer
 from ...api import cap_blas_threads
 from ...infra import proc as PROC
-from ...infra.worktree import repo_root
+from ...infra.worktree import observe_boot, repo_root
+from .. import mcp_codeskew as _codeskew
 from .. import mcp_lifecycle as _lifecycle
+from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
 from ..mcp_protocol import SERVER_INFO
 from ..mcp_protocol import modern_check as _modern_check
@@ -44,7 +47,20 @@ def serve(
     At EOF the loop waits for its workers' answers before returning.
     """
     srv = Server(repo, called_from=called_from)
+    _codeskew.arm(
+        background=True
+    )  # what the code looks like now: the server's start, for `mcp_codeskew`
     _upgrade.adopt(srv)
+    # The boot record: remember the current boot id in `.ddflow/local/boot` (never an
+    # event, never committed), so the first health pass after this process started can
+    # tell it is newer than every pid recorded before it (orphan-recovery.md rows d/e).
+    # Best-effort only -- a machine without /proc reports "unknown", never a fake "no
+    # reboot", and a failure to write must never corrupt the protocol stream.
+    # An unadopted repository gets nothing written: a handshake is a read, and creating
+    # `.ddflow/local/` would also make the "is this project adopted?" check answer yes.
+    if (Path(repo) / ".ddflow").is_dir():
+        with contextlib.suppress(OSError):  # observe_boot swallows everything else itself
+            observe_boot(repo)
     # A real stdio session reads its own descriptor, so a re-exec loses no request.
     inp = stdin or _upgrade.stdio_lines()
     outp = stdout or sys.stdout
@@ -61,7 +77,7 @@ def serve(
 
     def intercept(msg: dict[str, Any], send: Any) -> bool:
         nonlocal relays
-        if not (offload and _offloaded(msg)):
+        if not (offload and _offloaded(msg)) or _TASKS.wants_worker_task(srv, msg):
             return False
         era = _modern_check(msg)
         if isinstance(era, dict):  # refused before a worker is spent on it

@@ -6,7 +6,11 @@ stops the claim (an `Outcome` is falsy when refused, so a result is compared to 
 chained with ``or``); a `Note` is collected and the guards after it still run, to be added to
 the claim's answer (guidance, a suggestion). A feature adds its refusal as a new ``claim_guard_<name>.py`` in `ddflow/api/lifecycle/` that
 calls `register` at import: `claim.py` is not edited, and no two features touch one line.
-Built-ins sit at orders 10, 20, 30; leave gaps.
+Built-ins sit at orders 10, 20, 30; leave gaps. The feature seams reserved for the tasks
+that add a claim-time refusal or notice sit at 40 (`limit`, B-af-claim-limit), 50 (`quota`,
+B-quota-pause), 60 (`freshness`, RR-freshness), 70 (`sync`, DX-sync-points) and 80
+(`phasebranch`, BR-phase-branch): each owns its `claim_guard_*.py` and returns `None` until
+that feature lands.
 
 Guards run on the claim's own state and must not write beyond the line/wait records a
 refusal already makes (`_join_line`). A guard that cannot decide returns None.

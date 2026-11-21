@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.command_timeout_s"
+new = "30.0"
+why = "The wake 'command' sink ran its command with no time bound; a hung command stalled the wake. It now runs through the one command runner and is killed after this many seconds (Bb3db52beba)."
+effect = "A wake command that runs longer than 30 seconds is killed and recorded as wake.failed; raise the knob to allow longer."
+impact = "additive"

@@ -42,7 +42,7 @@ Note from the coordinator: {{ note }}
 <!-- section: finish -->
 ## Finish
 
-`ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. Commit messages: short, no Co-Authored-By trailer, no model names.
+`ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. End your run with `ddflow session end` (MCP: `ddflow_session action=end`): it commits your event shard, and if it names a dirty file it gives the exact command — run it, then `ddflow session end` again, so nothing of yours is left uncommitted. Commit messages: short, no Co-Authored-By trailer, no model names.
 <!-- section: forbidden -->
 ## Never
 
@@ -60,4 +60,4 @@ Every ddflow defect or gap you notice becomes a bug (`ddflow bug found`) or a ta
 <!-- section: report -->
 ## Report
 
-File any caveat as a task or bug FIRST. Then end your run with ONLY the output of `ddflow report {{ item }} --agent {{ agent }} --brief` (MCP: `ddflow_show` with `report=true` and `brief=true`; 8 lines: landing sha, regression test, forced or skipped gates, filed ids, follow-ups, not done), nothing before or after it. The full report stays one command away (`ddflow report {{ item }}`; MCP: `report=true` alone); do not paste it.
+File any caveat as a task or bug FIRST. Then end your run with the report in this fixed form — at most 6 lines, no tables: verdict, item ids, gate outcomes, blockers, and one pointer to the evidence, each once — and nothing else. Take the facts from `ddflow report {{ item }} --agent {{ agent }} --brief` (MCP: `ddflow_show` with `report=true` and `brief=true`; landing sha, regression test, forced or skipped gates, filed ids, follow-ups, not done) and condense them to that form; the full report stays one command away (`ddflow report {{ item }}`), do not paste it. On a wake-up, report only what changed since the last one.

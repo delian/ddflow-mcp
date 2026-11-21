@@ -19,6 +19,10 @@ class GatesConfig:
         21600,
         doc="The longest a single `gate run <id> <gate> --timeout N` (or the MCP `timeout` parameter, or `ddflow ci run --timeout N`) may ask a command gate to run, in seconds. A run needs the override on a loaded host without anyone editing the shared `[ci].timeout_s` / gate timeout; a larger request is refused (exit 3) naming this knob, so one agent cannot hold the host suite lock for days.",
     )
+    record_kill_facts: bool = knob(
+        True,
+        doc="A gate run or review ended by SIGTERM, SIGHUP or SIGINT records WHO sent the signal in its `unavailable`/`partial` evidence (`kill`: signal, sender_pid, sender_comm, sender_ancestry up to five names, owner_alive, elapsed_s, lost_s; `sender: unknown` when it cannot be read), taking the signals with `sigtimedwait` on a watcher thread instead of a Python handler (Linux; elsewhere the plain handler runs and the sender is `unknown`). `ddflow metrics killed --since 7d` groups the kills by sender and gate. Off keeps only `terminated_by` and the plain handler.",
+    )
     task_pipeline: list[str] = knob(
         factory=lambda: [
             "research",
@@ -83,7 +87,7 @@ class GatesConfig:
     )
     skip_followup: str = knob(
         "auto",
-        doc="When a gate is recorded skipped (`ddflow gate skip <id> <gate> --reason ...`, or a hand-recorded `outcome=skipped`), `auto` files ONE future follow-up task whose scope is ONLY to re-run that gate on that item later (run `ddflow gate run <id> <gate>` and record the honest outcome); the follow-up is the log entry, the reminder and the effort to re-run the gate -- not to repair the gate-check code nor to redo the item's payload. It is dropped when the item is abandoned, and settles when the item completes or the gate is re-recorded non-skipped. `warn` reports the follow-up in the skip output and files nothing; `off` does neither. A skip today records nothing extra: only `auto` adds the follow-up.",
+        doc="When a gate is recorded skipped (`ddflow gate skip <id> <gate> --reason ...`, or a hand-recorded `outcome=skipped`), `auto` files ONE future follow-up task whose scope is ONLY to re-run that gate on that item later (run `ddflow gate run <id> <gate>` and record the honest outcome); the follow-up is the log entry, the reminder and the effort to re-run the gate -- not to repair the gate-check code nor to redo the item's payload. It is dropped when the item is abandoned, and settles when the gate is re-recorded non-skipped; when the item completes it settles too, except the follow-up of a REQUIRED gate still skipped, which outlives the completion as the item's open skip debt until the gate is re-recorded non-skipped or the follow-up is abandoned (waived). `warn` reports the follow-up in the skip output and files nothing; `off` does neither. A skip today records nothing extra: only `auto` adds the follow-up.",
         choices=("auto", "warn", "off"),
         strictest=("auto", "always files the follow-up, so a skipped gate is never forgotten"),
     )
@@ -178,6 +182,16 @@ class GatesConfig:
     keep_env: list[str] = knob(
         factory=list,
         doc='Variables a gate command keeps although `scrub_env` removes them, e.g. `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling agent. Empty by default. `[ci].keep_env` does the same for the CI command alone.',
+    )
+    scrub_secret_names: str = knob(
+        "warn",
+        doc="What a gate command and the CI command do about secret-shaped variables in the caller's environment (names matching `[gates].secret_name_patterns`: reviewer and provider keys exported into the shell). 'warn' (default) leaves them and records their NAMES, never a value, in the gate's evidence (`env_secret_names`, with `env_secret_mode`) and `ddflow doctor` notes them; 'on' removes them from the child (`[gates].keep_env`, and `[ci].keep_env` for CI, preserve one); 'off' does neither. A gate's command is project code and its output is kept in the committed log, so 'on' stops it reading a key at all; a command that needs one (a nested `ddflow review` with `GEMINI_API_KEY`) lists it in `keep_env`. the environment variable of a knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES`) never matches. Change it for the project (`ddflow config --set gates.scrub_secret_names on`), for this machine (add --local), per run (DDFLOW_GATES_SCRUB_SECRET_NAMES), or over MCP with `ddflow_configure`.",
+        choices=("off", "warn", "on"),
+        strictest=("on", "secret-shaped variables are removed from every gate and CI child"),
+    )
+    secret_name_patterns: list[str] = knob(
+        factory=lambda: ["_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD"],
+        doc="Name fragments that make an environment variable secret-shaped for `[gates].scrub_secret_names`: a variable whose name contains one, compared case-blind, matches (default `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASSWD`). Empty = nothing matches. `[gates].keep_env` still preserves a variable that matches.",
     )
     standards_wait_s: int = knob(
         900,

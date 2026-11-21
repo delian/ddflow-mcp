@@ -117,6 +117,47 @@ Measured, one appended event, `tests/bench_log_read.py`: 20,000 events 14.8 ms t
 100,000 events 75.9 ms to 19.5 ms. What remains is reading and hashing the log's bytes,
 which is the price of verifying them and is linear in the log.
 
+**One read per command, and no quadratic scans (B7d27cdbbcf).** `ddflow brief` and
+`ddflow status` ask the log several times (load, index, health, progress, contests), and on a
+216,000-event, 2,000-shard log each ask re-read every shard. Every CLI command, and the
+`brief` and `status` operations themselves, now run inside `read_memo()`: a repeat
+`read_all` re-stats every shard and returns the earlier merge only when no shard's size,
+mtime or inode changed, so an append by this process or another is never missed; the memo
+is gone when the command ends. The parse cache's ceiling check and the stale-shard sweep were
+quadratic in the number of shards; they are now constant and linear. The glob overlap test
+the scheduler repeats pairwise is memoised (bounded, pure). Measured on this repository:
+`brief` 45-69 s to 15-18 s, `status` 15 s to 13 s; what remains is one parse of the log
+(`max_cached_events` is below this log's size, so no process keeps it), two folds and the
+scheduler's pass.
+
+**`brief` and `status` on a big log, second pass (Bperf-brief-status-warm).** Measured on the
+same 216,000-event log, what each of the two commands still did more than once, and what now
+happens once:
+
+- **Inside one command the parse cache ignores `max_cached_events`.** The ceiling is for a
+  long-lived server; one command's read scope already holds every event in its memo, so
+  keeping the parse adds none, and a re-read after an append (another lane's, found in every
+  command on a busy project) now parses only the appended lines instead of the whole log
+  again. What the scope kept past the ceiling is dropped when the scope ends, so a server
+  still ends each call at its ceiling.
+- **One fold.** `brief` handed the loaded state to the index (`Store.ensure(log, folded=...)`,
+  used only when it has the log's event count and no lease was re-timed), and `status` answers
+  from the events its load folded instead of reading again and folding whatever another agent
+  appended in between.
+- **The shard loss check skips shards nobody touched** (same size as the mark, last event
+  still last) and reads the rest once instead of three times; the work of every item is
+  aggregated once per state (`status` asked three times); the health pass's ready-to-land
+  probe asks git for the base and every branch's lead once instead of per item; the log
+  signals of the flow controller come from one pass over the log; the index projection no
+  longer deep-copies every gate record's evidence; the merged order is sorted with a C-level
+  key; the cyclic garbage collector is paused while the log is parsed and folded (it found
+  nothing and was a fifth of the time); `globs.overlap` is the literal-prefix rule alone (the
+  `fnmatch` pair it also asked is implied by it).
+- No knob was added and no on-disk format changed. A faster on-disk parse cache was measured
+  and not built: a pickled event list loads in 1.5 s and a marshalled one in 1.9 s against a
+  3.4 s parse, because 60% of the log's 235 MB is gate-outcome evidence that has to be
+  materialised either way, and any such cache is invalidated by the next append of any lane.
+
 **A one-shot CLI call no longer parses everything (B166).** Once a log has 5,000+ events,
 `read_all` writes a snapshot of the parsed events and their merged order to
 `.ddflow/local/read-snapshot.bin` (machine-local, git-ignored, never merged). A later
@@ -500,6 +541,28 @@ installed ddflow is told to upgrade its package, a source checkout to merge main
 (`Merge main into this checkout ..., then restart the MCP server (ddflow >= 0.2.0 is needed)
 and retry`). The rest of the message does not change.
 
+**A server older than the code on disk (B57502a8f4d).** An MCP server is a long-lived process:
+it holds the modules it imported at start and imports others lazily later, so after the code on
+disk changed (main moved under a source-checkout server, a package was replaced) with NO version
+change, a lazy import meets a mixed old/new module set (`cannot import name CI_SUITE_SCOPES from
+...`, or an unknown-knob error from a stale config section). The server remembers once at start
+what its package's python files looked like (path, mtime, size; at most 5000 files, about 10 ms,
+never written anywhere) and compares on demand, bounded by the same `[mcp].stale_check_every_s`
+and the success note is switched off by the same `[mcp].on_upgrade = off` as the version check
+above (the answer to a failure costs nothing extra and stays):
+
+* a successful call carries one note, once: `this ddflow MCP server is older than the code on
+  disk: N of its python file(s) changed since it started (...): restart the server`;
+* a call that fails with an import, attribute or unexpected error on such a server is answered
+  `REFUSED: ... the server is stale, not your call and not the project`, flagged
+  `restart_required` and exit 3, instead of `internal error`; it says the call may already have
+  taken effect before it failed, and for `ddflow_merge` that the merge may already have landed
+  (`git log main`, `ddflow show <item>`), so a landed merge is not reported as failed;
+* an argument error (an unknown knob) gets the same note appended.
+
+A server whose code has not changed is not second-guessed: the same errors stay internal errors.
+Fix: reconnect the MCP server in the client (Claude Code: `/mcp`, pick ddflow, Reconnect).
+
 Reads are always allowed. The agent upgrades or asks the user; only if the user insists
 does it rerun with an explicit override: `--allow-older-version --reason "<why>"` on any
 CLI command, or the `allow_older_version` argument (the reason) on any MCP tool. That
@@ -669,6 +732,16 @@ file written from the log; a retired rule and a file that does not load are left
 nothing. `ddflow doctor` notes the rule files that disagree with the log; the pre-commit check
 (`[enforce].generated_views`, with the other generated views) refuses a staged rule file the log does not say,
 naming `ddflow rule sync`; and `ddflow replay --out DIR` writes `rules/<id>.toml` rebuilt from the log alone.
+
+`ddflow rule inventory` (MCP `ddflow_view` with `action=rules_inventory`, tool name `ddflow_rule_inventory`) is a
+read-only census of every agent's own rule, cross-agent (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, ...) and slash-command
+files, read from the harness descriptors and `adopt.NATIVE_RULES`. A project's own rules bind only the agent whose
+surface they live in, so per file it says which agents load it and when (`always`, `by path` from `globs`/`paths`/
+`applyTo` frontmatter, or `on request`); per agent, the always-loaded bytes and an approximate token count (bytes / 4,
+labelled approximate); and, as notes naming the file, rules that restate a workflow ddflow owns (a todo list, issue
+logging, a branch lifecycle, a lessons file). ddflow never edits those files: resolving a conflict is the operator's.
+A doctor note (`services.rulesinv.doctor_note`) is due only when an adopted agent sees none of the project rule files
+another adopted agent sees. `services.rulesinv.parse_frontmatter` and `scan_rule_files` are the shared readers.
 
 ### Applying an upgrade
 

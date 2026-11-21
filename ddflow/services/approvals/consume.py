@@ -10,13 +10,16 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ...core.model import fold
+from ...infra import worktree as W
 from ..ask import engine as E
 from . import harness as H  # registers the level verifier of the harness channel
 from . import hints, sites
@@ -34,7 +37,29 @@ class Decision:
     ask_id: str = ""
 
 
-def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
+def _route_repo(log) -> Path | None:
+    """The repo a refusal must name in its route, or None when the follow-up run from this
+    same location already reaches the log (Bce739b2ffe).
+
+    A request is filed in ``log.root``. The route's ``ddflow approvals ask/approve/attest``
+    commands re-resolve the repo from WHERE THE AGENT RUNS THEM. When that is this process's
+    own cwd (the normal agent harness, or a fixture that runs in its repo), naming ``--repo``
+    is noise; only when the log lives under a repo this cwd does not resolve to does the
+    follow-up need ``--repo <log.root>`` repeated (the ``cd /tmp; --repo WT`` repro)."""
+    root = getattr(log, "root", None)
+    if root is None:
+        return None
+    root = Path(root)
+    try:
+        here = W.repo_root(Path.cwd())
+    except W.GitError:
+        here = None  # run from outside any repo: the default reaches a different place
+    return root if here != root else None
+
+
+def route(
+    ask_id: str, canon: Canon, *, new: bool, chat: bool = False, repo: Path | str | None = None
+) -> str:
     s = canon.site
     state = "requested" if new else "is still waiting"
     head = f"approval {ask_id} {state} for '{canon.verb}'"
@@ -51,10 +76,11 @@ def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
             "approval is not available and typed chat answers are not enabled on this host, or a "
             "layer forbids them); the operator does this themselves at their own terminal."
         )
+    approve_repo = (" --repo " + shlex.quote(str(repo))) if repo else ""
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow approvals approve {ask_id}` (or answers it over a channel "
-        f"they use). " + hints.route(ask_id)
+        f"approves it with `ddflow approvals approve {ask_id}{approve_repo}` (or answers it over a "
+        f"channel they use). " + hints.route(ask_id, repo=repo)
     )
 
 
@@ -188,16 +214,20 @@ def operator_gate(
     reason: str = "",
     now: float | None = None,
     auto: bool = True,
+    defer: bool = False,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
-    file no request unless the agent says `--approval request`."""
+    file no request unless the agent says `--approval request`. ``defer`` True records a standing
+    rule's answer without its spend (the pins rule: the recipe re-records later; Bebbcb8261c)."""
     if approval_id and approval_id != REQUEST:
         return spend(log, canon, approval_id, now=now, cfg=cfg)
     state = fold(log.read_all(), strict=False)
     # `--approval request` is the agent deciding to ask a person: a standing auto-approval
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
-    if approval_id != REQUEST and (stamp := PO.apply(log, cfg, state, canon, reason=reason)):
+    if approval_id != REQUEST and (
+        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer)
+    ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
         # `operator_gate` owns the 'refusing: ' prefix on EVERY refusal, this steering
@@ -228,6 +258,13 @@ def operator_gate(
         )
     return Decision(
         False,
-        "refusing: " + route(filed.id, canon, new=filed.new, chat=H.chat_t3(cfg)),
+        "refusing: "
+        + route(
+            filed.id,
+            canon,
+            new=filed.new,
+            chat=H.chat_t3(cfg),
+            repo=_route_repo(log),
+        ),
         ask_id=filed.id,
     )

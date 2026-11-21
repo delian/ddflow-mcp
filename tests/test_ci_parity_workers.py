@@ -13,7 +13,7 @@ from ddflow.infra.signals import FakeSource
 from ddflow.services import ci as CI
 from ddflow.services import suitelock as SL
 from ddflow.services import workers as WK
-from ddflow.services.ci import runner
+from ddflow.services.ci import runner, runner_stages
 
 HOOK = """repos:
   - repo: local
@@ -39,6 +39,7 @@ def cfg(wait=0.0, limit=1):
             suite_wait_s=wait,
             suite_queue_stale_s=120,
             suite_queue_grace_s=120,
+            suite_scope="off",
         ),
         schedule=NS(signals={"load_per_core": {"high": 0.75}}),
     )
@@ -120,8 +121,8 @@ def test_execute_runs_the_localized_config_and_logs_it(tmp_path: Path, monkeypat
             seen.append(Path(conf).read_text())
             return NS(ran=True, code=0, output="", elapsed_s=0, kind="", reason="")
 
-    monkeypatch.setattr(runner, "CommandRunner", Fake)
-    monkeypatch.setattr(runner, "child_env", lambda *a, **k: {})
+    monkeypatch.setattr(runner_stages, "CommandRunner", Fake)
+    monkeypatch.setattr(runner_stages, "child_env", lambda *a, **k: {})
     monkeypatch.setattr(WK, "compute", lambda c, f=None, **k: WK.Workers(7, {"loadavg": 1.0}))
     used: dict = {}
     CI._execute(cfg(), tmp_path, CI.DEFAULT_COMMAND, None, 60, holding_suite=True, used=used)
@@ -153,8 +154,8 @@ def test_execute_gives_only_the_lock_holder_the_worker_floor(tmp_path: Path, mon
         flags.append(k.get("holding_suite", False))
         return WK.Workers(2, {})
 
-    monkeypatch.setattr(runner, "CommandRunner", Fake)
-    monkeypatch.setattr(runner, "child_env", lambda *a, **k: {})
+    monkeypatch.setattr(runner_stages, "CommandRunner", Fake)
+    monkeypatch.setattr(runner_stages, "child_env", lambda *a, **k: {})
     monkeypatch.setattr(WK, "compute", compute)
     for cmd in (CI.DEFAULT_COMMAND, "pytest -n {workers} tests/test_a.py"):
         flags.clear()

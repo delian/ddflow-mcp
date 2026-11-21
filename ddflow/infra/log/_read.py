@@ -16,7 +16,15 @@ from typing import Any
 
 from ...core import digest as D
 from ...core.events import TAIL_MAX_BYTES, TAIL_WINDOW_BYTES, Event
+from ...core.gcpause import paused
 from .. import fsio
+from ._memo import (  # noqa: F401  (read_memo, reads_once: re-exported)
+    _READ_MEMO,
+    _signature,
+    keep_past_ceiling,
+    read_memo,
+    reads_once,
+)
 from ._parse import (
     _EVENT_FIELDS,
     _MAX_INCREMENTAL,
@@ -117,9 +125,8 @@ class _ReadMixin:
         # eight agents would hold eight times the promised bound.
         held = _cached_events() - len(cached.events if cached is not None else ())
         parsed: _Parsed | None = None
-        kept = (
-            self.log_cfg.reuse_parsed
-            and held + prior + len(fresh) <= self.log_cfg.max_cached_events
+        kept = self.log_cfg.reuse_parsed and (
+            held + prior + len(fresh) <= self.log_cfg.max_cached_events or keep_past_ceiling(path)
         )
         digest, hasher = self._continue_digest(hasher, chunk, cut, whole)
         if kept:
@@ -420,13 +427,29 @@ class _ReadMixin:
         self.skipped_lines = 0
         self._discard_disabled_snapshots()
         live = self.shards()
+        memo = _READ_MEMO.get()
+        sig = _signature(live) if memo is not None else None
+        if sig is not None:
+            hit = memo.get((self.dir, snapshot))
+            if hit is not None and hit[0] == sig:
+                self.skipped_lines = hit[2]
+                return list(hit[1])
+        with paused():  # a parse builds the log's millions of objects and drops none
+            events = self._read_all_uncached(live, snapshot)
+        if sig is not None:
+            memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
+            return list(events)
+        return events
+
+    def _read_all_uncached(self, live: list[Path], snapshot: bool) -> list[Event]:
         # A deleted shard's entry would otherwise live for the process lifetime: nothing
         # visits a path `shards()` no longer returns, so `_read_delta` never sees it. That
         # is a slow leak, and it is also a trap -- `rm -rf .ddflow && ddflow init` under a
         # running server can land a NEW shard on the SAME path, and the digest check would
         # then be the only thing standing between it and the old events.
         if self.log_cfg.reuse_parsed:
-            for gone in [p for p in _PARSE_CACHE if p.parent == self.dir and p not in live]:
+            alive = set(live)
+            for gone in [p for p in _PARSE_CACHE if p.parent == self.dir and p not in alive]:
                 del _PARSE_CACHE[gone]
         deltas: list[tuple[Path, _Delta]] = []
         for p in live:

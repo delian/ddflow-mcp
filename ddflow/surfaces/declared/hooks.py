@@ -19,6 +19,23 @@ _HARNESS_PAYLOAD = {
     "harness_list": ("harnesses",),
     "harness_show": ("id", "levels", "features"),
     "harness_doctor": ("findings",),
+    "model_show": ("model", "family", "how", "facts"),
+    "model_list": ("family", "models", "routes"),
+    "model_resolve": (
+        "harness",
+        "route",
+        "model",
+        "family",
+        "vendor",
+        "how",
+        "route_class",
+        "cost_class",
+        "tool_call",
+        "key",
+        "endpoint",
+        "fields",
+        "provider_block",
+    ),
     #: `run`'s reply fields, as `ddflow hooks run --json` sends them (plus `dry_run`).
     "run": ("stdout", "note", "result", "dry_run"),
 }
@@ -207,7 +224,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("help",),
         tool="ddflow_help",
         summary="what ddflow is, what it can do, and the workflow (try: ddflow help workflow)",
-        description="What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the other descriptions explain one tool each and the connection instructions describe THIS repository; neither answers 'how am I meant to work here'. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
+        description="What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the tool descriptions explain one tool each and the connection instructions describe THIS repository; neither says how to work here. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
         params=(
             Param(
                 "topic",
@@ -255,15 +272,22 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor: what each agent gets, at which fallback level, and what is broken; harness_facts: every descriptor value and control-plane fact with status, source, tool version and date (read-only); harness_add (skeleton into .ddflow/local/harnesses), harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it); model_show: a catalog row with provenance.",
+                help="status (default), install, uninstall, run; or harness_list, harness_show, harness_doctor (what each agent gets and what is broken), harness_facts (every descriptor value and control-plane fact, with source and date; read-only), harness_add, harness_lint, harness_test (offline conformance), harness_probe (reports what it would run, never runs it), model_show (a catalog row), model_list (models and routes; family filter) or model_resolve (what harness + route (+ model) mean: price, window, tool_call status, key presence).",
             ),
             Param(
                 "harness",
-                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / run: the agent's descriptor id, or a control plane id for harness_facts.",
+                help="harness_show / harness_doctor / harness_facts / harness_add / harness_lint / harness_test / harness_probe / run / model_resolve (required): the agent's descriptor id, or a control plane id for harness_facts.",
             ),
-            Param("family", help="harness_add: the lineage whose conventions it shares."),
+            Param(
+                "family",
+                help="harness_add: the lineage whose conventions it shares; model_list: only this model family.",
+            ),
             Param("title", help="harness_add: the product's display name."),
-            Param("model", help="model_show: the model name or id."),
+            Param(
+                "model",
+                help="model_show: the model name or id; model_resolve: the model (default: the route's served model).",
+            ),
+            Param("route", help="model_resolve: the catalog route id (see model_list)."),
             Param(
                 "event",
                 help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end.",
@@ -291,6 +315,15 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: (
             _api().model_show(repo, a.get("model", "") or "")
             if a.get("action") == "model_show"
+            else _api().model_list(repo, a.get("family", "") or "")
+            if a.get("action") == "model_list"
+            else _api().model_resolve(
+                repo,
+                a.get("harness", "") or "",
+                a.get("route", "") or "",
+                a.get("model", "") or "",
+            )
+            if a.get("action") == "model_resolve"
             else _api().harness_view(
                 repo,
                 what=a["action"].removeprefix("harness_"),
@@ -392,6 +425,8 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(path=("model",), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("model", "show"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("model", "list"), reason=_COVERED.format("ddflow_hooks")),
+    Command(path=("model", "resolve"), reason=_COVERED.format("ddflow_hooks")),
     Command(path=("companions", "list"), reason="covered by ddflow_companions"),
     Command(path=("companions", "add"), reason="covered by ddflow_companions_add"),
     Command(

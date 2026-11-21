@@ -77,3 +77,38 @@ def which(cmd: str) -> str | None:
     this adapter rather than importing ``shutil`` directly.
     """
     return shutil.which(cmd)
+
+
+def is_executable_file(path: Path | str) -> bool:
+    """Whether ``path`` is a file this process may execute (`Path.is_file` and `os.access`)."""
+    p = Path(path)
+    return p.is_file() and os.access(p, os.X_OK)
+
+
+def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int, int]]:
+    """`{path relative to root (os.path.relpath form): (mtime_ns, size)}` of the files under
+    ``root`` whose name ends in ``suffix``, at most ``limit`` of them (a bound, never a quota).
+
+    One directory walk and one stat per file; a `__pycache__` directory is not entered. What it
+    cannot read is skipped, never raised: a file that vanishes mid-walk drops only itself, an
+    unreadable directory is skipped whole. The filesystem reads of the stale-code look
+    (`surfaces.mcp_codeskew`) live here so that module needs no `os`."""
+    root = str(root)
+    found: dict[str, tuple[int, int]] = {}
+    stack = [root]
+    while stack and len(found) < limit:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name != "__pycache__":
+                            stack.append(entry.path)
+                    elif entry.name.endswith(suffix) and len(found) < limit:
+                        try:
+                            st = entry.stat()
+                        except OSError:
+                            continue  # one file vanishing mid-walk: only it is skipped
+                        found[os.path.relpath(entry.path, root)] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue  # an unreadable directory: skipped whole
+    return found
