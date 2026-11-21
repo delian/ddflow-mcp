@@ -167,6 +167,12 @@ def test_no_module_spawns_a_process_without_going_through_proc(repo):
     for path in sorted((ROOT / "ddflow").rglob("*.py")):
         if path.name in ("proc.py", "proc_server.py"):
             continue
+        # The stdlib-only MCP shim may import nothing of ddflow (it must start without the
+        # package's imports), so it cannot reach `proc`; its spawns are its permanent homes
+        # (`.importlinter` subprocess-home): the worker child, the git probe (stdin is
+        # DEVNULL, never the client's stream) and the one-line `execv` fallback.
+        if path.parent.name == "mcpshim" and path.name in ("child.py", "wire.py", "shim.py"):
+            continue
         src = path.read_text("utf-8")
         # A scanner (archifaces_scan) documents the calls it scans, and module docstrings
         # quote examples; a match inside a comment or string is prose, not a spawn. Keep

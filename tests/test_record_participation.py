@@ -223,7 +223,9 @@ def test_the_fixed_sources_are_unchanged_and_come_first(proj, run_cli):
     from ddflow.infra.store import RECALL_SOURCES, recall_sources
 
     assert recall_sources()[: len(RECALL_SOURCES)] == RECALL_SOURCES
-    shipped = {n for n, _ in KDA.packaged()}  # data kinds the package declares
+    from ddflow.api.safeguards import NAME as SAFEGUARD  # declared in code, not packaged
+
+    shipped = {n for n, _ in KDA.packaged()} | {SAFEGUARD}  # data kinds the package declares
     extra = [t for t, _, _ in recall_sources()[len(RECALL_SOURCES) :] if t not in shipped]
     assert extra == ["toy"]
     kept = [x for x in recall_sources() if x[0] in shipped]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import git as G
@@ -217,18 +219,22 @@ def _refresh_loop(
 
 def _drivers(repo: Path, cfg: Config, *, check: bool, install: bool) -> O.Outcome:
     """`pins drivers`: show the merge-driver lines; `--install` (the consent) writes them;
-    `--check` verifies the merged baselines are still sorted and unique."""
+    `--check` verifies the merged baselines are still sorted and unique, no path has two
+    merge attributes and the pinsregen driver is installed in this tree."""
     if check and install:
         return O.failed(
             "pins",
             "--check and --install are separate steps: run `ddflow pins drivers --install`, then `ddflow pins drivers --check` (MCP: ddflow_pins document=drivers install=true, then check=true)",
         )
     if check:
-        bad = MD.check_baselines(repo, cfg)
+        bad = MD.check_baselines(repo, cfg) + MD.check_attributes(repo, cfg)
         return (
             O.failed("pins", "; ".join(bad))
             if bad
-            else O.ok("pins", note="baselines are sorted and unique")
+            else O.ok(
+                "pins",
+                note="baselines are sorted and unique; one merge attribute per path, the driver is installed",
+            )
         )
     if install:
         gaps = [f"unavailable: {u}" for u in MD.plan(repo, cfg).unavailable]
@@ -297,6 +303,7 @@ def _regenerate_tail(
     if after_merge:
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
     stamp: dict[str, object] = {}
+    pending = None
     # An agent re-records pins only with a valid approval; omitting ``--approval`` must not
     # bypass the pins-are-stale gate (B90b8d3fe89: the check used to apply only when an
     # approval WAS passed, so a bare agent `pins regenerate` re-recorded pins ungated). The
@@ -308,17 +315,26 @@ def _regenerate_tail(
         and not check
         and not after_merge
     ):
-        bad = _regenerate_approval(
+        gate = _regenerate_approval(
             primary, repo, agent=agent, before=before, only=only, approval=approval
         )
-        if isinstance(bad, O.Outcome):
-            return bad
-        stamp = bad
+        if isinstance(gate, O.Outcome):
+            return gate
+        pending = gate
+        stamp = gate.stamp
     # attributes follow the recipes (the hook is `--install`'s), even when the regeneration then
     # cannot run; what is written is reported. A refused `--only nosuch` writes nothing.
     attr_actions = [] if check else _follow_the_recipes(repo, cfg, only)
     tick = _lease_tick(primary, agent)
-    rep = PN.regenerate(repo, cfg, only=only, check=check, tick=tick, on_progress=on_progress)
+    rep = PN.regenerate(
+        repo,
+        cfg,
+        only=only,
+        check=check,
+        tick=tick,
+        on_progress=on_progress,
+        spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
+    )
     if not check:
         _record_written(primary, repo, before, watched)
     if rep.problem:
@@ -326,7 +342,7 @@ def _regenerate_tail(
     out = _regenerate_outcome(rep, check, attr_actions)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
-        _spend_deferred(primary, agent, stamp, out)
+        _spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
     return out
 
@@ -382,9 +398,9 @@ def _regenerate_approval(
     primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
-    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. The
-    standing rule's answer is deferred: the use is spent only once the recipe has actually
-    re-recorded (Bebbcb8261c)."""
+    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. Both an
+    operator-granted answer and the standing rule's are deferred: the use is spent only once the
+    recipe has actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
@@ -401,25 +417,63 @@ def _regenerate_approval(
         args={"only": only},
         state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
+    if approval and approval != CN.REQUEST:
+        # An operator-granted approval is one use: validate it here for an early refusal, and
+        # spend it only inside the per-tree lock, once a stale recipe is about to re-record
+        # (B91ec37faa1). A concurrent regeneration refuses the lock and re-records nothing, so
+        # the use stays available; the single use cannot cover two re-recordings.
+        d = CN.check(log, canon, approval, cfg=cfg)
+        if not d.ok:
+            return O.refused("pins", d.message)
+        return _PendingSpend(d.stamp, spend=approval, canon=canon)
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
-    return decision.stamp
+    return _PendingSpend(decision.stamp)
 
 
-def _spend_deferred(primary: Path, agent: str, stamp: dict, out: O.Outcome) -> None:
-    """Spend a deferred pins `stamp` (`_regenerate_approval` answers the standing rule without
-    spending it) only once a recipe has ACTUALLY re-recorded: a current pin or a refused/failed
-    recipe re-records nothing, so the single use stays available for the retry (Bebbcb8261c). A
-    person's approval is not deferred: it was spent by `operator_gate` the way every other
-    approval is."""
-    if not stamp.get("deferred") or not any(
+@dataclass(frozen=True)
+class _PendingSpend:
+    """An approval validated but not yet spent; its use is spent only once a recipe has
+    actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
+
+    stamp: dict
+    #: An operator-granted approval id spent INSIDE the per-tree lock once a stale recipe is
+    #: about to re-record, re-validated with ``canon`` ("" = a standing rule answered deferred,
+    #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
+    spend: str = ""
+    canon: Canon | None = None
+
+
+def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
+    """The `pins.regenerate` ``spend`` callback for pending ``spend``: spend the operator-granted
+    approval (one use, under the log lock) INSIDE the per-tree lock, once a stale recipe is about
+    to re-record. "" when it lands, else the refusal -- a run that reaches the lock after the
+    single use went somewhere else is refused before re-recording anything (B91ec37faa1)."""
+
+    def spend_once() -> str:
+        log, cfg, _st = _load(primary, agent)
+        spent = CN.spend(log, pending.canon, pending.spend, cfg=cfg)
+        return "" if spent.ok else spent.message
+
+    return spend_once
+
+
+def _spend_deferred(primary: Path, agent: str, pending: _PendingSpend, out: O.Outcome) -> None:
+    """Spend a deferred standing-rule pins `stamp` only once a recipe has ACTUALLY re-recorded: a
+    current pin or a refused/failed recipe re-records nothing, so the single use stays available
+    for the retry (Bebbcb8261c)."""
+    if not pending.stamp.get("deferred") or not any(
         p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
     ):
         return
     log, _cfg, _st = _load(primary, agent)
     PO.consume_policy(
-        log, stamp["ask"], agent=log.agent_id, verb=PO.PINS_VERB, digest=stamp["digest"]
+        log,
+        pending.stamp["ask"],
+        agent=log.agent_id,
+        verb=PO.PINS_VERB,
+        digest=pending.stamp["digest"],
     )
 
 

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.shim_drain_timeout_s"
+new = "30.0"
+why = "Seconds the shim lets a worker drain at disconnect before it kills it. (SU-shim)"
+impact = "additive"

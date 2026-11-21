@@ -59,3 +59,74 @@ sources = ["https://docs.github.com/en/copilot/reference/hooks-reference"]
 record = "R-hx-copilot"
 unverified = ["session id env var", "MCP prompts as commands"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "unknown"
+"native.blocking" = "unknown"
+"native.background" = "yes"
+"native.steer" = "unknown"
+"native.resume" = "unknown"
+"native.abort" = "unknown"
+"native.result" = "changes on a branch; a pull request on request"
+"native.depth" = "unknown"
+"native.isolation" = "cloud development environment (GitHub Actions or cloud sandbox), one branch per task"
+
+[facts."spawn.native.tool"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "cloud delegation starts from chat, the Agents tab or an issue; no subagent tool call was read"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page does not say whether the local session is blocked"
+
+[facts."spawn.native.background"]
+s = "documented"
+src = "https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "Copilot can implement changes in the background in a cloud environment"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page does not mention steering"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "one pull request per task"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "Actions sessions are capped at 59 minutes"

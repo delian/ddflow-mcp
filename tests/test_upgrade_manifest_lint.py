@@ -52,6 +52,20 @@ def test_this_tree_is_clean():
     assert res.clean, UM.report(res)
 
 
+def test_a_shipped_unreleased_fragment_stores_its_default_json_encoded():
+    """Bc839b4650d: a `knob_added` fragment's `new` value is stored JSON-encoded `as a
+    string` in the TOML. Writing `new = "B-hot-files"` (a bare word, not JSON) makes the
+    whole shipped manifest refuse to parse (`not JSON`), so `ddflow version lint` and the
+    upgrade-plan/release-gate suites redden on main. The value must be a JSON literal —
+    `new = '"B-hot-files"'` — so it decodes to the knob's real string default."""
+    m = UM.load()
+    changed = {c.key: c for c in m.changes()}
+    phase = changed["metrics.contention_phase"]
+    assert phase.new == "B-hot-files"
+    have = UM.knob_defaults()
+    assert have.get("metrics.contention_phase") == phase.new
+
+
 def test_a_knob_and_an_event_kind_with_no_entry_are_found_by_name(drift):
     res = UM.lint()
     assert [u.id for u in res.unmanifested] == [

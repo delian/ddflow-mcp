@@ -139,3 +139,13 @@ ddflow MCP entry with the lane identity, instruction file, pre-tool plugin) and 
 consents. Read offline: opencode 1.19.0 and kilo 7.8.18 accept the provider, mcp and instructions entries and
 list plugin files in `<home>/.config/<binary>/plugin(s)`; plugin event names are not read; `opencode acp`
 exists (later transport).
+
+## Detached lanes: the registry and the supervisor (XA-spawn-run)
+
+`ddflow spawn --run` (`docs/ddflow/spawn-plan.md`) starts the lane in a supervisor process that
+outlives its caller: it calls `lanes.launch`, copies every canonical event to a bounded events file,
+passes the same stream to `budgetstop.enforce`, and writes the one `lane.ended` event
+(`Launched.end_record`). One file per lane, `.ddflow/local/lanes/<lane>.json` (`services/lanes/registry.py`),
+lets any later process find the supervisor pid (with its kernel start time), the agent pid, the master,
+depth, budget and worktree; it is git-ignored and never holds a key value. The same file counts the
+caps of the next run. SIGTERM to the supervisor stops the lane through the contract's `stop`.

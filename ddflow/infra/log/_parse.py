@@ -130,7 +130,62 @@ class _Merged:
 #: No eviction policy beyond the ceiling: once full, the shards already in it keep their
 #: entries and later ones are simply not cached. That is unfair rather than wrong, and a
 #: project with enough shards to notice has a bigger problem (B166).
-_PARSE_CACHE: dict[Path, _Parsed] = {}
+class _ParseCache(dict):
+    """`dict[Path, _Parsed]` that keeps a running total of the events it holds, so the
+    global memory ceiling is an O(1) question per shard rather than a sum over every shard
+    (that sum made one read quadratic in the number of shards). An entry's events are only
+    ever extended before it is stored again, which is when the total is re-taken."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._counts: dict[Path, int] = {}
+        self.total = 0
+
+    def __setitem__(self, key, value) -> None:
+        n = len(value.events)
+        self.total += n - self._counts.get(key, 0)
+        self._counts[key] = n
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key) -> None:
+        super().__delitem__(key)
+        self.total -= self._counts.pop(key, 0)
+
+    def update(self, *args, **kwargs) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, key, default=None):
+        if key not in self:
+            self[key] = default
+        return super().__getitem__(key)
+
+    def popitem(self):
+        if not self:
+            raise KeyError("popitem(): dictionary is empty")
+        key = next(reversed(self))
+        return key, self.pop(key)
+
+    def pop(self, key, *default):
+        if key in self:
+            v = super().__getitem__(key)
+            del self[key]
+            return v
+        if default:
+            return default[0]
+        raise KeyError(key)
+
+    def clear(self) -> None:
+        super().clear()
+        self._counts.clear()
+        self.total = 0
+
+
+_PARSE_CACHE: _ParseCache = _ParseCache()
 
 #: Events directory -> its merged, sorted, de-duplicated order. Derived entirely from
 #: `_PARSE_CACHE` (and re-validated against it on every read), so it can be dropped at any
@@ -190,7 +245,7 @@ def clear_parse_cache() -> None:
 
 def _cached_events() -> int:
     """How many events the whole cache is holding, across every shard of every repo."""
-    return sum(len(e.events) for e in _PARSE_CACHE.values())
+    return _PARSE_CACHE.total
 
 
 def _digest(data: bytes) -> str:

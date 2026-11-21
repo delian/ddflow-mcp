@@ -110,6 +110,7 @@ COMMANDS: tuple[Command, ...] = (
         kind="config",
         prose=True,
         call=_configure_reported,
+        wants_called_from=True,
         # PROSE, and `explain=True`: the string path was `config --explain`, which is
         # every knob with its documentation AND its source. The source is the half an
         # operator debugging a setting cannot do without.
@@ -137,6 +138,12 @@ COMMANDS: tuple[Command, ...] = (
                 "local",
                 type="boolean",
                 help="Write `set`/`toml` to the git-ignored .ddflow/local/config.toml instead of the committed config: for this machine's endpoints, hosts, key variables and sizing.",
+                mcp_only=True,
+            ),
+            Param(
+                "defaults",
+                type="boolean",
+                help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",
                 mcp_only=True,
             ),
         ),

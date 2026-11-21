@@ -22,6 +22,7 @@ from ...infra.log import EventLog
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
+from .. import mcp_tasks as _TASKS
 from .. import projectkinds as PK
 from .. import registry as _REGISTRY
 from ..mcp_protocol import SUPPORTED_PROTOCOLS
@@ -86,6 +87,9 @@ class Server(_Handlers):
         self.kill_pending = False
         self._stale_said = False
         self._stale_checked_at = float("-inf")
+        #: The same, for code changed on disk under this process (`mcp_codeskew`).
+        self._code_said = False
+        self._code_checked_at = float("-inf")
         #: Declared identity for this connection; empty means "use the process
         #: default", which is the backward-compatible single-agent behaviour.
         self.agent = agent
@@ -111,6 +115,9 @@ class Server(_Handlers):
         #: every subagent of one harness reports the same `clientInfo.name`, so using
         #: it as an id would reproduce the exact collapse above while looking specific.
         self.client_info: dict[str, Any] = {}
+        #: What it declared it can answer (`roots`, `elicitation`, `sampling`), same source.
+        self.client_caps: dict[str, Any] = {}
+        self._client_learned = False
         #: The session-start preamble rides on the first call only (`_first_call_note`).
         self._first_call_done = False
         #: Set when a handshake was answered from the interface snapshot (`_snapfast`): the
@@ -300,6 +307,7 @@ class Server(_Handlers):
             return None
         if isinstance(era, dict):
             return era
+        self._learn_client(msg)
         if method == "server/discover":
             reply: dict[str, Any] | None = _ok(msg.get("id"), self._discover())
         else:
@@ -334,7 +342,7 @@ class Server(_Handlers):
         modern client would otherwise have learned from `initialize`. `resultType`, the
         identity in `_meta` and the cache hints are added by `_modernize`, like every
         modern result's."""
-        return protocol.discover(self._handshake_text())
+        return _TASKS.advertise(self.repo, protocol.discover(self._handshake_text()))
 
     def _dispatch(self, msg: dict[str, Any], *, modern: bool = False) -> dict[str, Any] | None:
         """Answer one JSON-RPC message: the method's own handler, else `method not found`.

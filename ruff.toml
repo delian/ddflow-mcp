@@ -43,6 +43,13 @@ ignore = [
 # indirection without abstraction, and the return count is just the number of methods the
 # protocol defines. (This comment was duplicated almost verbatim; one copy.)
 "ddflow/surfaces/mcp.py" = ["PLR0912", "C901", "PLR0911"]
+# The shim keeps a client's connection alive across worker crashes, hangs and bad frames
+# (D-soft-upgrade-architecture, R-su-shim-typed-loss): its three boundary handlers (`shim.run`,
+# `shim.handle`, `child._read`) catch everything on purpose and answer with a typed error, never a
+# dropped connection. A narrower list would let an unforeseen error type end the connection.
+# (BLE001 is counted by tests/test_architecture_guards.py; operator decision 2026-11-17.)
+"ddflow/mcpshim/shim.py" = ["BLE001"]
+"ddflow/mcpshim/child.py" = ["BLE001"]
 # Tests and demos: magic values ARE the test, and a scenario is meant to read top to
 # bottom as a narrative rather than be decomposed into helpers.
 "tests/*" = ["PLR2004", "PLR0915", "PLR0912", "S101"]

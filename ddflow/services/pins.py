@@ -160,6 +160,18 @@ def _run(
     if not write:
         env.pop("DDFLOW_UPDATE_GOLDEN", None)
     env.pop("PYTEST_XDIST_WORKER", None)
+    # Run the CHECKOUT's own ddflow code, not the running interpreter's installed ddflow:
+    # `{python}` is this interpreter, and an installed ddflow's `-m ddflow.views.X` / `-m
+    # pytest` would import the installed package rather than the tree being checked, so a
+    # plain clone of main would verify the primary's pins instead of its own (Bc1b60506aa).
+    # The checkout is named on PYTHONPATH ahead of the inherited entries; a tree that holds
+    # no ddflow source package is a project's own repository, left untouched.
+    if (Path(repo) / "ddflow" / "__init__.py").is_file():
+        pinned = str(repo)
+        inherited = env.get("PYTHONPATH")
+        if inherited:
+            pinned += os.pathsep + inherited
+        env["PYTHONPATH"] = pinned
     if tick is None:
         return P.capture(list(argv), timeout=timeout, cwd=repo, env=env)
     # A long recipe command renews its caller's lease between polls, on this thread.
@@ -194,6 +206,7 @@ def regenerate(
     on_progress: Callable[[str], None] | None = None,
     after_merge: bool = False,
     bounded: bool = False,
+    spend: Callable[[], str] | None = None,
 ) -> Report:
     """Check every pin (or `only`), and unless `check`, re-record the stale ones.
 
@@ -206,7 +219,12 @@ def regenerate(
 
     ``bounded`` gives a run the same bound and the same soft timeout without restricting it to
     the hook's recipes: `ddflow merge`'s check (`[pins].merge_check`) runs every recipe it
-    chooses that way, so a check that timed out or could not start is ``unavailable``."""
+    chooses that way, so a check that timed out or could not start is ``unavailable``.
+
+    ``spend`` (a callback returning "" once it has spent the caller's single-use approval, else
+    the refusal) runs INSIDE the lock, after a stale recipe was found and before any recipe
+    re-records: the use is spent only once the caller may re-record, and a run refused at the
+    lock never reaches it (B91ec37faa1)."""
     rep = Report()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         rep.problem = (
@@ -244,7 +262,9 @@ def regenerate(
         rep.pins.extend(PinState(r.name, r.files, unavailable=why) for r in chosen)
         return rep
     with held:
-        return _regenerate_locked(repo, cfg, chosen, rep, check, tick, on_progress, limit, soft)
+        return _regenerate_locked(
+            repo, cfg, chosen, rep, check, tick, on_progress, limit, soft, spend
+        )
 
 
 def _exclusive(repo: Path, *, write: bool):
@@ -256,7 +276,7 @@ def _exclusive(repo: Path, *, write: bool):
 
 
 def _regenerate_locked(
-    repo, cfg, chosen, rep, check, tick, on_progress, limit, soft=False
+    repo, cfg, chosen, rep, check, tick, on_progress, limit, soft=False, spend=None
 ) -> Report:
     if not check and _unsettled(repo, chosen, rep, limit, tick):
         return rep
@@ -276,7 +296,7 @@ def _regenerate_locked(
                 fn()
 
         tick = (locked, every)
-    states = _run_all(repo, cfg, chosen, check, tick, say, limit, soft)
+    states = _run_all(repo, cfg, chosen, check, tick, say, limit, soft, spend)
     rep.pins.extend(states)
     return rep
 
@@ -312,7 +332,7 @@ def _pmap(fn, recipes: list[Recipe], workers: int, say, every: int, what: str) -
 
 
 def _run_all(
-    repo, cfg, chosen: list[Recipe], check: bool, tick, say, limit, soft=False
+    repo, cfg, chosen: list[Recipe], check: bool, tick, say, limit, soft=False, spend=None
 ) -> list[PinState]:
     """The checks at once (``[pins].parallel``: they only read), the re-recordings one after
     another (a suite refuses to run while another recipe changes the working tree), and the
@@ -395,7 +415,17 @@ def _run_all(
             say(f"pins: {r.name}: re-recorded ({elapsed:.0f}s)")
             redone.append(r)
     _pmap(again, redone, workers, say, every, "re-checks")
+    if spend is not None:
+        _spend_after(redone, say, spend)
     return [states[r.name] for r in chosen]
+
+
+def _spend_after(redone: list[Recipe], say, spend) -> None:
+    """The single use, once a recipe re-recorded (all inside the tree lock): a use already
+    consumed elsewhere is only said -- the record is kept, not rolled back (B91ec37faa1), and a
+    run whose re-record failed never reaches this (Bebbcb8261c)."""
+    if redone and (why := spend()):
+        say(why)
 
 
 _REFUSED_RECORDING = (

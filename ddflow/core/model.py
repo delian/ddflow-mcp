@@ -17,6 +17,9 @@ representable by making a phase's task depend on another's, and the extra level 
 more in bookkeeping than it buys.
 """
 
+# the handler and event names imported below are re-exported on purpose: `from ddflow.core.model import ...` keeps working (tests/test_model_layout.py)
+# ruff: noqa: F401
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -30,10 +33,10 @@ from .events import (
     SKEW_OVERRIDDEN_KIND,
     UPGRADE_APPLIED_KIND,
     Event,
-    changelog_of,  # noqa: F401  -- re-exported: model.py imported it before the split
-    version_key,  # noqa: F401  -- re-exported: model.py imported it before the split
+    changelog_of,
+    version_key,
 )
-from .handlers._common import (  # noqa: F401
+from .handlers._common import (
     _item,
 )
 from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
@@ -45,7 +48,7 @@ from .handlers.exports import (
     _h_export_disabled,
     _h_export_enabled,
 )
-from .handlers.flow import (  # noqa: F401
+from .handlers.flow import (
     _PR_FIELDS,
     _h_back_merge_recorded,
     _h_branch_synced,
@@ -69,7 +72,7 @@ from .handlers.flow import (  # noqa: F401
     _h_worktree_removed,
     _pr,
 )
-from .handlers.gates import (  # noqa: F401
+from .handlers.gates import (
     _count_recording,
     _h_cadence,
     _h_gate,
@@ -79,7 +82,7 @@ from .handlers.gates import (  # noqa: F401
     _h_reviewer_configured,
 )
 from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
-from .handlers.items import (  # noqa: F401
+from .handlers.items import (
     _apply_definition,
     _definition,
     _h_added,
@@ -91,7 +94,7 @@ from .handlers.items import (  # noqa: F401
     _h_updated,
     _safe_parent,
 )
-from .handlers.jobs import (  # noqa: F401
+from .handlers.jobs import (
     SCHEDULE_FIELDS,
     TRIGGER_FIRES_KEPT,
     TRIGGER_RUNS_KEPT,
@@ -122,8 +125,9 @@ from .handlers.knowledge import (
     _h_memory_redacted,
     _h_research,
 )
+from .handlers.lane import LANE_HANDLERS
 from .handlers.lanerelease import LANERELEASE_HANDLERS
-from .handlers.leases import (  # noqa: F401
+from .handlers.leases import (
     _displace,
     _h_lease_acquired,
     _h_lease_gone,
@@ -139,7 +143,7 @@ from .handlers.leases import (  # noqa: F401
     _widen,
     _withdraw_claim,
 )
-from .handlers.links import (  # noqa: F401
+from .handlers.links import (
     _h_link_recorded,
     _h_record_extended,
     _link,
@@ -147,9 +151,10 @@ from .handlers.links import (  # noqa: F401
     _links,
     link_targets,
 )
+from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
-from .handlers.sessions import (  # noqa: F401
+from .handlers.sessions import (
     CI_RESULTS_KEPT,
     _h_ci_result,
     _h_ddflow_capabilities,
@@ -166,10 +171,12 @@ from .handlers.sessions import (  # noqa: F401
 from .handlers.suggestions import SUGGESTION_HANDLERS
 from .handlers.tokens import TOKEN_HANDLERS
 from .handlers.waiting import WAITING_HANDLERS
+from .handlers.wake import WAKE_HANDLERS
+from .model_handlers import HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
-from .records import (  # noqa: F401
+from .records import (
     ABANDONED,
     ADD_RELATIONS,
     BLOCKED,
@@ -207,135 +214,6 @@ from .records import (  # noqa: F401
     work_kind,
 )
 from .upcasters import NewerPayload, upcast
-
-# ---------------------------------------------------------------------------------
-# Event handlers.
-#
-# One function per event kind, and ``HANDLERS`` is the ONLY declaration of the
-# vocabulary -- ``events.KINDS`` is derived from it. The alternative, a long if/elif
-# ladder beside a separately-maintained set of kind strings, makes the vocabulary and
-# its interpretation two lists that nothing forces to agree: a kind can be declared and
-# never handled (folds to "nothing happened") or handled and never declared (rejected
-# at append time). Deriving one from the other removes the disagreement structurally.
-# ---------------------------------------------------------------------------------
-
-
-HANDLERS: dict[str, Callable[[State, Event], None]] = {
-    "phase.added": _linking(lambda st, ev: _h_added(st, ev, "phase")),
-    "task.added": _linking(lambda st, ev: _h_added(st, ev, work_kind(ev.data))),
-    "phase.updated": lambda st, ev: _h_updated(st, ev, "phase"),
-    "task.updated": lambda st, ev: _h_updated(st, ev, "task"),
-    "phase.removed": lambda st, ev: _h_removed(st, ev, "phase"),
-    "task.removed": lambda st, ev: _h_removed(st, ev, "task"),
-    "lease.acquired": _h_lease_acquired,
-    "lease.renewed": _h_lease_renewed,
-    "lease.released": _h_lease_gone,
-    "lease.expired": _h_lease_gone,
-    "item.started": _h_state(RUNNING),
-    "item.blocked": _h_state(BLOCKED),
-    "item.unblocked": _h_unblocked,
-    "item.resolved": _h_resolved,
-    "item.completed": _h_state(DONE),
-    "phase.completed": _h_state(DONE),
-    "item.reopened": _h_reopened,
-    "item.reworked": _h_item_reworked,
-    "item.abandoned": _h_state(ABANDONED),
-    **{f"gate.{o}": _h_gate(o) for o in ("started", *GATE_OUTCOMES)},
-    "review.triaged": _h_review_triaged,
-    "worktree.created": _h_worktree_created,
-    # NOT the same handler. The two kinds were folded identically on the reasoning that
-    # "the item is bound to a path and a branch either way" -- which threw away the one
-    # bit that matters: whether ddflow made the tree. `remove_on_merge` then deleted the
-    # agent's own worktree, the failure the adoption commit called worse than the one it
-    # was fixing and claimed to prevent. A distinction kept only in the LOG is a
-    # distinction the projection cannot act on.
-    "worktree.adopted": _h_worktree_adopted,
-    "worktree.merged": _h_worktree_merged,
-    "merge.forced": _h_merge_forced,
-    "merge.reconciled": _h_merge_reconciled,
-    "branch.synced": _h_branch_synced,
-    "path.moved": _h_path_moved,
-    "worktree.removed": _h_worktree_removed,
-    "pr.opened": _h_pr_opened,
-    "pr.synced": _h_pr_synced,
-    "pr.changes_requested": _h_pr_changes_requested,
-    "pr.merged": _h_pr_merged,
-    "pr.closed": _h_pr_closed,
-    "port.applied": _h_port_applied,
-    "flow.chosen": _h_flow_chosen,
-    "backmerge.recorded": _h_back_merge_recorded,
-    "deploy.recorded": _h_deploy_recorded,
-    "release.opened": _h_release_opened,
-    "release.tagged": _h_release_tagged,
-    "release.closed": _h_release_closed,
-    "bug.found": _linking(_h_bug_found),
-    "bug.fixed": _h_bug_fixed,
-    "bug.invalid": _h_bug_invalid,
-    "bug.reopened": _h_bug_reopened,  # first writer: api/bug_reopen.py
-    "bug.tagged": _h_bug_tagged,
-    "bug.reported_upstream": _h_bug_reported_upstream,
-    "lesson.recorded": _linking(_h_lesson),
-    "research.recorded": _linking(_h_research),
-    "decision.recorded": _linking(_h_decision),
-    "decision.superseded": _h_decision_superseded,
-    "memory.recorded": _linking(_h_memory),
-    "job.started": _h_job_started,
-    "external.observed": _h_external,
-    "job.ended": _h_job_ended,
-    "memory.forgotten": _h_memory_forgotten,
-    "memory.redacted": _h_memory_redacted,
-    "session.started": _h_session_started,
-    "session.prompt": _h_session_prompt,
-    "ci.result": _h_ci_result,
-    "session.note": _h_session_note,
-    "session.ended": _h_session_ended,
-    "gate.out_of_order": _h_gate_out_of_order,
-    "cadence.ran": _h_cadence,
-    # first writer: api/schedule.py (define / update / remove)
-    "schedule.defined": _h_schedule_defined,
-    "schedule.updated": _h_schedule_updated,
-    "schedule.removed": _h_schedule_removed,
-    # first writer: api/schedule.py trigger_evaluate
-    "trigger.evaluated": _h_trigger_evaluated,
-    "trigger.fired": _h_trigger_fired,
-    "trigger.suppressed": _h_trigger_suppressed,
-    "reviewer.configured": _h_reviewer_configured,
-    "reviewer.approved": _h_reviewer_approved,
-    # first writer: services/approval.py grant / use
-    **APPROVAL_HANDLERS,
-    # first writer: services/waiting.py register (a refused claim or `update --globs`)
-    **WAITING_HANDLERS,
-    # first writer: services/handoff/events.py (propose, then the moves)
-    **SUGGESTION_HANDLERS,
-    # first writer: api/mergequeue_add.py (`queue add --release`)
-    **LANERELEASE_HANDLERS,
-    # first writer: services/batchgate.py (the batch record of batched gates)
-    **BATCH_HANDLERS,
-    # first writer: services/installmanifest.py (an onboarding writer's run)
-    **INSTALLMANIFEST_HANDLERS,
-    # first writer: services/agent_smoke.py (a live smoke run)
-    **AGENTSMOKE_HANDLERS,
-    # first writer: api/probe.py (`ddflow probe`)
-    **PROBE_HANDLERS,
-    # first writer: services/auth.py (a redeemed pairing, a revocation)
-    **TOKEN_HANDLERS,
-    # first writer: api/record_update.py (`ddflow update <bug|lesson|research|...>`)
-    **UPDATE_HANDLERS,
-    "record.extended": _h_record_extended,
-    "link.recorded": _h_link_recorded,
-    "export.enabled": _h_export_enabled,
-    "export.disabled": _h_export_disabled,
-    "export.acknowledged": _h_export_acknowledged,
-    # first writer: api/defs.py (record / update / retire / supersede / merge)
-    **DEF_HANDLERS,
-    SEEN_KIND: _h_ddflow_seen,
-    # first writer: infra/log.py (the write that first uses a capability)
-    CAPABILITIES_KIND: _h_ddflow_capabilities,
-    SKEW_OVERRIDDEN_KIND: _h_skew_overridden,
-    UPGRADE_APPLIED_KIND: _h_upgrade_applied,
-    # first writer: services/repairs apply
-    REPAIR_APPLIED_KIND: _h_repair_applied,
-}
 
 
 def known_kinds() -> frozenset[str]:
