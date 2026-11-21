@@ -117,6 +117,7 @@ def test_harness_list_shows_suspended_with_the_resume_line(repo):
     row = next(ln for ln in out.splitlines() if ln.startswith("glm "))
     assert "SUSPENDED" in row
     assert "ddflow harness resume glm" in row
+    assert "[harness].suspended" in row  # the reason: which knob suspends it
     claude = next(ln for ln in out.splitlines() if ln.startswith("claude "))
     assert "SUSPENDED" not in claude
     rc, out, _err = run_cli(repo, "--json", "harness", "list")

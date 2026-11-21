@@ -154,7 +154,8 @@ def harness_list(repo: Path) -> O.Outcome:
         f"{r['id']:<12} {'adopted' if r['adopted'] else '-':<8} mcp={r['mcp']:<12} "
         f"hooks={r['hooks']:<11} best={r['best']}"
         + (
-            f"  SUSPENDED (nothing is installed or updated): resume with `{r['resume']}`"
+            f"  SUSPENDED by [harness].suspended (nothing is installed or updated): "
+            f"resume with `{r['resume']}`"
             if r["suspended"]
             else ""
         )
