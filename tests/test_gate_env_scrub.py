@@ -9,8 +9,12 @@ environment, `[gates].keep_env` / `[ci].keep_env` preserve some.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import sys
+from pathlib import Path
 
+import pytest
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -49,53 +53,73 @@ def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypat
     assert "[unset|unset]" in ev["tail"], ev["tail"]
 
 
-def test_the_active_venv_bin_dir_is_stripped_from_the_gate_path():
-    venv = "/primary/.venv"
-    ambient = {
-        "VIRTUAL_ENV": venv,
-        "VIRTUAL_ENV_PROMPT": "(primary)",
-        "PATH": venv + "/bin" + os.pathsep + "/usr/bin",
-        "KEEP": "1",
-    }
-    out = _without_active_venv(dict(ambient), ambient)
-    assert "VIRTUAL_ENV" not in out
-    assert "VIRTUAL_ENV_PROMPT" not in out
-    assert "/primary/.venv/bin" not in out["PATH"].split(os.pathsep)
-    assert out["PATH"] == "/usr/bin"
-    assert out["KEEP"] == "1"
-
-
-def test_every_path_shaped_key_is_stripped_of_the_venv_bin_dir():
-    venv = "/primary/.venv"
-    out = _without_active_venv(
-        {
-            "VIRTUAL_ENV": venv,
-            "PATH": venv + "/bin" + os.pathsep + "/usr/bin",
-            "Path": venv + "/bin" + os.pathsep + "/usr/bin",
-            "path": venv + "/bin" + os.pathsep + "/usr/bin",
-        },
-        {},
-    )
-    for key in ("PATH", "Path", "path"):
-        assert "/primary/.venv/bin" not in out[key].split(os.pathsep), (key, out[key])
-    assert out["PATH"] == out["Path"] == out["path"] == "/usr/bin"
-
-
-def test_the_active_venv_scrub_is_case_insensitive(tmp_path):
+def test_the_active_venv_scrub_is_case_insensitive():
     """A Windows environment is case-insensitive and can hand the pin back with any casing;
-    `VIRTUAL_ENV` and PATH are matched case-blind so no lowercase variant survives. Real
-    paths under ``tmp_path``, not a ``C:\\`` literal: ``os.pathsep`` would split that on POSIX."""
-    venv = tmp_path / "venv"
-    other = str(tmp_path / "elsewhere")
+    the active-venv variables are matched case-blind so no lowercase variant survives."""
     out = _without_active_venv(
-        {
-            "virtual_env": str(venv),
-            "Path": str(venv / "bin") + os.pathsep + other,
-        },
-        {},
+        {"virtual_env": "/primary/.venv", "Virtual_Env_Prompt": "(primary)", "KEEP": "1"}
     )
-    assert "virtual_env" not in out
-    assert out["Path"] == other
+    assert out == {"KEEP": "1"}
+
+
+def test_path_is_left_alone_so_a_bare_python_still_resolves(tmp_path):
+    """The activated venv's bin dir is often the only place `python` resolves on a host (no
+    system `python`): stripping it left the gate suite's own `python -c ...` commands unable
+    to run (9 failures in test_gate_suite_lock / test_gate_command_layer). Only the
+    variables go; PATH is byte-for-byte what the caller had."""
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    py = venv_bin / "python"
+    py.write_text("#!/bin/sh\n")
+    py.chmod(0o755)
+    path = str(venv_bin) + os.pathsep + "/usr/bin"
+    out = child_env(Config(), {"VIRTUAL_ENV": str(tmp_path / "venv"), "PATH": path})
+    assert out == {"PATH": path}
+    assert shutil.which("python", path=out["PATH"]) == str(py)
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv not installed")
+def test_a_gate_child_started_in_a_worktree_targets_the_worktrees_own_venv(tmp_path):
+    """The ORIGINAL symptom (B682472298e), observed with uv itself: with the primary's venv
+    active, uv run in a worktree that has its own `.venv` (`W.isolate_venv` gives it one)
+    resolves the PRIMARY's environment, which is what lets `uv pip install -e .` repoint
+    the shared editable install; through `child_env` it resolves the worktree's own."""
+    uv = shutil.which("uv")
+    primary, wt = tmp_path / "primary" / ".venv", tmp_path / "wt"
+    wt.mkdir()
+    for venv in (primary, wt / ".venv"):
+        made = subprocess.run(
+            [uv, "venv", "--quiet", "--python", sys.executable, str(venv)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert made.returncode == 0, made.stderr
+    ambient = {**os.environ, "VIRTUAL_ENV": str(primary)}
+    ambient.pop("VIRTUAL_ENV_PROMPT", None)
+
+    def prefix(env: dict[str, str]) -> str:
+        r = subprocess.run(
+            [
+                uv,
+                "run",
+                "--no-project",
+                "--offline",
+                "python",
+                "-c",
+                "import sys;print(sys.prefix)",
+            ],
+            cwd=wt,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    assert Path(prefix(ambient)).resolve() == primary.resolve(), "symptom not reproduced"
+    assert Path(prefix(child_env(Config(), ambient))).resolve() == (wt / ".venv").resolve()
 
 
 def test_a_kept_active_venv_variable_is_still_scrubbed():
@@ -107,14 +131,6 @@ def test_a_kept_active_venv_variable_is_still_scrubbed():
     out = child_env(cfg, {"VIRTUAL_ENV": "/primary/.venv", "VIRTUAL_ENV_PROMPT": "(primary)"})
     assert "VIRTUAL_ENV" not in out
     assert "VIRTUAL_ENV_PROMPT" not in out
-
-
-def test_the_venv_bin_dir_uses_the_ambient_var_when_scrub_env_removed_it():
-    """`[gates].scrub_env` may remove `VIRTUAL_ENV` before the gate env scrub sees it; the
-    venv is read from the ambient environment too, so its bin dir still comes off PATH."""
-    ambient = {"VIRTUAL_ENV": "/ambient/.venv"}
-    out = _without_active_venv({"PATH": "/ambient/.venv/bin" + os.pathsep + "/bin"}, ambient)
-    assert "/ambient/.venv/bin" not in out["PATH"].split(os.pathsep)
 
 
 def test_keep_env_preserves_a_scrubbed_variable(tmp_path, monkeypatch):

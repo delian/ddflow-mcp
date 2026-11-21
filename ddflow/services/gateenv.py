@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
-from pathlib import Path
 from typing import Any
 
 from ..config import Config
@@ -49,60 +48,23 @@ REPO_VARS = (
 
 #: The "active virtualenv" variables a shell exports point outside the tree to a venv the
 #: caller activated (the primary checkout's `.venv`, which every fleet agent's shell sets).
-#: `uv` reads them, and inside a worktree `uv run --active` / `uv pip install -e .` then
-#: REPOINT the primary checkout's shared `.venv` editable install at that worktree, so the
-#: next `ddflow` imports another lane's code (B682472298e). Removed from every gate child
-#: so `uv` resolves the worktree's own `.venv` (`W.isolate_venv`) instead; a gate that must
-#: run against a pin sets it in `gate.<id>.env` deliberately (set after `child_env`).
-#: Matched case-blind: a Windows environment is case-insensitive and can hand the pin back
-#: with any casing.
+#: `uv` reads them FIRST, ahead of the worktree's own `.venv`, so inside a worktree
+#: `uv run --active` / `uv pip install -e .` REPOINT the primary checkout's shared `.venv`
+#: editable install at that worktree, and the next `ddflow` imports another lane's code
+#: (B682472298e). Removed from every gate child so `uv` resolves the worktree's own `.venv`
+#: (`W.isolate_venv`) instead; a gate that must run against a pin sets it in `gate.<id>.env`
+#: deliberately (set after `child_env`). PATH is NOT touched: the activated venv's bin
+#: directory is often the only place a bare `python` resolves, and `uv` consults the
+#: worktree's `.venv` before PATH. Matched case-blind: a Windows environment is
+#: case-insensitive and can hand the pin back with any casing.
 ACTIVE_VENV_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT")
 
-#: The directory an activated venv prepends to PATH, per platform (`python -m venv` uses
-#: ``bin`` on POSIX, ``Scripts`` on Windows): a bare ``pip install -e .`` in a worktree
-#: resolves the activated venv's pip through PATH even with `ACTIVE_VENV_VARS` gone
-#: (B682472298e).
-_VENV_BIN_DIRS = ("bin", "Scripts")
 
-
-def _without_venv_bin(path: str, venv: str) -> str:
-    """``path`` with the entry naming ``venv``'s ``bin``/``Scripts`` directory removed."""
-    try:
-        roots = Path(venv).resolve()
-        bins = {(roots / name).resolve() for name in _VENV_BIN_DIRS}
-    except OSError:
-        return path
-    kept: list[str] = []
-    for entry in path.split(os.pathsep):
-        try:
-            resolved = Path(entry).resolve()
-        except OSError:
-            kept.append(entry)
-        else:
-            if resolved not in bins:
-                kept.append(entry)
-    return os.pathsep.join(kept)
-
-
-def _without_active_venv(env: dict[str, str], ambient: Mapping[str, str]) -> dict[str, str]:
-    """``env`` without the active-venv pin: `ACTIVE_VENV_VARS` gone, and the activated venv's
-    ``bin``/``Scripts`` directory removed from every PATH-shaped key (an activated venv
-    prepends its bin dir to PATH, so its pip would still repoint the shared editable install
-    with the vars gone; on Windows the key may be any casing of ``Path``, and more than one
-    case variant can coexist). The venv is also read from ``ambient``: `[gates].scrub_env` may
-    already have removed `VIRTUAL_ENV` from ``env`` while the venv's bin is still first on
-    PATH. This is applied to the already-kept/scrubbed ``env`` and is NOT subject to
-    `keep_env`: `keep_env` subtracts a kept name from the scrub set, never from this safety
-    scrub, so an explicitly kept active-venv variable is still dropped (see `child_env`)."""
-    out = {k: v for k, v in env.items() if k.upper() not in ACTIVE_VENV_VARS}
-    venv = next(
-        (v for k, v in env.items() if k.upper() == "VIRTUAL_ENV"),
-        ambient.get("VIRTUAL_ENV", ""),
-    )
-    if venv:
-        for path_key in tuple(k for k in out if k.upper() == "PATH"):
-            out[path_key] = _without_venv_bin(out[path_key], venv)
-    return out
+def _without_active_venv(env: dict[str, str]) -> dict[str, str]:
+    """``env`` without the active-venv pin (`ACTIVE_VENV_VARS`, any casing). Applied to the
+    already-kept/scrubbed ``env`` and NOT subject to `keep_env`: `keep_env` subtracts a kept
+    name from the scrub set, never from this safety scrub (see `child_env`)."""
+    return {k: v for k, v in env.items() if k.upper() not in ACTIVE_VENV_VARS}
 
 
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:
@@ -179,8 +141,8 @@ def child_env(
     `[gates].scrub_secret_names = on` also without the secret-shaped names. The active-venv
     pin is removed LAST, and `keep_env` does not preserve it: that scrub is what stops a
     worktree's gate from repointing the shared editable install (B682472298e), so a kept
-    `VIRTUAL_ENV` is still dropped. A gate that must run against a pinned venv sets it in
-    `gate.<id>.env` deliberately."""
+    `VIRTUAL_ENV` is still dropped; PATH is left as it is. A gate that must run against a
+    pinned venv sets it in `gate.<id>.env` deliberately."""
     gates = cfg.gates if cfg is not None else GatesConfig()
     keep: set[str] = set(gates.keep_env)
     if ci and cfg is not None:
@@ -189,4 +151,4 @@ def child_env(
     scrub = (set(gates.scrub_env) | set(REPO_VARS)) - keep
     if gates.scrub_secret_names == "on":
         scrub |= set(secret_names(env, gates, keep))
-    return _without_active_venv({k: v for k, v in env.items() if k not in scrub}, env)
+    return _without_active_venv({k: v for k, v in env.items() if k not in scrub})
