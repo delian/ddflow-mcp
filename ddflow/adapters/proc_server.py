@@ -10,7 +10,9 @@ name through `ddflow.adapters.proc` / `ddflow.infra.proc`.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -21,6 +23,7 @@ from typing import Any, NoReturn
 
 from . import proc as _proc
 from . import resources as R
+from .proc_stdin import feed_stdin as _feed_stdin
 
 
 def spawn_stdio(
@@ -201,6 +204,7 @@ def run_shell(
     tick_s: float = 0,
     merge_stderr: bool = False,
     stdin_text: str | None = None,
+    scope: str | None = None,
 ) -> ShellResult:
     """Run an operator's shell line to completion and report how it ended.
 
@@ -215,6 +219,11 @@ def run_shell(
     reaches the caller as it was, never as ``could_not_run`` or ``timed_out``.) With
     ``stdin_text`` the command is fed that text on stdin and then sees end of file (a
     companion that takes a JSON request); without it stdin stays /dev/null.
+
+    ``scope`` is the transient systemd USER scope's unit name (DX-ci-suite-cgroup-scope): when
+    set, the line runs inside `systemd-run --user --scope` with a hard `RuntimeMaxSec=timeout_s`,
+    so the cgroup's every member is bounded by the wall clock and `kill-on-owner-exit` reaches
+    children outside the process group. The watcher still watches the group as the inner fallback.
     """
     if on_tick is not None and tick_s <= 0:
         raise ValueError("run_shell: on_tick needs tick_s > 0, or it would never be called")
@@ -247,6 +256,7 @@ def run_shell(
             tick_s=tick_s,
             input=stdin_text,
             cost=cost,
+            scope=scope,
             **kwargs,
         )
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
@@ -285,6 +295,7 @@ def _shell_group(
     tick_s: float = 0,
     input: str | None = None,
     cost: list[R.Resources] | None = None,
+    scope: str | None = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess:
     """`run(command, shell=True, capture_output=True, timeout=...)` whose timeout kills
@@ -323,8 +334,9 @@ def _shell_group(
         kwargs["stdin"] = _proc.PIPE
     watcher = _start_watcher()
     before = R.children_snapshot()
+    spawn = _spawn(command, scope, timeout)
     try:
-        p = _proc.popen(command, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
+        p = _proc.popen(spawn, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
     except BaseException:
         _arm_watcher(watcher, None)
         raise
@@ -355,6 +367,32 @@ def _shell_group(
         _proc.kill_group(p)
         _drain(p)
         raise
+
+
+def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
+    """The shell line of one run. With ``scope`` (a transient systemd USER scope's unit name)
+    it is a `systemd-run --user --scope` line with a hard `RuntimeMaxSec` wall-clock cap and
+    `kill-on-owner-exit` (`KillMode=control-group`), the operator's line as its single
+    `sh -c` word; `run_shell`'s own `shell=True` (and the outer watch) is unchanged."""
+    if scope:
+        wrapped = " ".join(
+            shlex.quote(w)
+            for w in (
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                f"--unit={scope}",
+                f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
+                "--property=KillMode=control-group",
+                "--",
+                "sh",
+                "-c",
+                command,
+            )
+        )
+        return wrapped
+    return command
 
 
 def _note_cost(cost: list[R.Resources] | None, p: subprocess.Popen, before: Any) -> None:
@@ -406,12 +444,16 @@ def _start_watcher() -> subprocess.Popen | None:
     try:
         w = subprocess.Popen(  # nosec B603 - our own interpreter and a fixed script
             [sys.executable, "-c", _WATCHER, str(os.getpid()), "ddflow-owner-watch"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-            text=True,
+            **_proc.inherit_unblocked(
+                {
+                    "stdin": subprocess.PIPE,
+                    "stdout": subprocess.DEVNULL,
+                    "stderr": subprocess.DEVNULL,
+                    "start_new_session": True,
+                    "close_fds": True,
+                    "text": True,
+                }
+            ),
         )
     except (OSError, ValueError):
         return None
@@ -430,39 +472,6 @@ def _arm_watcher(w: subprocess.Popen | None, p: subprocess.Popen | None) -> None
                 w.stdin.write(f"{p.pid}\n")
         finally:
             w.stdin.close()
-
-
-def _feed_stdin(p: subprocess.Popen, text: str | bytes) -> None:
-    """Write ``text`` to ``p``'s stdin on a daemon thread, then close it (end of file).
-
-    The pipe is taken off ``p`` so `communicate` leaves it alone (it would close it before
-    the first write, or, resumed, fail to keep writing: B-proc-stdin-resume). The text is
-    encoded HERE, on the caller's thread, so a character the pipe's codec refuses raises to
-    the caller as `communicate(input=)` did, never inside the writer where nobody sees it.
-    Only a broken pipe ends the writer quietly: the child exited, or was killed, before it
-    read everything.
-    """
-    pipe = p.stdin
-    p.stdin = None
-    if pipe is None:
-        return
-    raw = getattr(pipe, "buffer", pipe)
-    data = text
-    if isinstance(text, str):
-        if raw is pipe:  # a binary pipe: what `communicate(input=str)` refused, loudly
-            raise TypeError("run_shell: a str on stdin needs text mode (text=True)")
-        data = text.encode(pipe.encoding, pipe.errors)
-
-    def write() -> None:
-        with contextlib.suppress(OSError):
-            try:
-                raw.write(data)
-                raw.flush()
-            finally:
-                with contextlib.suppress(OSError):
-                    pipe.close()
-
-    threading.Thread(target=write, name="run_shell-stdin", daemon=True).start()
 
 
 def _drain(p: subprocess.Popen) -> tuple[Any, Any]:

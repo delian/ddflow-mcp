@@ -99,7 +99,8 @@ def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
     return {
         "id": r["id"], "verb": r["verb"], "agent": r["requested_by"], "status": _status(r, now),
         "tier": r["tier"], "min_level": r["min_level"], "digest": r["digest"],
-        "expires_at": r["expires_at"], "used": r["used"], "uses": r["uses"],
+        "expires_at": r["expires_at"], "answered_at": r["answered_at"],
+        "used": r["used"], "uses": r["uses"],
     }  # fmt: skip
 
 
@@ -111,7 +112,16 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     now = time.time()
     tail = f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
     if row["state"] == "answered":
-        tail += f"\n  answered: {row['outcome']} by {row['answered_by']} via {row['via']}, level L{V.verified_level(row, cfg)}"
+        who = (
+            f"{row['outcome']} by {row['answered_by']} via {row['via']}, level "
+            f"L{V.verified_level(row, cfg)}"
+        )
+        if row["answered_at"]:
+            who += f" at {row['answered_at'][:19]}"
+        tail += f"\n  answered: {who}"
+        if row["use_ttl_s"] > 0:
+            usable = clock.epoch(row["answered_at"], default=0.0) + row["use_ttl_s"]
+            tail += f"\n  usable until {clock.iso_at(usable)}"
     return O.ok("approvals.show", approval=_row(row, now), text=row["text"] + tail)
 
 

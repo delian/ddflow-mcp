@@ -38,8 +38,18 @@ BASELINES = ROOT / "tests" / "guard_baselines"
 
 #: The one module each pattern belongs in. Sites there are the interface, not a violation.
 HOMES: dict[str, frozenset[str]] = {
-    "subprocess_calls": frozenset({"ddflow.adapters.proc", "ddflow.adapters.proc_server"}),
-    "git_argv": frozenset({"ddflow.adapters.git"}),
+    # `mcpshim.child` and `mcpshim.wire`: the shim is stdlib-only (D-soft-upgrade-architecture), starts
+    # before and outlives the worker it supervises, so it cannot import `adapters.proc` (the same
+    # permanent homes `importlinter-subprocess-home` lists). Operator decision 2026-11-17.
+    "subprocess_calls": frozenset(
+        {
+            "ddflow.adapters.proc",
+            "ddflow.adapters.proc_server",
+            "ddflow.mcpshim.child",
+            "ddflow.mcpshim.wire",
+        }
+    ),
+    "git_argv": frozenset({"ddflow.adapters.git", "ddflow.mcpshim.wire"}),
     "write_text": frozenset({"ddflow.infra.fsio"}),
     "tempfile": frozenset({"ddflow.adapters.fsio"}),
     "os_replace": frozenset({"ddflow.adapters.fsio", "ddflow.adapters.fs"}),

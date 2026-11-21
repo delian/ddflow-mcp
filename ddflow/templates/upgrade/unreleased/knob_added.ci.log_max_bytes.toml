@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.log_max_bytes"
+new = "5000000"
+why = "The most bytes one kept ci output log holds; a longer output keeps its first and last half (B70792e9e7e)."
+impact = "additive"

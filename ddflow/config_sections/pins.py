@@ -21,7 +21,7 @@ class PinsConfig:
 
     recipes_file: str = knob(
         ".ddflow/pins.toml",
-        doc="The project's pin recipes, as data: one `[[pin]]` table per kind of pin file with `name`, `files` (the pin files it owns), `check` (an argv; exit 0 = the pin is current) and `regen` (an argv that re-records it, touching only what differs), and optionally `env` (a table of environment variables given to `regen` only, never to `check`, so a check can not re-record what it is checking). `{python}` in an argv is this interpreter. `ddflow pins regenerate [--check] [--only NAME]` runs them; a new kind of pin is a new table, no code. Relative to the repository root.",
+        doc="The project's pin recipes, as data: one `[[pin]]` table per kind of pin file with `name`, `files` (the pin files it owns), `check` (an argv; exit 0 = the pin is current) and `regen` (an argv that re-records it, touching only what differs), and optionally `env` (a table of environment variables given to `regen` only, never to `check`, so a check can not re-record what it is checking). `{python}` in an argv is this interpreter; in ddflow's own checkout it runs that checkout's code (not the installed ddflow's), so a clone verifies its own pins. `ddflow pins regenerate [--check] [--only NAME]` runs them; a new kind of pin is a new table, no code. Relative to the repository root.",
     )
     timeout_s: int = knob(
         900,
@@ -60,6 +60,11 @@ class PinsConfig:
             "fast",
             "checks the pins the hook may run and names the rest, without making a merge wait for a test suite",
         ),
+    )
+    refresh_main_ttl_s: int = knob(
+        7200,
+        doc="Seconds the owner of `ddflow pins refresh-main` keeps the refresh of main's stale pins: one lane re-records them (so the same drift is not re-recorded, and approved, by every lane that meets it), another caller is refused naming the owner, and the ci pins precheck reads the record to say a pin is stale on main apart from one this item made stale. A lane that died holding it loses it after this long; the owner coming back (for an approval it waited on) takes it again.",
+        check=int_at_least(1),
     )
 
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---

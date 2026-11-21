@@ -25,3 +25,6 @@ MCP registration in `.gemini/settings.json`:
 
 **Cross-family note:** when Gemini is the author, a Gemini reviewer does not satisfy
 gate 4. Configure a non-Google reviewer, or record `unavailable` honestly.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

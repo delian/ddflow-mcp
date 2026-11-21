@@ -19,7 +19,9 @@ README = ROOT / "README.md"
 GUIDE = ROOT / "docs" / "guide"
 GUIDES = GUIDES_PINNED
 #: The front door stays short: the generated tables are the only bulk left in it.
-README_MAX_LINES = 1700
+#: The knob table alone runs ~900 lines now (887 knobs), so the door tracks it rather than
+#: pinning a count the knob table outgrows every release.
+README_MAX_LINES = 1850
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 

@@ -1,13 +1,18 @@
 """A fake coding agent: replays a recording of stdout lines, then exits with a recorded code.
 
 usage: fake_agent.py RECORDING [--exit N] [--stderr TEXT] [--hang] [--child PIDFILE]
-         [--echo-env NAME] [--read-stdin] [--pwd-home]
+         [--echo-env NAME] [--read-stdin] [--pwd-home] [--sse-unframe] [--ignore-int] [--loop]
 Lines of RECORDING go to stdout as they are; ``--hang`` then sleeps until killed;
 ``--child`` first starts a grandchild that records its pid (to test group cleanup).
+``--sse-unframe`` replays only the ``data:`` payloads of a server-sent-events recording, one per
+line (a stand-in for the SSE reader of an HTTP transport); ``--loop`` repeats the last line forever (a firehose);
+``--ignore-int`` makes SIGINT a
+no-op, an agent that does not honour an interrupt (cancel must escalate to a stop).
 """
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -44,9 +49,24 @@ if echo:
     print(json.dumps({"type": "env", "value": os.environ.get(echo, "<unset>")}), flush=True)
 if "--pwd-home" in a:
     print(json.dumps({"type": "home", "home": os.environ.get("HOME")}), flush=True)
-for line in open(rec):
+# a process started in the background inherits SIGINT as ignored: an agent that honours an
+# interrupt must say so itself, or the same test passes in a terminal and fails in a gate
+signal.signal(signal.SIGINT, signal.SIG_IGN if "--ignore-int" in a else signal.default_int_handler)
+unframe = "--sse-unframe" in a
+line = "\n"
+for raw in open(rec):
+    if unframe and not raw.startswith("data:"):
+        continue
+    line = raw[5:].strip() + "\n" if unframe else raw
     sys.stdout.write(line)
     sys.stdout.flush()
+if "--loop" in a:
+    if not line.endswith("\n"):  # end the last replayed line before repeating it
+        sys.stdout.write("\n")
+        line += "\n"
+    while True:  # until the control stops it
+        sys.stdout.write(line)
+        sys.stdout.flush()
 if err:
     sys.stderr.write(err)
     sys.stderr.flush()

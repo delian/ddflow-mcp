@@ -25,8 +25,10 @@ MIN_ID_LEN = 4
 #: so no other id can be hidden or joined. The agent literal itself (`cline`, `Cline`) still counts.
 NOT_AFTER = {"cline": "de"}
 #: the substring total may not jump past this (report-only below it); lower it as sites move
-#: into descriptors. grok.toml (DX-grok-hook-descriptor) added 'grok' substring matches: 171 today.
-SUBSTRING_CEILING = 180
+#: into descriptors. grok.toml (DX-grok-hook-descriptor) added 'grok' substring matches (171),
+#: then DX-reviewer-failover names reviewer model names (gemini, kimi, qwen, deepseek) in the
+#: `[review]` priority/gate_order config data and examples: 182 today.
+SUBSTRING_CEILING = 191
 
 
 def substring_sites(source: str, ids: set[str], roots: set[str]) -> list[int]:

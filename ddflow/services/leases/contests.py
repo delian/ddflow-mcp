@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...core import outcome as O
 from ...core.model import Item, State
@@ -23,7 +24,8 @@ def contest_row(st: State, cfg: Config, it: Item) -> dict[str, Any]:
     """One contested item as the surfaces show it: the scheduler's own 'contested' sentence
     (`plan_blocker`, so `next`, `status`, `brief` and the refusals cannot word it apart),
     the rival claims, and the command that settles it."""
-    blocker = plan_blocker(st, cfg, it)
+    now = CLOCK.wall()
+    blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     return {
         "id": it.id,
         "title": it.title,
@@ -48,8 +50,9 @@ def surface_contests(p, st: State, cfg: Config) -> None:
     A contested claim is displayed as a live lease, so the plan called the item 'running'
     and `status`, `next` and `brief` showed it as ordinary work in flight. It is blocked:
     two clones each believe they hold it, and `ddflow resolve` settles which does."""
+    now = CLOCK.wall()
     for it in reversed([i for i in p.running if i.contest_summary()]):
-        blocker = plan_blocker(st, cfg, it)
+        blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
         if blocker is not None:
             p.running.remove(it)
             p.blocked.insert(0, blocker)

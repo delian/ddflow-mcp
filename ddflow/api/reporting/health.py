@@ -20,6 +20,7 @@ from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import adopt as AD
 from ...services import cachettl as CTL
+from ...services import claudehooks as CH
 from ...services import cleanup as CL
 from ...services import configcompat as CC
 from ...services import embed as EMB
@@ -35,6 +36,7 @@ from ...services import launchers as LA
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import logblobs as LB
+from ...services import mergedrivers as MD
 from ...services import pins_merge as PM
 from ...services import rates as RT
 from ...services import repairs as RP
@@ -276,17 +278,25 @@ _SHARDS_NAMED = 3
 
 def _loose_shards(repo: Path) -> list[str]:
     """Event shards git has not committed: a clone or a pull gets an incomplete log
-    (Bcd3512c891)."""
+    (Bcd3512c891). Each shard is named by OWNER and AGE (DX-agent-end-commit): the agent
+    whose shard it is, and how long it has sat uncommitted. A loose blob carries no owner of
+    its own, so its path names it, as before."""
 
-    loose = EC.uncommitted_shards(repo)
-    if loose is None:
+    shards = EC.uncommitted_shards_named(repo)
+    if shards is None:
         return ["could not tell whether the event shards are committed: git status failed"]
-    if not (loose := [*loose, *EC.uncommitted_blobs(repo)]):
+    blobs = EC.uncommitted_blobs(repo)
+    if not shards and not blobs:
         return []
-    named = ", ".join(loose[:_SHARDS_NAMED]) + (", ..." if len(loose) > _SHARDS_NAMED else "")
+    names = [
+        n["owner"] if n["age_s"] is None else f"{n['owner']} ({n['age_s']}s)" for n in shards
+    ] + list(blobs)
+    total = len(shards) + len(blobs)
+    text = ", ".join(names[:_SHARDS_NAMED]) + (", ..." if total > _SHARDS_NAMED else "")
+    stage = ".ddflow/events" + (" .ddflow/blobs" if blobs else "")
     return [
-        f"{len(loose)} event shard(s) not committed ({named}): a clone or a pull gets an "
-        "incomplete log; `git add .ddflow/events && git commit -m 'events' -- .ddflow/events`"
+        f"{total} event shard(s) not committed ({text}): a clone or a pull gets an "
+        f"incomplete log; `git add {stage} && git commit -m 'events' -- {stage}`"
     ]
 
 
@@ -500,7 +510,15 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra
-    notes += _driver_drift_notes(repo) + PM.driver_notes(repo, cfg) + PM.hook_notes(repo, cfg)
+    notes += (
+        _driver_drift_notes(repo)
+        + PM.driver_notes(repo, cfg)
+        + MD.duplicate_merge_attributes(repo)
+        + PM.hook_notes(repo, cfg)
+    )
+    notes += CH.hook_drift_lines(
+        repo, set(AD.adopted_agents(repo))
+    )  # stale or missing harness hooks
     notes += AD.adopt_notes(repo, cfg)
     notes += _unknown_author_notes(repo, log, repair_ctx)
     notes += RP.doctor_notes(repair_ctx, skip=RP.DOCTOR_WORDED)

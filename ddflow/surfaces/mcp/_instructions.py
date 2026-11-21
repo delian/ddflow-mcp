@@ -17,7 +17,7 @@ from ddflow.core import measuring
 
 from ...config import Config
 from ..tools._common import _api
-from ..tools.tiers import DEFAULT_TIER, tier_note
+from ..tools.tiers import DEFAULT_TIER, resolve_rare, tier_note
 from ._core import _surf
 
 
@@ -97,13 +97,20 @@ _VAR_DEFAULTS: dict[str, Any] = {
 _FILLERS = ("rules_drift", "pipeline", "unit_test_todo", "reviewer_todo", "companions", "queue")
 
 
-def _instruction_vars(repo: Path, agent: str = "") -> dict[str, Any]:
+def _instruction_vars(repo: Path, agent: str = "", *, queue: bool = True) -> dict[str, Any]:
     """Everything `mcp_instructions.md` can render from.
 
     Gathered defensively: this runs inside the `initialize` handshake, which must
     succeed even in a repository that is broken, half-configured or not adopted at all.
     Every lookup that can fail contributes its own default rather than taking the whole
     handshake down, because a server that refuses to start cannot tell anyone why.
+
+    ``queue=False`` leaves out the queue block (ready/running/blocked/loops/recoverable
+    counts): it costs a plan, the loop detector and a recovery scan -- ~60 s on a project
+    with ~50 worktrees, past the client's 30 s connect timeout (Bdd0dbf56e8) -- and the
+    shipped charter renders none of it (it is in the brief). `_instructions_text` passes it
+    for a template that names none of the counts; the defaults stay as seeded, which no
+    template of that kind renders.
 
     It also must not WRITE anything to the project — a handshake that adopts the repository
     is the bug this file already fixed once, and `Store` learned the same lesson separately.
@@ -133,6 +140,8 @@ def _instruction_vars(repo: Path, agent: str = "") -> dict[str, Any]:
     # project rules at all. Each reader is looked up inside its own guard, so a domain
     # layer that cannot even be imported costs its block and no other.
     for name in _FILLERS:
+        if name == "queue" and not queue:
+            continue
         try:
             fill = _fill_pipeline if name == "pipeline" else _surf().READERS[name]
             fill(v, repo, cfg, agent)
@@ -205,8 +214,8 @@ def _instructions_parts(repo: Path, agent: str, tier: str) -> tuple[str, str]:
 
 def _instructions_text(repo: Path, agent: str, tier: str) -> str:
     """The rendered template, inside the caller's load scope (no upgrade line)."""
-    vars_ = _instruction_vars(repo, agent)
-    vars_["tool_tier_note"] = tier_note(tier, names=False)
+    vars_ = _instruction_vars(repo, agent, queue=_surf().instructions_use_queue(repo))
+    vars_["tool_tier_note"] = tier_note(tier, names=False, rare=resolve_rare(repo))
     overrides: dict[str, str] = {}
     if vars_["adopted"]:
         try:

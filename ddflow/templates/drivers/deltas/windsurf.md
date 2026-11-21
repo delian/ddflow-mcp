@@ -31,3 +31,6 @@ Windows). Add this there, or through the MCP panel:
 Several third-party pages claim a `~/.codeium/windsurf/mcp_config.json` or a project
 `.devin/mcp_config.json` for the editor. Those contradict the official page and are not
 what ddflow relies on.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

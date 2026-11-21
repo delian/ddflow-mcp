@@ -25,3 +25,6 @@ An entry with a `command` field is a stdio server. Note this is **not** a repo-r
 `.mcp.json`: several third-party write-ups say Kimi reuses Claude Code's file, and the
 official documentation says the config is `.kimi-code/mcp.json`. Kimi also offers
 `/mcp-config` to add servers conversationally, which edits the same file.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

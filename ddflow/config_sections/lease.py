@@ -71,6 +71,20 @@ class LeaseConfig:
         True,
         doc="The lease ends when `ddflow merge` has landed the branch and recorded it (also when the merge queue's integrator lands it), not when the item completes: 33.5% of all lease-hours fell after the merge, held while completion waited on approvals or an absent agent, and no one else could change the files. `merge` disposes of the tree as before, `complete` needs no lease, a waiter is woken ready, and a merge that fails keeps the lease. Off: the lease is held to `complete`, as before.",
     )
+    pause_commit_message: str = knob(
+        "wip {item}",
+        doc="The message of the commit `ddflow pause` and `ddflow stop` make on the item's branch; `{item}` is the item id. The pause note stays out of it on purpose: the log redacts a note, a commit message would carry it verbatim.",
+    )
+    pause_brief_items: int = knob(
+        5,
+        doc="How many paused items `ddflow brief` lists, the focused item first and then the most recently paused; the rest are counted. 0 lists none. The block also never takes more than half of `[session].brief_max_tokens`.",
+        check=int_at_least(0),
+    )
+    pause_listed_files: int = knob(
+        50,
+        doc="How many paths the answer of `ddflow pause` names under `committed` and `uncommitted`, which keeps a pause of a huge tree a small result; the event records the counts whatever this says.",
+        check=int_at_least(0),
+    )
     break_on_timeout: bool = knob(
         False,
         doc="A claim that meets a breakable lease breaks it by itself. Off (default): the waiter must say so (`ddflow claim --break`), so breaking another agent's lease is always a deliberate, attributed act. On: any plain claim of a contended, idle lease breaks it.",

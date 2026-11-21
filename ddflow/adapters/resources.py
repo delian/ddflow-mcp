@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,6 +33,37 @@ WAIT4, DELTA, UNAVAILABLE = "wait4", "delta", "unavailable"
 def maxrss_kb(raw: int | float, platform: str | None = None) -> int:
     """``ru_maxrss`` as KB for ``platform`` (default: this host)."""
     return int(raw) // (1024 if (platform or sys.platform) == "darwin" else 1)
+
+
+def self_rss_kb() -> int:
+    """This process's current RESIDENT set in KB, the mark a ``fork`` folds into a child's
+    ``ru_maxrss`` (B37281998f7-ci). ``ru_maxrss`` is the PEAK, not the resident set: memory
+    touched earlier and since freed stays in the peak but is NOT inherited, so masking a child
+    against the peak over-masks a child whose own allocation sits above the resident set but
+    below the peak (the full-suite pytest worker). The resident set is read from
+    ``/proc/self/statm`` on Linux and falls back to the peak where it cannot be read."""
+    try:
+        with Path("/proc/self/statm").open("rb") as f:  # pragma: no cover - Linux procfs only
+            pages = f.read().split()
+        return int(pages[1]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
+    except (OSError, IndexError, ValueError):  # no /proc (non-Linux): the peak is the stand-in
+        if _resource is None:
+            return 0  # no rusage either (Windows): no resident mark to compare against
+        return maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+
+
+def self_mark_kb() -> int:
+    """The highest mark a child spawned now can inherit: the larger of this process's
+    resident set and its peak. A `fork` copies the address space and folds only the resident
+    set into the child's ``ru_maxrss``, but the `vfork`/`posix_spawn` Python's `subprocess`
+    uses where it can (always on 3.14) SHARES it, and the kernel folds the whole PEAK in at
+    exec: a worker that once held 1.8 GB and freed it makes every cheap command report 1.8 GB.
+    Which of the two happened is not visible afterwards, so only a number above both is the
+    child's own."""
+    peak = 0
+    if _resource is not None:
+        peak = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+    return max(self_rss_kb(), peak)
 
 
 @dataclass(frozen=True)
@@ -81,6 +113,17 @@ def metered(base: type) -> type:
 
     class MeteredPopen(base):  # type: ignore[valid-type, misc]
         rusage: Any = None
+        #: The highest mark this process can hand a child AT SPAWN, for telling a child's
+        #: inherited high-water mark from its own (Bd36ace0ccb). Sampled here, not by the
+        #: caller, because the caller's snapshot can be a parent-side allocation (Popen's own
+        #: setup) behind the inherited mark. Resident set or peak, whichever is larger: see
+        #: `self_mark_kb`.
+        spawn_self_kb: int | None = None
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            if _resource is not None:
+                self.spawn_self_kb = self_mark_kb()
 
         def _try_wait(self, wait_flags):  # type: ignore[no-untyped-def]
             wait4 = getattr(os, "wait4", None)
@@ -124,12 +167,26 @@ def _delta(before: Any, after: Any, platform: str | None = None) -> Resources:
     return replace(got, maxrss_kb=None)
 
 
+def _owned_peak(res: Resources, spawn_self_kb: int | None) -> Resources:
+    """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
+    fork child shares the parent's address space until exec, and the kernel folds the parent's
+    high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
+    ddflow's own peak as if it were the command's. The mark folded in is the resident set at
+    fork or, for a vfork/posix_spawn child that shares the address space, the whole peak
+    (`self_mark_kb`): a number at or below it is unknown, never a number that could be
+    another process's. A child that allocated above it keeps its own number."""
+    if res.maxrss_kb is None or spawn_self_kb is None:
+        return res
+    return replace(res, maxrss_kb=None) if res.maxrss_kb <= spawn_self_kb else res
+
+
 def measure(p: Any, before: Any) -> Resources:
-    """The cost of the reaped child ``p``: its wait4 rusage, else the delta since ``before``
-    (a `children_snapshot` taken before it started), else unavailable."""
+    """The cost of the reaped child ``p``: its wait4 rusage (peak rss masked where the child's
+    number is really this process's own at spawn), else the delta since ``before`` (a
+    `children_snapshot` taken before it started), else unavailable."""
     ru = getattr(p, "rusage", None)
     if ru is not None:
-        return from_rusage(ru)
+        return _owned_peak(from_rusage(ru), getattr(p, "spawn_self_kb", None))
     after = children_snapshot()
     if before is not None and after is not None:
         return _delta(before, after)

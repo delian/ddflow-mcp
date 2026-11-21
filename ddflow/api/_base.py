@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..config import Config
 from ..core.model import State, fold
-from ..infra.log import EventLog
+from ..infra.log import EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
 from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
