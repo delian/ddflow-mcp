@@ -235,13 +235,7 @@ def _history(rows: Sequence[dict]) -> list[tuple[float, int]]:
 def _log_signals(events: Sequence[Event], now: float) -> dict[str, float | None]:
     """The log-derived rates at ``now`` (cheap scans of the log). Loop findings and
     independent work are the caller's to read at decision time."""
-    evs = list(events)
-    return {
-        "reviewer_latency_ratio": FS.reviewer_latency_ratio(evs, now),
-        "gate_failure_rate": FS.gate_failure_rate(evs, now),
-        "gate_failure_ratio": FS.gate_failure_ratio(evs, now),
-        "merge_failure_rate": FS.merge_failure_rate(evs, now),
-    }
+    return FS.log_signals(list(events), now)
 
 
 def _enabled(cfg: Config, signals: dict[str, float | None]) -> dict[str, float | None]:

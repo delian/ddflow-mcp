@@ -83,6 +83,13 @@ def _store(log: Any) -> LocalStore:
 
 def _scan(path: Path) -> tuple[int, str, int] | None:
     """(event lines, id of the last one, size) of one shard; None when unreadable."""
+    read = _scan_read(path)
+    return None if read is None else read[0]
+
+
+def _scan_read(path: Path) -> tuple[tuple[int, str, int], bytes] | None:
+    """`_scan` and the bytes it read, for a caller that asks more of the same shard (`lost`
+    asked `_holds` for each, which read the file again, twice over)."""
     try:
         data = path.read_bytes()
     except OSError:
@@ -104,7 +111,7 @@ def _scan(path: Path) -> tuple[int, str, int] | None:
             row = json.loads(last)
             if isinstance(row, dict) and isinstance(row.get("id"), str):
                 last_id = row["id"]
-    return count, last_id, len(data)
+    return (count, last_id, len(data)), data
 
 
 def _head_ref(root: Any) -> str:
@@ -183,7 +190,20 @@ def _holds(path: Path | None, event_id: str, *, tail: bool = False) -> bool:
         data = _tail_lines(path) if tail else path.read_bytes()
     except OSError:
         return True
-    return re.search(rb'"id"\s*:\s*"' + re.escape(event_id.encode()) + rb'"', data) is not None
+    return _holds_in(data, event_id)
+
+
+def _holds_in(data: bytes, event_id: str) -> bool:
+    """Do these bytes contain ``event_id`` as an `"id"` field? The canonical spelling (no
+    spaces, what `Event.to_json` writes) is a plain substring search, which is orders of
+    magnitude faster than the regex over a whole shard; only when it is absent does the regex
+    allow for other spacing, so the answer is the regex's either way."""
+    if not event_id:
+        return True  # nothing recorded to ask about (as `_holds`)
+    needle = event_id.encode()
+    if b'"id":"' + needle + b'"' in data:
+        return True
+    return re.search(rb'"id"\s*:\s*"' + re.escape(needle) + rb'"', data) is not None
 
 
 #: How long a look that finds a shard SHORT is repeated before it is believed: git rewrites a
@@ -399,17 +419,22 @@ def lost(repo: Any, log: Any) -> list[Lost]:
             return []  # detached HEAD (a bisect, a rebase, a look at a sha): nothing to compare
         for row in _rows_here(marks, ref):
             name = str(row.get("shard", ""))
-            scanned = _scan(present[name]) if name in present else (0, "", 0)
-            if scanned is None:
+            read = _scan_read(present[name]) if name in present else ((0, "", 0), b"")
+            if read is None:
                 continue  # unreadable: the integrity pass names it
-            if name in present and not row.get("shrunk"):
-                scanned = _settled(present[name], row, scanned)  # a read mid-rewrite is no loss
+            scanned, data = read
             seen = str(row.get("last_event_id", ""))
-            if (
-                row.get("shrunk")
-                or scanned[0] < row["count"]
-                or not _holds(present.get(name), seen)
-            ):
+            if name in present and not row.get("shrunk"):
+                # a read mid-rewrite is no loss: only a shard that reads short is looked at again
+                if scanned[0] < row["count"] or not _holds_in(data, seen):
+                    scanned = _settled(present[name], row, scanned)
+                    data = b""
+                    held = _holds(present[name], seen)
+                else:
+                    held = True
+            else:
+                held = _holds(present.get(name), seen)
+            if row.get("shrunk") or scanned[0] < row["count"] or not held:
                 out.append(Lost(name, row["count"], scanned[0], seen))
         return out
     except Exception:

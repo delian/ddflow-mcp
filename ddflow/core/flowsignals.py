@@ -168,22 +168,33 @@ def reviewer_latency_ratio(events: Sequence[Event], now: float) -> float | None:
     return statistics.median(s[2] for s in recent) / usual
 
 
-def _failure_rate(
-    events: Sequence[Event], now: float, window: float, gate: str | None
+#: One passed/failed gate outcome of the log: (outcome, gate, epoch of its timestamp).
+_GateRow = tuple[str, str, float]
+
+
+def _gate_rows(events: Sequence[Event]) -> list[_GateRow]:
+    """The passed and failed gate outcomes of the log, each with its timestamp parsed ONCE.
+    The four log-derived signals each used to walk every event of the log (and parse every
+    outcome's timestamp) for themselves: five passes over a 216k-event log per command."""
+    rows: list[_GateRow] = []
+    for ev in events:
+        out = _OUTCOME_OF.get(ev.kind)
+        if out == "passed" or out == "failed":
+            rows.append((out, _gate(ev), PR.epoch(ev.ts)))
+    return rows
+
+
+def _count_rows(
+    rows: Sequence[_GateRow], now: float, window: float, gate: str | None
 ) -> tuple[int, int]:
     """(passed, failed) outcomes, of ``gate`` or of every gate but the review gates (whose
     failure is a finding, not saturation), in ``(now - window, now]``."""
     passed = failed = 0
-    for ev in events:
-        out = _outcome(ev)
-        if out not in ("passed", "failed"):
-            continue
-        g = _gate(ev)
+    for out, g, at in rows:
         if gate is not None and g != gate:
             continue
         if gate is None and g in PR.REVIEW_GATES:
             continue
-        at = PR.epoch(ev.ts)
         if at <= 0 or at > now or at <= now - window:
             continue
         if out == "failed":
@@ -193,19 +204,24 @@ def _failure_rate(
     return passed, failed
 
 
-def gate_failure_rate(events: Sequence[Event], now: float) -> float | None:
-    passed, failed = _failure_rate(events, now, GATE_WINDOW_S, None)
+def _failure_rate(
+    events: Sequence[Event], now: float, window: float, gate: str | None
+) -> tuple[int, int]:
+    return _count_rows(_gate_rows(events), now, window, gate)
+
+
+def _rate(rows: Sequence[_GateRow], now: float) -> float | None:
+    passed, failed = _count_rows(rows, now, GATE_WINDOW_S, None)
     total = passed + failed
     return failed / total if total >= MIN_GATE_OUTCOMES else None
 
 
-def gate_failure_ratio(events: Sequence[Event], now: float) -> float | None:
-    """The last hour's gate failure rate over the project's rate in the 7 days before it."""
-    passed, failed = _failure_rate(events, now, GATE_WINDOW_S, None)
+def _ratio(rows: Sequence[_GateRow], now: float) -> float | None:
+    passed, failed = _count_rows(rows, now, GATE_WINDOW_S, None)
     if passed + failed < MIN_GATE_OUTCOMES:
         return None
     start = now - GATE_WINDOW_S  # the baseline ends where the recent window begins
-    b_passed, b_failed = _failure_rate(events, start, BASELINE_S, None)
+    b_passed, b_failed = _count_rows(rows, start, BASELINE_S, None)
     if b_passed + b_failed < MIN_BASELINE_GATE_OUTCOMES:
         return None
     # The measured baseline, as it is; a clean one counts as one failure, the smallest rate
@@ -216,10 +232,35 @@ def gate_failure_ratio(events: Sequence[Event], now: float) -> float | None:
     return ratio if failed >= MIN_RECENT_FAILURES else min(ratio, 1.0)
 
 
-def merge_failure_rate(events: Sequence[Event], now: float) -> float | None:
-    passed, failed = _failure_rate(events, now, MERGE_WINDOW_S, MERGE_GATE)
+def _merge_rate(rows: Sequence[_GateRow], now: float) -> float | None:
+    passed, failed = _count_rows(rows, now, MERGE_WINDOW_S, MERGE_GATE)
     total = passed + failed
     return failed / total if total else None
+
+
+def gate_failure_rate(events: Sequence[Event], now: float) -> float | None:
+    return _rate(_gate_rows(events), now)
+
+
+def gate_failure_ratio(events: Sequence[Event], now: float) -> float | None:
+    """The last hour's gate failure rate over the project's rate in the 7 days before it."""
+    return _ratio(_gate_rows(events), now)
+
+
+def merge_failure_rate(events: Sequence[Event], now: float) -> float | None:
+    return _merge_rate(_gate_rows(events), now)
+
+
+def log_signals(events: Sequence[Event], now: float) -> dict[str, float | None]:
+    """The four signals the log itself shows at ``now``, from two passes over it (one for the
+    reviews, one for the gate outcomes) instead of one pass per figure."""
+    rows = _gate_rows(events)
+    return {
+        "reviewer_latency_ratio": reviewer_latency_ratio(events, now),
+        "gate_failure_rate": _rate(rows, now),
+        "gate_failure_ratio": _ratio(rows, now),
+        "merge_failure_rate": _merge_rate(rows, now),
+    }
 
 
 def independent_ready(state: State, cfg: Config, now: float) -> int:
@@ -234,13 +275,14 @@ def independent_ready(state: State, cfg: Config, now: float) -> int:
 
 def compute(events: Sequence[Event], state: State, cfg: Config, now: float) -> Signals:
     evs = list(events)
+    log = log_signals(evs, now)
     return Signals(
-        reviewer_latency_ratio=reviewer_latency_ratio(evs, now),
-        gate_failure_rate=gate_failure_rate(evs, now),
-        merge_failure_rate=merge_failure_rate(evs, now),
+        reviewer_latency_ratio=log["reviewer_latency_ratio"],
+        gate_failure_rate=log["gate_failure_rate"],
+        merge_failure_rate=log["merge_failure_rate"],
         loop_findings=len(PR.detect(evs, state, cfg)),
         independent_ready=independent_ready(state, cfg, now),
-        gate_failure_ratio=gate_failure_ratio(evs, now),
+        gate_failure_ratio=log["gate_failure_ratio"],
     )
 
 

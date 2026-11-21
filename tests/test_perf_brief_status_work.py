@@ -136,3 +136,37 @@ def test_an_append_during_status_does_not_fold_the_log_again(project, monkeypatc
     _run(project, "status")
     assert hit["n"] == 1
     assert folds["folds"] <= 1
+
+
+def test_the_log_signals_parse_each_gate_timestamp_once(monkeypatch):
+    """Four log-derived signals once walked the whole log each and parsed every gate
+    outcome's timestamp for each: counted in timestamp parses, never in seconds."""
+    from datetime import UTC, datetime
+
+    from ddflow.core import progress as PR
+    from ddflow.core.events import Event
+    from ddflow.services import flowstate
+
+    now = 1_800_000_000.0
+    ts = datetime.fromtimestamp(now - 60, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    events = [
+        Event(
+            kind="gate.failed" if i % 3 == 0 else "gate.passed",
+            subject=f"T{i}",
+            data={"gate": "ci"},
+            lamport=i + 1,
+            ts=ts,
+        )
+        for i in range(300)
+    ]
+    seen = {"n": 0}
+    real = PR.epoch
+
+    def counting(value):
+        seen["n"] += 1
+        return real(value)
+
+    monkeypatch.setattr(PR, "epoch", counting)
+    signals = flowstate._log_signals(events, now)
+    assert signals["gate_failure_rate"] == pytest.approx(1 / 3)
+    assert seen["n"] <= len(events)  # was three times that
