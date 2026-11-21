@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
-from ..core.model import State
+from ..core import clock
+from ..core.model import DONE, State
 from . import healthwatch
 from .export import ops
 from .schedule import (
@@ -200,6 +202,65 @@ def due_all(ctx: DueContext) -> list[dict[str, Any]]:
     return due
 
 
+def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:
+    """Phases created on or after `[cadence].unproven_since` that have had ZERO completions
+    in the trailing `[cadence].unproven_window_days` -- an open phase with no task completed
+    under it recently, tagged unproven and carrying a review-by date (created + the window)
+    for the operator. Report only (D-scope-focus-2026-11): nothing is abandoned or merged;
+    the operator reviews the list.
+
+    A completion is a work item under the phase (a task, or a sub-task at any depth) whose
+    `completed_at` falls inside the window. A phase older than the cutoff, one with such a
+    completion, or one already done or abandoned is not listed. A malformed `unproven_since`
+    is not "nothing to review": it reports that the list could not be computed (err toward
+    reporting, the export cadence's rule)."""
+    window = ctx.cfg.cadence.unproven_window_days
+    cutoff = clock.epoch(ctx.cfg.cadence.unproven_since, default=float("inf"))
+    if cutoff == float("inf"):
+        return [
+            {
+                "cadence": "unproven_phase",
+                "since": f"could not parse [cadence].unproven_since = {ctx.cfg.cadence.unproven_since!r}",
+                "every": window,
+                "unit": "a calendar date (YYYY-MM-DD); `ddflow cadence` cannot list unproven phases",
+            }
+        ]
+    now = CLOCK.wall() if ctx.now is None else ctx.now
+    since = now - window * 86400
+    out: list[dict[str, Any]] = []
+    for phase in sorted(ctx.st.phases(), key=lambda p: p.id):
+        if phase.terminal:
+            continue
+        # A phase with no readable `created_at` parses to NaN (no comparison reaches it) and
+        # is skipped; a 0.0 sentinel would skip a phase legitimately created at the Unix epoch.
+        created = clock.epoch(phase.created_at, default=float("nan"))
+        if not created >= cutoff:
+            continue
+        if any(
+            # A DONE task with a missing or unparseable `completed_at` parses to NaN, which
+            # no comparison reaches -- so it is NOT a completion in the window (a 0.0
+            # sentinel would collide with the real epoch when the window spans 1970, and a
+            # future stamp is bounded out by `<= now`).
+            t.state == DONE and since <= clock.epoch(t.completed_at, default=float("nan")) <= now
+            for t in ctx.st.tasks(phase.id)
+        ):
+            continue
+        review_by = created + window * 86400
+        out.append(
+            {
+                "cadence": "unproven_phase",
+                "since": f"{phase.id} (created {clock.fmt_date(phase.created_at)}, "
+                f"review by {clock.iso_at(review_by)[:10]})",
+                "every": window,
+                "unit": "days with no completions",
+                "phase": phase.id,
+                "created": phase.created_at,
+                "review_by": clock.iso_at(review_by),
+            }
+        )
+    return out
+
+
 # The built-ins, in the order `ddflow cadence` has always listed them: the count-based passes
 # (a calendar entry of the same name replaces one), lessons growth, stale exports, then the
 # calendar entries.
@@ -207,4 +268,5 @@ register_due("count", lambda c: count_due(c.st, c.cfg, replaced=set(c.calendar))
 register_due("lessons", lambda c: lessons_cadence(c.st, c.cfg))
 register_due("export", lambda c: export_cadence(c.repo, c.cfg))
 register_due("calendar", lambda c: calendar_due(c.st, c.calendar, c.now))
+register_due("unproven", unproven_phases)
 register_due("health", healthwatch.due)
