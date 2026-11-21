@@ -513,6 +513,28 @@ installed ddflow is told to upgrade its package, a source checkout to merge main
 (`Merge main into this checkout ..., then restart the MCP server (ddflow >= 0.2.0 is needed)
 and retry`). The rest of the message does not change.
 
+**A server older than the code on disk (B57502a8f4d).** An MCP server is a long-lived process:
+it holds the modules it imported at start and imports others lazily later, so after the code on
+disk changed (main moved under a source-checkout server, a package was replaced) with NO version
+change, a lazy import meets a mixed old/new module set (`cannot import name CI_SUITE_SCOPES from
+...`, or an unknown-knob error from a stale config section). The server remembers once at start
+what its package's python files looked like (path, mtime, size; at most 5000 files, about 10 ms,
+never written anywhere) and compares on demand, bounded by the same `[mcp].stale_check_every_s`
+and the success note is switched off by the same `[mcp].on_upgrade = off` as the version check
+above (the answer to a failure costs nothing extra and stays):
+
+* a successful call carries one note, once: `this ddflow MCP server is older than the code on
+  disk: N of its python file(s) changed since it started (...): restart the server`;
+* a call that fails with an import, attribute or unexpected error on such a server is answered
+  `REFUSED: ... the server is stale, not your call and not the project`, flagged
+  `restart_required` and exit 3, instead of `internal error`; it says the call may already have
+  taken effect before it failed, and for `ddflow_merge` that the merge may already have landed
+  (`git log main`, `ddflow show <item>`), so a landed merge is not reported as failed;
+* an argument error (an unknown knob) gets the same note appended.
+
+A server whose code has not changed is not second-guessed: the same errors stay internal errors.
+Fix: reconnect the MCP server in the client (Claude Code: `/mcp`, pick ddflow, Reconnect).
+
 Reads are always allowed. The agent upgrades or asks the user; only if the user insists
 does it rerun with an explicit override: `--allow-older-version --reason "<why>"` on any
 CLI command, or the `allow_older_version` argument (the reason) on any MCP tool. That

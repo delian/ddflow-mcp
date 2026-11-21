@@ -87,6 +87,9 @@ class Server(_Handlers):
         self.kill_pending = False
         self._stale_said = False
         self._stale_checked_at = float("-inf")
+        #: The same, for code changed on disk under this process (`mcp_codeskew`).
+        self._code_said = False
+        self._code_checked_at = float("-inf")
         #: Declared identity for this connection; empty means "use the process
         #: default", which is the backward-compatible single-agent behaviour.
         self.agent = agent
