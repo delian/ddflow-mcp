@@ -106,7 +106,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "regression_test",
                 help="Fix task: the test guarding its bug(s); closes them.",
-                cli_help="for a fix task: the test that now guards the bug(s) it fixes; closes them (as `bug fixed` would) and completes. Repeat for several.",
+                cli_help="for a fix task: the test that now guards the bug(s) it fixes, as a pytest node id (path/to/test_x.py::test_name; a bare file is refused); closes them (as `bug fixed` would) and completes. Repeat for several.",
                 action="append",
                 default=[],
             ),
