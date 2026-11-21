@@ -23,6 +23,11 @@ class LanesConfig:
         86400,
         doc="How far back a lane's last event may be for `ddflow lanes` to list it (a lane holding a live lease is always listed). Older agents are history, not lanes.",
     )
+    ghost_after_s: int = knob(
+        7200,
+        doc="Seconds without any event after which a lane that holds nothing is `gone`: left out of the default `ddflow lanes` table (counted in its footer, `--all` lists it), never offered work and never called `idle-with-ready-work`. A lane holding a lease is never gone. 0 keeps every lane in the window a lane.",
+        check=_whole,
+    )
     stale_after_s: int = knob(
         0,
         doc="Seconds without a heartbeat after which a lane that still holds its lease is reported `stale` instead of `working`. 0 (the default) uses lease.ttl_s, the moment the lease itself is due to lapse.",
@@ -84,7 +89,7 @@ class LanesConfig:
     )
     idle_s: int = knob(
         1800,
-        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags none.",
+        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`; the same silence turns a free lane's `idle-with-ready-work` into plain `idle`. 0 flags none (and puts no age limit on `idle-with-ready-work`).",
         check=_whole,
     )
     coordinator_max_rows: int = knob(

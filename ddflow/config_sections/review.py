@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 #: The shipped generated-class exclusion (the `[review].exclude_globs` default):
 #: generated and pinned content -- lockfiles, golden snapshots, transcripts. `review_exclude`
@@ -104,8 +104,10 @@ class ReviewConfig:
     failover_cooldown_s: int = knob(
         300,
         doc="Seconds a reviewer that was unavailable is skipped (kept in .ddflow/local/reviewer-cooldown.json, so a later gate run skips it too) before it is tried again and returned to its place in the order. It is also the wait before the chain is retried when every reviewer failed.",
+        check=int_at_least(0),
     )
     failover_retries: int = knob(
         1,
         doc="How many times the whole chain is retried, after `failover_cooldown_s`, when every reviewer in it was unavailable (0 = never; each retry waits the cool-down).",
+        check=int_at_least(0),
     )

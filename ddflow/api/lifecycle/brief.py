@@ -18,6 +18,7 @@ from ...core.budget import Budget, approx_tokens
 from ...core.measuring import is_measuring
 from ...infra import fsio
 from ...infra import worktree as W
+from ...infra.log import reads_once
 from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
@@ -412,6 +413,7 @@ def _last_heading_line(text: str, head: str) -> int:
     return at
 
 
+@reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
     *,

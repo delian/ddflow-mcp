@@ -38,6 +38,14 @@ INFRASTRUCTURE: dict[str, int] = {
     # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
     # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
     "ddflow/api/lifecycle/merge.py:merge": 1,
+    # Record verbs with no approval route either. `record ack` is the operator's act alone (the kind
+    # declares it `operator_only`; an agent is refused, over MCP naming the marker): there is no
+    # verb an agent could be approved for, so nothing to digest. `_weakening` only reads the marker
+    # to decide whether an agent's weaker write is FLAGGED for that acknowledgement; it refuses
+    # nothing. `_prepare` limits an agent's safeguard `action` to `[safeguards].agent_actions`.
+    "ddflow/api/records/_verbs.py:record_ack": 1,
+    "ddflow/api/records/_verbs.py:_weakening": 1,
+    "ddflow/api/safeguards.py:_prepare": 1,
     # `output_budget.is_agent` reads the harness marker only to choose the OUTPUT form (bounded
     # for an agent, whole for a person); it refuses nothing and gates no verb.
     "ddflow/services/output_budget.py:apply": 1,
@@ -375,6 +383,11 @@ TERMINAL_ONLY: dict[str, str] = {
     "ddflow/services/auth.py:_person": (
         "T3: minting or ending a credential prints or relies on a secret, and a token that "
         "passed through chat sits in an agent's context and transcript (P-remote.auth)"
+    ),
+    "ddflow/api/records/_verbs.py:record_ack": (
+        "T3: acknowledging an agent's weakening of a record is the operator's own act (the kind "
+        "declares `ack` operator_only); an agent cannot be approved to acknowledge its own "
+        "change, so the refusal names the terminal and there is no chat route"
     ),
 }
 

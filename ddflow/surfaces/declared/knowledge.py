@@ -313,7 +313,7 @@ COMMANDS: tuple[Command, ...] = (
         "gives you the titles; this is a lesson a recall hit or a link cited by id. "
         "Read it before re-learning it.",
         call=lambda repo, a, agent: _api().lesson_show(repo, a["id"]),
-        payload=("id", "lesson", "corrections"),
+        payload="lesson",
         params=(Param("id", help="Lesson id.", cli_help="", positional=True),),
     ),
     Command(
@@ -646,7 +646,7 @@ COMMANDS: tuple[Command, ...] = (
         "you the titles; this is what you read before working against one, and "
         "especially before proposing something it already considered.",
         call=lambda repo, a, agent: _api().decision_show(repo, a["id"]),
-        payload=("decision", "corrections"),
+        payload="decision",
         params=(Param("id", help="Decision id.", cli_help="", positional=True),),
     ),
     Command(

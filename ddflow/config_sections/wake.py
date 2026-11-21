@@ -5,9 +5,16 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
+
+
+def _positive_seconds(v: object) -> str:
+    """The `check=` of a timeout in seconds: a finite number above zero."""
+    ok = isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < math.inf
+    return "" if ok else "must be a finite number of seconds above 0"
 
 
 @declare("wake")
@@ -31,6 +38,7 @@ class WakeConfig:
     command_timeout_s: float = knob(
         30.0,
         doc="The longest the 'command' sink's command may run, in seconds; the run is killed and the wake records `wake.failed` ('timed out'). Its output is redacted and never recorded.",
+        check=_positive_seconds,
     )
     steer: str = knob(
         "",
@@ -39,6 +47,7 @@ class WakeConfig:
     max_payload_chars: int = knob(
         2000,
         doc="A wake payload is cut to this many characters and its redact keys stripped before it leaves the machine, so a wake can never carry unbounded text or a secret. 0 keeps one character of last resort.",
+        check=int_at_least(0),
     )
     subscriptions: dict = knob(
         factory=dict,
