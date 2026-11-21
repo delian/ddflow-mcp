@@ -84,7 +84,8 @@ def _log_part(word: str) -> bool:
     the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
     parts = _parts(word)
     if PROTECTED not in parts:
-        return False
+        # `.ddflow/events/..` climbs out of the log: the directory it names holds the log
+        return PROTECTED in word.split("/")
     after = parts[parts.index(PROTECTED) + 1 :]
     return not after or after[0] == _EVENTS
 
