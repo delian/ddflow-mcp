@@ -228,12 +228,6 @@ def _count_rows(
     return passed, failed
 
 
-def _failure_rate(
-    events: Sequence[Event], now: float, window: float, gate: str | None
-) -> tuple[int, int]:
-    return _count_rows(_gate_rows(events), now, window, gate)
-
-
 def _rate(rows: Sequence[_GateRow], now: float) -> float | None:
     passed, failed = _count_rows(rows, now, GATE_WINDOW_S, None)
     total = passed + failed

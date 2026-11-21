@@ -360,25 +360,6 @@ def branch_tip_aheads(repo: Path | str, base: str) -> dict[str, int]:
     return out
 
 
-def branch_aheads(repo: Path | str, base: str) -> dict[str, int]:
-    """Commits ahead of ``base`` per local branch NAME, one `for-each-ref` (the by-name twin of
-    `branch_tip_aheads`, for a caller that holds branch names, not tips). Empty when git could
-    not answer or has no ``ahead-behind`` atom: the caller then asks per branch."""
-    target = base
-    if base:
-        resolved = run(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-        if resolved.ok:
-            target = resolved.out
-    r = run(repo, "for-each-ref", f"--format=%(refname) %(ahead-behind:{target})", "refs/heads")
-    out: dict[str, int] = {}
-    if r.ok:
-        for line in r.out.splitlines():
-            parts = line.split()
-            if len(parts) == 3 and parts[1].isdigit():  # noqa: PLR2004 -- name ahead behind
-                out[parts[0].removeprefix("refs/heads/")] = int(parts[1])
-    return out
-
-
 def head_commit(path: Path | str) -> str:
     """The HEAD commit of the tree at ``path``; "" when git cannot say."""
     r = run(path, "rev-parse", "--verify", "--quiet", "HEAD")
