@@ -268,27 +268,34 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     return out + _hook_findings(repo, h) + _permission_findings(repo, h)
 
 
+def _doctor_scope(repo: Path, which: str, cfg: Config) -> tuple[list[Harness], list[str]] | str:
+    """The harnesses ``harness_doctor`` looks at and the suspended-harness notes, or an error text."""
+    merged = {h.id: h for h in HR.load_in(repo)}
+    off = HS.suspended_ids(cfg)
+    if which:
+        h = merged.get(which)
+        if h is None:
+            return f"no harness {which!r}; known: {', '.join(merged)}"
+        targets, notes = [h], ([HS.note(which)] if which in off else [])
+    else:
+        adopted = set(AD.adopted_agents(repo))
+        targets, notes = [x for x in merged.values() if x.id in adopted], []
+    stale = HS.doctor_notes(repo, cfg)
+    return targets, notes + [n for n in stale if not which or n.startswith(f"{which}:")]
+
+
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     """Drift for ``which``, or for every agent this project was adopted for.
 
     A SUSPENDED harness (`[harness].suspended`) is not checked for drift: ddflow installs and
     updates nothing for it, so a missing server is not a defect. It is noted instead, with the
     config file an earlier adopt wrote (nothing deletes it)."""
-    merged = {h.id: h for h in HR.load_in(repo)}
     cfg = Config.load(repo)
+    scope = _doctor_scope(repo, which, cfg)
+    if isinstance(scope, str):
+        return O.failed("harness_doctor", scope)
+    targets, notes = scope
     off = HS.suspended_ids(cfg)
-    if which:
-        h = merged.get(which)
-        if h is None:
-            return O.failed("harness_doctor", f"no harness {which!r}; known: {', '.join(merged)}")
-        targets = [h]
-        notes = [HS.note(which)] if which in off else []
-    else:
-        adopted = set(AD.adopted_agents(repo))
-        targets = [x for x in merged.values() if x.id in adopted]
-        notes = []
-    stale = HS.doctor_notes(repo, cfg)
-    notes += [n for n in stale if not which or n.startswith(f"{which}:")]
     checked = [t for t in targets if t.id not in off]
     found = [f for h in checked for f in _findings(repo, h)]
     unchecked = [h.id for h in checked if PERM.verify(repo, h).state == "unverified"]
@@ -298,8 +305,7 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     note_text = "".join(f"\nnote: {n}" for n in notes)
     if not found:
         msg = f"{len(checked)} harness(es) checked: nothing is broken"
-        msg += f"; {perm_note}" if perm_note else ""
-        msg += note_text
+        msg += (f"; {perm_note}" if perm_note else "") + note_text
         return O.ok(
             "harness_doctor",
             findings=[],
