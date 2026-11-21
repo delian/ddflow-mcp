@@ -1,3 +1,6 @@
+# SUSPENDED (operator, 2026-11-14, D-zcode-support-suspended-2026-11-14): this descriptor is
+# kept whole, but `[harness].suspended` lists "glm" by default, so adopt, setup and onboard
+# neither offer nor write it. Resume: `ddflow harness resume glm`.
 id = "glm"
 rank = 9
 family = "zcode"

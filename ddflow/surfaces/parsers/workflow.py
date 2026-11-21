@@ -79,6 +79,13 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
         "--run", action="store_true", help="the operator consents: run `<binary> --version`"
     )
     hxp.set_defaults(fn=cmd_harness)
+    for verb, what in (
+        ("suspend", "stop offering and writing"),
+        ("resume", "offer and write again"),
+    ):
+        hxv = hx_s.add_parser(verb, help=f"{what} an agent: [harness].suspended")
+        hxv.add_argument("id", help="the agent's descriptor id")
+        hxv.set_defaults(fn=cmd_harness)
     hxr = hx_s.add_parser(
         "record",
         help="live payload fixtures: what is recorded, --prepare a scratch project, or take --from",
