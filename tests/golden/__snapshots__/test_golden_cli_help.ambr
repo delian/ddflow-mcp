@@ -3867,6 +3867,22 @@
   
   '''
 # ---
+# name: test_help[ddflow verify-filed]
+  '''
+  usage: ddflow verify-filed [-h] [--manifest MANIFEST] [--kind KIND] [--phase PHASE] [--tag TAG] [ids ...]
+  
+  positional arguments:
+    ids                  record ids that must exist
+  
+  options:
+    -h, --help           show this help message and exit
+    --manifest MANIFEST  a TOML or JSON file of expected records ([defaults] and [[record]])
+    --kind KIND          With ids: the kind each must be.
+    --phase PHASE        With ids: the phase each must be under.
+    --tag TAG            with ids: a tag each must carry (repeatable)
+  
+  '''
+# ---
 # name: test_help[ddflow verify]
   '''
   usage: ddflow verify [-h] [--all] [--phase PHASE] [--limit LIMIT] [--file-bugs] [--reopen] [--reason REASON] [--force] [--pack] [--judge] [--shas] [id]
@@ -4096,13 +4112,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4259,6 +4275,8 @@
                           globs cross
       sync                merge the item's recorded base into its branch when that is safe; --check
                           only measures
+      verify-filed        check what a report says was filed: ids or a manifest (kind, phase, needs,
+                          tags) against the state; OK, MISSING or WRONG each
       watch               wait for a job, a file line, a process or a gate, renewing your leases;
                           exit 2 = not yet (resume with the token)
       waves               print the dependency waves; --stamp writes the derived wave:N tags,
@@ -4521,6 +4539,7 @@
     'ddflow update',
     'ddflow upgrade',
     'ddflow verify',
+    'ddflow verify-filed',
     'ddflow version',
     'ddflow version cut',
     'ddflow version lint',
