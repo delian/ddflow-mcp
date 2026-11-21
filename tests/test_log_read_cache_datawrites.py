@@ -16,6 +16,8 @@ import ast
 import pytest
 from log_cache_support import _cold_cache, _no_version_stamp, _pkg_py_files  # noqa: F401
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 # -- the invariant the cache rests on ------------------------------------------------
 
 

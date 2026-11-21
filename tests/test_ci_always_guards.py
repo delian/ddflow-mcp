@@ -38,7 +38,7 @@ ALWAYS = True
 _ROOT = r"(?:\b(?:PKG|PACKAGE|ROOT)|Path\((?:PKG|PACKAGE|ROOT)\)|\(\w+ / \"ddflow\"\))"
 SCANS_THE_PACKAGE = re.compile(
     rf"{_ROOT}\.(?:rglob\(\s*[\"']\*\.py[\"']|glob\(\s*[\"']\*\*/\*\.py[\"'])"
-    rf"|\bos\.walk\(\s*{_ROOT}"
+    rf"|\bos\.walk\(\s*{_ROOT}|\b_pkg_py_files\("  # log_cache_support's package walk
 )
 
 #: scanners that stay out of the always set, each with its reason
