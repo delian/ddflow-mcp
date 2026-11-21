@@ -402,7 +402,7 @@ items, `complete` prints a `PASSED ON REFUTATION:` line for each (`refuted_passe
 `refuted=true`) lists every one for the operator to spot-check; `--since <ISO date or timestamp>` (MCP `since`) keeps the ones recorded at or after it (refused without `--refuted`). Without `--refuted`, `gate
 list` lists the gates the project defines. A gate whose findings were ALL confirmed (and fixed), none refuted, is recorded `passed` too but is not flagged: `gate status` shows `-- findings fixed` and `gate list --refuted` leaves it out; a mix of refuted and confirmed is flagged with both counts. A finding still without a verdict holds the gate where it is,
 and the triage output says so: settle it, or ask the operator for one more round
-(`--force --reason`, theirs to grant). With `review.max_rounds = 0` (no budget) a gate is
+(`--force --reason`, theirs to grant). A round past the cap that re-raises findings which already carry a verdict (triage carries over by digest) leaves the gate `failed` with 0 untriaged and no triage after it: the review output and the `merge`/`complete` refusal then say so, and one `review triage` of any finding settles the gate from the verdicts on record, with no further forced round (a moved tree or a finding without a verdict still holds it, and the triage names it). With `review.max_rounds = 0` (no budget) a gate is
 never passed this way; a re-review settles it.
 
 A *full* round is any review that can cover the item's whole diff. What is not one is

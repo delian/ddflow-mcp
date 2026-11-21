@@ -102,6 +102,24 @@ queue's line; `ddflow ci log [item]` lists the newest. The merge queue keeps its
 - a prompt: "keep the full output of every ci run" -- ask the agent to set `ci.keep_log` to `always`;
   "show me the log of the last failed ci run of T1" -- ask it to run `ddflow ci log T1` and read the file it names.
 
+### One whole-suite run settles the merged items its tree holds
+
+An agent cannot type a pass of a command gate, so a whole suite run on a tree that already holds
+N merged items used to settle none of them: each ran its own. `ddflow gate run <merged item>
+unit_tests` now looks in the log for another item's recorded `unit_tests` run that ddflow can
+VERIFY: passed, measured by `gate run` (the digest of the command it ran equals this gate's
+command), the whole suite (`scope` full), exit 0, a pytest summary with passes and no failure, a
+clean tree, and the item's merged commit an ancestor of that tree's commit. The item is then
+recorded `passed` with scope `covered` and the run it relied on (`covered_by`, `covering_item`,
+`covering_tree_sha`, `covering_output_digest`, `merged_sha`) and no suite starts. A run that
+fails any check covers nothing; nobody's word is an input. `ci.covering_run_max` bounds how many
+runs are examined, newest first (default 20, at most 500; 0 turns it off).
+
+- the file: `[ci]` `covering_run_max = 20` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
+- the CLI: `ddflow config --set ci.covering_run_max 50`; per run, `DDFLOW_CI_COVERING_RUN_MAX=50`; the settling itself is `ddflow gate run <item> unit_tests`;
+- MCP: `ddflow_configure` with `toml: '[ci]\ncovering_run_max = 50'` and `ddflow_gate` with `action: "run"` (existing tools, no new one);
+- a prompt: "settle the merged items this suite run covers" -- ask the agent to run `ddflow gate run <item> unit_tests` for each; "stop looking for covering runs" -- ask it to set `ci.covering_run_max` to `0`.
+
 ### The README and these guides are managed documents
 
 `README.md` and `docs/guide/*.md` are registered as evergreen document types (the contract the docs check validates, not a lock

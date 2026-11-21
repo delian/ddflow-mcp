@@ -27,6 +27,10 @@ class Clock(Protocol):
     def wall(self) -> float:
         """Seconds since the epoch (may jump)."""
 
+    def wall_ns(self) -> int:
+        """`wall()` in whole nanoseconds since the epoch (`time.time_ns`): the unit a file's
+        `st_mtime_ns` is in, kept exact where a float of seconds would round."""
+
     def monotonic(self) -> float:
         """A steady, never-decreasing counter in seconds; only differences mean anything."""
 
@@ -42,6 +46,9 @@ class SystemClock:
 
     def wall(self) -> float:
         return time.time()
+
+    def wall_ns(self) -> int:
+        return time.time_ns()
 
     def monotonic(self) -> float:
         return time.monotonic()

@@ -205,5 +205,5 @@ def test_one_unreadable_file_does_not_drop_its_siblings(tmp_path: Path, monkeypa
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr(CS.os, "scandir", _Entries)
+    monkeypatch.setattr(os, "scandir", _Entries)
     assert sorted(CS.scan(tmp_path)) == ["b.py", "c.py"]

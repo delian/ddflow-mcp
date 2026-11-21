@@ -377,6 +377,18 @@ def _gates(
     return Claim("gates", OK, f"{len(gates)} gate(s) recorded, none blocking")
 
 
+def _owed_note(claim: Claim, owed: Sequence[str]) -> Claim:
+    """The failing gates claim, naming the follow-up that owes the re-run (B909b7e2666)."""
+    if not owed or claim.status != FAIL or "required gate(s) not passed" not in claim.detail:
+        return claim
+    return Claim(
+        claim.id,
+        claim.status,
+        f"{claim.detail}; re-run owed by {_trim(list(owed))}: re-record the gate non-skipped "
+        f"to settle it, or `ddflow abandon <follow-up>` to waive it",
+    )
+
+
 def _survives(led: dict[str, Any], tracked: set[str] | None) -> Claim:
     files = led["done"]["files"]
     if not led["done"]["files_known"] or tracked is None:
@@ -455,7 +467,10 @@ def check(
         _landed(repo, cfg, led),
         _declared(repo, led, tracked),
         _tests(led, tracked),
-        _gates(cfg, led, pipeline, _accepted(st, item_id, pipeline, cfg)),
+        _owed_note(
+            _gates(cfg, led, pipeline, _accepted(st, item_id, pipeline, cfg)),
+            [f.id for f in G.owed_for(st, cfg, item_id)],
+        ),
         _survives(led, tracked),
     ]
     if reg := _regression(st, item_id, tracked, cfg):

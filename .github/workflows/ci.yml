@@ -33,31 +33,31 @@ jobs:
       # managed standalone builds, installed below, are ever used.
       UV_PYTHON_PREFERENCE: only-managed
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Install the matrix Python (uv-managed)
         run: uv python install ${{ matrix.python }}
       - name: Lint
         run: |
-          uv run --python ${{ matrix.python }} ruff check .
-          uv run --python ${{ matrix.python }} ruff format --check .
+          uv run --locked --python ${{ matrix.python }} ruff check .
+          uv run --locked --python ${{ matrix.python }} ruff format --check .
       - name: Unit and integration tests
-        run: uv run --python ${{ matrix.python }} pytest tests/ -q --timeout=420 -n auto
+        run: uv run --locked --python ${{ matrix.python }} pytest tests/ -q --timeout=420 -n auto
 
   quality:
     # Fast gates, separate from `tests` so a lint failure and a behaviour failure are
     # distinguishable at a glance. Nothing here needs the suite to have passed.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0 # gitleaks needs history to scan it
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
 
       - name: Lint and format
         run: |
-          uv run ruff check .
-          uv run ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
 
       - name: Build — the wheel must exist, install, run, and carry its templates
         # The same script the pre-push hook runs (.pre-commit-config.yaml), so a push that
@@ -68,7 +68,7 @@ jobs:
         # This project has already shipped a live API key in a committed config once.
         # A secret in git is a leaked secret: rotating is the only remedy, so the check
         # that matters is the one that runs before the push, every time.
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # `.gitleaks.toml` allowlists the fixture credentials ddflow's own redaction
@@ -85,16 +85,19 @@ jobs:
         # `bandit` over the package only. Tests are excluded deliberately: they use
         # `subprocess` and temporary paths constantly and by design, and a scanner that
         # cries wolf on every fixture is a scanner nobody reads.
-        run: uv run --no-project --with bandit bandit -q -r ddflow/ -ll
+        run: uv run --no-project --with bandit==1.9.4 bandit -q -r ddflow/ -ll
+
+      - name: Lockfile — uv.lock must match pyproject.toml
+        run: uv lock --check
 
       - name: Dependency audit
         # The runtime-dependency ALLOWLIST gates (scripts/ci/deps-allowlist.py, shared with
-        # the pre-push hook; why it exists is in its docstring). NOTE the pip-audit line is
-        # ADVISORY: `|| echo` makes a known vulnerability a warning, never a failure.
+        # the pre-push hook; why it exists is in its docstring). pip-audit BLOCKS: a known
+        # vulnerability in the locked runtime set fails the job (it was advisory, `|| echo`).
+        # The export is a separate step so its own failure fails the job too.
         run: |
-          uv run --no-project --with pip-audit pip-audit --strict --progress-spinner off -r <(
-            uv export --no-hashes --no-emit-project 2>/dev/null || true
-          ) || echo "::warning::pip-audit reported findings — see log"
+          uv export --locked --no-dev --no-hashes --no-emit-project > "$RUNNER_TEMP/requirements.txt"
+          uv run --no-project --with pip-audit==2.10.1 pip-audit --strict --progress-spinner off -r "$RUNNER_TEMP/requirements.txt"
           uv run --no-project python scripts/ci/deps-allowlist.py
 
   codeql:
@@ -105,12 +108,12 @@ jobs:
       security-events: write
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: github/codeql-action/init@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           languages: python
           queries: security-and-quality
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
 
   compat:
     # The compatibility matrix (D-compat): every released ddflow read against today's data
@@ -118,17 +121,17 @@ jobs:
     # commit, so the whole history is checked out; slow, hence its own job.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Configure git
         run: |
           git config --global user.email "ci@example.com"
           git config --global user.name "ddflow ci"
           git config --global init.defaultBranch main
       - name: Compatibility matrix
-        run: uv run pytest tests/compat -m slow -q --timeout=1800
+        run: uv run --locked pytest tests/compat -m slow -q --timeout=1800
 
   mcp-protocol:
     # Protocol checks with no LLM: the raw-client revision tests (no node) and the MCP inspector
@@ -136,12 +139,12 @@ jobs:
     # The conformance runner reports `unavailable` until ddflow has an HTTP transport.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Protocol revisions over stdio
-        run: uv run pytest tests/compat/mcp tests/test_mcp_inspector.py -q --timeout=1800
+        run: uv run --locked pytest tests/compat/mcp tests/test_mcp_inspector.py -q --timeout=1800
       - name: MCP inspector CLI
-        run: uv run python scripts/ci/mcp-conformance run --fetch
+        run: uv run --locked python scripts/ci/mcp-conformance run --fetch
 
   scenarios:
     # Separate job, not a step: a scenario failure and a unit failure want different
@@ -149,8 +152,8 @@ jobs:
     # one's feedback.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Configure git
         # The scenarios create real worktrees and real commits; git refuses without an
         # identity, and the failure reads as a scenario bug rather than a setup one.
@@ -160,7 +163,7 @@ jobs:
           git config --global init.defaultBranch main
       - name: End-to-end scenarios
         # `-m slow` overrides the `not slow` in addopts (pytest takes the last -m).
-        run: uv run pytest tests/test_scenarios.py -m slow -q --timeout=1800
+        run: uv run --locked pytest tests/test_scenarios.py -m slow -q --timeout=1800
 
       - name: Concurrency and load
         # Separate step, and it runs even if the scenarios failed: a deadlock under
@@ -175,4 +178,4 @@ jobs:
         env:
           DDFLOW_WRITE_LATENCY_BUDGET_S: "6.0"
           DDFLOW_GROWTH_TOLERANCE: "8.0"
-        run: uv run pytest tests/test_mcp_load.py -m slow -q --timeout=1800
+        run: uv run --locked pytest tests/test_mcp_load.py -m slow -q --timeout=1800
