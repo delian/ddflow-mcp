@@ -165,7 +165,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.api.reporting.views",
         "ddflow.api.reporting.vigil",
         "ddflow.api.review.gate",
-        "ddflow.api.review.run",
         "ddflow.api.surf_mcp",
         "ddflow.api.watch",
         "ddflow.api.workflow_state",
@@ -204,7 +203,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.bisect",
         "ddflow.services.branchsync",
         "ddflow.services.changes",
-        "ddflow.services.ci.runner",
         "ddflow.services.ci.scratch",
         "ddflow.services.cleanup.actions",
         "ddflow.services.cleanup.dispose",
@@ -331,7 +329,12 @@ def test_default_scan_reports_every_family():
 
 def test_violations_are_importers_outside_the_home():
     reports = _families(A.scan(ROOT))
-    assert reports["subprocess"].home == ("ddflow.adapters.proc", "ddflow.adapters.proc_server")
+    assert reports["subprocess"].home == (
+        "ddflow.adapters.proc",
+        "ddflow.adapters.proc_server",
+        "ddflow.mcpshim.child",  # the stdlib-only shim's permanent homes
+        "ddflow.mcpshim.wire",
+    )
     assert reports["subprocess"].violations == ()
     assert reports["fsio"].home == ("ddflow.adapters.fsio",)
     assert reports["hashlib"].home == ("ddflow.adapters.digest",)

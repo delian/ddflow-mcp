@@ -146,7 +146,7 @@ for different reasons so you can tell at a glance which:
 
 | Job | Checks |
 |---|---|
-| **quality** | `ruff check` + `format --check`; the wheel **installs into a clean venv, runs, and carries its templates**; `gitleaks` over full history; `bandit` over the package; a dependency audit that also asserts every runtime dependency is on an explicit allowlist (today: Jinja2, tomlkit) |
+| **quality** | `ruff check` + `format --check`; the wheel **installs into a clean venv, runs, and carries its templates**; `gitleaks` over full history; `bandit` over the package; a dependency audit that also asserts every runtime dependency is on an explicit allowlist (today: Jinja2, tomlkit, PyYAML) |
 | **tests** | The suite on Python 3.11 and 3.13 — the floor and the current release, because a version-specific break is a break for somebody |
 | **codeql** | GitHub's `security-and-quality` queries, landing in the Security tab rather than a log |
 | **scenarios** | The slow end-to-end runs, and the concurrency/load suite, each as its own step with `if: always()` |

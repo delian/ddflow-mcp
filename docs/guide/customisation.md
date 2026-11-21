@@ -91,7 +91,7 @@ skip. A broken override **says so in the instruction block itself** instead of f
 back to the default: this is the one surface where nobody would ever notice their edit
 was not live.
 
-Templates render with **Jinja2**, one of ddflow's two runtime dependencies (the other, **tomlkit**,
+Templates render with **Jinja2**, one of ddflow's runtime dependencies (**tomlkit**,
 writes `ddflow config --set` and the other config edits in place, keeping comments, blank lines and
 key order; every TOML value ddflow writes goes through the one writer in `infra/tomlcfg.py`), and with a
 strict standard-library renderer when it is absent — a stripped deployment with no

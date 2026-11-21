@@ -34,9 +34,21 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _cfg(source: str = "recorded", measure: str = "off", keep: int = 14) -> SimpleNamespace:
+def _cfg(
+    source: str = "recorded",
+    measure: str = "off",
+    keep: int = 14,
+    max_behind: int = 0,
+    single_flight: str = "on",
+) -> SimpleNamespace:
     return SimpleNamespace(
-        baseline=SimpleNamespace(source=source, measure=measure, keep=keep),
+        baseline=SimpleNamespace(
+            source=source,
+            measure=measure,
+            keep=keep,
+            max_behind=max_behind,
+            single_flight=single_flight,
+        ),
         gates=SimpleNamespace(
             baseline_cache_ttl_s=0,
             baseline_red_auto="off",
@@ -228,7 +240,9 @@ def test_one_detached_run_records_a_sha_once(repo, monkeypatch) -> None:
 def test_a_miss_starts_the_measure_when_auto_and_never_when_off(repo, lagging, monkeypatch) -> None:
     fork, _tip, tree = lagging
     started: list = []
-    monkeypatch.setattr(BW, "start_measure", lambda r, s, c, k: started.append(s) or {"state": "x"})
+    monkeypatch.setattr(
+        BW, "start_measure", lambda r, s, c, k, **kw: started.append(s) or {"state": "x"}
+    )
 
     def fails(g, where=None):
         return "failed", {"exit": 1, "summary": ["1 failed"], "failed_tests": [A]}
@@ -428,3 +442,120 @@ def test_a_new_failure_that_is_flaky_on_the_base_says_so(repo, lagging, monkeypa
         repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, _never_run, False, tree
     )
     assert outcome == "failed" and "recorded flaky" in why and B in why, why
+
+
+@pytest.fixture
+def history(repo: Path):
+    """``(shas, tip)``: ``shas[0]`` is the oldest of five commits on main, the tip is HEAD."""
+    shas = [_git(repo, "rev-parse", "HEAD")]
+    for n in range(4):
+        (repo / f"f{n}.txt").write_text(str(n))
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", f"c{n}")
+        shas.append(_git(repo, "rev-parse", "HEAD"))
+    return shas
+
+
+def test_two_shas_start_one_measurement_not_two(repo, history, monkeypatch) -> None:
+    """B2520186988: a measurement alive for one sha holds back the next sha's (single flight)."""
+    import os
+
+    launched: list[str] = []
+    monkeypatch.setattr(
+        BW.jobs, "launch", lambda command, cwd, log: launched.append(command) or os.getpid()
+    )
+    first = BW.start_measure(repo, history[2], CMD, 14)
+    second = BW.start_measure(repo, history[4], CMD, 14)
+    assert first["state"] == "started" and second["state"] == "running", (first, second)
+    assert len(launched) == 1
+    assert second["sha"] == history[2]
+    BW.marker(repo, history[2], CMD).write_text('{"pid": 2147483646}')  # that run died
+    third = BW.start_measure(repo, history[4], CMD, 14)
+    assert third["state"] == "started" and len(launched) == 2, third  # a dead one is cleared
+    off = BW.start_measure(repo, history[3], CMD, 14, single=False)
+    assert off["state"] == "started" and len(launched) == 3, off  # the knob lifts the limit
+
+
+def test_an_ancestors_recorded_baseline_answers_a_sha_with_none(repo, history) -> None:
+    ancestor, sha = history[1], history[4]
+    _record(repo, ancestor, {A: TEXT})
+    got = _compare(repo, _cfg(max_behind=150), repo, [A])
+    assert got["red"] is True and got["recorded"] is True, got
+    assert got["base_sha"] == sha
+    assert got["baseline_from"] == {"sha": ancestor, "behind": 3}, got
+    # red now and green at the ancestor is NEW: it still fails
+    new = _compare(repo, _cfg(max_behind=150), repo, [A, B])
+    assert new["red"] is False and new["still_failing"] == [A], new
+    assert new["baseline_from"]["behind"] == 3
+
+
+def test_an_ancestor_beyond_the_cap_or_off_the_branch_is_not_read(repo, history) -> None:
+    _record(repo, history[1], {A: TEXT})
+    capped = _compare(repo, _cfg(max_behind=2), repo, [A], run=_unmeasured)
+    assert capped["recorded"] is False and "baseline_from" not in capped, capped
+    off = _compare(repo, _cfg(max_behind=0), repo, [A], run=_unmeasured)
+    assert off["recorded"] is False
+    # a side branch's record is no ancestor of the tip
+    _git(repo, "checkout", "-q", "-b", "side", history[1])
+    (repo / "s.txt").write_text("s")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side")
+    side = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _record(repo, side, {A: TEXT})
+    BS._path(repo, history[1], CMD).unlink()
+    _record(repo, history[1], {A: TEXT}, now=1.0)  # expired
+    got = _compare(repo, _cfg(max_behind=150), repo, [A], run=_unmeasured)
+    assert got["recorded"] is False, got
+
+
+def _unmeasured(g, where=None):
+    return "failed", {"exit": 1, "summary": ["1 failed"], "failed_tests": [A]}
+
+
+def test_the_newest_ancestor_record_wins_and_the_exact_sha_wins_over_both(repo, history) -> None:
+    _record(repo, history[0], {})
+    _record(repo, history[2], {A: TEXT})
+    got = _compare(repo, _cfg(max_behind=150), repo, [A])
+    assert got["baseline_from"] == {"sha": history[2], "behind": 2}, got
+    _record(repo, history[4], {})
+    exact = _compare(repo, _cfg(max_behind=150), repo, [A], run=_unmeasured)
+    assert "baseline_from" not in exact and exact["base_sha"] == history[4]
+
+
+def test_an_obsolete_sha_is_not_measured_and_an_ancestor_answer_starts_nothing(
+    repo, history, monkeypatch
+) -> None:
+    started: list = []
+    monkeypatch.setattr(BW, "start_measure", lambda r, s, c, k, **kw: started.append(s) or {})
+    cfg = _cfg(measure="auto", max_behind=2)
+    tree = repo
+    _git(repo, "checkout", "-q", "-b", "feat", history[1])
+    out = _compare(repo, cfg, tree, [A], run=_unmeasured)  # unit_tests: fork is 3 behind main
+    assert started == [] and out["measure"]["state"] == "obsolete", out
+    assert out["measure"]["behind"] == 3
+    _git(repo, "checkout", "-q", "main")
+    _record(repo, history[3], {A: TEXT})
+    got = _compare(repo, _cfg(measure="auto", max_behind=150), repo, [A])
+    assert started == [] and "measure" not in got, got
+
+
+def test_the_new_knobs_are_declared_with_safe_defaults() -> None:
+    from ddflow.config import Config
+
+    cfg = Config.load(env={})
+    assert (cfg.baseline.max_behind, cfg.baseline.single_flight) == (150, "on")
+
+
+def test_a_live_run_of_the_same_sha_under_another_command_also_holds_the_flight(
+    repo, history, monkeypatch
+) -> None:
+    import os
+
+    launched: list[str] = []
+    monkeypatch.setattr(
+        BW.jobs, "launch", lambda command, cwd, log: launched.append(command) or os.getpid()
+    )
+    assert BW.start_measure(repo, history[2], "other-cmd", 14)["state"] == "started"
+    assert BW.start_measure(repo, history[2], CMD, 14)["state"] == "running"
+    assert len(launched) == 1

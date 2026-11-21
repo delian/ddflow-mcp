@@ -18,7 +18,7 @@ from typing import Any
 from . import kindrules as KR
 
 _FIELD_KEYS = {"name", "type", "help", "required", "choices", "default"}
-_LISTS = ("text", "columns", "filters", "verbs", "aliases", "applies")
+_LISTS = ("text", "columns", "filters", "verbs", "aliases", "applies", "operator_only")
 _BOOLS = ("search", "recall", "resource", "surfaced")
 _STRINGS = ("recall_hint", "declined_other")
 _KEYS = {
@@ -26,7 +26,7 @@ _KEYS = {
     "feed", "lifecycle", "link", "validator", "sources", "render", "stamp", *_LISTS, *_BOOLS, *_STRINGS,
 }  # fmt: skip
 #: Keys that are code, not data: a kind that needs one is written in Python.
-CODE_KEYS = ("ops", "weakening")
+CODE_KEYS = ("ops", "weakening", "readonly")
 
 
 class KindDataError(ValueError):

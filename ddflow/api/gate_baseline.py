@@ -33,6 +33,8 @@ def apply(  # noqa: PLR0913, PLR0917
     result, why = PF.apply(repo, cfg, it, gate, gdef, result, ev, rerun)
     if result != "failed":
         return result, why
+    if note := _split_note(ev):
+        return result, (why + "; " if why else "") + note
     # After a rerun the tests in doubt are the ones that failed ALONE, not the whole listing.
     seen = (
         {
@@ -70,6 +72,8 @@ def apply(  # noqa: PLR0913, PLR0917
     found["bug"] = bug
     found["auto"] = BL.auto_decision(cfg, cwd or repo, base, ids, found, TSC.limits(cfg))
     reason = BR.reason_text(ids, bug)
+    if note := BW.from_text(found):
+        reason = f"{reason} ({note})"
     if not bug:
         not_filed = found.get("not_filed")
         if not_filed:
@@ -77,6 +81,15 @@ def apply(  # noqa: PLR0913, PLR0917
     if why:
         ev["reason"] = reason  # the headline names the base, not the superseded "NOT a pass"
     return "partial", reason
+
+
+def _split_note(ev: dict[str, Any]) -> str:
+    """Notes ``baseline_split`` in ``ev`` and returns its sentence when a non-test check failed
+    beside the tests: a lint failure is nobody's baseline, so the gate stays failed and names it."""
+    split = BL.check_split(ev.get("checks_failed") or [], len(ev.get("failed_tests") or []))
+    if split:
+        ev["baseline_split"] = split
+    return split.get("note", "")
 
 
 def _not_red(
@@ -112,7 +125,11 @@ def _not_red(
 def _stale(found: dict[str, Any], base: str) -> str:
     """``; <note>`` for the facts the record adds to a new failure: ids recorded flaky on the base,
     and the exact next call for a branch that lags ``base``; "" for neither."""
-    texts = [t for t in (BW.flaky_text(found, base), BW.stale_text(found, base)) if t]
+    texts = [
+        t
+        for t in (BW.flaky_text(found, base), BW.stale_text(found, base), BW.from_text(found))
+        if t
+    ]
     return "".join(f"; {t}" for t in texts)
 
 

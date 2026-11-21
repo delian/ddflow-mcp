@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/smoke.py:_GIT_TIMEOUT_S" = "timeout of the one read-only git call that names the changed files; a safety bound on a local process, not a workload setting"

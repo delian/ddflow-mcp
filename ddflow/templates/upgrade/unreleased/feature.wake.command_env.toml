@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "wake.command"
+why = "The [wake].command sink pasted shell-quoted values into a line run with shell=True, so a payload could break out of a template that wrapped a placeholder in quotes and run as a command (Bb3db52beba, bandit B602). The values now reach the command as the environment variables DDFLOW_WAKE_TARGET, DDFLOW_WAKE_REASON and DDFLOW_WAKE_PAYLOAD and never pass through the shell's parser."
+effect = "Nothing to change: templates keep working, with a placeholder bare or inside single or double quotes; a command may also read the DDFLOW_WAKE_* variables itself."
+impact = "additive"

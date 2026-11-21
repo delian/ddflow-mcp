@@ -28,3 +28,6 @@ A `.devin/mcp_config.local.json` sibling exists for secrets and is gitignored; d
 writes neither secrets nor that file. **Whether this project file also applies to cloud
 Devin sessions is not documented** — the docs describe it under the CLI — so treat the
 cloud side as the manual step and add the server in its settings too.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

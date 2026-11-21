@@ -23,6 +23,11 @@ class LanesConfig:
         86400,
         doc="How far back a lane's last event may be for `ddflow lanes` to list it (a lane holding a live lease is always listed). Older agents are history, not lanes.",
     )
+    ghost_after_s: int = knob(
+        7200,
+        doc="Seconds without any event after which a lane that holds nothing is `gone`: left out of the default `ddflow lanes` table (counted in its footer, `--all` lists it), never offered work and never called `idle-with-ready-work`. A lane holding a lease is never gone. 0 keeps every lane in the window a lane.",
+        check=_whole,
+    )
     stale_after_s: int = knob(
         0,
         doc="Seconds without a heartbeat after which a lane that still holds its lease is reported `stale` instead of `working`. 0 (the default) uses lease.ttl_s, the moment the lease itself is due to lapse.",
@@ -61,6 +66,19 @@ class LanesConfig:
         doc="Characters of a stop reason `ddflow lanes fleet` keeps and prints (made safe to print first). 0 prints none. The cut is for display only: failure patterns match the whole recorded reason.",
         check=_whole,
     )
+    end_record: bool = knob(
+        True,
+        doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    end_model_patterns: list[str] = knob(
+        factory=lambda: [
+            r"\b404\b",
+            r"model.{0,40}(not found|unavailable|does not exist|no longer)",
+            r"unknown model",
+        ],
+        doc="Case-insensitive regular expressions: a lane's `error` event whose message matches one ends the run as class `model_unavailable` (the model or route is gone, so retry another family) when the exit code and limit say nothing more specific. A pattern that does not compile is skipped.",
+    )
     watch_interval_s: int = knob(
         5,
         doc="Seconds between redraws of `ddflow lanes --watch` when the log has not changed; a change in the log redraws at once. The watch only reads the log: it starts no daemon and spawns nothing.",
@@ -71,7 +89,7 @@ class LanesConfig:
     )
     idle_s: int = knob(
         1800,
-        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags none.",
+        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`; the same silence turns a free lane's `idle-with-ready-work` into plain `idle`. 0 flags none (and puts no age limit on `idle-with-ready-work`).",
         check=_whole,
     )
     coordinator_max_rows: int = knob(

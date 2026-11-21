@@ -7,6 +7,7 @@ import sys
 from ...api.harness import harness_view
 from ...api.harness_record import harness_record
 from ...api.model_cmds import model_show
+from ...api.model_view import model_list, model_resolve
 from ..context import FAIL, OK, Ctx
 
 
@@ -55,3 +56,19 @@ def cmd_model(a, c: Ctx) -> int:
         return FAIL
     c.out(out.data["message"], out.body(tuple(k for k in out.data if k != "message")))
     return OK
+
+
+def _model_view(out, c: Ctx) -> int:
+    if out.exit == FAIL:
+        print(out.reason, file=sys.stderr)
+        return FAIL
+    c.out(out.data["message"], out.body(tuple(k for k in out.data if k != "message")))
+    return OK
+
+
+def cmd_model_list(a, c: Ctx) -> int:
+    return _model_view(model_list(c.repo, a.family), c)
+
+
+def cmd_model_resolve(a, c: Ctx) -> int:
+    return _model_view(model_resolve(c.repo, a.harness, a.route, a.model), c)

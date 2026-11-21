@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "inflight.enabled"
+new = 'true'
+why = "SEG-inflight-registry: a later identical ci or unit_tests request waits for the running one and shares its result."
+impact = "additive"

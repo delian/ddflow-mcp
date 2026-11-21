@@ -164,7 +164,9 @@ def test_no_notification_sent_is_unknown_not_ignores(tmp_path):
     c = Client(tmp_path)
     c.call("initialize", {"protocolVersion": "2025-06-18"})
     c.call("tools/list")
-    assert _analyze()(c.close())["list_changed"] == "unknown"
+    log = c.close()
+    row = _analyze()(log)
+    assert row["list_changed"] == "unknown"
 
 
 def test_an_empty_log_is_unknown():
@@ -296,7 +298,10 @@ def test_a_pipelined_tools_list_is_logged_before_the_notification(tmp_path):
     c.p.stdin.flush()
     c.read_until(90)
     c.read_until(91)
-    assert _analyze()(c.close())["list_changed"] == "ignores"
+    analyze = _analyze()
+    closed_log = c.close()
+    result = analyze(closed_log)
+    assert result["list_changed"] == "ignores"
 
 
 def test_delay_without_a_value_prints_usage_and_exits_2(tmp_path):

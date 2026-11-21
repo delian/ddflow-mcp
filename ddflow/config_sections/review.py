@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 #: The shipped generated-class exclusion (the `[review].exclude_globs` default):
 #: generated and pinned content -- lockfiles, golden snapshots, transcripts. `review_exclude`
@@ -92,4 +92,22 @@ class ReviewConfig:
     degraded_cooldown_s: int = knob(
         3600,
         doc="How many seconds a reviewer marked degraded by a quota/exhaustion wall (an HTTP 403/429, a vendor quota or rate limit) stays shed from its gates before it is re-probed (default 3600, one hour). One transient rate-limit used to disable a cross-family reviewer forever (bug B066719c493): the mark would never clear, so grok/gemini/kimi stayed shed and every `complete` refused on reviewer-independence. A degraded reviewer is dropped from the gate's pool only while this mark is younger than this many seconds; once it is older, the reviewer is re-attempted for the next gate (and re-marked if the wall is still up). 0 re-probes a degraded reviewer on every review (the mark blocks no run); a negative value also re-probes on every review. Change it for the project (`ddflow config review.degraded_cooldown_s 1800`), for this machine (add --local), per run (DDFLOW_REVIEW_DEGRADED_COOLDOWN_S), or over MCP with `ddflow_configure`.",
+    )
+    priority_default: list[str] = knob(
+        factory=list,
+        doc="The project's ordered reviewer priority (DX-reviewer-failover): reviewer names, first = tried first. For a gate with no `gate_order` entry (an entry replaces all of this for that gate), a reviewer joins an ordered CHAIN when it is named here. They are tried in order and the first that ANSWERS is the review; one that is unavailable (HTTP 401/403/429/5xx, quota, a key reported as leaked, a missing key, a timeout, unreachable) is skipped for `failover_cooldown_s` and the next tried, and the chain is tried again after the cool-down (`failover_retries`). A reviewer that answered with findings is never failed over. This list empty AND no `gate_order` entry names the gate = no chain: every reviewer of the gate runs, as before (a reviewer's `priority` field does not place it in the chain -- it only orders the gate's pool within its cross-family tier). Change it for the project (`ddflow config --set review.priority_default ...`), for this machine (add --local), per run (DDFLOW_REVIEW_PRIORITY_DEFAULT), or over MCP with `ddflow_configure`.",
+    )
+    gate_order: list[str] = knob(
+        factory=list,
+        doc="A per-gate reviewer order that replaces `priority_default` for that gate: entries `gate=name,name` (e.g. `critic=kimi,qwen,deepseek`). The named reviewers form the chain, and they are the ONLY reviewers the gate runs: its other reviewers are stopped, so a `gate_order` entry that names just `critic=kimi` reviews with kimi alone. A gate with no entry keeps its other reviewers running as usual.",
+    )
+    failover_cooldown_s: int = knob(
+        300,
+        doc="Seconds a reviewer that was unavailable is skipped (kept in .ddflow/local/reviewer-cooldown.json, so a later gate run skips it too) before it is tried again and returned to its place in the order. It is also the wait before the chain is retried when every reviewer failed.",
+        check=int_at_least(0),
+    )
+    failover_retries: int = knob(
+        1,
+        doc="How many times the whole chain is retried, after `failover_cooldown_s`, when every reviewer in it was unavailable (0 = never; each retry waits the cool-down).",
+        check=int_at_least(0),
     )

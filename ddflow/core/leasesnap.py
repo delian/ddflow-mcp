@@ -110,6 +110,15 @@ def _globs(v: Any) -> list[str]:
     return list(v)
 
 
+def _files(v: Any) -> list[str]:
+    """``held`` is a list of EXACT files (DX-lease-lazy-acquire): read as paths, never as
+    globs -- the hook and ``acquire_files`` match them by exact path, so a glob character in
+    a held entry cannot over-claim (it matches only itself)."""
+    if not isinstance(v, list) or not all(isinstance(g, str) for g in v):
+        raise ValueError(v)
+    return list(v)
+
+
 def _lease(v: Any) -> dict[str, Any]:
     if not isinstance(v, dict) or not isinstance(v.get("holder"), str):
         raise ValueError(v)
@@ -119,6 +128,13 @@ def _lease(v: Any) -> dict[str, Any]:
         "renewed_at": _num(v["renewed_at"]),
         "ttl_s": _num(v["ttl_s"]),
     }
+    mode = v.get("mode", "declared")
+    if not isinstance(mode, str):
+        raise ValueError(v)
+    if mode not in ("declared", "lazy"):
+        raise ValueError(v)
+    out["mode"] = mode
+    out["held"] = _files(v.get("held", []))
     if out["renewed_at"] < 0 or out["ttl_s"] < 0:
         raise ValueError(v)
     return out

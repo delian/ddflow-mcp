@@ -26,6 +26,7 @@ from ..services import claudehooks as CH
 from ..services import harness_suspend as HS
 from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
+from ..services import permissions as PERM
 from ..services import planefacts as PF
 from ..services.harness import mcp_registered
 from ..services.harnessreg import Harness
@@ -235,6 +236,16 @@ def _finding(hid: str, area: str, what: str, remedy: str) -> dict[str, str]:
     return {"harness": hid, "area": area, "what": what, "remedy": remedy}
 
 
+def _permission_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
+    """A declared unattended profile that would still stall. An agent whose [autonomy] is not
+    verified is no finding (nearly every shipped descriptor is that, so doctor would always
+    fail) but `harness_doctor` lists it apart, so not verified never reads as fine."""
+    v = PERM.verify(repo, h)
+    if v.state not in ("incomplete", "stalls", "unreadable"):
+        return []
+    return [_finding(h.id, "permissions", v.detail, "")]
+
+
 def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     registered = mcp_registered(repo, h) if h.mcp.path else True
@@ -254,7 +265,7 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
             out.append(
                 _finding(h.id, "commands", f"{rel} is missing", f"ddflow adopt --agents {h.id}")
             )
-    return out + _hook_findings(repo, h)
+    return out + _hook_findings(repo, h) + _permission_findings(repo, h)
 
 
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
@@ -280,17 +291,34 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     notes += [n for n in stale if not which or n.startswith(f"{which}:")]
     checked = [t for t in targets if t.id not in off]
     found = [f for h in checked for f in _findings(repo, h)]
+    unchecked = [h.id for h in checked if PERM.verify(repo, h).state == "unverified"]
+    perm_note = (
+        f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
+    )
     note_text = "".join(f"\nnote: {n}" for n in notes)
     if not found:
-        msg = f"{len(checked)} harness(es) checked: nothing is broken" + note_text
-        return O.ok("harness_doctor", findings=[], notes=notes, message=msg)
+        msg = f"{len(checked)} harness(es) checked: nothing is broken"
+        msg += f"; {perm_note}" if perm_note else ""
+        msg += note_text
+        return O.ok(
+            "harness_doctor",
+            findings=[],
+            notes=notes,
+            message=msg,
+            permissions_unverified=unchecked,
+        )
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
         for f in found
     ]
     return O.Outcome(
         kind="harness_doctor",
-        data={"findings": found, "notes": notes, "message": "\n".join(lines) + note_text},
+        data={
+            "findings": found,
+            "notes": notes,
+            "message": "\n".join([*lines, *([perm_note] if perm_note else [])]) + note_text,
+            "permissions_unverified": unchecked,
+        },
         exit=O.FAIL,
         reason=f"{len(found)} finding(s)",
     )

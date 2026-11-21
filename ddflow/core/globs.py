@@ -111,6 +111,13 @@ def inside(path: str, glob: str) -> bool:
     return match(path, glob, bare_any_depth=True)
 
 
+#: Bound of the pure-function memos below. A scheduling pass compares every ready item's globs
+#: with every other's (hundreds of thousands of pairs over a few thousand distinct globs), so
+#: the same pair recurs; a pair's answer depends on the two strings alone.
+_OVERLAP_CACHE = 1 << 17
+
+
+@functools.lru_cache(maxsize=_OVERLAP_CACHE)
 def _literal_prefix(pat: str) -> str:
     """``pat`` up to its first wildcard (``*``, ``?``, or `[`).
 
@@ -121,6 +128,7 @@ def _literal_prefix(pat: str) -> str:
     return pat[:cut]
 
 
+@functools.lru_cache(maxsize=_OVERLAP_CACHE)
 def overlap(a: str, b: str) -> bool:
     """Do two path patterns plausibly cover a common file?
 
