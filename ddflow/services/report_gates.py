@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gates as G
+from . import logblobs as LB
 from .gates.handrecord import RAN_BY
 from .gates.reviewers import family_of
 
@@ -45,7 +46,7 @@ def _row(gate: str, rec, cfg) -> dict[str, Any]:
         "reviewer": str(ev.get("reviewer") or ""),
         "tree": str(ev.get("tree_sha") or "")[:14],
         "by_hand": hand,
-        "note": str(ev.get("note") or "")[: cfg.session.report_note_chars] if hand else "",
+        "note": str(LB.value(ev, "note") or "")[: cfg.session.report_note_chars] if hand else "",
         "branch_head": str(ev.get("branch_head") or ""),
         "rounds": ev.get("rounds") or 0,
         "findings": ev.get("findings"),

@@ -73,6 +73,15 @@ unoptimised path's.
   doctor` reports it. Blobs are committed with the shards. The log records the
   `evidence-blobs` capability, so an older ddflow is refused the gate events it could not
   keep consistent. All file I/O is in `infra/blobstore.py`, the seam a different store plugs in.
+  The keys that may move are `[log].evidence_blob_keys` (by default the findings, the output
+  tail and the selected-tests list; `reviewed_paths`, `ci_scope`, `note` and `baseline` once
+  `show` reads them back too). Every reader of a
+  recorded gate's evidence reads such a key through `logblobs.full` (the whole evidence) or
+  `logblobs.value` (one key, no other blob read); a reader of a key never added to the list may
+  read the value directly. `tests/test_evidence_reader_parity.py` has one test per reader and a
+  guard that fails on a new bare read of `ci_scope`, `baseline` or `reviewed_paths`. Existing
+  events are never rewritten (the event id hashes the body, and a shard is shared by every
+  clone), so turning the knob on shrinks the log from then on, not what is already in it.
 - **One fold per command.** `status` folds once and hands the State down.
 - **Measured.** `scripts/logbench.py` times the commands on a copied or generated
   (`services/logfixture.py`) log.

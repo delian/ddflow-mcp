@@ -204,3 +204,5 @@
 {"agent":"rec-e","data":{"exit_code":2,"note":"exited 2 (from its log); `job end` records it (collected)"},"id":"ee36eca9beb269f6ef29a3419","kind":"job.ended","lamport":220085,"schema":1,"subject":"Je6a08f7a9b","ts":"2026-11-21T20:27:10.880619Z"}
 {"agent":"rec-e","data":{"exit_code":3,"note":"exited 3 (from its log); `job end` records it (collected)"},"id":"e630e77e0504dd5290531bfa4","kind":"job.ended","lamport":220086,"schema":1,"subject":"J253c5ba4c4","ts":"2026-11-21T20:27:11.135750Z"}
 {"agent":"rec-e","data":{"exit_code":0,"note":"exited 0 (from its log); `job end` records it (collected)"},"id":"ed5462f665b6b31d85b35bdf4","kind":"job.ended","lamport":220087,"schema":1,"subject":"J99ffab1466","ts":"2026-11-21T20:27:11.389242Z"}
+{"agent":"rec-e","data":{"tags":["wave:0"]},"id":"ea79f3439dd921bcc6f77edb8","kind":"task.updated","lamport":220088,"schema":1,"subject":"VR-lane-brief-no-claim","ts":"2026-11-21T20:27:31.612576Z"}
+{"agent":"rec-e","data":{"tags":["wave:0"]},"id":"efb86355f84148c76f65736a1","kind":"task.updated","lamport":220089,"schema":1,"subject":"VR-report-quotes-check","ts":"2026-11-21T20:27:31.719016Z"}
