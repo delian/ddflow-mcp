@@ -347,15 +347,16 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         )
     say(f"\nrecorded {item}.{gate} = {outcome} (reviewer {named.reviewer}, family {named.family})")
     _say_triage_scope(say, results, named)
-    if outcome == "failed":
-        _say_retriage_settles(repo, log, item, gate, say)
+    _say_retriage_settles(repo, log, item, gate, outcome, say)
     return outcome
 
 
-def _say_retriage_settles(repo: Path, log, item: str, gate: str, say) -> None:
+def _say_retriage_settles(repo: Path, log, item: str, gate: str, outcome: str, say) -> None:
     """After a failed round: when every finding it raised already has a verdict (triage
     carries over by digest) and the budget is spent, say that a re-triage settles the gate,
     so the next step is not another forced round (bug B8243ea43e2)."""
+    if outcome != "failed":
+        return
     _log, cfg, st = _load_fresh(repo, log.agent_id)
     it = st.items.get(item)
     if it is not None and (hint := retriage_settles_hint(it, cfg, gate)):
