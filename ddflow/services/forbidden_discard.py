@@ -11,7 +11,7 @@ from ..adapters import git
 _WRAPPERS = frozenset(
     {
         "sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "builtin", "doas",
-        "timeout",
+        "timeout", "setsid", "ionice", "stdbuf",
     }
 )  # fmt: skip
 
@@ -84,6 +84,8 @@ _VALUED = {
     "env": frozenset({"-u", "-C", "-S"}),
     "xargs": frozenset({"-n", "-I", "-L", "-P", "-s", "-a", "-d", "-E", "-l", "-i"}),
     "timeout": frozenset({"-k", "-s", "--kill-after", "--signal"}),
+    "ionice": frozenset({"-c", "-n", "-p", "-P", "-u", "-t"}),
+    "stdbuf": frozenset({"-i", "-o", "-e"}),
 }
 
 
