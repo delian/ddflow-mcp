@@ -24,7 +24,7 @@ from typing import Any
 
 from ..api import identity as ID
 from ..api import surf_context as surf
-from ..api._base import folded
+from ..api._base import folded, missing_item_hint
 from ..api.harness import HR
 from ..config import Config, csv_list
 from ..core.ids import auto_id
@@ -194,6 +194,6 @@ def _require_item(c: Ctx, item_id: str, st=None):
     it = st.items.get(item_id)
     if it is None or it.removed:
         gone = " (it was removed from the queue)" if it is not None else ""
-        print(f"no such item {item_id!r}{gone}", file=sys.stderr)
+        print(missing_item_hint(f"no such item {item_id!r}{gone}", c.repo), file=sys.stderr)
         return None
     return it

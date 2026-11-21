@@ -577,6 +577,7 @@
     '',
     '''
       no such item or bug 'NOPE'
+        (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)
   
     ''',
   )
@@ -1993,7 +1994,7 @@
     '''
       {
         "refusal": {
-          "reason": "no such item or bug 'NOPE'",
+          "reason": "no such item or bug 'NOPE'\n  (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)",
           "outcome": "failed",
           "exit": 1
         },
@@ -2003,6 +2004,7 @@
     ''',
     '''
       no such item or bug 'NOPE'
+        (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)
   
     ''',
   )
