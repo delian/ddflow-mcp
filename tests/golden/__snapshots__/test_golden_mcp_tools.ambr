@@ -1229,13 +1229,13 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, rules_inventory, stacks, submodules, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, stacks, submodules, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report."
+          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)."
          },
          "id": {
           "type": "string",
@@ -1446,6 +1446,7 @@
            "paths",
            "perf",
            "digest",
+           "roadmap",
            "rules_inventory",
            "stacks",
            "submodules",
