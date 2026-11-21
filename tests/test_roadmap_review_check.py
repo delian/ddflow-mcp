@@ -192,7 +192,7 @@ def test_a_stale_finding_whose_reason_says_not_to_abandon_is_refused():
     for why in (
         "do not abandon: still referenced",
         "Never abandon this one",
-        "must not be abandoned",
+        "Verdict: don't abandon it",
     ):
         ab = f("obsolete", ["T"], {"op": "abandon", "id": "T"}, detail="landed", evidence=why)
         assert codes(check([ab], snap)) == ["do_not_abandon"], why
