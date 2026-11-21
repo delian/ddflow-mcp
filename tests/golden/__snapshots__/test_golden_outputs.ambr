@@ -974,6 +974,14 @@
           How many mid-work lesson re-scorings one item may cause before it goes
           quiet. 0 is no cap. A small number keeps the reminder occasional rather than
           a nag; the interval `recall_recheck_s` still bounds how fast it can run.
+      cadence.unproven_since = '2026-10-20'   [default]
+          Phases created on or after this date (YYYY-MM-DD) that have had zero
+          completions in `unproven_window_days` are listed by `ddflow cadence` as
+          unproven with a review-by date. Report only.
+      cadence.unproven_window_days = 30   [default]
+          Days with zero completed tasks under a phase (created after
+          `unproven_since`) that make `ddflow cadence` list it as unproven; review-by
+          = created + this many days.
       changes.enabled = True   [default]
           Whether the change feed is on (default true). false: the brief carries no
           `Changed since you last looked` section, claim and the hooks add nothing and

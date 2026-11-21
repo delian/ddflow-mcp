@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "cadence.unproven_window_days"
+new = "30"
+why = "Days with zero completed tasks under a phase (created after cadence.unproven_since) that make `ddflow cadence` list it as unproven; review-by = created + this many days."
+impact = "additive"
