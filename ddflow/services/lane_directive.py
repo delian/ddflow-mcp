@@ -5,7 +5,7 @@ scratch files nothing said what the lane had been told to do. `record` writes th
 `session.note` of source ``directive`` (the kind `handoff_pack` already reads: no new event
 kind) flagged ``launch``, with the lane, item, the lease it was given under, the harness agent
 id and the brief's path. `latest` folds the newest launch directive per lane back out for the
-RESUME section. Free text only ever leaves here redacted and cut at
+RESUME section. The agent id and brief path are cut at ``[handoff_pack] note_chars``. Free text only ever leaves here redacted and cut at
 ``[handoff_pack] max_directive_bytes`` (bytes, on a character boundary), with a marker that
 says it was cut (r-bounded-everything).
 """
@@ -24,8 +24,6 @@ from .sessions import redact
 #: The `session.note` source that marks a lead's message to a lane as a directive.
 DIRECTIVE = "directive"
 TARGET = re.compile(r"^\[to ([^\]\n]{1,80})\]\s*")
-#: Free-text fields of the event other than the prompt: bounded, one line.
-_FIELD_CAP = 300
 
 
 def target_text(lane: str, text: str) -> str:
@@ -51,7 +49,7 @@ def clip(cfg: Config, text: str) -> tuple[str, bool]:
 
 def _line(cfg: Config, value: str) -> str:
     clean, _n = redact(str(value or ""), cfg)
-    return " ".join(clean.split())[:_FIELD_CAP]
+    return " ".join(clean.split())[: max(0, int(cfg.handoff_pack.note_chars))]
 
 
 def record(

@@ -16,9 +16,6 @@ from ..services import lanes as LN
 from ..services import sessions as S
 from ._base import _load
 
-#: The most of a prompt file read (bytes): the knob cuts what is kept, this bounds what is read.
-_READ_CAP = 1 << 20
-
 
 def _read(path: str, cap: int) -> tuple[str, str]:
     """(text, error): the first ``cap`` bytes of ``path``, undecodable bytes replaced."""
@@ -60,12 +57,15 @@ def lane_directive(
     if not lane.strip():
         return O.failed(kind, "a lane name is required: `ddflow lanes directive <lane> ...`")
     if text_file and not text:
-        text, err = _read(text_file, _READ_CAP)
+        log, cfg, st = _load(repo, agent)
+        # bounded read: the knob cuts what is kept; this bounds what is read (4 bytes a character)
+        text, err = _read(text_file, 4 * int(cfg.handoff_pack.max_directive_bytes) + 1024)
         if err:
             return O.failed(kind, err)
+    else:
+        log, cfg, st = _load(repo, agent)
     if not text.strip():
         return O.failed(kind, "the directive text is empty: pass --text or --text-file")
-    log, cfg, st = _load(repo, agent)
     held = st.items.get(item) if item else None
     if not item:  # the lane's own unfinished item, when it holds exactly one
         mine = [
