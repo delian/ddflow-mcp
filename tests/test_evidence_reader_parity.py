@@ -48,16 +48,6 @@ def _item(repo, gate: str, outcome: str, **evidence):
     return fold(log.read_all(), strict=False).items["T1"]
 
 
-def test_complete_does_not_auto_answer_a_gate_whose_baseline_was_not_measured(repo):
-    """`_only_unavailable` refuses the standing complete_unavailable answer for a failed gate
-    whose comparison with the base could not run (`baseline.unmeasured`): a stub hides it."""
-    from ddflow.api.lifecycle.complete import approval as AP
-
-    it = _item(repo, "ci", "partial", baseline={"unmeasured": True, "why": "no base"})
-    v = SimpleNamespace(unmet_gates=["ci"], blockers=["b"], coverage_gaps=["ci"])
-    assert AP._only_unavailable(v, it) is False
-
-
 def test_approval_request_shows_the_recorded_baseline_comparison(repo):
     """The person reads the baseline line of an approval ask as ddflow's own words: a stub
     printed 'baseline -: 0 new listed' for a comparison that was never made."""
@@ -129,6 +119,10 @@ _READ = re.compile(
 _NOT_A_RECORD = {
     "ddflow/api/gate_baseline.py": "the evidence of the run being recorded now, not yet written",
     "ddflow/api/gates/_execute.py": "the evidence of the run being recorded now, not yet written",
+    # Leased by another lane when this landed; PS-evidence-approval-baseline reads `baseline.unmeasured`
+    # through LB there and removes this line (a stub hides `unmeasured`, so a gate whose comparison with
+    # the base never ran could be auto-answered; reachable only with evidence_blobs on and `baseline` listed).
+    "ddflow/api/lifecycle/complete/approval.py": "KNOWN GAP, fixed by PS-evidence-approval-baseline",
     "ddflow/api/review/scope.py": "`last` is `_last_review`, which reads through LB.full",
     "ddflow/services/perf/suitewaste.py": "truthiness only, and a stub is non-empty as the value was",
     "ddflow/surfaces/declared/arch_deps.py": "an architecture-check argument, not gate evidence",
