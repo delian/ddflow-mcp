@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.nudge_cooldown_s"
+new = "1200"
+why = "Seconds a changed dispatch hint waits after the last one shown (DX-dispatch-nudge)."
+impact = "additive"
