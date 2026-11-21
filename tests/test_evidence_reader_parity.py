@@ -123,7 +123,8 @@ def test_triage_compares_the_files_the_round_reviewed_not_the_stub(repo, monkeyp
 # RECORDED gate must read the blob back (`LB.full` / `LB.value`). The sites below read something that
 # is not a recorded gate, or a value that is read through `LB` before it gets there.
 _READ = re.compile(
-    r"""\.get\((?:["'](?:ci_scope|baseline|reviewed_paths)["']|RP\.REVIEWED_PATHS_FIELD)\)"""
+    r"""\.get\((?:["'](?:ci_scope|baseline|reviewed_paths)["']|RP\.REVIEWED_PATHS_FIELD)\s*[,)]"""
+    r"""|\b(?:evidence|ev)\.get\(["']note["']\s*[,)]"""
 )
 _NOT_A_RECORD = {
     "ddflow/api/gate_baseline.py": "the evidence of the run being recorded now, not yet written",
@@ -145,3 +146,40 @@ def test_every_read_of_a_blob_able_key_off_a_recorded_gate_reads_the_blob_back()
             if _READ.search(line) and "LB." not in line and "_blob_value" not in line:
                 bare.append(f"{rel}:{n}: {line.strip()}")
     assert not bare, "reads a possible blob stub as the value:\n" + "\n".join(bare)
+
+
+def test_the_guard_pattern_sees_a_read_with_a_default_and_a_note_read():
+    for line in (
+        'x = ev.get("baseline", None)',
+        'x = rec.evidence.get("ci_scope", {})',
+        'x = ev.get("note")',
+        "x = last.get(RP.REVIEWED_PATHS_FIELD)",
+    ):
+        assert _READ.search(line), line
+    assert not _READ.search('x = d.get("note", "")')
+
+
+def test_triage_cannot_compare_when_the_reviewed_paths_blob_is_missing(repo, monkeypatch, tmp_path):
+    """A blob that cannot be read is `Unavailable` (a string), which `_moved_paths` reads as
+    "cannot compare" (None), never as an empty snapshot or a list of moved paths."""
+    from ddflow.api.review import triaging as T
+
+    log = _log(repo)
+    ev = _gate(log, "critic", "failed", reviewed_paths={"a.py": "h1"})
+    ((_key, ref),) = list(B.stubs(ev.data["evidence"]))
+    BS.BlobStore(Path(repo)).remove(ref)
+    it = fold(log.read_all(), strict=False).items["T1"]
+    monkeypatch.setattr(T, "changed_paths", lambda r, i: ["a.py"])
+    cfg = Config.load(repo)
+    assert T._filtered_moved(repo, it, tmp_path, it.gates["critic"].evidence, cfg) is None
+
+
+def test_metrics_note_of_a_missing_blob_says_it_is_unavailable(repo):
+    from ddflow.services.metrics import facts as F
+
+    log = _log(repo)
+    ev = _gate(log, "docs", "passed", note="README section X")
+    ((_key, ref),) = list(B.stubs(ev.data["evidence"]))
+    BS.BlobStore(Path(repo)).remove(ref)
+    out = F._outcome(1.0, ev)
+    assert out is not None and "evidence unavailable" in out.note
