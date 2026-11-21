@@ -59,6 +59,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_search": [
+  "ddflow_bug action=search",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_bug_status": [
   "ddflow_bug action=status",
   "0.2.8",
@@ -71,6 +76,11 @@
  ],
  "ddflow_changes": [
   "ddflow_view action=changes",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_checkpoint": [
+  "ddflow_admin action=checkpoint",
   "0.2.8",
   "1.0"
  ],
@@ -101,6 +111,11 @@
  ],
  "ddflow_configure": [
   "ddflow_admin action=configure",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_constellation": [
+  "ddflow_admin action=constellation",
   "0.2.8",
   "1.0"
  ],
@@ -201,6 +216,11 @@
  ],
  "ddflow_gate_verify": [
   "ddflow_gate action=verify",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_handoff": [
+  "ddflow_view action=handoff",
   "0.2.8",
   "1.0"
  ],
@@ -321,6 +341,11 @@
  ],
  "ddflow_paths": [
   "ddflow_view action=paths",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_pause": [
+  "ddflow_lease action=pause",
   "0.2.8",
   "1.0"
  ],
@@ -579,6 +604,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_spawn": [
+  "ddflow_admin action=spawn",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_split": [
   "ddflow_task action=split",
   "0.2.8",
@@ -591,6 +621,16 @@
  ],
  "ddflow_status": [
   "ddflow_view action=status",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_stop": [
+  "ddflow_lease action=stop",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_submodules": [
+  "ddflow_view action=submodules",
   "0.2.8",
   "1.0"
  ],

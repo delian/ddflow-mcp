@@ -4,19 +4,13 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 from ...adapters.proc import current_pid
 from ...core import flow as F
 from ...core import outcome as O
-from ...core.admission import new_file_globs
-from ...core.schedule import path_in_glob
 from ...infra import worktree as W
-from ...services import changes as CH
 from ...services import ci as CI
-from ...services import drift as DR
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
@@ -28,12 +22,10 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
 )
-from ...services.enforce import SELF_MANAGED
 from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
 from ._common import _require
-from .claim import callers_tree
 from .merge_landing import (
     _ci_fields,
     _commit_shards_before_merge,
@@ -49,7 +41,20 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
+from .merge_records import (
+    _record_forced,
+    _record_moves,
+    _record_reconciled,
+    _spend_after_land,
+)
 from .merge_refresh import _refresh_documents
+from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _branch_to_land,
+    _open_request,
+    _open_request_outcome,
+    _outside_globs,
+    _what_to_land,
+)
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -99,111 +104,6 @@ def _queued_by_holder(repo: Path, item: str, held) -> bool:
         return False
     running = MQ.holder(repo)
     return running is not None and running["pid"] == current_pid()
-
-
-def _record_forced(log, item: str, sha: str, gates, stamp, agent: str) -> None:
-    """The `merge.forced` event of a landing that went over unsettled gates (no-op otherwise)."""
-    if stamp is not None:
-        log.append(
-            "merge.forced",
-            item,
-            {"sha": sha, "unmet_gates": gates.awaiting(), "approval": stamp, "agent": agent},
-        )
-
-
-def _record_moves(log, repo, item: str, before: str, after: str, sha: str) -> None:
-    """Record one `path.moved` per rename, move or package split this landing did, derived
-    from git rename detection on the branch's diff (MV-path-moves). Each record is
-    self-contained (old path, new path, the merge sha), so replay rebuilds the move list
-    from history alone -- nothing is stored that is not in the log. git that could not
-    answer DOES record an unavailable record (``how = "unavailable"``), never nothing:
-    "could not tell" is never read as "nothing moved"."""
-    moves = DR.moves_between(repo, before, after)
-    if moves is None:
-        log.append("path.moved", item, {"old": "", "new": "", "sha": sha, "how": "unavailable"})
-        return
-    for m in moves:
-        log.append("path.moved", item, {"old": m.old, "new": m.new, "sha": sha, "how": m.how})
-
-
-def _record_reconciled(
-    repo, cfg, log, it, item: str, landed_before: str, landed_after: str, branch_head: str
-) -> None:
-    """Record `merge.reconciled` when this landing touched a file another item changed since
-    this item forked: the reconcile-at-merge safety net of D-lease-hold-limit-r2. Complete is
-    then refused until the affected tests pass on the reconciled tree, unless
-    `[lease].reconcile_tests = off`. A clean landing over nothing records nothing."""
-    if cfg.lease.reconcile_tests == "off":
-        return
-    fork = it.base_sha or landed_before
-    mine = CH.changed_paths(repo, fork, tip=branch_head, include=("committed",), fork=True)
-    if mine is None:
-        # git could not tell what this item changed (a lost rev, a shallow tree): fail CLOSED
-        # with a reconcile whose empty file list still blocks, so an unreconciled overlap is
-        # never silently skipped when the probe cannot answer.
-        log.append(
-            "merge.reconciled",
-            item,
-            {"files": [], "base": landed_before, "main": landed_after, "unknown": True},
-        )
-        return
-    if not mine:
-        return
-    if not it.base_sha:
-        # No recorded fork (a located/resumed worktree records no base_sha, or an imported
-        # item never had one): what `main` changed since this item REALLY forked is
-        # unanswerable, and `fork` fell back to `landed_before`, so the `moved` probe below
-        # would compare `landed_before` with itself and read empty. Fail CLOSED -- reconcile
-        # over MY files with `unknown`, so an overlapping merge is never silently skipped
-        # when the fork is unknown.
-        log.append(
-            "merge.reconciled",
-            item,
-            {"files": sorted(mine), "base": landed_before, "main": landed_after, "unknown": True},
-        )
-        return
-    # The overlap trigger is "this landing touched a file `main` changed since this item
-    # forked" -- another item merged since the fork, OR a main-into-branch conflict resoved at
-    # sync (a direct `main` commit touching a file this branch also touched). Both are the one
-    # set `mine ∩ moved`, where `moved` is what `landed_before` did since `fork`; a direct
-    # `main` commit is a `moved` file with no `merged_sha`, so it no longer slips past a
-    # per-item loop.
-    moved = CH.changed_paths(repo, fork, tip=landed_before, include=("committed",), fork=True)
-    if moved is None:
-        # git could not tell what `main` changed since the fork: fail CLOSED by reconciling
-        # over MY files, so an unanswerable probe still holds complete for a reconciled test.
-        log.append(
-            "merge.reconciled",
-            item,
-            {"files": sorted(mine), "base": landed_before, "main": landed_after, "unknown": True},
-        )
-        return
-    files = sorted(set(mine) & set(moved))
-    if files:
-        # A file the branch already carries exactly as `main` had it (main merged into the
-        # branch, then this landing fast-forwarded) was reconciled before landing, not by it.
-        # Only a file whose branch tip still differs from `main` before the landing counts.
-        diverging = W.git(repo, "diff", "--name-only", landed_before, branch_head, "--", *files)
-        if diverging.ok:
-            files = sorted(set(files) & set(diverging.out.splitlines()))
-    if files:
-        log.append(
-            "merge.reconciled",
-            item,
-            {"files": files, "base": landed_before, "main": landed_after},
-        )
-
-
-def _spend_after_land(log, cfg, item: str, gates, stamp: dict | None, pending: str) -> dict | None:
-    """Spend an agent's approval only now the landing landed (B527b0a518c). ``pending`` names
-    the approval id to spend, and is "" unless `authorise` validated a real `--approval <id>`;
-    a person's `--force` and a standing-policy stamp pass through untouched. A spend that fails
-    after a concurrent consumer (or expiry between validation and spend) returns a STRUCTURED
-    marker (`spend: "failed"`) -- never a valid-looking proof, and never a silent drop."""
-    if not pending:
-        return stamp
-    spent = MF.spend(log, cfg, item, gates, pending)
-    return spent.stamp if spent.ok else {"ask": pending, "spend": "failed", "note": spent.message}
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -536,195 +436,3 @@ def _landed_anyway(repo: Path, wt: W.Worktree, landed_before: str, branch_head: 
         f"git {how} after the merge commit landed on {wt.base} ({now[:12]}): recorded as "
         f"merged, from what the base holds ({(r.err or r.out or '')[:200]!r})"
     )
-
-
-def _what_to_land(
-    repo: Path, cfg, st, it, target: str, branch: str, called_from: Path | None
-) -> tuple[W.Worktree, list[str], list[str] | None] | O.Outcome:
-    """(the tree and branch to land, its uncommitted files, paths outside the globs).
-
-    An item's own worktree lands its own branch, and naming another is refused. An item
-    claimed without one lands a borrowed branch (`_branch_to_land`); its tree, if the
-    branch is checked out anywhere, is only inspected for uncommitted work.
-    """
-    if it.worktree:
-        if branch and branch != it.branch:
-            return O.refused(
-                "worktree.merged",
-                f"{it.id} has its own worktree on {it.branch!r}; it lands that branch, not "
-                f"{branch!r}. Drop --branch, or land {branch!r} under the item it belongs to.",
-                id=it.id,
-                sha="",
-                dirty=[],
-            )
-        wt = W.Worktree(
-            item=it.id, path=W.load_path(repo, it.worktree), branch=it.branch, base=target
-        )
-        return wt, W.dirty(wt), []
-    picked = _branch_to_land(repo, cfg, st, it, branch, called_from, target)
-    if isinstance(picked, O.Outcome):
-        return picked
-    tree = W.checked_out_at(repo, picked)
-    wt = W.Worktree(item=it.id, path=tree or W.repo_root(repo), branch=picked, base=target)
-    dirty = W.dirty(wt) if tree is not None else []
-    return wt, dirty, _outside_globs(repo, it, target, picked, cfg)
-
-
-def _branch_to_land(
-    repo: Path, cfg, st, it, branch: str, called_from: Path | None, target: str
-) -> str | O.Outcome:
-    """The branch an item claimed WITHOUT a worktree is landed from, or why none can be.
-
-    Named with ``branch``, else the branch checked out in the linked worktree the caller
-    stands in -- where an agent whose harness gave it a tree is working. The primary
-    names nothing: it is usually on the target itself, and a guess there would land
-    whatever it happens to be on.
-    """
-    if not branch:
-        here, held = callers_tree(repo, cfg, st, it, called_from)
-        if held:
-            return O.refused(
-                "worktree.merged",
-                f"the worktree you are in belongs to {held}, not {it.id}: its branch is "
-                f"{held}'s work. Name {it.id}'s branch with --branch.",
-                id=it.id,
-                sha="",
-                dirty=[],
-            )
-        if here is None or not here.branch:
-            return O.refused(
-                "worktree.merged",
-                f"{it.id} was claimed without a worktree, so it has no branch of its own. "
-                f"Name the branch that holds its commits -- `ddflow merge {it.id} "
-                f"--branch <branch>` -- or run merge from the worktree it was worked in.",
-                id=it.id,
-                sha="",
-                dirty=[],
-            )
-        branch = here.branch
-    if not W.git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").ok:
-        return O.refused(
-            "worktree.merged",
-            f"no local branch {branch!r} to land {it.id} from.",
-            id=it.id,
-            sha="",
-            dirty=[],
-        )
-    if branch == target:
-        return O.refused(
-            "worktree.merged",
-            f"{branch!r} is the merge target itself. Name the branch {it.id} was worked "
-            f"on with --branch.",
-            id=it.id,
-            sha="",
-            dirty=[],
-        )
-    ahead = W.git(repo, "rev-list", "--count", f"{target}..{branch}")
-    if ahead.ok and ahead.out.strip() == "0":
-        return O.nothing(
-            "worktree.merged",
-            f"{branch!r} has nothing {target!r} lacks: nothing to merge for {it.id}.",
-            id=it.id,
-            sha="",
-            dirty=[],
-        )
-    return branch
-
-
-def _outside_globs(repo: Path, it, target: str, branch: str, cfg) -> list[str] | None:
-    """Paths the landing changes that the item never declared; None when git could not list
-    them -- "could not tell", never "none" (B4e42502034).
-
-    A borrowed branch can carry more than this item's work -- another item's commits made
-    in the same tree -- and landing that should at least not be silent. Reported, not
-    refused: an item's globs are often narrower than its honest diff, and the caller named
-    or stood on this branch. ddflow's own bookkeeping paths are not the item's to declare.
-    """
-
-    # -z (via git_paths): a non-ASCII name is not C-quoted into one no glob matches;
-    # --no-renames: a rename lists its old path too, which the landing removes (B20dc45f4c5).
-    changed = CH.changed_paths(repo, target, tip=branch, include=("committed",))
-    if changed is None:
-        return None
-    # A new file matching `[lease] new_file_globs` (a manifest fragment) is its author's own.
-    fresh: set[str] = set()
-    ng = new_file_globs(cfg)
-    if ng and any(path_in_glob(p, g) for p in changed for g in ng):
-        added = CH.changed_paths(repo, target, tip=branch, include=("committed",), diff_filter="A")
-        if added is None:
-            return None
-        fresh = {p for p in added if any(path_in_glob(p, g) for g in ng)}
-    return [
-        p
-        for p in changed
-        if not p.startswith(SELF_MANAGED)
-        and p not in fresh
-        and not any(path_in_glob(p, g) for g in it.globs)
-    ]
-
-
-def _open_request_outcome(  # noqa: PLR0913 -- each arg is distinct state the caller already holds
-    repo: Path,
-    cfg,
-    log,
-    it,
-    wt,
-    item: str,
-    gates,
-    forced_by,
-    pending_approval: str,
-    agent: str,
-    *,
-    borrowed: bool,
-    message: str,
-    model: str,
-    dirty: list[str],
-) -> O.Outcome:
-    """The PR branch, reached only after `_override` ran the require_gates check (Bc6c07dfe52):
-    opening a request past unsettled required gates is never silently skipped. A forced
-    request spends the approval and records a `merge.forced` event only when the request
-    actually opened (the branch head is the proposed landing, `pr sync` lands it)."""
-    if borrowed:  # claimed --no-worktree
-        return O.refused(
-            "worktree.merged",
-            f"{item} was claimed without a worktree, and a pull request is opened from "
-            f"the item's own branch. Push {wt.branch!r} and open the request yourself, "
-            f"or claim {item} with a worktree.",
-            id=item,
-            sha="",
-            dirty=[],
-        )
-    req = _open_request(repo, cfg, log, it, message=message, model=model, dirty=dirty)
-    if req.exit != 0:
-        return req  # a refused/unavailable open is not an override to record
-    extra: dict[str, Any] = {"awaiting_gates": list(gates.awaiting())} if gates.unmet else {}
-    if forced_by is not None:
-        if pending_approval:
-            forced_by = _spend_after_land(log, cfg, item, gates, forced_by, pending_approval)
-        _record_forced(log, item, W.head_sha(wt.path) or "", gates, forced_by, agent)
-        extra["forced"] = True
-    return replace(req, data={**req.data, **extra}) if extra else req
-
-
-def _open_request(
-    repo: Path, cfg, log, it, *, message: str, model: str, dirty: list[str]
-) -> O.Outcome:
-
-    op = FS.open_request(repo, cfg, log, it.id, title=message, model=model)
-    data: dict[str, Any] = {
-        "id": it.id,
-        "sha": "",
-        "base": op.base,
-        "dirty": list(dirty),
-        "pr": op.url,
-        "number": op.number,
-        "stacked_on": op.stacked_on,
-        "created": op.created,
-        "warnings": op.warnings,
-        "review": op.ok,
-    }
-    if op.unavailable:
-        return O.nothing("worktree.merged", op.reason, **data)
-    if op.refused:
-        return O.refused("worktree.merged", op.reason, **data)
-    return O.ok("worktree.merged", **data)

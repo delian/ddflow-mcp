@@ -1,0 +1,79 @@
+"""What an approval request shows the person besides the agent's words (GR-approval-evidence).
+
+Every line is read from the item's own record in ddflow's state, never from the agent: which
+gates are not passed and why, who reviewed (and the family when the review recorded one), and
+the baseline comparison of a test gate. The agent's reason stays quoted beside it, untrusted.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from functools import partial
+from typing import Any
+
+from ...core.records.gates import GateOutcome
+from ..gates.reviewers import REVIEWER_GATES
+from .canon import Canon
+
+SETTLED = GateOutcome.PASSED.value
+
+#: Control characters, line and paragraph separators: none of them survives into the ask.
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+
+Flat = Callable[[Any], str]
+
+
+def _flat(text: str, limit: int) -> str:
+    """One recorded value as a control-free line: the person reads these as ddflow's words, so
+    a reviewer name or reason must not be able to add a line or move the cursor. ``limit`` is
+    `[approvals].reason_chars`: the full text is in `ddflow show`."""
+    one = " ".join(CONTROL.sub(" ", "" if text is None else str(text)).split())
+    return one if len(one) <= limit else one[: max(limit - 1, 0)] + "…"
+
+
+def _baseline(ev: dict[str, Any], flat: Flat) -> str:
+    base = ev.get("baseline")
+    if not isinstance(base, dict):
+        return ""
+    if base.get("compared") is False or (base.get("why") and not flat(base.get("base_sha"))):
+        return f"baseline not compared ({flat(base.get('why')) or 'no base measured'})"
+    new = base.get("new_failures") or []
+    old = base.get("still_failing") or []
+    return (
+        f"baseline {flat(base.get('base_sha'))[:8] or '-'}: {len(new)} new listed (the record caps the list), "
+        f"{len(old)} still failing, red={flat(base.get('red'))}"
+    )
+
+
+def _gate_lines(gate: str, rec: Any, flat: Flat) -> list[str]:
+    ev = rec.evidence or {}
+    gate, by, outcome = flat(gate), flat(rec.by), flat(rec.outcome)
+    out = []
+    if outcome != SETTLED:
+        reason = flat(rec.reason)
+        why = f" ({reason})" if reason else ""
+        out.append(f"    {gate}: {outcome or 'no outcome'}{why}")
+    who, family = flat(ev.get("reviewer") or ""), flat(ev.get("family") or "")
+    if who or family:
+        out.append(f"    {gate} reviewed by {who or by} family {family or 'not recorded'}")
+    elif outcome == SETTLED and gate in REVIEWER_GATES:
+        out.append(f"    {gate} passed by {by or '-'}, no reviewer family recorded")
+    if line := _baseline(ev, flat):
+        out.append(f"    {gate} {line}")
+    return out
+
+
+def lines(state: Any, canon: Canon, limit: int) -> list[str]:
+    """The evidence lines for the item ``canon`` is about (one line saying so when none); every
+    recorded value is cut to ``limit`` characters."""
+    flat: Flat = partial(_flat, limit=limit)
+    item = getattr(state, "items", {}).get(canon.item) if canon.item else None
+    if item is None:
+        return [f"  evidence: no record of item {flat(canon.item) or '-'} in ddflow's state"]
+    out = ["  evidence (from ddflow's state, not the agent):"]
+    for gate, rec in item.gates.items():
+        out += _gate_lines(gate, rec, flat)
+    if not item.gates:
+        return [*out, "    no gate has been recorded for this item"]
+    return out if len(out) > 1 else [*out, "    every recorded gate is passed"]

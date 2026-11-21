@@ -27,6 +27,31 @@ _gitquiet.quiet_git(os.environ)
 pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
 
 
+def dedupe_sys_path(path: list[str]) -> int:
+    """Drop repeated entries from ``path`` in place, keeping each first occurrence (the order
+    imports resolve in); returns how many went. Hundreds of test modules insert the same
+    directory at import, so a worker that collected the whole suite carried ~1350 entries
+    (~130 KB). The kernel refuses one argv or environment string over 128 KB (E2BIG), so
+    anything that hands ``sys.path`` to a child failed there: the multiprocessing forkserver
+    (a `-c` line holding the repr of the path: BrokenPipeError / ConnectionRefusedError at
+    pool start) and a subprocess given it as PYTHONPATH. It showed only where the checkout path
+    is long enough to cross the limit, i.e. on a clone, never in a short-path checkout."""
+    seen = list(dict.fromkeys(path))
+    dropped = len(path) - len(seen)
+    path[:] = seen
+    return dropped
+
+
+COLLECTED_SYS_PATH: list[str] = []
+"""A copy of ``sys.path`` taken right after collection deduped it. Tests that run later may
+insert repo directories again, so a test cannot judge the live path; it judges this snapshot."""
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    dedupe_sys_path(sys.path)
+    COLLECTED_SYS_PATH[:] = sys.path
+
+
 @pytest.fixture(autouse=True)
 def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """The add-time duplicate check (``[dedupe].on_match``, default "ask") is OFF in the

@@ -449,7 +449,10 @@ def test_a_reclaimed_salvage_commit_is_not_blocked_for_stale_rules(repo):
     run_cli(repo, "init")
     _config(repo)
     (repo / ".ddflow" / "config.toml").write_text(
-        (repo / ".ddflow" / "config.toml").read_text() + "[lease]\nttl_s = 1\ngrace_s = 0\n"
+        (repo / ".ddflow" / "config.toml").read_text()
+        # auto_sync (on by default) merges main into the branch at the re-claim, which
+        # would remove the very staleness this scenario salvages.
+        + "[lease]\nttl_s = 1\ngrace_s = 0\n[worktree]\nauto_sync = false\n"
     )
     _write(repo, "AGENTS.md", "# rules v1\n")
     _write(repo, "src/app.py", "x = 1\n")

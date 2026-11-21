@@ -17,3 +17,8 @@ too. It restarts nothing: that is `ddflow resume <item>` (DX-resume-command) and
 from an approved template.
 
 No new event kind and no second store: a fold over the lane ledger plus existing events.
+
+`ddflow lanes` (the live roster) is not the fleet: a lane that holds nothing and has had no event
+or heartbeat for `[lanes] ghost_after_s` (default 7200 s) is `gone`, left out of its default table and counted
+in a footer (`ddflow lanes --all` lists it); the table is cut at `[output].max_rows`. The fleet
+registry above keeps every agent of the log, ghosts included.

@@ -37,7 +37,7 @@ class Owner:
     ttl_s: int
     stale: list[str] = field(default_factory=list)
 
-    def expired(self, now: float) -> bool:
+    def lapsed(self, now: float) -> bool:
         return now >= self.started + self.ttl_s
 
 
@@ -73,7 +73,7 @@ def _load(repo: Path) -> Owner | None:
 def read(repo: Path, cfg: Config, now: float | None = None) -> Owner | None:
     """The live owner of the refresh, or None (no record, or one past its ttl)."""
     held = _load(repo)
-    if held is None or held.expired(CLOCK.wall() if now is None else now):
+    if held is None or held.lapsed(CLOCK.wall() if now is None else now):
         return None
     return held
 
