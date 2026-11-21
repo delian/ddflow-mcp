@@ -21,6 +21,8 @@ from ddflow.api.knowledge.lessons import _store
 from ddflow.infra.store import RECALL_SOURCES
 from ddflow.services import searchcore as SC
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 TABLES = {t for t, _, _ in RECALL_SOURCES}
 ROOT = Path(__file__).resolve().parents[1] / "ddflow"
 

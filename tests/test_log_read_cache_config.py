@@ -15,6 +15,8 @@ from log_cache_support import _cold_cache, _no_version_stamp, _pkg_py_files, _un
 from ddflow.config import Config, LogConfig
 from ddflow.infra.log import EventLog, clear_parse_cache
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 
 def test_reuse_parsed_false_is_honoured_and_reaches_the_real_read_path(repo):
     """The dead-knob class: a knob that loads and changes nothing.

@@ -13,6 +13,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 GOVERNS = ("ddflow/**",)
 
 PKG = Path(__file__).resolve().parents[1] / "ddflow"
