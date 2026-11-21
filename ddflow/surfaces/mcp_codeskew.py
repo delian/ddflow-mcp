@@ -63,10 +63,13 @@ def scan(root: Path, limit: int = MAX_FILES) -> _FileMap:
                         if entry.name != "__pycache__":
                             stack.append(entry.path)
                     elif entry.name.endswith(".py") and len(found) < limit:
-                        st = entry.stat()
+                        try:
+                            st = entry.stat()
+                        except OSError:
+                            continue  # one file vanishing mid-walk: only it is skipped
                         found[os.path.relpath(entry.path, root)] = (st.st_mtime_ns, st.st_size)
         except OSError:
-            continue  # a directory vanishing mid-walk is itself a change, found by the diff
+            continue  # an unreadable directory: skipped whole
     return found
 
 

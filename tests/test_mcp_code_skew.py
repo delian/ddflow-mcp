@@ -161,3 +161,34 @@ def test_a_background_start_snapshot_is_waited_for(tmp_path: Path, monkeypatch) 
     (tmp_path / "b.py").write_text("1\n", encoding="utf-8")
     assert CS.changed() in (["b.py"], [])  # [] only if the thread scanned after b.py appeared
     CS.arm(tmp_path, background=True)  # idempotent
+
+
+def test_one_unreadable_file_does_not_drop_its_siblings(tmp_path: Path, monkeypatch) -> None:
+    """A file vanishing mid-walk (a checkout) skips only itself: the rest of the directory must
+    not look added or removed, or an in-sync server would call itself stale."""
+    import os
+
+    class _Entry:
+        def __init__(self, name: str) -> None:
+            self.name, self.path = name, str(tmp_path / name)
+
+        def is_dir(self, follow_symlinks: bool = True) -> bool:
+            return False
+
+        def stat(self):
+            if self.name == "a.py":  # the first one raises; its siblings follow it
+                raise FileNotFoundError("gone")
+            return os.stat_result((0, 0, 0, 1, 0, 0, 7, 0, 5, 0))
+
+    class _Entries:
+        def __init__(self, path: str) -> None:
+            pass
+
+        def __enter__(self):
+            return iter([_Entry("a.py"), _Entry("b.py"), _Entry("c.py")])
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(CS.os, "scandir", _Entries)
+    assert sorted(CS.scan(tmp_path)) == ["b.py", "c.py"]
