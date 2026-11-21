@@ -189,7 +189,7 @@ def derive(cmd: Cmd, head: list[str]) -> tuple[list[str], list[Cmd]]:
 
 def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str]]) -> list[str]:
     """The bodies of here-documents on a line with a shell stage (`bash <<EOF`, `cat <<EOF | sh`):
-    the shell runs the one it reads (the last), so it is commands, not data. `openers(line,
+    the shell runs one of them (which is not worth parsing: each is scanned), so it is commands, not data. `openers(line,
     quote)` is `forbidden_shell._heredoc_openers`."""
     lines = text.split("\n")
     bodies: list[str] = []
@@ -205,7 +205,7 @@ def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str
                 got.append("\n".join(lines[i:end]))
                 i = end + 1
         if got and _line_has_shell(line):
-            bodies.append(got[-1])
+            bodies.extend(got)  # which one the shell reads is not worth parsing: scan each
     return bodies
 
 
