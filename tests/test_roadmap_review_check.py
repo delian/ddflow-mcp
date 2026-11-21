@@ -424,7 +424,9 @@ def test_an_unreadable_shape_of_file_is_refused_not_crashed(repo, tmp_path):
     deep = tmp_path / "deep.json"
     deep.write_text("[" * 200000 + "]" * 200000)
     code, out, err = run_cli(repo, "roadmap", "review", "check", str(deep))
-    assert code == 1 and "findings document" in out + err
+    # a refusal either way, never a traceback: where the interpreter's json parser survives the
+    # nesting, the document is a list of lists and the findings fail their schema instead
+    assert code == 1 and ("findings document" in out + err or "schema" in out + err)
     fifo = tmp_path / "fifo.json"
     os.mkfifo(fifo)
     code, out, err = run_cli(repo, "roadmap", "review", "check", str(fifo))
