@@ -405,8 +405,9 @@
   options:
     -h, --help            show this help message and exit
     --regression-test REGRESSION_TEST
-                          the test that now guards this bug; repeat it, or separate with ',' or ';',
-                          for several
+                          the test that now guards this bug, as a pytest node id
+                          (path/to/test_x.py::test_name; a bare file is refused); repeat it, or
+                          separate with ',' or ';', for several
     --skip-regression-verify
                           do not run the named test on the pre-fix tree; requires --verify-reason
                           (recorded)
@@ -803,8 +804,9 @@
                           'Added: text' (Added|Changed|Deprecated|Removed|Fixed|Security), or skip /
                           internal to keep it out of the changelog; optional
     --regression-test REGRESSION_TEST
-                          for a fix task: the test that now guards the bug(s) it fixes; closes them
-                          (as `bug fixed` would) and completes. Repeat for several.
+                          for a fix task: the test that now guards the bug(s) it fixes, as a pytest
+                          node id (path/to/test_x.py::test_name; a bare file is refused); closes
+                          them (as `bug fixed` would) and completes. Repeat for several.
     --lint-exempt LINT_EXEMPT
                           close the CI-filed lint bug this fix task fixes (no test to write) with
                           this reason, recorded, instead of --regression-test
