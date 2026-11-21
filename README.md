@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=296a587cae9e -->
-<details><summary>All 897 knobs across 85 sections</summary>
+<!-- ddflow:begin README/knobs sha=20e66d365379 -->
+<details><summary>All 899 knobs across 85 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -970,6 +970,8 @@ long default is left to `ddflow config --explain`.
 | `cadence.every_days` | `[]` |  |
 | `cadence.recall_recheck_s` | `1800` |  |
 | `cadence.recall_recheck_max` | `3` |  |
+| `cadence.unproven_since` | `"2026-10-20"` |  |
+| `cadence.unproven_window_days` | `30` |  |
 | `changes.enabled` | `true` |  |
 | `changes.min_interval_s` | `60` |  |
 | `changes.brief_max_lines` | `5` |  |
