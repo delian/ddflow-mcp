@@ -81,19 +81,21 @@ def test_every_path_shaped_key_is_stripped_of_the_venv_bin_dir():
     assert out["PATH"] == out["Path"] == out["path"] == "/usr/bin"
 
 
-def test_the_active_venv_scrub_is_case_insensitive():
+def test_the_active_venv_scrub_is_case_insensitive(tmp_path):
     """A Windows environment is case-insensitive and can hand the pin back with any casing;
-    `VIRTUAL_ENV` and PATH are matched case-blind so no lowercase variant survives."""
+    `VIRTUAL_ENV` and PATH are matched case-blind so no lowercase variant survives. Real
+    paths under ``tmp_path``, not a ``C:\\`` literal: ``os.pathsep`` would split that on POSIX."""
+    venv = tmp_path / "venv"
+    other = str(tmp_path / "elsewhere")
     out = _without_active_venv(
         {
-            "virtual_env": "C:\\venv",
-            "Path": "C:\\venv\\Scripts" + os.pathsep + "C:\\Windows",
+            "virtual_env": str(venv),
+            "Path": str(venv / "bin") + os.pathsep + other,
         },
         {},
     )
     assert "virtual_env" not in out
-    assert "C:\\venv\\Scripts" not in out["Path"].split(os.pathsep)
-    assert out["Path"] == "C:\\Windows"
+    assert out["Path"] == other
 
 
 def test_a_kept_active_venv_variable_is_still_scrubbed():
