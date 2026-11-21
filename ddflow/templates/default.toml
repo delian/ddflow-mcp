@@ -1040,6 +1040,9 @@ build_cmd = ""
 smoke_cmd = ""
 lock_check_cmd = ""
 test_cmd = ""
+filed_needs_match = "exact"
+filed_max_records = 500
+no_claim_phrases = ["background", "still running", "waiting on", "in progress"]
 
 [wait]
 max_call_seconds = 240
