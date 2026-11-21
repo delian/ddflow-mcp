@@ -109,7 +109,7 @@ _CI_EPILOG = (
     "Taking the WHOLE suite instead of the tests a change reaches (the default,\n"
     "[ci].tests_scope = selected), safest first:\n"
     "  ddflow ci run --ref <item> --full   this run only; records the item's ci gate\n"
-    "  ddflow config ci.tests_scope full   every item's ci, until set back (--local: this machine)\n"
+    "  ddflow config ci.tests_scope full   every item's ci, until set back (add the local layer for this machine only)\n"
     "  DDFLOW_CI_TESTS_SCOPE=full ddflow   the same knob for one process; the variable is\n"
     "                                      inherited by the tests the suite runs and fails\n"
     "                                      those that expect the default: never export it\n"
