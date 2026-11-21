@@ -751,7 +751,26 @@
   
   options:
     -h, --help  show this help message and exit
-    --apply
+    --apply     perform the safe actions listed below (default: report only)
+  
+  Each ddflow worktree, branch and ci scratch tree is classified:
+    merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
+    unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide
+    dirty         uncommitted edits: they exist nowhere else, so a person looks
+    unreadable    git could not measure it: never removed on a guess
+    held          a live lease holds it: an agent is working there
+    adopted       an agent harness's own tree: the harness removes it
+    stranded      a removed item whose holder still has its lease and branch
+    scratch       a ci run's leftover tree: pruned once its owner process is gone
+    orphan        a tree no item claims, fully merged
+    stale_branch  a merged ddflow branch with no tree
+  Without --apply nothing changes. --apply removes the merged trees and merged branches,
+  lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it
+  re-checks every lease under the log lock and never touches a dirty tree, a held or an
+  unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds
+  (git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the
+  tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports
+  and does'.
   
   '''
 # ---
