@@ -23,10 +23,10 @@ operator's declaration is journalled as the holder's too, marked `by: operator`.
 
 from __future__ import annotations
 
-import time
 import uuid
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core.agentname import is_valid
 from ..core.model import fold
 from ..infra.fsio import replace_text
@@ -112,7 +112,7 @@ def declare(
 def _live_leases(events, grace_s: int):
     """item -> live lease, from the log."""
     st = fold(events, strict=False)
-    now = time.time()
+    now = CLOCK.wall()
     return {
         i: it.lease
         for i, it in st.items.items()

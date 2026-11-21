@@ -70,8 +70,4 @@ COMMAND = Command(
     ),
     handler=cmd_identify,
     via=("ddflow_identify",),
-    flag_exempt={
-        "--alias": "a shell-side declaration; the MCP connection declares its own name with ddflow_identify",
-        "--item": "only meaningful with --alias",
-    },
 )
