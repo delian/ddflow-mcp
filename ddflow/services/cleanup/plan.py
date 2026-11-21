@@ -15,7 +15,7 @@ from pathlib import Path
 from ...config import Config
 from ...core.flow import GITFLOW
 from ...core.globs import under_any
-from ...core.model import DONE, Item, State
+from ...core.model import ABANDONED, DONE, Item, State
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import ci as CI
@@ -145,6 +145,13 @@ def _classify(
             t.done = (
                 f"the queue considers item {t.item} done but {t.ahead} commit(s) "
                 f"never landed — merge into {base}"
+            )
+        elif item and item.state == ABANDONED:
+            t.action = ""
+            t.done = (
+                f"{t.ahead} commit(s) not on {base}, and item {t.item} is abandoned. To "
+                f"keep the work, restart it: `ddflow claim {t.item}` (the branch is kept and "
+                f"the claim says the item was abandoned); or merge deliberately."
             )
         else:
             t.action = ""

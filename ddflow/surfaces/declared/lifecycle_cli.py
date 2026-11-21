@@ -315,7 +315,14 @@ def claim_body(out, a) -> Any:
     # `guidance` only when something governs the item: the body is what it was otherwise.
     extra = tuple(
         k
-        for k in ("guidance", "glob_warnings", "globs_from_bug", "bug", "paused")
+        for k in (
+            "guidance",
+            "glob_warnings",
+            "globs_from_bug",
+            "bug",
+            "paused",
+            "restarted_abandoned",
+        )
         if out.data.get(k)
     )
     return out.body(CLAIM_BODY + extra)
@@ -376,12 +383,17 @@ def _paused_note(paused: dict | None) -> str:
     return f"\n\n  paused by {paused['by']}, who left: {paused['note']}" if paused else ""
 
 
+def _restart_note(d: dict) -> str:
+    """The line a claim of an abandoned item adds (DG-abandon-restart), "" for any other."""
+    return f"\n  NOTE: {d['restarted_abandoned']}" if d.get("restarted_abandoned") else ""
+
+
 def claim_text(out, a, ctx) -> str:
     # A claim of a bug's fix task already leads with its repro bundle in `out.data["guidance"]`
     # (wired in `api/lifecycle/claim.py`, so MCP and --json claims carry it too: DX-bug-repro-gate-and-mcp).
     item = out.data["item"]  # `claim <bug id>` claims the bug's fix task
     d = out.data
-    msg = _claimed_line(item, d)
+    msg = _claimed_line(item, d) + _restart_note(d)
     for b in d.get("broke") or []:
         msg += (
             f"\n  BROKE {b['item']}'s lease ({b['holder']}): no progress for "

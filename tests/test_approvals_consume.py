@@ -377,3 +377,28 @@ def test_operator_gate_owns_the_refusing_prefix_on_the_steering_refusal(log):
     assert not steer.ok
     assert steer.message.startswith("refusing: "), steer.message
     assert not steer.message.startswith("refusing: refusing: "), steer.message
+
+
+def test_spend_reads_the_answers_level_with_the_lock_held(log, monkeypatch):
+    """The fold that finds the ask runs outside the lock, but the level of its answer depends on a
+    file outside the log, which the log's mark cannot vouch for: it is read where the verdict is
+    made, under the lock (lock-fold-outside review)."""
+    from ddflow.infra import fsio
+
+    cfg = Config()
+    filed = _approved(log, cfg)
+    real = E.verified_level
+    free: list[bool] = []
+
+    def _watch(row, cfg=None):
+        try:
+            with fsio.file_lock(log.lock_path, 0, poll_s=0.01):
+                free.append(True)
+        except fsio.LockTimeout:
+            free.append(False)
+        return real(row, cfg)
+
+    monkeypatch.setattr(E, "verified_level", _watch)
+    d = C.spend(log, _canon(), filed.id, cfg=cfg)
+    assert d.ok, d.reason
+    assert free == [False], "the level was read with the lock free"
