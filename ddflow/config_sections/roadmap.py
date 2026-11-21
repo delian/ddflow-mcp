@@ -17,6 +17,25 @@ def _days(v: Any) -> str:
     return "" if ok else "must be a finite number of days, 0 (off) or more"
 
 
+#: The classes the review may apply on its own (D-roadmap-review-modes). A copy of
+#: `services.roadmap_review.classes.MECHANICAL`, which a test keeps equal: this layer may not
+#: import a service.
+MECHANICAL_CLASSES = ("stale_needs", "moved_globs", "exact_duplicate", "wave_restamp")
+
+
+def _classes(v: Any) -> str:
+    """A list of names from the closed allow-list: configuration narrows it, never extends it."""
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        return "must be a list of class names"
+    bad = [x for x in v if x not in MECHANICAL_CLASSES]
+    return f"unknown class {bad}: the allow-list is {list(MECHANICAL_CLASSES)}" if bad else ""
+
+
+def _count(v: Any) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    return "" if ok else "must be a whole number, 0 (none) or more"
+
+
 @declare("roadmap")
 @dataclass
 class RoadmapConfig:
@@ -32,4 +51,14 @@ class RoadmapConfig:
         21.0,
         doc="How often the FULL AGENT review of every phase, task and open bug falls due, in days (default 21, every three weeks; the cadence pass `roadmap_full_review`). An agent judges relevance against the project goals and rules, descriptions, contradictions between rules and decisions, obsolete work and tasks to combine, and files its findings as PROPOSALS for the operator; it never changes the queue. Record a run with `ddflow cadence --ran roadmap_full_review`. 0 turns the pass off. A `[cadence] every_days` entry named `roadmap_full_review` replaces this default.",
         check=_days,
+    )
+    mechanical_classes: list[str] = knob(
+        factory=lambda: list(MECHANICAL_CLASSES),
+        doc="Which findings the roadmap review may APPLY on its own, from a CLOSED list of four: `stale_needs` (a need on a done, abandoned or missing item), `moved_globs` (a glob naming a path a recorded rename moved), `exact_duplicate` (an exact copy of an older open, unclaimed task, abandoned with its dependents re-pointed to the older) and `wave_restamp` (an out-of-date wave tag on an incomplete task). Default all four. Narrow it to apply fewer; a name outside the list is refused, so nothing that changes intent (a new dependency, a combine, a rewrite, a phase change, closing a bug) can ever be made automatic: those are proposals for the operator. [] applies nothing.",
+        check=_classes,
+    )
+    max_proposals: int = knob(
+        50,
+        doc="The most findings of one kind that a roadmap review run lists as proposals (default 50). Every finding is still counted and the report says how many were cut, so a run over a queue with thousands of overlaps stays readable and bounded. 0 lists none.",
+        check=_count,
     )
