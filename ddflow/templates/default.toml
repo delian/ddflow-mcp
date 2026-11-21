@@ -790,6 +790,10 @@ gate_order = []
 failover_cooldown_s = 300
 failover_retries = 1
 
+[roadmap]
+review_every_days = 7.0
+full_review_every_days = 21.0
+
 [roles]
 budget_tokens = 600
 phase_closer_rules = []

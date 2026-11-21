@@ -24,6 +24,7 @@ from ..core import clock
 from ..core.model import DONE, State
 from . import healthwatch
 from .export import ops
+from .roadmap_review import due as roadmap_due
 from .schedule import (
     calendar,
     calendar_due,
@@ -270,3 +271,4 @@ register_due("export", lambda c: export_cadence(c.repo, c.cfg))
 register_due("calendar", lambda c: calendar_due(c.st, c.calendar, c.now))
 register_due("unproven", unproven_phases)
 register_due("health", healthwatch.due)
+register_due("roadmap", roadmap_due.due)
