@@ -1307,6 +1307,35 @@
   },
   "array_schema": null
  },
+ "ddflow_verify_filed": {
+  "command": "verify_filed",
+  "schema": "verify_filed@1",
+  "shape": "object",
+  "payload": [
+   "counts",
+   "records",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "verify_filed@1"
+    },
+    "counts": {},
+    "records": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_ci": {
   "command": "ci",
   "schema": "ci@1",

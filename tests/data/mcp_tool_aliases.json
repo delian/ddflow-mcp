@@ -509,6 +509,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_roadmap_review": [
+  "ddflow_view action=roadmap",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_rule_add": [
   "ddflow_rule action=add",
   "0.2.8",
@@ -676,6 +681,11 @@
  ],
  "ddflow_verify": [
   "ddflow_doctor action=verify",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_verify_filed": [
+  "ddflow_doctor action=verify_filed",
   "0.2.8",
   "1.0"
  ],

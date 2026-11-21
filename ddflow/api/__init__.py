@@ -236,6 +236,7 @@ from .submodules import submodules_view
 from .threads import cap_blas_threads
 from .verify import refuse_sweep_args, verify_sweep, verify_tool
 from .verify import verify as verify_item
+from .verify_filed import verify_filed as verify_filed_check
 from .viewers import phase_progress, view_list, view_read
 from .watch import watch as watch_target
 from .watch import watch_summary
@@ -432,6 +433,7 @@ __all__ = [
     "upgrade",
     "upgrade_notice",
     "upgrade_start",
+    "verify_filed_check",
     "verify_item",
     "verify_sweep",
     "verify_tool",
