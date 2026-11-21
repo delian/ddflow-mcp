@@ -18,6 +18,7 @@ from ...core.events import Event
 from ...core.facts import Facts, Finding, Landing, Lease, Outcome, Span
 from ...core.model import State
 from ...core.schedule import inherited_deps
+from ..logblobs import value as _blob_value
 
 #: gate.* kinds that are a verdict on a gate (not `started` or `out_of_order`).
 OUTCOMES = ("passed", "failed", "skipped", "unavailable", "partial")
@@ -83,7 +84,7 @@ def _outcome(at: float, ev: Event) -> Outcome | None:
         round=_round_number(evidence),
         tree_sha=str(evidence.get("tree_sha") or evidence.get("reviewed_head") or ""),
         review_id=str(evidence.get("review_id") or ""),
-        note=str(evidence.get("note") or ""),
+        note=str(_blob_value(evidence, "note") or ""),
         combined_gates=tuple(
             g for g in (evidence.get("combined_gates") or ()) if isinstance(g, str)
         ),
