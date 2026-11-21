@@ -61,6 +61,8 @@ narrower driver the project set for a file inside the glob: it is written before
 line, so the narrower one keeps winning. Only the committed config writes union lines; a
 `.ddflow/local` edit syncs nothing.
 
+**`claim` and `update --globs` judge an overlap the same way.** Another agent's live lease covers every file under its globs: a claim of such a file is refused, and so is a widening of your own claim by `ddflow update <id> --add-globs` or `--globs` (the files that do not clash are taken, the clashing ones are named and, with `--queue`, you wait for them). The holder's actually-changed files do not make a file free: an agent that has not touched `docs/guide/x.md` yet still holds it through `docs/**` until it narrows its globs or releases.
+
 **A contended file is served first come, first served.** An agent refused for an overlap
 used to have no place in line: it polled, and whoever polled first after the release took
 the file, so a hot file (the one every change touches) starved its longest waiter for

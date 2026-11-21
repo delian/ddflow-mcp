@@ -11,7 +11,7 @@ from pathlib import Path
 from ...config import Config
 from ...core import clock
 from ...core import globs as GL
-from ...core.admission import conflicts, glob_conflict, real_overlap
+from ...core.admission import conflicts, glob_conflict
 from ...core.admission import glob_clashes as _glob_clashes
 from ...core.flow import branch_name, line_key
 from ...core.model import Item, Lease, State, fold
@@ -232,13 +232,9 @@ def holder_changed_paths(log: EventLog, it: Item) -> list[str] | None:
 def _clash_text(
     log: EventLog, cfg: Config, state: State, it: Item, globs: list[str], now: float
 ) -> tuple[str, str, list[str]] | None:
-    """(holder item, text naming it, globs left after dropping the disjoint ones), or None
-    when nothing overlaps once the holder's real changes are compared.
-
-    A directory glob held by another lease covers files its holder never touched; the
-    holder's changed paths say which. Each requested glob that overlaps a live lease is
-    kept as a clash only when it overlaps one of those changed paths (or they are unknown).
-    """
+    """(holder item, text naming it, globs left after dropping the clashing ones), or None
+    when no requested glob overlaps another agent's live lease. The overlap is `claim`'s
+    prefix rule (`_live_pairs`), not a comparison of the files the holder changed."""
     shared = _leases.shared_globs(cfg)
     mine = it.lease.holder if it.lease else ""
     line = line_key(state, it, cfg)
@@ -249,7 +245,7 @@ def _clash_text(
             continue  # itself or my own
         if line_key(state, other, cfg) != line:
             continue  # another release line is another branch: no clash
-        pairs = _live_pairs(log, other, lz, globs, shared)
+        pairs = _live_pairs(lz, globs, shared)
         if not pairs:
             continue
         listed = "; ".join(f"{a!r} overlaps {b!r}" for a, b in pairs)
@@ -270,15 +266,10 @@ def _age(now: float, lz: Lease) -> str:
     )
 
 
-def _live_pairs(
-    log: EventLog, other: Item, lz: Lease, globs: list[str], shared: list[str]
-) -> list[tuple[str, str]]:
-    """The (mine, theirs) glob pairs that really clash with ``lz``, once the files its
-    holder has changed are compared (`AD.real_overlap`, DX-lease-real-overlap): a WILDCARD
-    lease glob can cover files its holder never touches; an exact path it claimed is
-    declared work, changed yet or not. The git read costs a refusal, never a claim."""
-    pairs = conflicts(globs, lz.globs, shared)
-    if not pairs:
-        return pairs
-    changed = _leases.holder_changed_paths(log, other)
-    return real_overlap(globs, lz.globs, changed, shared)
+def _live_pairs(lz: Lease, globs: list[str], shared: list[str]) -> list[tuple[str, str]]:
+    """The (mine, theirs) glob pairs that clash with ``lz``: the PREFIX rule `claim` applies
+    (`glob_clash`, decision D-lease-overlap-only-by-break), so widening a claim by `update`
+    cannot take a file a claim of it would be refused (bug B8111d43eea). It used to compare
+    the files the holder had actually changed (`AD.real_overlap`), which let `update` take a
+    file under a wildcard lease (`docs/**`) the holder had not yet touched and `claim` refused."""
+    return conflicts(globs, lz.globs, shared)
