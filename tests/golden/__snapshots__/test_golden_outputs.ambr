@@ -6083,6 +6083,24 @@
           Overrides the stack's test command as the stack table reports it. This does
           NOT change the `unit_tests` gate (`.ddflow/gates.toml` does). Empty
           (default): the stack table's command.
+      verify.filed_needs_match = 'exact'   [default]
+          How `ddflow verify-filed` compares a record's `needs` with the expected
+          list: `exact` (the same set; a missing OR an extra dependency is WRONG) or
+          `superset` (the record may carry more than the manifest names, e.g.
+          dependencies a phase adds). Either way both lists are printed. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'exact', the strictest (an extra or missing dependency is
+          never read as a match); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      verify.filed_max_records = 500   [default]
+          The most records one `ddflow verify-filed` call checks; a longer manifest is
+          refused (exit 3) rather than half-read. 0 is no cap.
+      verify.no_claim_phrases = ['background', 'still running', 'waiting on', 'in progress']   [default]
+          Words in a stopped lane's last summary or note that make it claim work still
+          running. Such a lane is shown as `no claim made` by `ddflow lanes` unless
+          the live-run registry holds a live pid for its item. An empty list turns the
+          view off.
       wait.max_call_seconds = 240   [default]
           Longest ONE `ddflow wait` (or `watch`) call blocks before it returns a
           still-waiting result the caller re-invokes, so a single call never outlives
