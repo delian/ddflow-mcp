@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=02fa9c9b2c55 -->
-<details><summary>All 779 knobs across 72 sections</summary>
+<!-- ddflow:begin README/knobs sha=151caec9e783 -->
+<details><summary>All 895 knobs across 85 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -924,6 +924,9 @@ long default is left to `ddflow config --explain`.
 | `agent.pair_max_attempts` | `5` |  |
 | `agent.capability_verbs` | (long: see `ddflow config --explain`) |  |
 | `agent.require_operator_token` | `false` |  |
+| `agents.detect` | `true` |  |
+| `agents.detect_max_rows` | `200` |  |
+| `agents.detect_process_depth` | `6` |  |
 | `approvals.use_ttl_s` | `3600` |  |
 | `approvals.auto_request` | `true` |  |
 | `approvals.reason_chars` | `300` |  |
@@ -944,6 +947,8 @@ long default is left to `ddflow config --explain`.
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
+| `baseline.single_flight` | `"on"` | `on` \| `off` |
+| `baseline.max_behind` | `150` |  |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -965,6 +970,11 @@ long default is left to `ddflow config --explain`.
 | `cadence.every_days` | `[]` |  |
 | `cadence.recall_recheck_s` | `1800` |  |
 | `cadence.recall_recheck_max` | `3` |  |
+| `changes.enabled` | `true` |  |
+| `changes.min_interval_s` | `60` |  |
+| `changes.brief_max_lines` | `5` |  |
+| `changes.hook_max_tokens` | `200` |  |
+| `changes.inject_binding_only` | `true` |  |
 | `chore.globs` | (long: see `ddflow config --explain`) |  |
 | `chore.skip_gates` | (long: see `ddflow config --explain`) |  |
 | `ci.command` | `""` |  |
@@ -990,10 +1000,15 @@ long default is left to `ddflow config --explain`.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
 | `companions.tool_run_timeout_s` | `300.0` |  |
+| `constellation.manifest` | `".ddflow/constellation.toml"` |  |
+| `constellation.default_name` | `"default"` |  |
+| `constellation.default_trust` | `"external"` | `own` \| `org` \| `external` |
+| `constellation.max_members` | `100` |  |
 | `dedupe.on_match` | `"ask"` | `ask` \| `warn` \| `off` |
 | `dedupe.show_floor` | `0.35` |  |
 | `dedupe.ask_threshold` | `0.55` |  |
@@ -1005,6 +1020,10 @@ long default is left to `ddflow config --explain`.
 | `digest.escalate_after_red_main` | `"6h"` |  |
 | `digest.text_chars` | `400` |  |
 | `digest.spotcheck_min` | `1` |  |
+| `dispatch.nudge` | `false` |  |
+| `dispatch.nudge_cooldown_s` | `1200` |  |
+| `dispatch.nudge_max_chars` | `400` |  |
+| `dispatch.nudge_max_items` | `5` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |
@@ -1082,6 +1101,7 @@ long default is left to `ddflow config --explain`.
 | `flow.pr_body_cell_max` | `200` |  |
 | `flow.version_files` | `{}` |  |
 | `gates.max_run_timeout_s` | `21600` |  |
+| `gates.record_kill_facts` | `true` |  |
 | `gates.task_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_pipeline` | (long: see `ddflow config --explain`) |  |
 | `gates.doc_globs` | `["docs/**", "*.md", "**/*.md"]` |  |
@@ -1141,6 +1161,11 @@ long default is left to `ddflow config --explain`.
 | `handoff.reject_breaker` | `3` |  |
 | `handoff.ttl_s` | `86400` |  |
 | `handoff.kinds` | `["fix", "gate_fix", "refactor", "doc"]` |  |
+| `handoff_pack.max_rows` | `10` |  |
+| `handoff_pack.note_chars` | `300` |  |
+| `handoff_pack.sections` | (long: see `ddflow config --explain`) |  |
+| `handoff_pack.preference_tag` | `"preference"` |  |
+| `handoff_pack.record_directives` | `true` |  |
 | `harness.suspended` | `["glm"]` |  |
 | `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
 | `health.stall_s` | `3600` |  |
@@ -1153,16 +1178,17 @@ long default is left to `ddflow config --explain`.
 | `health.crash_s` | `300` |  |
 | `health.orphan_s` | `300` |  |
 | `health.mode_idle` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_stalled` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_stalled` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_unresponsive` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_locked` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_crashed` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.mode_crashed` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
+| `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
 | `ids.bug` | `"{prefix}{hash}"` |  |
 | `ids.lesson` | `"{prefix}{hash}"` |  |
 | `ids.research` | `"{prefix}{hash}"` |  |
@@ -1190,13 +1216,22 @@ long default is left to `ddflow config --explain`.
 | `importer.journal_globs` | `[]` |  |
 | `importer.memory_globs` | `[]` |  |
 | `importer.archive_globs` | `[]` |  |
+| `inflight.enabled` | `true` |  |
+| `inflight.wait_s` | `3600` |  |
+| `inflight.poll_s` | `0.5` |  |
+| `inflight.stale_s` | `86400` |  |
+| `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
+| `intake.freeze_at` | `1500` |  |
 | `lanes.window_s` | `86400` |  |
+| `lanes.ghost_after_s` | `7200` |  |
 | `lanes.stale_after_s` | `0` |  |
 | `lanes.fleet_window_s` | `0` |  |
 | `lanes.fleet_max_rows` | `18` |  |
 | `lanes.fleet_items` | `5` |  |
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
+| `lanes.end_record` | `true` |  |
+| `lanes.end_model_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.watch_interval_s` | `5` |  |
 | `lanes.advise_max` | `10` |  |
 | `lanes.idle_s` | `1800` |  |
@@ -1231,6 +1266,9 @@ long default is left to `ddflow config --explain`.
 | `lease.idle_max_s` | `900` |  |
 | `lease.hold_max_s` | `3600` |  |
 | `lease.release_at_merge` | `true` |  |
+| `lease.pause_commit_message` | `"wip {item}"` |  |
+| `lease.pause_brief_items` | `5` |  |
+| `lease.pause_listed_files` | `50` |  |
 | `lease.break_on_timeout` | `false` |  |
 | `lease.reconcile_tests` | `"affected"` | `full` \| `affected` \| `off` |
 | `lease.inbox_max_chars` | `2000` |  |
@@ -1257,6 +1295,8 @@ long default is left to `ddflow config --explain`.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.acquire` | `"declared"` | `declared` \| `lazy` |
+| `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
 | `locks.suggest_globs` | `true` |  |
 | `locks.suggest_history` | `30` |  |
@@ -1276,6 +1316,9 @@ long default is left to `ddflow config --explain`.
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.checkpoint_push` | `false` |  |
+| `log.checkpoint_push_main` | `false` |  |
+| `log.checkpoint_remote` | `"origin"` |  |
 | `log.pre_push_events` | `"warn"` | `warn` \| `block` \| `off` |
 | `log.snapshot` | `false` |  |
 | `log.snapshot_min_events` | `5000` |  |
@@ -1295,17 +1338,33 @@ long default is left to `ddflow config --explain`.
 | `loops.wait_cycle_shown` | `5` |  |
 | `loops.wait_alarm_s` | `1200` |  |
 | `loops.on_detect` | `"warn"` | `warn` \| `block` |
-| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` |
+| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` \| `full` |
+| `mcp.rare_tools` | (long: see `ddflow config --explain`) |  |
 | `mcp.worker_tools` | `"core"` | `core` \| `standard` \| `all` |
 | `mcp.lane_tools` | `""` |  |
 | `mcp.profile_lean_budget_tokens` | `16000` |  |
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
+| `mcp.tasks` | `"off"` | `off` \| `auto` |
+| `mcp.task_ttl_s` | `3600` |  |
+| `mcp.task_poll_ms` | `2000` |  |
+| `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
+| `mcp.shim_restart_max` | `3` |  |
+| `mcp.shim_restart_window_s` | `60.0` |  |
+| `mcp.shim_hello_timeout_s` | `30.0` |  |
+| `mcp.shim_drain_timeout_s` | `30.0` |  |
+| `mcp.shim_max_line_bytes` | `16777216` |  |
+| `mcp.announce_list_changed` | `true` |  |
+| `mcp.tools_list_ttl_ms` | `30000` |  |
+| `mcp.observe_timeout_s` | `10.0` |  |
+| `mcp.observe_silent_sessions` | `2` |  |
+| `mcp.observe_cache_rows` | `64` |  |
+| `mcp.observe_cache_days` | `90` |  |
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
@@ -1336,6 +1395,10 @@ long default is left to `ddflow config --explain`.
 | `metrics.lock_falsifier_red_main_pct` | `10` |  |
 | `metrics.lock_revert_key` | `"locks.mode"` |  |
 | `metrics.lock_revert_value` | `"strict"` |  |
+| `metrics.contention_threshold` | `3` |  |
+| `metrics.contention_backoff_min_s` | `7200` |  |
+| `metrics.contention_backoff_max_s` | `604800` |  |
+| `metrics.contention_phase` | `"B-hot-files"` |  |
 | `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
 | `naming.scope` | `"global"` | `global` \| `host` \| `family` |
 | `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
@@ -1431,6 +1494,7 @@ long default is left to `ddflow config --explain`.
 | `prompts.agent_brief` | `""` |  |
 | `prompts.agent_report` | `""` |  |
 | `quality.max_file_bytes` | `30000` |  |
+| `quality.default_toml_max_bytes` | `40000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -1453,6 +1517,15 @@ long default is left to `ddflow config --explain`.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `regen.conflict_class` | `"report"` | `regenerate` \| `report` \| `block` |
+| `regen.recipe_classes` | `[]` |  |
+| `regen.stale_status` | `"warn"` | `off` \| `warn` \| `classify` |
+| `regen.main_red_exempt` | `false` |  |
+| `regen.auto_commit` | `"off"` | `off` \| `propose` \| `commit` |
+| `regen.data_only` | `"additions"` | `additions` \| `any` |
+| `regen.max_regens_per_day` | `10` |  |
+| `regen.max_regens_per_sha` | `1` |  |
+| `regen.max_diff_lines` | `2000` |  |
 | `reinstruct.enabled` | `true` |  |
 | `reinstruct.every_calls` | `12` |  |
 | `reinstruct.every_seconds` | `240` |  |
@@ -1480,6 +1553,10 @@ long default is left to `ddflow config --explain`.
 | `review.chunk_max_tokens` | `0` |  |
 | `review.split_rounds` | `2` |  |
 | `review.degraded_cooldown_s` | `3600` |  |
+| `review.priority_default` | `[]` |  |
+| `review.gate_order` | `[]` |  |
+| `review.failover_cooldown_s` | `300` |  |
+| `review.failover_retries` | `1` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |
@@ -1489,6 +1566,10 @@ long default is left to `ddflow config --explain`.
 | `rules.max_size_bytes` | `50000` |  |
 | `rules.tags_allowed` | `[]` |  |
 | `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
+| `safeguards.default_trigger` | `"session_start"` |  |
+| `safeguards.max_text_chars` | `600` |  |
+| `safeguards.door_max_chars` | `2000` |  |
+| `safeguards.agent_actions` | `["inject", "consult", "require_ack"]` |  |
 | `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
 | `schedule.max_parallel_tasks` | `4` |  |
 | `schedule.max_parallel_min` | `2` |  |
@@ -1569,8 +1650,29 @@ long default is left to `ddflow config --explain`.
 | `slo.target_review_finding_rate` | `0.6` |  |
 | `slo.burn_rate_window_s` | `2592000` |  |
 | `slo.burn_rate_exhaust_s` | `3600.0` |  |
+| `smoke.enabled` | `true` |  |
+| `smoke.budget_s` | `60` |  |
+| `smoke.on_unavailable` | `"unavailable"` | `unavailable` \| `refuse` |
+| `smoke.probe` | `true` |  |
+| `smoke.ruff_command` | `"ruff"` |  |
+| `smoke.bandit_command` | `"bandit -q -ll"` |  |
+| `smoke.test_command` | `"python -m pytest -q -x"` |  |
+| `spawn.enabled` | `false` |  |
+| `spawn.max_total_budget_usd` | `20.0` |  |
+| `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
+| `spawn.event_log_bytes` | `1000000` |  |
+| `spawn.route_order` | `["native", "process", "manual"]` |  |
+| `spawn.max_children` | `3` |  |
+| `spawn.max_depth` | `1` |  |
+| `spawn.default_profile` | `""` |  |
+| `spawn.require_model` | `true` |  |
+| `spawn.require_budget_cap` | `true` |  |
+| `spawn.where` | `"auto"` | `auto` \| `local` \| `remote` |
+| `spawn.brief_chars` | `4000` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
+| `submodules.cross_lease` | `"refuse"` | `refuse` \| `warn` \| `off` |
+| `submodules.verify_tree` | `"refuse"` | `refuse` \| `warn` \| `off` |
 | `suites.max_concurrent` | `0` |  |
 | `suites.cores_per_suite` | `96` |  |
 | `suites.load_ceiling_per_core` | `0.35` |  |
@@ -1582,6 +1684,9 @@ long default is left to `ddflow config --explain`.
 | `suites.failed_first` | `true` |  |
 | `suites.failed_first_max_ids` | `50` |  |
 | `suites.class_patterns` | (long: see `ddflow config --explain`) |  |
+| `suites.record_durations` | `true` |  |
+| `suites.durations_keep` | `5` |  |
+| `suites.durations_max_mb` | `8.0` |  |
 | `swarm.w_critical` | `3.0` |  |
 | `swarm.w_fit` | `2.0` |  |
 | `swarm.w_cost` | `1.0` |  |
@@ -1662,6 +1767,13 @@ long default is left to `ddflow config --explain`.
 | `verify.lock_check_cmd` | `""` |  |
 | `verify.test_cmd` | `""` |  |
 | `wait.max_call_seconds` | `240` |  |
+| `wake.sink` | `""` |  |
+| `wake.inbox_agent` | `""` |  |
+| `wake.command` | `""` |  |
+| `wake.command_timeout_s` | `30.0` |  |
+| `wake.steer` | `""` |  |
+| `wake.max_payload_chars` | `2000` |  |
+| `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |
@@ -1676,6 +1788,10 @@ long default is left to `ddflow config --explain`.
 | `worktree.stash_retry_pause_s` | `0.25` |  |
 | `worktree.max_parallel` | `0` |  |
 | `worktree.sync_before_start` | `true` |  |
+| `worktree.auto_sync` | `true` |  |
+| `worktree.auto_sync_when` | `"both"` | `claim` \| `gate` \| `both` |
+| `worktree.auto_sync_strategy` | `"merge"` | `merge` \| `rebase` |
+| `worktree.auto_sync_refuse_on_conflict` | `true` |  |
 | `worktree.adopt_existing` | `true` |  |
 | `worktree.local_files` | `[]` |  |
 | `worktree.behind_ignore_globs` | `[".ddflow/"]` |  |
