@@ -209,11 +209,16 @@ def test_due_cadences_reads_the_calendar_from_config_or_takes_an_explicit_one(tm
     cfg = Config()
     cfg.cadence.every_days = ["bug_hunt=7"]
     st = _calendar_state({})
-    assert [d["cadence"] for d in due_cadences(tmp_path, cfg, st)] == ["bug_hunt"]
+    shipped = {"roadmap_review", "roadmap_full_review"}  # the shipped defaults (RR-pass-def)
+    assert [
+        d["cadence"] for d in due_cadences(tmp_path, cfg, st) if d["cadence"] not in shipped
+    ] == ["bug_hunt"]
     # an explicit calendar overrides the config's, and nothing calendar-based falls due that it
     # does not name
     got = due_cadences(tmp_path, cfg, st, calendar={"other": 1.0})
-    assert [d["cadence"] for d in got if d["unit"] == "days"] == ["other"]
+    assert [d["cadence"] for d in got if d["unit"] == "days" and d["cadence"] not in shipped] == [
+        "other"
+    ]
 
 
 def test_one_predicate_decides_what_a_period_in_days_is():
