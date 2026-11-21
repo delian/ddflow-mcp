@@ -75,9 +75,27 @@ def _is_shell(head: list[str]) -> bool:
     return bool(head) and _base(head[0]) in _SHELLS
 
 
+#: Shell options that take their value as the next word (`sh -o pipefail`, `bash --rcfile F`).
+_VALUED_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+
+
 def _reads_stdin(head: list[str]) -> bool:
     """A shell with no `-c` string and no script operand reads its program from stdin."""
-    return not any(not w.startswith(("-", "+")) for w in head[1:]) and "-c" not in head[1:]
+    i = 1
+    while i < len(head):
+        w = head[i]
+        if w in _VALUED_OPTS or (
+            w.startswith(("-", "+")) and not w.startswith("--") and w[-1] in "oO"
+        ):
+            i += 2  # the option and its value (`-o pipefail`, `-xo pipefail`)
+            continue
+        if w.startswith(("-", "+")):
+            if not w.startswith("--") and "c" in w:
+                return False  # `-c`: the program is the next word, not stdin
+            i += 1
+            continue
+        return False  # a script operand
+    return True
 
 
 def _echoed(prev: Cmd | None) -> list[str]:
@@ -136,7 +154,11 @@ def derive(cmd: Cmd, head: list[str]) -> tuple[list[str], list[Cmd]]:
     if not head:
         return texts, cmds
     name = _base(head[0])
-    if name == "eval" and len(head) > 1:
+    if head[0] in _FINDERS:  # a later action of one find: `find . -exec a {} \\; -exec b {} \\;`
+        action = head[1 : head.index("+")] if "+" in head else head[1:]
+        if action:
+            cmds.append(Cmd(action))
+    elif name == "eval" and len(head) > 1:
         texts.append(" ".join(head[1:]))
     elif name == "find":
         paths, actions, _delete = find_parts(head)
@@ -155,9 +177,9 @@ def derive(cmd: Cmd, head: list[str]) -> tuple[list[str], list[Cmd]]:
 
 
 def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str]]) -> list[str]:
-    """The bodies of here-documents whose line names a shell (`bash <<EOF`, `cat <<EOF | sh`):
-    the shell runs them, so they are commands, not data. `openers(line, quote)` is
-    `forbidden_shell._heredoc_openers`."""
+    """The bodies of here-documents on a line with a shell stage (`bash <<EOF`, `cat <<EOF | sh`):
+    the shell runs the one it reads (the last), so it is commands, not data. `openers(line,
+    quote)` is `forbidden_shell._heredoc_openers`."""
     lines = text.split("\n")
     bodies: list[str] = []
     i, quote = 0, ""
@@ -165,20 +187,32 @@ def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str
         line = lines[i]
         i += 1
         names, quote = openers(line, quote)
+        got: list[str] = []
         for name in names:
             end = next((j for j in range(i, len(lines)) if lines[j].strip() == name), None)
-            if end is None:
-                continue
-            if _line_has_shell(line):
-                bodies.append("\n".join(lines[i:end]))
-            i = end + 1
-            break
+            if end is not None:
+                got.append("\n".join(lines[i:end]))
+                i = end + 1
+        if got and _line_has_shell(line):
+            bodies.append(got[-1])
     return bodies
 
 
 def _line_has_shell(line: str) -> bool:
+    """Whether a stage of `line` IS a shell (`grep -w sh <<EOF` names one as data, and is not)."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
     try:
-        words = shlex.split(line, comments=False)
+        words = list(lex)
     except ValueError:
         words = line.split()
-    return any(_base(w) in _SHELLS for w in words)
+    stage: list[str] = []
+    for w in [*words, ";"]:
+        if w in {";", "&&", "||", "|", "&", "|&", "(", ")"}:
+            if _is_shell(_head(strip_openers(stage))):
+                return True
+            stage = []
+        else:
+            stage.append(w)
+    return False
