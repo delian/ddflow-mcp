@@ -12,6 +12,8 @@ from pathlib import Path
 
 from ddflow.services.approvals import sites as S
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parents[1]
 PHRASES = ("own terminal", "from a terminal", "at a terminal", "at their terminal")
 ROUTE = ("--approval", "ddflow approvals", "approvals ask", "approvals attest")

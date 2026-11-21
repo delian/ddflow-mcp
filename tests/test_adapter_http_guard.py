@@ -5,6 +5,8 @@ No module outside ddflow/adapters/ may import a way to open a connection.
 
 from __future__ import annotations
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 # -- the contract's blind spot: import-linter sees ROOTS (`urllib`, `http`) -------------
 
 #: What a module outside the home may still import from the network roots, as (file, module,
