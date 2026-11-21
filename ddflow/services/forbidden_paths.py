@@ -17,6 +17,8 @@ by position, and an interpreter's own file calls (`python -c`).
 
 from __future__ import annotations
 
+import posixpath
+
 from .forbidden_compound import find_parts
 from .forbidden_discard import Refusal, _args, _head
 
@@ -64,20 +66,23 @@ def merge_short_flags(head: list[str]) -> list[str]:
     return [*head[:first], "-" + "".join(dict.fromkeys(letters)), *head[first:]]
 
 
-def reaches(word: str) -> bool:
-    """Whether the path `word` is `.ddflow` or lies under it (`./.ddflow/events`, `~/x/.ddflow`,
-    `--target-directory=.ddflow`)."""
+def _parts(word: str) -> list[str]:
+    """The path components of `word` with `.` and `..` resolved by position (`.ddflow/local/../events`
+    is `.ddflow/events`), an option's `=value` taken for the path (`--target-directory=.ddflow`)."""
     if word.startswith("--") and "=" in word:
         word = word.split("=", 1)[1]
-    return PROTECTED in word.split("/")
+    return [p for p in posixpath.normpath(word).split("/") if p not in {"", "."}] if word else []
+
+
+def reaches(word: str) -> bool:
+    """Whether the path `word` is `.ddflow` or lies under it (`./.ddflow/events`, `~/x/.ddflow`)."""
+    return PROTECTED in _parts(word) or PROTECTED in word.split("/")
 
 
 def _log_part(word: str) -> bool:
     """Whether `word` is `.ddflow` itself or lies in its event log (`.ddflow/events/...`), not
     the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
-    if word.startswith("--") and "=" in word:
-        word = word.split("=", 1)[1]
-    parts = [p for p in word.split("/") if p not in {"", "."}]
+    parts = _parts(word)
     if PROTECTED not in parts:
         return False
     after = parts[parts.index(PROTECTED) + 1 :]
@@ -98,7 +103,7 @@ def _rm_hits(args: list[str]) -> bool:
     recursive = any(
         a == "--recursive" or (not a.startswith("--") and ("r" in a or "R" in a)) for a in flags
     )
-    return any(_log_part(a) and (recursive or _EVENTS in a.split("/")) for a in targets)
+    return any(_log_part(a) and (recursive or _EVENTS in _parts(a)) for a in targets)
 
 
 def _find_entry(head: list[str]) -> str:
@@ -112,10 +117,20 @@ def _find_entry(head: list[str]) -> str:
     return ""
 
 
+def _dry(arg: str) -> bool:
+    """`--dry-run`, or a short cluster that holds `n` before any `-e` (whose value is the rest of
+    the word: `-femaint.notes` is `-f -e maint.notes`, not a dry run)."""
+    if arg == "--dry-run":
+        return True
+    if not arg.startswith("-") or arg.startswith("--"):
+        return False
+    return "n" in arg[1:].split("e", 1)[0]
+
+
 def _clean_entry(head: list[str]) -> str:
     """The entry a `git clean` over the log matches (a dry run `-n` is allowed)."""
     args = _args(head)
-    dry = any(a == "--dry-run" or (a.startswith("-") and a[1:2] != "-" and "n" in a) for a in args)
+    dry = any(_dry(a) for a in args)
     if args[:1] == ["clean"] and not dry and any(reaches(a) for a in args[1:]):
         return f"git clean {PROTECTED}"
     return ""
