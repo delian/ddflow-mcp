@@ -185,17 +185,20 @@ def _ids_problem(
             return "unknown_id", f"no such item: {t}"
         if snap[t]["terminal"] and not (kind == "complete_phase"):
             return "closed_id", f"{t} is {snap[t]['state']}: only a live item can be changed"
-    if kind == "needs_remove" and op["dep"] not in snap[op["id"]]["needs"]:
-        return "changed", f"{op['id']} no longer needs {op['dep']}"
-    if (
-        kind == "needs_remove"
-        and cls == C.CLS_MECHANICAL
-        and op["dep"] in snap
-        and not snap[op["dep"]]["terminal"]
-    ):
-        return "changed", f"{op['dep']} is still open: the need is not stale"
-    if kind == "globs" and list(op["before"]) != list(snap[op["id"]]["globs"]):
-        return "changed", f"{op['id']}'s globs are no longer {op['before']}"
+    return _stale_problem(snap, op, cls)
+
+
+def _stale_problem(snap: Snap, op: dict[str, Any], cls: str) -> tuple[str, str] | None:
+    """The finding describes a state that no longer holds."""
+    kind, iid = op["op"], op["id"]
+    if kind == "needs_remove":
+        dep = op["dep"]
+        if dep not in snap[iid]["needs"]:
+            return "changed", f"{iid} no longer needs {dep}"
+        if cls == C.CLS_MECHANICAL and dep in snap and not snap[dep]["terminal"]:
+            return "changed", f"{dep} is still open: the need is not stale"
+    if kind == "globs" and list(op["before"]) != list(snap[iid]["globs"]):
+        return "changed", f"{iid}'s globs are no longer {op['before']}"
     return None
 
 
