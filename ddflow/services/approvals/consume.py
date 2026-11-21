@@ -140,13 +140,19 @@ def _identity_note(row: dict[str, Any] | None, canon: Canon) -> str:
     )
 
 
-def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) -> Decision:
-    """Validate ``ask_id`` against ``canon`` with no side effect: the spendable proof, or the
-    refusal. `spend` records the use (under the lock); `check` returns this WITHOUT recording
-    one, so a caller can refuse before a side effect and `spend` only once it landed
-    (B527b0a518c)."""
-    row = asks_of(fold(log.read_all(), strict=False)).get(ask_id)
-    # once: the level of a harness answer depends on a file outside the lock
+def _looked_up(log, ask_id: str) -> dict | None:
+    """The ask's row: the part of a check that READS the log (a fold of every event). Run it
+    outside the lock (`spend`); the log is proved unchanged under it. The level of the answer
+    is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
+    for, so `_judged` reads it where the verdict is made."""
+    return asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+
+
+def _judged(
+    row: dict | None, canon: Canon, ask_id: str, *, now: float, cfg: Config | None
+) -> Decision:
+    """The verdict on a looked-up ask at ``now``. Under the lock in `spend`, so the level of a
+    harness answer (a file outside the log) is read once, with the lock held."""
     level = E.verified_level(row, cfg) if row is not None else 0
     if why := _problem(row, canon, now, level, cfg):
         return Decision(False, f"refusing: {why}.{_identity_note(row, canon)}", ask_id=ask_id)
@@ -167,6 +173,14 @@ def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) 
     )
 
 
+def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) -> Decision:
+    """Validate ``ask_id`` against ``canon`` with no side effect: the spendable proof, or the
+    refusal. `spend` records the use (under the lock); `check` returns this WITHOUT recording
+    one, so a caller can refuse before a side effect and `spend` only once it landed
+    (B527b0a518c)."""
+    return _judged(_looked_up(log, ask_id), canon, ask_id, now=now, cfg=cfg)
+
+
 def check(
     log, canon: Canon, ask_id: str, *, now: float | None = None, cfg: Config | None = None
 ) -> Decision:
@@ -181,10 +195,12 @@ def spend(
     log, canon: Canon, ask_id: str, *, now: float | None = None, cfg: Config | None = None
 ) -> Decision:
     """Check ``ask_id`` against ``canon`` and, if it holds, record one use. All under the lock."""
-    with log.transaction():
-        # read the clock INSIDE the lock: waiting for it must not make an expiry look earlier
+    # The fold that finds the ask runs OUTSIDE the lock (a 190k-event fold held it for 4 s);
+    # under it the log is only proved unchanged, and the verdict is judged there, with the
+    # clock read INSIDE the lock: waiting for it must not make an expiry look earlier.
+    with log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
         now = clock.now_utc().timestamp() if now is None else now
-        d = _checked(log, canon, ask_id, now=now, cfg=cfg)
+        d = _judged(row, canon, ask_id, now=now, cfg=cfg)
         if d.ok:
             log.append(
                 "ask.consumed",

@@ -304,6 +304,18 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+**Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
+separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
+abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
+The answer says so (`restarted_abandoned`: the item was abandoned, why, and that the abandon
+stays in the log) so a mistyped id is noticed, and the item's own branch and worktree are
+reused when `abandon` kept them because they held work. `ddflow block <id> --reopen --reason
+...` followed by `ddflow unblock <id>` puts it back in the queue unclaimed instead. Nothing is
+erased either way: `ddflow replay` shows the abandon and the restart. `ddflow cleanup` names
+`ddflow claim <id>` for an abandoned item whose branch holds commits that never reached the
+base (a claim that re-binds such a tree also reports `merge_back`, whether the base still
+merges into it cleanly); to keep that work without restarting the item, merge it deliberately.
+
 **Becoming an umbrella releases the lease**, however you get there — by `split`, or by
 adding the first sub-task to a task you are already working. An umbrella holding a live
 claim on globs that overlap every child's means a second agent cannot take one of those
