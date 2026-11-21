@@ -298,6 +298,7 @@ ddflow flow choose <knob> <v>   record a workflow choice, with --reason
 ddflow complete <id>            finish        (3 = unmet conditions, all listed)
 ddflow block <id> --reason ..   mark blocked (a DONE or ABANDONED item is refused, exit 3, unless --reopen)
 ddflow abandon <id> --reason .. stop work on an item without completing it
+                                restart it later with `ddflow claim <id>` (workflow.md: Restarting an abandoned item)
 ddflow remove <id> [--force]    take an item out of the queue (recorded, not erased)
 
 ddflow brief [--item|--phase]   budgeted session-start pack
