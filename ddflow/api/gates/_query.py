@@ -24,7 +24,7 @@ from ...services.gates import running as RUN
 from ...services.gates.testcmd import coverage_of
 from ...services.guidance import inject as GI
 from ...views.markdown import new_reports_line
-from .._base import _load
+from .._base import _load, missing_item_hint
 from ..lifecycle.claim import _new_report_count
 from ._timeout import _with_run_timeout
 
@@ -124,7 +124,9 @@ def _resolve(repo: Path, item: str, gate: str, agent: str, timeout_s: int | None
     it = st.items.get(item)
     if it is None or it.removed:
         gone = " (it was removed from the queue)" if it is not None else ""
-        return O.failed("gate", f"no such item {item!r}{gone}", id=item, gate=gate)
+        return O.failed(
+            "gate", missing_item_hint(f"no such item {item!r}{gone}", repo), id=item, gate=gate
+        )
     gdef = _with_run_timeout(cfg, known.get(gate), timeout_s, item, gate)
     if isinstance(gdef, O.Outcome):
         return gdef
@@ -144,7 +146,9 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     try:
         it = st.items[item]
     except KeyError:
-        return O.failed("gate.status", f"no such item {item!r}", id=item, text="")
+        return O.failed(
+            "gate.status", missing_item_hint(f"no such item {item!r}", repo), id=item, text=""
+        )
     stale_notes: list = []
     if it.worktree:
         cwd = W.load_path(repo, it.worktree)
@@ -168,7 +172,9 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             repo=repo,
         )
     except KeyError:
-        return O.failed("gate.status", f"no such item {item!r}", id=item, text="")
+        return O.failed(
+            "gate.status", missing_item_hint(f"no such item {item!r}", repo), id=item, text=""
+        )
 
     gd = gates.get(s.current)
     lines = [f"{item}: {'COMPLETE' if s.complete else 'next = ' + (s.current or '—')}", s.render()]

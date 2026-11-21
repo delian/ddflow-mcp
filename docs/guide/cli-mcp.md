@@ -237,6 +237,11 @@ now carries its justification as the `prose_reason` of its declaration in
 
 ## Command reference
 
+The repo a command works on is the one the current directory is in; `ddflow --repo <path> ...`
+names another. An id that does not exist there is answered `no such item`, followed by the
+repo that was searched and the `--repo <path>` hint (a lane standing in /tmp asking for an
+item of a project elsewhere sees exactly that).
+
 ```
 ddflow adopt [--agents ...]     install into a project, for one or more agents
 ddflow adopt --refresh-docs     rewrite only the driver docs + rules blocks (doctor says when)
