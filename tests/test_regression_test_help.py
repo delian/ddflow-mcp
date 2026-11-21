@@ -3,6 +3,7 @@ with `--test` names that id as the candidate regression test in its closing hint
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +33,11 @@ def test_bug_found_with_a_test_names_it_as_the_candidate(repo):
     text = out + err
     assert "--regression-test tests/test_a.py::test_a" in text, text
     assert "--regression-test <test>" not in text, text
+    bug = re.search(r"\bB[0-9a-f]{10}\b", text).group(0)
+    code, shown, err = run_cli(repo, "show", bug)
+    assert code == 0, (shown, err)
+    assert "test tests/test_a.py::test_a: exit" in shown, shown
+    assert "the candidate for `--regression-test`" in shown, shown
 
 
 def test_bug_found_without_a_test_keeps_the_placeholder_with_the_form(repo):

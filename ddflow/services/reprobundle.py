@@ -229,8 +229,14 @@ def summary(bundle: Any, link: dict[str, Any] | None = None) -> str:
         lines.append(f"    item {it['id']} {it['state']}, gates: {', '.join(it['gates']) or '-'}")
     tst = bundle.get("test")
     if tst:
+        tid = str(tst.get("id") or "")
         lines.append(
-            f"    test {tst.get('id')}: exit {tst.get('exit_code', tst.get('unavailable'))}"
+            f"    test {tid}: exit {tst.get('exit_code', tst.get('unavailable'))}"
+            + (
+                "  (the candidate for `--regression-test`)"
+                if "::" in tid
+                else "  (a bare file is no node id: close with `--regression-test path::test_name`)"
+            )
         )
     if bundle.get("repro_cmd"):
         lines.append(f"    re-run: {bundle['repro_cmd']['command']}")
