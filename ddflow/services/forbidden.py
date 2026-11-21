@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +30,14 @@ from ..infra.log import EventLog
 from . import gate_kill_guard as GK
 from . import pytest_guard as PG
 from . import sessions as S
+from .forbidden_compound import (
+    Cmd,
+    derive,
+    keeps_find_action,
+    line_words,
+    shell_heredocs,
+    strip_openers,
+)
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
     _DURATION,
@@ -186,22 +193,24 @@ def _substitutions(text: str) -> list[str]:
 
 
 def _split(text: str) -> list[list[str]]:
-    """The commands of `text` as their words (no `sh -c` string looked into)."""
+    """The commands of `text` as their words (no `sh -c` string looked into). A reserved word
+    or brace that only opens a command position is dropped (`{ cmd; }`, `then cmd`); a command
+    a `|` fed carries the stage before it (`Cmd.prev`), for `echo SCRIPT | sh`."""
     cmds: list[list[str]] = []
     for line in _logical_lines(_strip_heredocs(text)):
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        try:
-            words = list(lex)
-        except ValueError:  # an unterminated quote: judge the words as written
-            words = line.split()
+        words = line_words(line)
         cur: list[str] = []
+        last: Cmd | None = None
+        piped = False
         for w in [*words, ";"]:
-            if w in _SEPARATORS or (w and set(w) <= set(";&|()")):
-                if cur:
-                    cmds.append(cur)
+            if keeps_find_action(cur, w):
+                cur.append(w)  # the end of a `find -exec ... ;` action, not a separator
+            elif w in _SEPARATORS or (w and set(w) <= set(";&|()")):
+                if words_ := strip_openers(cur):
+                    last = Cmd(words_, last if piped else None)
+                    cmds.append(last)
                 cur = []
+                piped = w in {"|", "|&"}
             else:
                 cur.append(w)
     return cmds
@@ -215,7 +224,7 @@ def _commands(text: str) -> list[list[str]]:
     past -- B-forbidden-guard-multiline-quote-bypass 16-iteration cap, critic #3)."""
     cmds = _split(text)
     todo = cmds
-    bodies = _substitutions(text)
+    bodies = [*_substitutions(text), *shell_heredocs(text, _heredoc_openers)]
     seen: set[str] = set()
     while todo or bodies:
         found: list[list[str]] = []
@@ -230,6 +239,13 @@ def _commands(text: str) -> list[list[str]]:
                         seen.add(s)
                         found.extend(_split(s))
                         new_bodies.extend(_substitutions(s))
+            texts, derived = derive(c, head)  # eval, a script piped to sh, find -exec
+            found.extend(derived)
+            for s in texts:
+                if s not in seen:
+                    seen.add(s)
+                    found.extend(_split(s))
+                    new_bodies.extend(_substitutions(s))
         for b in bodies:
             if b not in seen:
                 seen.add(b)
@@ -476,10 +492,14 @@ def check(
                     primary = _elsewhere(cmds) or is_primary(cwd or Path.cwd())
                 if not primary:
                     continue
-            return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
+            return Refusal(entry, _shown(words), _instead(entry, words))
         if r := _data_refusal(words, cwd or Path.cwd(), lifted):
             return r
     return None
+
+
+def _shown(words: list[str]) -> str:
+    return (getattr(words, "shown", "") or " ".join(words))[:200]
 
 
 def record(log: EventLog, cfg: Config, refusal: Refusal, session_id: str, harness: str) -> None:
