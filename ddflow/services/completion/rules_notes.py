@@ -177,6 +177,14 @@ README_REMEDY = (
 )
 
 
+README_KNOBS = (
+    "(Fired because a changed path matches [enforce] readme_code_globs and no [enforce] "
+    "readme_files moved; internal code that is no user-visible surface is quieted with "
+    "`ddflow config --set enforce.readme_code_globs ...` to narrow the paths, or "
+    "`enforce.readme_with_code` warn|block|off for the severity.)"
+)
+
+
 def readme_report(
     state: State, cfg: Config, item_id: str, *, repo: Path, cache: dict | None = None
 ) -> str:
@@ -216,7 +224,10 @@ def readme_report(
     if not code or any(is_shared(p, readmes) for p in changed):
         return ""
     more = f" (+{len(code) - 3} more)" if len(code) > 3 else ""  # noqa: PLR2004
-    return f"{README_REMEDY}. Changed: {', '.join(code[:3])}{more}."
+    return (
+        f"{README_REMEDY.replace('<id>', item_id)}. Changed: {', '.join(code[:3])}{more}. "
+        f"{README_KNOBS}"
+    )
 
 
 def _root_anchored(files: list[str]) -> list[str]:

@@ -194,3 +194,15 @@ def test_a_docs_pass_without_the_section_named_does_not_silence_it(repo, tree):
         repo, "gate", "record", "T1", "docs", "--outcome", "passed", "--evidence", "README: Gates"
     )
     assert _reported(repo) == []
+
+
+def test_the_note_names_the_item_and_the_knobs_that_quiet_it(repo, tree):
+    """DG-readme-note-knob: a literal `<id>` placeholder and no word on how to silence an
+    internal-only change made the note a dead end; it now names the real id and the knobs."""
+    _commit(tree, {"ddflow/internal.py": "x = 1\n"})
+    (found,) = _reported(repo)
+    assert "`ddflow gate skip T1 docs --reason" in found, found
+    assert "<id>" not in found, found
+    assert "enforce.readme_code_globs" in found, found
+    assert "enforce.readme_with_code" in found, found
+    assert found.startswith(MESSAGE), found  # the prefix callers match is unchanged
