@@ -55,16 +55,21 @@ REPO_VARS = (
 #: (`W.isolate_venv`) instead; a gate that must run against a pin sets it in `gate.<id>.env`
 #: deliberately (set after `child_env`). PATH is NOT touched: the activated venv's bin
 #: directory is often the only place a bare `python` resolves, and `uv` consults the
-#: worktree's `.venv` before PATH. Matched case-blind: a Windows environment is
-#: case-insensitive and can hand the pin back with any casing.
+#: worktree's `.venv` before PATH. Matched case-blind ONLY where the platform is: a Windows
+#: environment is case-insensitive and can hand the pin back with any casing, while on POSIX
+#: `virtual_env` is a different variable that nothing reads and is left alone.
 ACTIVE_VENV_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT")
+CASE_BLIND_ENV = os.name == "nt"
 
 
 def _without_active_venv(env: dict[str, str]) -> dict[str, str]:
-    """``env`` without the active-venv pin (`ACTIVE_VENV_VARS`, any casing). Applied to the
+    """``env`` without the active-venv pin (`ACTIVE_VENV_VARS`; any casing on Windows,
+    `CASE_BLIND_ENV`, the exact name elsewhere). Applied to the
     already-kept/scrubbed ``env`` and NOT subject to `keep_env`: `keep_env` subtracts a kept
     name from the scrub set, never from this safety scrub (see `child_env`)."""
-    return {k: v for k, v in env.items() if k.upper() not in ACTIVE_VENV_VARS}
+    return {
+        k: v for k, v in env.items() if (k.upper() if CASE_BLIND_ENV else k) not in ACTIVE_VENV_VARS
+    }
 
 
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:

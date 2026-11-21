@@ -19,6 +19,7 @@ from conftest import run_cli
 
 from ddflow.config import Config
 from ddflow.services import ci as CI
+from ddflow.services import gateenv
 from ddflow.services import gates as G
 from ddflow.services.gateenv import _without_active_venv, child_env
 
@@ -53,13 +54,22 @@ def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypat
     assert "[unset|unset]" in ev["tail"], ev["tail"]
 
 
-def test_the_active_venv_scrub_is_case_insensitive():
+def test_the_active_venv_scrub_is_case_insensitive_on_a_case_blind_platform(monkeypatch):
     """A Windows environment is case-insensitive and can hand the pin back with any casing;
-    the active-venv variables are matched case-blind so no lowercase variant survives."""
+    there the active-venv variables are matched case-blind so no lowercase variant survives."""
+    monkeypatch.setattr(gateenv, "CASE_BLIND_ENV", True)
     out = _without_active_venv(
         {"virtual_env": "/primary/.venv", "Virtual_Env_Prompt": "(primary)", "KEEP": "1"}
     )
     assert out == {"KEEP": "1"}
+
+
+def test_a_differently_cased_variable_is_data_on_a_case_sensitive_platform(monkeypatch):
+    """On POSIX `virtual_env` is not `VIRTUAL_ENV`, nothing reads it, and a caller's own
+    variable of that name must reach the gate command untouched."""
+    monkeypatch.setattr(gateenv, "CASE_BLIND_ENV", False)
+    env = {"virtual_env": "/srv/config", "VIRTUAL_ENV": "/primary/.venv", "KEEP": "1"}
+    assert _without_active_venv(env) == {"virtual_env": "/srv/config", "KEEP": "1"}
 
 
 def test_path_is_left_alone_so_a_bare_python_still_resolves(tmp_path):
