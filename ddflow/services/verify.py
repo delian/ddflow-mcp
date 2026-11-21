@@ -330,7 +330,11 @@ def _accepted(st: State, item_id: str, pipeline: Sequence[str], cfg=None) -> lis
 
 
 def _gates(
-    cfg: Config, led: dict[str, Any], pipeline: Sequence[str], accepted: Sequence[str] = ()
+    cfg: Config,
+    led: dict[str, Any],
+    pipeline: Sequence[str],
+    accepted: Sequence[str] = (),
+    owed: Sequence[str] = (),
 ) -> Claim:
     """What `complete` itself enforces, asked again of the record: every pipeline gate
     carries an outcome, every required gate PASSED, and a skip has a reason. A failed
@@ -352,6 +356,11 @@ def _gates(
         parts = []
         if required_bad:
             parts.append(f"required gate(s) not passed: {_trim(required_bad)}")
+            if owed:  # the follow-up that owes the re-run (B909b7e2666)
+                parts.append(
+                    f"re-run owed by {_trim(list(owed))}: re-record the gate non-skipped "
+                    f"to settle it, or `ddflow abandon <follow-up>` to waive it"
+                )
         if silent:
             parts.append(f"never run and never skipped: {_trim(silent)}")
         if unreasoned:
@@ -455,7 +464,13 @@ def check(
         _landed(repo, cfg, led),
         _declared(repo, led, tracked),
         _tests(led, tracked),
-        _gates(cfg, led, pipeline, _accepted(st, item_id, pipeline, cfg)),
+        _gates(
+            cfg,
+            led,
+            pipeline,
+            _accepted(st, item_id, pipeline, cfg),
+            [f.id for f in G.owed_for(st, cfg, item_id)],
+        ),
         _survives(led, tracked),
     ]
     if reg := _regression(st, item_id, tracked, cfg):
