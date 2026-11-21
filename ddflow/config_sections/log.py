@@ -93,16 +93,8 @@ class LogConfig:
         doc="Keep large gate evidence (a reviewer's findings, a command's output tail) out of the event shards: the value is stored once under `.ddflow/blobs/` by its sha256 and the event keeps a small reference, so the log you read, commit and clone stays small (gate evidence was half the bytes of a real log). Readers that show or reuse the evidence read the blob back; one that is missing or altered is reported as unavailable, never as empty, and `ddflow doctor` names it. Blobs are committed with the shards. Off by default: the first write records the `evidence-blobs` capability, after which a ddflow without it is refused every gate event on this log (and a patch-skewed one every write), so turn it on once every checkout that writes this log runs this release (`ddflow upgrade`). Existing references keep resolving when it is off, and `false` writes evidence inline, as before.",
     )
     evidence_blob_keys: list[str] = knob(
-        factory=lambda: [
-            "chunk_findings",
-            "tail",
-            "selected_tests",
-            "reviewed_paths",
-            "ci_scope",
-            "note",
-            "baseline",
-        ],
-        doc="The evidence keys that may move out of line (needs evidence_blobs): by default the reviewer findings (`chunk_findings`), the command output tail (`tail`), the selected-tests list (`selected_tests`), a review round's reviewed-file snapshot (`reviewed_paths`), a ci run's scope (`ci_scope`), a gate's free-text note (`note`) and a ci run's comparison with the base (`baseline`): together about 80% of the bytes of gate evidence in a real log. Every reader of these keys reads the blob back (PS-evidence-readers-resolve). A key a reader compares as plain text should not be added: a reader that has not been taught to read blobs back (`services.logblobs.full` / `value`) sees a reference where it expects the value.",
+        factory=lambda: ["chunk_findings", "tail", "selected_tests"],
+        doc="The evidence keys that may move out of line (needs evidence_blobs): by default the reviewer findings, the command output tail and the selected-tests list, which were 60% of gate evidence. A key a reader compares as plain text should not be added: a reader that has not been taught to read blobs back sees a reference where it expects the value.",
     )
     evidence_blob_min_bytes: int = knob(
         256,
