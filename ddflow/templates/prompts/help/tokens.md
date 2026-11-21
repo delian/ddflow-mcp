@@ -17,6 +17,11 @@ for no reason.
 * `list_changed` with deferred tools does not bust the cache: the tool list is not part of the
   cached prefix, so a new tool appears without invalidating it. This matters for P-soft-upgrade,
   which adds a tool and must not cost the whole session its cache.
+* The text ddflow hands a client at connect (the MCP instructions and tool descriptions) stays
+  byte-stable: no timestamps, counters or per-session state in it. It sits at the front of the
+  cached prefix, so one changed byte there re-pays for everything after it. Volatile facts
+  belong in the brief, which is read per turn (decision D-prompt-layers-r2). A doctor lint for
+  this is planned under CC-cache-policy; until it lands, keep that text stable by hand.
 
 ## Set idleCompaction on
 

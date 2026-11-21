@@ -3,9 +3,8 @@
 The page exists so an agent (or an operator tuning a session's cost) has one place that says
 what keeps a session's prompt cache warm. Two ratchets hold it honest. The shipped-file parity is
 the same one `tests/test_help.py` runs for every topic: a page must ship at the help dir path its
-topic resolves to. This test adds the *content* the hygiene page must carry — the habits matter
-whether or not the topic is registered in the overview yet (registration is a one-line
-`help.py` `TOPICS` entry, added and re-checked in the phase that owns `help.py`).
+topic resolves to, and the topic must be registered in `help.py` `TOPICS` so the page is
+reachable. This test adds the *content* the hygiene page must carry.
 """
 
 from __future__ import annotations
@@ -19,8 +18,10 @@ from ddflow.services import help as H
 
 
 def test_the_tokens_page_is_shipped():
-    """A hygiene page must ship as a real file, so the topic resolves once registered."""
+    """A hygiene page must ship as a real file, so `ddflow help tokens` resolves."""
     assert (H.help_dir() / "tokens.md").is_file(), "the tokens hygiene page must ship"
+    assert "tokens" in H.TOPICS, "`tokens` must be a registered help topic"
+    assert len(H.render_topic("tokens").strip()) > 200, "the tokens topic resolved to nothing"
 
 
 def test_the_tokens_page_names_the_cache_hygiene_habits():
