@@ -91,4 +91,5 @@ def test_the_brief_does_not_demand_the_longer_report_form_verbatim():
     says to condense the report's facts, not to emit its output as is."""
     sec = _report_section()
     assert "condense" in sec
-    assert "ONLY the output" not in sec
+    assert "end your run with that output" not in sec
+    assert "nothing before or after it" not in sec
