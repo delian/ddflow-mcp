@@ -12,6 +12,7 @@ from ...config import Config
 from ...core import blobref as B
 from ...core.model import State
 from .. import logblobs as LB
+from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
 from .rounds import rounds_used
 
@@ -62,16 +63,25 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     are not: nothing re-reviewed them. ``confirmed_only`` looks at the confirmed findings
     alone: a hand PASS over findings nobody has triaged yet is an established way to settle
     them (B29667ba4b4), a hand PASS over a CONFIRMED defect nobody re-checked is not."""
+    return _failure_and_counts(it, gate, confirmed_only=confirmed_only)[0]
+
+
+def _failure_and_counts(
+    it, gate: str, *, confirmed_only: bool = False
+) -> tuple[str, dict[str, int] | None]:
+    """`unresolved_review_failure`'s answer with the triage counts it read (None when the
+    gate is not failed or reported no numbered findings), so a caller that also wants the
+    counts reads them once."""
     from .outcomes import is_triageable, triage_counts  # lazy: outcomes imports us back
 
     if it.gate_outcome(gate) != "failed":
-        return ""
+        return "", None
     counts = triage_counts(it, gate)
     if not confirmed_only:
         if counts is None:
-            return "failed with no triaged findings on record"
+            return "failed with no triaged findings on record", counts
         if counts["untriaged"]:
-            return f"{counts['untriaged']} finding(s) without a verdict"
+            return f"{counts['untriaged']} finding(s) without a verdict", counts
     mine = it.triage.get(gate, {})
     runs = it.runs_of(gate)
     # EVERY confirmed finding the gate ever recorded, not only those the latest round carries:
@@ -80,7 +90,7 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     for run in runs:
         found = LB.full(run.evidence or {}).get("chunk_findings")
         if isinstance(found, B.Unavailable):  # could not read back is not "no findings"
-            return f"findings that cannot be read back ({found})"
+            return f"findings that cannot be read back ({found})", counts
         for f in found if is_triageable(found) else []:
             seen.setdefault(f["digest"], str(f.get("title") or f.get("location") or "a finding"))
     left = [
@@ -90,40 +100,11 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
         and not _cleared_after_delta(runs, digest)
     ]
     if not left:
-        return ""
+        return "", counts
     return (
         f"confirmed finding(s) {', '.join(repr(t) for t in left)} have no later delta round "
         "that did not raise them"
-    )
-
-
-def retriage_settles_hint(it, cfg: Config, gate: str) -> str:
-    """What settles a FAILED review gate whose every finding already has a verdict while its
-    round budget is spent, or "" (bug B8243ea43e2).
-
-    A round past the cap (a forced one) that re-raises findings already triaged by digest
-    leaves the gate failed with nothing untriaged, so no triage ran after it and nothing
-    settled it. Only another `--force` round (an operator approval) was ever named, though a
-    triage of any one finding settles the gate from the recorded verdicts (passed on
-    refutation, or findings fixed; a stale tree or an unfinished finding still holds it, and
-    the triage says so). The hint never settles anything itself."""
-    from .outcomes import triage_counts  # lazy: outcomes imports us back
-
-    cap = cfg.review.max_rounds
-    if it.gate_outcome(gate) != "failed" or cap <= 0:
-        return ""
-    counts = triage_counts(it, gate)
-    if not counts or counts["untriaged"] or counts.get("unavailable"):
-        return ""
-    if (used := rounds_used(it, gate)) < cap:
-        return ""
-    return (
-        f"every finding of {gate} already has a verdict and its review budget is spent "
-        f"({used} of {cap} rounds), so a further round would add nothing: re-state one verdict "
-        f"(`ddflow review triage {it.id} --gate {gate} --finding 1 --refuted|--confirmed "
-        '--probe "..."`) and the gate settles from the verdicts on record. A confirmed verdict '
-        "says the finding is FIXED: fix it first, and the triage names what still holds the gate"
-    )
+    ), counts
 
 
 def failed_review_blockers(
@@ -143,9 +124,11 @@ def failed_review_blockers(
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
-        if why := unresolved_review_failure(it, g):
+        why, counts = _failure_and_counts(it, g)
+        if why:
             rows.append(f"{g} ({why})")
-            if hint := retriage_settles_hint(it, cfg, g):
+            used, cap = rounds_used(it, g), cfg.review.max_rounds
+            if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), counts, used, cap):
                 notes.append(hint)
     if not rows:
         return []

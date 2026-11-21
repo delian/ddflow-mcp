@@ -18,8 +18,9 @@ from ...services import identity as ID
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
 from ...services.gates import running as RUN
-from ...services.gates.failed_review import retriage_settles_hint
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
 from .delta import _DELTA_CUT_HOW
@@ -359,7 +360,17 @@ def _say_retriage_settles(repo: Path, log, item: str, gate: str, outcome: str, s
         return
     _log, cfg, st = _load_fresh(repo, log.agent_id)
     it = st.items.get(item)
-    if it is not None and (hint := retriage_settles_hint(it, cfg, gate)):
+    if it is None:
+        return
+    hint = settled_by_retriage(
+        item,
+        gate,
+        it.gate_outcome(gate),
+        GD.triage_counts(it, gate),
+        _rounds_used(it, gate),
+        cfg.review.max_rounds,
+    )
+    if hint:
         say(f"→ {hint}")
 
 
