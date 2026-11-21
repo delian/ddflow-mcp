@@ -13,6 +13,7 @@ from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial
+from .gates import covering as COV
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
 
@@ -36,6 +37,8 @@ class Scope:
     #: The whole suite is what this would run only because the item's ci gate has not passed
     #: on this tree: the gate refuses and says to rerun ci (B9de2a7dc3e).
     needs_ci: bool = False
+    #: extra evidence keys of a covered scope (the run that covered it)
+    via: dict[str, object] = field(default_factory=dict)
 
     def evidence(self) -> dict[str, object]:
         ev: dict[str, object] = {"scope": self.scope, "scope_why": self.why}
@@ -43,6 +46,7 @@ class Scope:
             ev["changed_lines"] = self.changed_lines
         if self.covered_by:
             ev["covered_by"] = self.covered_by
+        ev.update(self.via)
         if self.scope == "selected":
             ev["selected_tests"] = [{"path": t.path, "reason": t.reason} for t in self.tests]
             ev["max_files"] = self.max_files
@@ -102,6 +106,8 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     pytest -- except that after a ci gate whose SELECTED run passed on this tree, a cut test list
     or a selector that wants the whole suite is covered by that run (B9ec96cb844). Each answer says why. The base is the item's, else the configured base ref,
     else the default branch."""
+    if cover := COV.find(cfg, st, it, command, tree):  # a merged item (B9e3ecdb39e)
+        return Scope("covered", cover.why(), covered_by=cover.covered_by(), via=cover.evidence())
     if cfg.gates.unit_tests_scope != "selected":
         return Scope("full", f'[gates].unit_tests_scope = "{cfg.gates.unit_tests_scope}"')
     if it.kind == "phase" or it.promote_to:
