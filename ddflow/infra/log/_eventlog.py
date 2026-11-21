@@ -231,20 +231,21 @@ class EventLog(_GuardMixin, _ReadMixin):
         the lock across the read is one way to get it; proving, under the lock, that the
         log did not change is another, and it holds the lock for a handful of `stat` calls
         (`mark(clock=False)`) instead of a read of every shard (~36x dearer on NFS). When
-        the mark HAS changed `decide()` runs again inside the lock, which is the old
-        behaviour exactly -- so `decide` must be safe to call twice, and must take any
-        clock it uses afresh.
+        the mark HAS changed the lock is let go and `decide()` runs again outside it, up to
+        `[lease].fold_retries` times; the last try runs inside the lock, which is the old
+        behaviour exactly -- so `decide` must be safe to call several times, and must take
+        any clock it uses afresh.
         """
         retries = 0
         while True:
             before = self.mark(clock=False)
             decided = decide()
-            last = retries >= self._fold_retry_budget()
             with self.transaction():
                 if self.mark(clock=False) == before:
                     yield decided
                     return
-                if last:
+                # only a write that lost the race asks for the budget (a config read)
+                if retries >= self._fold_retry_budget():
                     # The old behaviour exactly, once the optimistic tries are spent: decide
                     # again with the lock held, so the write is still judged on the log it
                     # lands on.

@@ -54,6 +54,18 @@ def test_the_last_try_folds_inside_the_lock(tmp_path):
     assert seen == [True, True, False]
 
 
+def test_an_uncontended_write_never_reads_the_retry_budget(tmp_path, monkeypatch):
+    log = EventLog(tmp_path, "me")
+
+    def _no_config_read():
+        raise AssertionError("the budget was read although the log did not move")
+
+    monkeypatch.setattr(log, "_fold_retry_budget", _no_config_read)
+    with log.decide_then_append(lambda: 1) as decided:
+        log.append("task.added", "t1", {"title": "alone"})
+    assert decided == 1
+
+
 def test_zero_retries_is_the_old_behaviour(tmp_path):
     log = EventLog(tmp_path, "me")
     other = EventLog(tmp_path, "other")
