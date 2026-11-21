@@ -60,17 +60,23 @@ def events_of(st: State) -> list | None:
 
 
 def missing_item_hint(reason: str, repo: Path) -> str:
-    """``reason`` with, when it says `no such item`, the repo ddflow looked in and `--repo`
-    (DG-repo-hint-no-such-item). The repo is taken from the current directory, so an item of
-    another repo -- asked from /tmp -- read as missing with nothing saying where it was
-    looked for. Anything else, and a reason that already says it, comes back unchanged."""
+    """``reason`` with, when it says `no such item` and the caller is NOT standing in the repo
+    it asked, the repo ddflow looked in and `--repo` (DG-repo-hint-no-such-item). The repo is
+    taken from the current directory, so an item of another repo -- asked from /tmp, or with a
+    `--repo` somewhere else -- read as missing with nothing saying where it was looked for.
+    A typo inside the project keeps the short answer, as does a reason that already has the
+    hint."""
     if "no such item" not in reason or "--repo <path>" in reason:
         return reason
-    where = (
-        f"the repo at {repo}"
-        if (Path(repo) / ".ddflow").exists()
-        else f"{repo}, which holds no ddflow project"
-    )
+    root = Path(repo).resolve()
+    has_project = (root / ".ddflow").exists()
+    try:
+        inside = Path.cwd().resolve().is_relative_to(root)
+    except OSError:
+        inside = False
+    if has_project and inside:
+        return reason
+    where = f"the repo at {root}" if has_project else f"{root}, which holds no ddflow project"
     return (
         f"{reason}\n  (looked in {where}: the repo is taken from the current directory; "
         f"`--repo <path>` names another)"
