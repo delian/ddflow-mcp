@@ -1,24 +1,35 @@
 """`ddflow roadmap review`: the periodic review of the work queue (RR-lint, RR-check, RR-apply).
 
-One entry, `review`, with an operation (`action`): today `lint` -- READ-ONLY: it folds the queue,
-runs the findings engine (`services.roadmap_review.lint`) and returns the classified report. It
-writes nothing; the MECHANICAL classes it names are applied by a later operation under a snapshot,
-and every other finding is a proposal for the operator (decision D-roadmap-review-modes).
+One entry, `review`, with an operation (`action`). Both operations so far are READ-ONLY:
+
+* `lint`  folds the queue, runs the findings engine (`services.roadmap_review.lint`) and returns the
+          classified report;
+* `check` validates a findings document (a file, `id`; by default the lint's own findings) with
+          `services.roadmap_review.check`: exit 0 only when every finding is clean.
+
+Neither writes. The MECHANICAL classes are applied by a later operation under a snapshot, and every
+other finding is a proposal for the operator (decision D-roadmap-review-modes).
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from ..core import outcome as O
+from ..services import priority as PRI
+from ..services.roadmap_review import check as K
+from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import lint as L
+from ..services.roadmap_review import proposals as PR
+from ..services.roadmap_review import snapshot as S
 from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = ("lint",)
+OPS = ("lint", "check")
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -37,6 +48,8 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     if limit is not None and limit < 0:
         return O.refused(KIND, f"limit must be 0 (all rows) or more, got {limit}")
     _log, cfg, st = _load(repo, agent)
+    if op == "check":
+        return _check(repo, cfg, st, args.get("id") or "")
     report = L.lint_state(st, cfg)
     if not report.items:
         return O.nothing(KIND, "no live work to review", **report.as_dict())
@@ -48,3 +61,60 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     )
     data = {**report.as_dict(), "action": op, "limit": limit}
     return O.Outcome(kind=KIND, data=data, exit=O.OK, reason=reason)
+
+
+def _read(repo: Path, name: str, cap: int) -> list[Any] | str:
+    """The findings of the document at ``name`` (relative to the working directory, else the
+    repository), or why it cannot be read."""
+    path = Path(name)
+    if not path.is_absolute() and not (Path.cwd() / path).exists():
+        path = repo / path
+    try:
+        if not path.is_file():
+            return f"{name} is not a regular file"
+        with path.open("rb") as fh:
+            data = fh.read(
+                cap + 1 if cap else -1
+            )  # never more than the cap, whatever the size says
+        if cap and len(data) > cap:
+            return f"{name} is larger than [roadmap].check_max_bytes ({cap} bytes)"
+        return K.findings_of(json.loads(data.decode("utf-8")))
+    except OSError as exc:
+        return f"cannot read {name}: {exc.strerror or exc}"
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+        return f"{name} is not a findings document (json): {type(exc).__name__}: {str(exc)[:120]}"
+
+
+def _check(repo: Path, cfg, st, name: str) -> O.Outcome:
+    snap = S.snapshot(st)
+    if name:
+        found = _read(repo, name, cfg.roadmap.check_max_bytes)
+        if isinstance(found, str):
+            return O.failed(KIND, found, action="check", clean=False)
+        findings = found
+    else:
+        findings = [f.as_dict() for f in L.lint_state(st, cfg).findings]
+    rep = K.check(
+        findings,
+        snap,
+        allowed=C.effective(cfg.roadmap.mechanical_classes),
+        band=lambda iid, tags: PRI.kind_of(cfg, iid, tags),
+        open_keys=PR.open_keys(st),
+        max_per_kind=cfg.roadmap.max_proposals,
+    )
+    data = {**rep.as_dict(), "action": "check"}
+    n = len(rep.problems)
+    if rep.clean:
+        return O.Outcome(
+            kind=KIND,
+            data=data,
+            exit=O.OK,
+            reason=f"{rep.checked} finding(s) checked: clean ({len(rep.accepted)} accepted, "
+            f"{len(rep.dropped)} already known)",
+        )
+    return O.Outcome(
+        kind=KIND,
+        data=data,
+        exit=O.FAIL,
+        reason=f"{rep.checked} finding(s) checked: {n} problem(s), {len(rep.accepted)} accepted",
+    )

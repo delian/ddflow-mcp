@@ -46,6 +46,12 @@ def effective(configured: Iterable[str] | None) -> tuple[str, ...]:
     return tuple(k for k in MECHANICAL if k in want)
 
 
+def key_of(kind: str, ids: Iterable[str], op: dict[str, Any] | None) -> str:
+    """The key of a finding from its parts (a findings FILE is checked by the same function)."""
+    raw = json.dumps([kind, list(ids), op], sort_keys=True, default=str)
+    return content_digest(raw, length=12)
+
+
 @dataclass(frozen=True)
 class Finding:
     """One thing the review found. ``op`` is the change that WOULD be made (a plain dict the
@@ -73,8 +79,7 @@ class Finding:
     def key(self) -> str:
         """A stable key: the same finding on two runs has the same key, which is what dedupes a
         proposal against an open one and ties an apply to the finding it planned."""
-        raw = json.dumps([self.kind, list(self.ids), self.op], sort_keys=True, default=str)
-        return content_digest(raw, length=12)
+        return key_of(self.kind, self.ids, self.op)
 
     def as_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
