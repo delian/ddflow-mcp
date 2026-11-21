@@ -29,6 +29,7 @@ _MAX_OPENERS = 32
 
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _FINDERS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_ACTION_END = frozenset({";", "+"})
 _ECHOES = frozenset({"echo", "printf"})
 _ECHO_OPT = re.compile(r"-[neE]+")
 
@@ -44,6 +45,20 @@ class Cmd(list):
         super().__init__(words)
         self.prev = prev
         self.shown = shown
+
+
+def keeps_find_action(cur: list[str], word: str) -> bool:
+    """Whether the `;` or `+` at `word` ends a `find -exec` action that is still open in `cur`
+    (so it stays a word of the find, not a command separator): `find . -exec rm {} ; -delete`."""
+    if word not in _ACTION_END:
+        return False
+    open_action = False
+    for w in cur:
+        if w in _FINDERS:
+            open_action = True
+        elif w in _ACTION_END:
+            open_action = False
+    return open_action
 
 
 def strip_openers(words: list[str]) -> list[str]:
@@ -130,7 +145,7 @@ def find_parts(head: list[str]) -> tuple[list[str], list[list[str]], bool]:
             delete = True
         elif w in _FINDERS:
             j = i + 1
-            while j < len(head) and head[j] not in {"+"}:
+            while j < len(head) and head[j] not in _ACTION_END:
                 j += 1
             action = head[i + 1 : j]
             actions.append(action)
@@ -154,11 +169,7 @@ def derive(cmd: Cmd, head: list[str]) -> tuple[list[str], list[Cmd]]:
     if not head:
         return texts, cmds
     name = _base(head[0])
-    if head[0] in _FINDERS:  # a later action of one find: `find . -exec a {} \\; -exec b {} \\;`
-        action = head[1 : head.index("+")] if "+" in head else head[1:]
-        if action:
-            cmds.append(Cmd(action))
-    elif name == "eval" and len(head) > 1:
+    if name == "eval" and len(head) > 1:
         texts.append(" ".join(head[1:]))
     elif name == "find":
         paths, actions, _delete = find_parts(head)

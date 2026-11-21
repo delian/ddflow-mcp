@@ -31,7 +31,7 @@ from ..infra.log import EventLog
 from . import gate_kill_guard as GK
 from . import pytest_guard as PG
 from . import sessions as S
-from .forbidden_compound import Cmd, derive, shell_heredocs, strip_openers
+from .forbidden_compound import Cmd, derive, keeps_find_action, shell_heredocs, strip_openers
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
     _DURATION,
@@ -203,7 +203,9 @@ def _split(text: str) -> list[list[str]]:
         last: Cmd | None = None
         piped = False
         for w in [*words, ";"]:
-            if w in _SEPARATORS or (w and set(w) <= set(";&|()")):
+            if keeps_find_action(cur, w):
+                cur.append(w)  # the end of a `find -exec ... ;` action, not a separator
+            elif w in _SEPARATORS or (w and set(w) <= set(";&|()")):
                 if words_ := strip_openers(cur):
                     last = Cmd(words_, last if piped else None)
                     cmds.append(last)

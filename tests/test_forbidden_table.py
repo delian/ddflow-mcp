@@ -44,6 +44,8 @@ WRAPPERS = [
     ("find -execdir", "find . -execdir {c} \\;"),
     ("find -exec plus", "find . -exec {c} +"),
     ("a later find action", "find . -exec echo scan {{}} \\; -exec {c} \\;"),
+    ("find -exec sh -c", "find . -exec sh -c '{c}' _ {{}} \\;"),
+    ("a command after a here-doc", "cat <<XX > /dev/null\ndata\nXX\n{c}"),
     ("find -ok", "find . -ok {c} \\;"),
     ("echo piped to sh", "echo '{c}' | sh"),
     ("echo unquoted piped to bash", "echo {c} | bash"),
