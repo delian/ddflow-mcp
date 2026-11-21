@@ -445,6 +445,11 @@ def test_the_store_folds_again_unless_the_events_are_the_ones_folded(project):
     assert store._state_of(log, same, list(events)) is same
     assert store._state_of(log, other, [*events[1:], events[0]]) is not other  # other objects order
     assert store._state_of(log, other, None) is not other
+    # one event replaced between the two ends: a sample of positions would not see it
+    swapped = list(events)
+    swapped[len(swapped) // 2 + 1] = events[len(swapped) // 2 + 2]
+    assert len(events) > 4
+    assert store._state_of(log, other, swapped) is not other
 
 
 def test_events_of_never_answers_for_another_state_that_reuses_an_id():

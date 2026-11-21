@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import operator
 import os
 import secrets
 import sqlite3
@@ -77,18 +78,17 @@ class _ProjectionMixin:
     @staticmethod
     def _folded_these(folded: State | None, folded_from: list | None, events: list) -> bool:
         """Was ``folded`` folded from exactly ``events``? Its event count is the log's AND the
-        events it came from are these objects at both ends and the middle (a count alone does
-        not name content): a re-read after any change parses the changed shards afresh, so
-        anything but the very same events fails this and is folded again."""
+        events it came from are these very objects, every one (a count alone does not name
+        content, and a sample of positions would miss a change between them): a re-read after
+        any change parses the changed shards afresh, so anything but the same events fails this
+        and is folded again. An identity pass over the list is ~10 ms at 216k events."""
         n = len(events)
         return (
             folded is not None
             and folded_from is not None
             and folded.event_count == n == len(folded_from)
             and n > 0
-            and events[0] is folded_from[0]
-            and events[-1] is folded_from[-1]
-            and events[n // 2] is folded_from[n // 2]
+            and all(map(operator.is_, events, folded_from))
         )
 
     @classmethod
