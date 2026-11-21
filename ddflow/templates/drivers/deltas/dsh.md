@@ -56,3 +56,6 @@ there is no pre-compaction or session-end event. `transcript_path` is always emp
 Prompts, file contents and tool output go to the configured model endpoint. dsh's base
 composition also mounts a feedback-gated telemetry exporter (`DSH_TELEMETRY_MODE`); `web_fetch`
 and `web_search` tools are on by default in the headless profile.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

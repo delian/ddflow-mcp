@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "wake.sent"
+why = "A wake was delivered to the selected sink (CO-wake-sinks)."
+impact = "additive"

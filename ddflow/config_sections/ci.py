@@ -6,12 +6,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_between, knob
 
 #: `[ci].on_merge`'s values.
 CI_ON_MERGE_MODES = ("off", "fast", "full")
 #: `[ci].tests_scope`'s values.
 CI_TESTS_SCOPES = ("selected", "full")
+#: `[ci].suite_scope`'s values.
+CI_SUITE_SCOPES = ("auto", "off", "required")
+#: The bounds of `[ci].tail_chars` and `[ci].log_max_bytes`: a knob that sizes output is bounded
+#: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
+CI_TAIL_CHARS_RANGE = (100, 200_000)
+CI_LOG_BYTES_RANGE = (1_000, 100_000_000)
+#: `[ci].keep_log`'s values.
+CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
 
 @declare("ci")
@@ -38,6 +46,22 @@ class CiConfig:
     timeout_s: int = knob(
         3600,
         doc="Seconds the CI command may run before the gate records UNAVAILABLE. Default 3600: sized for the whole test suite (`ci run --full`, the merge queue's batch); an item's selected run is far shorter.",
+    )
+    keep_log: str = knob(
+        "failed",
+        doc="Whether a ci run keeps the COMPLETE output of its command in a durable log (B70792e9e7e): failed (default: a run that did not pass) | always | off. Without it only the last `tail_chars` characters survive, so the step of a multi-step command that failed first, before more output followed it, left no trace and the scratch tree it ran in was already deleted. The log is `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no item; `ci-merge-output-...` for the after-merge check; the merge queue keeps its own per entry), machine-local and never committed, written by the same writer as the gate run logs (so only the newest 10 per item and kind are kept), redacted like the other logs and bounded by `log_max_bytes`. Its path is in the failure message, the result (`output_log`), the `ci.result` event of the after-merge check and the ci gate's evidence note; `ddflow ci log` (MCP: `ddflow_ci` action `log`) lists the newest. Change it for the project (`ddflow config --set ci.keep_log always`), for this machine (add --local), per run (DDFLOW_CI_KEEP_LOG) or over MCP with `ddflow_configure`.",
+        choices=CI_KEEP_LOG_MODES,
+        strictest=("always", "every ci run keeps its whole output"),
+    )
+    log_max_bytes: int = knob(
+        5_000_000,
+        doc="The most bytes one ci output log keeps (`keep_log`), from 1000 to 100000000. A longer output keeps its first and its last half with a line between them saying how many bytes were left out: the failing step is at either end far more often than in the middle. The text is redacted before it is cut.",
+        check=int_between(*CI_LOG_BYTES_RANGE),
+    )
+    tail_chars: int = knob(
+        4000,
+        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
+        check=int_between(*CI_TAIL_CHARS_RANGE),
     )
     workers: str = knob(
         "auto",
@@ -104,6 +128,15 @@ class CiConfig:
         doc="Which tests `ddflow ci run` runs for ONE item (D-test-economy-r2), selected | full. selected (default) runs every non-test pre-push hook plus only the tests the change reaches (`ddflow tests --item`), records the scope, the selected count and the cut set in the gate evidence, and runs the whole suite instead when the selector says so (a hub, conftest, pyproject, the pre-commit config, an unknown file type, or no test reaches the change); full runs the whole suite. `ddflow ci run --full`, and the merge queue integrator (one run per batch) always run the whole suite; a ref that is no item (a bare sha) takes the same selection. Applies to the default pre-push command only: an explicit [ci].command runs as written.",
         choices=CI_TESTS_SCOPES,
         strictest=("full", "every item's ci run takes the whole suite"),
+    )
+    suite_scope: str = knob(
+        "auto",
+        doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and otherwise runs under the process-group watcher alone. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
+        choices=CI_SUITE_SCOPES,
+        strictest=(
+            "auto",
+            "systemd scope when available, never an unavailable run for its absence",
+        ),
     )
     always_tests: list[str] = knob(
         factory=lambda: [

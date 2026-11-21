@@ -66,6 +66,12 @@ MCP_METHODS = frozenset(
         "resources/subscribe",
         "logging/setLevel",
         "completion/complete",
+        # the MCP Tasks extension (io.modelcontextprotocol/tasks, stable 2026-07-28) polls and
+        # stops a task with the same method names A2A uses: they are MCP here, ddflow speaks
+        # no A2A (the two sets must stay disjoint)
+        "tasks/get",
+        "tasks/update",
+        "tasks/cancel",
     }
 )
 # The programs ddflow knows by name (the program homes in `archifaces`). The agents are not
@@ -103,8 +109,6 @@ A2A_METHODS = frozenset(
     {
         "message/send",
         "message/stream",
-        "tasks/get",
-        "tasks/cancel",
         "tasks/resubscribe",
     }
 )

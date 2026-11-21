@@ -466,3 +466,45 @@ def test_roborev_is_detected_with_a_subcommand_it_actually_has():
     )
     roborev = next(c for c in reg["companion"] if c["id"] == "roborev")
     assert roborev["detect"] == ["roborev", "version"]
+
+
+def test_roborev_install_fetches_the_latest_release_and_configures_roborev_toml(tmp_path):
+    """roborev is a PREBUILT binary (GitHub releases, self-update `roborev update`), not a
+    crates.io crate: `cargo search` finds no `roborev`, so `cargo install roborev` fails
+    with 'could not find package'. The shipped entry surfaced exactly that broken command
+    and never fetched the LATEST release, and left 'pin the review agent in .roborev.toml'
+    as a sentence in `note` rather than a configure step.
+
+    The install must name roborev's real mechanism (the install script that downloads the
+    latest release binary), never pin a version, and carry a configure step that seeds
+    .roborev.toml from the committed example instead of hand notes.
+    """
+    import re
+
+    roborev = {c.id: c for c in CO.load(tmp_path)}["roborev"]
+    inst = roborev.install
+    # Not a crates.io install; roborev ships no crate, so this command cannot succeed.
+    assert "cargo install" not in inst
+    # It fetches the LATEST release binary via the documented installer script, not a pin.
+    assert "install.sh" in inst, inst
+    # It never pins a version: no v1.2.3 tag anywhere in what the operator pastes.
+    assert re.search(r"v?\d+\.\d+\.\d+", inst) is None, inst
+    # It configures .roborev.toml from the committed example (agent+model) rather than
+    # leaving the pin as a manual note. The destination must be `.roborev.toml` itself
+    # (not a stray sibling of the example), and the copy must not overwrite an existing
+    # repo-local config an operator already pinned.
+    conf = roborev.configure
+    toks = conf.split()
+    # The `cp` must be GUARDED by an existence test on the destination, so it never
+    # overwrites a repo-local .roborev.toml an operator already pinned. The guard is
+    # asserted positionally (every token before `cp`), not by the mere presence of a
+    # `||` somewhere: `cp .roborev.toml.example .roborev.toml || echo seeded` copies
+    # unconditionally and must not satisfy this.
+    i = toks.index("cp")
+    assert toks[:i] == ["test", "-e", ".roborev.toml", "||"], conf
+    # The destination is `.roborev.toml` itself, positionally the target of `cp`, not a
+    # stray sibling of the example (a bare `cp .roborev.toml.example roborev.toml` must
+    # not satisfy this). `.roborev.toml.example` may also appear in the guard, so the
+    # source is anchored to the tokens after `cp` rather than to a substring match.
+    assert toks[i + 1] == ".roborev.toml.example", conf
+    assert toks[i + 2] == ".roborev.toml", conf

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_max_est_tokens"
+new = '0'
+why = "AD-lane-chain-model: the lane's token budget for one chain; 0 is unset, so there is no token cut until estimates exist; an item with no estimate counts as the whole budget when set."
+impact = "additive"

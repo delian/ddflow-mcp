@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.sink"
+new = "\"\""
+why = "The `[wake]` section (CO-wake-sinks) selects the sink a wake is delivered through: 'inbox', 'command', 'watch' or 'steer'; empty (the default) records unavailable. This knob picks it."
+impact = "additive"

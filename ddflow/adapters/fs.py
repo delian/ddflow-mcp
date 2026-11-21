@@ -77,3 +77,9 @@ def which(cmd: str) -> str | None:
     this adapter rather than importing ``shutil`` directly.
     """
     return shutil.which(cmd)
+
+
+def is_executable_file(path: Path | str) -> bool:
+    """Whether ``path`` is a file this process may execute (`Path.is_file` and `os.access`)."""
+    p = Path(path)
+    return p.is_file() and os.access(p, os.X_OK)

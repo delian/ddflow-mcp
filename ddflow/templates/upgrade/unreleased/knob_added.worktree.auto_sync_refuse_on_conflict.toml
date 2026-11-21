@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "worktree.auto_sync_refuse_on_conflict"
+new = 'true'
+why = "Whether a sync conflict stops the gate from starting."
+impact = "additive"

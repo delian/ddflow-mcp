@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_max_items"
+new = '6'
+why = "AD-lane-chain-model: the most items one lane chain holds in `chains` of `ddflow next` and `ddflow dispatch`; a longer run is cut into consecutive chains with an `after` edge (operator answer D-autodrive-answers)."
+impact = "additive"

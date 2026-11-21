@@ -245,6 +245,26 @@ def test_an_unparsable_config_counts_every_commit_instead_of_failing(repo):
     assert (r.behind, r.code_behind) == (1, 1)
 
 
+def test_a_bad_behind_ignore_globs_value_is_refused_at_load_naming_the_key(repo):
+    from ddflow.config._errors import InvalidValue
+
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    for text in ("= 5", "= [1]", "= ['']"):
+        (repo / ".ddflow" / "config.toml").write_text(f"[worktree]\nbehind_ignore_globs {text}\n")
+        with pytest.raises(InvalidValue, match=r"worktree\.behind_ignore_globs"):
+            Config.load(repo, env={})
+
+
+def test_a_bad_behind_ignore_globs_value_measures_every_commit_instead_of_crashing(repo):
+    """Be14f715766: a scalar knob used to load as the int 5 and crash `drift.measure`
+    (`tuple(5)` / `inside(path, 1)`); the refused value now counts every commit."""
+    wt = _claimed(repo)
+    _land(repo, EVENTS)
+    (repo / ".ddflow" / "config.toml").write_text("[worktree]\nbehind_ignore_globs = 5\n")
+    r = D.measure(repo, wt)
+    assert (r.behind, r.code_behind) == (1, 1)
+
+
 def test_an_empty_commit_counts_only_when_nothing_is_ignored(repo):
     wt = _claimed(repo)
     _git(repo, "commit", "-q", "--allow-empty", "-m", "empty")

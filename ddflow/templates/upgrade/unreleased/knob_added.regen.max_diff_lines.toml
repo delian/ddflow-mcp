@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.max_diff_lines"
+new = '2000'
+why = "the most lines one regeneration may change before it is refused."
+effect = "bounds how large a re-derivation may be."
+impact = "additive"
