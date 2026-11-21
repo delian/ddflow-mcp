@@ -50,6 +50,10 @@ INFRASTRUCTURE: dict[str, int] = {
     # for an agent, whole for a person); it refuses nothing and gates no verb.
     "ddflow/services/output_budget.py:apply": 1,
     "ddflow/services/output_budget.py:wants_bounded": 1,
+    # `identify --alias` reads the marker only to LABEL a declaration `by: operator` in the log
+    # (GR-identity); it refuses nothing a person-only rule guards, and an alias never opens a
+    # person-only act (`agent_marker` never reads the alias map).
+    "ddflow/surfaces/commands/identify.py:_declare_alias": 1,
 }
 
 #: Marker calls per enclosing function ("module:function" -> number of AST `Call` nodes naming
