@@ -327,8 +327,8 @@ def _verdict(
             bad = _edge_problem(ctx, op)
             if bad:
                 return bad, cls
-        if op["op"] == "abandon" and _NOT_ABANDON.search(
-            f"{raw.get('detail', '')} {raw.get('evidence', '')}"
+        if op["op"] == "abandon" and any(
+            _NOT_ABANDON.search(str(raw.get(f, ""))) for f in ("detail", "evidence", "reason")
         ):
             return ("do_not_abandon", "the finding's own reason says not to abandon"), cls
     return downgrade, cls
