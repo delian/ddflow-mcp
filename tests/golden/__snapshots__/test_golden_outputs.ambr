@@ -274,6 +274,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -301,7 +303,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
@@ -328,6 +330,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -356,7 +360,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
@@ -383,6 +387,8 @@
   tuple(
     0,
     '''
+      Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -411,7 +417,7 @@
       
       ## Blocked (and why)
       
-      - `T3` — deps: T2 is open
+      - `T3` — deps: T2 is open (unclaimed)
       
       ## Architectural decisions governing these files
       
@@ -611,6 +617,24 @@
           the last expired. A same-user process can still edit config and the store:
           this stops accidents and prompt injection, not a hostile process of the same
           user.
+      agents.detect = True   [default]
+          Whether an MCP connection is told apart as an agent. When on (the default)
+          the connecting client's `clientInfo`, the environment markers, the process
+          ancestry and a hook's `--harness` argument are resolved against the
+          descriptors' `[detect]` tables into (descriptor id, version, confidence),
+          and the result is recorded once per distinct connection in the git-ignored
+          `.ddflow/local/agents_seen.jsonl`. The record is an OBSERVATION: it never
+          proves the agent is onboarded and nothing is written for it. A client no
+          descriptor names resolves to `generic` with the MCP-only ladder. Off:
+          nothing is resolved or recorded.
+      agents.detect_max_rows = 200   [default]
+          The most rows `.ddflow/local/agents_seen.jsonl` keeps; the oldest are
+          dropped when a new observation would pass it. 0 records nothing.
+      agents.detect_process_depth = 6   [default]
+          How many ancestors of the server process are read (their command names, from
+          /proc) to recognise a harness by a descriptor's `[detect] process_names`. 0
+          reads none, so only `clientInfo`, the environment and the hook argument
+          decide.
       approvals.use_ttl_s = 3600   [default]
           How many seconds after a person answered an approval it can still be spent
           (default 3600, one hour; D-RA-Q9). A later use is refused and the agent
@@ -796,6 +820,35 @@
           gate); `config --set`, `ddflow_configure` and the environment refuse it, and
           so does loading ddflow's own source tree, where the file and the code are
           one commit.
+      baseline.single_flight = 'on'   [default]
+          Whether at most ONE baseline measurement runs per project at a time
+          (B2520186988). 'on' (default): a gate that would start a measurement while
+          another one is alive (any sha; the claim is a pid-checked marker under
+          `.ddflow/local/baseline-store/`, a marker whose run is gone is cleared)
+          starts nothing and reports the running one. Main moves every few minutes and
+          a whole-suite measurement takes hours under load, so one run per new sha
+          piled up and slowed every other suite run. 'off': one run per sha, as
+          before. Change it for the project (`ddflow config baseline.single_flight
+          off`), for this machine (add --local), per run
+          (DDFLOW_BASELINE_SINGLE_FLIGHT), or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'on', the strictest (at most one baseline measurement is
+          alive at a time); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      baseline.max_behind = 150   [default]
+          How many commits behind a gated sha a recorded baseline may be and still
+          answer for it (B2520186988). A gate whose sha has no record reads the NEWEST
+          complete record of an ANCESTOR of that sha at most this many commits back
+          and compares failing tests by name: a test red there and red now is
+          baseline-red, a test red now and not red there is new and still fails; the
+          gate evidence names the sha the record came from and how far behind it was.
+          A record of a commit that is not an ancestor is never read. The same number
+          caps a measurement: a sha more than this many commits behind its branch's
+          tip is not measured (it is obsolete before it would finish). 0 reads exact-
+          sha records only and measures every sha. Change it for the project (`ddflow
+          config baseline.max_behind 0`), for this machine (add --local), per run
+          (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase
@@ -929,6 +982,29 @@
           Days with zero completed tasks under a phase (created after
           `unproven_since`) that make `ddflow cadence` list it as unproven; review-by
           = created + this many days.
+      changes.enabled = True   [default]
+          Whether the change feed is on (default true). false: the brief carries no
+          `Changed since you last looked` section, claim and the hooks add nothing and
+          an MCP reply carries no `note:`; `ddflow changes` still answers on request.
+          No daemon is involved either way: the feed rides the calls a session already
+          makes.
+      changes.min_interval_s = 60   [default]
+          The fewest seconds between two pushes of the feed through a prompt, pre-tool
+          or post-tool hook, or an MCP reply, to one reader (default 60; 0 pushes at
+          every call). A binding change not yet delivered waits for the next door
+          after the interval, so a burst of tool calls does not repeat it.
+      changes.brief_max_lines = 5   [default]
+          The most changes the brief's `Changed since you last looked` section lists
+          (default 5; binding first, then `+M more: ddflow changes`). 0 lists none and
+          keeps only the count line.
+      changes.hook_max_tokens = 200   [default]
+          The most tokens (estimated as a quarter of the characters) one hook or MCP
+          push may carry (default 200). The lines are cut from the bottom; the count
+          line stays.
+      changes.inject_binding_only = True   [default]
+          Whether a hook or an MCP reply carries BINDING changes only (default true).
+          false also pushes informational changes (a lesson or research note
+          recorded); the brief and `ddflow changes` always list both.
       chore.globs = ['.ddflow/rules/**', '.mailmap', 'DDFLOW.md', 'docs/ddflow/decisions/**', 'docs/ddflow/QUEUE.md', 'docs/ddflow/LESSONS.md', 'docs/ddflow/LESSONS-SUMMARY.md']   [default]
           The chore class: files `ddflow chore commit FILES -m MSG` may commit, merge
           and COMPLETE with no reviewer (rules, .mailmap, DDFLOW.md, decision records,
@@ -1114,10 +1190,10 @@
           (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap
           (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit
           (`KillMode=control-group`, `systemctl --user stop`), which reaches children
-          that left the process group -- and falls back to the process-group watcher
-          where it is not. required refuses the run (never runs uncontained) rather
-          than fall back. off is the watcher alone. The scope's unit name is recorded
-          in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
+          that left the process group -- and otherwise runs under the process-group
+          watcher alone. required refuses the run (never runs uncontained) rather than
+          fall back. off is the watcher alone. The scope's unit name is recorded in
+          the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
           scope that outlived its run. Never kills a live owner's suite: the scope's
           RuntimeMax is the run's own budget, and a stop is only issued by the run
           that owns it. An unrecognised value in a config file is warned about,
@@ -1125,6 +1201,20 @@
           when available, never an unavailable run for its absence); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      ci.covering_run_max = 20   [default]
+          How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
+          run <merged item> unit_tests` examines (newest first) for one that settles
+          the merged item without another suite (default 20, at most 500; 0 = never:
+          every merged item runs its own). A run covers a merged item when ddflow can
+          verify it from the log and git, never on an agent's word: its outcome is
+          passed, `gate run` measured it (the command digest is recorded and equals
+          this gate's command), it took the whole suite (`scope` full), exited 0,
+          printed a pytest summary with passes and no failure, ran on a clean tree,
+          and the item's merged commit is an ancestor of that tree's commit. The pass
+          is recorded with scope `covered` and names the run (`covered_by`,
+          `covering_item`, `covering_tree_sha`, `covering_output_digest`,
+          `merged_sha`). A run that fails any check covers nothing and the gate runs
+          as before.
       ci.always_tests = ['tests/test_constants_ratchet.py', 'tests/test_layering*.py', 'tests/golden/**', 'tests/test_uc_surf_setup_ops_transcript.py', 'tests/test_uc_surf_loop_transcript.py', 'tests/test_readme_*.py', 'tests/test_mcp_tool_budget.py', 'tests/test_mcp_parity.py']   [default]
           Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for
           EVERY item in addition to the tests its change reaches, plus any test file
@@ -1241,6 +1331,27 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      dispatch.nudge = False   [default]
+          Turn the dispatch hint on (default off). When on, the SessionStart and
+          UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
+          what could start now and show the session one short line, `N slots free;
+          start: A, B`, only when a slot is free AND an item is ready AND the line
+          changed since it was last shown. It starts nothing: the session spawns the
+          agents with its own tools. It never nags when nothing is startable, honours
+          `schedule` caps and reserved slots (the plan already does), and a failure
+          inside it is swallowed. Set it per project in .ddflow/config.toml, per
+          machine in .ddflow/local/config.toml, or with `ddflow config --set
+          dispatch.nudge=true`.
+      dispatch.nudge_cooldown_s = 1200   [default]
+          Seconds a CHANGED hint waits after the last one shown before it is shown
+          (default 1200, 20 minutes). An unchanged hint is never repeated, whatever
+          this says; 0 shows every change at once.
+      dispatch.nudge_max_chars = 400   [default]
+          Longest hint in characters (default 400, about 100 tokens); a longer line is
+          cut with an ellipsis so the hint can never crowd the session's context.
+      dispatch.nudge_max_items = 5   [default]
+          Most item ids the hint names (default 5); the rest are counted as `(+N
+          more)`. The hint also never names more ids than there are free slots.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -1871,15 +1982,17 @@
           `ddflow gate run <id> <gate>` and record the honest outcome); the follow-up
           is the log entry, the reminder and the effort to re-run the gate -- not to
           repair the gate-check code nor to redo the item's payload. It is dropped
-          when the item is abandoned, and settles when the item completes or the gate
-          is re-recorded non-skipped. `warn` reports the follow-up in the skip output
-          and files nothing; `off` does neither. A skip today records nothing extra:
-          only `auto` adds the follow-up. An unrecognised value in a config file is
-          warned about, reported by `doctor` and falls back to 'auto', the strictest
-          (always files the follow-up, so a skipped gate is never forgotten); `config
-          --set`, `ddflow_configure` and the environment refuse it, and so does
-          loading ddflow's own source tree, where the file and the code are one
-          commit.
+          when the item is abandoned, and settles when the gate is re-recorded non-
+          skipped; when the item completes it settles too, except the follow-up of a
+          REQUIRED gate still skipped, which outlives the completion as the item's
+          open skip debt until the gate is re-recorded non-skipped or the follow-up is
+          abandoned (waived). `warn` reports the follow-up in the skip output and
+          files nothing; `off` does neither. A skip today records nothing extra: only
+          `auto` adds the follow-up. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'auto', the strictest (always
+          files the follow-up, so a skipped gate is never forgotten); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       gates.require_outcome = True   [default]
           Every gate in the pipeline must carry SOME recorded outcome before an item
           completes — passed, failed, unavailable, partial, or an explicit `gate skip
@@ -2196,6 +2309,25 @@
       handoff.kinds = ['fix', 'gate_fix', 'refactor', 'doc']   [default]
           The kinds a suggestion may declare (default fix, gate_fix, refactor, doc). A
           suggestion of any other kind is refused.
+      handoff_pack.max_rows = 10   [default]
+          Most rows each section of `ddflow handoff` (the handoff pack) prints; the
+          cut says how many more there are. 0 prints every row.
+      handoff_pack.note_chars = 300   [default]
+          Characters of one agent-written text (a directive, a report, a preference)
+          the handoff pack keeps. 0 keeps none of the text. The text is redacted and
+          fenced as untrusted data.
+      handoff_pack.sections = ['queue', 'fleet', 'resume', 'asks', 'schedules', 'directives', 'reports', 'preferences', 'machine', 'risks']   [default]
+          The sections the handoff pack holds, from: queue, fleet, resume, asks,
+          schedules, directives, reports, preferences, machine, risks. Drop one to
+          leave it out of the pack and its text.
+      handoff_pack.preference_tag = 'preference'   [default]
+          The tag that marks a memory as an operator preference (working style). Live
+          memories carrying it are shown in the handoff pack. Empty shows none.
+      handoff_pack.record_directives = True   [default]
+          Whether `ddflow session message` also records the message as a directive
+          note (target, text, time) in the log, so a fresh lead session finds what the
+          previous one told each lane. The inbox itself is local files that a restart
+          may lose. Off keeps messages out of the log.
       health.mode = 'propose'   [default]
           What the watchdog does about a lane it finds unhealthy: 'off' inspects
           nothing in the periodic pass; 'propose' (default) reports each finding with
@@ -2270,14 +2402,18 @@
           never acted on, by a typo); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      health.mode_stalled = 'inherit'   [default]
-          The mode for a stalled lane (stop request): 'inherit' (default) takes
-          [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this
-          finding kind alone. An unrecognised value in a config file is warned about,
-          reported by `doctor` and falls back to 'propose', the strictest (a finding
-          is reported, never acted on, by a typo); `config --set`, `ddflow_configure`
-          and the environment refuse it, and so does loading ddflow's own source tree,
-          where the file and the code are one commit.
+      health.mode_stalled = 'apply'   [default]
+          The mode for a stalled lane (stop request): 'apply' (default) acts as mode's
+          'apply' — it asks a stalled lane a waiter needs to stop and, once that
+          request has gone unanswered for reply_s, parks the holder and breaks its
+          lease (worktree, branch and commits kept), so the lease is auto-expired and
+          the work becomes recoverable; 'inherit' takes [health].mode; otherwise
+          'off', 'propose' or 'apply' as for mode, for this finding kind alone. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'propose', the strictest (a finding is reported, never
+          acted on, by a typo); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       health.mode_unresponsive = 'inherit'   [default]
           The mode for an unresponsive lane (park, then break): 'inherit' (default)
           takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for
@@ -2294,14 +2430,17 @@
           finding is reported, never acted on, by a typo); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      health.mode_crashed = 'inherit'   [default]
-          The mode for a crashed lane (record its lease expired): 'inherit' (default)
-          takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for
-          this finding kind alone. An unrecognised value in a config file is warned
-          about, reported by `doctor` and falls back to 'propose', the strictest (a
-          finding is reported, never acted on, by a typo); `config --set`,
-          `ddflow_configure` and the environment refuse it, and so does loading
-          ddflow's own source tree, where the file and the code are one commit.
+      health.mode_crashed = 'apply'   [default]
+          The mode for a crashed lane (record its lease expired): 'apply' (default)
+          acts as mode's 'apply' — it records the dead holder's lease as expired (the
+          worktree, branch and commits kept), so `ddflow recover` and any claim can
+          pick the work up; 'inherit' takes [health].mode; otherwise 'off', 'propose'
+          or 'apply' as for mode, for this finding kind alone. An unrecognised value
+          in a config file is warned about, reported by `doctor` and falls back to
+          'propose', the strictest (a finding is reported, never acted on, by a typo);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
       health.mode_runaway = 'inherit'   [default]
           The mode for a runaway job (report only): 'inherit' (default) takes
           [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this
@@ -2646,6 +2785,11 @@
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not
           lanes.
+      lanes.ghost_after_s = 7200   [default]
+          Seconds without any event after which a lane that holds nothing is `gone`:
+          left out of the default `ddflow lanes` table (counted in its footer, `--all`
+          lists it), never offered work and never called `idle-with-ready-work`. A
+          lane holding a lease is never gone. 0 keeps every lane in the window a lane.
       lanes.stale_after_s = 0   [default]
           Seconds without a heartbeat after which a lane that still holds its lease is
           reported `stale` instead of `working`. 0 (the default) uses lease.ttl_s, the
@@ -2696,8 +2840,9 @@
           work).
       lanes.idle_s = 1800   [default]
           Seconds a lane holding a lease may go without writing an event or
-          heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags
-          none.
+          heartbeating before `ddflow lanes --coordinator` flags it `idle`; the same
+          silence turns a free lane's `idle-with-ready-work` into plain `idle`. 0
+          flags none (and puts no age limit on `idle-with-ready-work`).
       lanes.coordinator_max_rows = 15   [default]
           Most rows each section of `ddflow lanes --coordinator` (suites, holders,
           approvals, ready phases, chain) prints; the cut says how many more there
@@ -2882,6 +3027,18 @@
           change the files. `merge` disposes of the tree as before, `complete` needs
           no lease, a waiter is woken ready, and a merge that fails keeps the lease.
           Off: the lease is held to `complete`, as before.
+      lease.pause_commit_message = 'wip {item}'   [default]
+          The message of the commit `ddflow pause` and `ddflow stop` make on the
+          item's branch; `{item}` is the item id. The pause note stays out of it on
+          purpose: the log redacts a note, a commit message would carry it verbatim.
+      lease.pause_brief_items = 5   [default]
+          How many paused items `ddflow brief` lists, the focused item first and then
+          the most recently paused; the rest are counted. 0 lists none. The block also
+          never takes more than half of `[session].brief_max_tokens`.
+      lease.pause_listed_files = 50   [default]
+          How many paths the answer of `ddflow pause` names under `committed` and
+          `uncommitted`, which keeps a pause of a huge tree a small result; the event
+          records the counts whatever this says.
       lease.break_on_timeout = False   [default]
           A claim that meets a breakable lease breaks it by itself. Off (default): the
           waiter must say so (`ddflow claim --break`), so breaking another agent's
@@ -3370,7 +3527,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -3379,10 +3536,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct: one
-          MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool
-          you use daily belongs out of the list. Read once at server start, like
-          `tools`.
+          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
+          spawn, checkpoint, submodules, handoff: one MCP call of 5,826 in 1,335
+          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
+          the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
@@ -3562,6 +3719,48 @@
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
           with a JSON-RPC error; a worker line over it stops that worker. Read by the
           shim from the interface snapshot.
+      mcp.announce_list_changed = True   [default]
+          Announce a changed interface to the client after the shim swaps its worker
+          for one with a different interface digest (SU-announce). The worker then
+          declares `listChanged` true for tools and prompts; the shim sends
+          `notifications/tools/list_changed` (and `prompts/list_changed`, best effort)
+          on the legacy revisions, serves `subscriptions/listen` on 2026-07-28 and
+          sends only the types the client asked for, and a client known to ignore it
+          gets the restart notice instead (hard upgrade). Bursts are debounced (Cline
+          300 ms/2 s, opencode 100 ms). false: nothing is announced and `listChanged`
+          stays false. Read by the shim from the interface snapshot, once per
+          connection.
+      mcp.tools_list_ttl_ms = 30000   [default]
+          The `ttlMs` of a 2026-07-28 `tools/list` result from a worker behind the
+          shim, in milliseconds, replacing the fixed one hour so a client's cached
+          list converges after an upgrade; the result also carries the interface
+          digest in `_meta['ddflow/interfaceDigest']`. 0 means do not cache. Has no
+          effect when `announce_list_changed` is false (the fixed hour stays).
+      mcp.observe_timeout_s = 10.0   [default]
+          Seconds after an announced `list_changed` within which a `tools/list` from
+          the same client counts as honouring it (one re-fetch = honours, recorded as
+          observed); silence past it is one silent notification (ceiling 300, floor
+          0.05). Read by the shim from the interface snapshot.
+      mcp.observe_silent_sessions = 2   [default]
+          How many silent notifications in DIFFERENT sessions make a client count as
+          ignoring `list_changed` (ceiling 20, floor 1); a later `tools/list` re-fetch
+          overrides it. A verified or source row of the client table is never
+          overwritten by silence. Read by the shim from the interface snapshot.
+      mcp.observe_cache_rows = 64   [default]
+          The most clients the observation cache `.ddflow/local/mcp-clients.json`
+          remembers (ceiling 1024; the oldest rows are dropped past it). The cache
+          holds, per client name and version, what was learned of its `list_changed`
+          handling (honours, ignores, probe-silent) and the random ids of the sessions
+          that were notified in silence, so that two silent sessions can be told apart
+          across restarts. Names, versions and counters only; git-ignored. 0 keeps
+          nothing on disk: the shim then only counts the sessions of its own process,
+          so a client can never be learned to ignore. A file over 256 KiB, unreadable
+          or of the wrong shape is ignored. Read by the shim from the interface
+          snapshot.
+      mcp.observe_cache_days = 90   [default]
+          Days a client's row stays in the observation cache after it was last written
+          (ceiling 3650, floor 1); a row older than this is dropped, so a client that
+          changed is learned afresh. Read by the shim from the interface snapshot.
       memory.max_chars = 280   [default]
           Longest memory `ddflow memory add` accepts. A memory is ONE operational fact
           ('this box has 8 H200s'); something longer is a lesson or a journal entry,
@@ -4010,9 +4209,11 @@
           pin is current) and `regen` (an argv that re-records it, touching only what
           differs), and optionally `env` (a table of environment variables given to
           `regen` only, never to `check`, so a check can not re-record what it is
-          checking). `{python}` in an argv is this interpreter. `ddflow pins
-          regenerate [--check] [--only NAME]` runs them; a new kind of pin is a new
-          table, no code. Relative to the repository root.
+          checking). `{python}` in an argv is this interpreter; in ddflow's own
+          checkout it runs that checkout's code (not the installed ddflow's), so a
+          clone verifies its own pins. `ddflow pins regenerate [--check] [--only
+          NAME]` runs them; a new kind of pin is a new table, no code. Relative to the
+          repository root.
       pins.timeout_s = 900   [default]
           Seconds one recipe's check or regeneration may run before it is stopped and
           reported as failed.
@@ -4204,6 +4405,14 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
+      quality.default_toml_max_bytes = 40000   [default]
+          The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
+          It is a generated catalog of every knob, default and doc, not a hand-held
+          source file, so it does not share the r-small-files `max_file_bytes` bound;
+          `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
+          regenerate --only default-toml` re-emits it. At least 1: unlike
+          `max_file_bytes`, 0 has no off-meaning here (the generated file is never
+          empty, so `assert size < 0` would always fail the size test).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure
@@ -4296,6 +4505,76 @@
           wrong, never what it was: a long one is usually the old text pasted in.
       records.correct_max_fields = 8   [default]
           Most fields one `ddflow correct` may replace in one event.
+      regen.conflict_class = 'report'   [default]
+          What a merge conflict in a file owned by a pin recipe is, when no
+          `recipe_classes` entry names the recipe. 'report' (default): ddflow names
+          the conflicted pin files and resolves nothing. 'regenerate': the conflict is
+          re-derived by the recipe from the merged sources, verified, then committed
+          through the normal merge -- never one side taken as the final answer.
+          'block': the conflict stops the merge like any other. Read by the sync/merge
+          path (RG-sync-class). An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'report', the strictest (names
+          the conflicted pin files and changes none of them); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      regen.recipe_classes = []   [default]
+          Per-recipe override of `conflict_class`, one 'recipe=class' string per
+          recipe, the recipe being a `name` in `[pins].recipes_file` and the class
+          regenerate, report or block: ["readme-knobs=regenerate", "golden-
+          snapshots=report"]. A recipe not listed takes `conflict_class`. Set it with
+          `ddflow config --set regen.recipe_classes ...` or, over MCP,
+          `ddflow_configure`.
+      regen.stale_status = 'warn'   [default]
+          How a pin file that is stale on main is shown. 'off': not derived. 'warn'
+          (default): named in status and the brief as a warning, main stays red.
+          'classify': named as 'stale-generated' (re-derivable by its recipe) apart
+          from a real failure, so it files no fix item; only `main_red_exempt` also
+          changes what counts as red. Read by RG-stale-generated-state. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'warn', the strictest (a stale pin is a visible warning
+          and never hides a failure); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      regen.main_red_exempt = False   [default]
+          Off (default): a stale regenerable file makes main red like any failing
+          check. On: main is not considered red when every failing check is explained
+          by a pin whose recipe is declared, whose regeneration diff passes
+          `data_only` and whose regeneration is approved; the file is re-derived later
+          on the branch merged to. Never on for a failure no recipe explains. Read by
+          RG-stale-generated-state and RG-main-red-classify.
+      regen.auto_commit = 'off'   [default]
+          What ddflow does with a regeneration it has verified. 'off' (default):
+          nothing is run on its own. 'propose': it re-derives and verifies the files
+          and leaves the change for you to commit. 'commit': it commits them as a
+          normal merge commit with a trailer, within the caps below. An agent still
+          needs the recipe's approval. Read by RG-refresh-trigger. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'off', the strictest (nothing is regenerated or committed on its own);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      regen.data_only = 'additions'   [default]
+          What a regeneration of a golden snapshot may change (operator 2026-11-16).
+          'additions' (default): it may ADD lines but never change or remove an
+          existing one; a diff that edits or removes a line is not stale-generated and
+          stays blocking. 'any': any diff the recipe produces within the caps counts
+          (for generated tables whose rows are rewritten wholesale). Read by RG-diff-
+          scope-verify. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'additions', the strictest (a
+          regeneration that edits or removes a line stays blocking); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      regen.max_regens_per_day = 10   [default]
+          Most automatic regenerations of the pin files in one UTC day, across all
+          recipes. Past it ddflow reports and stops: a loop that keeps regenerating is
+          a bug to read, not to repeat. Read by RG-refresh-trigger.
+      regen.max_regens_per_sha = 1   [default]
+          Most automatic regenerations for one main commit. A second attempt on the
+          same sha means the first did not converge, and is reported instead. Read by
+          RG-refresh-trigger.
+      regen.max_diff_lines = 2000   [default]
+          Most lines (added plus removed) one regeneration may change before it is
+          refused as too large to be a re-derivation. Read by RG-diff-scope-verify.
       reinstruct.enabled = True   [default]
           Whether tool results may carry a short footer naming what this project has
           left undone. The instruction block is delivered once at connect; after a
@@ -5159,6 +5438,28 @@
       smoke.test_command = 'python -m pytest -q -x'   [default]
           The command run with the changed or new test files of the item appended. No
           such file: the check is skipped, not passed.
+      spawn.enabled = False   [default]
+          Whether `ddflow spawn --run` may start a worker agent as a detached process
+          on this machine. false (the default: starting an agent is a person's choice)
+          refuses every run and names this knob. true still refuses a run while the
+          kill file exists, a cap is reached (`max_children`, `max_depth`,
+          `max_total_budget_usd`, the endpoint's slots), the template is not approved
+          at its digest or a key variable NAME the route needs is unset.
+      spawn.max_total_budget_usd = 20.0   [default]
+          The most USD the live spawned workers may be approved to spend together: the
+          sum of their templates' `budget_usd`, plus the new worker's, may not exceed
+          it, or `spawn --run` is refused. 0 refuses every run.
+      spawn.kill_file = '.ddflow/local/spawn.off'   [default]
+          The kill switch file, relative to the project: while it exists `ddflow spawn
+          --run` refuses every run. It stops no worker that already runs (`ddflow
+          spawn stop` does). Create it (`touch`) to stop spawning at once; remove it
+          to allow runs again (with `enabled`, the knob, the other half of the
+          switch).
+      spawn.event_log_bytes = 1000000   [default]
+          Most bytes of a spawned worker's events a lane keeps under
+          `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
+          counted, not kept. The committed record of the run is its `lane.ended`
+          event.
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`
@@ -5215,6 +5516,33 @@
           An index in use is `touch`ed (its mtime refreshed) at most this often, so
           its mtime means 'last used', not 'last rebuilt', and `stale_index_days` of
           silence really is disuse.
+      submodules.cross_lease = 'refuse'   [default]
+          What a claim does when its globs reach into a git submodule AND beyond it
+          (`**`, `vendor/**` over a submodule at `vendor/lib`, or one lease naming
+          files on both sides). `refuse` (default, D-constellation) turns the claim
+          away and names the next calls: narrow the globs, or split the item into
+          paired items, one per repository. `warn` claims and says so in the answer.
+          `off` checks nothing. A lease wholly inside ONE submodule crosses nothing
+          and is only noted. A person's `--force`, and a holder re-claiming its own
+          live lease, skip this check. Only the operator weakens it. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'refuse', the strictest (a lease over two repositories' files is turned
+          away, never granted); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      submodules.verify_tree = 'refuse'   [default]
+          What a claim does when the worktree it binds holds a submodule that is not
+          initialised (an empty directory, or a `.git` pointer that is missing,
+          dangling or answers for the parent repository). `refuse` (default) releases
+          the claim and names the exact `git submodule update --init --recursive` to
+          run, then `ddflow claim` again. `warn` claims and lists each problem. `off`
+          checks nothing. `--force` does not skip it: a force cannot vouch for the
+          tree. Only the operator weakens it. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'refuse', the
+          strictest (a tree that silently answers for the parent repository is never
+          handed over); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
       suites.max_concurrent = 0   [default]
           How many full test suites may run at once on this host, counted across every
           project and agent of the user. 0 (default) derives it from the core count:

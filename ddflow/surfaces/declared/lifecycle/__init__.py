@@ -1,7 +1,8 @@
 """The loop's commands, declared once, in order.
 
 Holds the ``COMMANDS`` the single ``declared/lifecycle.py`` declared, split into
-``_shared.py`` (imports + constants), ``navigate.py``, ``gates.py`` and ``outcome.py``
+``_shared.py`` (imports + constants), ``navigate.py``, ``gates.py``, ``outcome.py`` and
+``leaving.py``
 (one ``Command`` area each, so no module grows past the 30k file cap). ``COMMANDS`` here
 keeps every command in its exact original order, and ``BY_TOOL`` is rebuilt from it, so
 neither the CLI nor the MCP tool table changes byte for byte.
@@ -19,10 +20,11 @@ from ddflow.core import _reexport
 from ...registry import by_tool
 from ._shared import DEFAULT_CHECK_RECOVERY
 from .gates import COMMANDS as _GATES
+from .leaving import COMMANDS as _LEAVING
 from .navigate import COMMANDS as _NAVIGATE
 from .outcome import COMMANDS as _OUTCOME
 
-COMMANDS: tuple = (*_NAVIGATE, *_GATES, *_OUTCOME)
+COMMANDS: tuple = (*_NAVIGATE, *_GATES, *_OUTCOME, *_LEAVING)
 BY_TOOL = by_tool(COMMANDS)
 
 #: Every module-level name the single file held that now lives in ``_shared``; resolved

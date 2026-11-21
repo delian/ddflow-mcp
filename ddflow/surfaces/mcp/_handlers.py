@@ -8,6 +8,7 @@ Every JSON-RPC method handler (`tools/list`, `tools/call`, `resources/*`, `promp
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,8 +17,10 @@ from typing import Any, ClassVar
 from ddflow.core import agentname as AN
 from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 
+from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
+from .. import mcp_codeskew as _codeskew
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
 from .. import mcp_tasks as _TASKS
@@ -97,10 +100,9 @@ class _Handlers:
             return
         self.client_info, self.client_caps = info, caps
         self._client_learned = True
-        try:
+        # a label for lifecycle detection: a file or lock trouble never fails a handshake
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, LookupError):
             _surf().record_client(self.repo, info, caps)
-        except Exception:
-            pass  # a label for lifecycle detection: never fails a handshake
         if self._tier_auto:
             budget, limits = _surf().profile_inputs(self.repo, self.client_info)
             self.tier = _PROFILES.settle(
@@ -343,6 +345,29 @@ class _Handlers:
             f"reviews on this connection are attributed to it.{note}"
         )
 
+    def _failed(self, mid: Any, call: _Call, exc: Exception) -> dict[str, Any] | None:
+        """The answer to a tool whose `api` raised: a refusal, a malformed call, a declared exit;
+        None for a bug, which the caller re-raises."""
+        name, args = call.name, call.args
+        # One table with the CLI (`exit_for`, B5f3a650c40). A refusal -- a
+        # class declaring exit 3 -- is a result to act on, not a failed call;
+        # an undeclared Key/Type/ValueError is a malformed call; anything else
+        # is a bug, answered as an internal error below.
+        code = exit_for(exc)
+        if code == REFUSED:
+            if (stale := _upgrade.refusal(self, exc)) is not None:
+                return _ok(mid, stale)
+            return _ok(mid, _text(str(exc), meta={"exit": REFUSED}))
+        if declared_exit(exc) is None and isinstance(exc, (KeyError, TypeError, ValueError)):
+            return _ok(mid, _codeskew.append_note(_text(f"bad arguments: {exc}", error=True)))
+        if code is None:
+            if (stale := _codeskew.refusal(name, args, exc)) is not None:
+                return _ok(mid, stale)  # a stale server's mixed modules, not an internal error
+            return None
+        failed = code not in (OK, NOTHING)  # 2 is "nothing", not an error
+        body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
+        return _ok(mid, _text(body, error=failed, meta={"exit": code}))
+
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
@@ -356,22 +381,9 @@ class _Handlers:
                 if name == "ddflow_list":
                     result = _finish_list_read(self.repo, result, args)
         except Exception as exc:
-            # One table with the CLI (`exit_for`, B5f3a650c40). A refusal -- a
-            # class declaring exit 3 -- is a result to act on, not a failed call;
-            # an undeclared Key/Type/ValueError is a malformed call; anything else
-            # is a bug, answered as an internal error below.
-            code = exit_for(exc)
-            if code == REFUSED:
-                if (stale := _upgrade.refusal(self, exc)) is not None:
-                    return _ok(mid, stale)
-                return _ok(mid, _text(str(exc), meta={"exit": REFUSED}))
-            if declared_exit(exc) is None and isinstance(exc, (KeyError, TypeError, ValueError)):
-                return _ok(mid, _text(f"bad arguments: {exc}", error=True))
-            if code is None:
-                raise
-            failed = code not in (OK, NOTHING)  # 2 is "nothing", not an error
-            body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
-            return _ok(mid, _text(body, error=failed, meta={"exit": code}))
+            if (answer := self._failed(mid, call, exc)) is None:
+                raise  # a bug: the transport answers it as an internal error
+            return answer
         finally:
             self._says.pop(_progress_token(call.params), None)
         # `text` may be a bool or a predicate on the arguments: `render`
@@ -420,6 +432,7 @@ class _Handlers:
             self._deferred_notice(),
             _obligation_footer(self),
             _upgrade.footer(self, _STALE_CHECK_EVERY_S),
+            _codeskew.footer(self, _STALE_CHECK_EVERY_S),
         ):
             if note:
                 out["content"].append({"type": "text", "text": note})
@@ -537,7 +550,7 @@ class _Handlers:
         "resources/read": _m_resources_read,
         "prompts/list": _m_prompts_list,
         "prompts/get": _m_prompts_get,
-        "tasks/get": _m_tasks_get,
-        "tasks/update": _m_tasks_update,
-        "tasks/cancel": _m_tasks_cancel,
+        MCP.TASKS_GET: _m_tasks_get,
+        MCP.TASKS_UPDATE: _m_tasks_update,
+        MCP.TASKS_CANCEL: _m_tasks_cancel,
     }

@@ -6,12 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..core import safeguards as S
 from ._docs import declare, int_at_least, knob
 
 
 def _trigger_ok(value: object) -> str:
-    from ..core import safeguards as S
-
     return (
         ""
         if isinstance(value, str) and S.trigger_valid(value)
@@ -20,8 +19,6 @@ def _trigger_ok(value: object) -> str:
 
 
 def _actions_ok(value: object) -> str:
-    from ..core import safeguards as S
-
     if isinstance(value, list) and all(a in S.ACTIONS for a in value):
         return ""
     return f"must be a list of actions from {', '.join(S.ACTIONS)}"

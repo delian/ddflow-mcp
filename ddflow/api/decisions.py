@@ -21,6 +21,7 @@ import ddflow.api._dedupe as DD
 from ..config import Config, csv_list
 from ..core import ids as IDS
 from ..core import outcome as O
+from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
 from ..infra.store import Store
 from ..services import searchcore as SC
@@ -176,9 +177,10 @@ def decision_show(repo: Path, item: str) -> O.Outcome:
     d = st.decisions.get(item)
     if not d:
         return O.failed("decision.show", f"no such decision {item!r}", id=item, decision=None)
-    from .reporting.records import _corrected
-
-    return O.ok("decision.show", id=item, decision=_plain(d), **_corrected(st, "decision", item))
+    fixed = _corrected(st, "decision", item)
+    # The wire body is the decision object itself (payload "decision"): the correction trail
+    # rides inside it, additive, and `corrections` stays in `data` for the text renderer.
+    return O.ok("decision.show", id=item, decision=_plain(d) | fixed, **fixed)
 
 
 def decision_applicable(repo: Path, item: str) -> O.Outcome:

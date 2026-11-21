@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "changes.inject_binding_only"
+new = "true"
+why = "Whether a hook or MCP push carries binding changes only."
+effect = "only binding changes are pushed; informational ones (lessons, research) are counted in the brief and listed by ddflow changes. Set false to push them too."
+impact = "additive"

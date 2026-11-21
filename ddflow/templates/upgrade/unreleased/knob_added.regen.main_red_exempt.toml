@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.main_red_exempt"
+new = 'false'
+why = "whether main counts as red when every failure is a declared, approved, re-derivable pin."
+effect = "off: a stale pin keeps main red."
+impact = "additive"

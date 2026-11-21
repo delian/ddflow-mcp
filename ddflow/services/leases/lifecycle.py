@@ -371,7 +371,7 @@ def foreign_live_lease(log: EventLog, cfg: Config, item_id: str, caller: str = "
     same clone, an expired lease (judged on THIS clone's clock, B5a6651cd8e) and a lease with
     no recorded clone (claimed before the field existed) are never foreign. ``caller`` is the
     acting agent, kept for the message: the test is the clone's."""
-    now = _leases.time.time()
+    now = CLOCK.wall()
     it = _fold(log).items.get(item_id)
     lease = it.lease if it else None
     if lease is None or not foreign(lease, log.clone_id(create=False)):

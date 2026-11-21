@@ -20,7 +20,7 @@ from ...services import leases as L
 from ...services import mergequeue as MQ
 from ...services import recovery as SR
 from ...services.gates import running as RUN
-from ...views.markdown import may_hold_work
+from ...views.markdown import needs_salvage
 from .._base import _load
 
 
@@ -51,9 +51,11 @@ def recover(
     if not (all or plan):
         log, cfg, _ = _load(repo, agent)
         found = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
-        # Every entry that may hold work, as the brief bands them: a tree git could not
-        # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd).
-        salvageable = [r for r in found if may_hold_work(r)]
+        # Every entry a person must look at before ddflow acts: a tree git could not
+        # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
+        # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
+        # auto-released/resumed, never parked (B4e7c440b3d).
+        salvageable = [r for r in found if needs_salvage(r)]
         data: dict[str, Any] = {
             "found": [absolutise(repo, plain(r)) for r in found],
             "count": len(found),
@@ -83,7 +85,7 @@ def recover(
         kill_switch=SR.kill_switch(repo, cfg),
     )
     actions = RP.triage(facts, time.time(), RP.Limits())
-    salvageable = [r for r in recoveries if may_hold_work(r)]
+    salvageable = [r for r in recoveries if needs_salvage(r)]
 
     if plan:
         data = {

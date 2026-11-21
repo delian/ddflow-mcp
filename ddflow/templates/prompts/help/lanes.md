@@ -5,6 +5,9 @@ alone, so there is nothing to register and nothing that can drift; it never star
 resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) is a different command, still to come.
 
     ddflow lanes                 each lane: harness, model, item, last heartbeat, state, how long
+    ddflow lanes --all           every lane: the gone ones (no event or heartbeat for lanes.ghost_after_s) too, and
+                                 past the [output].max_rows row cap (the cap stays when
+                                 [output].allow_full is false)
     ddflow lanes --watch         the same, redrawn when the log changes (or every watch_interval_s)
     ddflow lanes brief <lane>    that lane's whole first prompt: objective, assignment, lease and
                                  worktree, previous run (every agent-written text fenced as data)
@@ -12,6 +15,9 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
     ddflow lanes fleet           every agent the log has seen, past the lane window: role, harness,
                                  model, items, lease, stop reason; lost and live work first
     ddflow lanes resume <lane>   how to resume a stopped lane, or who took its item over; read-only
+    ddflow handoff               the handoff pack for a fresh lead session: queue, fleet, what to resume
+                                 (with the command), pending asks, schedules, directives, reports,
+                                 preferences, machine profile, risks; fenced as data; see [handoff_pack]
     ddflow lanes --coordinator   the coordinator's screen: running suites, lease holders (idle ones
                                  flagged after lanes.idle_s), pending approvals with their commands,
                                  ready work per phase and, with `--item ID`, that item's blocked-by
@@ -24,7 +30,13 @@ States:
 - `stale` — it holds the lease but has not beaten for that long; the lease has not lapsed yet.
 - `waiting-on-glob` / `waiting-on-dep` — idle, and what is open is held by another lane's
   globs (the holder is named) or by an unfinished dependency.
-- `idle-with-ready-work` — holds nothing while `ddflow next` has something to offer.
+- `idle-with-ready-work` — holds nothing, was heard from (an event or a heartbeat) inside
+  `lanes.idle_s`, and `ddflow next` has something to offer. A longer silence is plain `idle`.
+- `gone` — holds nothing and has written no event or heartbeat for `lanes.ghost_after_s` (default 7200):
+  history, not a lane. The default table leaves it out and its footer says how many
+  (`N gone ... --all`); the table is also cut at `[output].max_rows` (working lanes first) with
+  an `N more` footer. `--all` (MCP `ddflow_lanes all=true`) lists every lane (still cut at
+  the cap when `[output].allow_full` is false). 0 turns ghosts off.
 - `stopped (done)` / `stopped (session ended, item unfinished)` — its session ended.
 - `stopped (reason unknown)` — the lease lapsed and no `session.ended` says why. Never
   guessed as context exhaustion or a crash: the log does not record those.
@@ -32,8 +44,12 @@ States:
 `advise` lists: a stopped lane with unfinished work (resume it with its brief), an item
 blocked by a named lane's globs, lanes idle beside ready work, and more working lanes than
 the parallelism limit. Over MCP it is `ddflow_lanes` with `view` = `state`, `brief` or
-`advise`. Exit 2 means nothing to show. The `[lanes]` knobs tune the window, the stale
-threshold, the watch interval and the size of advice and briefs.
+`advise`. Exit 2 means nothing to show. The `[lanes]` knobs tune the window, the ghost and stale
+thresholds, the watch interval and the size of advice and briefs.
+
+Prompt example: "show me every lane, ghosts too" is `ddflow lanes --all`; "treat a lane as gone
+after one hour of silence" is `ddflow config lanes.ghost_after_s 3600` (or `ghost_after_s = 3600`
+under `[lanes]` in any config layer).
 
 ## Launching a lane of any harness
 

@@ -13,6 +13,7 @@ this machine with nothing in any diff.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tomllib
@@ -275,3 +276,69 @@ def test_a_local_dry_run_never_leaves_an_unignored_local_dir(repo):
     assert not err and "ttl_s = 5" in text
     assert not (repo / ".ddflow" / "local" / "config.toml").exists()
     assert (repo / ".ddflow" / "local" / ".gitignore").read_text() == "*\n"
+
+
+# -- `--repo <linked worktree>` and the shared machine-local layer (B6cf0b2a732) ---------
+
+
+def _worktree_cli(tree: Path, *argv: str) -> tuple[int, str, str]:
+    """Run the CLI against a LINKED worktree (`--repo <tree>`, cwd inside it), as a lane does."""
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(tree), *argv],
+        cwd=tree,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    return p.returncode, p.stdout, p.stderr
+
+
+def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo):
+    """Bug B6cf0b2a732: `--repo <linked worktree> config --local` resolved the worktree to
+    the PRIMARY checkout and wrote its SHARED .ddflow/local/config.toml, so one lane's
+    setting silently changed every other lane. The write is refused instead."""
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane"
+    _git(repo, "worktree", "add", "-q", "-b", "lane", str(tree))
+    code, out, err = _worktree_cli(
+        tree, "config", "--set", "review.priority_default", '["kimi-k3.1-pro"]', "--local"
+    )
+    assert code == 3, out + err
+    assert ".ddflow/local/config.toml" in out + err
+    assert not (repo / ".ddflow" / "local" / "config.toml").exists(), (
+        "the primary's shared machine-local file was written"
+    )
+    assert not (tree / ".ddflow" / "local" / "config.toml").exists(), (
+        "writing the worktree's own file would be a file nothing reads"
+    )
+
+
+def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
+    """The MCP `ddflow_configure` route (`_configure_reported`) forwards the caller's
+    `called_from` into `refuse_local_from_worktree`, so a linked-worktree `local=true` write
+    is refused through that route -- not only through the CLI subprocess path."""
+    from helpers import git_quiet as _git
+
+    from ddflow.surfaces.tools import _common as TC
+
+    tree = repo.parent / "lane"
+    _git(repo, "worktree", "add", "-q", "-b", "lane", str(tree))
+    edit = AS.ConfigEdit(set="review.priority_default", value='["kimi-k3.1-pro"]', local=True)
+    # the documented fail-open stays: a bare in-process call with no caller location, and a
+    # primary-checkout caller, still write -- no refusal the route must not produce.
+    assert AS.refuse_local_from_worktree(repo, edit, None) is None
+    assert AS.refuse_local_from_worktree(repo, edit, repo) is None
+    # a lone key (read/explain) has ``set`` but no ``value`` and writes nothing: not refused.
+    read = AS.ConfigEdit(set="review.priority_default", local=True)
+    assert AS.refuse_local_from_worktree(repo, read, tree) is None
+    refused = TC._configure_reported(
+        repo,
+        {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},
+        "",
+        called_from=tree,
+    )
+    assert refused is not None and refused.exit == 3
+    assert ".ddflow/local/config.toml" in refused.reason

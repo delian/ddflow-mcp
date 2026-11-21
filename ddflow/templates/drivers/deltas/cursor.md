@@ -44,3 +44,6 @@ every Background Agent gets the same server without setup.
 Enable the server in **Settings → MCP** the first time; Cursor requires explicit
 approval for a newly-seen server, which is a per-machine step no config file can do for
 you.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

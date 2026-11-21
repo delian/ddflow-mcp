@@ -89,7 +89,7 @@ class CoolDowns:
 
     def _load(self) -> dict[str, float]:
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads(self.path.read_text(encoding="utf-8"))
             return {str(k): float(v) for k, v in data.items()}
         except (OSError, ValueError, TypeError, OverflowError, AttributeError):
             return {}

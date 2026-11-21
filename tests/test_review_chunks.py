@@ -94,6 +94,28 @@ def test_a_large_file_section_with_no_hunk_is_still_sent():
     assert any("rename from old/0.py" in c for c in chunks), "a hunkless section was dropped"
 
 
+def test_a_single_large_file_is_split_into_sub_file_chunks():
+    """DX-reviewer-chunk-truncation: a 12 KB new file is ONE hunk, which `split_diff` sent
+    whole whatever the budget -- the reviewer then spent 64 000 reasoning tokens on it. A
+    single hunk large than a chunk is split by line, each part keeping the file header and
+    a recomputed ``@@`` range, so no chunk passes the budget."""
+    diff = _new_file("big.py", 200)  # ~10 KB, one @@ -0,0 +1,200 @@ hunk
+    chunks = split_diff(diff, 5000)
+    assert len(chunks) > 1, "a single oversized hunk was not split"
+    assert all(len(c) <= 5000 for c in chunks), [len(c) for c in chunks]
+    for c in chunks:
+        assert c.startswith("diff --git a/big.py"), f"lost its file header: {c[:60]!r}"
+        assert "@@ -0,0 +" in c, f"no recomputed hunk range: {c[:140]!r}"
+
+
+def test_a_split_single_file_keeps_every_added_line_once():
+    """The split of one hunk must not drop or duplicate a line: the parts rejoin to the
+    same added lines, under recomputed ``@@`` ranges that partition 1..N."""
+    diff = _new_file("big.py", 200)
+    sent = "".join(c.split("+++ b/big.py\n", 1)[1] for c in split_diff(diff, 5000))
+    assert sum(1 for ln in sent.splitlines() if ln.startswith("+")) == 200
+
+
 @pytest.mark.parametrize(
     ("section", "expected"),
     [

@@ -7,19 +7,20 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 from ...config import csv_list
 from ...core import globspec as GS
 from ...core import outcome as O
+from ...core import provenance as PV
 from ...core.digest import content_digest
 from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
+from ...services import branchsync as BS
 from ...services import choices as CHO
 from ...services import claimguards as GD
-from ...services import flow as FS
 from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
@@ -34,8 +35,10 @@ from ...services.leaseclock import localize
 from .._base import _load
 from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
+from ._claim_helpers import _apply_port, _bind_tree, _Bound, _undo_claim
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
+from .claim_submodules import _claim_warnings, _tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _bring_local_files,
     _in_leased_tree,
@@ -114,27 +117,6 @@ def _reopen_stale_merge(log, claimed, item: str) -> dict[str, str]:
             f"it: merged_sha and the item's gates are cleared, so it re-merges from scratch."
         )
     }
-
-
-def _undo_claim(log, item: str, held_before: bool, note: str) -> None:
-    """Take back what a refused claim acquired -- and ONLY that.
-
-    A fresh claim that is refused releases its lease, or the refusal itself creates the
-    stuck claim `recover` exists to clean up. But a caller that already held a live lease
-    on the item got a renewal, not a new lease: releasing it would hand an item whose
-    tree holds that caller's work to anyone who asks.
-    """
-    if not held_before:
-        L.release(log, item, note=note)
-
-
-class _Bound(NamedTuple):
-    """What a claim bound for the item: the tree (None for none) and how it came to it."""
-
-    wt: W.Worktree | None = None
-    ours: bool = False  # a tree ddflow made (now or on an earlier claim), not one it adopted
-    rebound: bool = False  # bound to the item's OWN recorded tree from an earlier claim
-    was_adopted: bool = False
 
 
 def claim(  # noqa: PLR0913 -- the door's own flags
@@ -334,6 +316,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
+    checked = _tree_check(cfg, item, wt)
+    if isinstance(checked, O.Outcome):  # an unusable submodule: undone, the tree kept
+        _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
+        return checked
     _bring_local_files(repo, cfg, wt)
     note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
@@ -344,7 +330,13 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     CHO.adopt_defaults(log, cfg, ["model", "integration"])
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
-    out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
+    # holds, is kept): fold this back into the answer as the `merge_back` verdict, so the
+    # resuming lane decides resume-vs-restart on an answer, not judgement (B909a5afe72).
+    merge_back = _resume_merge_back(repo, cfg, wt, bound)
+    out = _claimed(
+        cfg, st, item, lz, bound, port, target_item, called_from or repo, broke, merge_back
+    )
     # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
     # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
     # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
@@ -360,16 +352,57 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [*missing_globs(stand, cfg, lz.globs), *hot_file_warnings(cfg, lz.globs), *stale_notes]
+    warned = [
+        *missing_globs(stand, cfg, lz.globs),
+        *hot_file_warnings(cfg, lz.globs),
+        *stale_notes,
+        *_claim_warnings(notes, checked),
+    ]
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
+    out.data.update(_paused_fields(target_item))
     if bug_globs:
         out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
 
 
-def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
+def _paused_fields(it) -> dict[str, Any]:
+    """What the agent that paused this item left for whoever takes it, {} when nothing: the
+    claim repeats the brief's note, for a caller that claimed without reading one."""
+    if it is None or not it.paused:
+        return {}
+    p = it.paused
+    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
+    return {"paused": {**p, "note": note}}
+
+
+def _resume_merge_back(repo: Path, cfg, wt, bound: _Bound) -> str:
+    """The `merge_back` verdict for a REBOUND or ADOPTED tree (the resume path), "" elsewhere.
+
+    That tree's branch, and whatever committed work it still holds, is kept on the claim, so
+    folding the base back into it only succeeds when the base merges cleanly: the verdict
+    (`up_to_date` | `superseded` | `clean` | `conflicts:<n>` | `unavailable`) lets the
+    resuming lane decide resume-vs-restart on an answer, not judgement (B909a5afe72)."""
+    if wt is None or not (bound.rebound or bound.was_adopted):
+        return ""
+    return BS.merge_back(
+        repo, Path(wt.path), wt.base or W.default_branch(repo), timeout_s=cfg.locks.probe_timeout_s
+    ).verdict
+
+
+def _claimed(
+    cfg,
+    st,
+    item,
+    lz,
+    bound: _Bound,
+    port,
+    target_item,
+    stands: Path,
+    broke,
+    merge_back: str = "",
+) -> O.Outcome:
     """The success answer of a claim: the lease, the tree and what governs the item."""
     wt = bound.wt
     guidance = GI.for_work(
@@ -384,6 +417,7 @@ def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, 
         "item.claimed",
         # Only when something governs the item: the key is absent otherwise, as it always was.
         **({"guidance": guidance} if guidance else {}),
+        **({"merge_back": merge_back} if merge_back else {}),
         port=port,
         port_advice=TB.with_advice(PT.advice(port, item) if port else "", wt),
         item=item,
@@ -484,111 +518,6 @@ def _record_waiting(log, cfg, item: str, want, queue: bool) -> str:
         for o in rec["on"]
     )
     return f"\n\nRecorded: {item} is waiting for {who}."
-
-
-def _bind_tree(
-    repo: Path, log, cfg, st, item: str, want, held_before: bool, called_from, no_worktree: bool
-) -> _Bound | O.Outcome:
-    """The tree this claim binds the item to, or the refusal that undid the claim."""
-    if not cfg.worktree.enabled or no_worktree:
-        return _Bound()
-    recorded = _recorded_tree(repo, st.items.get(item))
-    if recorded is not None:
-        return _rebind(repo, log, cfg, st, item, want, recorded)
-    adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
-    if adopted is not None:
-        return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
-    return _create_tree(repo, log, cfg, st, item, want, held_before)
-
-
-def _rebind(repo: Path, log, cfg, st, item: str, want, recorded: Path) -> _Bound:
-    # The item already has a tree, and it still exists: that tree -- and its branch,
-    # with whatever unmerged work is on it -- is the item's, wherever the caller is
-    # standing. Adopting the caller's tree instead made `merge` merge nothing.
-    it = st.items[item]
-    branch = it.branch
-    stored = W.store_path(repo, recorded)
-    wt = W.Worktree(item=item, path=recorded, branch=branch, base=it.base, created=False)
-    L.acquire(log, cfg, item, worktree=stored, branch=branch, globs=want, force=True)
-    return _Bound(wt, ours=not it.adopted, rebound=True, was_adopted=bool(it.adopted))
-
-
-def _adopt(
-    repo: Path, log, cfg, st, item: str, want, held_before: bool, adopted
-) -> _Bound | O.Outcome:
-    stored = W.store_path(repo, adopted.path)
-    held = _worktree_held_by(st, stored, item, repo, cfg)
-    if held:
-        # RELEASE before refusing -- see the module docstring.
-        _undo_claim(log, item, held_before, "claim refused: worktree conflict")
-        return O.refused(
-            "item.claimed",
-            f"this worktree is already bound to {held}, which is still open. "
-            f"Two items sharing one tree cannot be merged or recovered "
-            f"separately. Finish it (`ddflow complete {held}`), claim without a tree "
-            f"(`ddflow claim {item} --no-worktree`), or claim from the primary checkout "
-            f"for a tree of its own (`cd {repo} && ddflow claim {item}`).",
-            id=item,
-            conflicts_with=held,
-        )
-    wt = W.Worktree(item=item, path=adopted.path, branch=adopted.branch, base="", created=False)
-    log.append("worktree.adopted", item, {"path": stored, "branch": wt.branch, "base": ""})
-    L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
-    return _Bound(wt)
-
-
-def _create_tree(
-    repo: Path, log, cfg, st, item: str, want, held_before: bool
-) -> _Bound | O.Outcome:
-    try:
-        base, branch = ("", "")
-        if item in st.items:
-            # The branching model decides the fork point: gitflow's develop or
-            # production, or a dependency's unmerged branch when stacking.
-            base, branch = FS.fork_point(repo, cfg, st, st.items[item])
-        wt = W.create(repo, cfg, item, base=base, branch=branch)
-        if not wt.created:
-            # `W.create` reuses whatever tree sits at the default path. One on
-            # ANOTHER branch is not this item's: binding it recorded a branch
-            # that is not checked out there, and `merge` merged the wrong work.
-            if not _is_items_tree(repo, wt.path, wt.branch):
-                head = W.git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")
-                there = head.out if head.ok else "something else"
-                there = "a detached HEAD" if there == "HEAD" else there
-                _undo_claim(log, item, held_before, "claim refused: worktree path occupied")
-                return O.refused(
-                    "item.claimed",
-                    f"{wt.path} already exists with {there} checked out, not {wt.branch}: it is not "
-                    f"{item}'s tree. Inspect it first: `git -C {wt.path} status`. If it is yours to "
-                    f"discard, `git worktree remove {wt.path}` then `ddflow claim {item}`; else claim from a tree of your own.",
-                    id=item,
-                    path=str(wt.path),
-                )
-        stored = W.store_path(repo, wt.path)
-        log.append(
-            "worktree.created",
-            item,
-            {"path": stored, "branch": wt.branch, "base": wt.base, "base_sha": wt.base_sha},
-        )
-        L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
-        return _Bound(wt, ours=True)
-    except W.GitError as exc:
-        return O.failed("item.claimed", f"lease held, but worktree creation failed: {exc}", id=item)
-
-
-def _apply_port(repo: Path, cfg, log, st, item: str, target_item, wt, ours: bool) -> dict[str, Any]:
-    """The port this claim applies (or tells the agent to), `{}` for an item that is none."""
-    if not (
-        target_item is not None
-        and (target_item.port_from or target_item.promote_to)
-        and not target_item.port
-    ):
-        return {}
-    # Applied in a tree ddflow made -- also on a RE-claim, which is how a port claimed
-    # with --force before its source landed gets applied once it has. In an adopted
-    # tree, or with no tree, ddflow does not rewrite the agent's files: it says what
-    # to do instead of staying silent about it being a port at all.
-    return PT.apply(repo, cfg, log, st, item, wt.path) if ours else PT.manual(repo, cfg, st, item)
 
 
 def _new_report_count(st, item: str) -> int:

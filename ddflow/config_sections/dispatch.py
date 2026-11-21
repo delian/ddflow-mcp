@@ -1,0 +1,40 @@
+"""The `[dispatch]` section: the hook hint that tells a master session what to start.
+
+Re-exported from `ddflow.config`, which assembles `Config` from every section."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ._docs import declare, knob
+
+
+def _whole(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    return "" if ok else "a whole number of zero or more"
+
+
+@declare("dispatch")
+@dataclass
+class DispatchConfig:
+    """`ddflow dispatch` and the hint its hook rung gives the master session."""
+
+    nudge: bool = knob(
+        False,
+        doc="Turn the dispatch hint on (default off). When on, the SessionStart and UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch` what could start now and show the session one short line, `N slots free; start: A, B`, only when a slot is free AND an item is ready AND the line changed since it was last shown. It starts nothing: the session spawns the agents with its own tools. It never nags when nothing is startable, honours `schedule` caps and reserved slots (the plan already does), and a failure inside it is swallowed. Set it per project in .ddflow/config.toml, per machine in .ddflow/local/config.toml, or with `ddflow config --set dispatch.nudge=true`.",
+    )
+    nudge_cooldown_s: int = knob(
+        1200,
+        doc="Seconds a CHANGED hint waits after the last one shown before it is shown (default 1200, 20 minutes). An unchanged hint is never repeated, whatever this says; 0 shows every change at once.",
+        check=_whole,
+    )
+    nudge_max_chars: int = knob(
+        400,
+        doc="Longest hint in characters (default 400, about 100 tokens); a longer line is cut with an ellipsis so the hint can never crowd the session's context.",
+        check=_whole,
+    )
+    nudge_max_items: int = knob(
+        5,
+        doc="Most item ids the hint names (default 5); the rest are counted as `(+N more)`. The hint also never names more ids than there are free slots.",
+        check=_whole,
+    )

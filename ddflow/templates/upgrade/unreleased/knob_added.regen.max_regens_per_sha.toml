@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.max_regens_per_sha"
+new = '1'
+why = "the most automatic regenerations for one main commit."
+effect = "a second attempt on the same sha is reported, not run."
+impact = "additive"

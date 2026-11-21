@@ -11,6 +11,7 @@ import ddflow.api._dedupe as DD
 from ...config import csv_list
 from ...core import ids as IDS
 from ...core import outcome as O
+from ...core.corrections import corrected as _corrected
 from ...core.plain import plain as _plain
 from ...infra.store import Store
 from ...services import inventory as INV
@@ -134,9 +135,10 @@ def lesson_show(repo: Path, item: str) -> O.Outcome:
     lsn = st.lessons.get(item)
     if lsn is None:
         return O.failed("lesson.show", f"no such lesson {item!r}", id=item, lesson=None)
-    from ..reporting.records import _corrected
-
-    return O.ok("lesson.show", id=item, lesson=_plain(lsn), **_corrected(st, "lesson", item))
+    fixed = _corrected(st, "lesson", item)
+    # The wire body is the lesson object itself (payload "lesson"): the correction trail
+    # rides inside it, additive, and `corrections` stays in `data` for the text renderer.
+    return O.ok("lesson.show", id=item, lesson=_plain(lsn) | fixed, **fixed)
 
 
 def lessons_verify(repo: Path, *, agent: str = "") -> O.Outcome:

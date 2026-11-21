@@ -19,6 +19,8 @@ import json
 import sys
 from pathlib import Path
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "ratchets" / "clock_env.json"
 LAYERS = ("ddflow/core", "ddflow/services")

@@ -28,9 +28,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..adapters import git as G
+from ..adapters import proc as P
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
-from ..infra import proc as P
 
 PASSED, FAILED, UNAVAILABLE, SKIPPED = "passed", "failed", "unavailable", "skipped"
 
@@ -116,12 +116,12 @@ def _modules_in(root: Path, directory: str, *, only_commands: bool = False) -> l
         if entry.name.startswith("__"):
             continue
         if entry.is_file() and entry.suffix == ".py":
-            if only_commands and not _HAS_COMMANDS.search(entry.read_text("utf-8")):
+            if only_commands and not _HAS_COMMANDS.search(entry.read_text(encoding="utf-8")):
                 continue
             found.append(_module_name(entry, root))
         elif entry.is_dir() and (entry / "__init__.py").is_file():
             init = entry / "__init__.py"
-            if only_commands and not _HAS_COMMANDS.search(init.read_text("utf-8")):
+            if only_commands and not _HAS_COMMANDS.search(init.read_text(encoding="utf-8")):
                 continue
             found.append(_module_name(init, root))
     return found
@@ -305,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path.cwd()
     report = run_configured(root, args[0] if args else "main", Config.load(root))
-    print(report.summary())
+    sys.stdout.write(report.summary() + "\n")
     return {PASSED: 0, FAILED: 1}.get(report.outcome, 2)
 
 

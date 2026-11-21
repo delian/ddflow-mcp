@@ -209,6 +209,7 @@ from .running import (  # noqa: F401
     claim_started,
     clear_started,
     dead_runs,
+    gate_run_for_pid,
     live_run,
     live_run_any,
     live_runs,
@@ -216,7 +217,13 @@ from .running import (  # noqa: F401
     start_lock,
     terminating,
 )
-from .skip_followup import file_for_skip, record_side_effect, settle  # noqa: F401
+from .skip_followup import (  # noqa: F401
+    file_for_skip,
+    owed_for,
+    record_side_effect,
+    settle,
+    settle_completed,
+)
 from .testcmd import (  # noqa: F401
     MAX_SUMMARY_LINES,
     Runner,

@@ -61,6 +61,8 @@ narrower driver the project set for a file inside the glob: it is written before
 line, so the narrower one keeps winning. Only the committed config writes union lines; a
 `.ddflow/local` edit syncs nothing.
 
+**`claim` and `update --globs` judge an overlap the same way.** Another agent's live lease covers every file under its globs: a claim of such a file is refused, and so is a widening of your own claim by `ddflow update <id> --add-globs` or `--globs` (the files that do not clash are taken, the clashing ones are named and, with `--queue`, you wait for them). The holder's actually-changed files do not make a file free: an agent that has not touched `docs/guide/x.md` yet still holds it through `docs/**` until it narrows its globs or releases.
+
 **A contended file is served first come, first served.** An agent refused for an overlap
 used to have no place in line: it polled, and whoever polled first after the release took
 the file, so a hot file (the one every change touches) starved its longest waiter for
@@ -263,7 +265,10 @@ $ ddflow lanes advise
 
 States: `working`; `stale` (it holds its lease but has not beaten for `lanes.stale_after_s`,
 default `lease.ttl_s`); `waiting-on-glob` (names the holder) and `waiting-on-dep`;
-`idle-with-ready-work`; `stopped (done)`, `stopped (session ended, item unfinished)` and
+`idle-with-ready-work` (heard from inside `lanes.idle_s`, else plain `idle`); `gone` (holds
+nothing and silent for `lanes.ghost_after_s`, default 7200 s: left out of the table, counted in a
+footer, listed by `ddflow lanes --all`; the table is cut at `[output].max_rows` with an `N more`
+footer, working lanes first); `stopped (done)`, `stopped (session ended, item unfinished)` and
 `stopped (reason unknown)`. The last is what a lapsed lease with no `session.ended` reads:
 the log does not say whether the context ran out or the process died, and `lanes` does not
 guess. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
@@ -286,7 +291,7 @@ lanes than the adaptive parallelism limit. Over MCP it is `ddflow_lanes` (`view`
 `end_record`, `end_model_patterns`.
 
 **How a lane ended.** A lane supervisor writes one `lane.ended` event when a launched lane's run ends
-(`Launched.end_record`; no supervisor loop calls it yet; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
+(`Launched.end_record`, called by the `spawn --run` supervisor; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
 `refused`, `auth`, `quota_limit`, `model_unavailable`, `crash`, `idle_timeout`, `lease_lost`,
 `budget_stopped`, `permission_stall`, `operator_stopped`, `no_result`, `unchecked`), the exit
 code and its meaning, the limit and its reset text, the session id, token and cost totals

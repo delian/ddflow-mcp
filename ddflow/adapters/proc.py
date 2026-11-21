@@ -103,6 +103,50 @@ def current_pid() -> int:
     return os.getpid()
 
 
+def signal_pid(pid: int, sig: int, *, group: bool = False) -> bool:
+    """Send ``sig`` to process ``pid`` (`os.kill`); with ``group`` to its whole process group
+    first (`os.killpg`), falling back to the pid alone when the group cannot be reached. True
+    when a signal was delivered, False when the process is gone or is not ours to signal."""
+    if group:
+        with contextlib.suppress(OSError):
+            os.killpg(pid, sig)
+            return True
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        return False
+    return True
+
+
+def pid_exists(pid: int) -> bool:
+    """Whether a process ``pid`` has an entry (`os.kill(pid, 0)`): one this user may not signal
+    still exists (True); a pid that names no process, or is out of range, does not (False).
+    A zombie keeps its entry: telling it apart is the caller's job. ``pid <= 0`` names a
+    process group, not a process: the caller must rule it out first."""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def duplicate_fd(fd: int) -> int:
+    """A new descriptor for the open descriptor ``fd`` (`os.dup`); raises OSError."""
+    return os.dup(fd)
+
+
+def write_fd(fd: int, data: bytes) -> int:
+    """Write ``data`` straight to descriptor ``fd``, unbuffered (`os.write`); raises OSError."""
+    return os.write(fd, data)
+
+
+def cpu_count() -> int:
+    """The logical cores this host reports (`os.cpu_count`), 0 when it cannot say."""
+    return os.cpu_count() or 0
+
+
 def parent_pid() -> int:
     """The id of this process's parent (`os.getppid`): 1 or a subreaper's once it was orphaned."""
     return os.getppid()

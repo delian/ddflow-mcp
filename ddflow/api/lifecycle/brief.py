@@ -18,6 +18,7 @@ from ...core.budget import Budget, approx_tokens
 from ...core.measuring import is_measuring
 from ...infra import fsio
 from ...infra import worktree as W
+from ...infra.log import reads_once
 from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
@@ -40,7 +41,7 @@ from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
 from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
-from .._base import _load
+from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from .heartbeat import _waiters
@@ -85,6 +86,63 @@ def _queue_block(repo: Path, st, cfg) -> str:
     """Entries waiting in the merge queue with nobody integrating, "" when all is well."""
     warn = LR.warning(repo, cfg, st)
     return f"\n\n## Merge queue\n\n{warn}" if warn else ""
+
+
+def _shortened(text: str, room: int) -> str:
+    """``text`` within ``room`` characters, said to be cut. Clamped: a share smaller than the
+    row's own text makes ``room`` negative, and `text[:-n]` would keep nearly all of it."""
+    cut = " ..."
+    return text if len(text) <= room else text[: max(0, room - len(cut))].rstrip() + cut
+
+
+def _paused_line(iid: str, p: dict, share: int) -> str:
+    """One paused item, within ``share`` characters. All of it is fenced: the note is another
+    agent's, why a commit failed is a line of hook output, and this leads the brief. Shortened
+    BEFORE the fence, the row as a whole: the note comes first and gets a third, so it loses
+    its end and never its start, and no field can make the row too long to keep."""
+    where = f"branch {p['branch']}" if p["branch"] else "no branch"
+    if p["sha"]:
+        where += f" at {p['sha'][:12]}"
+    left = (
+        f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
+        f"{p['not_committed']}."
+        if p["not_committed"]  # with no count too: an unreadable tree is not a clean one
+        else ""
+    )
+    origin = PV.Origin(PV.AGENT, p["by"])
+    head = f"- {iid}, paused by {PV.clean(p['by'])} ({p['at'][:16]}): "
+    room = share - len(head) - len(PV.fence("note", iid, "", origin))
+    said = f"{_shortened(p['note'], room // 3)} [{where}.{left}]"
+    return head + PV.fence("note", iid, _shortened(said, room), origin)
+
+
+def _paused_block(st, cfg, item: str, me: str) -> str:
+    """Where agents stopped (`pause`, `stop`), "" when no item waits to be resumed.
+
+    Leads the brief: the note is the first thing the next agent should read. An item
+    someone else now holds is theirs to carry on; the focused item comes first, then the
+    latest. Capped in rows and, like the reports block, at half of the budget."""
+    rows = sorted(
+        (
+            (iid == item, it.paused["at"], iid)
+            for iid, it in st.items.items()
+            if it.paused
+            and not it.removed
+            and not it.terminal
+            and (it.lease is None or it.lease.holder == me)
+        ),
+        reverse=True,
+    )
+    shown = rows[: cfg.lease.pause_brief_items]
+    if not shown:
+        return ""
+    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+    share = cap // (len(shown) + 1)  # one share over for the heading and the "more" line
+    lines = [_paused_line(iid, st.items[iid].paused, share) for _, _, iid in shown]
+    if len(rows) > len(shown):
+        lines.append(f"- {len(rows) - len(shown)} more paused: `ddflow history --kind item.paused`")
+    text = "## Paused: resume here\n\n" + "\n".join(lines) + "\n\n"
+    return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0] + "\n\n"
 
 
 def _waits_block(log, st, cfg) -> str:
@@ -355,6 +413,14 @@ def _last_heading_line(text: str, head: str) -> int:
     return at
 
 
+def _localized(st) -> bool:
+    """Whether `localize` re-timed any lease of ``st`` (another clone's, first seen here)."""
+    return any(
+        getattr(it.lease, "_localized", False) for it in st.items.values() if it.lease is not None
+    )
+
+
+@reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
     *,
@@ -377,7 +443,13 @@ def brief(
 
     log, cfg, loaded = _load(repo, agent)
     store = Store(repo, cfg)
-    st = store.ensure(log)
+    # `ensure` returns the state RAW (a lease of another clone timed by its claimant's clock),
+    # which `_load` then localizes. When no lease was localized the two are the same state, so
+    # the one fold `_load` made serves both (the store still checks it is the log's NOW).
+    clean = not _localized(loaded)
+    st = store.ensure(
+        log, folded=loaded if clean else None, folded_from=events_of(loaded) if clean else None
+    )
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     unknown = _unknown_phase(st, phase)
     if unknown:  # as `next` refuses it (Bc2acd426f4)
@@ -440,7 +512,8 @@ def brief(
     # took the room the lessons were meant to have.
     undecided = CHO.brief_block(cfg)
     contest_text = _contest_block(repo, cfg, log, st)
-    prepended = reports_block + (undecided + "\n" if undecided else "") + contest_text
+    paused_text = _paused_block(st, cfg, item, log.agent_id)
+    prepended = paused_text + reports_block + (undecided + "\n" if undecided else "") + contest_text
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
     charter = CH.block(st, cfg, reserve=render_md._approx_tokens(prepended) if prepended else 0)
     decisions, rules = _governing(cfg, st, item, rules, charter=charter)
@@ -498,6 +571,7 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
         "brief",
         brief=text,
