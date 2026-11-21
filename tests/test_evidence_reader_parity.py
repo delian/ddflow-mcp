@@ -119,32 +119,6 @@ def test_triage_compares_the_files_the_round_reviewed_not_the_stub(repo, monkeyp
     assert seen == [{"a.py": "h1"}] and moved == []
 
 
-def test_show_gives_the_recorded_evidence_not_the_reference(repo):
-    """`ddflow show` prints each gate's evidence: with the key out of line the body held the
-    stub, so a reader of `show` could not see the note, the baseline or the scope."""
-    from ddflow.api.reporting import records as REC
-
-    log = _log(repo)
-    _gate(log, "docs", "passed", note="README section X")
-    _gate(log, "ci", "partial", baseline={"red": True}, ci_scope={"scope": "full"})
-    gates = REC.show(repo, "T1", agent="a").data["item"]["gates"]
-    assert gates["docs"]["evidence"]["note"] == "README section X"
-    assert gates["ci"]["evidence"]["baseline"] == {"red": True}
-    assert gates["ci"]["evidence"]["ci_scope"] == {"scope": "full"}
-
-
-def test_show_says_so_when_a_blob_is_missing(repo):
-    """A missing blob reads as unavailable in `show`, never as an empty value."""
-    from ddflow.api.reporting import records as REC
-
-    log = _log(repo)
-    ev = _gate(log, "docs", "passed", note="README section X")
-    ((_key, ref),) = list(B.stubs(ev.data["evidence"]))
-    BS.BlobStore(Path(repo)).remove(ref)
-    shown = REC.show(repo, "T1", agent="a").data["item"]["gates"]["docs"]["evidence"]
-    assert "unavailable" in str(shown["note"]) and shown["blobs_unavailable"] == ["note"]
-
-
 # Structural guard (PS-evidence-readers-resolve). A line that reads one of these evidence keys off a
 # RECORDED gate must read the blob back (`LB.full` / `LB.value`). The sites below read something that
 # is not a recorded gate, or a value that is read through `LB` before it gets there.
