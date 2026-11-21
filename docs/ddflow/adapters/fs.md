@@ -10,3 +10,4 @@ Path operations on a file tree: `copy_file`, `copy_tree`, `move`, `rmtree` and `
 - **Ratchet:** the `fsio-home` import contract forbids `shutil` outside `ddflow.adapters.fs`; the sites that still import it are one baseline file each in tests/guard_baselines/importlinter-fsio-home/ and only shrink (AU-fs-sweep migrates them). `os.replace` is counted by the existing `os_replace` guard.
 
 The pattern is in [README.md](README.md).
+- **Module helpers:** `which`, `is_executable_file` and `scan_files(root, suffix, limit)` (a bounded walk returning `{relative path: (mtime_ns, size)}`; the stale-code look of `surfaces.mcp_codeskew` reads the tree through it).

@@ -10,11 +10,9 @@ from __future__ import annotations
 import sys
 
 from ...api import identity as ID
-from ..context import OK, Ctx
+from ..context import OK, REFUSED, Ctx
 from ..registry import Command, Param
 from ..render import emit_json
-
-REFUSED = 3
 
 
 def _declare_alias(a, c: Ctx) -> int:
@@ -30,6 +28,7 @@ def _declare_alias(a, c: Ctx) -> int:
         by=c.identity.id,
         operator=not ID.agent_marker(c.requested_agent),
         grace_s=c.cfg.lease.grace_s,
+        log_cfg=c.cfg.log,
     )
     if c.json:
         emit_json({"alias": a.alias, "item": a.item, "declared": ok, "reason": why})

@@ -27,12 +27,12 @@ a call into an error.
 
 from __future__ import annotations
 
-import os
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fs as _fs
+from ..adapters.clock import DEFAULT as CLOCK
 from . import mcp_upgrade as _upgrade
 
 #: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
@@ -48,7 +48,7 @@ _START: dict[str, Any] = {}
 #: loading ddflow code. A file modified after it is newer than what the process loaded, whatever
 #: the start-time snapshot says: that closes the window between the imports and the snapshot (and
 #: a snapshot taken on a thread that scanned a file already replaced).
-_LOADED_NS = time.time_ns()
+_LOADED_NS = CLOCK.wall_ns()
 
 
 def package_root() -> Path:
@@ -59,24 +59,7 @@ def package_root() -> Path:
 def scan(root: Path, limit: int = MAX_FILES) -> _FileMap:
     """`{path relative to root: (mtime_ns, size)}` of the python files under `root`, at most
     `limit` of them. One directory walk and one stat per file (~10 ms for this package)."""
-    found: _FileMap = {}
-    stack = [str(root)]
-    while stack and len(found) < limit:
-        try:
-            with os.scandir(stack.pop()) as entries:
-                for entry in entries:
-                    if entry.is_dir(follow_symlinks=False):
-                        if entry.name != "__pycache__":
-                            stack.append(entry.path)
-                    elif entry.name.endswith(".py") and len(found) < limit:
-                        try:
-                            st = entry.stat()
-                        except OSError:
-                            continue  # one file vanishing mid-walk: only it is skipped
-                        found[os.path.relpath(entry.path, root)] = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            continue  # an unreadable directory: skipped whole
-    return found
+    return _fs.scan_files(root, ".py", limit)
 
 
 def arm(
@@ -137,7 +120,7 @@ def footer(srv, fallback_every_s: float = 60.0) -> str:
     if srv._code_said or not _START:
         return ""
     mode, every = _upgrade.settings(srv.repo, fallback_every_s)
-    now = time.monotonic()  # not the wall clock: a clock stepped back must not mute the note
+    now = CLOCK.monotonic()  # not the wall clock: a clock stepped back must not mute the note
     if mode == "off" or now - srv._code_checked_at < every:
         return ""
     srv._code_checked_at = now

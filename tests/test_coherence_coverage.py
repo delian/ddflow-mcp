@@ -38,6 +38,8 @@ from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
 from ddflow.surfaces.tools import TOOLS
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 PKG = Path(__file__).resolve().parents[1] / "ddflow"
 
 #: It reads the source of the API, the surfaces and the fold's handlers (an AST scan, not an

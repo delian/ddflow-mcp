@@ -7,6 +7,7 @@ package that imports the family module. One file, one import edge, no cycle.
 from __future__ import annotations
 
 import time
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -39,6 +40,25 @@ def load_scope() -> Iterator[None]:
         _SCOPE.reset(token)
 
 
+#: id(State) -> (weak reference to it, the events it was folded from). A command that needs the
+#: events beside the state (`status`, `brief`) asks for the SAME ones instead of reading the log
+#: again: an append by another agent in between made a second read newer than the fold, which
+#: the command then folded AGAIN (the whole log, ~1 s of a 216k-event brief). The reference is
+#: weak and the entry drops with its State, so nothing here outlives the command.
+_FOLDED_FROM: dict[int, tuple[weakref.ref, list]] = {}
+
+
+def remember_events(st: State, events: list) -> None:
+    key = id(st)
+    _FOLDED_FROM[key] = (weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)), events)
+
+
+def events_of(st: State) -> list | None:
+    """The events ``st`` was folded from by `_load`, or None for a State made elsewhere."""
+    held = _FOLDED_FROM.get(id(st))
+    return held[1] if held is not None and held[0]() is st else None
+
+
 def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """`_load_fresh`, or this scope's earlier answer for the same project and agent."""
     scope = _SCOPE.get()
@@ -64,20 +84,23 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # `agent.id = ""  [default]` from this path while the argv path reported the value the
     # env var actually set (`identity.bind`: the layer that actually WON).
     log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
-    st = fold(log.read_all(), strict=False)
+    events = log.read_all()
+    st = fold(events, strict=False)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
     # shard with FEWER events is a loss `doctor` and `brief` name. Cheap, never raises.
     SM.observe(repo, log)
     # Leases this clone claimed under its pre-B190 bare id become its suffixed id's, HERE,
     # once -- so no holder comparison anywhere needs to know the old name (B205).
     if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):
-        st = fold(log.read_all(), strict=False)
+        events = log.read_all()
+        st = fold(events, strict=False)
     # Workflow choices recorded in the log fill in wherever the config file is silent --
     # HERE, once, so every operation reads `cfg.flow.*` and sees the same answer.
 
     # A lease of ANOTHER clone is timed from when this clone first saw it renewed, not by the
     # claimant's wall clock (B5a6651cd8e). Here, once, like the overlay: every command's `st`.
     localize(st, log, time.time())
+    remember_events(st, events)
     overlay(cfg, st)
     _run_ticks(repo, log, cfg, st)
     return log, cfg, st

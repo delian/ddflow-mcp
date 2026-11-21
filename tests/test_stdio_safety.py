@@ -33,6 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 ROOT = Path(__file__).resolve().parents[1]
 
