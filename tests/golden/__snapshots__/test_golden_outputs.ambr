@@ -4883,6 +4883,25 @@
           How many times the whole chain is retried, after `failover_cooldown_s`, when
           every reviewer in it was unavailable (0 = never; each retry waits the cool-
           down).
+      roadmap.review_every_days = 7.0   [default]
+          How often the DETERMINISTIC roadmap review falls due, in days (default 7,
+          once a week; the cadence pass `roadmap_review`): `ddflow cadence`, `doctor`
+          and the session-start text list it as due when it has not been recorded
+          within that many days, or ever. It needs no agent: it checks the open queue
+          for stale dependencies, out-of-date wave tags, duplicates, tasks that edit
+          the same files with no ordering edge and the other mechanical findings.
+          Record a run with `ddflow cadence --ran roadmap_review`. 0 turns the pass
+          off. A `[cadence] every_days` entry named `roadmap_review` replaces this
+          default.
+      roadmap.full_review_every_days = 21.0   [default]
+          How often the FULL AGENT review of every phase, task and open bug falls due,
+          in days (default 21, every three weeks; the cadence pass
+          `roadmap_full_review`). An agent judges relevance against the project goals
+          and rules, descriptions, contradictions between rules and decisions,
+          obsolete work and tasks to combine, and files its findings as PROPOSALS for
+          the operator; it never changes the queue. Record a run with `ddflow cadence
+          --ran roadmap_full_review`. 0 turns the pass off. A `[cadence] every_days`
+          entry named `roadmap_full_review` replaces this default.
       roles.budget_tokens = 600   [default]
           Most tokens (about four characters each) a role pack may take; a longer pack
           is cut at a line boundary and says so. 0 means no cap.
