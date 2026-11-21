@@ -17,6 +17,7 @@ from ...adapters.mcp import StdioServer
 from ...api import cap_blas_threads
 from ...infra import proc as PROC
 from ...infra.worktree import observe_boot, repo_root
+from .. import mcp_codeskew as _codeskew
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
@@ -46,6 +47,9 @@ def serve(
     At EOF the loop waits for its workers' answers before returning.
     """
     srv = Server(repo, called_from=called_from)
+    _codeskew.arm(
+        background=True
+    )  # what the code looks like now: the server's start, for `mcp_codeskew`
     _upgrade.adopt(srv)
     # The boot record: remember the current boot id in `.ddflow/local/boot` (never an
     # event, never committed), so the first health pass after this process started can
