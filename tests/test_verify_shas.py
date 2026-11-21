@@ -120,10 +120,15 @@ def test_verify_cli_refuses_shas_with_a_second_target_or_pack(repo):
     from conftest import run_cli
 
     run_cli(repo, "init")
-    code, *_ = run_cli(repo, "verify", "--shas", "T1", "--phase", "P")
-    assert code != 0
-    code, *_ = run_cli(repo, "verify", "--shas", "T1", "--pack")
-    assert code != 0
+    _commit(repo, "seed.txt", "s\n", "seed commit")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "seed.txt")
+    run_cli(repo, "complete", "T1", "--sha", _git(repo, "rev-parse", "HEAD"), "--force")
+    code, out, err = run_cli(repo, "verify", "--shas", "T1")
+    assert code == 0, out + err  # the target alone is valid: only the extra option can fail
+    code, out, err = run_cli(repo, "verify", "--shas", "T1", "--phase", "P")
+    assert code != 0 and "no other option" in out + err
+    code, out, err = run_cli(repo, "verify", "--shas", "T1", "--pack")
+    assert code != 0 and "no other option" in out + err
 
 
 def test_a_commit_that_says_it_reverts_the_item_is_not_its_landing(repo):
