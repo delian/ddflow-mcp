@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=af29ed06444e -->
-<details><summary>All 895 knobs across 84 sections</summary>
+<!-- ddflow:begin README/knobs sha=65cd77e7011f -->
+<details><summary>All 896 knobs across 84 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1259,6 +1259,7 @@ long default is left to `ddflow config --explain`.
 | `lease.renew_log_min_s` | `120` |  |
 | `lease.grace_s` | `120` |  |
 | `lease.acquire_timeout_s` | `30` |  |
+| `lease.fold_retries` | `3` |  |
 | `lease.record_lock_wait_s` | `180` |  |
 | `lease.waiter_reservation_s` | `300` |  |
 | `lease.wait_max_s` | `600` |  |
