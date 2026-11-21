@@ -502,7 +502,7 @@ def test_a_float_or_boolean_limit_is_refused_and_a_numeric_string_is_taken(repo)
 
     assert review(repo, {"limit": 2.9}).exit == 3
     assert review(repo, {"limit": True}).exit == 3
-    for bad in ("--2", "---5", "\u00b2", "2.5", "", "abc"):
+    for bad in ("--2", "---5", "9" * 5000, "\u00b2", "2.5", "", "abc"):
         assert review(repo, {"limit": bad}).exit == 3, bad
     _filed(repo)
     assert review(repo, {"limit": "2"}).data["limit"] == 2

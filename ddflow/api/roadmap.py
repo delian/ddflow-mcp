@@ -30,7 +30,7 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     limit = raw
     if raw is not None:
         whole = isinstance(raw, int) and not isinstance(raw, bool)
-        if isinstance(raw, str) and re.fullmatch(r"-?[0-9]+", raw.strip()):
+        if isinstance(raw, str) and re.fullmatch(r"-?[0-9]{1,9}", raw.strip()):
             limit, whole = int(raw), True
         if not whole:
             return O.refused(KIND, f"limit must be a whole number of rows, got {raw!r}")
