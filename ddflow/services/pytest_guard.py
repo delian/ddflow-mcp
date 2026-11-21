@@ -1,0 +1,146 @@
+"""A pytest with no file, directory or node-id target runs the WHOLE suite (Bb1af01a9a1).
+
+D-agent-test-etiquette: an agent never starts the whole suite by hand. Two lanes did it by
+accident: `pytest "${files[@]}"` with an empty array (the shell expands it to nothing) and a
+`-k`/`-m` with no path (those narrow what RUNS, not what is collected). The command hook
+(`forbidden`) asks here and refuses such a command.
+
+Only a LITERAL target counts: a bare `$var`, `"${files[@]}"` or an expansion of a command
+substitution (which the hook cannot expand, and which may be empty) is no target, while
+`$DIR/tests/x.py` is (its tail is literal). An explicit `tests/` (the gate runner's own
+command, a deliberate whole-suite run) is a target, as is any file, directory or `::` node
+id. `.` is the project root, the same whole suite. A run that only collects or prints
+(`--collect-only`, `--help`, `--version`, ...) starts no test and is left alone.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: pytest options whose value is the NEXT word (`-k expr`, `-n 4`, `--timeout 420`), so that
+#: value is not mistaken for a target. An option missing here makes its value look like a
+#: target, which lets the command through: the guard fails open, never closed.
+_VALUED = frozenset(
+    {
+        "-k", "-m", "-n", "-p", "-c", "-o", "-W", "-r", "-X", "--maxfail", "--timeout",
+        "--timeout-method", "--durations", "--durations-min", "--tb", "--junitxml", "--junit-prefix",
+        "--basetemp", "--rootdir", "--confcutdir", "--import-mode", "--log-level", "--log-file",
+        "--capture", "--color", "--dist", "--numprocesses", "--maxprocesses", "--tx", "--deselect",
+        "--ignore", "--ignore-glob", "--override-ini", "--show-capture",
+        "--cov-report", "--cov-config", "--randomly-seed", "--splits", "--group", "--store-durations",
+        "--durations-path", "--result-log", "--stepwise-skip", "--assert", "--doctest-glob",
+        "--pythonwarnings", "--workers", "--max-worker-restart", "--loadscope",
+    }
+)  # fmt: skip
+
+#: Options after which pytest runs nothing, whatever it was given.
+_NO_RUN = frozenset(
+    {
+        "--collect-only", "--co", "-h", "--help", "--version", "-V", "--fixtures",
+        "--fixtures-per-test", "--markers", "--setup-plan", "--trace-config",
+    }
+)  # fmt: skip
+
+#: `uv run` options that take the next word (`uv run --with pytest-xdist pytest`).
+_UV_VALUED = frozenset(
+    {
+        "--with", "--with-editable", "--with-requirements", "--python", "-p", "--extra", "--group",
+        "--only-group", "--package", "--directory", "--project", "--env-file", "--index",
+        "--default-index", "--index-url", "--extra-index-url", "--find-links", "-f", "--config-file",
+        "--refresh-package", "--reinstall-package", "--upgrade-package", "-P", "--no-binary-package",
+        "--no-build-package", "--cache-dir", "--keyring-provider", "--link-mode", "--resolution",
+        "--prerelease", "--exclude-newer", "--color", "--allow-insecure-host", "--python-platform",
+    }
+)  # fmt: skip
+
+#: Runners whose `run` subcommand launches the command that follows (`poetry run pytest`).
+#: Plain launchers whose options precede the command (`setsid -f pytest`).
+_LAUNCHERS = frozenset({"setsid", "stdbuf", "ionice", "chrt"})
+_RUNNERS = frozenset({"poetry", "pdm", "pipenv", "hatch", "rye"})
+
+_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\w+|\$[@*#?!$-]|\$\(\)")
+_LITERAL = re.compile(r"[\w:.]")
+
+INSTEAD = (
+    "this pytest names no file, directory or node id, so it collects and runs the WHOLE "
+    "suite (an empty `$array`/`$var` expands to nothing, and -k/-m only narrow what runs, "
+    "not what is collected). Name the tests your change reaches (`ddflow tests` lists them), "
+    "or let ddflow run the suite once: `ddflow ci run` / `ddflow gate run <item> unit_tests`. "
+    "A deliberate whole-suite run names its target (`pytest tests/`); to lift this guard for "
+    "the session set DDFLOW_HOOKS_ALLOW=pytest"
+)
+
+
+def unwrap(head: list[str]) -> list[str]:
+    """The command a launcher runs: `uv run [options] CMD ...` and `poetry run CMD ...` give
+    `CMD ...`; any other command is returned as it is. `uvx CMD` and `setsid CMD` run CMD too."""
+    if not head:
+        return head
+    cmd = head[0].rsplit("/", 1)[-1]
+    rest = head[1:]
+    if cmd in _LAUNCHERS:
+        run, valued = rest, frozenset()
+    elif cmd == "uvx":
+        run, valued = rest, _UV_VALUED
+    elif cmd == "uv" and rest[:1] == ["run"]:
+        run, valued = rest[1:], _UV_VALUED
+    elif cmd in _RUNNERS and rest[:1] == ["run"]:
+        run, valued = rest[1:], frozenset()
+    else:
+        return head
+    i = 0
+    while i < len(run):
+        w = run[i]
+        if w == "--":
+            return run[i + 1 :]
+        if not w.startswith("-"):
+            return run[i:]
+        i += 2 if w in valued else 1
+    return []
+
+
+def is_pytest(head: list[str]) -> bool:
+    return bool(head) and head[0].rsplit("/", 1)[-1] in {"pytest", "py.test"}
+
+
+def _is_target(word: str) -> bool:
+    """Whether a positional word names something pytest will collect: a literal path or node
+    id, not `.`, not an expansion that may be empty."""
+    if word in {"", ".", "./", ".."}:
+        return False
+    if "$" in word or "`" in word:
+        return bool(_LITERAL.search(_EXPANSION.sub("", word)))
+    return True
+
+
+def has_target(args: list[str]) -> bool:
+    """Whether the pytest arguments `args` (after the command word) include a literal target,
+    or ask for a run that starts no test (so a missing target is harmless)."""
+    i = 0
+    while i < len(args):
+        w = args[i]
+        if w == "--":
+            return any(_is_target(x) for x in args[i + 1 :])
+        if w in _NO_RUN:
+            return True
+        if w.startswith("-") and w != "-":
+            i += 2 if w in _VALUED else 1
+            continue
+        if _is_target(w):
+            return True
+        i += 1
+    return False
+
+
+def whole_suite(args: list[str]) -> bool:
+    """True when a pytest given `args` would collect the whole project."""
+    return not has_target(args)
+
+
+def xargs_guarded(words: list[str]) -> bool:
+    """`xargs -r pytest` runs nothing on empty input, which is the safe form."""
+    return (
+        bool(words)
+        and words[0].rsplit("/", 1)[-1] == "xargs"
+        and any(w in {"-r", "--no-run-if-empty"} for w in words[1:])
+    )

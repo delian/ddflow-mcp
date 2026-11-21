@@ -48,8 +48,14 @@ class Refusal:
     instead: str  #: the safe alternative
     data_aware: bool = False  #: a data-aware refusal (Ba34619983b), not a static-list entry
     gate_run: bool = False  #: a kill of a live gate run's pid (Bdc36133113)
+    whole_suite: bool = False  #: a pytest with no target, which runs the whole suite (Bb1af01a9a1)
 
     def message(self) -> str:
+        if self.whole_suite:
+            return (
+                f"ddflow refused `{self.command}`: {self.instead}. (A data-aware guard, not a "
+                "[hooks].forbidden_commands entry.)"
+            )
         if self.gate_run:
             return (
                 f"ddflow refused `{self.command}`: {self.entry} names a live gate run. "

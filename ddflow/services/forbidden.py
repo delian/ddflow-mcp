@@ -29,6 +29,7 @@ from typing import Any
 from ..config import Config
 from ..infra.log import EventLog
 from . import gate_kill_guard as GK
+from . import pytest_guard as PG
 from . import sessions as S
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
@@ -417,9 +418,33 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     return Refusal(f"kill {pid}", " ".join(words)[:200], instead, True, gate_run=True)
 
 
-def _data_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
-    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate run."""
-    return _discard_refusal(words, cwd) or _gate_kill_refusal(words, cwd)
+def _pytest_refusal(words: list[str]) -> Refusal | None:
+    """A pytest with no file, directory or node-id target (it runs the WHOLE suite,
+    Bb1af01a9a1): see `pytest_guard`. Not an `xargs -r` run, which starts nothing on empty input."""
+    if PG.xargs_guarded(words):
+        return None
+    head = _head(words)
+    for _ in range(4):  # `setsid nohup env X=1 uv run pytest`: peel each launcher in turn
+        inner = _head(PG.unwrap(head))
+        if inner == head:
+            break
+        head = inner
+    for h in (head, _python_module(head)):
+        if PG.is_pytest(h) and PG.whole_suite(h[1:]):
+            return Refusal("pytest", " ".join(words)[:200], PG.INSTEAD, True, whole_suite=True)
+    return None
+
+
+def _data_refusal(
+    words: list[str], cwd: str | Path, lifted: set[str] | None = None
+) -> Refusal | None:
+    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
+    run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`)."""
+    return (
+        _discard_refusal(words, cwd)
+        or _gate_kill_refusal(words, cwd)
+        or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
+    )
 
 
 def check(
@@ -452,7 +477,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd()):
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted):
             return r
     return None
 
