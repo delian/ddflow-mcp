@@ -128,7 +128,7 @@ def file(
             cfg.approvals.reason_chars,
             uses=1,
             ask_id=ask_id,
-            evidence=EV.lines(state, canon),
+            evidence=EV.lines(state, canon, cfg.approvals.reason_chars),
         ),
         digest=digest,
         now=now,
