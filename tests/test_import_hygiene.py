@@ -12,6 +12,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
