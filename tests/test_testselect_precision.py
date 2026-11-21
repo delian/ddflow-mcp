@@ -287,11 +287,12 @@ def test_a_renamed_module_counts_as_a_removal_and_an_addition(listed):
     assert "tests/test_layout_of_zoo.py" in {t.path for t in sel.tests}
 
 
-def test_a_test_that_names_the_change_outranks_one_that_only_shares_a_word(repo):
-    """c87c12e9: a changed `gate.py` is a name word of 94 tests (`test_ci_gate`, ...), and
-    alphabetically they filled the budget ahead of `test_review_settled_hint`, which uses the
-    changed code. A pick no other route backs ("named after") is the first cut at a rank, a
-    word in the middle of a name (`test_a_gate`) before one that leads it (`test_gate_0`)."""
+def test_a_name_word_is_a_guess_the_budget_cuts_after_the_direct_importers(repo):
+    """c87c12e9, fc0f27b2, db8a3ad2: a changed `gate.py` is a name word of 94 tests
+    (`test_ci_gate`, ...); alphabetically they filled the budget ahead of the tests that use or
+    import the changed code. A pick only a name word backs is cut after a route (a `GOVERNS`,
+    an import), a name that leads with the word (`test_gate_0`) after the tests that hold it in
+    the middle (`test_a_gate`)."""
     governs = 'GOVERNS = ("pkg/gate.py",)\n\ndef test_z():\n    pass\n'
     files = {
         "pkg/__init__.py": "",
@@ -299,16 +300,18 @@ def test_a_test_that_names_the_change_outranks_one_that_only_shares_a_word(repo)
         "tests/conftest.py": "",
         "tests/test_zz_other_name.py": governs,
         "tests/test_gate_z_backed.py": governs,  # named after `gate` AND governs it
+        "tests/test_zz_imports.py": "from pkg import gate\n\ndef test_i():\n    assert gate.GATE\n",
         "tests/test_a_gate.py": "def test_n():\n    pass\n",  # `gate` in the middle of its name
     }
     for i in range(6):
         files[f"tests/test_gate_{i}.py"] = "def test_n():\n    pass\n"
     _write(repo, files)
     (repo / "pkg/gate.py").write_text("GATE = 2\n")
-    sel = T.select(repo, "main", max_files=4)
+    sel = T.select(repo, "main", max_files=5)
     assert sel is not None
     got = {t.path for t in sel.tests}
     assert {"tests/test_zz_other_name.py", "tests/test_gate_z_backed.py"} <= got, got
+    assert "tests/test_zz_imports.py" in got, "a direct importer outranks a name guess"
     assert got >= {"tests/test_gate_0.py", "tests/test_gate_1.py"}, got
-    assert "tests/test_a_gate.py" in {t.path for t in sel.cut}
-    assert len(got) == 4 and len(sel.cut) == 5
+    assert "tests/test_a_gate.py" in {t.path for t in sel.cut}, "a name in the middle goes first"
+    assert len(got) == 5 and len(sel.cut) == 5
