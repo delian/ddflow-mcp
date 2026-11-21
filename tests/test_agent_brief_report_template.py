@@ -10,9 +10,6 @@ same way the lead reads one.
 from __future__ import annotations
 
 import re
-from pathlib import Path
-
-from conftest import run_cli
 
 from ddflow.services import agent_brief as AB
 from ddflow.services import prompts as P
@@ -21,7 +18,7 @@ BRIEF = P.builtin_dir() / "agent_brief.md"
 
 
 def _report_section() -> str:
-    tmpl = P.Template("agent_brief", BRIEF.read_text(), "shipped", BRIEF)
+    tmpl = P.Template("agent_brief", BRIEF.read_text(encoding="utf-8"), "shipped", BRIEF)
     return dict(AB.split(tmpl.text))["report"]
 
 
@@ -63,10 +60,6 @@ def test_a_fixture_report_missing_a_field_is_flagged():
 
 def test_a_fixture_report_following_the_template_lints_cleanly():
     report = (
-        "verdict: landed\n"
-        "item T1\n"
-        "gate research passed\n"
-        "blockers: none\n"
-        "pointer: tests/test.py"
+        "verdict: landed\nitem T1\ngate research passed\nblockers: none\npointer: tests/test.py"
     )
     assert lint(report) == []
