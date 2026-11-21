@@ -100,7 +100,8 @@ What each section is for:
 | `[hooks.events]` | canonical event to the agent's event name: `session_start`, `prompt`, `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end` | hook writers, the ladder |
 | `[plugin]` `[commands]` `[skills]` `[subagents]` `[worktrees]` | the other surfaces the agent has, or `none = true` | `adopt`, `inventory` |
 | `[detect]` `[headless]` `[continuation]` `[meters]` `[caps]` `[autonomy]` `[telemetry]` | descriptor v2, agent parity: how the agent is recognised (`client_names`, `env`, `process_names`); how it runs unattended (the launch `argv`, `model_flag`, `effort_flag`, `mcp_flag`, `max_turns_flag`, `output_flag`, `output_format`, `resume_flag`, `exit_codes`, and `autonomy` naming a profile of `[autonomy].profiles`; the permission flags themselves live in `[autonomy]`, never in `[headless]`); how it keeps going (`mechanism` = `stop-hook-block`, `followup-message`, `plugin-idle-prompt`, `plugin-agent-end`, `external-driver` or `none`, with `cap`, `goal_command`, `loop_guard`); `context` and `quota` sources; `mcp_tools`, `instructions_bytes`, `subagent_depth`; unattended permission `profiles` and `files`; `transcript_path`, `transcript_format`, `otel`. Each is absent (not verified) or `none = true` | headless driver, governor, lanes |
-| `[research]` `[plan]` `[bot]` `[adapters]` `[spawn]` `[doors]` `[acp]` `[platform]` `[governor]` `[test]` | names reserved so one task owns each; today `none = true` or string values; the owning task only fills values under its name, it adds no section | their owner tasks |
+| `[spawn]` | how delegation behaves, flat dotted keys, strictly loaded (an unknown key or an invalid value is refused, naming it). Native route: `native.tool`, `native.blocking`, `native.background`, `native.steer`, `native.resume`, `native.abort` (each `yes`, `no` or `unknown`), `native.result`, `native.depth` (a whole number), `native.isolation`, `native.model_param`, `native.effort_param`. Process route: `process.launch` (`headless` = the `[headless]` argv), `process.session`, `process.continue_flag`, `process.steer`, `process.abort`, `process.server`. Manual route: `manual.open`. A key left out is NOT VERIFIED; `unknown` says someone looked and could not tell; `no` or `none` is a documented absence; `none = true` is the whole section documented absent. Each key's provenance is `[facts."spawn.<key>"]` | `ddflow spawn --plan` |
+| `[research]` `[plan]` `[bot]` `[adapters]` `[doors]` `[acp]` `[platform]` `[governor]` `[test]` | names reserved so one task owns each; today `none = true` or string values; the owning task only fills values under its name, it adds no section | their owner tasks |
 | `[env]` | the environment variables that carry the agent's session id (`session_id = [...]`) | session identity, attribution |
 | `[verified]` | sources, date, probe, record | `harness show`, review |
 
@@ -240,7 +241,12 @@ scratch directory, never a global location) is it installed first, per D-agent-c
 
 Every value is data a project may override in its config; the descriptor is the default, not
 the only source. The upgrade manifest records a changed descriptor, so a project learns its
-agent's facts moved.
+agent's facts moved. A `[spawn]` value can be replaced per key by an override entry
+(`harness.route.key=value`, for example `kilo.native.blocking=no`): the loader takes the entries
+as a parameter (`ddflow.services.spawn.facts.load(harness, overrides)`), refuses a malformed or
+invalid one naming it, and marks an overridden native tool `unverified`. The config knob that
+feeds it (`[spawn].fact_overrides`, settable in the file, with `ddflow config`, or over MCP) is
+the follow-up task P-spawn.descriptor-config; until it lands no config key reaches the parameter.
 
 ## Does the agent honour `list_changed`?
 
@@ -253,8 +259,17 @@ which is hard. `scripts/ci/mcp-client-probe row <id>` finds out for an agent who
 
 ## Checklist
 
+`ddflow harness add <id>` scaffolds the descriptor and, in the same step, prints the
+**generated parity tasks**: the `P-<id>` phase — one task per catalog row the skeleton left
+unverified, ordered descriptor-first (in-agent features, then orchestrator, deduped) — the
+checklist below, filed as tasks instead of ticked by hand. Answering those tasks (the
+descriptor-first order: `descriptor`, `probe`, `hooks`, `mcp`, `skills`, `driver`, `parity`)
+is what fills the descriptor in:
+
 - [ ] `ddflow/harnesses/<id>.toml`, id equal to the file name, `[verified]` filled
 - [ ] `tests/fixtures/harness/<id>/<event>.json` for each hooked event
 - [ ] `ddflow/templates/drivers/deltas/<delta>`
 - [ ] `uv run pytest tests/test_harness_conformance.py tests/test_harness_registry.py -k <id>` green
 - [ ] `ddflow pins regenerate`; `ddflow harness show <id>` lists no fact you could have checked; `ddflow harness doctor <id>` shows nothing broken
+
+Once a harness has a private provider block, `ddflow model resolve --harness <id> --route <route> [--model <model>]` shows what it would mean with a given route and model (without `--model`, the route's default served model), with the source and date of each fact (docs/ddflow/model-resolve.md).

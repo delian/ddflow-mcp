@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.announce_list_changed"
+new = "true"
+why = "Announce a changed interface to the client after a worker swap: list_changed on legacy revisions, subscriptions/listen on 2026-07-28. (SU-announce)"
+impact = "additive"

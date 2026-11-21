@@ -14,6 +14,7 @@ from typing import Any
 from ...config import ReviewConfig, is_source_tree
 from ...core import outcome as O
 from ...infra import tomlcfg as TC
+from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import configwrite as CW
 from ...services.approvals import class_states as APCS
@@ -43,6 +44,7 @@ class ConfigEdit:
     append_toml: str = ""
     filter: str = ""
     explain: bool = False
+    origin: bool = False
     local: bool = False
     defaults: bool = False
     write: bool = False
@@ -115,6 +117,74 @@ def _default_layer(cfg, edit: ConfigEdit) -> str:
     except tomllib.TOMLDecodeError:
         tables = set()
     return "local" if CW.machine_local_tables(_extra_keys(cfg), tables) else "file"
+
+
+def _with_origins(cfg, rows, origin: bool, *, root):
+    """``rows`` with each row's ``origin`` (file:line) added from ``cfg.origins``.
+
+    Origins are stamped on demand here, not in `Config.load`: the load path must not parse
+    the files a second time for a hook that never asks for origin (the load budget)."""
+    if not origin:
+        return rows
+    if not cfg.origins and root is not None:
+        cfg._record_origins(TC.layer_path(root, "file"))
+        cfg._record_origins(TC.layer_path(root, "local"))
+    for row in rows:
+        row["origin"] = cfg.origins.get(
+            row["key"], cfg.origins.get(row["key"].partition(".")[0], "")
+        )
+    return rows
+
+
+def _rows(cfg, explained, origin: bool, *, root):
+    """The `config` read rows, with origin attached when asked (kept out of `configure`, whose
+    complexity budget is already at its ceiling)."""
+    rows = [{"key": k, "value": v, "source": s, "doc": d} for k, v, s, d in explained]
+    return _with_origins(cfg, rows, origin, root=root)
+
+
+def refuse_local_from_worktree(
+    repo: Path, edit: ConfigEdit, where: Path | None
+) -> O.Outcome | None:
+    """Refuse a `--local` write a linked worktree asked for, naming the shared layer.
+
+    The machine-local layer (`.ddflow/local/config.toml`) is read from the PRIMARY checkout:
+    `Config.load` resolves `--repo <worktree>` and a worktree cwd to the primary -- the shared
+    event-log root -- so a lane writing `--local` from its own tree changes the file every
+    other lane reads (bug B6cf0b2a732). Writing the WORKTREE's own `.ddflow/local/config.toml`
+    instead would write a file nothing reads, which is worse than an error, so the write is
+    refused rather than pointed anywhere else.
+
+    Only the EXPLICIT `--local` write is judged here: it names the target in the command
+    line, so the refusal names what it would change. ``where`` is the caller's own start
+    (`--repo` / `DDFLOW_REPO` / cwd), the surface passes it so this does not run for a bare
+    in-process `configure` call that has no caller location.
+    """
+    if not edit.local or where is None:
+        return None
+    # Only an actual WRITE is judged: ``set`` reads with no ``value`` (a lone key, or
+    # ``--explain``/``--origin``) write nothing. ``append_toml`` names its text, a write.
+    if not edit.append_toml and not (edit.set and edit.value):
+        return None
+    tree = W.current(where)
+    if tree is None:
+        return None
+    # ``where`` must be a linked worktree of ``repo``: a caller standing in one repo's
+    # worktree while ``--repo`` names another is configuring THAT repo's own primary
+    # layer, which is the "run it from the primary checkout" case, not a shared-layer write.
+    if W.repo_root(repo) != W.repo_root(where):
+        return None
+    return O.refused(
+        "config",
+        "--local writes the machine-local layer, which resolves to the PRIMARY checkout's "
+        f"shared {TC.layer_path(repo, 'local')} (read by every worktree); writing it from "
+        f"the linked worktree {tree.path} would change every other lane. Run the command "
+        "from the primary checkout to set it, or drop --local for the committed "
+        ".ddflow/config.toml.",
+        key=edit.set,
+        rows=[],
+        text="",
+    )
 
 
 def configure(
@@ -232,12 +302,13 @@ def configure(
             + _said(res.attributes_added),
         )
 
-    rows = [
-        {"key": k, "value": v, "source": s, "doc": d}
-        for k, v, s, d in cfg.explain()
-        if not edit.filter or edit.filter in k
-    ]
-    out = O.ok("config", rows=rows, explain=edit.explain, filter=edit.filter, text="")
+    explained = cfg.explain()
+    if edit.filter:
+        explained = [(k, v, s, d) for k, v, s, d in explained if edit.filter in k]
+    rows = _rows(cfg, explained, edit.origin, root=repo)
+    out = O.ok(
+        "config", rows=rows, explain=edit.explain, origin=edit.origin, filter=edit.filter, text=""
+    )
     out.data["text"] = human.render(out)
     return out
 

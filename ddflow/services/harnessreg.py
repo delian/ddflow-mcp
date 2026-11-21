@@ -238,6 +238,11 @@ class Harness:
     facts: dict[str, dict[str, Any]] = field(default_factory=dict)  #: provenance (harnessfacts)
     given: tuple[str, ...] = ()  #: `section.key` of every key the file wrote, even a zero
 
+    @property
+    def spawn(self) -> harnessv2.Spawn | None:
+        """The typed `[spawn]` section (P-spawn.descriptor); ``None`` = NOT VERIFIED."""
+        return harnessv2.spawn_of(self.reserved.get("spawn"))
+
 
 #: A ``dict[str, V]`` hint spells its value type as the second subscript arg (the key is always
 #: ``str``); ``_TABLE_HINT_ARITY`` is that two-parameter form, ``_TABLE_VALUE_INDEX`` where V sits.
@@ -355,6 +360,17 @@ def _validate_surfaces(h: Harness, where: str) -> None:
             raise DescriptorError(f"{where}: [{name}] is empty: omit it or say none = true")
 
 
+def _validate_spawn_launch(h: Harness, where: str) -> None:
+    """`[spawn] process.launch = "headless"` points at `[headless]`, which must give an argv."""
+    sp = h.spawn
+    if sp is None or sp.get("process.launch") != harnessv2.SPAWN_LAUNCH_REF:
+        return
+    if h.headless is None or h.headless.none or not h.headless.argv:
+        raise DescriptorError(
+            f"{where}: spawn.process.launch = 'headless' needs a [headless] section with an argv"
+        )
+
+
 def _validate(h: Harness, where: str) -> None:
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
@@ -373,6 +389,7 @@ def _validate(h: Harness, where: str) -> None:
     harnessv2.validate_reserved(h.reserved, where)
     harnessv2.validate({n: getattr(h, n) for n in V2_SECTIONS if getattr(h, n)}, where)
     _validate_surfaces(h, where)
+    _validate_spawn_launch(h, where)
     harnessfacts.validate(h, where)
 
 

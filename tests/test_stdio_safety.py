@@ -33,6 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -166,6 +168,12 @@ def test_no_module_spawns_a_process_without_going_through_proc(repo):
     offenders = []
     for path in sorted((ROOT / "ddflow").rglob("*.py")):
         if path.name in ("proc.py", "proc_server.py"):
+            continue
+        # The stdlib-only MCP shim may import nothing of ddflow (it must start without the
+        # package's imports), so it cannot reach `proc`; its spawns are its permanent homes
+        # (`.importlinter` subprocess-home): the worker child, the git probe (stdin is
+        # DEVNULL, never the client's stream) and the one-line `execv` fallback.
+        if path.parent.name == "mcpshim" and path.name in ("child.py", "wire.py", "shim.py"):
             continue
         src = path.read_text("utf-8")
         # A scanner (archifaces_scan) documents the calls it scans, and module docstrings

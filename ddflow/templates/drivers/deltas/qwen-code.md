@@ -28,3 +28,6 @@ shape matches `.gemini/settings.json`):
 Per-server `timeout` and `trust` keys are also supported; `trust: true` skips the
 confirmation prompt for every call, which is a decision about this project, not a default
 ddflow should make for you.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

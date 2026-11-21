@@ -1,0 +1,115 @@
+# Spawn plan (XA-spawn-plan)
+
+`ddflow spawn --plan` answers "how do I start worker W, with this model, effort, permissions and
+budget?" with a **plan**. It starts nothing, claims nothing and writes nothing; the verb that runs a
+worker is a later item (XA-spawn-run), and the plan says so in its `run` field.
+
+    ddflow spawn --plan --worker kilo --model provider/model --item X1
+    ddflow spawn --plan --worker claude --model sonnet --effort low --budget-usd 2 --permissions plan
+    ddflow spawn --plan --worker claude --master claude --model sonnet   # same harness: a native call
+    ddflow spawn --plan --worker kilo --route lan-vllm --model m --remote  # a remote server: instruct only
+
+The parameters are the worker spec: `--worker` (harness id), `--master` (the caller's harness,
+`person`, or `auto` to read the environment), `--model`, `--route` (a model-catalog provider
+route), `--effort`, `--permissions` (a profile of the worker's harness), `--budget-usd`, `--item`,
+`--worktree new|adopt|none`, `--task` (text added to the item's brief), `--depth` (the caller's
+own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or files).
+
+## What the plan says
+
+- `route`: `native` (the caller's own harness starts a subagent with its built-in call and ddflow
+  prints the arguments), `process` (an argv run as a separate process) or `manual` (a printed brief
+  for a harness whose facts nobody read). The order tried is `spawn.route_order`.
+- `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
+  (true when the route is `process`, the binary is on this machine and the server is not remote; it
+  does not mean an approved run command exists, which is XA-spawn-run), `instruct` is the snippet for the caller
+  (`process_argv`, `native_call` or `manual_brief`).
+- `mode`: `spawn` when ddflow could run it here (a person at a local shell, the worker's binary
+  present: `launch` holds the exact spec); `instruct` when the caller is itself an agent or ddflow
+  runs remotely: `agent_action` holds the exact `argv`, `cwd`, expected outcome and the
+  `record` call to make afterwards. The result is stored as `agent_reported`, never as
+  server-verified.
+- `refused`: each entry has a `code`, the reason and the exact `next` call (a hidden model, a cap, a
+  permissions profile the worker lacks, a budget nothing enforces, an unset key NAME).
+- `unverified`: facts nobody read. They are listed, never filled in.
+- `caps`: children, depth and budget in force; `identity`: the `DDFLOW_AGENT` the worker acts as;
+  `claim`: the claim the worker's brief tells it to run first.
+
+Over MCP it is the `spawn` action of `ddflow_admin` (the existing admin family, no tool of its own
+in the lean list), for example
+`ddflow_admin action=spawn plan=true worker=kilo model=provider/model item=X1`.
+
+## Asking by prompt
+
+- "Run X1 on kilo with model provider/model" -> `ddflow spawn --plan --worker kilo --model
+  provider/model --item X1`, then run the `agent_action` argv in the background and record the
+  result with the `record` call.
+- "Run X1 on claude with sonnet, a 2 USD cap" -> `... --worker claude --model sonnet --budget-usd 2`
+  (claude has a budget flag; a harness without one is refused unless `spawn.require_budget_cap` is
+  false).
+- "Make it cheaper and quieter" -> add `--effort low`.
+
+## Running a worker (XA-spawn-run)
+
+`ddflow spawn --run --template T --item I` starts ONE worker from a lane template a person approved at
+its digest (`ddflow lanes approve T`), detached from you: it returns in about a second with the lane
+id, the supervisor's pid, the log path, the worktree and the lease holder, and the worker keeps
+running when your shell, session or MCP server ends. It claims the item for the lane's own identity
+first. `ddflow spawn status <lane>` reads the lane's state, its pids and its latest events.
+
+    ddflow spawn --run --template cheap-impl --item X1
+    ddflow spawn status cheap-impl-20261116T054311Z-1f1c35a5
+
+It refuses, starting and claiming nothing, when `spawn.enabled` is false (the default), the kill file
+`.ddflow/local/spawn.off` exists, the template is not approved at its digest, the item is unknown or
+not claimable, a cap is hit (`spawn.max_children` per master, `spawn.max_depth`: a worker never spawns,
+`spawn.max_total_budget_usd` over the live workers, the route's endpoint slots) or a key variable NAME
+the route needs is unset (the name is printed, never a value). Over MCP: `ddflow_admin action=spawn
+run=true template=T item=I`, and `action=spawn verb=status lane=L`. Prompt: "start template cheap-impl
+on X1 and tell me when it is done" -> `ddflow spawn --run ...`, then poll `spawn status`.
+
+The supervisor feeds the lane's `usage` events to the runtime budget stop (the template's `budget_usd`)
+and writes the lane's one `lane.ended` event when it ends. The kill switch is the knob `spawn.enabled`
+plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane is `spawn stop`.
+
+## Stopping a worker (XA-spawn-stop)
+
+`ddflow spawn stop <lane>` ends one running lane the way the Lane contract says: the supervisor
+INTERRUPTS the agent first (an adapter without the capability is stopped at once), and when the agent is
+still running `lanes.stop_grace_s` seconds later it STOPS it (SIGTERM to the agent's process group, SIGKILL
+after the grace). The verb itself returns at once ("stopping"); read the end with `spawn status <lane>`.
+The lane's one `lane.ended` event carries class `operator_stopped`, so `ddflow lanes brief <lane>` says
+an operator stopped it.
+
+    ddflow spawn stop cheap-impl-20261116T054311Z-1f1c35a5
+
+A stop asked while the supervisor is still starting is QUEUED: a marker file `.ddflow/local/lanes/<lane>.stop` that the supervisor reads once its signal handler is in place, so a `run` followed at once by a `stop` is not lost.
+
+Only what ddflow itself started is ever signalled: the one pid is the supervisor the registry
+(`.ddflow/local/lanes/<lane>.json`) names, re-proven by its kernel start time just before the signal. An
+unknown lane, an ended lane, a lane whose supervisor is gone or whose pid has been reused by another
+process, a lane that never recorded a supervisor within its start grace and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
+signalled: no process is found by a name or pattern, and nothing else is ever killed. The one knob is
+the existing `lanes.stop_grace_s` (`ddflow config lanes.stop_grace_s 30`, 0 stops at once); there is no new
+knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own).
+Prompt: "stop lane cheap-impl-2026... and tell me when it has ended" -> `ddflow spawn stop <lane>`, then
+poll `spawn status <lane>` until its state is `ended`.
+
+## Knobs
+
+`[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
+`require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
+`ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
+`templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
+call) and answers alone for a harness whose descriptor has no `[headless]`.
+
+## Code map
+
+`ddflow/services/spawn/plan.py` is the pure planner (it starts nothing), `facts.py` reads a harness's
+descriptor `[headless]` section first and `ddflow/templates/spawn_facts.toml` (each fact with the
+source and tool version it was read from) second, `render.py` is the text form,
+`ddflow/api/spawn.py` resolves the caller, the machine and the item, and
+`ddflow/services/spawn/run.py` is the pure set of `--run` refusals, `ddflow/services/spawn/stop.py` the pure judgement of `stop`, `ddflow/api/spawn_run.py` starts the lane and reads `status`, `ddflow/api/spawn_supervise.py` is the detached supervisor process, `ddflow/services/lanes/registry.py` the per-lane registry file under `.ddflow/local/lanes/`, and
+`ddflow/surfaces/declared/spawn.py` is the one declaration of the CLI command and the
+`ddflow_admin action=spawn` entry. A harness in neither facts source is planned as a printed brief,
+never guessed. The row in `docs/ddflow/lane-driver.md` follows when that file is free.

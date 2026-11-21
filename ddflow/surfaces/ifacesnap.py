@@ -17,22 +17,51 @@ import time
 from typing import Any
 
 from ..api import mcp_snapshot
+from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
 from . import ifacedigest as D
 from . import mcp_protocol as proto
 
 
+def limits(server: Any) -> dict[str, Any]:
+    """The shim's limits as the `[mcp]` knobs give them (the shim clamps what it reads)."""
+    try:
+        cfg = Config.load(server.repo)
+        mcp = cfg.mcp
+        return {
+            "restart_max": mcp.shim_restart_max,
+            "restart_window_s": mcp.shim_restart_window_s,
+            "hello_timeout_s": mcp.shim_hello_timeout_s,
+            "drain_timeout_s": mcp.shim_drain_timeout_s,
+            "max_line_bytes": mcp.shim_max_line_bytes,
+            "init_max_age_s": mcp.init_snapshot_max_age_s,
+            "announce": int(mcp.announce_list_changed),
+            "observe_timeout_s": mcp.observe_timeout_s,
+            "observe_silent_sessions": mcp.observe_silent_sessions,
+            "observe_cache_rows": mcp.observe_cache_rows,
+            "observe_cache_days": mcp.observe_cache_days,
+            "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
+        }
+    except (OSError, ValueError, LookupError, AttributeError, TypeError):
+        return {}  # an unreadable config: the shim falls back to its defaults
+
+
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
-    """The snapshot of `server`'s tier with `instructions` as its initialize text."""
+    """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
+    it was written for (the tier follows the client) and the shim's limits."""
+    info = getattr(server, "client_info", None)
+    name = info.get("name", "") if isinstance(info, dict) else ""
     return {
         "form": S.FORM,
         "version": running_version(),
         "digest": D.digest(D.live_snapshot(server)),
         "tier": server.tier,
+        "client": name if isinstance(name, str) else "",
+        "limits": limits(server),
         "protocols": list(proto.SUPPORTED_PROTOCOLS),
         "modern_protocols": list(proto.MODERN_PROTOCOLS),
-        "capabilities": proto.capabilities(),
+        "capabilities": proto.capabilities(getattr(server, "list_changed", False)),
         "server_info": dict(proto.SERVER_INFO),
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
@@ -46,15 +75,16 @@ def drift(server: Any, data: dict[str, Any]) -> list[str]:
     # The protocol module is where `Server._m_initialize` and `_discover` get these from; asking
     # them directly keeps this check from touching the live connection's state.
     found: list[str] = []
+    lc = bool(getattr(server, "list_changed", False))
     for want in (*proto.SUPPORTED_PROTOCOLS, ""):  # every version a client may ask for, and none
-        live_init = proto.initialize_result(proto.legacy_version(want), "")
+        live_init = proto.initialize_result(proto.legacy_version(want), "", list_changed=lc)
         mine = S.initialize_result(data, want)
         found += [
             f"initialize[{want}].{k}"
             for k in ("protocolVersion", "capabilities", "serverInfo")
             if mine[k] != live_init[k]
         ]
-    live_disc = proto.discover("")
+    live_disc = proto.discover("", list_changed=lc)
     mine_disc = S.discover_result(data)
     found += [
         f"discover.{k}"

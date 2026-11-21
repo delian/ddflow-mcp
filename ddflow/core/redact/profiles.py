@@ -81,7 +81,7 @@ class Redactor:
         self.repo_root = base.repo_root if repo_root is None else repo_root
         self.home_style = base.home_style
 
-    def text(self, text: object) -> Redacted:
+    def text(self, text: object, *, keep_email: bool = False) -> Redacted:
         return redact_text(
             text,
             secret_patterns=self.secret_patterns,
@@ -91,6 +91,7 @@ class Redactor:
             repo_root=self.repo_root,
             secret_style=self.profile.secrets,
             home_style=self.home_style,
+            keep_email=keep_email,
         )
 
 

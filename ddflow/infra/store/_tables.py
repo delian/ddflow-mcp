@@ -9,7 +9,8 @@ delta changed. ONE projector means an incremental never disagrees with a rebuild
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, is_dataclass
+from typing import Any
 
 from ...core import participation as PA
 from ...core import textsim
@@ -162,6 +163,24 @@ _TABLES = {
 }
 
 
+def _nested_dataclass(obj: Any) -> Any:
+    """`json.dumps` fallback: a dataclass met inside a gate record's fields is spelled as
+    `asdict` spells it (nothing in a real record is one; the fallback keeps the old answer)."""
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return asdict(obj)
+    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+
+
+def _gates_json(gates: dict[str, Any]) -> str:
+    """The item's gate records as one JSON object, as `asdict` per record spelled it but
+    without `asdict`'s recursive deep copy of every evidence dict, which was two thirds of
+    projecting the 5.7k items of a real log (the dump copies what it reads anyway)."""
+    return json.dumps(
+        {g: {f.name: getattr(r, f.name) for f in fields(r)} for g, r in gates.items()},
+        default=_nested_dataclass,
+    )
+
+
 def _rows_items(rows: dict[str, list[_Row]], state: State) -> None:
     for it in state.items.values():
         if it.removed:
@@ -186,7 +205,7 @@ def _rows_items(rows: dict[str, list[_Row]], state: State) -> None:
                     it.blocked_reason,
                     it.lease.holder if it.lease else "",
                     (it.lease.renewed_at + it.lease.ttl_s) if it.lease else 0.0,
-                    json.dumps({g: asdict(r) for g, r in it.gates.items()}),
+                    _gates_json(it.gates),
                     it.created_at,
                     it.completed_at,
                 ),

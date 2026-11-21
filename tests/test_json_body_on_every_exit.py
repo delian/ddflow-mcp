@@ -138,6 +138,7 @@ def test_no_fallback_body_after_a_command_that_printed_text(repo):
         ("nosuchcommand",),  # the command word does not exist
         ("ci", "--item", "X"),  # a flag the command does not take
     ],
+    ids=("missing-required-arg", "missing-required-arg-complete", "nosuchcommand", "unknown-flag"),
 )
 def test_a_json_usage_error_still_answers_a_body(repo, argv):
     """B831b6afddc: a --json usage error exits 2 with usage on stderr and nothing on stdout,

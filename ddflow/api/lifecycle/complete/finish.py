@@ -288,7 +288,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
         },
     )
     L.release(log, item, note="completed")
-    SF.settle(log, st, cfg, item)
+    SF.settle_completed(log, st, cfg, item)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     extra.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
     extra.update(_refuted_extra(st, item))

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "metrics.contention_threshold"
+new = "3"
+why = "The contention view files a DX-split-hot-file research task once a (glob, refusing-kind) signature's lease refusals reach this many; 0 turns the trigger off."
+impact = "additive"

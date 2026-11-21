@@ -314,12 +314,15 @@ def record_policy(
     rule_id: str,
     agent: str,
     notify: int = 0,
+    consume: bool = True,
 ) -> str:
     """A standing rule approved this command (RA-policy): the request, its answer by
     ``policy:<rule>`` (not a person: ``human`` false, ``policy`` true) and its single spend, in one
     transaction. Returns the ask id. Never reachable through `answer`: policy is no answer source.
     ``notify`` nonzero marks an operator notification on the answer (the retry-threshold rule:
-    `approvals log` and `doctor` surface it)."""
+    `approvals log` and `doctor` surface it). ``consume`` False records the answer WITHOUT its
+    spend: a rule whose effect lands later records the spend with [`consume_policy`] once it has
+    (the pins rule, Bebbcb8261c)."""
     with log.transaction():
         asked = request(log, cfg, subject=subject, digest=digest, text=text, command=command)
         answered = {
@@ -338,12 +341,32 @@ def record_policy(
         if notify:
             answered["notify"] = notify
         log.append("ask.answered", asked.id, answered)
+        if consume:
+            log.append(
+                "ask.consumed",
+                asked.id,
+                {"id": asked.id, "by": agent, "verb": command.verb, "digest": digest},
+            )
+    return asked.id
+
+
+def consume_policy(
+    log,
+    ask_id: str,
+    *,
+    agent: str,
+    verb: str,
+    digest: str,
+) -> None:
+    """Spend a standing-rule answer that was recorded WITHOUT one ([`record_policy`]
+    ``consume=False``): the effect the rule pre-approved has now landed, so the spend is recorded
+    here instead of at answer time (Bebbcb8261c)."""
+    with log.transaction():
         log.append(
             "ask.consumed",
-            asked.id,
-            {"id": asked.id, "by": agent, "verb": command.verb, "digest": digest},
+            ask_id,
+            {"id": ask_id, "by": agent, "verb": verb, "digest": digest},
         )
-    return asked.id
 
 
 def sweep(log, now: float | None = None) -> list[str]:

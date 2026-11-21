@@ -23,6 +23,7 @@ PATHS = [
     ("research",),
     ("bug", "found"),
     ("bug", "file-tasks"),
+    ("bug", "search"),
     ("bug", "dedupe"),
     ("bug", "status"),
     ("bug", "duplicate"),

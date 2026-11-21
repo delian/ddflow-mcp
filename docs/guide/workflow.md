@@ -1259,6 +1259,18 @@ part that matters.
   in `.cursor/hooks.json`), Codex, Kilo and opencode have no wiring yet: known gaps.
   `ddflow hooks status` reports whether the prompt hook is installed, and
   `ddflow hooks uninstall --claude` (or `--gemini`) removes only ddflow's own hooks.
+* **A command guard** (the Claude `PreToolUse` hook that `ddflow hooks install --claude`
+  adds) refuses the Bash commands `[hooks].forbidden_commands` lists, a data-losing git
+  form, a `kill` of a live gate run, and a **pytest that would run the whole suite**
+  (D-agent-test-etiquette): `pytest`, `uv run pytest` or `python -m pytest` with no file,
+  directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
+  array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
+  what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
+  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
+  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
+  `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
+  session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
   `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's

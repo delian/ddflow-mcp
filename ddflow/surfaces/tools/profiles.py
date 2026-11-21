@@ -13,6 +13,7 @@ from __future__ import annotations
 from ...config import Config
 from .families import FAMILIES, HOT_SINGLES
 from .family_schema import family_listing
+from .rare import RARE_TOOLS
 
 _KNOBS = Config().mcp  # the knob defaults are the one source of the default limits
 PROFILES = ("lean", "families", "hot+families")
@@ -60,10 +61,10 @@ def advertised_names(profile: str) -> list[str]:
     return sorted((*direct_tools(profile), *family_tools(profile)))
 
 
-def family_entries(profile: str) -> list[dict]:
+def family_entries(profile: str, rare: frozenset[str] = RARE_TOOLS) -> list[dict]:
     """The `tools/list` entries of this profile's family tools."""
     want = set(family_tools(profile))
-    return [e for e in family_listing() if e["name"] in want]
+    return [e for e in family_listing(rare) if e["name"] in want]
 
 
 #: The start-budget limits (tokens) `auto` narrows by: at most the first is `lean`, at most the second no

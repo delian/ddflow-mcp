@@ -17,6 +17,7 @@ from ..services import fleet as FR
 from ..services import flowstate as FL
 from ..services import lanes as LN
 from ..services import suitelock as SL
+from ..services.lanes import ended as EN
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes.redraw import watch as _watch
@@ -25,14 +26,29 @@ from .fleet import fleet_view
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
-VIEWS = ("state", "brief", "advise", "fleet", "resume", "lead", "approve", "coordinator", "lease")
+#: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
+VIEWS = (
+    "ended",
+    "lease",
+    "coordinator",
+    "approve",
+    "lead",
+    "resume",
+    "fleet",
+    "advise",
+    "brief",
+    "state",
+)
 #: The agent the plan is computed for: nobody, so every live lease is another lane's.
 NOBODY = "\0lanes"
 
 
-def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> str:
-    """The lead rollup: the ledger with every lane's honest ETA, then its inbox."""
-    text = LD.summary(ledger, st, at)
+def _lead_text(ledger, roster, st, at: float, agent: str, max_asks: int, repo: Path) -> str:
+    """The lead rollup: the capped lane table with every lane's honest ETA, then its inbox.
+
+    ``roster.shown`` is the capped display; ``ledger`` is the full pool the ETA reads, so the
+    row cap never hides a lane that should lead (it is a display limit, not a selection one)."""
+    text = LD.summary(roster.shown, st, at, footer=roster.footer, eta_over=ledger)
     if not agent:
         return text
     msgs = LD.pending(repo, agent)
@@ -56,10 +72,14 @@ def _lead_text(ledger, st, at: float, agent: str, max_asks: int, repo: Path) -> 
     return text + "\n\n" + head + ("\n" + body if body else "")
 
 
-def _lead_outcome(ledger, st, at: float, agent: str, cfg, repo: Path, data: dict) -> O.Outcome:
+def _lead_outcome(
+    ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict
+) -> O.Outcome:
     """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
-    data["text"] = _lead_text(ledger, st, at, agent, cfg.lanes.advise_max, repo)
-    if not ledger:
+    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data.update(roster.counts())
+    data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
 
@@ -110,10 +130,41 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
     return O.ok("lanes", **data)
 
 
+def _ended(data: dict, events, cfg) -> O.Outcome:
+    """``view=ended``: the ``lane.ended`` records, newest first."""
+    data["ended"] = EN.rows(events, int(cfg.lanes.fleet_max_rows))
+    data["text"] = LN.render_ended(data["ended"])
+    if not data["ended"]:
+        return O.nothing("lanes", "no lane run has ended on record", **data)
+    return O.ok("lanes", **data)
+
+
+def _advise(data: dict, ledger, limit, ctx) -> O.Outcome:
+    """``view=advise``: the moves, with the wait-cycle moves folded in."""
+    log, st, cfg, events, at = ctx
+    cap = cfg.lanes.advise_max
+    cycles, alarms = wait_report(log, st, cfg, events, at)
+    moves = wait_moves(LN.advise(ledger, limit, max_moves=cap), cycles, alarms, cap)
+    data["moves"] = [m.as_dict() for m in moves]
+    data["text"] = LN.render_advice(moves)
+    data["limit"] = {"limit": limit.limit, "mode": limit.mode, "reason": limit.reason}
+    if not moves:
+        return O.nothing("lanes", "no lane needs a move", **data)
+    return O.ok("lanes", **data)
+
+
 def lanes(
-    repo: Path, *, view: str = "state", lane: str = "", now: float | None = None, agent: str = ""
+    repo: Path,
+    *,
+    view: str = "state",
+    lane: str = "",
+    now: float | None = None,
+    agent: str = "",
+    show_all: bool = False,
 ) -> O.Outcome:
-    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``)."""
+    """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
+
+    ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only)."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
@@ -131,6 +182,8 @@ def lanes(
         "view": view,
         "now": at,
         "lanes": [ln.as_dict(at) for ln in ledger],
+        "gone": 0,
+        "more": 0,
         "lane": "",
         "brief": "",
         "moves": [],
@@ -140,6 +193,7 @@ def lanes(
         "fleet_total": 0,
         "resume": {},
         "coordinator": {},
+        "ended": [],
     }
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)
@@ -147,6 +201,8 @@ def lanes(
         return fleet_view(
             data, view=view, lane=lane, events=events, st=st, cfg=cfg, now=at, plan=offer
         )
+    if view == "ended":
+        return _ended(data, events, cfg)
     if view == "brief":
         found = LN.find(ledger, lane) if lane else None
         if found is None and lane:  # `lanes resume` offers this for an agent past the window
@@ -159,19 +215,15 @@ def lanes(
         brief = LN.lane_brief(found, st, cfg, ledger)
         return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
     if view == "advise":
-        cap = cfg.lanes.advise_max
-        cycles, alarms = wait_report(log, st, cfg, events, at)
-        moves = wait_moves(LN.advise(ledger, limit, max_moves=cap), cycles, alarms, cap)
-        data["moves"] = [m.as_dict() for m in moves]
-        data["text"] = LN.render_advice(moves)
-        data["limit"] = {"limit": limit.limit, "mode": limit.mode, "reason": limit.reason}
-        if not moves:
-            return O.nothing("lanes", "no lane needs a move", **data)
-        return O.ok("lanes", **data)
+        return _advise(data, ledger, limit, (log, st, cfg, events, at))
     if view == "lead":
-        return _lead_outcome(ledger, st, at, agent, cfg, Path(repo), data)
-    data["text"] = LN.render_ledger(ledger, at)
-    if not ledger:
+        roster = LN.select_roster(ledger, cfg, show_all=show_all)
+        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
+    roster = LN.select_roster(ledger, cfg, show_all=show_all)
+    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data.update(roster.counts())
+    data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
+    if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
 

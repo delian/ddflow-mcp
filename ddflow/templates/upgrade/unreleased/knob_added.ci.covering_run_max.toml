@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.covering_run_max"
+new = "20"
+why = "How many other items' recorded whole-suite unit_tests runs are examined for one that settles a merged item."
+impact = "additive"

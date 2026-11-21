@@ -13,6 +13,7 @@ from pathlib import Path
 from ..core.model import DONE
 from ..infra import worktree as W
 from ..services import leases as L
+from ..services.gates import skip_followup as SF
 
 
 def closed_item_refusal(it, *, force: bool, reason: str, what: str) -> tuple[str, str]:
@@ -59,12 +60,25 @@ def wrong_tree_refusal(repo: Path, st, it, called_from: Path | None) -> str:
     return ""
 
 
-def guard_record(log, cfg, st, it, *, force: bool, reason: str, what: str) -> tuple[str, str]:
+def guard_record(
+    log, cfg, st, it, *, force: bool, reason: str, what: str, gate: str = ""
+) -> tuple[str, str]:
     """(refusal, forced-by) for recording or running a gate on ``it``: a finished item, then
     another clone's live lease. Either may be overridden with ``--force --reason``.
     An umbrella is no exception (Bd37a921536): its gates are recorded, rolled up from its
-    sub-tasks, when it closes, so nothing is left to record on it afterwards."""
-    shut, note = closed_item_refusal(it, force=force, reason=reason, what=what)
+    sub-tasks, when it closes, so nothing is left to record on it afterwards.
+
+    A finished item whose REQUIRED ``gate`` was skipped and is owed a re-run by its open
+    follow-up (B909b7e2666) is not "finished" for that gate: the re-run is the debt's
+    settlement, so it needs no ``--force``."""
+    owed = (
+        bool(gate)
+        and it is not None
+        and any(f.followup_gate == gate for f in SF.owed_for(st, cfg, it.id))
+    )
+    shut, note = (
+        ("", "") if owed else closed_item_refusal(it, force=force, reason=reason, what=what)
+    )
     if shut:
         return shut, ""
     refusal, forced = L.foreign_guard(log, cfg, it.id, force=force, reason=reason, what=what)

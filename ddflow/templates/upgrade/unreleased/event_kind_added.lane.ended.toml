@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "lane.ended"
+why = "a launched lane's run ended: its class, exit meaning, limit, usage and cost."
+impact = "additive"

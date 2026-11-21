@@ -2,7 +2,7 @@
 
 Port: **Clock**, declared in `ddflow/adapters/clock.py` and marked `@port`.
 
-The one source of "now": `wall()` (epoch seconds, can jump; stamps and leases), `monotonic()` (steady; durations and the planned perf metrics), `now_utc()` and `sleep()`. Timestamp parsing and the log's ISO form stay in `ddflow.core.clock`.
+The one source of "now": `wall()` (epoch seconds, can jump; stamps and leases), `wall_ns()` (the same instant in whole nanoseconds, the unit of a file's `st_mtime_ns`), `monotonic()` (steady; durations and the planned perf metrics), `now_utc()` and `sleep()`. Timestamp parsing and the log's ISO form stay in `ddflow.core.clock`.
 
 - **Default adapter:** `SystemClock` in `ddflow.adapters.clock`; `DEFAULT` is the shared instance.
 - **Fake:** `FakeClock` in `ddflow/adapters/fakes/clock.py`: frozen, moves on `advance()` and on `sleep()` (nothing waits); `jump_wall()` moves wall time only.

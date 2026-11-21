@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "metrics.contention_backoff_min_s"
+new = "7200"
+why = "A signature's contention research window lower bound (default 2h): do not re-research the same chokepoint more often than this. A landed fix resets the walk to it."
+impact = "additive"

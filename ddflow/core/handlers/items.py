@@ -203,6 +203,7 @@ def _h_reopened(st: State, ev: Event) -> None:
     st.imported_done.discard(ev.subject)
     it.lease = None
     it.gates = {}
+    it.paused = {}
     it.reopened.append(
         {
             "at": ev.ts,
@@ -227,6 +228,7 @@ def _h_item_reworked(st: State, ev: Event) -> None:
         return
     it.reopened_merge = ev.data.get("sha") or ""
     it.merged_sha = ""
+    it.paused = {}
     it.merged_head = ""
     it.landed_before = ""
     it.landed_after = ""

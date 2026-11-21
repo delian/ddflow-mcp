@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from helpers import git_quiet as _git
 
-from ddflow.api.lifecycle.merge import _outside_globs
+from ddflow.api.lifecycle.merge_target import _outside_globs
 
 
 def _repo(tmp_path: Path) -> Path:

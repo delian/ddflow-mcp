@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.11 fmt=1 sha=a63ce4b4bf30 -->
+<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.12 fmt=1 sha=b1194d2125ea -->
 # Delta: Claude Code
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -73,4 +73,7 @@ Register the MCP server in `.mcp.json`:
     "command": "python3", "args": ["-m", "ddflow", "--repo", ".", "mcp"],
     "env": { "PYTHONPATH": "vendor/ddflow" } } } }
 ```
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.
 <!-- ddflow:end drivers/deltas/claude-code -->

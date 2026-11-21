@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "baseline.single_flight"
+new = '"on"'
+why = "At most one baseline measurement runs per project at a time: a new sha's run is not started while another one is alive (B2520186988); 'off' restores one run per sha."
+impact = "additive"

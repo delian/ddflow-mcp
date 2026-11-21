@@ -16,6 +16,8 @@ import pytest
 
 from ddflow.core import clock
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parents[1] / "ddflow"
 
 #: Every shape a stored timestamp takes: microseconds, seconds, Z, an offset, naive, a

@@ -51,3 +51,6 @@ ddflow's.
 **The cloud coding agent is configured in the repository's own settings**
 (*Settings → Copilot → Coding agent → MCP configuration*), not by any file in the repo.
 That is a one-time manual step no adopter can perform for you; paste the same JSON there.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.
