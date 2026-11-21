@@ -900,8 +900,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=2a209d68f678 -->
-<details><summary>All 906 knobs across 86 sections</summary>
+<!-- ddflow:begin README/knobs sha=286c68b972c4 -->
+<details><summary>All 908 knobs across 86 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1249,6 +1249,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.stop_grace_s` | `10` |  |
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
+| `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
+| `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.endpoint_slots` | `1` |  |
