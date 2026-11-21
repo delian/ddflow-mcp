@@ -895,8 +895,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=76eec0ce0e2c -->
-<details><summary>All 894 knobs across 84 sections</summary>
+<!-- ddflow:begin README/knobs sha=af29ed06444e -->
+<details><summary>All 895 knobs across 84 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1001,6 +1001,7 @@ long default is left to `ddflow config --explain`.
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
+| `ci.covering_run_max` | `20` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
