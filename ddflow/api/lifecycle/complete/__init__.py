@@ -43,6 +43,7 @@ _SUBMODULE_OF = {
     "_complete_umbrellas_above": "finish",
     "_closing_tail": "finish",
     "_check_report": "finish",
+    "_final_report_note": "finish",
     "block": "queue_ops",
     "remove": "queue_ops",
     "unblock": "queue_ops",

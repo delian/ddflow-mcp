@@ -211,6 +211,22 @@ def test_a_fake_sk_fixture_is_allowlisted_only_by_value(tmp_path):
 
 
 # Built from pieces so the repository's own scan does not read the fixture literal out of
+# this file: the value is allowlisted by its exact value, not the groq `gsk_` shape, so a
+# real groq-shaped key in a test file still fires.
+_GROQ_FIXTURE = "gsk_" + "0123456789" + "ABCDEF" + "abcdef"
+
+
+def test_the_final_report_groq_fixture_is_allowlisted_only_by_value(tmp_path):
+    # tests/test_final_report_note.py names the fake `gsk_0123456789ABCDEFabcdef`
+    # credential (a groq shape the log redactor matches) to prove a real one is redacted
+    # out of the report note. The allowlist names exactly that value, so the fixture scans
+    # clean while another groq-shaped value in a test file still fires.
+    assert _scan(tmp_path, 'secret = "' + _GROQ_FIXTURE + '"\n') == 0
+    variant = "gsk_" + "0123456789" + "ABCDEF" + "abcdeX"
+    assert _scan(tmp_path, 'secret = "' + variant + '"\n') != 0
+
+
+# Built from pieces so the repository's own scan does not read the fixture literal out of
 # this file: the value is allowlisted by its exact value, not a digest shape, so a real
 # key-shaped value in the same `key=` slot must still fire.
 _FINGERPRINT = "ab" + "cdef" + "012345"

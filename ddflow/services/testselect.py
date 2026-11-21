@@ -46,8 +46,11 @@ What it misses, stated so nobody mistakes it for the suite -- the whole run catc
 
 A selection is also bounded: past `[gates].unit_tests_max_files` the farthest tests are
 cut (changed tests, then declared ones, then direct importers, then two-hop ones) and the
-cut set is reported with the selection. A changed hub or test infrastructure selects
-nothing short of the whole suite (`Selection.full`).
+cut set is reported with the selection. A pick only a text guess backs -- a name word shared
+with a changed file (`gate.py` is a word of 94 test names), a phrase the test says -- sorts
+after the direct importers of a changed module (a graph fact), and a name that leads with the
+word (`test_mcp_*` for `mcp.py`) before one that holds it in the middle. A changed hub or
+test infrastructure selects nothing short of the whole suite (`Selection.full`).
 
 The two import bounds are chosen: unbounded, the layer that imports everything (a CLI,
 an MCP registry) made one leaf module "reach" 42 of 87 test files on this repository.
@@ -188,13 +191,34 @@ def _listed(tree: Path) -> list[str] | None:
     return None if paths is None else sorted(set(paths))
 
 
+_NAMED_AFTER = "named after "
+_GUESSES = (_NAMED_AFTER, "says ")  #: reasons that are a text match, not a route
+_GUESS_LED, _GUESS_MIDDLE = 0.25, 0.5  #: where a guess sorts past the direct importers
+
+
 class _Picks:
-    """Test -> (why, rank); the first reason stays, the nearest rank wins."""
+    """Test -> (why, rank); the first reason stays, the nearest rank wins. ``backed`` is the
+    tests some route OTHER than a text guess (`_GUESSES`) picked, ``led`` the tests whose name
+    BEGINS with the shared word (`test_mcp_resources` for `mcp.py`: the file is its subject).
+    The budget cuts in `tier` order: a guess is kept after the direct importers of a changed
+    module, a led name before one holding the word in the middle, all before the two-hop ones."""
 
     def __init__(self) -> None:
         self.by: dict[str, tuple[str, int]] = {}
+        self.backed: set[str] = set()
+        self.led: set[str] = set()
+
+    def tier(self, test: str) -> float:
+        """The cut order of a pick: its rank, but a declared pick only a text guess backs sorts
+        past the direct importers (`RANK_DIRECT`), led names first."""
+        rank = self.by[test][1]
+        if test in self.backed or rank != RANK_DECLARED:
+            return rank
+        return RANK_DIRECT + (_GUESS_LED if test in self.led else _GUESS_MIDDLE)
 
     def __call__(self, test: str, why: str, rank: int) -> None:
+        if not why.startswith(_GUESSES):
+            self.backed.add(test)
         if test not in self.by:
             self.by[test] = (why, rank)
         elif rank < self.by[test][1]:
@@ -212,7 +236,13 @@ def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
         name = PurePosixPath(t).stem
         hit = next((s for s in sorted(stems) if len(s) >= _MIN_STEM and _named(s, name)), "")
         if hit:
-            pick(t, f"named after {hit}", RANK_DECLARED)
+            pick(t, f"{_NAMED_AFTER}{hit}", RANK_DECLARED)
+            lead = name.removeprefix("test_")
+            if any(
+                len(s) >= _MIN_STEM and re.match(rf"{re.escape(s)}s?(?:$|[_.-])", lead)
+                for s in stems
+            ):
+                pick.led.add(t)
 
 
 def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int) -> str:
@@ -232,9 +262,9 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
 
 
 def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
-    """Fill ``sel.tests`` from the picks, nearest first; the farthest past ``max_files``
-    go to ``sel.cut`` (a changed test is never one of them)."""
-    ordered = sorted(picks.by, key=lambda t: (picks.by[t][1], t))
+    """Fill ``sel.tests`` from the picks, nearest first (`_Picks.tier`); the farthest past
+    ``max_files`` go to ``sel.cut`` (a changed test is never one of them)."""
+    ordered = sorted(picks.by, key=lambda t: (picks.tier(t), t))
     keep = ordered
     if max_files > 0 and len(ordered) > max_files:
         floor = sum(1 for t in ordered if picks.by[t][1] == RANK_CHANGED)

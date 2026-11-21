@@ -979,8 +979,8 @@
   [
    "cadence"
   ],
-  2,
-  "No cadence due (0 tasks, 0 phases completed).\n",
+  0,
+  "DUE: unproven_phase — P1 (created <date>, review by <date>) days with no completions since last (every 30)\n\nRecord one with: ddflow cadence --ran <name>\n",
   ""
  ],
  [
@@ -988,8 +988,8 @@
    "--json",
    "cadence"
   ],
-  2,
-  "[]\n",
+  0,
+  "[\n  {\n    \"cadence\": \"unproven_phase\",\n    \"since\": \"P1 (created <date>, review by <date>)\",\n    \"every\": 30,\n    \"unit\": \"days with no completions\",\n    \"phase\": \"P1\",\n    \"created\": \"<time>\",\n    \"review_by\": \"<time>\"\n  }\n]\n",
   ""
  ],
  [
