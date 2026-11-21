@@ -184,8 +184,8 @@ def _measure_signal(
     the cap, and ranking it FIRST would let every queryable tree hide a genuinely unmerged
     one."""
     wt = W.load_path(repo, rec.worktree) if rec.worktree else None
-    if not wt or not wt.exists():
-        return (3, 0)  # gone: the cheap branch probe, in any order
+    if not wt or not wt.exists() or _no_git_entry(wt):
+        return (3, 0)  # gone, or no .git to measure: the cheap path, in any order
     ahead = facts.ahead(wt, base)
     if ahead > 0:
         return (0, -ahead)  # most unmerged first
@@ -409,6 +409,29 @@ def _gone_tree(
     )
 
 
+def _no_git_entry(wt: Path) -> bool:
+    """True when the directory holds no usable ``.git`` entry (a file or directory; a
+    dangling symlink counts as none, git walks past it too): it is not a worktree, and
+    ``git -C`` it would walk UP and answer for the repository above it (B9954673d0e). A
+    ``.git`` FILE naming a missing gitdir is not this case: git refuses there, which the
+    measure path already reports as "could not measure"."""
+    return not (wt / ".git").exists()
+
+
+def _note_no_git(rec: Recovery, wt: Path, held: bool) -> None:
+    """Name a directory that is not a worktree and measure NOTHING of it. ``salvageable`` is
+    None (unknown, never swept): its files were not looked at, and the parent repo's state
+    must never stand in for them."""
+    rec.dirty_files = 0
+    rec.unmerged_commits = 0
+    rec.salvageable = None
+    rec.advice = (
+        f"not a worktree (no .git): nothing measured, leave it. {wt} has no .git entry, so "
+        f"git there would answer for the repository above it"
+        + (f"; `ddflow release {rec.item}` clears the claim." if held else ".")
+    )
+
+
 def _stale_base_ref(wt: Path) -> str:
     """The worktree's own ``[worktree] base_ref`` when it is a CLI flag (``--local``),
     which the `base_ref` knob now refuses to load; empty when the tree is clean, has no
@@ -521,6 +544,9 @@ def _measure(
     wt = W.load_path(repo, rec.worktree) if rec.worktree else None
     if not wt or not wt.exists():
         _gone_tree(rec, repo, cfg, facts, held)
+        return
+    if _no_git_entry(wt):
+        _note_no_git(rec, wt, held)
         return
     rec.stale_base_ref = _stale_base_ref(wt)
     if budget is not None and not budget.take_tree():

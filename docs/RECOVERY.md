@@ -43,6 +43,11 @@ with nobody on it. ddflow will not touch them. A stalled lease whose tree is cle
 dirty files but whose branch holds unmerged commits is NOT `!!`: `ddflow recover --apply`
 releases it automatically (the branch keeps the commits) and it re-enters the ready set.
 
+A recorded worktree directory with no `.git` entry is reported as `not a worktree (no
+.git): nothing measured, leave it`. `git -C` such a directory would walk up and answer for
+the repository above it, so ddflow measures nothing there (never the parent's uncommitted
+files); the directory counts as unknown and is never swept.
+
 **Procedure.**
 
 1. **Look before anything else.** A dirty worktree is *not* automatically unshipped work
