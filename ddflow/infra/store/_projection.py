@@ -53,9 +53,7 @@ class _ProjectionMixin:
         """
         return self._rebuild(log, only_if_stale=False)
 
-    def _rebuild(
-        self, log: EventLog, *, only_if_stale: bool, folded: State | None = None
-    ) -> State:
+    def _rebuild(self, log: EventLog, *, only_if_stale: bool, folded: State | None = None) -> State:
         """Take the rebuild lock and rebuild; with `only_if_stale`, first ask again under
         the lock, so a rebuild another process finished while this one waited is not
         redone. The ONE place the lock is taken."""

@@ -262,8 +262,20 @@ def test_the_ready_probe_git_processes_do_not_grow_with_the_lapsed_branches(tmp_
         repo.mkdir()
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
         subprocess.run(
-            ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
-             "--allow-empty", "-m", "base"],
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
             check=True,
         )
         _seed_lapsed_branches(repo, n)

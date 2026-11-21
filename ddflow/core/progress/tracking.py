@@ -87,15 +87,14 @@ def _absorb(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
 #: health pass's loop detector) and each walked the whole log; the same State folded from the
 #: same events answers the same, so the second and third ask are served from here. One entry,
 #: weak on the State, so a long-lived server keeps nothing but the small records.
-_LAST: tuple | None = None
+_LAST: list[tuple] = []
 
 
 def work(events: list[Event], state: State) -> dict[str, ItemWork]:
     """`_work`, remembered for the last State and events it was asked about. The records are
     shared between callers, which only read them."""
-    global _LAST
     n = len(events)
-    last = _LAST
+    last = _LAST[0] if _LAST else None
     if (
         last is not None
         and last[0]() is state
@@ -108,7 +107,7 @@ def work(events: list[Event], state: State) -> dict[str, ItemWork]:
         return dict(last[5])
     out = _work(events, state)
     if n:
-        _LAST = (weakref.ref(state), state.event_count, n, events[0], events[-1], out)
+        _LAST[:] = [(weakref.ref(state), state.event_count, n, events[0], events[-1], out)]
     return dict(out)
 
 

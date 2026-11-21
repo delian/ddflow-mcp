@@ -128,9 +128,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     log, cfg, st = _load(repo, agent)
     # The events `_load` folded, not a second read of the log: an append by another agent since
     # would make this read newer than `st` and fold the whole log again for nothing.
-    events = events_of(st)
-    if events is None:
-        events = log.read_all()
+    events = events_of(st) or log.read_all()
     if st.event_count != len(events):  # a State not folded from these events
         st = localize(fold(events, strict=False), log, time.time())
     tracked = PR.work(events, st)

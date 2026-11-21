@@ -68,6 +68,7 @@ _OUTCOME_KINDS = ("passed", "failed", "unavailable", "partial")
 #: event kind -> outcome, for the kinds that are one (a dict lookup: this runs once per event
 #: of the log, several times per command).
 _OUTCOME_OF = {f"gate.{k}": k for k in _OUTCOME_KINDS}
+_SETTLED = frozenset(("passed", "failed"))
 
 
 @dataclass(frozen=True)
@@ -199,7 +200,7 @@ def _outcome_pass(events: Sequence[Event]) -> tuple[list[_GateRow], list[Event]]
         out = _OUTCOME_OF.get(ev.kind)
         if out is None:
             continue
-        if out == "passed" or out == "failed":
+        if out in _SETTLED:
             rows.append((out, _gate(ev), epoch(ev.ts)))
         if _is_review_outcome(ev, gates):
             reviews.append(ev)
