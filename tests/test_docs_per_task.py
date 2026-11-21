@@ -205,4 +205,5 @@ def test_the_note_names_the_item_and_the_knobs_that_quiet_it(repo, tree):
     assert "<id>" not in found, found
     assert "enforce.readme_code_globs" in found, found
     assert "enforce.readme_with_code" in found, found
+    assert "`ddflow gate record T1 docs --outcome passed --evidence" in found, found
     assert found.startswith(MESSAGE), found  # the prefix callers match is unchanged
