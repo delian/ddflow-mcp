@@ -298,3 +298,60 @@ def test_projecting_the_items_does_not_deep_copy_every_gate_record(project, monk
     for it in with_gates:
         want = json.dumps({g: dataclasses.asdict(r) for g, r in it.gates.items()})
         assert by_id[it.id].values[16] == want
+
+
+def test_merging_addressed_events_sorts_without_a_python_key_call(monkeypatch):
+    """The merge of a whole log sorted 216k events through `Event.sort_key`, a Python call
+    each; events that carry their address are keyed by three attribute reads in C."""
+    from ddflow.core.events import Event
+
+    events = [
+        Event(kind="note", subject="S", data={}, agent=f"a{i % 3}", lamport=(i * 7) % 11, ts="t")
+        for i in range(60)
+    ]
+    events = [Event(**{**e.__dict__, "id": e.compute_id()}) for e in events]
+    events += [events[0], events[5]]  # a duplicate shard copy: de-duplicated by address
+    want = sorted({e.id: e for e in events}.values(), key=lambda e: (e.lamport, e.agent, e.id))
+    calls = {"n": 0}
+    real = Event.sort_key
+
+    def counting(self):
+        calls["n"] += 1
+        return real(self)
+
+    monkeypatch.setattr(Event, "sort_key", counting)
+    assert P._sorted_unique(events) == want
+    assert calls["n"] == 0
+    # one event with no address yet falls back to its hash, as before
+    bare = Event(kind="note", subject="S", data={}, agent="z", lamport=0, ts="t")
+    out = P._sorted_unique([*events, bare])
+    assert bare in out and calls["n"] > 0
+
+
+def test_the_loss_check_does_not_read_a_shard_nobody_touched(project, monkeypatch):
+    """`brief` re-counted every event line of every shard (234 MB on a real log) to find the
+    few shards that lost events; a shard of the marked size ending in the marked event is not
+    one, and is not read."""
+    from ddflow.services import shardmarks as SM
+
+    _run(project, "status")  # `_load` takes the marks
+    log = EventLog(project, "tester")
+    assert SM.lost(project, log) == []
+    reads = {"n": 0}
+    for name in ("_scan", "_scan_read"):
+        real = getattr(SM, name, None)
+        if real is None:
+            continue
+
+        def counting(*a, _real=real, **k):
+            reads["n"] += 1
+            return _real(*a, **k)
+
+        monkeypatch.setattr(SM, name, counting)
+    assert SM.lost(project, log) == []
+    assert reads["n"] == 0
+    # and a shard that did lose its tail is still found
+    shard = sorted((project / ".ddflow" / "events").glob("*.jsonl"))[0]
+    lines = shard.read_bytes().splitlines(keepends=True)
+    shard.write_bytes(b"".join(lines[:-2]))
+    assert [g.shard for g in SM.lost(project, log)] == [shard.name]

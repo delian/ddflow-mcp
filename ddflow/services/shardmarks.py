@@ -405,6 +405,18 @@ def _rows_here(marks: dict[str, Any], ref: str) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: str(r.get("shard", "")))
 
 
+def _untouched(path: Path, row: dict[str, Any], seen: str) -> bool:
+    """Is this shard still what its mark saw: the same size, and the last event the mark saw
+    still at its end (a few KiB read, not the file)? `observe` already trusts a shard of the
+    marked size; a shard that lost events is smaller or no longer ends in the event it ended
+    in, so this is the cheap look that rules out the 99% of shards nobody touched, and only
+    the rest are read whole and counted."""
+    try:
+        return path.stat().st_size == row.get("size") and _holds(path, seen, tail=True)
+    except OSError:
+        return False
+
+
 def lost(repo: Any, log: Any) -> list[Lost]:
     """The shards holding fewer events than this clone last saw in them on this branch (a
     deleted shard holds none). Empty when there is no mark to compare against."""
@@ -419,11 +431,13 @@ def lost(repo: Any, log: Any) -> list[Lost]:
             return []  # detached HEAD (a bisect, a rebase, a look at a sha): nothing to compare
         for row in _rows_here(marks, ref):
             name = str(row.get("shard", ""))
+            seen = str(row.get("last_event_id", ""))
+            if name in present and not row.get("shrunk") and _untouched(present[name], row, seen):
+                continue  # as many bytes as when it was marked, and its last event still ends it
             read = _scan_read(present[name]) if name in present else ((0, "", 0), b"")
             if read is None:
                 continue  # unreadable: the integrity pass names it
             scanned, data = read
-            seen = str(row.get("last_event_id", ""))
             if name in present and not row.get("shrunk"):
                 # a read mid-rewrite is no loss: only a shard that reads short is looked at again
                 if scanned[0] < row["count"] or not _holds_in(data, seen):

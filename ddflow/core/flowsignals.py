@@ -104,25 +104,31 @@ def _review_outcomes(events: Sequence[Event]) -> list[Event]:
     """The outcomes of a review gate that carry evidence. Filtered before `_review_samples`
     sorts: parsing the timestamp of every event of the log to order the few hundred reviews
     among them was most of its cost, and an event that is not a review outcome never touches
-    its `seen` or `out`, so the order of the rest is the same (B-gap-log-scale)."""
-    return [
-        ev
-        for ev in events
-        if _gate(ev) in PR.REVIEW_GATES
-        and _outcome(ev)
+    its `seen` or `out`, so the order of the rest is the same (B-gap-log-scale). The outcome
+    kind is asked FIRST: a dict lookup that rules out the 80% of the log that is not a gate
+    outcome before any payload is read."""
+    return [ev for ev in events if _OUTCOME_OF.get(ev.kind) and _is_review_outcome(ev)]
+
+
+def _is_review_outcome(ev: Event) -> bool:
+    return (
+        _gate(ev) in PR.REVIEW_GATES
         and isinstance(ev.data, dict)
         and isinstance(ev.data.get("evidence"), dict)
-    ]
+    )
 
 
-def _review_samples(events: Sequence[Event], now: float) -> list[tuple[float, float, float]]:
+def _review_samples(
+    events: Sequence[Event], now: float, reviews: list[Event] | None = None
+) -> list[tuple[float, float, float]]:
     """(start, end, seconds per wave) of every review `ddflow review` recorded: an outcome
     of a review gate whose evidence carries the command's own ``elapsed_s``. A later
     `gate record` that carries the same review's evidence along is not a second sample.
     Nothing that ended after ``now`` (a skewed clock) is a sample or counts as in flight."""
     out = []
     seen: set[tuple] = set()
-    reviews = _review_outcomes(events)  # filtered BEFORE sorting (see there)
+    if reviews is None:
+        reviews = _review_outcomes(events)  # filtered BEFORE sorting (see there)
     for ev in sorted(reviews, key=lambda e: (PR.epoch(e.ts), e.lamport)):
         evidence = ev.data["evidence"]
         took, chunks = evidence.get("elapsed_s"), evidence.get("chunks_total") or 1
@@ -150,8 +156,10 @@ def _review_samples(events: Sequence[Event], now: float) -> list[tuple[float, fl
     return out
 
 
-def reviewer_latency_ratio(events: Sequence[Event], now: float) -> float | None:
-    samples = sorted(_review_samples(events, now))
+def reviewer_latency_ratio(
+    events: Sequence[Event], now: float, reviews: list[Event] | None = None
+) -> float | None:
+    samples = sorted(_review_samples(events, now, reviews))
     recent = [s for s in samples if now - RECENT_REVIEW_S < s[1] <= now]
     base = [
         s for s in samples if now - RECENT_REVIEW_S - BASELINE_S < s[1] <= now - RECENT_REVIEW_S
@@ -176,12 +184,23 @@ def _gate_rows(events: Sequence[Event]) -> list[_GateRow]:
     """The passed and failed gate outcomes of the log, each with its timestamp parsed ONCE.
     The four log-derived signals each used to walk every event of the log (and parse every
     outcome's timestamp) for themselves: five passes over a 216k-event log per command."""
+    return _outcome_pass(events)[0]
+
+
+def _outcome_pass(events: Sequence[Event]) -> tuple[list[_GateRow], list[Event]]:
+    """One walk of the log: its passed/failed gate rows, and its review-gate outcomes that
+    carry evidence (what `_review_outcomes` finds alone)."""
     rows: list[_GateRow] = []
+    reviews: list[Event] = []
     for ev in events:
         out = _OUTCOME_OF.get(ev.kind)
+        if out is None:
+            continue
         if out == "passed" or out == "failed":
             rows.append((out, _gate(ev), PR.epoch(ev.ts)))
-    return rows
+        if _is_review_outcome(ev):
+            reviews.append(ev)
+    return rows, reviews
 
 
 def _count_rows(
@@ -252,11 +271,11 @@ def merge_failure_rate(events: Sequence[Event], now: float) -> float | None:
 
 
 def log_signals(events: Sequence[Event], now: float) -> dict[str, float | None]:
-    """The four signals the log itself shows at ``now``, from two passes over it (one for the
-    reviews, one for the gate outcomes) instead of one pass per figure."""
-    rows = _gate_rows(events)
+    """The four signals the log itself shows at ``now``, from ONE pass over it instead of one
+    per figure (five of them, each parsing every gate outcome's timestamp)."""
+    rows, reviews = _outcome_pass(events)
     return {
-        "reviewer_latency_ratio": reviewer_latency_ratio(events, now),
+        "reviewer_latency_ratio": reviewer_latency_ratio(events, now, reviews),
         "gate_failure_rate": _rate(rows, now),
         "gate_failure_ratio": _ratio(rows, now),
         "merge_failure_rate": _merge_rate(rows, now),
