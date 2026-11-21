@@ -8,34 +8,56 @@ started and, when someone says so, that it ended.
 Launching goes through a shell that detaches the job into its own session and exits at
 once. Two reasons. A child of the MCP server would become a zombie when it finished --
 and a zombie answers `kill(pid, 0)` as though it were alive, so a finished job would
-read as running forever. And a job in the server's process group dies with the server,
-which is exactly the event (a restarted remote-control service) that a multi-hour run
-must survive.
+read as running forever. And a job in the server's process GROUP dies with a group kill
+or a hang-up.
+
+What a detached job survives, honestly (docs/guide/workflow.md has the table):
+
+* `setsid` / `nohup` (the fallback launch) leave the session and the process group, NOT the
+  cgroup. The job stays in the unit that started it (`claude-rc@<project>.service`,
+  KillMode=control-group), so a stop or restart of that unit, and a stop of the user manager,
+  kill it. Verified 2026-11-21: three kills, none escaped (B9b7680178f).
+* A transient systemd scope of its own (`[lanes].job_unit`, `services/lanes/unit.py`) survives
+  a restart of the hosting unit. It does NOT survive a reboot or a stop of the user manager
+  (`systemctl stop user@UID`); only a system service with `User=` does.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..core.model import Job
 from ..infra import hostinfo as H
 from ..infra import proc as P
+
+if TYPE_CHECKING:
+    from .lanes.unit import UnitPlan
 
 #: The line the launch wrapper appends when the job's command exits, so a job that
 #: nobody watched still says how it ended.
 EXIT_MARK = "ddflow-job-exit:"
 _EXIT_RE = re.compile(rf"^{re.escape(EXIT_MARK)}\s*(-?\d+)\s*$", re.M)
 
-#: The launcher. `$0` is the wrapped script, `$1` the log. `setsid` where it exists (a
-#: new session: no terminal hang-up and no process-group kill reaches it), `nohup` where
-#: not.
+#: The launcher. `$0` is the wrapped script, `$1` the log, the rest the argv prefix that puts the
+#: job in a scope of its own (`systemd-run --user --scope ...`, empty for the plain launch).
+#: `setsid` where it exists (a new session: no terminal hang-up and no process-group kill reaches
+#: it), `nohup` where not. Neither leaves the CGROUP: only the prefix does (see the module docs).
 _LAUNCH = (
     "if command -v setsid >/dev/null 2>&1; then S=setsid; else S=nohup; fi; "
-    '$S /bin/sh -c "$0" > "$1" 2>&1 < /dev/null & echo $!'
+    'log=$1; shift; $S "$@" /bin/sh -c "$0" > "$log" 2>&1 < /dev/null & echo $!'
 )
+
+#: The first line a planned launch writes: the unit that holds the job, or `none` and why.
+UNIT_MARK = "ddflow-job-unit:"
+_UNIT_RE = re.compile(rf"^{re.escape(UNIT_MARK)}\s*(ddflow-job-\S+)\s*$", re.M)
+#: The park record: a stop signal reached the wrapper, which wrote this before the job ended.
+PARK_MARK = "ddflow-job-parked:"
+_PARK_RE = re.compile(rf"^{re.escape(PARK_MARK)}\s*(.+?)\s*$", re.M)
 
 
 def _wrapped(command: str) -> str:
@@ -45,6 +67,34 @@ def _wrapped(command: str) -> str:
     # `echo` glued it mid-line, `logged_exit` (anchored at ^) missed it, and a clean
     # exit read as "killed" (cross-family critic).
     return f'(\n{command}\n)\nrc=$?; printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit $rc\n'
+
+
+def _wrapped_planned(command: str, plan: UnitPlan) -> str:
+    """`_wrapped` for a planned launch: the unit header line and, when `plan.park`, the park
+    trap. The command runs in a background subshell the wrapper `wait`s on, so a TERM or HUP that
+    reaches the wrapper (a `systemctl stop` of the scope sends it to every process in it) runs
+    the trap AT ONCE, not after the command has ended: it appends the park record, passes the
+    signal to the command, collects its exit code and writes the exit line. Every
+    interpolated value is quoted; the resume text is data, never shell."""
+    who = plan.unit or f"none ({plan.fallback or 'job_unit=' + plan.mode})"
+    head = f"printf '%s %s\\n' {shlex.quote(UNIT_MARK)} {shlex.quote(who)}\n"
+    if not plan.park:
+        return head + _wrapped(command)
+    resume = shlex.quote(plan.resume or "ddflow job list")
+    return head + (
+        "park() {\n"
+        f"  printf '\\n{PARK_MARK} %s by SIG%s; resume: %s\\n' "
+        f'"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" {resume}\n'
+        '  if [ -n "$c" ]; then kill -TERM "$c" 2>/dev/null; wait "$c"; rc=$?; else rc=143; fi\n'
+        f'  printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
+        "}\n"
+        "trap 'park TERM' TERM\n"
+        "trap 'park HUP' HUP\n"
+        f"(\n{command}\n) &\n"
+        "c=$!\n"
+        'wait "$c"; rc=$?\n'
+        f'printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
+    )
 
 
 #: `starttime` (field 22 of /proc/<pid>/stat) counted from field 3, the first after the
@@ -76,10 +126,18 @@ def proc_start(pid: int) -> str:
     return rest[_STARTTIME] if len(rest) > _STARTTIME else ""
 
 
-def launch(command: str, cwd: Path, log: Path) -> int:
-    """Start `command` detached, output to `log`. Returns the job's pid."""
+def launch(command: str, cwd: Path, log: Path, plan: UnitPlan | None = None) -> int:
+    """Start `command` detached, output to `log`. Returns the job's pid.
+
+    With a `plan` (services/lanes/unit.py) the job runs in the scope it names, or in the plain
+    setsid launch when the plan fell back, and the log says which; without one it is the plain
+    launch exactly as before. A plan that REFUSES (`required` and no systemd) never launches."""
     log.parent.mkdir(parents=True, exist_ok=True)
-    r = P.capture(["/bin/sh", "-c", _LAUNCH, _wrapped(command), str(log)], cwd=str(cwd), timeout=30)
+    if plan is not None and plan.refusal:
+        raise RuntimeError(plan.refusal)
+    script = _wrapped(command) if plan is None else _wrapped_planned(command, plan)
+    prefix = list(plan.argv) if plan is not None and plan.unit else []
+    r = P.capture(["/bin/sh", "-c", _LAUNCH, script, str(log), *prefix], cwd=str(cwd), timeout=30)
     r.unwrap()
     pid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
     if r.returncode != 0 or not pid.isdigit():
@@ -119,6 +177,33 @@ def logged_exit(log: str) -> int | None:
     return int(found[-1]) if found else None
 
 
+def unit_of(log: str) -> str:
+    """The unit a planned launch recorded in the first line of the job log, or ""."""
+    try:
+        with Path(log).open("rb") as f:
+            head = f.read(512).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    m = _UNIT_RE.search(head)
+    return m.group(1) if m else ""
+
+
+def logged_park(log: str) -> str:
+    """The park record the wrapper wrote when a stop signal reached it (`<time> by SIGTERM;
+    resume: <command>`), or ""."""
+    try:
+        tail = Path(log).read_bytes()[-4096:].decode("utf-8", "replace")
+    except OSError:
+        return ""
+    found = _PARK_RE.findall(tail)
+    return found[-1] if found else ""
+
+
+def _park_note(log: str) -> str:
+    parked = logged_park(log)
+    return f"; parked {parked}" if parked else ""
+
+
 def status(job: Job) -> Status:
     """What an agent needs to know about a job RIGHT NOW."""
     if job.ended_at:
@@ -137,8 +222,11 @@ def status(job: Job) -> Status:
                 f"pid {job.pid} now belongs to a DIFFERENT process; the job is not running",
                 code,
             )
-        return Status("running", f"pid {job.pid} running")
+        unit = unit_of(job.log)
+        where = f" in unit {unit} (stop: systemctl --user stop {unit}.scope)" if unit else ""
+        return Status("running", f"pid {job.pid} running{where}")
     code = logged_exit(job.log)
+    park = _park_note(job.log)
     if code is not None:
-        return Status("exited", f"exited {code} (from its log); `job end` records it", code)
-    return Status("gone", f"pid {job.pid} is gone and its log records no exit: it was killed")
+        return Status("exited", f"exited {code} (from its log){park}; `job end` records it", code)
+    return Status("gone", f"pid {job.pid} is gone and its log records no exit: it was killed{park}")

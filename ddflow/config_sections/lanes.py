@@ -8,6 +8,9 @@ from dataclasses import dataclass
 
 from ._docs import declare, knob
 
+#: `[lanes].job_unit`: how a detached job's cgroup is chosen (RS-lane-unit).
+JOB_UNIT_MODES = ("auto", "off", "required")
+
 
 def _whole(v: object) -> str:
     ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
@@ -121,6 +124,19 @@ class LanesConfig:
             "systemd",
             "the most containment; a start where systemd-run is missing then reports unavailable instead of running uncontained",
         ),
+    )
+    job_unit: str = knob(
+        "auto",
+        doc="Where a detached job (a spawned lane's supervisor, `job run`, `review --detach`, a task job) runs: auto | off | required. auto starts it in its own transient systemd user scope (`systemd-run --user --scope --unit ddflow-job-<owner>-<item>-<token>`, the same path ci suites take) when systemd-run and a user manager are usable, so a restart of the unit hosting the agents (claude-rc@<project>.service, KillMode=control-group) does not kill it, and otherwise falls back to the plain setsid launch, which stays inside the hosting cgroup; the job log's first line names the unit (or `none` and why). required refuses the launch rather than fall back. off is the setsid launch alone. A scope does NOT survive a reboot or a stop of the user manager (`systemctl stop user@UID`): docs/guide/workflow.md has the table. Stop a unit by hand with `systemctl --user stop <unit>.scope`; ddflow never stops one.",
+        choices=JOB_UNIT_MODES,
+        strictest=(
+            "required",
+            "no detached job runs uncontained: a host without a usable user manager refuses the launch",
+        ),
+    )
+    job_park: bool = knob(
+        True,
+        doc="Whether a detached job's wrapper writes a park record to the job log when it is stopped by SIGTERM or SIGHUP (a `systemctl stop` of its unit, a user-manager shutdown): `ddflow-job-parked: <time> by SIGTERM; resume: <command>`, so `ddflow job list` says the job was parked and how to continue instead of 'killed'. False writes none. SIGKILL and a power cut write nothing either way.",
     )
     pass_env: list[str] = knob(
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
