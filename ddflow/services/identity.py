@@ -161,7 +161,7 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     """A name the holder of a live lease declared as its alias acts as that holder
     (`identity_alias`); the identity only, never `agent_marker`."""
     grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
-    holder = alias_of(root, who.id, grace_s=grace)
+    holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
     return AgentId(holder, "alias") if holder else who
 
 
