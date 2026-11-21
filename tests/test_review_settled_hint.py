@@ -50,9 +50,7 @@ def test_the_review_says_a_retriage_settles_a_spent_gate_whose_findings_all_have
     assert "ddflow review triage T1 --gate critic --finding" in text, text
 
 
-def test_the_merge_blocker_names_the_retriage_not_only_a_forced_round(
-    repo, tmp_path, monkeypatch
-):
+def test_the_merge_blocker_names_the_retriage_not_only_a_forced_round(repo, tmp_path, monkeypatch):
     _spent_gate_with_every_finding_triaged(repo, tmp_path, monkeypatch)
     st = fold(EventLog(repo).read_all(), strict=False)
     blockers = GD.failed_review_blockers(st, Config.load(repo), "T1", None)

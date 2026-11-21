@@ -17,8 +17,8 @@ from ...services import gates as GD
 from ...services import identity as ID
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
-from ...services.gates.failed_review import retriage_settles_hint
 from ...services.gates import running as RUN
+from ...services.gates.failed_review import retriage_settles_hint
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
