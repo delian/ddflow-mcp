@@ -68,7 +68,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="env (the fingerprint), run (measure a command), ingest (accept a sample line) or report (the performance report).",
+                help="env (fingerprint), run (measure a command), ingest (a sample line) or report.",
                 cli_help="env (default), run, ingest or report",
                 positional=True,
                 nargs="?",

@@ -39,3 +39,6 @@ not `mcpServers`, and the transport is named:
 VS Code also accepts a root `.mcp.json` using `mcpServers` as a portable format shared
 with Claude Code and Cursor. ddflow writes the native `.vscode/mcp.json`; if you would
 rather have the portable one, adopt `claude` as well — it writes exactly that file.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.observe_timeout_s"
+new = "10.0"
+why = "Seconds after an announced list_changed within which a tools/list re-fetch counts as the client honouring it. (SU-announce)"
+impact = "additive"

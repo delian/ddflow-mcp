@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.shim_restart_window_s"
+new = "60.0"
+why = "The window over which mcp.shim_restart_max counts worker starts. (SU-shim)"
+impact = "additive"

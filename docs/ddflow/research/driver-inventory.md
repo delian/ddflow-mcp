@@ -17,7 +17,7 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | `ddflow/services/adopt/_docs.py` | 1 | data | `[instructions] file` |
 | `ddflow/services/swarm/lanehooks.py` | 3 | data | `[swarm] lanes` doors key |
 | `ddflow/surfaces/commands/setup.py` | 11 | compat | `--harness <id>` replaces the --claude/--gemini aliases |
-| `ddflow/services/claudehooks.py` | 9 | compat | `[hooks] file` plus the legacy identity kept byte for byte |
+| `ddflow/services/claudehooks.py` | 6 | compat | `[hooks] file` plus the legacy identity kept byte for byte |
 | `ddflow/api/setup/hooks.py` | 2 | compat | `--harness <id>` |
 | `ddflow/surfaces/declared/hooks.py` | 2 | compat | `harness` argument of ddflow_hooks |
 | `ddflow/surfaces/parsers/workflow.py` | 1 | compat | `hooks run --harness` default from descriptors |
@@ -35,11 +35,11 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | `ddflow/surfaces/declared/capflags.py` | 1 | driver | none: the paging `cursor` argument, not the Cursor harness |
 | `ddflow/views/output_caps.py` | 2 | driver | none: the paging `cursor` key, not the Cursor harness |
 
-Totals: data 42, compat 26, model-axis 1, driver 16 (85; rows leave as sites move into descriptors).
+Totals: data 42, compat 23, model-axis 1, driver 16 (82; rows leave as sites move into descriptors).
 
 ## Substring surface (report only)
 
 The exact ratchet misses constants that merely contain a name (`"run prompt --harness claude"`).
 `test_agent_literals_substring.py` counts them (case-insensitive, ids of 4+ characters;
 `MIN_ID_LEN`) and prints the total; a ceiling `SUBSTRING_CEILING` (180: a margin over today's 171) only stops a silent jump.
-Today: 171 constants in 59 files (`cline` is not read inside `decline`). Lower the ceiling as sites move.
+Today: 182 constants in 64 files (`cline` is not read inside `decline`). Lower the ceiling as sites move.

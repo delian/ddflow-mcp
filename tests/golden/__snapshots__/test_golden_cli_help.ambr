@@ -178,6 +178,18 @@
   
   '''
 # ---
+# name: test_help[ddflow approvals why]
+  '''
+  usage: ddflow approvals why [-h] id
+  
+  positional arguments:
+    id          the request id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow approvals withdraw]
   '''
   usage: ddflow approvals withdraw [-h] id
@@ -192,10 +204,10 @@
 # ---
 # name: test_help[ddflow approvals]
   '''
-  usage: ddflow approvals [-h] {list,pending,log,show,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
+  usage: ddflow approvals [-h] {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
   
   positional arguments:
-    {list,pending,log,show,request,ask,attest,approve,deny,answer,revoke,withdraw}
+    {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
       list                the approval requests waiting for a person, and the approved ones not yet
                           spent
       pending             the requests still waiting for a person, each with its digest and its
@@ -204,6 +216,8 @@
                           and level, what was spent) and what looks wrong
       show                one request as ddflow rendered it for the person, with its digest and
                           status
+      why                 who or what approved a request (operator, standing window, policy rule,
+                          retry rule or none), with the evidence
       request             an agent files an approval request for a gated command (a refusal does it
                           too)
       ask                 the exact AskUserQuestion to put to the person for a request (the harness
@@ -510,6 +524,18 @@
   
   '''
 # ---
+# name: test_help[ddflow bug search]
+  '''
+  usage: ddflow bug search [-h] text
+  
+  positional arguments:
+    text        text to find in a bug's summary, title, scope, globs or tags (case-insensitive)
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow bug show]
   '''
   usage: ddflow bug show [-h] id
@@ -547,11 +573,13 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
+      search              full-text search of bug text (summary, title, scope, globs, tags) to
+                          dedupe before filing
       dedupe              cluster near-duplicate OPEN bugs by symptom + root cause; --apply links
                           the younger ones onto each cluster's canonical
       status              how many open bugs: totals by severity and blocked vs unblocked
@@ -575,6 +603,33 @@
     -h, --help   show this help message and exit
     --ran RAN
     --note NOTE
+  
+  '''
+# ---
+# name: test_help[ddflow changes]
+  '''
+  usage: ddflow changes [-h] [--since SINCE] [--kind KIND] [--mine] [--others] [--all] [--ack] [--weakening] [--limit LIMIT]
+  
+  options:
+    -h, --help     show this help message and exit
+    --since SINCE  Changed at/after this ISO date.
+    --kind KIND    Kinds.
+    --mine         Only my own changes.
+    --others       Only other readers' changes.
+    --all          All.
+    --ack          Mark all seen.
+    --weakening    Agent changes awaiting the operator.
+    --limit LIMIT  Newest.
+  
+  '''
+# ---
+# name: test_help[ddflow checkpoint]
+  '''
+  usage: ddflow checkpoint [-h] [--push]
+  
+  options:
+    -h, --help  show this help message and exit
+    --push      Also push the commit, if the operator allowed it ([log] checkpoint_push).
   
   '''
 # ---
@@ -623,16 +678,18 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [{run,status,record,failed-first}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [{run,status,record,failed-first,log}]
   
   positional arguments:
-    {run,status,record,failed-first}
+    {run,status,record,failed-first,log}
                           run: check the merge result; status (default): what would run, and whether
-                          it can; failed-first: the tests the next run of the item puts first
+                          it can; failed-first: the tests the next run of the item puts first; log:
+                          the newest kept full-output logs of the item
   
   options:
     -h, --help            show this help message and exit
-    --ref REF             run: the commit or item id (default: HEAD here)
+    --ref REF             run: the commit or item id (default: HEAD here); log: the item (default:
+                          the one you hold)
     --base BASE           run: merge this branch in first (default [ci].base)
     --command COMMAND     run: use this instead of [ci].command
     --full                run: the whole test suite, not only the tests the change reaches
@@ -782,7 +839,7 @@
 # ---
 # name: test_help[ddflow config]
   '''
-  usage: ddflow config [-h] [--explain] [--filter FILTER] [--set SET] [--write] [--append-toml APPEND_TOML] [--local] [--approval APPROVAL] [value ...]
+  usage: ddflow config [-h] [--explain] [--filter FILTER] [--origin] [--set SET] [--write] [--append-toml APPEND_TOML] [--local] [--approval APPROVAL] [value ...]
   
   positional arguments:
     value                 the value, when --set is used; or `KEY VALUE` with no --set (ddflow config
@@ -793,6 +850,7 @@
     -h, --help            show this help message and exit
     --explain
     --filter FILTER
+    --origin
     --set SET             edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'
     --write               with `defaults`: regenerate the packaged default.toml in ddflow's own
                           source tree
@@ -803,6 +861,29 @@
     --approval APPROVAL   with --set KEY VALUE: an agent's route (`request` files an operator
                           approval to answer anywhere, an approval id applies and records it); a
                           person configures directly
+  
+  '''
+# ---
+# name: test_help[ddflow constellation]
+  '''
+  usage: ddflow constellation [-h] [--remote REMOTE] [--role {provider,consumer,both,spec-only}] [--trust {own,org,external}] [--constellation CONSTELLATION] [--notes NOTES] [--reason REASON] [{list,add,edit,remove,history,sync}] [name]
+  
+  positional arguments:
+    {list,add,edit,remove,history,sync}
+                          One of list, add, edit, remove, history, sync.
+    name                  Member name.
+  
+  options:
+    -h, --help            show this help message and exit
+    --remote REMOTE       Its repository (no credential).
+    --role {provider,consumer,both,spec-only}
+                          provider consumer both spec-only.
+    --trust {own,org,external}
+                          own org external (default external).
+    --constellation CONSTELLATION
+                          Constellation (default: the knob).
+    --notes NOTES         Free text.
+    --reason REASON       remove: why.
   
   '''
 # ---
@@ -1318,6 +1399,15 @@
   
   '''
 # ---
+# name: test_help[ddflow handoff]
+  '''
+  usage: ddflow handoff [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow harness add]
   '''
   usage: ddflow harness add [-h] [--family FAMILY] [--title TITLE] [--dir DIR] id
@@ -1487,9 +1577,9 @@
   usage: ddflow help [-h] [topic]
   
   positional arguments:
-    topic       one of: cli, completion, config, customise, export, gates, import, lanes, manual,
-                mcp, memory, metrics, onboard, parallel, recovery, update, upgrade, verify, viewers,
-                workflow. Omit for the overview.
+    topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
+                import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, tasks,
+                tokens, update, upgrade, verify, viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -1641,10 +1731,12 @@
 # ---
 # name: test_help[ddflow identify]
   '''
-  usage: ddflow identify [-h]
+  usage: ddflow identify [-h] [--alias ALIAS] [--item ITEM]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help     show this help message and exit
+    --alias ALIAS  declare this name as an alias of the holder of --item's lease
+    --item ITEM    with --alias: the item whose live lease carries the alias
   
   '''
 # ---
@@ -1762,12 +1854,12 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator}
-                          state (default), brief <lane>, advise, lead, fleet, resume <lane> or
-                          approve <template>
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended}
+                          state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended
+                          or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -1775,6 +1867,7 @@
     -h, --help            show this help message and exit
     --coordinator         the coordinator's screen: suites, lease holders, pending approvals, ready
                           work per phase
+    --all                 list the gone lanes too and lift the row cap ([output].max_rows)
     --item ITEM           with --coordinator: an item whose blocked-by chain to show
     --watch               redraw when the log changes or every [lanes] watch_interval_s
   
@@ -2046,12 +2139,12 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch or suitewaste
+                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention
     item                  with retro: the item id
   
   options:
@@ -2060,6 +2153,29 @@
     --since SINCE         only since a duration back (7d, 12h) or a date YYYY-MM-DD
     --group-by GROUP_BY   group outcome rates by gate (default), reviewer, agent, kind or phase;
                           stages: phase, kind, size, agent
+    --trigger             with contention: file the research task for each due signature
+  
+  '''
+# ---
+# name: test_help[ddflow model list]
+  '''
+  usage: ddflow model list [-h] [--family FAMILY]
+  
+  options:
+    -h, --help       show this help message and exit
+    --family FAMILY  only this model family
+  
+  '''
+# ---
+# name: test_help[ddflow model resolve]
+  '''
+  usage: ddflow model resolve [-h] --harness HARNESS --route ROUTE [--model MODEL]
+  
+  options:
+    -h, --help         show this help message and exit
+    --harness HARNESS  a harness id (ddflow harness list)
+    --route ROUTE      a catalog route id (ddflow model list)
+    --model MODEL      the model (default: the route's served model)
   
   '''
 # ---
@@ -2077,14 +2193,17 @@
 # ---
 # name: test_help[ddflow model]
   '''
-  usage: ddflow model [-h] {show} ...
+  usage: ddflow model [-h] {show,list,resolve} ...
   
   positional arguments:
-    {show}
-      show      a model's facts with source and date, and what unknown gets
+    {show,list,resolve}
+      show               a model's facts with source and date, and what unknown gets
+      list               the catalog's models and routes (local ones marked), no addresses or keys
+      resolve            what a harness + route (+ model) mean: price, window, tool_call, key name,
+                         provider block, each fact with its source and date
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help           show this help message and exit
   
   '''
 # ---
@@ -2152,6 +2271,19 @@
   
   '''
 # ---
+# name: test_help[ddflow pause]
+  '''
+  usage: ddflow pause [-h] [--note NOTE] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help   show this help message and exit
+    --note NOTE  where you stopped and the next step (required)
+  
+  '''
+# ---
 # name: test_help[ddflow perf]
   '''
   usage: ddflow perf [-h] [--cmd CMD] [--line LINE] [--window WINDOW] [--filters FILTERS] [--format {text,md,json,svg,html}] [--out OUT] [{env,run,ingest,report}]
@@ -2209,14 +2341,16 @@
 # ---
 # name: test_help[ddflow phase close]
   '''
-  usage: ddflow phase close [-h] [--imported] id
+  usage: ddflow phase close [-h] [--imported] [--base BASE] [--dry-run] id
   
   positional arguments:
     id
   
   options:
-    -h, --help  show this help message and exit
-    --imported  required: closes an IMPORTED phase (its imported source is the evidence recorded)
+    -h, --help   show this help message and exit
+    --imported   close an IMPORTED phase (its imported source is the evidence recorded)
+    --base BASE  the base ref a worked phase's merge shas must be ancestors of (default main)
+    --dry-run    run the checks and print the result, writing nothing
   
   '''
 # ---
@@ -2259,7 +2393,7 @@
   
   positional arguments:
     {add,close,complete,list}
-      close               close a phase whose work predates ddflow
+      close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
       list                list phases with done/total progress
   
@@ -2273,8 +2407,8 @@
   usage: ddflow pins [-h] [--check] [--only ONLY] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
   
   positional arguments:
-    document              the instruction file, e.g. AGENTS.md; or `regenerate` to re-record stale
-                          pin files
+    document              the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin
+                          files; or `refresh-main` for the one lane that refreshes main's stale pins
     target                merge-driver (git runs it): the files holding our side, the common
                           ancestor and the other side
   
@@ -3283,6 +3417,39 @@
   
   '''
 # ---
+# name: test_help[ddflow spawn]
+  '''
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [{status,stop}] [lane]
+  
+  positional arguments:
+    {status,stop}         `status <lane>`: read a lane started with --run; `stop <lane>`: interrupt
+                          it, then stop it after lanes.stop_grace_s
+    lane                  with status: the lane id a run returned
+  
+  options:
+    -h, --help            show this help message and exit
+    --plan                Plan a worker (starts nothing).
+    --run                 Start a worker from template + item, detached.
+    --template TEMPLATE   With run: the approved lane template.
+    --worker WORKER       the worker's harness id (ddflow harness list)
+    --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
+                          environment)
+    --model MODEL         Worker model id.
+    --route ROUTE         Model-catalog route (provider endpoint).
+    --effort EFFORT       Effort level the worker harness supports.
+    --permissions PERMISSIONS
+                          The worker harness's permissions profile.
+    --budget-usd BUDGET_USD
+                          Spend cap in USD.
+    --item ITEM           Item the worker takes.
+    --worktree {new,adopt,none}
+                          new (default), adopt the item's, or none.
+    --task TASK           Task text for the brief.
+    --remote              ddflow cannot touch the caller's shell: only instruct.
+    --depth DEPTH         Caller's spawn depth (0 = top).
+  
+  '''
+# ---
 # name: test_help[ddflow split]
   '''
   usage: ddflow split [-h] [--into INTO] [--globs GLOBS] [--needs NEEDS] id
@@ -3319,6 +3486,28 @@
                      the top blockers per value
     --full           print everything: lift the default output caps ([output] max_rows, max_chars)
                      for this call
+  
+  '''
+# ---
+# name: test_help[ddflow stop]
+  '''
+  usage: ddflow stop [-h] [--note NOTE] [--model MODEL] [--auto]
+  
+  options:
+    -h, --help     show this help message and exit
+    --note NOTE    where you stopped: the note on every item this pauses
+    --model MODEL
+    --auto         unattended, from a harness hook: pause what you hold, land nothing
+  
+  '''
+# ---
+# name: test_help[ddflow submodules]
+  '''
+  usage: ddflow submodules [-h] [--item ID]
+  
+  options:
+    -h, --help  show this help message and exit
+    --item ID   Judge this item: its own worktree, and its globs against the submodule paths.
   
   '''
 # ---
@@ -3880,13 +4069,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,watch,waves} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,dispatch,suggest,lease,restart,kill,paths,perf,probe,digest,pair,tokens,stacks,sync,watch,waves}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,pair,tokens,spawn,stacks,submodules,sync,watch,waves}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -3916,6 +4105,9 @@
       remove              take an item out of the queue (recorded, not erased)
       unblock             release a blocked item back into the queue (exit 2 = not blocked)
       merge               merge an item's branch from the primary checkout
+      pause               step away from an item you hold: commit the work, leave a note, give it
+                          back
+      stop                leave: finish what the gates allow, pause the rest, leave no item RUNNING
       pr                  pull/merge requests: what reviewers did ([flow].integration = pr)
       version             version tags: the next version, and cutting it
       promote             environment branches: move work one step downstream ([flow].environments)
@@ -4007,9 +4199,15 @@
                           `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
+      changes             what changed in the log since you last looked: rules, decisions, lessons;
+                          binding first
+      checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
+      constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
       suggest             send a bounded change to the lease holder of an item, as a suggestion
+      handoff             print the handoff pack: queue, fleet, what to resume with its command,
+                          pending asks, schedules, directives, reports, preferences, machine, risks
       lease               the lease holders and how long each has been quiet (idle ones flagged);
                           the holders of `lanes --coordinator`
       restart             soft upgrade: reload this MCP server's code and re-bind its tools, keeping
@@ -4025,8 +4223,13 @@
       digest              the operator queue: what waits on a person, as askable entries
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
+      spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
+                          template, detached (--run); `status <lane>` reads it, `stop <lane>` stops
+                          it
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
+      submodules          git submodules: which exist, which are unusable in a tree, which an item's
+                          globs cross
       sync                merge the item's recorded base into its branch when that is safe; --check
                           only measures
       watch               wait for a job, a file line, a process or a gate, renewing your leases;
@@ -4066,6 +4269,7 @@
     'ddflow approvals request',
     'ddflow approvals revoke',
     'ddflow approvals show',
+    'ddflow approvals why',
     'ddflow approvals withdraw',
     'ddflow approve',
     'ddflow archdeps',
@@ -4083,10 +4287,13 @@
     'ddflow bug invalid',
     'ddflow bug list',
     'ddflow bug reopen',
+    'ddflow bug search',
     'ddflow bug show',
     'ddflow bug status',
     'ddflow bug tag',
     'ddflow cadence',
+    'ddflow changes',
+    'ddflow checkpoint',
     'ddflow chore',
     'ddflow chore approve',
     'ddflow chore commit',
@@ -4099,6 +4306,7 @@
     'ddflow complete',
     'ddflow completion',
     'ddflow config',
+    'ddflow constellation',
     'ddflow correct',
     'ddflow decide',
     'ddflow decision',
@@ -4129,6 +4337,7 @@
     'ddflow grant',
     'ddflow grant add',
     'ddflow grant list',
+    'ddflow handoff',
     'ddflow harness',
     'ddflow harness add',
     'ddflow harness doctor',
@@ -4181,11 +4390,14 @@
     'ddflow merge',
     'ddflow metrics',
     'ddflow model',
+    'ddflow model list',
+    'ddflow model resolve',
     'ddflow model show',
     'ddflow next',
     'ddflow onboard',
     'ddflow pair',
     'ddflow paths',
+    'ddflow pause',
     'ddflow perf',
     'ddflow phase',
     'ddflow phase add',
@@ -4258,9 +4470,12 @@
     'ddflow session start',
     'ddflow show',
     'ddflow similar',
+    'ddflow spawn',
     'ddflow split',
     'ddflow stacks',
     'ddflow status',
+    'ddflow stop',
+    'ddflow submodules',
     'ddflow suggest',
     'ddflow sync',
     'ddflow task',

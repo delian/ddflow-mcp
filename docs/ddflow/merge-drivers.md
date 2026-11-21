@@ -19,7 +19,10 @@ post-merge hook (which merge-tree does not run) then regenerates.
 - `ddflow pins drivers --install` (MCP `install=true`) writes them. It reuses the pin driver and
   post-merge hook of `pins regenerate --install`; it is not a second driver.
 - `ddflow pins drivers --check` verifies the union result: every baseline sorted, no repeated
-  entry, no conflict markers. Exit 1 names each file and the fix.
+  entry, no conflict markers. Exit 1 names each file and the fix. It also fails when a path has
+  more than one merge attribute in `.gitattributes` (git applies the LAST line, so the others are
+  dead text a reorder turns into the wrong driver; `ddflow doctor` notes it too) and when the
+  `pinsregen` driver config or attribute is missing in this clone or worktree.
 
 ## Mergiraf (opt-in evaluation)
 

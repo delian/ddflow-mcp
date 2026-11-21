@@ -34,3 +34,6 @@ own** — `command` is ONE array that includes the arguments, the transport is n
 Handing opencode the `{"command": "uvx", "args": [...]}` form used by most other agents
 produces valid JSON that starts nothing, which is why this file is generated rather than
 copied from another agent's.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

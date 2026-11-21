@@ -191,8 +191,9 @@ def test_the_three_descriptors_read_at_least_the_facts_this_task_recorded():
     assert len(mine) >= 28
 
 
-def test_acp_is_the_only_reserved_section_claude_and_kilo_fill():
-    assert set(CLAUDE.reserved) == {"acp"} and set(KILO.reserved) == {"acp"}
+def test_acp_and_spawn_are_the_only_reserved_sections_claude_and_kilo_fill():
+    # [spawn] is the delegation facts of P-spawn.facts (tests/test_spawn_facts.py)
+    assert set(CLAUDE.reserved) == {"acp", "spawn"} and set(KILO.reserved) == {"acp", "spawn"}
 
 
 def test_a_kilo_lane_whose_autonomy_profile_is_missing_refuses_to_start():

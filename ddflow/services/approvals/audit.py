@@ -18,6 +18,7 @@ from ..ask import engine as E
 from . import harness as H
 from . import policy as PO
 from . import relayed as RL
+from . import why as WH
 
 
 def _commands(state) -> list[dict[str, Any]]:
@@ -48,6 +49,7 @@ def rows(
                 "verb": r["verb"],
                 "agent": r["requested_by"],
                 "requested_at": r["requested_at"],
+                "answered_at": r["answered_at"] if r["state"] == ANSWERED else "",
                 "status": E.status(r, now),
                 "tier": r["tier"],
                 "min_level": r["min_level"],
@@ -60,6 +62,7 @@ def rows(
                 "uses": r["uses"],
                 "spent_by": [c["by"] for c in r["consumed"]],
                 "notify": r["notify"],
+                **WH.tag(r, cfg),
             }
         )
     return out
@@ -69,6 +72,8 @@ def line(r: dict[str, Any]) -> str:
     who = f" by {r['approver']} via {r['channel']} L{r['level']}" if r["approver"] else ""
     spent = f", spent {r['used']}/{r['uses']}" if r["outcome"] == E.APPROVED else ""
     note = "  NOTIFIED" if r.get("notify") else ""
+    note += f"  [{r['class']}{' automatic' if r['automatic'] else ''}]" if "class" in r else ""
+    note += "  ANOMALY" if r.get("anomaly") else ""
     return (
         f"{r['requested_at'][:19]}  {r['id']}  {r['verb']:<24} {r['agent']:<14} "
         f"{r['status']}{' ' + r['outcome'] if r['outcome'] else ''}{who}{spent}{note}  {r['digest']}"

@@ -23,6 +23,9 @@ class FakeClock:
     def wall(self) -> float:
         return self._wall
 
+    def wall_ns(self) -> int:
+        return round(self._wall * 1_000_000_000)
+
     def monotonic(self) -> float:
         return self._mono
 

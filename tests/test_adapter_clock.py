@@ -23,6 +23,8 @@ def clock_conformance(c: Clock) -> None:
     now = c.now_utc()
     assert now.tzinfo is not None and now.utcoffset().total_seconds() == 0
     assert abs(now.timestamp() - c.wall()) < 5
+    ns = c.wall_ns()
+    assert isinstance(ns, int) and abs(ns / 1e9 - c.wall()) < 5
 
 
 class _NoSleep:
@@ -51,6 +53,8 @@ def test_the_adapter_reads_the_host_clocks(monkeypatch):
     c = C.SystemClock()
     assert (c.wall(), c.monotonic()) == (1234.5, 77.0)
     assert c.now_utc().timestamp() == 1234.5 and c.now_utc().tzinfo is UTC
+    monkeypatch.setattr(time, "time_ns", lambda: 1_234_500_000_007)
+    assert c.wall_ns() == 1_234_500_000_007  # exact: a float of seconds would round the 7 ns
 
 
 def test_the_adapter_sleep_never_passes_a_negative_wait(monkeypatch):
@@ -76,3 +80,10 @@ def test_the_fake_refuses_to_run_backwards():
         c.advance(-1)
     c.sleep(-1)  # like the port: a negative wait waits not at all
     assert c.monotonic() == 1000.0 and c.wall() == 1_700_000_000.0
+
+
+def test_the_fake_wall_ns_follows_wall_time_only():
+    c = FakeClock(wall=100.0, mono=5.0)
+    assert c.wall_ns() == 100_000_000_000
+    c.jump_wall(0.5)
+    assert c.wall_ns() == 100_500_000_000

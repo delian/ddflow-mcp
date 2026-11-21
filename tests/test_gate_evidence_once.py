@@ -18,6 +18,8 @@ import pytest
 from ddflow.services import gates as G
 from ddflow.services.gates import runner as R
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 KEYS = ("output_digest", "output_bytes", "tail", "summary")
 
 

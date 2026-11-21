@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "model-resolve"
+why = "ddflow model had only show: the operator could not ask what a harness, a route and a model mean together without writing a template."
+effect = "ddflow model list [--family F] and ddflow model resolve --harness H --route R [--model M] print the model, family, window, max output, tool_call status, cost class, key variable name presence (never the value), the provider block shape and the source and date of each fact. Over MCP: the model_list and model_resolve actions of ddflow_hooks. Nothing changes unless you run them."
+impact = "additive"

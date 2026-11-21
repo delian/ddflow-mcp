@@ -14,7 +14,8 @@
 # builds. If that ever stops being true the build fails loudly at `pip install` rather
 # than producing a broken image, and the fix is `apk add --virtual .build gcc musl-dev`
 # around the install.
-FROM python:3.13-alpine
+FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+# Digest-pinned: the tag moves, the digest does not. Refresh deliberately (docker buildx imagetools inspect python:3.13-alpine).
 
 # git is not optional: it IS half of what ddflow does. `su-exec` is a 10 KB setuid
 # helper used by the entrypoint to drop to the mounted repository's owner; `tini` reaps

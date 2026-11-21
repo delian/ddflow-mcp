@@ -111,6 +111,13 @@ def inside(path: str, glob: str) -> bool:
     return match(path, glob, bare_any_depth=True)
 
 
+#: Bound of the pure-function memos below. A scheduling pass compares every ready item's globs
+#: with every other's (hundreds of thousands of pairs over a few thousand distinct globs), so
+#: the same pair recurs; a pair's answer depends on the two strings alone.
+_OVERLAP_CACHE = 1 << 17
+
+
+@functools.lru_cache(maxsize=_OVERLAP_CACHE)
 def _literal_prefix(pat: str) -> str:
     """``pat`` up to its first wildcard (``*``, ``?``, or `[`).
 
@@ -121,18 +128,23 @@ def _literal_prefix(pat: str) -> str:
     return pat[:cut]
 
 
+@functools.lru_cache(maxsize=_OVERLAP_CACHE)
 def overlap(a: str, b: str) -> bool:
     """Do two path patterns plausibly cover a common file?
 
-    Exact match, either pattern matching the other as a literal, or a shared literal
-    prefix. Deliberately approximate: computing true regular-language intersection of
-    two globs is both hard and beside the point, since the answer only decides whether
-    to re-order.
+    Exact match, or a shared literal prefix. Deliberately approximate: computing true
+    regular-language intersection of two globs is both hard and beside the point, since the
+    answer only decides whether to re-order.
+
+    One pattern matching the other as a literal (`fnmatch`) is not a separate case: a string
+    can only match a pattern that begins with the string's own text up to the pattern's first
+    wildcard, and that literal head contains no wildcard, so the string's literal prefix
+    starts with the pattern's. The prefix rule below already says yes to every such pair
+    (checked against the `fnmatch` form on 400,000 random pairs: `tests/test_glob_overlap_prefix.py`),
+    and an `fnmatch` per pair was most of the cost of `brief`'s decision and plan passes.
     """
     a, b = a.lstrip("/"), b.lstrip("/")  # a leading `/` anchors; it names no different file
     if a == b:
-        return True
-    if fnmatch(a, b) or fnmatch(b, a):
         return True
     pa = _literal_prefix(a)
     pb = _literal_prefix(b)

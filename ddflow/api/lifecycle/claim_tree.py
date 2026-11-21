@@ -153,3 +153,14 @@ def _rebasing(tree: Path) -> str:
         except OSError:
             continue  # this kind of rebase is not the one running
     return ""
+
+
+def _bring_local_files(repo: Path, cfg, wt: W.Worktree | None) -> None:
+    """`[worktree].local_files` into the tree a claim bound, however it was bound.
+
+    Not only `W.create`'s tree: an adopted harness tree and the item's own tree rebound
+    on a re-claim are checkouts too, missing the same git-ignored files (bug
+    B41902e229d). The copy never overwrites, so a second pass over a tree is harmless.
+    """
+    if wt is not None and not wt.local_files:
+        wt.local_files = W.copy_local_files(repo, wt.path, cfg.worktree.local_files)

@@ -53,3 +53,24 @@ redaction as every write.
 Who may: a person corrects anything. An agent corrects a record it authored and a record on an
 item it holds a lease on, without asking (audited); anything else needs the operator:
 `--approval request`, the person answers in chat, then re-run with the approval id.
+
+## Safeguards
+
+A safeguard is its own record kind (not a rule): a short control ddflow delivers at a door. Fields:
+`trigger` (session_start, claim, dispatch, pre_tool, pre_commit, merge or `gate:<id>`), `audience`
+(`agent:`, `role:`, `harness:`, `tier:`, `subagent:` entries; empty is everyone), `action` (inject,
+consult, require_ack, require_approval, cap, refuse), `params` (`key=value`), the subagent envelope
+(`envelope_allowed_tools`, `envelope_allowed_skills`, `envelope_write_globs`, `envelope_max_turns`,
+`envelope_max_tokens`, `envelope_max_spend`), `non_waivable` and `cites` (rule, decision and lesson ids).
+
+    ddflow record safeguard add no-push --set title="Never push" --set text="Do not push." --set trigger=claim --set action=inject
+    ddflow record safeguard list
+    ddflow record safeguard history no-push
+
+Over MCP it is the `ddflow_record` tool with `kind` safeguard: no tool of its own. The usual verbs
+(show, edit, remove, revise, supersede, merge, split) come from the record contract. A `refuse` or
+`cap` at a door that cannot say no (a session start, or a tool-call door on an agent whose hooks
+cannot deny) is stored with a `cannot enforce here` note in `enforce_note` and never treated as
+active there. An agent files only the actions in `[safeguards] agent_actions`; weakening one is
+held for the operator's `ack`. Knobs: `[safeguards] default_trigger`, `max_text_chars`,
+`door_max_chars`, `agent_actions`.

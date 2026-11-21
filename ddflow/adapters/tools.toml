@@ -19,7 +19,7 @@ argv = ["roborev"]
 # `roborev version`, not `--version`: v0.63 rejects the flag.
 version_argv = ["roborev", "version"]
 parser = "none"
-install = "cargo install roborev"
+install = "curl -fsSL https://roborev.io/install.sh | bash"
 
 [[tool]]
 id = "gitleaks"

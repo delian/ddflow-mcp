@@ -52,6 +52,17 @@ dependency-blocked items are a count unless `--blocked`.
 a crashed agent's work is reclaimable; `ddflow heartbeat <id>` renews one during long
 work. `ddflow release <id>` gives it up without completing.
 
+## Reading a failed ci run
+
+A ci run prints only the last `[ci].tail_chars` characters of its command's output, in a scratch
+tree that is deleted when it ends. `[ci].keep_log` (`off | failed | always`, default `failed`) keeps
+the WHOLE output, redacted and bounded by `[ci].log_max_bytes`, in
+`.ddflow/runs/<item>/ci-output-*.log`; the failure message says `ci: full output: <path>`, and
+`ddflow ci log [item]` (MCP: `ddflow_ci` with `action: "log"`) lists the newest.
+
+- file: `[ci]` `keep_log = "always"` in `.ddflow/config.toml`; CLI: `ddflow config --set ci.keep_log always`; MCP: `ddflow_configure`.
+- prompt: "keep the full output of every ci run" (sets `ci.keep_log`), "show me why T1's ci failed" (runs `ddflow ci log T1`, reads the file).
+
 ## Putting it down
 
 `ddflow complete <id>` is the gate. It refuses — exit 3 — and lists every unsatisfied

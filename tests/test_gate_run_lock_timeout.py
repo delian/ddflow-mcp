@@ -76,7 +76,7 @@ def test_recording_is_retried_until_the_lock_frees(monkeypatch):
             raise TimeoutError("still locked")
 
     monkeypatch.setattr(_run.R, "record_measured", flaky)
-    monkeypatch.setattr(_run.time, "sleep", lambda s: None)
+    monkeypatch.setattr(_run.CLOCK, "sleep", lambda s: None)
 
     recorded = _run._record_unavailable_reliably(None, None, None, None, "ci", "r", {}, {}, False)
     assert recorded is True
@@ -88,7 +88,7 @@ def test_recording_gives_up_cleanly_after_the_retries(monkeypatch):
         raise TimeoutError("still locked")
 
     monkeypatch.setattr(_run.R, "record_measured", always_locked)
-    monkeypatch.setattr(_run.time, "sleep", lambda s: None)
+    monkeypatch.setattr(_run.CLOCK, "sleep", lambda s: None)
 
     assert (
         _run._record_unavailable_reliably(None, None, None, None, "ci", "r", {}, {}, False) is False

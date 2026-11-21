@@ -48,6 +48,15 @@ COMMANDS: tuple[Command, ...] = (
             "view=suitewaste: why whole-suite runs happen (first run on a code tree, reruns on an "
             "equal tree, after a baseline-red verdict, unplaced) with runs, suite and queue minutes "
             "and the avoidable share. "
+            "view=killed: gate runs and reviews cut off by a signal (SIGTERM/SIGHUP/SIGINT or a "
+            "command killed by one), grouped by the sender's process name and by gate, with the "
+            "hours of work lost; kills recorded before sender facts are counted as unknown, never "
+            "dropped ([gates].record_kill_facts). Use since to bound the window. "
+            "view=contention: lease refusals (a claim, or a commit of a wider glob set) grouped by "
+            "the contended glob and the refusing kind, plus the split/hot-file research trigger: a "
+            "(glob, kind) signature past [metrics].contention_threshold files a DX-split-hot-file "
+            "research task after its backoff window ([metrics].contention_backoff_min_s .. _max_s); "
+            "--trigger file the tasks due. "
             "A figure under [metrics].min_samples is n/a, never 0; exit 2 = not enough data."
         ),
         call=lambda repo, a, agent: _api().run_metrics(
@@ -57,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
             phase=a.get("phase") or "",
             since=a.get("since") or "",
             group_by=a.get("group_by") or "",
+            trigger=a.get("trigger") or False,
             agent=agent,
         ),
         payload=("view", "now", "phase", "since", "metrics", "text"),
@@ -64,8 +74,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste.",
-                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch or suitewaste",
+                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention.",
+                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention",
                 positional=True,
                 nargs="?",
                 choices=VIEWS,
@@ -96,6 +106,13 @@ COMMANDS: tuple[Command, ...] = (
                 help="Group the outcome rates by gate (default), reviewer, agent, kind or phase; with stages: phase, kind, size or agent.",
                 cli_help="group outcome rates by gate (default), reviewer, agent, kind or phase; stages: phase, kind, size, agent",
                 default="",
+            ),
+            Param(
+                "trigger",
+                type="boolean",
+                help="With view=contention: file the DX-split-hot-file research task for each signature due, instead of only naming it (deterministic ids file nothing twice).",
+                cli_help="with contention: file the research task for each due signature",
+                default=None,
             ),
         ),
     ),
