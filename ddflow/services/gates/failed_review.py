@@ -13,6 +13,7 @@ from ...core import blobref as B
 from ...core.model import State
 from .. import logblobs as LB
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
+from .rounds import rounds_used
 
 #: How a blocker of `failed_review_blockers` begins; `complete` never lifts these with
 #: `--force` (decision D-failed-review-gate): only the operator's `gate skip --reason` does.
@@ -96,6 +97,34 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     )
 
 
+def retriage_settles_hint(it, cfg: Config, gate: str) -> str:
+    """What settles a FAILED review gate whose every finding already has a verdict while its
+    round budget is spent, or "" (bug B8243ea43e2).
+
+    A round past the cap (a forced one) that re-raises findings already triaged by digest
+    leaves the gate failed with nothing untriaged, so no triage ran after it and nothing
+    settled it. Only another `--force` round (an operator approval) was ever named, though a
+    triage of any one finding settles the gate from the recorded verdicts (passed on
+    refutation, or findings fixed; a stale tree or an unfinished finding still holds it, and
+    the triage says so). The hint never settles anything itself."""
+    from .outcomes import triage_counts  # lazy: outcomes imports us back
+
+    cap = cfg.review.max_rounds
+    if it.gate_outcome(gate) != "failed" or cap <= 0:
+        return ""
+    counts = triage_counts(it, gate)
+    if not counts or counts["untriaged"] or counts.get("unavailable"):
+        return ""
+    if (used := rounds_used(it, gate)) < cap:
+        return ""
+    return (
+        f"every finding of {gate} already has a verdict and its review budget is spent "
+        f"({used} of {cap} rounds), so no further round is needed: re-state one verdict "
+        f"(`ddflow review triage {it.id} --gate {gate} --finding 1 --refuted|--confirmed "
+        '--probe "..."`) and the gate settles from the verdicts on record'
+    )
+
+
 def failed_review_blockers(
     state: State,
     cfg: Config,
@@ -107,13 +136,16 @@ def failed_review_blockers(
     it = state.items.get(item_id)
     if it is None:
         return []
-    rows = []
+    rows: list[str] = []
+    notes: list[str] = []
     for g in pipeline_for(it, cfg):
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
         if why := unresolved_review_failure(it, g):
             rows.append(f"{g} ({why})")
+            if hint := retriage_settles_hint(it, cfg, g):
+                notes.append(hint)
     if not rows:
         return []
     # The re-run a refusal names must be one that actually works (B-merge-refusal-says-delta-
@@ -129,6 +161,7 @@ def failed_review_blockers(
     return [
         FAILED_REVIEW_BLOCKER
         + "; ".join(rows)
+        + ("".join(f". Note: {n}" for n in notes) if notes else "")
         + f". Fix, then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
         f"(always allowed) and, if the code changed, re-review with `ddflow review {item_id} "
         f'--gate <gate> --force --reason "..."`{fix_hint}, or the OPERATOR records the reason '

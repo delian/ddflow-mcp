@@ -17,9 +17,10 @@ from ...services import gates as GD
 from ...services import identity as ID
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
+from ...services.gates.failed_review import retriage_settles_hint
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
-from .._base import _load
+from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
 from .delta import _DELTA_CUT_HOW
 from .findings import (
@@ -346,7 +347,19 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         )
     say(f"\nrecorded {item}.{gate} = {outcome} (reviewer {named.reviewer}, family {named.family})")
     _say_triage_scope(say, results, named)
+    if outcome == "failed":
+        _say_retriage_settles(repo, log, item, gate, say)
     return outcome
+
+
+def _say_retriage_settles(repo: Path, log, item: str, gate: str, say) -> None:
+    """After a failed round: when every finding it raised already has a verdict (triage
+    carries over by digest) and the budget is spent, say that a re-triage settles the gate,
+    so the next step is not another forced round (bug B8243ea43e2)."""
+    _log, cfg, st = _load_fresh(repo, log.agent_id)
+    it = st.items.get(item)
+    if it is not None and (hint := retriage_settles_hint(it, cfg, gate)):
+        say(f"→ {hint}")
 
 
 def _name_the_item(
