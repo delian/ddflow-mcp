@@ -18,6 +18,7 @@ from ...core.model import DONE, REVIEW, Item, Lease, State
 from ...infra import worktree as W
 from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
+from .. import branchsync as BS
 from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
@@ -484,6 +485,15 @@ def _note_stale_backlog(rec: Recovery, repo, wt, base, cfg) -> None:
         rec.code_behind = rep.code_behind
 
 
+def _note_merge_back(rec: Recovery, repo, wt, base, cfg) -> None:
+    """Fill ``rec.merge_back`` (B909a5afe72) for a tree that holds ONLY committed work: the
+    resume-vs-restart verdict of folding the base back in, so the parked branch is resumed,
+    restarted or abandoned on an answer. A dirty tree is not asked: the verdict reads refs, so
+    it says nothing about uncommitted files, and that tree is salvaged by hand anyway."""
+    if rec.unmerged_commits > 0 and rec.dirty_files == 0:
+        rec.merge_back = BS.merge_back(repo, wt, base, timeout_s=cfg.locks.probe_timeout_s).verdict
+
+
 def _measure(
     rec: Recovery,
     repo: Path,
@@ -537,7 +547,10 @@ def _measure(
         # drift measurement costs ~3 git processes per tree, which a read-only view
         # (`status`, `brief`) must not pay for every stale lease it lists.
         _note_stale_backlog(rec, repo, wt, base, cfg)
+        _note_merge_back(rec, repo, wt, base, cfg)
     rec.advice = _measured_advice(rec, base, wt, held)
+    if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
+        rec.advice += f" ({note})"
     _note_stale_base_ref(rec)
 
 
