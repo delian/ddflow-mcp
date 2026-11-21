@@ -97,6 +97,8 @@ ALLOWED = [
     "ls tests | xargs -r -n 1 pytest -q",
     "pytest ../tests/test_a.py",
     "pytest ...",
+    "pytest ./...",
+    "pytest ././...",
     "pytest $(pwd)/tests/test_a.py",
 ]
 
