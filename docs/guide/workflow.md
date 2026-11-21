@@ -1245,7 +1245,11 @@ part that matters.
   under the item in `ddflow brief`. Record the reason with
   `ddflow gate skip <id> docs --reason "..."` (or `gate record <id> docs --outcome
   passed --evidence "<section>"`). `[enforce] readme_with_code` picks the severity:
-  `warn` (default), `block` (refuses `complete`) or `off`. Test files (`tests/`,
+  `warn` (default), `block` (refuses `complete`) or `off`.
+  The note names the item and why it fired (a changed path matches `readme_code_globs` and
+  no `readme_files` moved). Code that is no user-visible surface, such as an internal module,
+  is quieted by narrowing `readme_code_globs` (`ddflow config --set enforce.readme_code_globs
+  ...`), by `ddflow gate skip <id> docs --reason ...` for one task, or by `off`. Test files (`tests/`,
   `test_*`, `*_test.*`, `*.test.*`, `*_spec.*`), documentation (`docs/`,
   `.md`/`.rst`/`.adoc`/`.txt`) and ddflow's own event-log commits (`.ddflow/**`) are never
   reported; when git cannot say what the task changed, `complete` says the check could not

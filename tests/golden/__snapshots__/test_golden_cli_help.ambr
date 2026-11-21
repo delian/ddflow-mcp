@@ -707,6 +707,16 @@
     --timeout TIMEOUT     run: seconds this run may take instead of [ci].timeout_s (at most
                           [gates].max_run_timeout_s)
   
+  Taking the WHOLE suite instead of the tests a change reaches (the default,
+  [ci].tests_scope = selected), safest first:
+    ddflow ci run --ref <item> --full   this run only; records the item's ci gate
+    ddflow config ci.tests_scope full   every item's ci, until set back (add the local layer for this machine only)
+    DDFLOW_CI_TESTS_SCOPE=full ddflow   the same knob for one process; the variable is
+                                        inherited by the tests the suite runs and fails
+                                        those that expect the default: never export it
+  `ddflow gate run <id> ci` has no per-run flag: use the first line.
+  See docs/guide/contributing.md, 'Running the whole suite in ci'.
+  
   '''
 # ---
 # name: test_help[ddflow claim]
@@ -1293,6 +1303,10 @@
     --rerun-failed     when the gate fails, run ONLY the failed tests once more and record both
                        outcomes (the gate stays failed; a test that passes alone goes to the flake
                        log)
+  
+  The ci gate takes the tests a change reaches; this command has no per-run flag for the
+  whole suite. `ddflow ci run --ref <id> --full` runs it and records the same gate: see
+  `ddflow ci --help` and docs/guide/contributing.md, 'Running the whole suite in ci'.
   
   '''
 # ---

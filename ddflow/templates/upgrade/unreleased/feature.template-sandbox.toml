@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "template-sandbox"
+why = "A prompt or template can come from a cloned repository, an org layer or an imported pack, and rendered in a plain Jinja environment, so {{ cycler.__init__.__globals__.os.getpid() }} ran code with the user's rights (bug B7c5f77dd3e)."
+effect = "Every template renders in Jinja's immutable sandbox with an allow-list of callables: private and dunder attributes, functions or methods of objects a caller passed in, and list or dict mutation are refused with a TemplateError naming the template, the line and the expression. The shipped templates and ordinary loops, filters, macros and string methods are unchanged. A project prompt that reached for a dunder or called a caller object now fails to render until it is rewritten with filters (see docs/guide/security.md)."
+impact = "breaking"
