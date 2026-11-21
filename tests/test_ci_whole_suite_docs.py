@@ -22,6 +22,16 @@ def test_the_ci_help_lists_the_three_ways_and_the_safe_one(repo):
     assert "inherited by the tests" in text
 
 
+def test_ci_run_and_gate_run_help_point_to_the_whole_suite_route(repo):
+    code, out, err = run_cli(repo, "ci", "run", "--help")
+    assert code == 0 and "ddflow ci run --ref <item> --full" in " ".join((out + err).split())
+    code, out, err = run_cli(repo, "gate", "run", "--help")
+    text = " ".join((out + err).split())
+    assert code == 0
+    assert "ddflow ci run --ref <id> --full" in text
+    assert "Running the whole suite in ci" in text
+
+
 def test_the_guide_has_the_whole_suite_ci_section():
     text = " ".join((ROOT / "docs" / "guide" / "contributing.md").read_text("utf-8").split())
     assert "Running the whole suite in ci" in text

@@ -694,7 +694,7 @@ yourself there are three ways, safest first:
 |---|---|---|
 | `ddflow ci run --ref <item> --full [--timeout N]` | this one run | records the item's `ci` gate like `gate run <id> ci` does; changes nothing else. **Use this.** |
 | `ddflow config ci.tests_scope full` (`--local`: this machine only) | every item's ci, until set back | the project-wide switch; the unit_tests gate has its own, `gates.unit_tests_scope` |
-| `DDFLOW_CI_TESTS_SCOPE=full ddflow ...` | the one process | the same knob through the environment. The variable is **inherited by every process that run starts, the tests included**, and tests that expect the default scope then fail (33 test ids in one run); put it in front of one command, never `export` it, and prefer the first way |
+| `DDFLOW_CI_TESTS_SCOPE=full ddflow ...` | the one process | the same knob through the environment. The variable is **inherited by every process that run starts, the tests included**, and tests that expect the default scope then fail; put it in front of one command, never `export` it, and prefer the first way |
 
 `ddflow gate run <id> ci` has no per-run flag, so for that gate the knob or the variable is the
 only route; `ddflow ci run --ref <item> --full` gives the same record without either.
