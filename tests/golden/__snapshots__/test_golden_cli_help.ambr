@@ -1565,7 +1565,7 @@
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
                 import, lanes, manual, mcp, memory, metrics, onboard, parallel, recovery, tasks,
-                update, upgrade, verify, viewers, workflow. Omit for the overview.
+                tokens, update, upgrade, verify, viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
