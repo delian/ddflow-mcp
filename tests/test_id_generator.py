@@ -21,6 +21,8 @@ from ddflow.core import ids
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parents[1]
 HEX = "[0-9a-f]{10}"
 

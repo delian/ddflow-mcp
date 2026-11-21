@@ -22,6 +22,7 @@ more in bookkeeping than it buys.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 
 from .events import (
@@ -36,6 +37,7 @@ from .events import (
     changelog_of,
     version_key,
 )
+from .gcpause import paused
 from .handlers._common import (
     _item,
 )
@@ -249,19 +251,30 @@ def _problem(st: State, ev: Event, exc: Exception) -> None:
     )
 
 
+def _gc_paused(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with paused():
+            return fn(*args, **kwargs)
+
+    return inner
+
+
 def _notify(observe: Callable[[State, Event], None] | None, st: State, ev: Event | None) -> None:
     """Hand `fold`'s observer the state after `ev` (nothing before the first event)."""
     if observe is not None and ev is not None:
         observe(st, ev)
 
 
+@_gc_paused
 def fold(
     events: list[Event],
     *,
     strict: bool = True,
     observe: Callable[[State, Event], None] | None = None,
 ) -> State:
-    """Replay events into state. Pure; no I/O; deterministic.
+    """Replay events into state. Pure; no I/O; deterministic. The cyclic collector is paused
+    while it runs (`gcpause`): a fold builds millions of long-lived objects and drops none.
 
     Each event is first brought to the current shape of its kind (`upcasters.upcast`).
 

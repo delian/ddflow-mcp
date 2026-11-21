@@ -37,6 +37,7 @@ from ..core import leasewait as LW
 from ..core.progress import loops as LPS
 from ..infra import harness_identity as HI
 from ..infra import worktree as W
+from ..infra.gitbatch import RepoFacts
 from ..infra.log import EventLog
 from . import autoorder as AOS
 from . import gates as G
@@ -329,6 +330,7 @@ def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> lis
     nothing) is owed. PROPOSE only — never landed here. A holder whose process is provably
     alive (the lapsed_alive case) is NOT "finished, forgotten"; it is that finding's."""
     check = alive or (lambda who: HI.liveness(repo, who))
+    facts = RepoFacts(repo)  # the base and every branch's lead, asked of git ONCE
     out: list[H.Ready] = []
     for i, it in st.items.items():
         if it.removed or it.terminal or not it.branch:
@@ -337,7 +339,7 @@ def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> lis
             continue  # still working it, or its holder is alive: not "finished, forgotten"
         if it.gate_outcome("merge") == "passed":
             continue  # already merged: the landed case, not the ready-to-land one
-        ahead = _ahead(repo, _base(cfg, repo), it.branch)
+        ahead = facts.branch_ahead(it.branch, facts.base(cfg.worktree.base_ref))
         if ahead <= 0:
             continue
         missing = _owed_gates(it, cfg)
