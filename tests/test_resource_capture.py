@@ -73,7 +73,10 @@ def test_measure_prefers_wait4_then_delta_then_unavailable(monkeypatch):
 
 @posix_only
 def test_real_child_that_allocates_and_burns_cpu_is_measured():
-    r = P.run_shell(f"{_PY} -c '{_BURN}'", timeout_s=60)
+    # Sized past this process's own peak: a number at or below what a spawn inherits is
+    # unknown by design, and a suite worker's peak is far above a fixed 150 MB.
+    burn = _BURN.replace("150 * 1024 * 1024", f"({_self_peak_kb() // 1024} + 150) * 1024 * 1024")
+    r = P.run_shell(f"{_PY} -c '{burn}'", timeout_s=60)
     assert r.ok, r.err
     res = r.resources
     assert res is not None and res.source == "wait4"
@@ -136,32 +139,28 @@ def test_a_cheap_command_in_a_big_process_is_unknown_not_the_parents_peak():
 
 
 @posix_only
-def test_a_child_that_allocates_after_the_parent_freed_its_peak_keeps_its_own_peak():
-    """B37281998f7-ci: fork folds the RESIDENT set, not the peak, into a child's ``ru_maxrss``.
-    Where the parent touched memory earlier and then freed it, its peak stays raised but the
-    resident set drops, so a child that then allocates above the resident set must keep its own
-    peak; comparing against the peak over-masks it to None (the full-suite worker's peak exceeds
-    its resident set, the shape of this file's inside-ci flake)."""
-    if sys.platform != "linux":
-        pytest.skip("the resident set is read from /proc/self/statm, Linux only")
+def test_a_cheap_command_after_the_parent_freed_its_peak_is_still_unknown():
+    """A vfork/posix_spawn child shares the parent's address space and the kernel folds the
+    parent's whole PEAK into its ``ru_maxrss`` at exec, not the resident set. A worker that
+    held 300 MB and freed it would report that 300 MB for `true` (a false number; it showed
+    as 1.8 GB for every cheap command in the full-suite pytest worker)."""
     held = _touch(300)
     assert _self_peak_kb() >= 250 * 1024, "premise: the parent's own peak really is raised"
-    del held  # resident set drops to the interpreter's working set; the peak is monotonic
-    # The discriminator: the child allocates THIS process's resident set plus 150 MB of its
-    # own, which sits ABOVE the inherited mark but BELOW the still-raised peak. Only a mark
-    # caught by the resident set keeps it; the peak over-masks it to None (the bug): the child's
-    # own number above the resident set is above the resident set for ANY worker, not an absolute cap.
-    resident_mb = R.self_rss_kb() // 1024
-    line = (
-        f"{_PY} -c 'b = bytearray({resident_mb + 150} * 1024 * 1024)\n"
-        "for i in range(0, len(b), 4096): b[i] = 1'"
-    )
-    r = P.run_shell(line, timeout_s=60)
-    assert r.ok, r.err
-    res = r.resources
+    del held  # the resident set drops; the peak is monotonic
+    cheap = P.run_shell("true", timeout_s=20).resources
+    assert cheap.source == "wait4"
+    assert cheap.maxrss_kb is None, "the inherited peak is unknown, never the command's own"
+
+
+@posix_only
+def test_a_child_that_allocates_above_the_parents_peak_keeps_its_own_peak():
+    """Only a number above everything the spawn can inherit (the resident set and the peak)
+    is the child's own; it is reported, never masked."""
+    held = _touch(100)
+    del held
+    res = P.run_shell(_burn_beyond_this_process(150), timeout_s=60).resources
     assert res is not None and res.source == "wait4"
-    # The child's own 150 MB above the inherited resident mark: reported, never None.
-    assert res.maxrss_kb is not None and res.maxrss_kb >= 130 * 1024
+    assert res.maxrss_kb is not None and res.maxrss_kb >= _self_peak_kb() + 100 * 1024
 
 
 @posix_only

@@ -53,7 +53,7 @@ write `.ddflow/local/worker-mcp-<lane>.json` for each; start that lane with `--m
 
 `tools/list` is paid for on every session, so the tools a daily loop never reaches (the knob
 `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths,
-archdeps, constellation, watch, render, correct) are left out of the flat `all` tier, and their optional arguments out of their family's schema.
+archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff) are left out of the flat `all` tier, and their optional arguments out of their family's schema.
 Nothing is removed: each is still callable by its own name and by its family action
 (`ddflow_view` with `action=perf`), and `[mcp].tools = full` lists them flat. To change the set, say it
 to the agent ("treat ddflow_wait as a rarely used tool", "list every tool, none rare") and it runs

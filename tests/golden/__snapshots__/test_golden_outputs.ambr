@@ -1182,10 +1182,10 @@
           (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap
           (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit
           (`KillMode=control-group`, `systemctl --user stop`), which reaches children
-          that left the process group -- and falls back to the process-group watcher
-          where it is not. required refuses the run (never runs uncontained) rather
-          than fall back. off is the watcher alone. The scope's unit name is recorded
-          in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
+          that left the process group -- and otherwise runs under the process-group
+          watcher alone. required refuses the run (never runs uncontained) rather than
+          fall back. off is the watcher alone. The scope's unit name is recorded in
+          the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a
           scope that outlived its run. Never kills a live owner's suite: the scope's
           RuntimeMax is the run's own budget, and a stop is only issued by the run
           that owns it. An unrecognised value in a config file is warned about,
@@ -1193,6 +1193,20 @@
           when available, never an unavailable run for its absence); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      ci.covering_run_max = 20   [default]
+          How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
+          run <merged item> unit_tests` examines (newest first) for one that settles
+          the merged item without another suite (default 20, at most 500; 0 = never:
+          every merged item runs its own). A run covers a merged item when ddflow can
+          verify it from the log and git, never on an agent's word: its outcome is
+          passed, `gate run` measured it (the command digest is recorded and equals
+          this gate's command), it took the whole suite (`scope` full), exited 0,
+          printed a pytest summary with passes and no failure, ran on a clean tree,
+          and the item's merged commit is an ancestor of that tree's commit. The pass
+          is recorded with scope `covered` and names the run (`covered_by`,
+          `covering_item`, `covering_tree_sha`, `covering_output_digest`,
+          `merged_sha`). A run that fails any check covers nothing and the gate runs
+          as before.
       ci.always_tests = ['tests/test_constants_ratchet.py', 'tests/test_layering*.py', 'tests/golden/**', 'tests/test_uc_surf_setup_ops_transcript.py', 'tests/test_uc_surf_loop_transcript.py', 'tests/test_readme_*.py', 'tests/test_mcp_tool_budget.py', 'tests/test_mcp_parity.py']   [default]
           Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for
           EVERY item in addition to the tests its change reaches, plus any test file
@@ -1309,6 +1323,27 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      dispatch.nudge = False   [default]
+          Turn the dispatch hint on (default off). When on, the SessionStart and
+          UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
+          what could start now and show the session one short line, `N slots free;
+          start: A, B`, only when a slot is free AND an item is ready AND the line
+          changed since it was last shown. It starts nothing: the session spawns the
+          agents with its own tools. It never nags when nothing is startable, honours
+          `schedule` caps and reserved slots (the plan already does), and a failure
+          inside it is swallowed. Set it per project in .ddflow/config.toml, per
+          machine in .ddflow/local/config.toml, or with `ddflow config --set
+          dispatch.nudge=true`.
+      dispatch.nudge_cooldown_s = 1200   [default]
+          Seconds a CHANGED hint waits after the last one shown before it is shown
+          (default 1200, 20 minutes). An unchanged hint is never repeated, whatever
+          this says; 0 shows every change at once.
+      dispatch.nudge_max_chars = 400   [default]
+          Longest hint in characters (default 400, about 100 tokens); a longer line is
+          cut with an ellipsis so the hint can never crowd the session's context.
+      dispatch.nudge_max_items = 5   [default]
+          Most item ids the hint names (default 5); the rest are counted as `(+N
+          more)`. The hint also never names more ids than there are free slots.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -1939,15 +1974,17 @@
           `ddflow gate run <id> <gate>` and record the honest outcome); the follow-up
           is the log entry, the reminder and the effort to re-run the gate -- not to
           repair the gate-check code nor to redo the item's payload. It is dropped
-          when the item is abandoned, and settles when the item completes or the gate
-          is re-recorded non-skipped. `warn` reports the follow-up in the skip output
-          and files nothing; `off` does neither. A skip today records nothing extra:
-          only `auto` adds the follow-up. An unrecognised value in a config file is
-          warned about, reported by `doctor` and falls back to 'auto', the strictest
-          (always files the follow-up, so a skipped gate is never forgotten); `config
-          --set`, `ddflow_configure` and the environment refuse it, and so does
-          loading ddflow's own source tree, where the file and the code are one
-          commit.
+          when the item is abandoned, and settles when the gate is re-recorded non-
+          skipped; when the item completes it settles too, except the follow-up of a
+          REQUIRED gate still skipped, which outlives the completion as the item's
+          open skip debt until the gate is re-recorded non-skipped or the follow-up is
+          abandoned (waived). `warn` reports the follow-up in the skip output and
+          files nothing; `off` does neither. A skip today records nothing extra: only
+          `auto` adds the follow-up. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'auto', the strictest (always
+          files the follow-up, so a skipped gate is never forgotten); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       gates.require_outcome = True   [default]
           Every gate in the pipeline must carry SOME recorded outcome before an item
           completes — passed, failed, unavailable, partial, or an explicit `gate skip
@@ -3482,7 +3519,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -3491,10 +3528,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct: one
-          MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool
-          you use daily belongs out of the list. Read once at server start, like
-          `tools`.
+          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
+          spawn, checkpoint, submodules, handoff: one MCP call of 5,826 in 1,335
+          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
+          the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>

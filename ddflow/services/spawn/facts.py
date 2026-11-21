@@ -15,7 +15,7 @@ from typing import Any
 
 from ...adapters.toml import DEFAULT as TOML
 from ...infra import paths
-from .. import harnessreg
+from .. import harnessreg, harnessv2
 
 DATA = "spawn_facts.toml"
 #: The placeholders an argv template may carry; every other word is literal.
@@ -51,6 +51,8 @@ class Facts:
     permission_notes: dict[str, str] = field(default_factory=dict)
     native: Native | None = None
     unverified: tuple[str, ...] = ()
+    #: The descriptor's typed `[spawn]` section with the config overrides laid over it.
+    spawn: harnessv2.Spawn | None = None
 
 
 @cache
@@ -111,13 +113,88 @@ def _descriptor_permissions(h: Any) -> dict[str, tuple[str, ...]]:
     return {pid: tuple(shlex.split(flags)) for pid, flags in profiles.items()}
 
 
-def _from_descriptor(h: Any) -> Facts | None:
-    """A descriptor's `[headless]` facts, topped up from the table where it has no field."""
-    hl = h.headless
-    if hl is None or hl.none or not hl.argv:
+def _unset(value: str | None) -> bool:
+    return value is None or value == "unknown"
+
+
+def _native_of(
+    h: Any, spawn: harnessv2.Spawn | None, tab: Native | None, over: dict[str, str] | None = None
+) -> Native | None:
+    """The native call: the descriptor's `[spawn] native.tool` wins; `none` (or `none = true` for
+    the whole section) documents that the native route is not provided (no native call, not even
+    the table's top-up); a key left out (`None`) or `unknown` tops up from the table. Its status
+    and source follow the winner: a tool given by an override is `unverified` and says so, never
+    the provenance the descriptor recorded for the value it replaced."""
+    if spawn is not None and spawn.none:
         return None
+    tool = spawn.get("native.tool") if spawn else None
+    if tool == "none":
+        return None
+    if _unset(tool):
+        return tab
+    if tab is not None and tab.tool == tool:
+        return tab
+    if over and "native.tool" in over:
+        status, source = "unverified", f"override of {h.id} [spawn] native.tool"
+    else:
+        got = h.facts.get("spawn.native.tool", {})
+        status, source = got.get("s", "unverified"), got.get("src", f"descriptor {h.id} [spawn]")
+    args = tab.arguments if tab else {}
+    return Native(tool=str(tool), arguments=dict(args), status=status, source=source)
+
+
+def _native_only(
+    h: Any, spawn: harnessv2.Spawn, tab: Facts, none: bool, over: dict[str, str] | None = None
+) -> Facts:
+    """Facts for a descriptor with no `[headless]` process route. ``none`` is the descriptor
+    documenting the process route as not provided (no table top-up); an absent `[headless]`
+    tops up the table's process fields, as the `[headless]` path does."""
+    return Facts(
+        harness=h.id,
+        binary="" if none else tab.binary,
+        argv=() if none else tuple(tab.argv),
+        status="" if none else tab.status,
+        source=f"descriptor {h.id} [headless] none" if none else tab.source,
+        where="descriptor",
+        model_flag="" if none else tab.model_flag,
+        model_format="" if none else tab.model_format,
+        effort_flag="" if none else tab.effort_flag,
+        effort_values=() if none else tab.effort_values,
+        budget_flag="" if none else tab.budget_flag,
+        cwd_flag="" if none else tab.cwd_flag,
+        permissions={} if none else dict(tab.permissions),
+        permission_notes={} if none else dict(tab.permission_notes),
+        native=_native_of(h, spawn, tab.native, over),
+        unverified=() if none else tuple(tab.unverified),
+        spawn=spawn,
+    )
+
+
+def _no_process_route(
+    h: Any, spawn: harnessv2.Spawn | None, tab: Facts, over: dict[str, str]
+) -> Facts | None:
+    """Facts of a descriptor with no `[headless]` argv, or ``None`` when it has nothing to say.
+
+    `[spawn] none = true` alone says nothing about the process route (the table may answer);
+    with `[headless] none = true` too both routes are documented absent: no table top-up."""
+    headless_none = h.headless is not None and h.headless.none
+    if spawn is None or (spawn.none and not headless_none):
+        return None
+    return _native_only(h, spawn, tab, headless_none, over)
+
+
+def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None:
+    """A descriptor's `[headless]` facts, topped up from the table where it has no field.
+
+    A harness with no `[headless]` argv still contributes its typed `[spawn]` section (the
+    native call): the process route is absent, the native route still reads `[spawn]`."""
+    over = over or {}
+    hl = h.headless
     raw = _table().get(h.id)
     tab = _from_table(h.id, raw) if raw else _NONE
+    spawn = harnessv2.with_spawn_overrides(getattr(h, "spawn", None), over)
+    if hl is None or hl.none or not hl.argv:
+        return _no_process_route(h, spawn, tab, over)
     got = h.facts.get("headless.argv", {})
     stream = hl.output_format.startswith("stream")
     unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)
@@ -143,8 +220,9 @@ def _from_descriptor(h: Any) -> Facts | None:
         cwd_flag=tab.cwd_flag,
         permissions=_descriptor_permissions(h) or dict(tab.permissions),
         permission_notes=dict(tab.permission_notes),
-        native=tab.native,
+        native=_native_of(h, spawn, tab.native, over),
         unverified=(*tab.unverified, *no_budget, *table_status, *((note,) if stream else ())),
+        spawn=spawn,
     )
 
 
@@ -153,10 +231,14 @@ def known(harness: str) -> bool:
     return harnessreg.get(harness) is not None or harness in _table()
 
 
-def load(harness: str) -> Facts | None:
-    """The facts for starting ``harness`` as a worker, or ``None`` (a plain manual brief)."""
+def load(harness: str, overrides: tuple[str, ...] = ()) -> Facts | None:
+    """The facts for starting ``harness`` as a worker, or ``None`` (a plain manual brief).
+
+    ``overrides`` are `harness.route.key=value` entries (the config knob is P-spawn.descriptor-config):
+    every `[spawn]` value of the descriptor may be replaced, and an invalid one is refused."""
+    over = harnessv2.parse_spawn_overrides(overrides).get(harness, {})
     h = harnessreg.get(harness)
-    if h is not None and (got := _from_descriptor(h)) is not None:
+    if h is not None and (got := _from_descriptor(h, over)) is not None:
         return got
     raw = _table().get(harness)
     return _from_table(harness, raw) if raw else None

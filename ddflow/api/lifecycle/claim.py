@@ -18,6 +18,7 @@ from ...core.model import REVIEW, fold
 from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
+from ...services import branchsync as BS
 from ...services import choices as CHO
 from ...services import claimguards as GD
 from ...services import leases as L
@@ -34,7 +35,7 @@ from ...services.leaseclock import localize
 from .._base import _load
 from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
-from ._claim_helpers import _apply_port, _bind_tree, _Bound
+from ._claim_helpers import _apply_port, _bind_tree, _Bound, _undo_claim
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
 from .claim_submodules import _claim_warnings, _tree_check
@@ -329,7 +330,13 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     CHO.adopt_defaults(log, cfg, ["model", "integration"])
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
-    out = _claimed(cfg, st, item, lz, bound, port, target_item, called_from or repo, broke)
+    # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
+    # holds, is kept): fold this back into the answer as the `merge_back` verdict, so the
+    # resuming lane decides resume-vs-restart on an answer, not judgement (B909a5afe72).
+    merge_back = _resume_merge_back(repo, cfg, wt, bound)
+    out = _claimed(
+        cfg, st, item, lz, bound, port, target_item, called_from or repo, broke, merge_back
+    )
     # The reader of a bug's fix task starts from how the bug was seen: the repro bundle goes
     # into the claim's guidance HERE (one surface for every reader), not in a surface hook --
     # so MCP and `--json` claims lead with it too, not just the CLI (DX-bug-repro-gate-and-mcp).
@@ -370,7 +377,32 @@ def _paused_fields(it) -> dict[str, Any]:
     return {"paused": {**p, "note": note}}
 
 
-def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, broke) -> O.Outcome:
+def _resume_merge_back(repo: Path, cfg, wt, bound: _Bound) -> str:
+    """The `merge_back` verdict for a REBOUND or ADOPTED tree (the resume path), "" elsewhere.
+
+    That tree's branch, and whatever committed work it still holds, is kept on the claim, so
+    folding the base back into it only succeeds when the base merges cleanly: the verdict
+    (`up_to_date` | `superseded` | `clean` | `conflicts:<n>` | `unavailable`) lets the
+    resuming lane decide resume-vs-restart on an answer, not judgement (B909a5afe72)."""
+    if wt is None or not (bound.rebound or bound.was_adopted):
+        return ""
+    return BS.merge_back(
+        repo, Path(wt.path), wt.base or W.default_branch(repo), timeout_s=cfg.locks.probe_timeout_s
+    ).verdict
+
+
+def _claimed(
+    cfg,
+    st,
+    item,
+    lz,
+    bound: _Bound,
+    port,
+    target_item,
+    stands: Path,
+    broke,
+    merge_back: str = "",
+) -> O.Outcome:
     """The success answer of a claim: the lease, the tree and what governs the item."""
     wt = bound.wt
     guidance = GI.for_work(
@@ -385,6 +417,7 @@ def _claimed(cfg, st, item, lz, bound: _Bound, port, target_item, stands: Path, 
         "item.claimed",
         # Only when something governs the item: the key is absent otherwise, as it always was.
         **({"guidance": guidance} if guidance else {}),
+        **({"merge_back": merge_back} if merge_back else {}),
         port=port,
         port_advice=TB.with_advice(PT.advice(port, item) if port else "", wt),
         item=item,

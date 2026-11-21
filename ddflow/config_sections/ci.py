@@ -131,12 +131,17 @@ class CiConfig:
     )
     suite_scope: str = knob(
         "auto",
-        doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and falls back to the process-group watcher where it is not. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
+        doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and otherwise runs under the process-group watcher alone. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",
         choices=CI_SUITE_SCOPES,
         strictest=(
             "auto",
             "systemd scope when available, never an unavailable run for its absence",
         ),
+    )
+    covering_run_max: int = knob(
+        20,
+        doc="How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate run <merged item> unit_tests` examines (newest first) for one that settles the merged item without another suite (default 20, at most 500; 0 = never: every merged item runs its own). A run covers a merged item when ddflow can verify it from the log and git, never on an agent's word: its outcome is passed, `gate run` measured it (the command digest is recorded and equals this gate's command), it took the whole suite (`scope` full), exited 0, printed a pytest summary with passes and no failure, ran on a clean tree, and the item's merged commit is an ancestor of that tree's commit. The pass is recorded with scope `covered` and names the run (`covered_by`, `covering_item`, `covering_tree_sha`, `covering_output_digest`, `merged_sha`). A run that fails any check covers nothing and the gate runs as before.",
+        check=int_between(0, 500),
     )
     always_tests: list[str] = knob(
         factory=lambda: [

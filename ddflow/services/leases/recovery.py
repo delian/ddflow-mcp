@@ -18,12 +18,14 @@ from ...core.model import DONE, REVIEW, Item, Lease, State
 from ...infra import worktree as W
 from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
+from .. import branchsync as BS
 from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
 from .common import _fold
 from .lifecycle import expire
 from .model import Recovery
+from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
 
 
 def _expired_lease(it: Item, lease: Lease | None, now: float, grace_s: int) -> bool:
@@ -183,8 +185,8 @@ def _measure_signal(
     the cap, and ranking it FIRST would let every queryable tree hide a genuinely unmerged
     one."""
     wt = W.load_path(repo, rec.worktree) if rec.worktree else None
-    if not wt or not wt.exists():
-        return (3, 0)  # gone: the cheap branch probe, in any order
+    if not wt or not wt.exists() or _no_git_entry(wt):
+        return (3, 0)  # gone, or no .git to measure: the cheap path, in any order
     ahead = facts.ahead(wt, base)
     if ahead > 0:
         return (0, -ahead)  # most unmerged first
@@ -420,18 +422,6 @@ def _stale_base_ref(wt: Path) -> str:
     return value if isinstance(value, str) and value.startswith("-") else ""
 
 
-def _note_stale_base_ref(rec: Recovery) -> None:
-    """Append the stale base_ref remedy once every other sentence is set, so a clean,
-    dirty or adopted tree each names the repair (kept out of `_measure` itself: the one
-    branch is cheap, but it must not tip a measured function into a guard grade)."""
-    if rec.stale_base_ref:
-        rec.advice += (
-            f" Its .ddflow/config.toml holds stale worktree.base_ref = "
-            f"{rec.stale_base_ref!r} (a CLI flag, refused) — `ddflow recover --apply` "
-            "repairs it to the default."
-        )
-
-
 def _measure_past_cap(
     rec: Recovery,
     cfg: Config,
@@ -484,6 +474,15 @@ def _note_stale_backlog(rec: Recovery, repo, wt, base, cfg) -> None:
         rec.code_behind = rep.code_behind
 
 
+def _note_merge_back(rec: Recovery, repo, wt, base, cfg) -> None:
+    """Fill ``rec.merge_back`` (B909a5afe72) for a tree that holds ONLY committed work: the
+    resume-vs-restart verdict of folding the base back in, so the parked branch is resumed,
+    restarted or abandoned on an answer. A dirty tree is not asked: the verdict reads refs, so
+    it says nothing about uncommitted files, and that tree is salvaged by hand anyway."""
+    if rec.unmerged_commits > 0 and rec.dirty_files == 0:
+        rec.merge_back = BS.merge_back(repo, wt, base, timeout_s=cfg.locks.probe_timeout_s).verdict
+
+
 def _measure(
     rec: Recovery,
     repo: Path,
@@ -512,6 +511,9 @@ def _measure(
     if not wt or not wt.exists():
         _gone_tree(rec, repo, cfg, facts, held)
         return
+    if _no_git_entry(wt):
+        _note_no_git(rec, wt, held)
+        return
     rec.stale_base_ref = _stale_base_ref(wt)
     if budget is not None and not budget.take_tree():
         _measure_past_cap(rec, cfg, facts, wt)
@@ -532,8 +534,15 @@ def _measure(
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
-    _note_stale_backlog(rec, repo, wt, base, cfg)
+    if budget is None or budget.trees is None:
+        # Only the unbudgeted scans (`recover`, `sweep`) feed the abandon policy: the
+        # drift measurement costs ~3 git processes per tree, which a read-only view
+        # (`status`, `brief`) must not pay for every stale lease it lists.
+        _note_stale_backlog(rec, repo, wt, base, cfg)
+        _note_merge_back(rec, repo, wt, base, cfg)
     rec.advice = _measured_advice(rec, base, wt, held)
+    if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
+        rec.advice += f" ({note})"
     _note_stale_base_ref(rec)
 
 

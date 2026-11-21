@@ -17,8 +17,12 @@ representable by making a phase's task depend on another's, and the extra level 
 more in bookkeeping than it buys.
 """
 
+# the handler and event names imported below are re-exported on purpose: `from ddflow.core.model import ...` keeps working (tests/test_model_layout.py)
+# ruff: noqa: F401
+
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 
 from .events import (
@@ -30,10 +34,11 @@ from .events import (
     SKEW_OVERRIDDEN_KIND,
     UPGRADE_APPLIED_KIND,
     Event,
-    changelog_of,  # noqa: F401  -- re-exported: model.py imported it before the split
-    version_key,  # noqa: F401  -- re-exported: model.py imported it before the split
+    changelog_of,
+    version_key,
 )
-from .handlers._common import (  # noqa: F401
+from .gcpause import paused
+from .handlers._common import (
     _item,
 )
 from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
@@ -45,7 +50,7 @@ from .handlers.exports import (
     _h_export_disabled,
     _h_export_enabled,
 )
-from .handlers.flow import (  # noqa: F401
+from .handlers.flow import (
     _PR_FIELDS,
     _h_back_merge_recorded,
     _h_branch_synced,
@@ -69,7 +74,7 @@ from .handlers.flow import (  # noqa: F401
     _h_worktree_removed,
     _pr,
 )
-from .handlers.gates import (  # noqa: F401
+from .handlers.gates import (
     _count_recording,
     _h_cadence,
     _h_gate,
@@ -79,7 +84,7 @@ from .handlers.gates import (  # noqa: F401
     _h_reviewer_configured,
 )
 from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
-from .handlers.items import (  # noqa: F401
+from .handlers.items import (
     _apply_definition,
     _definition,
     _h_added,
@@ -91,7 +96,7 @@ from .handlers.items import (  # noqa: F401
     _h_updated,
     _safe_parent,
 )
-from .handlers.jobs import (  # noqa: F401
+from .handlers.jobs import (
     SCHEDULE_FIELDS,
     TRIGGER_FIRES_KEPT,
     TRIGGER_RUNS_KEPT,
@@ -124,7 +129,7 @@ from .handlers.knowledge import (
 )
 from .handlers.lane import LANE_HANDLERS
 from .handlers.lanerelease import LANERELEASE_HANDLERS
-from .handlers.leases import (  # noqa: F401
+from .handlers.leases import (
     _displace,
     _h_lease_acquired,
     _h_lease_gone,
@@ -140,7 +145,7 @@ from .handlers.leases import (  # noqa: F401
     _widen,
     _withdraw_claim,
 )
-from .handlers.links import (  # noqa: F401
+from .handlers.links import (
     _h_link_recorded,
     _h_record_extended,
     _link,
@@ -151,7 +156,7 @@ from .handlers.links import (  # noqa: F401
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
-from .handlers.sessions import (  # noqa: F401
+from .handlers.sessions import (
     CI_RESULTS_KEPT,
     _h_ci_result,
     _h_ddflow_capabilities,
@@ -169,10 +174,11 @@ from .handlers.suggestions import SUGGESTION_HANDLERS
 from .handlers.tokens import TOKEN_HANDLERS
 from .handlers.waiting import WAITING_HANDLERS
 from .handlers.wake import WAKE_HANDLERS
+from .model_handlers import HANDLERS
 
 # The records live in `records.py` and the handlers in `handlers/`; every name is re-exported
 # here, so `from ddflow.core.model import State, Item, fold, HANDLERS, ...` keeps working.
-from .records import (  # noqa: F401
+from .records import (
     ABANDONED,
     ADD_RELATIONS,
     BLOCKED,
@@ -211,9 +217,6 @@ from .records import (  # noqa: F401
 )
 from .upcasters import NewerPayload, upcast
 
-from .model_handlers import HANDLERS
-
-
 
 def known_kinds() -> frozenset[str]:
     """The event vocabulary, DERIVED from `HANDLERS`.
@@ -248,19 +251,30 @@ def _problem(st: State, ev: Event, exc: Exception) -> None:
     )
 
 
+def _gc_paused(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with paused():
+            return fn(*args, **kwargs)
+
+    return inner
+
+
 def _notify(observe: Callable[[State, Event], None] | None, st: State, ev: Event | None) -> None:
     """Hand `fold`'s observer the state after `ev` (nothing before the first event)."""
     if observe is not None and ev is not None:
         observe(st, ev)
 
 
+@_gc_paused
 def fold(
     events: list[Event],
     *,
     strict: bool = True,
     observe: Callable[[State, Event], None] | None = None,
 ) -> State:
-    """Replay events into state. Pure; no I/O; deterministic.
+    """Replay events into state. Pure; no I/O; deterministic. The cyclic collector is paused
+    while it runs (`gcpause`): a fold builds millions of long-lived objects and drops none.
 
     Each event is first brought to the current shape of its kind (`upcasters.upcast`).
 

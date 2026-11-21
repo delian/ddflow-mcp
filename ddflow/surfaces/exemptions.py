@@ -74,6 +74,14 @@ EXEMPTIONS: tuple[Command, ...] = (
             "--regex": "carried by `mode`=regex",
         },
     ),
+    Command(
+        path=(),
+        tool="ddflow_identify",
+        flag_exempt={
+            "--alias": "a shell-side declaration; the MCP connection declares its own name with ddflow_identify",
+            "--item": "only meaningful with --alias",
+        },
+    ),
 )
 
 #: Every declaration about the two surfaces' differences: these, and those a migrated command

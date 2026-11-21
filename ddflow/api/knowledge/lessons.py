@@ -135,7 +135,10 @@ def lesson_show(repo: Path, item: str) -> O.Outcome:
     lsn = st.lessons.get(item)
     if lsn is None:
         return O.failed("lesson.show", f"no such lesson {item!r}", id=item, lesson=None)
-    return O.ok("lesson.show", id=item, lesson=_plain(lsn), **_corrected(st, "lesson", item))
+    fixed = _corrected(st, "lesson", item)
+    # The wire body is the lesson object itself (payload "lesson"): the correction trail
+    # rides inside it, additive, and `corrections` stays in `data` for the text renderer.
+    return O.ok("lesson.show", id=item, lesson=_plain(lsn) | fixed, **fixed)
 
 
 def lessons_verify(repo: Path, *, agent: str = "") -> O.Outcome:

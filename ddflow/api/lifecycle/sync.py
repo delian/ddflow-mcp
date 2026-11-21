@@ -103,6 +103,7 @@ def _sync_item(
         "aborted": r.aborted,
         "kept_stash": r.kept_stash,
         "stash_note": r.stash_note,
+        "merge_back": r.merge_back,
     }
     if r.status in ("merged", "rebased"):
         notes = GO.stale_evidence_detail(st, cfg, it.id, tree, landed="HEAD")
@@ -192,7 +193,11 @@ def _text(r: BS.SyncResult, d: dict) -> str:
         f"{r.relevant} touch its globs."
     )
     if r.status == "behind":
-        return head + f" `ddflow sync {d['item']}` merges them."
+        note = BS.merge_back_note(r.merge_back)
+        tail = f" `ddflow sync {d['item']}` merges them."
+        if note:
+            tail = f" {note}." + tail
+        return head + tail
     pins = f" Pin files settled: {', '.join(r.merged_pins)}." if r.merged_pins else ""
     valid, stale = d.get("gates_valid", []), d.get("gates_stale", [])
     unver = d.get("gates_unverified", [])

@@ -123,6 +123,7 @@ keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+covering_run_max = 20
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
 
 [companions]
@@ -150,6 +151,12 @@ escalate_after = "1h, 24h"
 escalate_after_red_main = "6h"
 text_chars = 400
 spotcheck_min = 1
+
+[dispatch]
+nudge = false
+nudge_cooldown_s = 1200
+nudge_max_chars = 400
+nudge_max_items = 5
 
 [docs]
 severity = "warn"
@@ -514,7 +521,7 @@ on_detect = "warn"
 
 [mcp]
 tools = "auto"
-rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct"]
+rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff"]
 worker_tools = "core"
 lane_tools = ""
 profile_lean_budget_tokens = 16000

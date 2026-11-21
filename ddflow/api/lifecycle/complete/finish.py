@@ -290,7 +290,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
         },
     )
     L.release(log, item, note="completed")
-    SF.settle(log, st, cfg, item)
+    SF.settle_completed(log, st, cfg, item)
     said = _final_report_note(repo, item, agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     if said:

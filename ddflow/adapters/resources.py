@@ -52,6 +52,20 @@ def self_rss_kb() -> int:
         return maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
 
 
+def self_mark_kb() -> int:
+    """The highest mark a child spawned now can inherit: the larger of this process's
+    resident set and its peak. A `fork` copies the address space and folds only the resident
+    set into the child's ``ru_maxrss``, but the `vfork`/`posix_spawn` Python's `subprocess`
+    uses where it can (always on 3.14) SHARES it, and the kernel folds the whole PEAK in at
+    exec: a worker that once held 1.8 GB and freed it makes every cheap command report 1.8 GB.
+    Which of the two happened is not visible afterwards, so only a number above both is the
+    child's own."""
+    peak = 0
+    if _resource is not None:
+        peak = maxrss_kb(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+    return max(self_rss_kb(), peak)
+
+
 @dataclass(frozen=True)
 class Resources:
     """What one command cost. Numbers are None (never 0) when ``source`` is unavailable."""
@@ -99,16 +113,17 @@ def metered(base: type) -> type:
 
     class MeteredPopen(base):  # type: ignore[valid-type, misc]
         rusage: Any = None
-        #: This process's own RESIDENT mark AT FORK, for telling a child's inherited
-        #: high-water mark from its own (Bd36ace0ccb). Sampled here, not by the caller, because
-        #: the caller's snapshot can be a parent-side allocation (Popen's own setup) behind the
-        #: fork's inherited peak. The resident set, not the peak: see `self_rss_kb`.
+        #: The highest mark this process can hand a child AT SPAWN, for telling a child's
+        #: inherited high-water mark from its own (Bd36ace0ccb). Sampled here, not by the
+        #: caller, because the caller's snapshot can be a parent-side allocation (Popen's own
+        #: setup) behind the inherited mark. Resident set or peak, whichever is larger: see
+        #: `self_mark_kb`.
         spawn_self_kb: int | None = None
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             if _resource is not None:
-                self.spawn_self_kb = self_rss_kb()
+                self.spawn_self_kb = self_mark_kb()
 
         def _try_wait(self, wait_flags):  # type: ignore[no-untyped-def]
             wait4 = getattr(os, "wait4", None)
@@ -156,10 +171,10 @@ def _owned_peak(res: Resources, spawn_self_kb: int | None) -> Resources:
     """Mask ``maxrss_kb`` that is this process's own, not the child's (Bd36ace0ccb): a vfork/
     fork child shares the parent's address space until exec, and the kernel folds the parent's
     high-water mark into the child's ``ru_maxrss``, so a cheap command in a big ddflow reports
-    ddflow's own peak as if it were the command's. The mark folded in is the RESIDENT set at
-    fork, not the peak: a child whose own allocation sits above the resident set but below the
-    peak is still the child's own and keeps its number, never None (a number at or below the
-    resident set is unknown, never a number that could be another process's)."""
+    ddflow's own peak as if it were the command's. The mark folded in is the resident set at
+    fork or, for a vfork/posix_spawn child that shares the address space, the whole peak
+    (`self_mark_kb`): a number at or below it is unknown, never a number that could be
+    another process's. A child that allocated above it keeps its own number."""
     if res.maxrss_kb is None or spawn_self_kb is None:
         return res
     return replace(res, maxrss_kb=None) if res.maxrss_kb <= spawn_self_kb else res

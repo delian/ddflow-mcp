@@ -40,7 +40,7 @@ from .planning import PURPOSES, alternatives_offer, plan_for, plan_for_offer  # 
 from .pull import next_lane
 from .ready import DEFAULT_CHECK_RECOVERY, DEFAULT_NEXT_KIND, next_
 from .reservations import WAITABLE
-from .sync import sync
+from .sync import auto_sync, note_on_claim, sync  # noqa: F401
 from .wait import DEFAULT_WAIT_TIMEOUT_S, WAIT_MAX_S, wait  # noqa: F401
 
 #: The public operations and constants, as the single module exposed them.

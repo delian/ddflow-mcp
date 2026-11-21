@@ -18,6 +18,7 @@ from ...core.budget import Budget, approx_tokens
 from ...core.measuring import is_measuring
 from ...infra import fsio
 from ...infra import worktree as W
+from ...infra.log import reads_once
 from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
@@ -40,7 +41,7 @@ from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
 from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
-from .._base import _load
+from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from .heartbeat import _waiters
@@ -412,6 +413,14 @@ def _last_heading_line(text: str, head: str) -> int:
     return at
 
 
+def _localized(st) -> bool:
+    """Whether `localize` re-timed any lease of ``st`` (another clone's, first seen here)."""
+    return any(
+        getattr(it.lease, "_localized", False) for it in st.items.values() if it.lease is not None
+    )
+
+
+@reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
     *,
@@ -434,7 +443,13 @@ def brief(
 
     log, cfg, loaded = _load(repo, agent)
     store = Store(repo, cfg)
-    st = store.ensure(log)
+    # `ensure` returns the state RAW (a lease of another clone timed by its claimant's clock),
+    # which `_load` then localizes. When no lease was localized the two are the same state, so
+    # the one fold `_load` made serves both (the store still checks it is the log's NOW).
+    clean = not _localized(loaded)
+    st = store.ensure(
+        log, folded=loaded if clean else None, folded_from=events_of(loaded) if clean else None
+    )
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     unknown = _unknown_phase(st, phase)
     if unknown:  # as `next` refuses it (Bc2acd426f4)

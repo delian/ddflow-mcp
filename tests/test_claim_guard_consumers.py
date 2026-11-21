@@ -27,7 +27,7 @@ def _ctx():
 
 def test_every_consumer_seam_is_registered_by_convention():
     guards = {g.name: g for g in G.ordered()}
-    assert set(guards) == {"looping", "queued", "reserved", *CONSUMER_ORDERS}
+    assert set(guards) == {"looping", "queued", "reserved", "submodules", *CONSUMER_ORDERS}
 
 
 def test_consumer_seams_hold_their_reserved_order_slots_after_the_builtins():

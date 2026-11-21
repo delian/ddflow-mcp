@@ -78,10 +78,12 @@ class LeaseConfig:
     pause_brief_items: int = knob(
         5,
         doc="How many paused items `ddflow brief` lists, the focused item first and then the most recently paused; the rest are counted. 0 lists none. The block also never takes more than half of `[session].brief_max_tokens`.",
+        check=int_at_least(0),
     )
     pause_listed_files: int = knob(
         50,
         doc="How many paths the answer of `ddflow pause` names under `committed` and `uncommitted`, which keeps a pause of a huge tree a small result; the event records the counts whatever this says.",
+        check=int_at_least(0),
     )
     break_on_timeout: bool = knob(
         False,

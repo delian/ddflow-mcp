@@ -26,7 +26,7 @@
          },
          "role": {
           "type": "string",
-          "description": "Render the project's rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, append them to the launch brief."
+          "description": "Rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, appended to the launch brief."
          },
          "as_agent": {
           "type": "string",
@@ -232,11 +232,11 @@
          },
          "no_worktree": {
           "type": "boolean",
-          "description": "Lease the item without creating a worktree. For work that is not a code change — a research or review task."
+          "description": "Lease the item without a worktree. For a research or review task, not a code change."
          },
          "resources": {
           "type": "string",
-          "description": "Physical resources this claim holds, e.g. 'gpu:2'; they REPLACE the item's declared ones. Refused (exit 3) when live claims already use the capacity ([schedule] resources), every holder counted."
+          "description": "Physical resources this claim holds, e.g. 'gpu:2'; they REPLACE the item's declared ones. Refused (exit 3) when live claims use the capacity ([schedule] resources)."
          },
          "queue": {
           "type": "boolean",
@@ -248,7 +248,7 @@
          },
          "force": {
           "type": "boolean",
-          "description": "Override a refusal -- a person's route; an agent's `force` is dropped, so an agent files `approval=request` instead. A forced claim past a dependency or live lease lets two agents write one file. Recorded."
+          "description": "Override a refusal -- a person's route; an agent's `force` is dropped: file `approval=request` instead. Past a dependency or live lease it lets two agents write one file. Recorded."
          },
          "approval": {
           "type": "string",
@@ -465,7 +465,7 @@
     'ddflow_help': '''
       {
        "name": "ddflow_help",
-       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the other descriptions explain one tool each and the connection instructions describe THIS repository; neither answers 'how am I meant to work here'. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
+       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the tool descriptions explain one tool each and the connection instructions describe THIS repository; neither says how to work here. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -485,13 +485,13 @@
     'ddflow_identify': '''
       {
        "name": "ddflow_identify",
-       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review, and the tree-derived default merges several agents in one tree into one identity with no error (a review would pass independence against itself). Pick a short stable name (your role), distinct from the others'. Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call instead (the CLI's `--agent`). Stateless 2026-07-28 requests: persists nothing; name yourself per call (as_agent or _meta ddflow/agent).",
+       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review, and the tree-derived default merges several agents in one tree into one identity (a review would pass independence against itself). Pick a short stable name (your role), distinct from the others'. Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call instead (the CLI's `--agent`). Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent).",
        "inputSchema": {
         "type": "object",
         "properties": {
          "agent": {
           "type": "string",
-          "description": "A short stable name, e.g. 'reviewer-2' (letters, digits, . _ -; max 64; it names your log file). OMIT to reset to the tree-derived default."
+          "description": "A short stable name, e.g. 'reviewer-2' (letters, digits, . _ -; max 64). OMIT to reset to the tree-derived default."
          }
         },
         "additionalProperties": false
@@ -679,7 +679,7 @@
          },
          "approval": {
           "type": "string",
-          "description": "An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (bound to this exact merge, single-use, not spent by a refused call)."
+          "description": "An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use)."
          },
          "branch": {
           "type": "string",
@@ -706,7 +706,7 @@
         "properties": {
          "phase": {
           "type": "string",
-          "description": "Restrict to one phase (the 'implement phase X' entry point). By default the phase's ready blocking-dependencies are also returned, each labelled `blocking_dependency`; `phase_only=true` hides them."
+          "description": "Restrict to one phase. Its ready blocking-dependencies come too, labelled `blocking_dependency`; `phase_only=true` hides them."
          },
          "phase_only": {
           "type": "boolean",
@@ -733,7 +733,7 @@
          },
          "state": {
           "type": "string",
-          "description": "List the items in one report state (interrupted, running, blocked, ready, merged, held, review, blocking_deps). Echoed in --json under `state` and `filter.state`; the list is cut with the same --full / --cursor caps."
+          "description": "List the items in one report state (interrupted, running, blocked, ready, merged, held, review, blocking_deps); cut by --full / --cursor."
          },
          "kind": {
           "type": "string",
@@ -1235,7 +1235,7 @@
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove. perf: env (the fingerprint), run (measure a command), ingest (accept a sample line) or report (the performance report)."
+          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report."
          },
          "id": {
           "type": "string",
@@ -1391,7 +1391,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane), ended (how each launched lane's run ended: class, exit, limit, tokens, cost) or approve <template> (a person approves a lane template). metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
+          "description": "lanes: state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended) or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
@@ -1412,6 +1412,10 @@
          "diff": {
           "type": "string",
           "description": "check: a git base; report only the extracted surface added since it."
+         },
+         "which": {
+          "type": "string",
+          "description": "mine|others|weakening|ack."
          },
          "stamp": {
           "type": "boolean",

@@ -16,6 +16,9 @@ this without special support:
   that is the difference between a blocked agent and a re-ordered one.
 """
 
+# the names imported below are read as `cli.X` by the parsers and tests (tests/test_foreign_worktree_import.py, tests/test_update_edit_parity.py)
+# ruff: noqa: F401
+
 from __future__ import annotations
 
 import argparse
@@ -37,7 +40,8 @@ from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
-from .cli_pipe import PIPE_CLOSED, run_quietly  # noqa: F401
+from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
+from .cli_pipe import PIPE_CLOSED, run_quietly
 from .context import (
     FAIL,
     NOTHING,
@@ -49,7 +53,7 @@ from .context import (
 from .declared.queue import item_edit
 from .exemptions import COVERING_TOOLS, ROUTED_PATHS
 from .parsers import REGISTER_ORDER
-from .parsers._common import GLOBS_HELP, _Globs, _positive_int  # noqa: F401
+from .parsers._common import GLOBS_HELP, _Globs, _positive_int
 from .registry import (
     Notices,
     SuggestingParser,
@@ -67,7 +71,15 @@ from .render import (
 from .tools import TOOLS, families
 from .update_message import update_message
 from .vocabulary import provide
-from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_mcp, cmd_progress
+
+
+def cmd_mcp(a, c: Ctx) -> int:
+    from ..surfaces.mcp import serve  # deferred: the MCP engine loads only for `ddflow mcp`
+
+    # The caller's own start (--repo, DDFLOW_REPO or cwd), as ddflow-mcp passes it: without it every
+    # called_from-aware tool treats the caller as standing in the primary (Bc1fe69741f).
+    serve(c.repo, called_from=c._start)
+    return OK
 
 
 class _PrintVersion(argparse.Action):
