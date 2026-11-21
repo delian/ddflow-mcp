@@ -210,7 +210,11 @@ def test_no_rename_record_is_said_not_silently_clean():
 
 
 def test_a_stale_wave_tag_on_an_open_task_is_mechanical_and_a_claimed_one_is_skipped():
-    snap = queue(item("A", tags=["wave:3"]), item("B", tags=["wave:0"], claimed=True))
+    snap = queue(
+        item("A", tags=["wave:3"]),
+        item("B", tags=["wave:0"], claimed=True),
+        item("P", kind="phase", globs=[], parent="", tags=["wave:2"]),
+    )
     edits = [
         {"id": "A", "add_tags": ["wave:0"], "remove_tags": ["wave:3"]},
         {"id": "B", "add_tags": ["wave:1"], "remove_tags": ["wave:0"]},
@@ -424,3 +428,37 @@ def test_the_mcp_action_is_a_member_of_the_view_family_not_a_new_tool():
     from ddflow.surfaces.tools.families import FAMILIES
 
     assert FAMILIES["ddflow_view"].members["roadmap"] == "ddflow_roadmap_review"
+
+
+# -- review findings (kimi-k3, RR-lint) -----------------------------------------------------
+
+
+def test_the_most_specific_rename_wins_whatever_the_record_order():
+    snap = queue(item("A", globs=["pkg/sub/mod.py"]))
+    a = {"old": "pkg", "new": "pkg2", "sha": "1", "how": "move"}
+    b = {"old": "pkg/sub", "new": "lib", "sha": "2", "how": "move"}
+    for moves in ([a, b], [b, a]):
+        (f,) = [f for f in run(snap, moves=moves).findings if f.kind == "moved_globs"]
+        assert f.op["after"] == ["lib/mod.py"], moves
+
+
+def test_a_split_recorded_with_a_list_of_destinations_poisons_the_path():
+    snap = queue(item("A", globs=["a/x.py"]))
+    moves = [
+        {"old": "a/x.py", "new": ["a/y.py", "a/z.py"], "sha": "1", "how": "split"},
+        {"old": "a/x.py", "new": "a/y.py", "sha": "2", "how": "move"},
+    ]
+    assert "moved_globs" not in kinds(run(snap, moves=moves))
+
+
+def test_the_no_rename_note_is_only_said_when_that_class_ran():
+    snap = queue(item("A"))
+    assert not any("rename" in n for n in run(snap, allowed=("stale_needs",)).notes)
+    assert any("rename" in n for n in run(snap).notes)
+
+
+def test_a_malformed_limit_is_refused_not_raised(repo):
+    from ddflow.api.roadmap import review
+
+    out = review(repo, {"limit": "abc"})
+    assert out.exit == 3 and "limit" in out.reason

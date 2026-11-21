@@ -156,12 +156,15 @@ def _renames(moves: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, str]]:
         if m.get("how") == "unavailable":
             continue
         old, new = m.get("old"), m.get("new")
-        if isinstance(new, (list, tuple)):
-            new = new[0] if len(new) == 1 else None
-        if not isinstance(old, str) or not isinstance(new, str) or not old or old == new:
+        if not isinstance(old, str) or not old:
             continue
-        if m.get("how") == "split":
-            dest.setdefault(old, set()).add("")  # a split poisons the path
+        if m.get("how") == "split" or (isinstance(new, (list, tuple)) and len(new) != 1):
+            dest.setdefault(old, set()).add("")  # a split poisons the path, however recorded
+            continue
+        if isinstance(new, (list, tuple)):
+            new = new[0]
+        if not isinstance(new, str) or not new or old == new:
+            continue
         dest.setdefault(old, set()).add(new)
         sha[old] = str(m.get("sha", ""))
     return {o: (next(iter(n)), sha[o]) for o, n in dest.items() if len(n) == 1 and "" not in n}
@@ -170,13 +173,13 @@ def _renames(moves: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, str]]:
 def _follow(glob: str, renames: Mapping[str, tuple[str, str]]) -> tuple[str, list[str]]:
     shas: list[str] = []
     for _ in range(MAX_RENAME_HOPS):
-        for old, (new, sha) in renames.items():
-            if glob == old or glob.startswith(old.rstrip("/") + "/"):
-                glob = new.rstrip("/") + glob[len(old.rstrip("/")) :]
-                shas.append(f"{old} -> {new} ({sha[:12] or 'no sha'})")
-                break
-        else:
+        hits = [o for o in renames if glob == o or glob.startswith(o.rstrip("/") + "/")]
+        if not hits:
             break
+        old = max(hits, key=len)  # the most specific rename wins, whatever the record order
+        new, sha = renames[old]
+        glob = new.rstrip("/") + glob[len(old.rstrip("/")) :]
+        shas.append(f"{old} -> {new} ({sha[:12] or 'no sha'})")
     return glob, shas
 
 
@@ -314,7 +317,7 @@ def lint(
     props = sorted((_proposal(p) for p in proposals), key=lambda f: (f.kind, f.ids))
     props += finished_phases(snap)
     notes: list[str] = []
-    if not moves:
+    if not moves and "moved_globs" in allowed:
         notes.append("no rename record: the moved-globs class found nothing to follow")
     if similar is None:
         notes.append("duplicate hunt not run: only exact duplicates are checked")

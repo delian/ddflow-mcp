@@ -25,6 +25,10 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     op = args.get("action") or "lint"
     if op not in OPS:
         return O.refused(KIND, f"unknown roadmap review operation {op!r}: one of {', '.join(OPS)}")
+    try:
+        limit = max(0, int(args.get("limit") or 0))
+    except (TypeError, ValueError):
+        return O.refused(KIND, f"limit must be a whole number of rows, got {args.get('limit')!r}")
     _log, cfg, st = _load(repo, agent)
     report = L.lint_state(st, cfg)
     if not report.items:
@@ -35,5 +39,5 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         f"(applied by a later operation, never by lint), {by['proposal']} proposal(s), "
         f"{by['skipped']} skipped"
     )
-    data = {**report.as_dict(), "action": op, "limit": max(0, int(args.get("limit") or 0))}
+    data = {**report.as_dict(), "action": op, "limit": limit}
     return O.Outcome(kind=KIND, data=data, exit=O.OK, reason=reason)
