@@ -58,7 +58,8 @@ _UV_VALUED = frozenset(
 _LAUNCHERS = frozenset({"setsid", "stdbuf", "ionice", "chrt"})
 _RUNNERS = frozenset({"poetry", "pdm", "pipenv", "hatch", "rye"})
 
-_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\w+|\$[@*#?!$-]|\$\([^)]*\)?")
+_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\w+|\$[@*#?!$-]|\$\([^)]*\)?|`[^`]*`?|[<>]\([^)]*\)?")
+_ROOT = re.compile(r"/+|(?:\.\.?(?:/+|$))+")
 _LITERAL = re.compile(r"[\w:.]")
 
 INSTEAD = (
@@ -106,9 +107,9 @@ def is_pytest(head: list[str]) -> bool:
 def _is_target(word: str) -> bool:
     """Whether a positional word names something pytest will collect: a literal path or node
     id, not `.`, not an expansion that may be empty."""
-    if not word.strip("./"):
-        return False  # "", ".", "./", "..", "../", "../.." and "/": a root, never a named test
-    if "$" in word or "`" in word:
+    if not word or _ROOT.fullmatch(word):
+        return False  # ".", "./", "..", "../", "../.." and "/": a root, never a named test
+    if "$" in word or "`" in word or "<(" in word or ">(" in word:
         return bool(_LITERAL.search(_EXPANSION.sub("", word)))
     return True
 

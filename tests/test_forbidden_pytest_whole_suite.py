@@ -62,6 +62,9 @@ WHOLE = [
     'pytest -q "$(git diff --name-only HEAD~1 -- tests/)"',
     "pytest `git diff --name-only`",
     "pytest <(echo tests/x.py)",
+    'pytest "`git diff --name-only`"',
+    'pytest -q "<(echo tests/x.py)"',
+    "pytest ./ ../",
 ]
 
 ALLOWED = [
@@ -93,6 +96,7 @@ ALLOWED = [
     "ls tests | xargs -r pytest",
     "ls tests | xargs -r -n 1 pytest -q",
     "pytest ../tests/test_a.py",
+    "pytest ...",
     "pytest $(pwd)/tests/test_a.py",
 ]
 
