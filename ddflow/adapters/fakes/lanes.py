@@ -125,6 +125,7 @@ class FakeLane:
             state = "stopped"
         else:
             state = "exited" if self.exit_code == 0 else "failed"
+        no_result = state == "exited" and not any(e.event == "settled" for e in h.script)
         session = next(
             (
                 e.fields["session"]
@@ -141,4 +142,5 @@ class FakeLane:
             events=h.emitted + h.dropped,
             dropped=h.dropped,
             capabilities=h.capabilities,
+            detail=L.NO_RESULT_DETAIL if no_result else "",
         )

@@ -253,8 +253,17 @@ which is hard. `scripts/ci/mcp-client-probe row <id>` finds out for an agent who
 
 ## Checklist
 
+`ddflow harness add <id>` scaffolds the descriptor and, in the same step, prints the
+**generated parity tasks**: the `P-<id>` phase — one task per catalog row the skeleton left
+unverified, ordered descriptor-first (in-agent features, then orchestrator, deduped) — the
+checklist below, filed as tasks instead of ticked by hand. Answering those tasks (the
+descriptor-first order: `descriptor`, `probe`, `hooks`, `mcp`, `skills`, `driver`, `parity`)
+is what fills the descriptor in:
+
 - [ ] `ddflow/harnesses/<id>.toml`, id equal to the file name, `[verified]` filled
 - [ ] `tests/fixtures/harness/<id>/<event>.json` for each hooked event
 - [ ] `ddflow/templates/drivers/deltas/<delta>`
 - [ ] `uv run pytest tests/test_harness_conformance.py tests/test_harness_registry.py -k <id>` green
 - [ ] `ddflow pins regenerate`; `ddflow harness show <id>` lists no fact you could have checked; `ddflow harness doctor <id>` shows nothing broken
+
+Once a harness has a private provider block, `ddflow model resolve --harness <id> --route <route> [--model <model>]` shows what it would mean with a given route and model (without `--model`, the route's default served model), with the source and date of each fact (docs/ddflow/model-resolve.md).

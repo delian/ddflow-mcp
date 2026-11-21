@@ -259,8 +259,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "phase",
-                help="Restrict to one phase (the 'implement phase X' entry point). By default "
-                "the phase's ready blocking-dependencies are also returned, each labelled "
+                help="Restrict to one phase. Its ready blocking-dependencies come too, labelled "
                 "`blocking_dependency`; `phase_only=true` hides them.",
                 cli_help="limit to this phase; exit 1 if it names no phase or item",
                 default="",
@@ -306,9 +305,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "state",
                 help="List the items in one report state (interrupted, running, blocked, "
-                "ready, merged, held, review, blocking_deps). Echoed in --json under "
-                "`state` and `filter.state`; the list is cut with the same --full / "
-                "--cursor caps.",
+                "ready, merged, held, review, blocking_deps); cut by --full / --cursor.",
                 cli_help="list the items in one report state: interrupted, running, "
                 "blocked, ready, merged, held, review or blocking_deps",
                 default="",
@@ -382,7 +379,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "role",
-                help="Render the project's rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, append them to the launch brief.",
+                help="Rules for this role (phase-closer, fixer, researcher, reviewer) instead of the session pack; with for_agent, appended to the launch brief.",
                 cli_help="the project's rules for a role: phase-closer, fixer, researcher or reviewer (with --for-agent: appended to the launch brief)",
                 default="",
             ),
@@ -452,18 +449,18 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="Override a refusal -- a person's route; an agent's `force` is dropped, so an agent files `approval=request` instead. A forced claim past a dependency or live lease lets two agents write one file. Recorded.",
+                help="Override a refusal -- a person's route; an agent's `force` is dropped: file `approval=request` instead. Past a dependency or live lease it lets two agents write one file. Recorded.",
                 cli_help="",
             ),
             Param(
                 "no_worktree",
                 type="boolean",
-                help="Lease the item without creating a worktree. For work that is not a code change — a research or review task.",
+                help="Lease the item without a worktree. For a research or review task, not a code change.",
                 cli_help="",
             ),
             Param(
                 "resources",
-                help="Physical resources this claim holds, e.g. 'gpu:2'; they REPLACE the item's declared ones. Refused (exit 3) when live claims already use the capacity ([schedule] resources), every holder counted.",
+                help="Physical resources this claim holds, e.g. 'gpu:2'; they REPLACE the item's declared ones. Refused (exit 3) when live claims use the capacity ([schedule] resources).",
                 cli_help="the resources this claim reserves, e.g. 'gpu:2' (recorded on the item too)",
                 default="",
             ),

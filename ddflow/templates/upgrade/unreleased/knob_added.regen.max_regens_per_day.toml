@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "regen.max_regens_per_day"
+new = '10'
+why = "the most automatic regenerations in one UTC day."
+effect = "bounds a regeneration loop."
+impact = "additive"

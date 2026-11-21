@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.10 fmt=1 sha=ba976f05c01d -->
+<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.12 fmt=1 sha=41b21f65414f -->
 # Delta: opencode
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -35,4 +35,7 @@ own** — `command` is ONE array that includes the arguments, the transport is n
 Handing opencode the `{"command": "uvx", "args": [...]}` form used by most other agents
 produces valid JSON that starts nothing, which is why this file is generated rather than
 copied from another agent's.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.
 <!-- ddflow:end drivers/deltas/opencode -->

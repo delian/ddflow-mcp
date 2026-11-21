@@ -111,6 +111,7 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_verify": (["verify", "T1"], {"id": "T1"}),
     "ddflow_ci": (["ci", "status"], {"action": "status"}),
     "ddflow_bug_file_tasks": (["bug", "file-tasks"], {}),
+    "ddflow_bug_search": (["bug", "search", "fixture"], {"text": "fixture"}),
     "ddflow_status": (["status"], {}),
     "ddflow_onboard": (["onboard"], {}),
     "ddflow_export": (["export"], {}),
@@ -226,6 +227,9 @@ TEXT_BODIED = {
 }
 
 WRITES_NOT_COMPARABLE = {
+    # Commits the shards: a second call finds nothing uncommitted and exits 2. Pinned by
+    # tests/test_checkpoint.py.
+    "ddflow_checkpoint",
     # Many edits / a fold in one transaction: a second call finds nothing to do. Pinned by
     # tests/test_batch_fold.py.
     "ddflow_batch",
@@ -273,6 +277,9 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_claim",
     "ddflow_heartbeat",
     "ddflow_release",
+    # Commit, pause and release: a second call finds nothing held.
+    "ddflow_pause",
+    "ddflow_stop",
     "ddflow_complete",
     "ddflow_abandon",
     "ddflow_remove",

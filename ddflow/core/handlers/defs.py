@@ -71,6 +71,15 @@ def _envelope(rec: DefRecord, ev: Event, *, content: bool = True) -> None:
         rec.provenance = dict(prov)
 
 
+def _weaken(rec: DefRecord, ev: Event) -> str:
+    """The weakening ``ev`` carries (the write path stamps one only for an AGENT's weakening),
+    recorded on the record as awaiting acknowledgement and shown in the history entry."""
+    why = str(ev.data.get("weakening") or "")
+    if why:
+        rec.weakening = why
+    return why
+
+
 def h_recorded(st: State, ev: Event) -> None:
     """A whole definition: its fields REPLACE the previous ones, and recording a retired,
     superseded or merged definition again brings it back. When it was first recorded,
@@ -85,7 +94,8 @@ def h_recorded(st: State, ev: Event) -> None:
             into.merged_from.remove(rec.id)
     rec.status, rec.successor, rec.reason = ACTIVE, "", ""
     _envelope(rec, ev)
-    _note(rec, ev, reason=_why(ev))
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=_why(ev), weakening=weak)
 
 
 def h_updated(st: State, ev: Event) -> None:
@@ -99,7 +109,8 @@ def h_updated(st: State, ev: Event) -> None:
             rec.fields[name] = value
     rec.digest = str(ev.data.get("digest") or digest(rec.fields))
     _envelope(rec, ev)
-    _note(rec, ev, reason=_why(ev))
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=_why(ev), weakening=weak)
 
 
 def h_retired(st: State, ev: Event) -> None:
@@ -108,7 +119,14 @@ def h_retired(st: State, ev: Event) -> None:
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
     into = ev.data.get("split_into")
-    _note(rec, ev, reason=rec.reason, split_into=list(into) if isinstance(into, list) else [])
+    weak = _weaken(rec, ev)
+    _note(
+        rec,
+        ev,
+        reason=rec.reason,
+        split_into=list(into) if isinstance(into, list) else [],
+        weakening=weak,
+    )
 
 
 def h_superseded(st: State, ev: Event) -> None:
@@ -118,7 +136,8 @@ def h_superseded(st: State, ev: Event) -> None:
     rec.successor = str(ev.data.get("successor") or "")
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
-    _note(rec, ev, reason=rec.reason, successor=rec.successor)
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=rec.reason, successor=rec.successor, weakening=weak)
 
 
 def h_merged(st: State, ev: Event) -> None:
@@ -128,10 +147,23 @@ def h_merged(st: State, ev: Event) -> None:
     rec.successor = str(ev.data.get("successor") or "")
     rec.reason = str(ev.data.get("reason") or "")
     _envelope(rec, ev, content=False)
-    _note(rec, ev, reason=rec.reason, successor=rec.successor)
+    weak = _weaken(rec, ev)
+    _note(rec, ev, reason=rec.reason, successor=rec.successor, weakening=weak)
     into = st.defs.get(key(rec.kind, rec.successor))
     if into is not None and rec.id not in into.merged_from:
         into.merged_from.append(rec.id)
+
+
+def h_acked(st: State, ev: Event) -> None:
+    """The operator acknowledged an agent's weakening of the record (`def.acked`): the record
+    is no longer awaiting acknowledgement. The ack is an operator act and changes no fields."""
+    rec = _record(st, ev)
+    # the ack names a DIGEST, the record version it acknowledges; a missing digest or a stale
+    # ack of an older version does not clear a weakening introduced since.
+    if str(ev.data.get("digest") or "") == rec.digest and rec.digest:
+        rec.weakening = ""
+    _envelope(rec, ev, content=False)
+    _note(rec, ev)
 
 
 #: event kind -> its handler, for `model.HANDLERS`.
@@ -141,4 +173,5 @@ DEF_HANDLERS = {
     "def.retired": h_retired,
     "def.superseded": h_superseded,
     "def.merged": h_merged,
+    "def.acked": h_acked,
 }

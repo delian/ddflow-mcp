@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_max_rows"
+new = '20'
+why = "AD-lane-chain-model: the most chains `ddflow next --json` and `ddflow dispatch --json` return (earliest first); chains_total counts all of them."
+impact = "additive"

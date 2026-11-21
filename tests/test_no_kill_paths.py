@@ -37,6 +37,20 @@ OWN_CHILD_SITES = {
         "services/ci/scratch.py",
         "free_then_die",
     ),  # SIG_DFL, then the handled signal re-raised on itself
+    # The port's pid signal. Its two callers signal only a process they recorded and re-verified:
+    # `spawn stop` the supervisor it started (`supervisor_alive`), `tasks/cancel` the job it
+    # launched (the recorded `proc_start` must still match, so a reused pid is never signalled).
+    ("adapters/proc.py", "signal_pid"),
+    # The stdlib-only MCP shim and its worker child: every `.kill()` is on a `Worker` (the
+    # `subprocess.Popen` the shim itself started) or the replacement worker it is swapping in.
+    ("mcpshim/child.py", "_read"),  # a worker line over the size limit
+    ("mcpshim/child.py", "stalled"),  # a worker that stopped answering
+    ("mcpshim/child.py", "kill"),  # the Worker's own process
+    ("mcpshim/child.py", "reap"),  # the Worker's own process, then waited for
+    ("mcpshim/shim.py", "ensure_worker"),  # a worker it spawned that failed its hello
+    ("mcpshim/shim.py", "forward"),  # the current worker, on a send that cannot be answered
+    ("mcpshim/shim.py", "shutdown"),  # the current worker, at exit
+    ("mcpshim/swap.py", "_swap"),  # the new worker if the swap fails, the old one once replaced
 }
 
 WATCHDOG = (
@@ -48,7 +62,11 @@ WATCHDOG = (
     "infra/harness_identity.py",
 )
 #: the one place a watchdog module may unlink: a harness's own identity record
-IDENTITY_RECORD_WRITE = ("infra/harness_identity.py", "declare")
+#: (`_record` is `declare`'s per-key helper, split out of it: it deletes only the record it proves its own.)
+IDENTITY_RECORD_WRITE = {
+    ("infra/harness_identity.py", "declare"),
+    ("infra/harness_identity.py", "_record"),
+}
 KILLERS = {"kill_group", "killpg", "terminate", "kill", "send_signal", "system"}
 DELETERS = {"remove", "unlink", "rmtree", "rmdir", "removedirs", "move", "rename", "replace"}
 
@@ -154,7 +172,7 @@ def test_the_watchdog_modules_signal_nothing_and_delete_nothing():
         for name, call, fn in _calls(ROOT / rel):
             if name in KILLERS and not _is_probe(name, call):
                 bad.append(f"{rel}:{call.lineno} {name}() in {fn}")
-            if _deletes(name, call) and (rel, fn) != IDENTITY_RECORD_WRITE:
+            if _deletes(name, call) and (rel, fn) not in IDENTITY_RECORD_WRITE:
                 bad.append(f"{rel}:{call.lineno} {name}() in {fn}")
     assert not bad, bad
 

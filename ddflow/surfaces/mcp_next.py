@@ -24,6 +24,7 @@ from ..config import Config
 from .tools import families as _families
 from .tools import profiles as _profiles
 from .tools import tiers as _tiers
+from .tools.rare import RARE_TOOLS as _RARE
 
 MAX_HINTS = 3
 MAX_BYTES = 400
@@ -129,7 +130,9 @@ _EMITTERS = {
 }
 
 
-def _listed(hint: dict[str, Any], profile: str) -> dict[str, Any] | None:
+def _listed(
+    hint: dict[str, Any], profile: str, rare: frozenset[str] = _RARE
+) -> dict[str, Any] | None:
     """``hint`` as the connection can follow it, or None. ``tool`` is a flat name here."""
     flat = hint["tool"]
     if profile in _profiles.PROFILES:
@@ -143,7 +146,7 @@ def _listed(hint: dict[str, Any], profile: str) -> dict[str, Any] | None:
                 "args_hint": {"action": action, **hint["args_hint"]},
             }
         return None
-    return hint if flat in _tiers.tier_tools(profile) else None
+    return hint if flat in _tiers.tier_tools(profile, rare) else None
 
 
 def fit(hints: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -156,14 +159,20 @@ def fit(hints: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def hints(
-    tool: str, args: dict[str, Any], data: Any, profile: str, *, limit: int = MAX_HINTS
+    tool: str,
+    args: dict[str, Any],
+    data: Any,
+    profile: str,
+    *,
+    limit: int = MAX_HINTS,
+    rare: frozenset[str] = _RARE,
 ) -> list[dict[str, Any]]:
     """The ``next`` hints for a call of flat tool ``tool`` with ``args`` that answered ``data``,
     on a connection running ``profile`` (a flat tier or a profile); at most ``limit``."""
     emit = _EMITTERS.get(tool)
     if emit is None or not isinstance(data, dict) or limit <= 0:
         return []
-    found = (_listed(h, profile) for h in emit(args if isinstance(args, dict) else {}, data))
+    found = (_listed(h, profile, rare) for h in emit(args if isinstance(args, dict) else {}, data))
     return fit([h for h in found if h is not None])[:limit]
 
 

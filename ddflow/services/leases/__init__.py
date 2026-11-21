@@ -78,6 +78,7 @@ _SUBMODULE_OF = {
     "peer_live_lease": "lifecycle",
     "peer_guard": "lifecycle",
     "expire": "lifecycle",
+    "acquire_files": "lifecycle",
     # recovery
     "scan": "recovery",
     "_tree_is_gone": "recovery",

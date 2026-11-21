@@ -72,8 +72,8 @@ class HealthConfig:
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
     mode_stalled: str = knob(
-        "inherit",
-        doc="The mode for a stalled lane (stop request): 'inherit' (default) takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
+        "apply",
+        doc="The mode for a stalled lane (stop request): 'apply' (default) acts as mode's 'apply' — it asks a stalled lane a waiter needs to stop and, once that request has gone unanswered for reply_s, parks the holder and breaks its lease (worktree, branch and commits kept), so the lease is auto-expired and the work becomes recoverable; 'inherit' takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
@@ -90,8 +90,8 @@ class HealthConfig:
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
     mode_crashed: str = knob(
-        "inherit",
-        doc="The mode for a crashed lane (record its lease expired): 'inherit' (default) takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
+        "apply",
+        doc="The mode for a crashed lane (record its lease expired): 'apply' (default) acts as mode's 'apply' — it records the dead holder's lease as expired (the worktree, branch and commits kept), so `ddflow recover` and any claim can pick the work up; 'inherit' takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )

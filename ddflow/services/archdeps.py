@@ -49,7 +49,16 @@ STDLIB_FAMILIES: dict[str, tuple[str, ...]] = {
 # members. A family absent here has no home contract yet -- every current importer is the
 # baseline, and the ADP-* task that moves the family behind a port declares a home here.
 STDLIB_HOMES: dict[str, tuple[str, ...]] = {
-    "subprocess": ("ddflow.adapters.proc", "ddflow.adapters.proc_server"),
+    # `mcpshim.*` are permanent homes: the shim is stdlib-only (D-soft-upgrade-architecture), starts
+    # before and outlives the worker it supervises, so it cannot import the adapters. They run its
+    # worker (`child`, `wire` for git) and read its clock and environment (`shim`, `wire`).
+    "subprocess": (
+        "ddflow.adapters.proc",
+        "ddflow.adapters.proc_server",
+        "ddflow.mcpshim.child",
+        "ddflow.mcpshim.wire",
+    ),
+    "clock-env": ("ddflow.mcpshim.shim", "ddflow.mcpshim.wire"),
     "fsio": ("ddflow.adapters.fsio",),
     "shutil": ("ddflow.infra.fsio",),
     "hashlib": ("ddflow.adapters.digest",),

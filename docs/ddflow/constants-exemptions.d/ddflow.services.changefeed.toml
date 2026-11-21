@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/changefeed.py:_CAP" = 'characters of one feed line (a summary or a reason); the rest is cut with an ellipsis (a presentation width)'

@@ -71,6 +71,12 @@ from ._parallel import LIMIT_UNAVAILABLE as LIMIT_UNAVAILABLE
 from ._parallel import _cap_words as _cap_words
 from ._parallel import _words as _words
 from ._parallel import parallel_line as parallel_line
+from ._pipeline import Budget as Budget
+from ._pipeline import Chain as Chain
+from ._pipeline import ChainPlan as ChainPlan
+from ._pipeline import Link as Link
+from ._pipeline import chain_scope as chain_scope
+from ._pipeline import chains as chains
 from ._plan import _cut_ready as _cut_ready
 from ._plan import plan as plan
 from ._plan import with_tags as with_tags

@@ -1,0 +1,2 @@
+{"agent":"complete-lane2","data":{"format_level":1,"install":"source-tree","version":"0.2.11"},"id":"ee7d70330a1f93ac062124203","kind":"ddflow.seen","lamport":202601,"schema":1,"subject":"ddflow","ts":"2026-11-14T23:30:59.340250Z"}
+{"agent":"complete-lane2","data":{"cwd":"$HOME/src/ddflow","model":"deepseek-ai/DeepSeek-V4-Pro-0813-Godzila","tool":""},"id":"e3a13422fa1abfd663fe146e5","kind":"session.started","lamport":202602,"schema":1,"subject":"s20261114T233059-1904764","ts":"2026-11-14T23:30:59.421485Z"}

@@ -121,7 +121,18 @@ def modes(cfg, override: str = "") -> dict[str, str]:
     detectors = {H.LAPSED_ALIVE, H.READY_TO_LAND, H.MERGE_INTERRUPTED}
     for k in H.KINDS:
         m = own.get(k, "inherit")
-        mode = override or (h.mode if m == "inherit" else m)
+        if m == "inherit":
+            mode = override or h.mode
+        elif (
+            m == "apply"
+            and h.mode == "off"
+            and cfg.sources.get(f"health.mode_{k}", "default") == "default"
+        ):
+            # A kind whose SHIPPED default is `apply` (mode_stalled/mode_crashed) still
+            # obeys the global off switch; an EXPLICIT `mode_<kind>` wins over `mode = off`.
+            mode = override or "off"
+        else:
+            mode = override or m
         if k in detectors and mode == "apply":
             mode = "propose"
         out[k] = mode

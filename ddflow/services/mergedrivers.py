@@ -130,7 +130,7 @@ def apply(repo: Path, cfg: Config) -> list[str]:
     acts: list[str] = []
     attrs = Path(repo) / ".gitattributes"
     if p.attrs:
-        text = attrs.read_text("utf-8") if attrs.exists() else ""
+        text = attrs.read_text(encoding="utf-8") if attrs.exists() else ""
         tail = "" if not text or text.endswith("\n") else "\n"
         replace_text(attrs, text + tail + "\n".join(p.attrs) + "\n")
         acts += [f"added '{a}' to .gitattributes" for a in p.attrs]
@@ -196,3 +196,43 @@ def check_baselines(repo: Path, cfg: Config) -> list[str]:
                 " (MCP: ddflow_pins document=drivers check=true)"
             )
     return bad
+
+
+_MERGE_ATTR = re.compile(r"(?:^|\s)(merge(?:=\S+)?|-merge|!merge)(?=\s|$)")
+
+
+def duplicate_merge_attributes(repo: Path) -> list[str]:
+    """Each pattern the committed `.gitattributes` gives more than one merge attribute: git
+    lets the last line win, so the earlier one is dead text that a reader (or a reorder)
+    turns into the wrong driver. One sentence per pattern naming the lines and the remedy."""
+    f = Path(repo) / ".gitattributes"
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+    except OSError:
+        return []
+    seen: dict[str, list[tuple[int, str]]] = {}
+    for n, raw in enumerate(lines, 1):
+        row = raw.strip()
+        if not row or row.startswith("#"):
+            continue
+        if row.startswith('"') and (end := row.find('"', 1)) > 0:
+            pat, rest = row[: end + 1], row[end + 1 :]
+        else:
+            parts = row.split(None, 1)
+            pat, rest = parts[0], (parts[1] if len(parts) > 1 else "")
+        for m in _MERGE_ATTR.finditer(" " + rest.strip()):
+            seen.setdefault(pat, []).append((n, m[1]))
+    return [
+        f"{pat} has {len(rows)} merge attributes in .gitattributes ("
+        + ", ".join(f"line {n}: {a}" for n, a in rows)
+        + "); git applies the last, delete the others"
+        for pat, rows in seen.items()
+        if len(rows) > 1
+    ]
+
+
+def check_attributes(repo: Path, cfg: Config) -> list[str]:
+    """`pins drivers --check` for the pin files: a path with two merge attributes, and what
+    keeps the pinsregen driver (its git config, its attribute) from running in THIS clone or
+    worktree. Empty when all is in place."""
+    return duplicate_merge_attributes(repo) + PM.driver_gaps(repo, cfg)

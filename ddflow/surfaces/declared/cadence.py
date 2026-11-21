@@ -40,7 +40,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="which text of an instruction file a test pins; or `pins regenerate` re-records stale pin files",
         tool="ddflow_pins",
         description=(
-            "BEFORE rewording an instruction file (rulebook, driver, AGENTS.md, CLAUDE.md, prompt template): which of its text a test pins, which suites to re-run, and the longest stretches no test holds. Exit 2: no Python suite to read pins from -- treat ALL as pinned. `pins regenerate [--check] [--only NAME] [--install]` re-records stale pin files by [pins].recipes_file. `pins drivers [--check] [--install]` shows the git merge-driver lines for baselines, pins and the opt-in Mergiraf; --install writes them, --check verifies the merged baselines."
+            "BEFORE rewording an instruction file (rulebook, driver, AGENTS.md, CLAUDE.md, prompt template): which of its text a test pins, which suites to re-run, and the longest stretches no test holds. Exit 2: no Python suite to read pins from -- treat ALL as pinned. `pins regenerate [--check] [--only NAME] [--install]` re-records stale pin files by [pins].recipes_file. `pins refresh-main [--check] [--only NAME]` is the ONE lane's refresh of main's stale pins: it takes an owner record ([pins].refresh_main_ttl_s), re-records what is stale one recipe after another (an agent needs each recipe's approval; a refused one keeps the ownership), a second caller is refused naming the owner, and ci's pins precheck names a pin stale on main apart from this item's. `pins drivers [--check] [--install]` shows the git merge-driver lines for baselines, pins and the opt-in Mergiraf; --install writes them, --check verifies the merged baselines."
         ),
         wants_progress=True,
         call=lambda repo, a, agent, on_progress=None: (
@@ -56,7 +56,7 @@ COMMANDS: tuple[Command, ...] = (
                 agent=agent,
                 approval=a.get("approval") or "",
             )
-            if a["document"] in ("regenerate", "merge-driver", "drivers")
+            if a["document"] in ("regenerate", "merge-driver", "drivers", "refresh-main")
             else _api().pins(
                 repo,
                 a["document"],
@@ -69,8 +69,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "document",
-                help="Instruction file path; or `regenerate`.",
-                cli_help="the instruction file, e.g. AGENTS.md; or `regenerate` to re-record stale pin files",
+                help="Instruction file path; or `regenerate` or `refresh-main`.",
+                cli_help="the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin files; or `refresh-main` for the one lane that refreshes main's stale pins",
                 positional=True,
             ),
             Param(

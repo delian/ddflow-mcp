@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/mcpshim/announce.py:MAX_SUBSCRIPTIONS" = 'a structural bound on the open subscriptions/listen streams of one connection (r-bounded-everything), not a workload setting'

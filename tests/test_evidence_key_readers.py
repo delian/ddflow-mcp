@@ -16,6 +16,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import gate_accept as GA
 from ddflow.services import testscope as TS
 from ddflow.services.completion import rules as R
+from ddflow.services.completion import rules_notes as RN
 
 KEYS = ["reviewed_paths", "ci_scope", "note", "baseline"]
 ON = LogConfig(evidence_blobs=True, evidence_blob_keys=KEYS, evidence_blob_min_bytes=1)
@@ -85,7 +86,7 @@ def test_ci_scope_reader_unit_tests_scope_accessor(repo, monkeypatch):
 
 def test_reviewed_paths_reader_refine_stale_notes(repo, monkeypatch):
     it = _item(repo, "critic", "passed", reviewed_paths={"a.py": "h1"})
-    monkeypatch.setattr(R, "worktree_entries", lambda cwd: {"a.py": ["h1"]})
+    monkeypatch.setattr(RN, "worktree_entries", lambda cwd: {"a.py": ["h1"]})
     note = SimpleNamespace(gate="critic", unverified=False, why="differ")
     out = R.refine_stale_notes([note], it, repo, "", ["a.py"])
     assert out == [], "an unchanged reviewed path must drop the note (a stub would keep it)"

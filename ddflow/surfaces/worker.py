@@ -1,4 +1,4 @@
-"""The restartable MCP worker (SU-worker-proto): today's `Server` behind `worker_protocol` frames.
+"""The restartable MCP worker (SU-worker-proto): today's `Server` behind `mcpshim.proto` frames.
 
     python -m ddflow.surfaces.worker --repo PATH
 
@@ -8,7 +8,7 @@ fresh `Server` is built for every request (about a millisecond, R-su-worker-stat
 what lets the shim replace the worker under a live connection.
 
 A request that reaches a live worker never goes unanswered (one that arrives after the final
-`bye` is dropped by design, see worker_protocol): a handler that raises is answered with a JSON-RPC internal
+`bye` is dropped by design, see mcpshim.proto): a handler that raises is answered with a JSON-RPC internal
 error, a malformed frame with an `error` frame, and the worker carries on. `drain` finishes
 what runs, refuses anything new, then says `drained` and `bye`.
 """
@@ -16,6 +16,7 @@ what runs, refuses anything new, then says `drained` and `bye`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import threading
@@ -24,10 +25,11 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..mcpshim import proto as WP
 from . import ifacedigest as D
+from . import ifacesnap
 from . import mcp_protocol as protocol
-from . import worker_protocol as WP
-from .mcp import Server
+from .mcp import Server, _snapfast
 from .mcp_upgrade import running_version
 
 #: What `json.dumps` raises for a frame that is not JSON (a set, a cycle, nesting too deep).
@@ -41,6 +43,13 @@ Handler = Callable[
 def server_handler(repo: Path) -> Handler:
     """Serve a request with a `Server` built from the frame's connection state."""
 
+    digest: list[str] = []  # this worker's interface digest never changes: computed once
+
+    def digest_for() -> str:
+        if not digest:
+            digest.append(live_digest(repo))
+        return digest[0]
+
     def handle(conn: dict[str, Any], msg: dict[str, Any], notify: Callable[[dict[str, Any]], None]):
         called_from = conn.get("called_from")
         srv = Server(
@@ -50,7 +59,19 @@ def server_handler(repo: Path) -> Handler:
             srv.protocol = conn["protocol"]
         srv.client_info = dict(conn.get("client_info") or {})
         srv.notify = notify
-        return srv.handle(msg)
+        lim = ifacesnap.limits(srv)
+        announce = bool(lim.get("announce"))  # behind the shim a changed interface is announced
+        srv.list_changed = announce  # the snapshot this handshake may write says so too
+        reply = srv.handle(msg)
+        if announce:
+            reply = protocol.announce_reply(
+                msg.get("method", ""), reply, ttl_ms=lim.get("tools_list_ttl_ms"), digest=digest_for
+            )
+        if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
+            due, srv.snapshot_due = srv.snapshot_due, None
+            with contextlib.suppress(OSError, ValueError):  # a cache never costs the answer
+                _snapfast.write_after(srv, due)
+        return reply
 
     return handle
 
