@@ -396,8 +396,10 @@ def _claims_background(st: State, lane: Lane, phrases: Sequence[str]) -> str:
     sess = st.sessions.get(lane.session)
     if sess is None or not phrases:
         return ""
-    texts = [sess.summary or "", *(str(n.get("text", "")) for n in sess.notes[-3:])]
-    blob = " ".join(texts).lower()
+    # The lane's LAST words: its closing summary, else its newest note; an earlier note that
+    # said "background job started" is not a claim once a later one says it finished.
+    last = sess.summary or (str(sess.notes[-1].get("text", "")) if sess.notes else "")
+    blob = last.lower()
     return next((p for p in phrases if p and p.lower() in blob), "")
 
 

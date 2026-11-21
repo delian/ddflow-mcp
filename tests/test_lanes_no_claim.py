@@ -63,3 +63,15 @@ def test_a_stale_claim_is_cleared_when_a_live_pid_is_found():
     assert lane.claim
     (again,) = with_no_claim([lane], st, cfg, probe=lambda item: True)
     assert again.claim == ""
+
+
+def test_an_earlier_note_is_not_the_lanes_last_words():
+    g = Log()
+    g.task("F1", "f1.py")
+    g.claim("lane-fil", "F1", T0, "f1.py")
+    g.add("session.started", "s1", "lane-fil", T0)
+    g.add("session.note", "s1", "lane-fil", T0 + 10, text="started a background job")
+    g.add("session.note", "s1", "lane-fil", T0 + 20, text="the job finished, all filed")
+    g.add("session.ended", "s1", "lane-fil", T0 + 100, summary="")
+    (lane,), _, _ = _build(g)
+    assert lane.claim == ""
