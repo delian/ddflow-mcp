@@ -27,7 +27,7 @@ def test_the_tokens_page_is_shipped():
 def test_the_tokens_page_names_the_cache_hygiene_habits():
     text = (H.help_dir() / "tokens.md").read_text()
     for must in (
-        "model",           # do not change model/effort mid-session
+        "mid-session",     # do not change model/effort/tool set mid-session
         "deferred",        # keep MCP tools deferred (tool search)
         "idleCompaction",  # compact while idle
         "Prompt cache",    # read the cache line, not just the total

@@ -10,8 +10,10 @@ for no reason.
 
 ## Keep the input stable
 
-* Do not change the model, the reasoning effort or the MCP tool set mid-session. Each one
-  invalidates the cached prefix, so a "cheap" switch re-pays for every token that preceded it.
+* Do not change the model or the reasoning effort mid-session, and do not change an MCP tool set
+  that is sent eagerly (not deferred). Each one invalidates the cached prefix, so a "cheap"
+  switch re-pays for every token that preceded it. A change to a deferred tool set is the
+  exception (see below).
 * Keep MCP tools deferred (tool search). Deferred tools are discovered on demand, so the long
   tool list is not re-sent and re-cached each call.
 * `list_changed` with deferred tools does not bust the cache: the tool list is not part of the
