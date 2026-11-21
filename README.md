@@ -898,8 +898,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=b0ea396d0e58 -->
-<details><summary>All 901 knobs across 85 sections</summary>
+<!-- ddflow:begin README/knobs sha=4bbb3d56b28f -->
+<details><summary>All 904 knobs across 86 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1265,6 +1265,7 @@ long default is left to `ddflow config --explain`.
 | `lease.renew_log_min_s` | `120` |  |
 | `lease.grace_s` | `120` |  |
 | `lease.acquire_timeout_s` | `30` |  |
+| `lease.fold_retries` | `3` |  |
 | `lease.record_lock_wait_s` | `180` |  |
 | `lease.waiter_reservation_s` | `300` |  |
 | `lease.wait_max_s` | `600` |  |
@@ -1563,6 +1564,8 @@ long default is left to `ddflow config --explain`.
 | `review.gate_order` | `[]` |  |
 | `review.failover_cooldown_s` | `300` |  |
 | `review.failover_retries` | `1` |  |
+| `roadmap.review_every_days` | `7.0` |  |
+| `roadmap.full_review_every_days` | `21.0` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |
