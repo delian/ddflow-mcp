@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,14 @@ from ..infra.log import EventLog
 from . import gate_kill_guard as GK
 from . import pytest_guard as PG
 from . import sessions as S
-from .forbidden_compound import Cmd, derive, keeps_find_action, shell_heredocs, strip_openers
+from .forbidden_compound import (
+    Cmd,
+    derive,
+    keeps_find_action,
+    line_words,
+    shell_heredocs,
+    strip_openers,
+)
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
     _DURATION,
@@ -192,13 +198,7 @@ def _split(text: str) -> list[list[str]]:
     a `|` fed carries the stage before it (`Cmd.prev`), for `echo SCRIPT | sh`."""
     cmds: list[list[str]] = []
     for line in _logical_lines(_strip_heredocs(text)):
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        try:
-            words = list(lex)
-        except ValueError:  # an unterminated quote: judge the words as written
-            words = line.split()
+        words = line_words(line)
         cur: list[str] = []
         last: Cmd | None = None
         piped = False

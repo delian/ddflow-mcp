@@ -24,9 +24,6 @@ from .forbidden_discard import _head
 #: Reserved words and the brace that open a command position: what follows IS the command.
 _OPENERS = frozenset({"{", "if", "then", "else", "elif", "do", "while", "until", "!", "}"})
 
-#: How many times one command is stripped of openers (`{ { ! if ...`): a bound, not a tunable.
-_MAX_OPENERS = 32
-
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _FINDERS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _ACTION_END = frozenset({";", "+"})
@@ -61,12 +58,24 @@ def keeps_find_action(cur: list[str], word: str) -> bool:
     return open_action
 
 
+def line_words(line: str) -> list[str]:
+    """One logical line as shell words, the operators (`;`, `|`, `&&`, parens) as words of
+    their own; an unterminated quote is judged as written."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        return list(lex)
+    except ValueError:
+        return line.split()
+
+
 def strip_openers(words: list[str]) -> list[str]:
     """`words` without the reserved words and braces that only open a command position, and
     without a `function NAME` header: `{ pkill x` is `pkill x`; a bare `}`, `fi`, `done` or
     `esac` is no command at all."""
     i = 0
-    while i < len(words) and i < _MAX_OPENERS:
+    while i < len(words):
         w = words[i]
         if w in _OPENERS:
             i += 1
@@ -211,13 +220,7 @@ def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str
 
 def _line_has_shell(line: str) -> bool:
     """Whether a stage of `line` IS a shell (`grep -w sh <<EOF` names one as data, and is not)."""
-    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    lex.commenters = ""
-    try:
-        words = list(lex)
-    except ValueError:
-        words = line.split()
+    words = line_words(line)
     stage: list[str] = []
     for w in [*words, ";"]:
         if w in {";", "&&", "||", "|", "&", "|&", "(", ")"}:

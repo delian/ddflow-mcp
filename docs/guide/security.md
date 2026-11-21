@@ -46,4 +46,4 @@ The earlier position that `.ddflow/prompts` is trusted code is superseded for re
 
 A refusal names the command that matched, not the whole line. Look-alike data is not refused: a commit message that quotes a command, `echo 'cmd' | cat`, `echo hi | sh`, a here-document given to `cat`, `git rm -r --cached x`.
 
-**Known limits** (by design, there is no full parser): a command or script built at run time (`eval "$x"`, `sh script.sh`, `cat f | sh`), an interpreter's own string (`python -c`, `perl -e`, `awk system()`), and a path held in a variable. To lift an entry for one session use `DDFLOW_HOOKS_ALLOW`, as before.
+**Known limits** (by design, there is no full parser): a command or script built at run time (`eval "$x"`, `sh script.sh`, `cat f | sh`), an interpreter's own string (`python -c`, `perl -e`, `awk system()`), and a path held in a variable. Every here-document on a line that has a shell stage is scanned (which one the shell reads is not worth parsing), so a forbidden command written inside a here-document that another command on that line reads is refused too. To lift an entry for one session use `DDFLOW_HOOKS_ALLOW`, as before.
