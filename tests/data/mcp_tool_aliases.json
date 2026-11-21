@@ -679,6 +679,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_verify_filed": [
+  "ddflow_doctor action=verify_filed",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_version_cut": [
   "ddflow_ship action=version_cut",
   "0.2.8",

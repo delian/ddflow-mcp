@@ -36,19 +36,14 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         family="ddflow_doctor",
         action="verify_filed",
-        description=(
-            "Read back records a report claims were filed. Give ids, or a TOML/JSON manifest "
-            "of expected records (id, kind, phase, needs, tags incl. wave:N). Each is OK, "
-            "MISSING or WRONG with the field, expected and found. Exit 0 all OK, 1 some "
-            "missing or wrong, 2 could not run, 3 refused."
-        ),
+        description="Read back records a report claims were filed. Ids or a manifest: OK, MISSING or WRONG each.",
         call=_call,
         payload=("counts", "records", "text"),
         render=_text,
         params=(
             Param(
                 "ids",
-                help="Record ids that must exist (comma separated in one string, or a list).",
+                help="Record ids.",
                 cli_help="record ids that must exist",
                 positional=True,
                 nargs="*",
@@ -56,15 +51,25 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "manifest",
-                help="Path of a TOML or JSON manifest of expected records.",
+                help="Manifest file.",
                 cli_help="a TOML or JSON file of expected records ([defaults] and [[record]])",
                 default="",
             ),
-            Param("kind", help="With ids: the kind each must be.", default=""),
-            Param("phase", help="With ids: the phase each must be under.", default=""),
+            Param(
+                "kind",
+                help="Required kind.",
+                cli_help="With ids: the kind each must be.",
+                default="",
+            ),
+            Param(
+                "phase",
+                help="Required phase.",
+                cli_help="With ids: the phase each must be under.",
+                default="",
+            ),
             Param(
                 "tag",
-                help="With ids: a tag each must carry (repeatable).",
+                help="Required tag.",
                 cli_help="with ids: a tag each must carry (repeatable)",
                 repeat=True,
             ),
