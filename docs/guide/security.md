@@ -32,3 +32,18 @@ When Jinja2 is not installed the strict stdlib renderer is used. It understands 
 - The caller's render variables are data the shipped code chose; a template can read their public attributes.
 
 The earlier position that `.ddflow/prompts` is trusted code is superseded for rendering: a prompt file is now text with a bounded vocabulary, not a program. Hooks and scripts you commit remain code, and are as trusted as the repository.
+
+## The forbidden-command guard
+
+`[hooks].forbidden_commands` (the process killers, `git push`, the recursive delete of the event log, `--force`, ...) is checked by the agent's Bash hook before a command runs. The guard targets an **agent's mistakes**, not an adversary: it is not a shell parser, and a person who wants to run a forbidden command can. It reads the ordinary shapes an agent writes as the commands they hold, so a forbidden command inside one is still refused:
+
+- a brace group and the bodies of `if`/`elif`/`else`, `while`, `until`, `for`, a function (`f() { ...; }`, `function f { ...; }`), a `!` negation and a `time` keyword;
+- the string given to `sh -c`, `bash -lc`, `sh -ec` (any option cluster holding `c`), and the arguments of `eval`;
+- `find ... -exec CMD {} \;`, `-execdir`, `-ok`, `-okdir` (and the `+` form): `CMD` is a command, with `{}` standing for each start path;
+- a script fed to a shell on stdin: `echo 'CMD' | sh`, `printf '%s\n' 'CMD' | bash -s`, `sh <<< 'CMD'`, and a here-document whose line names a shell (`bash <<EOF`, `cat <<EOF | sh`); `echo PATH | xargs CMD` runs `CMD PATH`;
+- `$(...)`, backticks and backslash-newline continuations (as before);
+- the wrappers `sudo`, `env`, `nohup`, `time`, `timeout`, `nice`, `setsid`, `ionice` and `stdbuf`.
+
+A refusal names the command that matched, not the whole line. Look-alike data is not refused: a commit message that quotes a command, `echo 'cmd' | cat`, `echo hi | sh`, a here-document given to `cat`, `git rm -r --cached x`.
+
+**Known limits** (by design, there is no full parser): a command or script built at run time (`eval "$x"`, `sh script.sh`, `cat f | sh`), an interpreter's own string (`python -c`, `perl -e`, `awk system()`), and a path held in a variable. Every here-document on a line that has a shell stage is scanned (which one the shell reads is not worth parsing), so a forbidden command written inside a here-document that another command on that line reads is refused too. To lift an entry for one session use `DDFLOW_HOOKS_ALLOW`, as before.
