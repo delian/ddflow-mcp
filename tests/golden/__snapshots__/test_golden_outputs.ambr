@@ -2304,6 +2304,23 @@
           note (target, text, time) in the log, so a fresh lead session finds what the
           previous one told each lane. The inbox itself is local files that a restart
           may lose. Off keeps messages out of the log.
+      harness.suspended = ['glm']   [default]
+          Harness ids whose support is SUSPENDED (default ["glm"]: ZCode, until the
+          agent's code is of good quality; operator decision D-zcode-support-
+          suspended-2026-11-14). A suspended harness keeps its descriptor, delta note
+          and research, and still loads by name so an existing adoption does not
+          crash, but ddflow offers and writes nothing for it: `ddflow adopt`, `setup`
+          and `onboard` skip it (the "all agents" selection leaves it out; naming it
+          is answered with a note, not a write), the companion registration and the
+          docs refresh leave its files alone, `ddflow harness list` shows it as
+          SUSPENDED with the resume line, and `ddflow doctor` notes an MCP config file
+          that an earlier adopt wrote for it (nothing deletes it). Resume one with
+          `ddflow harness resume <id>` (or remove it from this list); suspend another
+          with `ddflow harness suspend <id>`. Change it for the project (`ddflow
+          config --set harness.suspended '["glm"]'`), for this machine (add --local),
+          per run (DDFLOW_HARNESS_SUSPENDED, a JSON list), over MCP with `ddflow_hooks
+          action=harness_suspend|harness_resume harness=<id>` or `ddflow_configure`,
+          or by asking the agent: "resume ZCode support".
       health.mode = 'propose'   [default]
           What the watchdog does about a lane it finds unhealthy: 'off' inspects
           nothing in the periodic pass; 'propose' (default) reports each finding with
