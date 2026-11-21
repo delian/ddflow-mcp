@@ -9,7 +9,8 @@ AFTER the merge had landed, so the caller was told a landed merge had failed.
 
 `mcp_upgrade` covers a NEWER VERSION (an upgrade stamp). This covers the other half: the code
 changed with no version change. The server remembers, once at start, what its package's python
-files looked like (path, mtime, size; bounded) and compares on demand:
+files looked like (path, mtime, size; bounded) and compares on demand, also counting any file
+modified after the process began loading code (`_LOADED_NS`) as changed:
 
 * a successful call carries one note, once (checked at most every `[mcp].stale_check_every_s`,
   and never when `[mcp].on_upgrade` is `off`);
@@ -43,6 +44,11 @@ WAIT_S = 5.0
 
 _FileMap = dict[str, tuple[int, int]]
 _START: dict[str, Any] = {}
+#: When this module was imported, i.e. (to within the rest of the start-up) when the process began
+#: loading ddflow code. A file modified after it is newer than what the process loaded, whatever
+#: the start-time snapshot says: that closes the window between the imports and the snapshot (and
+#: a snapshot taken on a thread that scanned a file already replaced).
+_LOADED_NS = time.time_ns()
 
 
 def package_root() -> Path:
@@ -73,7 +79,9 @@ def scan(root: Path, limit: int = MAX_FILES) -> _FileMap:
     return found
 
 
-def arm(root: Path | None = None, *, background: bool = False) -> None:
+def arm(
+    root: Path | None = None, *, background: bool = False, loaded_ns: int | None = None
+) -> None:
     """Remember what the code looks like NOW (the server's start). Idempotent; never raises.
 
     `background`: take the snapshot on a daemon thread, so the handshake is not delayed by it
@@ -82,7 +90,9 @@ def arm(root: Path | None = None, *, background: bool = False) -> None:
         return
     where = Path(root) if root else package_root()
     done = threading.Event()
-    _START.update(root=where, files={}, done=done)
+    _START.update(
+        root=where, files={}, done=done, loaded=_LOADED_NS if loaded_ns is None else loaded_ns
+    )
 
     def take() -> None:
         _START["files"] = scan(where)
@@ -100,7 +110,12 @@ def changed() -> list[str]:
         return []
     now = scan(_START["root"])
     before: _FileMap = _START["files"]
-    return sorted(k for k in before.keys() | now.keys() if before.get(k) != now.get(k))
+    loaded: int = _START["loaded"]
+    return sorted(
+        k
+        for k in before.keys() | now.keys()
+        if before.get(k) != now.get(k) or (k in now and now[k][0] > loaded)
+    )
 
 
 def _what(files: list[str]) -> str:

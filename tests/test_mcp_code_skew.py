@@ -5,6 +5,7 @@ file of that package changed (a lazy import then meets the new code)."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ def pkg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(CS, "_START", {})
     monkeypatch.delenv("DDFLOW_MCP_ON_UPGRADE", raising=False)
     monkeypatch.delenv("DDFLOW_MCP_STALE_CHECK_EVERY_S", raising=False)
-    CS.arm(root)
+    CS.arm(root, loaded_ns=time.time_ns())  # 'loaded' after the files were written
 
     def change() -> None:
         (root / "ci.py").write_text("CI_SUITE_SCOPES = 1\nNEW = 2\n", encoding="utf-8")
@@ -146,7 +147,7 @@ def test_scan_is_bounded_and_ignores_caches(tmp_path: Path) -> None:
 def test_added_and_removed_files_count_as_changes(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(CS, "_START", {})
     (tmp_path / "a.py").write_text("1\n", encoding="utf-8")
-    CS.arm(tmp_path)
+    CS.arm(tmp_path, loaded_ns=time.time_ns())
     assert CS.changed() == []
     (tmp_path / "b.py").write_text("1\n", encoding="utf-8")
     (tmp_path / "a.py").unlink()
@@ -157,10 +158,24 @@ def test_a_background_start_snapshot_is_waited_for(tmp_path: Path, monkeypatch) 
     """`serve` arms on a thread so the handshake is not delayed; a look still sees the start."""
     monkeypatch.setattr(CS, "_START", {})
     (tmp_path / "a.py").write_text("1\n", encoding="utf-8")
-    CS.arm(tmp_path, background=True)
-    (tmp_path / "b.py").write_text("1\n", encoding="utf-8")
-    assert CS.changed() in (["b.py"], [])  # [] only if the thread scanned after b.py appeared
+    CS.arm(tmp_path, background=True, loaded_ns=time.time_ns() + 10**12)  # a loaded-after-all
     CS.arm(tmp_path, background=True)  # idempotent
+    assert CS.changed() == []
+
+
+def test_a_change_before_the_snapshot_is_still_seen(tmp_path: Path, monkeypatch) -> None:
+    """The snapshot can be taken after the file already changed (a thread that scanned late, or
+    the window between the imports and `serve`): a file modified after the process began loading
+    code is a change whatever the snapshot holds. Deterministic: the snapshot is synchronous and
+    'loaded' is before the write."""
+    monkeypatch.setattr(CS, "_START", {})
+    loaded = time.time_ns() - 10**9
+    (tmp_path / "late.py").write_text("1\n", encoding="utf-8")
+    CS.arm(tmp_path, loaded_ns=loaded)  # the baseline already holds late.py
+    assert CS.changed() == ["late.py"]
+    monkeypatch.setattr(CS, "_START", {})
+    CS.arm(tmp_path, loaded_ns=time.time_ns() + 10**12)  # loaded after the write: not a change
+    assert CS.changed() == []
 
 
 def test_one_unreadable_file_does_not_drop_its_siblings(tmp_path: Path, monkeypatch) -> None:
