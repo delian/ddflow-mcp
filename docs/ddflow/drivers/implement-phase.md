@@ -287,7 +287,8 @@ rest.
 
 **Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
 filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
-back and answers each record OK, MISSING or WRONG (exit 1 = some are not). File in the foreground,
+back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks
+existence, kind, phase and tags; a record's `needs` is checked only through a manifest. File in the foreground,
 one command per call; an agent that stops "waiting on background work" made no claim and `ddflow
 lanes` says so unless a live pid is recorded. Quote the check output in the report. `ddflow help
 verify-filed` has the manifest format.

@@ -99,7 +99,7 @@ def _split(doc: Any, *, toml: bool) -> tuple[Mapping[str, Any], list[Any]]:
     if isinstance(doc, list):
         defaults, records = {}, doc
     elif isinstance(doc, dict):
-        defaults = doc.get("defaults") or {}
+        defaults = doc.get("defaults", {})
         records = doc.get("record") if toml else doc.get("records", doc.get("record"))
     else:
         raise ManifestError("the manifest must be a table or a list of records")

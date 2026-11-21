@@ -11,13 +11,14 @@ from ..registry import Command, Param
 
 def _call(repo, a, agent):
     ids = a.get("ids") or []
+    tag = a.get("tag") or []
     return verify_filed(
         repo,
         ids=[ids] if isinstance(ids, str) else list(ids),
         manifest=a.get("manifest", "") or "",
         kind=a.get("kind", "") or "",
         phase=a.get("phase", "") or "",
-        tags=list(a.get("tag") or []),
+        tags=[tag] if isinstance(tag, str) else list(tag),
         agent=agent,
     )
 

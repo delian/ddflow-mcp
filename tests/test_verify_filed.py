@@ -125,7 +125,13 @@ def test_json_manifest_and_a_bare_list(filed, tmp_path):
 
 @pytest.mark.parametrize(
     "text",
-    ["", "[[record]]\nid = 3\n", '[[record]]\nid = "T1"\nphaes = "P1"\n', "not toml ["],
+    [
+        "",
+        "[[record]]\nid = 3\n",
+        '[[record]]\nid = "T1"\nphaes = "P1"\n',
+        "not toml [",
+        'defaults = false\n[[record]]\nid = "T1"\n',  # a falsy non-table is not "no defaults"
+    ],
 )
 def test_an_unusable_manifest_is_exit_two_never_a_pass(filed, tmp_path, text):
     m = tmp_path / "m.toml"
@@ -195,6 +201,15 @@ def test_the_docs_name_the_command_and_every_knob():
 def test_a_bare_string_is_one_id_and_one_tag_not_its_letters():
     exps = VF.expectations("A1", tags="wave:1")
     assert exps == [{"id": "A1", "tags": ["wave:1"]}]
+
+
+def test_the_surface_call_keeps_a_bare_string_tag_whole(filed, monkeypatch):
+    from ddflow.surfaces.declared import verify_filed as SURF
+
+    seen = {}
+    monkeypatch.setattr(SURF, "verify_filed", lambda repo, **kw: seen.update(kw) or O.ok("x"))
+    SURF._call(filed, {"ids": "T1", "tag": "wave:1"}, "")
+    assert seen["tags"] == ["wave:1"]
 
 
 def test_a_non_string_kind_is_a_manifest_error_not_a_crash():

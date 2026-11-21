@@ -1,8 +1,8 @@
 """`ddflow verify-filed`: read what a report says was filed back from the state.
 
 Exit vocabulary: 0 every expectation is OK, 1 some are MISSING or WRONG, 2 it could not
-run (the log or the manifest is unreadable, nothing was asked), 3 refused (ambiguous
-arguments, more records than `[verify].filed_max_records`). Rule r-never-trust-reports.
+run (the log or the manifest is unreadable), 3 refused (nothing asked or both ids and a
+manifest, more records than `[verify].filed_max_records`). Rule r-never-trust-reports.
 """
 
 from __future__ import annotations
