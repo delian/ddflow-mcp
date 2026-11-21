@@ -58,7 +58,7 @@ _UV_VALUED = frozenset(
 _LAUNCHERS = frozenset({"setsid", "stdbuf", "ionice", "chrt"})
 _RUNNERS = frozenset({"poetry", "pdm", "pipenv", "hatch", "rye"})
 
-_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\w+|\$[@*#?!$-]|\$\(\)")
+_EXPANSION = re.compile(r"\$\{[^}]*\}|\$\w+|\$[@*#?!$-]|\$\([^)]*\)?")
 _LITERAL = re.compile(r"[\w:.]")
 
 INSTEAD = (
@@ -106,8 +106,8 @@ def is_pytest(head: list[str]) -> bool:
 def _is_target(word: str) -> bool:
     """Whether a positional word names something pytest will collect: a literal path or node
     id, not `.`, not an expansion that may be empty."""
-    if word in {"", ".", "./", ".."}:
-        return False
+    if not word.strip("./"):
+        return False  # "", ".", "./", "..", "../", "../.." and "/": a root, never a named test
     if "$" in word or "`" in word:
         return bool(_LITERAL.search(_EXPANSION.sub("", word)))
     return True
@@ -137,10 +137,18 @@ def whole_suite(args: list[str]) -> bool:
     return not has_target(args)
 
 
+#: `xargs` options that take the next word, so it is not mistaken for the command.
+_XARGS_VALUED = frozenset({"-n", "-I", "-L", "-P", "-s", "-a", "-d", "-E", "-l"})
+
+
 def xargs_guarded(words: list[str]) -> bool:
-    """`xargs -r pytest` runs nothing on empty input, which is the safe form."""
-    return (
-        bool(words)
-        and words[0].rsplit("/", 1)[-1] == "xargs"
-        and any(w in {"-r", "--no-run-if-empty"} for w in words[1:])
-    )
+    """`xargs -r pytest` runs nothing on empty input, which is the safe form. Only the options
+    BEFORE the command are xargs's own (`xargs pytest -r` hands `-r` to pytest)."""
+    if not words or words[0].rsplit("/", 1)[-1] != "xargs":
+        return False
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] in {"-r", "--no-run-if-empty"}:
+            return True
+        i += 2 if words[i] in _XARGS_VALUED else 1
+    return False

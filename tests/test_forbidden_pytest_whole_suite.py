@@ -53,6 +53,15 @@ WHOLE = [
     "git status; uv run pytest",
     "bash -c 'pytest -q'",
     "echo hi | xargs pytest",
+    "echo hi | xargs pytest -r",
+    "ls | xargs -n 1 pytest -q",
+    "pytest ../",
+    "pytest ../..",
+    "pytest /",
+    "pytest $(git diff --name-only | grep tests/)",
+    'pytest -q "$(git diff --name-only HEAD~1 -- tests/)"',
+    "pytest `git diff --name-only`",
+    "pytest <(echo tests/x.py)",
 ]
 
 ALLOWED = [
@@ -82,6 +91,9 @@ ALLOWED = [
     "uv run ruff check .",
     "ddflow gate record T1 unit_tests --outcome passed --command pytest",
     "ls tests | xargs -r pytest",
+    "ls tests | xargs -r -n 1 pytest -q",
+    "pytest ../tests/test_a.py",
+    "pytest $(pwd)/tests/test_a.py",
 ]
 
 
