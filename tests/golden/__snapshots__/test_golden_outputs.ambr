@@ -4911,6 +4911,22 @@
           the operator; it never changes the queue. Record a run with `ddflow cadence
           --ran roadmap_full_review`. 0 turns the pass off. A `[cadence] every_days`
           entry named `roadmap_full_review` replaces this default.
+      roadmap.mechanical_classes = ['stale_needs', 'moved_globs', 'exact_duplicate', 'wave_restamp']   [default]
+          Which findings the roadmap review may APPLY on its own, from a CLOSED list
+          of four: `stale_needs` (a need on a done, abandoned or missing item),
+          `moved_globs` (a glob naming a path a recorded rename moved),
+          `exact_duplicate` (an exact copy of an older open, unclaimed task, abandoned
+          with its dependents re-pointed to the older) and `wave_restamp` (an out-of-
+          date wave tag on an incomplete task). Default all four. Narrow it to apply
+          fewer; a name outside the list is refused, so nothing that changes intent (a
+          new dependency, a combine, a rewrite, a phase change, closing a bug) can
+          ever be made automatic: those are proposals for the operator. [] applies
+          nothing.
+      roadmap.max_proposals = 50   [default]
+          The most findings of one kind that a roadmap review run lists as proposals
+          (default 50). Every finding is still counted and the report says how many
+          were cut, so a run over a queue with thousands of overlaps stays readable
+          and bounded. 0 lists none.
       roles.budget_tokens = 600   [default]
           Most tokens (about four characters each) a role pack may take; a longer pack
           is cut at a line boundary and says so. 0 means no cap.
