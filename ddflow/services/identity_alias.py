@@ -40,17 +40,6 @@ def alias_dir(repo: Path | str) -> Path:
     return Path(repo) / DIR
 
 
-def _live_leases(repo: Path, grace_s: int):
-    """item -> live lease, from the log."""
-    st = fold(EventLog(repo, "alias-check").read_all(), strict=False)
-    now = time.time()
-    return {
-        i: it.lease
-        for i, it in st.items.items()
-        if it.lease is not None and it.lease.live(now, grace_s)
-    }
-
-
 def declare(
     repo: Path | str, item: str, alias: str, *, by: str, operator: bool = False, grace_s: int = 0
 ) -> tuple[bool, str]:
