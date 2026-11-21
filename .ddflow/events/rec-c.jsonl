@@ -82,3 +82,4 @@
 {"agent":"rec-c","data":{"gate":"ci"},"id":"e20395a313229d830d06825b5","kind":"gate.started","lamport":216518,"schema":1,"subject":"DX-dispatch-nudge","ts":"2026-11-21T07:46:55.539273Z"}
 {"agent":"rec-c","data":{"at":1795247823.3837051,"holder":"rec-c"},"id":"ec9e591e8c9fcc1fc164f60bb","kind":"lease.renewed","lamport":216561,"schema":1,"subject":"DX-dispatch-nudge","ts":"2026-11-21T07:57:03.525828Z"}
 {"agent":"rec-c","data":{"at":1795248120.2091548,"holder":"rec-c"},"id":"e17e34797a9103a48614efe1d","kind":"lease.renewed","lamport":216571,"schema":1,"subject":"DX-dispatch-nudge","ts":"2026-11-21T08:02:00.681132Z"}
+{"agent":"rec-c","data":{"at":1795248404.0560725,"holder":"rec-c"},"id":"e557ab0b79c311878926e2ca5","kind":"lease.renewed","lamport":216588,"schema":1,"subject":"DX-dispatch-nudge","ts":"2026-11-21T08:06:44.249750Z"}
