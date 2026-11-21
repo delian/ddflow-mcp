@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lease.fold_retries"
+new = "3"
+why = "lock-fold-outside: a write that decides from a fold of the log folds it outside the events lock and retries outside it when the log moved, so the lock is held only for the mark check and the append."
+impact = "additive"
