@@ -170,3 +170,102 @@ def test_the_log_signals_parse_each_gate_timestamp_once(monkeypatch):
     signals = flowstate._log_signals(events, now)
     assert signals["gate_failure_rate"] == pytest.approx(1 / 3)
     assert seen["n"] <= len(events)  # was three times that
+
+
+def test_the_work_of_every_item_is_aggregated_once_per_state(project, monkeypatch):
+    """`status` asked for it three times (its tally, the loop detector, the health pass's
+    loop detector); each walked the whole log."""
+    from ddflow.core import progress as PR
+    from ddflow.core.model import fold
+    from ddflow.core.progress import tracking
+
+    cfg = Config.load(project)
+    events = EventLog(project, "tester", log_cfg=cfg.log).read_all()
+    st = fold(events, strict=False)
+    calls = {"n": 0}
+    real = tracking._absorb
+
+    def counting(*a, **k):
+        calls["n"] += 1
+        return real(*a, **k)
+
+    monkeypatch.setattr(tracking, "_absorb", counting)
+    first = PR.work(events, st)
+    PR.work(list(events), st)  # a copy of the same events, as `read_all` hands out
+    PR.detect(list(events), st, cfg)
+    assert calls["n"] == len(events)
+    assert PR.work(events, st).keys() == first.keys()
+    st2 = fold(events[:-1], strict=False)  # another State is never answered from the memo
+    assert PR.work(events[:-1], st2) is not first
+    assert calls["n"] == len(events) + len(events) - 1
+
+
+def _seed_lapsed_branches(repo: Path, n: int) -> None:
+    """``n`` started items whose lease lapsed and whose branch exists, level with main: the
+    health pass asks git whether each branch is ahead of the base."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    for i in range(n):
+        t = f"T{i}"
+        subprocess.run(["git", "-C", str(repo), "branch", f"ddflow/{t}"], check=True)
+        log.append("task.added", t, {"parent": "P1", "title": t, "globs": [f"src/{t}.py"]})
+        log.append("item.started", t, {})
+        log.append(
+            "lease.acquired",
+            t,
+            {
+                "holder": f"agent{i}",
+                "at": 1000.0,
+                "ttl_s": 60,
+                "worktree": "",
+                "branch": f"ddflow/{t}",
+                "globs": [f"src/{t}.py"],
+            },
+        )
+
+
+def _readies_spawns(repo: Path, monkeypatch) -> int:
+    """Git processes the health pass's ready-to-land probe starts for this project."""
+    import time
+
+    from ddflow.core.model import fold
+    from ddflow.services import healthwatch
+
+    cfg = Config.load(repo)
+    st = fold(EventLog(repo, "reader", log_cfg=cfg.log).read_all(), strict=False)
+    argv: list = []
+    popen = subprocess.Popen
+
+    class CountingPopen(popen):
+        def __init__(self, *a, **k):
+            argv.append(a[0] if a else k.get("args"))
+            super().__init__(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "Popen", CountingPopen)
+        healthwatch._readies(repo, st, cfg, time.time(), alive=lambda who: (False, []))
+    return len(argv)
+
+
+def test_the_ready_probe_git_processes_do_not_grow_with_the_lapsed_branches(tmp_path, monkeypatch):
+    """`status`'s health pass asked git for the base branch and for each branch's lead per
+    item: two or three processes per lapsed lease. Counted in processes, for 8 and 32 items."""
+    counts = {}
+    for name, n in (("few", 8), ("many", 32)):
+        repo = tmp_path / name
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+             "--allow-empty", "-m", "base"],
+            check=True,
+        )
+        _seed_lapsed_branches(repo, n)
+        counts[name] = _readies_spawns(repo, monkeypatch)
+    assert counts["many"] - counts["few"] <= 2, counts

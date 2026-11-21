@@ -32,6 +32,7 @@ class RepoFacts:
         self.repo = Path(repo)
         self._base: str | None = None
         self._tips: dict[str, dict[str, int]] = {}
+        self._named: dict[str, dict[str, int]] = {}
         self._heads: dict[str, str] | None = None
         self._counts: dict[tuple[str, str], int] = {}
         self._on_base: dict[tuple[str, str], bool] = {}
@@ -49,6 +50,15 @@ class RepoFacts:
         if base not in self._tips:
             self._tips[base] = G.branch_tip_aheads(self.repo, base)
         return self._tips[base]
+
+    def branch_ahead(self, branch: str, base: str) -> int:
+        """Commits ``branch`` holds beyond ``base``; -1 when it could not be told. Every local
+        branch is answered by the one `for-each-ref`; a name it lacks (a remote or missing
+        ref) is counted by itself, which is also where git's own refusal surfaces."""
+        if base not in self._named:
+            self._named[base] = G.branch_aheads(self.repo, base)
+        known = self._named[base].get(branch)
+        return known if known is not None else G.commits_ahead(self.repo, base, branch)
 
     def _worktree_heads(self) -> dict[str, str]:
         """HEAD object id by real worktree path, one `worktree list --porcelain`."""
