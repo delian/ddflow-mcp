@@ -8,6 +8,7 @@ commands (`declared/setup.py`); `identify` has no command line and stays a hand-
 
 from __future__ import annotations
 
+import argparse
 import importlib
 
 from ...core import outcome as O
@@ -21,6 +22,27 @@ from ..registry import Command, Param, by_tool
 from ..render import emit_json
 from ..tools._common import _api
 from .capflags import capped
+
+_CLEANUP_EPILOG = (
+    "Each ddflow worktree, branch and ci scratch tree is classified:\n"
+    "  merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove\n"
+    "  unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide\n"
+    "  dirty         uncommitted edits: they exist nowhere else, so a person looks\n"
+    "  unreadable    git could not measure it: never removed on a guess\n"
+    "  held          a live lease holds it: an agent is working there\n"
+    "  adopted       an agent harness's own tree: the harness removes it\n"
+    "  stranded      a removed item whose holder still has its lease and branch\n"
+    "  scratch       a ci run's leftover tree: pruned once its owner process is gone\n"
+    "  orphan        a tree no item claims, fully merged\n"
+    "  stale_branch  a merged ddflow branch with no tree\n"
+    "Without --apply nothing changes. --apply removes the merged trees and merged branches,\n"
+    "lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it\n"
+    "re-checks every lease under the log lock and never touches a dirty tree, a held or an\n"
+    "unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds\n"
+    "(git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the\n"
+    "tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports\n"
+    "and does'."
+)
 
 
 def _text(out, a) -> str:
@@ -212,12 +234,21 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("cleanup",),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_CLEANUP_EPILOG,
         tool="ddflow_cleanup",
         summary="classify ddflow worktrees/branches; --apply lands the safe ones",
         description=(
             "Classify every ddflow worktree and branch: merged (safe to remove), unmerged (carries commits nobody landed), dirty (uncommitted edits: a human looks), orphan, or stale branch. Reports by default; apply=true removes merged worktrees and branches and lands commits for items the queue considers done. A dirty tree is NEVER touched automatically: it exists nowhere else."
         ),
-        params=(Param("apply", type="boolean", help="Perform the safe actions.", cli_help=""),),
+        params=(
+            Param(
+                "apply",
+                type="boolean",
+                help="Perform the safe actions.",
+                cli_help="perform the safe actions listed below (default: report only)",
+            ),
+        ),
         call=lambda repo, a, agent: _api().cleanup(repo, apply=bool(a.get("apply")), agent=agent),
         payload=("trees", "stale_branches", "orphan_blobs"),
     ),

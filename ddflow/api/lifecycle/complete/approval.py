@@ -44,19 +44,49 @@ def _auto_complete_unavailable(log, cfg, it, v, hard, approval, agent, force, st
     return (True, {"approval": auto_stamp}) if ok else (force, stamp)
 
 
-def _override_by_approval(log, cfg, item, v, hard, force, approval, agent, base):
+def _override_by_approval(log, cfg, item, v, hard, force, approval, agent, base, spend=True):
     """(force, event fields, refusal): an agent's `--approval` turns an unmet-conditions refusal
-    into a recorded override, never over a failed review gate and never for a person."""
+    into a recorded override, never over a failed review gate and never for a person.
+
+    ``spend`` False only VALIDATES the approval (no use is recorded): a completion that still
+    has a step to run which can refuse -- closing the bugs its fix task fixes, which runs the
+    regression test on the unfixed tree -- spends it with a second call once that step landed
+    (Bcb42cfc9a6)."""
     if not (approval and not force and not hard and not v.may_complete):
         return force, {}, None
-    ok, stamp, why = _approved_force(log, cfg, item, v.blockers, approval, agent)
+    ok, stamp, why = _approved_force(log, cfg, item, v.blockers, approval, agent, spend=spend)
     if not ok:
         return force, {}, O.refused("item.completed", why, forced=False, **base)
     return True, {"approval": stamp}, None
 
 
+def _spend_deferred(log, cfg, item, v, hard, approval, agent, base, stamp):
+    """(event fields, refusal) once the bugs of a deferred-spend completion closed: spend the
+    approval `_override_by_approval(spend=False)` validated (``stamp`` holds it), or leave
+    ``stamp`` alone when no override was involved (Bcb42cfc9a6).
+
+    A window exists between the validation and this spend (the bug closure runs the test on
+    the unfixed tree, which takes seconds to minutes and cannot hold the log's lock). The
+    approval is bound to this item and its blocker digest, so the only other consumer is a
+    second `complete` of the SAME item: when that one wins, this call is refused with the
+    approval's own message, the closed bug stays closed (its regression test was verified),
+    and the item is complete -- the right outcome. The cost of the old order was a lost
+    approval on every refused closure, a far likelier event."""
+    if not stamp.get("approval"):
+        return stamp, None
+    _, spent, denied = _override_by_approval(log, cfg, item, v, hard, False, approval, agent, base)
+    return spent, denied
+
+
 def _approved_force(
-    log, cfg, item: str, blockers: list[str], approval: str, agent: str, unmet_gates: list[str] = ()
+    log,
+    cfg,
+    item: str,
+    blockers: list[str],
+    approval: str,
+    agent: str,
+    unmet_gates: list[str] = (),
+    spend: bool = True,
 ):
     """(force, stamp, refusal) for an agent spending an operator's approval of overriding exactly
     ``blockers`` on ``item`` (verb complete.force). Not filed on every refusal: `--approval request`.
@@ -68,7 +98,10 @@ def _approved_force(
         verb="complete.force", agent=log.agent_id, item=item, target=",".join(sorted(unmet_gates)),
         state=content_digest("\n".join(sorted(blockers))),
     )  # fmt: skip
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, auto=False)
+    if not spend and approval and approval != CN.REQUEST:
+        decision = CN.check(log, canon, approval, cfg=cfg)  # validated; no use recorded yet
+    else:
+        decision = CN.operator_gate(log, cfg, canon, approval_id=approval, auto=False)
     if decision.ok:
         return True, decision.stamp, ""
     # `operator_gate` already prefixes its refusal; adding "refusing: " here stacked it

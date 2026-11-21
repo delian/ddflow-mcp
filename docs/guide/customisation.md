@@ -18,6 +18,8 @@ ddflow prompts eject             # copy the shipped ones into .ddflow/prompts/
 $EDITOR .ddflow/prompts/review_system.md
 ```
 
+Templates render in a sandbox: a prompt may use loops, filters, macros and string methods but not dunder attributes or functions of the caller's objects; a refusal names the template and the line ([security](security.md)).
+
 `prompts get` renders through the same code as MCP `prompts/get` (and the `ddflow_prompts`
 tool's `get`): every declared argument bound, a macro's parameters required and its `tools`
 preamble on top. `show` prints the text as written, `{% if %}` tags and all; a machinery

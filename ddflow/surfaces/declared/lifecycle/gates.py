@@ -16,6 +16,12 @@ from ._shared import (
     argparse,
 )
 
+_GATE_RUN_EPILOG = (
+    "The ci gate takes the tests a change reaches; this command has no per-run flag for the\n"
+    "whole suite. `ddflow ci run --ref <id> --full` runs it and records the same gate: see\n"
+    "`ddflow ci --help` and docs/guide/contributing.md, 'Running the whole suite in ci'."
+)
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("approve",),
@@ -105,6 +111,8 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("gate", "run"),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_GATE_RUN_EPILOG,
         tool="ddflow_gate_run",
         description="Execute a command gate (tests, linters) and record the result "
         "with its evidence. Agent gates cannot be run this way; they are "
@@ -149,6 +157,8 @@ COMMANDS: tuple[Command, ...] = (
         ),
         flag_exempt={
             **OVERRIDE_EXEMPT,
+            "--full": "a flag of `ddflow ci run`, named in this command's help epilog only",
+            "--ref": "a flag of `ddflow ci run`, named in this command's help epilog only",
             "--rerun-failed": "a terminal-side diagnosis of a flaky failure; the gate stays FAILED either way, so an agent gains nothing from it over the evidence's failed_tests (tools/list byte budget)",
         },
     ),
