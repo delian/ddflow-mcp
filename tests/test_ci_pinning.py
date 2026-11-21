@@ -18,15 +18,16 @@ DOCKERFILE = ROOT / "Dockerfile"
 
 def _code_lines(path: Path) -> list[tuple[int, str]]:
     out = []
-    for n, line in enumerate(path.read_text().splitlines(), 1):
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             out.append((n, stripped))
     return out
 
 
-def _logical_commands(path: Path) -> list[tuple[int, str]]:
-    """Shell commands: backslash continuations joined, then split on && and ; (not on ||)."""
+def _logical_lines(path: Path) -> list[tuple[int, str]]:
+    """Shell statements: backslash continuations joined, NOT split on && / || / ;, so a
+    failure-masking `|| echo` stays attached to the command it masks."""
     out: list[tuple[int, str]] = []
     pending, start = "", 0
     for n, line in _code_lines(path):
@@ -35,15 +36,27 @@ def _logical_commands(path: Path) -> list[tuple[int, str]]:
         if line.endswith("\\"):
             pending += line[:-1] + " "
             continue
-        full, pending = pending + line, ""
-        out.extend((start, seg.strip()) for seg in re.split(r"&&|;", full) if seg.strip())
+        out.append((start, pending + line))
+        pending = ""
+    if pending:  # an unterminated continuation at end of input is still a statement
+        out.append((start, pending.strip()))
     return out
+
+
+def _logical_commands(path: Path) -> list[tuple[int, str]]:
+    """Shell commands: each statement split on && and ; (not on ||)."""
+    return [
+        (n, seg.strip())
+        for n, full in _logical_lines(path)
+        for seg in re.split(r"&&|;", full)
+        if seg.strip()
+    ]
 
 
 def test_uv_run_with_tools_carry_an_exact_version() -> None:
     bad = []
     for n, line in _logical_commands(CI):
-        for spec in re.findall(r"--with[ =](\S+)", line):
+        for spec in (q.strip("\"'") for q in re.findall(r"--with[ =](\S+)", line)):
             if not re.fullmatch(r"[A-Za-z0-9_.\[\]-]+==\d[A-Za-z0-9_.+!-]*", spec):
                 bad.append(f"ci.yml:{n}: --with {spec} has no exact ==version")
     assert not bad, "\n".join(bad)
@@ -59,30 +72,38 @@ def test_uv_run_is_locked_unless_it_has_no_project() -> None:
 
 
 def test_lock_file_is_checked_for_drift() -> None:
-    assert any(
-        re.match(r"uv lock --check\b", cmd.removeprefix("run:").strip())
-        for _, cmd in _logical_commands(CI)
-    ), "no `uv lock --check` command in ci.yml"
+    cmds = [
+        full for _, full in _logical_lines(CI) if re.match(r"(run:\s*)?uv lock --check\b", full)
+    ]
+    assert cmds, "no `uv lock --check` command in ci.yml"
+    assert not any("||" in c for c in cmds), "`uv lock --check` must block, not be masked by ||"
 
 
-def _pip_audit_commands() -> list[tuple[int, str]]:
+def _pip_audit_statements() -> list[tuple[int, str]]:
     return [
         (n, c)
-        for n, c in _logical_commands(CI)
+        for n, c in _logical_lines(CI)
         if re.search(r"(^|\s)pip-audit\s", c) and "name:" not in c.split("pip-audit")[0]
     ]
 
 
 def test_pip_audit_is_blocking() -> None:
-    cmds = _pip_audit_commands()
+    cmds = _pip_audit_statements()
     assert cmds, "no pip-audit command in ci.yml"
-    bad = [f"ci.yml:{n}: pip-audit is advisory ({c})" for n, c in cmds if re.search(r"\|\|", c)]
+    bad = [f"ci.yml:{n}: pip-audit is advisory ({c})" for n, c in cmds if "||" in c]
+    bad += [
+        f"ci.yml:{n}: `{c}` turns errors off, so pip-audit cannot fail the job"
+        for n, c in _logical_commands(CI)
+        if re.match(r"set \+e\b", c)
+    ]
     assert not bad, "\n".join(bad)
 
 
 def test_pip_audit_audits_the_runtime_set_only() -> None:
-    text = " ".join(c for _, c in _logical_commands(CI))
-    assert re.search(r"uv export\b[^|]*--no-dev", text), "the audit export must pass --no-dev"
+    exports = [(n, c) for n, c in _logical_commands(CI) if re.search(r"\buv export\b", c)]
+    assert exports, "no `uv export` feeding pip-audit in ci.yml"
+    bad = [f"ci.yml:{n}: `{c}` must pass --no-dev" for n, c in exports if "--no-dev" not in c]
+    assert not bad, "\n".join(bad)
 
 
 def test_actions_are_pinned_by_commit_sha() -> None:
@@ -101,12 +122,12 @@ def test_dockerfile_base_images_carry_a_digest() -> None:
         m = re.match(r"FROM\s+(?:--\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.I)
         if not m:
             continue
-        if m.group(2):
-            stages.add(m.group(2).lower())
         if (
             m.group(1) != "scratch"
             and m.group(1).lower() not in stages
             and "@sha256:" not in m.group(1)
         ):
             bad.append(f"Dockerfile:{n}: FROM {m.group(1)} has no @sha256 digest")
+        if m.group(2):  # a stage name counts only AFTER its own FROM line is judged
+            stages.add(m.group(2).lower())
     assert not bad, "\n".join(bad)
