@@ -28,6 +28,7 @@ _SUBMODULE_OF = {
     "_only_unavailable": "approval",
     "_override_by_approval": "approval",
     "_person_force": "approval",
+    "_spend_deferred": "approval",
     "_failed_review": "checks",
     "_stands": "checks",
     "_na_map": "checks",
