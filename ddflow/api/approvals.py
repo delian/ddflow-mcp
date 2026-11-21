@@ -110,7 +110,8 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     if row is None:
         return O.failed("approvals.show", f"no ask {ask_id}")
     now = time.time()
-    tail = f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
+    tail = f"\n  requested by: {row['requested_by']}  (any identity may spend an answered approval of the same command)"
+    tail += f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
     if row["state"] == "answered":
         who = (
             f"{row['outcome']} by {row['answered_by']} via {row['via']}, level "
