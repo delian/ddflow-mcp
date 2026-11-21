@@ -320,12 +320,24 @@ def test_the_knobs_default_to_a_unit_and_a_park_record():
 
 
 def test_a_stop_after_the_command_ended_writes_no_park_line(fake_systemd, tmp_path):
-    """The window between the command's exit and the wrapper's own: the trap must not report a
-    job that finished by itself as parked."""
+    """The window between the command's exit and the wrapper's own: a TERM landing there must
+    not report a job that finished by itself as parked. The wrapper's park function is run with
+    the finished state set (`fin`, the command's code in `rc`), exactly what the trap sees."""
+    import subprocess
+
     plan = U.plan(_cfg("auto"), owner="w", item="T")
     script = J._wrapped_planned("true", plan)
-    assert 'wait "$c"; rc=$?; fin=1' in script
-    assert 'if [ -n "$fin" ]' in script.split("park() {")[1].split("}")[0]
+    fn = "park() {" + script.split("park() {")[1].split("\n}\n")[0] + "\n}\n"
+    done = subprocess.run(
+        ["/bin/sh", "-c", fn + "fin=1; rc=7; park TERM"], capture_output=True, text=True, timeout=20
+    )
+    assert done.returncode == 7, done
+    assert J.PARK_MARK not in done.stdout and f"{J.EXIT_MARK} 7" in done.stdout, done.stdout
+    # and when the command is still running, the same function does park it
+    live = subprocess.run(
+        ["/bin/sh", "-c", fn + "c=; park TERM"], capture_output=True, text=True, timeout=20
+    )
+    assert J.PARK_MARK in live.stdout and live.returncode == 143, live
 
 
 def test_a_very_long_resume_text_is_cut_so_the_park_line_stays_readable(fake_systemd, tmp_path):

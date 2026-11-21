@@ -86,9 +86,9 @@ def _wrapped_planned(command: str, plan: UnitPlan) -> str:
     resume = shlex.quote(plan.resume or "ddflow job list")
     return head + (
         "park() {\n"
+        f'  if [ -n "$fin" ]; then printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"; fi\n'
         f"  printf '\\n{PARK_MARK} %s by SIG%s; resume: %s\\n' "
         f'"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" {resume}\n'
-        f'  if [ -n "$fin" ]; then printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"; fi\n'
         '  if [ -n "$c" ]; then kill -TERM "$c" 2>/dev/null; wait "$c"; rc=$?; else rc=143; fi\n'
         f'  printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
         "}\n"
