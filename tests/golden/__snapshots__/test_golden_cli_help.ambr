@@ -1920,10 +1920,10 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive}
                           state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended
                           or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
@@ -1934,7 +1934,14 @@
     --coordinator         the coordinator's screen: suites, lease holders, pending approvals, ready
                           work per phase
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
-    --item ITEM           with --coordinator: an item whose blocked-by chain to show
+    --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
+                          directive: the lane's item
+    --text TEXT           with directive: the prompt the lane was given
+    --text-file TEXT_FILE
+                          with directive: read the prompt from this file instead of --text
+    --agent-id AGENT_ID   with directive: the harness agent id of the launched lane
+    --brief-path BRIEF_PATH
+                          with directive: where the lane's brief file is kept
     --watch               redraw when the log changes or every [lanes] watch_interval_s
   
   '''
