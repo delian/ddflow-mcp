@@ -35,8 +35,10 @@ ALWAYS = True
 # module) is reached by no import, so a selected run never held it and `unit_tests` inherited "every
 # test this change reaches ran" while main went red (GR-identity added a site to a table that
 # test_approvals_sites guards). Such a file declares `ALWAYS = True`.
+_ROOT = r"(?:\b(?:PKG|PACKAGE|ROOT)|Path\((?:PKG|PACKAGE|ROOT)\)|\(\w+ / \"ddflow\"\))"
 SCANS_THE_PACKAGE = re.compile(
-    r"(\b(PKG|PACKAGE|ROOT)|\(\w+ / \"ddflow\"\))\.rglob\(\s*[\"']\*\.py[\"']"
+    rf"{_ROOT}\.(?:rglob\(\s*[\"']\*\.py[\"']|glob\(\s*[\"']\*\*/\*\.py[\"'])"
+    rf"|\bos\.walk\(\s*{_ROOT}"
 )
 
 #: scanners that stay out of the always set, each with its reason
