@@ -88,13 +88,21 @@ def _pip_audit_statements() -> list[tuple[int, str]]:
 
 
 def test_pip_audit_is_blocking() -> None:
+    """Deliberately conservative: `set +e`, `set +o errexit` and `continue-on-error: true`
+    are refused anywhere in ci.yml, not only around pip-audit, so no step of the pinned
+    pipeline can be turned advisory by a neighbour's setting."""
     cmds = _pip_audit_statements()
     assert cmds, "no pip-audit command in ci.yml"
     bad = [f"ci.yml:{n}: pip-audit is advisory ({c})" for n, c in cmds if "||" in c]
     bad += [
         f"ci.yml:{n}: `{c}` turns errors off, so pip-audit cannot fail the job"
         for n, c in _logical_commands(CI)
-        if re.match(r"set \+e\b", c)
+        if re.match(r"set\s+\+(e\b|o\s+errexit\b)", c)
+    ]
+    bad += [
+        f"ci.yml:{n}: `{line}` lets a failing step pass"
+        for n, line in _code_lines(CI)
+        if re.match(r"continue-on-error:\s*true\b", line)
     ]
     assert not bad, "\n".join(bad)
 
@@ -102,7 +110,11 @@ def test_pip_audit_is_blocking() -> None:
 def test_pip_audit_audits_the_runtime_set_only() -> None:
     exports = [(n, c) for n, c in _logical_commands(CI) if re.search(r"\buv export\b", c)]
     assert exports, "no `uv export` feeding pip-audit in ci.yml"
-    bad = [f"ci.yml:{n}: `{c}` must pass --no-dev" for n, c in exports if "--no-dev" not in c]
+    bad = [
+        f"ci.yml:{n}: `{c}` must pass --no-dev (before any ||) and must not be masked by ||"
+        for n, c in exports
+        if "--no-dev" not in c.split("||")[0] or "||" in c
+    ]
     assert not bad, "\n".join(bad)
 
 
