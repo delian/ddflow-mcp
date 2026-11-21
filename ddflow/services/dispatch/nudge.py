@@ -28,6 +28,9 @@ from ...config import Config
 #: Events whose hook output reaches the model and that carry the hint.
 EVENTS = ("session_start", "prompt")
 ELLIPSIS = "..."
+#: What a failed plan, config read or state write can raise. A hint is optional, so any of
+#: these ends in "" (the session goes on); a programming error of another type still surfaces.
+_SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
 
 
 def state_path(repo: Path) -> Path:
@@ -36,7 +39,7 @@ def state_path(repo: Path) -> Path:
 
 def load_state(repo: Path) -> dict[str, Any]:
     try:
-        d = json.loads(state_path(repo).read_text())
+        d = json.loads(state_path(repo).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return d if isinstance(d, dict) else {}
@@ -130,5 +133,5 @@ def for_hook(
             except OSError:
                 return ""  # a hint that cannot be remembered would repeat at every prompt
         return text
-    except Exception:
+    except _SOFT:
         return ""
