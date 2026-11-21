@@ -186,3 +186,47 @@ def test_sync_check_distinguishes_clean_from_conflict(repo: Path) -> None:
     assert got.data["status"] == "behind"
     assert got.data["code_behind"] > 0
     assert got.data["merge_back"] == "conflicts:1"
+
+
+def _parked_branch(repo: Path, path: str) -> None:
+    """T1 released with a committed branch (an orphan worktree), and main moved past it."""
+    from ddflow.api import lifecycle as LC
+
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "src/")
+    out = LC.claim(repo, "T1", agent="agent-mergeback")
+    assert out.ok, out.reason
+    wt = Path(out.data["worktree"])
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "shared.py").write_text("branch\n")
+    _git(wt, "add", "src/shared.py")
+    _git(wt, "commit", "-qm", "branch shared")
+    _main_edit(repo, path, "main\n")
+    LC.release(repo, "T1", note="parked")
+
+
+def _recover_row(repo: Path) -> dict:
+    import json
+
+    code, out, _ = run_cli(repo, "--json", "recover", "--all")
+    assert code == 0, out
+    (row,) = [r for r in json.loads(out) if r["item"] == "T1"]
+    return row
+
+
+def test_recover_row_names_conflicts_for_a_parked_branch(repo: Path) -> None:
+    """`ddflow recover` is where the resume-vs-restart call is made: its row carries the
+    verdict (machine-readable) and says it in the advice, not only after a claim."""
+    _parked_branch(repo, "src/shared.py")  # main rewrote the file the branch committed
+    row = _recover_row(repo)
+    assert row["merge_back"] == "conflicts:1"
+    assert "merge-back conflicts:1" in row["advice"]
+
+
+def test_recover_row_names_clean_for_a_parked_branch(repo: Path) -> None:
+    _parked_branch(repo, "src/other.py")
+    row = _recover_row(repo)
+    assert row["merge_back"] == "clean"
+    assert "merge-back clean" in row["advice"]
