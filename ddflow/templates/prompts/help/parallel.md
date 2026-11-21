@@ -100,6 +100,12 @@ leads at most `[suites].agent_share` of the waiting runs. The wait line reads `y
 queue, estimated wait 14m (3 ahead, predicted 31m)`. A class is read from the holder label by
 `[suites].class_patterns` unless the caller names one.
 
+Every `ci` run also records how long each test and each test file took, into
+`.ddflow/local/durations.json` (the median of the newest `[suites].durations_keep` runs per id,
+the file bounded by `[suites].durations_max_mb`). `[suites].record_durations = false` switches it
+off; a run whose pytest wrote no readable report records `unavailable`, never a zero. Later work
+(test tiers, shard balance, the queue's cost prediction) reads this store.
+
 ## The log never conflicts
 
 Each agent appends to its own shard, so two agents writing at the same moment produce no
@@ -135,6 +141,25 @@ tests are needed, recorded as `full on A plus selected on delta B` (partial when
 fell back, never a silent pass). A hub or test infrastructure in the delta, or git or the selector
 unable to say: the full run is needed.
 
+## A lane behind main is brought up to date once
+
+Before a `ci` or `unit_tests` gate starts (and when a claim binds an existing tree), a worktree
+that is behind its base takes the base in once, so a failing test is compared with the base the
+branch contains and not a main that has moved on (B1c1e1c9213). A conflict is reported and never
+resolved; uncommitted work, a merge in progress and the primary checkout are never touched; a
+branch whose ci or unit_tests already passed is left alone. With the sync off, or a conflict the
+user chose to let through, the baseline is measured at the branch's merge-base with its base.
+
+Four ways to steer it, one result: the file (`[worktree]` in `.ddflow/config.toml`), the CLI
+(`ddflow config --set worktree.auto_sync false`), MCP (`ddflow_configure` with
+`set="worktree.auto_sync"`, `value="false"`) and a plain prompt, which the agent turns into
+either. Knobs: `auto_sync` (default on), `auto_sync_when` (`claim`, `gate`, `both`),
+`auto_sync_strategy` (`merge`, the default, or `rebase`, which rewrites the branch and is used
+only when chosen), `auto_sync_refuse_on_conflict` (default on: the gate does not start on a
+conflict). Prompt examples: "do not move my lane onto main before gates" (sets `auto_sync`
+false); "rebase lanes onto main instead of merging" (sets `auto_sync_strategy` to `rebase`);
+"on a sync conflict run the gate anyway" (sets `auto_sync_refuse_on_conflict` false).
+
 ## A rerun runs the tests that failed last time first
 
 After a failed `ci` gate, the next `ddflow ci run` of the item runs its previously failing test
@@ -159,3 +184,22 @@ refused with the owner named (exit 3) and re-records nothing. Commit the files t
 normal merge. ci's pins precheck reads the record: a pin stale on main is reported as main's,
 with the owner, apart from a pin the item itself made stale. `[pins].refresh_main_ttl_s`
 (default 7200) is how long a lane keeps the record before another may take it.
+
+## Conflicts in regenerable files (the `[regen]` section)
+
+A pin file is derived from sources, so a conflict in it is re-derived, never settled by picking a
+side. `[regen]` declares the policy per recipe of `.ddflow/pins.toml`; every default is the safe
+one (report, a warning, main stays red, nothing committed). Today the section is configuration
+only; the sync, status and refresh items read it as they land.
+
+    ddflow config --explain --filter regen.               every [regen] knob and what it means
+    ddflow config regen.conflict_class regenerate   re-derive a conflicted pin (report|regenerate|block)
+    ddflow config regen.recipe_classes '["readme-knobs=regenerate","golden-snapshots=report"]'
+    ddflow config regen.stale_status classify       warn|classify|off
+    ddflow config regen.auto_commit propose         off|propose|commit
+
+MCP: `ddflow_configure` with `key=regen.conflict_class value=regenerate` (no separate pins action:
+the tools-list budget). Golden snapshots are data-only as ADDITIONS ONLY (`regen.data_only`,
+default `additions`): a regeneration may add lines, never change or remove one; such a diff stays
+blocking. Caps: `regen.max_regens_per_day` (10), `regen.max_regens_per_sha` (1),
+`regen.max_diff_lines` (2000).

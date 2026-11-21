@@ -117,6 +117,19 @@ Measured, one appended event, `tests/bench_log_read.py`: 20,000 events 14.8 ms t
 100,000 events 75.9 ms to 19.5 ms. What remains is reading and hashing the log's bytes,
 which is the price of verifying them and is linear in the log.
 
+**One read per command, and no quadratic scans (B7d27cdbbcf).** `ddflow brief` and
+`ddflow status` ask the log several times (load, index, health, progress, contests), and on a
+216,000-event, 2,000-shard log each ask re-read every shard. Every CLI command, and the
+`brief` and `status` operations themselves, now run inside `read_memo()`: a repeat
+`read_all` re-stats every shard and returns the earlier merge only when no shard's size,
+mtime or inode changed, so an append by this process or another is never missed; the memo
+is gone when the command ends. The parse cache's ceiling check and the stale-shard sweep were
+quadratic in the number of shards; they are now constant and linear. The glob overlap test
+the scheduler repeats pairwise is memoised (bounded, pure). Measured on this repository:
+`brief` 45-69 s to 15-18 s, `status` 15 s to 13 s; what remains is one parse of the log
+(`max_cached_events` is below this log's size, so no process keeps it), two folds and the
+scheduler's pass.
+
 **A one-shot CLI call no longer parses everything (B166).** Once a log has 5,000+ events,
 `read_all` writes a snapshot of the parsed events and their merged order to
 `.ddflow/local/read-snapshot.bin` (machine-local, git-ignored, never merged). A later
@@ -499,6 +512,28 @@ The remedy fits how this ddflow is installed (`config_sections._compat.upgrade_a
 installed ddflow is told to upgrade its package, a source checkout to merge main into it
 (`Merge main into this checkout ..., then restart the MCP server (ddflow >= 0.2.0 is needed)
 and retry`). The rest of the message does not change.
+
+**A server older than the code on disk (B57502a8f4d).** An MCP server is a long-lived process:
+it holds the modules it imported at start and imports others lazily later, so after the code on
+disk changed (main moved under a source-checkout server, a package was replaced) with NO version
+change, a lazy import meets a mixed old/new module set (`cannot import name CI_SUITE_SCOPES from
+...`, or an unknown-knob error from a stale config section). The server remembers once at start
+what its package's python files looked like (path, mtime, size; at most 5000 files, about 10 ms,
+never written anywhere) and compares on demand, bounded by the same `[mcp].stale_check_every_s`
+and the success note is switched off by the same `[mcp].on_upgrade = off` as the version check
+above (the answer to a failure costs nothing extra and stays):
+
+* a successful call carries one note, once: `this ddflow MCP server is older than the code on
+  disk: N of its python file(s) changed since it started (...): restart the server`;
+* a call that fails with an import, attribute or unexpected error on such a server is answered
+  `REFUSED: ... the server is stale, not your call and not the project`, flagged
+  `restart_required` and exit 3, instead of `internal error`; it says the call may already have
+  taken effect before it failed, and for `ddflow_merge` that the merge may already have landed
+  (`git log main`, `ddflow show <item>`), so a landed merge is not reported as failed;
+* an argument error (an unknown knob) gets the same note appended.
+
+A server whose code has not changed is not second-guessed: the same errors stay internal errors.
+Fix: reconnect the MCP server in the client (Claude Code: `/mcp`, pick ddflow, Reconnect).
 
 Reads are always allowed. The agent upgrades or asks the user; only if the user insists
 does it rerun with an explicit override: `--allow-older-version --reason "<why>"` on any

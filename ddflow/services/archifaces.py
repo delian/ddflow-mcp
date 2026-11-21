@@ -44,8 +44,14 @@ KINDS = ("program", "protocol", "managed-file", "env", "network")
 _RUNNER = ("ddflow.infra.proc", "ddflow.infra.git")
 
 # (planned home task, modules already allowed) per program family; the default is ADP-tools.
+#
+# `ddflow.mcpshim.*` are permanent homes of what the stdlib-only shim does by hand
+# (D-soft-upgrade-architecture: it starts before and outlives the worker it supervises, so it
+# cannot import the adapters; operator decision 2026-11-17): `child` starts the worker, `wire`
+# asks git for the repository root, `shim` re-executes the fallback entry and reads its own
+# environment, `announce` and `shim` speak MCP framing, `wire` speaks JSON-RPC.
 PROGRAM_HOMES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "git": ("ADP-git", ("ddflow.infra.git",)),
+    "git": ("ADP-git", ("ddflow.infra.git", "ddflow.mcpshim.wire")),
     "gh": (
         "ADP-forge",
         (
@@ -60,12 +66,15 @@ PROGRAM_HOMES: dict[str, tuple[str, tuple[str, ...]]] = {
         ("ddflow.infra.forge", "ddflow.adapters.forge", "ddflow.adapters.forge_gitlab"),
     ),
     # `adapters.fs.which` is the port of `shutil.which`: its argument is the caller's
-    DYNAMIC: ("ADP-tools", (*_RUNNER, "ddflow.adapters.fs")),
+    DYNAMIC: ("ADP-tools", (*_RUNNER, "ddflow.adapters.fs", "ddflow.mcpshim.child")),
     **dict.fromkeys(TOOLS, ("ADP-tools", ())),
     **dict.fromkeys(PLATFORM, ("ADP-platform", ())),
+    "python": ("ADP-platform", ("ddflow.mcpshim.shim",)),
     "sh": ("ADP-platform", _RUNNER),  # a shell entry point of the process runner itself
 }
 KIND_HOMES: dict[str, str] = {"managed-file": "ADP-managed-files", "env": "ADP-clock-env"}
+#: Modules already allowed to hold a whole kind (not a family): the shim reads its own environment.
+KIND_MODULES: dict[str, tuple[str, ...]] = {"env": ("ddflow.mcpshim.shim",)}
 PROTOCOL_HOMES: dict[str, str] = {
     "mcp": "ADP-mcp",
     "acp": "ADP-acp",
@@ -83,10 +92,12 @@ PROTOCOL_MODULES: dict[str, tuple[str, ...]] = {
         "ddflow.adapters.mcp",
         "ddflow.adapters.mcp_client",
         "ddflow.adapters.fakes.mcp",
+        "ddflow.mcpshim.shim",
+        "ddflow.mcpshim.announce",
     ),
     "acp": ("ddflow.adapters.acp", "ddflow.adapters.fakes.acp"),
     # the wire framing split out of `mcp` (r-small-files): the one home of hand-written JSON-RPC
-    "jsonrpc": ("ddflow.adapters.mcp_wire",),
+    "jsonrpc": ("ddflow.adapters.mcp_wire", "ddflow.mcpshim.wire"),
 }
 
 
@@ -100,7 +111,7 @@ def home_of(kind: str, family: str) -> tuple[str, tuple[str, ...]]:
         return PROTOCOL_HOMES.get(family, "ADP-lane-transport"), PROTOCOL_MODULES.get(family, ())
     if kind == "network":  # the import census already declares the http home: one list
         return "ADP-http", STDLIB_HOMES.get("http", ())
-    return KIND_HOMES.get(kind, "ADP-http"), ()
+    return KIND_HOMES.get(kind, "ADP-http"), KIND_MODULES.get(kind, ())
 
 
 @dataclass(frozen=True)

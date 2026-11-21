@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from ._docs import declare, knob
 
 
+def _behind_ignore_globs_problem(v: object) -> str:
+    """`[worktree].behind_ignore_globs`: every entry must be a non-empty string, a path or
+    glob `drift.measure` can hand to `inside(path, glob)`. A scalar (`5`) or a non-string
+    element (`[1]`) used to load unchecked and crash `drift.measure` later (Be14f715766)."""
+    ok = isinstance(v, list) and all(isinstance(g, str) and g for g in v)
+    return "" if ok else "a list of non-empty path/glob strings"
+
+
 @declare("worktree")
 @dataclass
 class WorktreeConfig:
@@ -98,6 +106,26 @@ class WorktreeConfig:
         True,
         doc="Merge the base branch into the task branch before work starts. Prevents the 98-commits-behind-and-unmergeable failure that motivated this knob.",
     )
+    auto_sync: bool = knob(
+        True,
+        doc="Bring a lane that is behind its base up to date ONCE, before its ci / unit_tests gates start (and at claim, see `auto_sync_when`), so a failing test is compared with the base the branch actually contains, not a main that has moved on (B1c1e1c9213). A conflict is reported, never resolved; uncommitted work, a merge already in progress and the primary checkout stop it without touching anything; a branch whose ci or unit_tests already passed is left alone (a pass names a commit). Off: nothing is moved, and the baseline is measured at the branch's merge-base with its base. Set with `ddflow config --set worktree.auto_sync false` or `ddflow_configure`.",
+    )
+    auto_sync_when: str = knob(
+        "both",
+        doc="When auto-sync runs: 'claim' (a claim that binds an existing tree), 'gate' (before a ci or unit_tests gate starts) or 'both'.",
+        choices=("claim", "gate", "both"),
+        strictest=("both", "syncs at every moment, so no gate judges a lagging lane"),
+    )
+    auto_sync_strategy: str = knob(
+        "merge",
+        doc="How auto-sync brings the base in: 'merge' (default; never rewrites history, leases and recorded gates keep naming real commits) or 'rebase', which REWRITES the branch's unmerged commits and so is used only when you choose it. A rebase that conflicts is aborted and reported.",
+        choices=("merge", "rebase"),
+        strictest=("merge", "never rewrites a branch's history"),
+    )
+    auto_sync_refuse_on_conflict: bool = knob(
+        True,
+        doc="When auto-sync finds a conflict, refuse to start the gate (the conflict is named, the branch left as it was). Off: the conflict is reported and the gate runs on the branch as it is, measured against its merge-base.",
+    )
     adopt_existing: bool = knob(
         True,
         doc="When the caller is already inside a linked git worktree, bind the item to THAT tree and branch instead of creating another. Agent harnesses (Claude Code, Cursor) often isolate the agent themselves; without this, claim builds a rival tree and tells the agent to leave the one holding its uncommitted work. Turn off to always create ddflow's own.",
@@ -109,4 +137,5 @@ class WorktreeConfig:
     behind_ignore_globs: list[str] = knob(
         factory=lambda: [".ddflow/"],
         doc="Paths that do not make a tree 'behind' its base. A tree is behind in CODE when a commit it lacks touches a path outside this list: three quarters of main's commits touch only the event log (`.ddflow/`), so counting them made every worktree behind and every sync, queue re-merge, `max_behind` count and session hint act on a movement that carried no code. The total is still reported beside the code count (`behind by N commit(s) (K touch code)`); a rulebook change under an ignored path still counts as drift (`stale_rules`). Directories end in `/`, other entries are globs; an empty list counts every commit, as before.",
+        check=_behind_ignore_globs_problem,
     )

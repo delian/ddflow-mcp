@@ -25,3 +25,6 @@ items below differ. Grok Build is xAI's terminal agent (binary `grok`), not the 
 
 **Cross-family note:** when Grok is the author, a Grok (xAI) reviewer does not satisfy the
 independence gate. Use another family, or record `unavailable`.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

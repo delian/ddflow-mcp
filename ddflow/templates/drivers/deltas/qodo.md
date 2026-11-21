@@ -29,3 +29,6 @@ letting two tools fight over one name.
 
 For **Qodo Gen** in the IDE, add the same entry through *Add new MCP* — a per-user step
 no adopter can do for you.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

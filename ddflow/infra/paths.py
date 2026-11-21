@@ -113,6 +113,24 @@ def _pointer(path: Path | str) -> tuple[Path, Path | None] | None:
         return None
 
 
+def git_entry(path: Path | str) -> tuple[str, Path | None]:
+    """How ``path`` is wired to a repository of its own, read from the files git keeps:
+    ``("dir", the .git directory)``, ``("file", the gitdir its `.git` file names)``,
+    ``("dangling", None)`` for a `.git` that is there but names nothing real, or
+    ``("none", None)`` for no `.git` at all.
+
+    A submodule checkout is ``file`` (git moved its directory under the parent's
+    `.git/modules`), and ``none`` for one never initialised: an empty directory the parent
+    repository answers for (CN-submodule-detect). Files only, no git call."""
+    git = Path(path) / ".git"
+    if git.is_dir():
+        return "dir", git.resolve()
+    if not git.exists() and not git.is_symlink():
+        return "none", None
+    pointer = _pointer(path)
+    return ("file", pointer[0]) if pointer is not None else ("dangling", None)
+
+
 def common_dir(path: Path | str, *, ask_git: bool = True) -> Path | None:
     """The git common directory of the repository or linked worktree checked out at
     ``path`` (the shared `.git`), resolved; None when ``path`` is not one.

@@ -8,9 +8,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import clock
 from ...core import outcome as O
 from ...infra import worktree as W
+from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
 from ...services.completion import changed_paths
@@ -67,9 +69,18 @@ def _order_refusal(
 
 def _log_started(log, it, item: str, gate: str) -> None:
     """The review's start, so reviewer latency (started -> outcome) is derivable (B7ed5137d45).
-    Only for a real item: a diff reviewed with no item has no gate to start."""
+    Only for a real item: a diff reviewed with no item has no gate to start.
+
+    Best effort: the marker is a derivation input, not the review's work. Under host load
+    another agent's command can hold the events append lock past its bound, so the append
+    raises `AppendLockTimeout` -- losing the start marker must not abort the review before a
+    reviewer runs (bug B343c1e3cac). The outcome the review records afterwards retries the
+    lock (`[lease].record_lock_wait_s`), so only the latency pairing is lost, not the review."""
     if it is not None:
-        log.append("gate.started", item, {"gate": gate})
+        try:
+            log.append("gate.started", item, {"gate": gate})
+        except AppendLockTimeout:
+            return
 
 
 #: The synthetic key of the per-item review lock: it names no gate, so it never collides
@@ -151,19 +162,27 @@ def _ends_on_signal(fn):
         started_at = clock.now_iso()
         _begin_run()  # forget prior runs BEFORE the guard can checkpoint their files (B982d306cc8)
         try:
-            with RUN.terminating():
+            with RUN.terminating(lambda: _record_kill_facts(bound.arguments)):
                 return fn(*a, **kw)
         except RUN.RunTerminated as stop:
-            return _terminated(dict(bound.arguments), stop.signame, started_at)
+            return _terminated(dict(bound.arguments), stop.signame, started_at, stop.facts)
 
     return wrapper
+
+
+def _record_kill_facts(args: dict[str, Any]) -> bool:
+    """`[gates].record_kill_facts` for the repo a review was asked about (on when unreadable)."""
+    try:
+        return bool(Config.load(args["repo"]).gates.record_kill_facts)
+    except (KeyError, OSError, ValueError, AttributeError):
+        return True
 
 
 _NOTHING_REVIEWED = "nothing was reviewed, which is not a pass"
 
 
 def _terminated_gate(
-    repo, log, cfg, st, item: str, gate: str, signame: str, called_from, gates
+    repo, log, cfg, st, item: str, gate: str, signame: str, called_from, gates, facts=None
 ) -> str:
     """One gate's record for a review cut short by ``signame``; returns the reason recorded.
 
@@ -182,12 +201,16 @@ def _terminated_gate(
         _record(
             repo, log, cfg, st, item, gate, "unavailable", called_from, gates,
             reason=reason,
-            evidence={"review_kind": "delta", "status": "UNAVAILABLE", "terminated_by": signame},
+            evidence={
+                "review_kind": "delta", "status": "UNAVAILABLE", "terminated_by": signame,
+                **({"kill": facts} if facts else {}),
+            },
         )  # fmt: skip
         return reason
     evidence: dict[str, Any] = {
         "review_kind": "delta",
         "terminated_by": signame,
+        **({"kill": facts} if facts else {}),
         "status": "PARTIAL",
         "reviewed": reviewed,
         "chunk_findings": [fd for f in files for fd in f.findings()],
@@ -216,7 +239,9 @@ def _terminated_gate(
     return reason
 
 
-def _terminated(args: dict[str, Any], signame: str, started_at: str) -> O.Outcome:
+def _terminated(
+    args: dict[str, Any], signame: str, started_at: str, facts: dict[str, Any] | None = None
+) -> O.Outcome:
     """A review ended by SIGTERM/SIGHUP (the usual `timeout`) before its reviewers finished:
     said, and recorded per gate asked. See `_terminated_gate` for what is recorded, and
     `_keep_reviewed_round` for why a delta never over a round this run already recorded
@@ -238,7 +263,9 @@ def _terminated(args: dict[str, Any], signame: str, started_at: str) -> O.Outcom
                 kept.append(f"{g} = {rec.outcome}")  # this run already recorded it
                 continue
             reasons.append(
-                _terminated_gate(repo, log, cfg, st, item, g, signame, args["called_from"], gates)
+                _terminated_gate(
+                    repo, log, cfg, st, item, g, signame, args["called_from"], gates, facts
+                )
             )
     reason = "; ".join(reasons) if reasons else fallback
     if kept:

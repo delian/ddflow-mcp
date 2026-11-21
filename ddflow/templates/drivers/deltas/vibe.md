@@ -30,3 +30,6 @@ env = { PYTHONPATH = "<the package dir>" }
 
 Vibe reads the project file after the trust step (`trusted_folders.toml`), so a lane home
 pre-trusts the worktree.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

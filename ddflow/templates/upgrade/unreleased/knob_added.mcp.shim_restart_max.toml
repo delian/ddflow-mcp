@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.shim_restart_max"
+new = "3"
+why = "Worker restarts the ddflow-mcp shim allows per window before it answers with a typed worker_unavailable error. (SU-shim)"
+impact = "additive"

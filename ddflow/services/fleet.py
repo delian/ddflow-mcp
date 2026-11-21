@@ -150,6 +150,7 @@ def ledger(events: Sequence[Event], st: State, cfg: Config, now: float, plan: An
     wide.lanes = copy.copy(cfg.lanes)
     win = cfg.lanes.fleet_window_s
     wide.lanes.window_s = win if win > 0 else max(int(now), 1)
+    wide.lanes.ghost_after_s = 0  # the registry is history: no agent in it is a ghost
     # The registry shows no waits, and over all history they cost agents x waits x leases.
     quiet = copy.copy(st)
     quiet.waiting = {}

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.subscriptions"
+new = "{}"
+why = "Who is woken for which event (CO-wake-events), as {agent: [event...]}; empty (the default) wakes nobody."
+impact = "additive"

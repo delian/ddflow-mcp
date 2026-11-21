@@ -63,3 +63,73 @@ sources = ["https://docs.cline.bot", "https://github.com/cline/cline/tree/main/s
 record = "R-hx-cline"
 unverified = ["project MCP file", "extension payload differs from CLI"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "spawn_agent"
+"native.blocking" = "yes"
+"native.background" = "unknown"
+"native.steer" = "unknown"
+"native.resume" = "unknown"
+"native.abort" = "unknown"
+"native.result" = "its final reply to the main agent (not its working context)"
+"native.depth" = "unknown"
+"native.isolation" = "separate context window; built-in tools only, no MCP tools; approval settings do not apply inside"
+
+[facts."spawn.native.tool"]
+s = "documented"
+src = "https://docs.cline.bot/features/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "approving the spawn_agent call covers everything the subagent does"
+
+[facts."spawn.native.blocking"]
+s = "documented"
+src = "https://docs.cline.bot/features/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the main agent waits for its subagents, then continues; several can run at the same time"
+
+[facts."spawn.native.background"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not covered by the page"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://docs.cline.bot/features/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "nesting is allowed; the page gives no limit"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://docs.cline.bot/features/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "VS Code and JetBrains extensions do not use subagents"
