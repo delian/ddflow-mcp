@@ -33,15 +33,24 @@ class _Callable:
         raise AssertionError("a template called a caller-supplied callable object")
 
 
-VARS = {
-    "danger": _danger,
-    "callme": _Callable(),
-    "thing": _Thing(),
-    "lam": lambda: 1,
-    "items": [1, 2],
-    "x": 1,
-    "d": {"k": "v"},
-}
+class _EvilDict(dict):
+    def get(self, key, default=None):  # a Python override of a builtin method
+        raise AssertionError("a template called a Python override on a dict subclass")
+
+
+def _vars() -> dict:
+    """Fresh variables per use: the unsandboxed rows really do mutate them."""
+    return {
+        "danger": _danger,
+        "callme": _Callable(),
+        "thing": _Thing(),
+        "lam": lambda: 1,
+        "items": [1, 2],
+        "x": 1,
+        "d": {"k": "v"},
+        "evil": _EvilDict(),
+    }
+
 
 #: (why, template text): every one renders on a plain jinja2.Environment.
 ESCAPES = [
@@ -58,6 +67,7 @@ ESCAPES = [
     ("a lambda", "{{ lam() }}"),
     ("format string attribute walk", "{{ '{0.__class__}'.format(x) }}"),
     ("format_map attribute walk", "{{ '{a.__class__}'.format_map({'a': x}) }}"),
+    ("an override on a dict subclass", "{{ evil.get('k') }}"),
     ("a method of a caller's object", "{{ thing.method() }}"),
     ("mutation of a list", "{% set _u = items.append(3) %}{{ items }}"),
     ("mutation of a dict", "{% set _u = d.update({'a': 1}) %}{{ d }}"),
@@ -67,7 +77,7 @@ ESCAPES = [
 @pytest.mark.parametrize("why,text", ESCAPES, ids=[e[0] for e in ESCAPES])
 def test_an_escape_is_refused_not_rendered(why, text):
     with pytest.raises(T.TemplateError) as err:
-        T.DEFAULT.render(text, **VARS)
+        T.DEFAULT.render(text, **_vars())
     assert isinstance(err.value, T.SandboxViolation), why
 
 
@@ -76,7 +86,7 @@ def test_the_plain_environment_ran_it(why, text):
     """The table is honest: each row renders with no sandbox (so the fix is what stops it)."""
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     try:
-        env.from_string(text).render(**VARS)
+        env.from_string(text).render(**_vars())
     except AssertionError:
         pass  # it called the caller's function: that is the escape
     except jinja2.TemplateError as exc:  # pragma: no cover
@@ -86,7 +96,7 @@ def test_the_plain_environment_ran_it(why, text):
 def test_a_refusal_names_the_template_and_the_expression():
     text = "line one\nsecond {{ x.__class__ }} here\n"
     with pytest.raises(T.TemplateError) as err:
-        P.render(P.Template("my_prompt", text, "project", None), **VARS)
+        P.render(P.Template("my_prompt", text, "project", None), **_vars())
     msg = str(err.value)
     assert "my_prompt" in msg
     assert "sandbox" in msg
