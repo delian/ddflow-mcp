@@ -59,6 +59,8 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _uncommitted_events,
     is_primary,
 )
+from .forbidden_paths import merge_short_flags
+from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
     _COMMENT_BOUNDARY,
     _ansi_at,
@@ -340,7 +342,7 @@ def matches(entry: str, words: list[str], *, ordered: bool = True) -> bool:
     head = _head(words)
     if not head:
         return False
-    heads = [head, _python_module(head)]
+    heads = [merge_short_flags(h) for h in (head, _python_module(head))]
     return any(_matches_head(want, h, ordered) for h in heads if h)
 
 
@@ -459,6 +461,7 @@ def _data_refusal(
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
+        or path_refusal(words, lifted or set())
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
     )
 

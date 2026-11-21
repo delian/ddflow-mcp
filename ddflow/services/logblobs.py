@@ -55,6 +55,18 @@ def full(evidence: Any, root: Path | str | None = None) -> Any:
     return B.join(evidence, get)
 
 
+def value(evidence: Any, key: str, root: Path | str | None = None) -> Any:
+    """``evidence[key]`` with an out-of-line value read back, and nothing else read: a reader
+    that wants one small key (a note, a scope) must not pull the big blobs beside it (the
+    findings, the output tail). None when the key is absent; `Unavailable` when its blob is."""
+    if not isinstance(evidence, dict):
+        return None
+    got = evidence.get(key)
+    if not B.is_stub(got):
+        return got
+    return full({key: got}, root)[key]
+
+
 def referenced(events: Iterable[Event]) -> dict[str, list[str]]:
     """reference -> ids of the events that carry it."""
     out: dict[str, list[str]] = {}

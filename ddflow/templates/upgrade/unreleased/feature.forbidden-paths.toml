@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "forbidden-paths"
+why = "The forbidden entry `rm -rf .ddflow` matched one spelling: `rm -r -f .ddflow`, `rm -Rf`, `find .ddflow -delete`, `mv`, `unlink`, `shred` or `truncate` on the event log went through (bug B8844810c49)."
+effect = "Separate and long rm flags count as one set, and a data-aware guard refuses mv, unlink, shred and truncate on a path under .ddflow, a recursive rm of .ddflow or any rm in .ddflow/events, find .ddflow with -delete or -exec rm, and git clean over it. Look-alikes (git rm -r --cached, find . -name '*.pyc', echo 'rm -rf .ddflow' > notes.txt) stay allowed. DDFLOW_HOOKS_ALLOW=ddflow-dir lifts the guard for a session. docs/guide/security.md lists the limits."
+impact = "additive"
