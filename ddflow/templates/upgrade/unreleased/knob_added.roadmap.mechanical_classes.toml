@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.mechanical_classes"
+new = '["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]'
+why = "Which findings the roadmap review may apply on its own: a closed allow-list of four mechanical classes; configuration can only narrow it (D-roadmap-review-modes)."
+impact = "additive"
