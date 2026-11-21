@@ -107,12 +107,13 @@ def _review_outcomes(events: Sequence[Event]) -> list[Event]:
     its `seen` or `out`, so the order of the rest is the same (B-gap-log-scale). The outcome
     kind is asked FIRST: a dict lookup that rules out the 80% of the log that is not a gate
     outcome before any payload is read."""
-    return [ev for ev in events if _OUTCOME_OF.get(ev.kind) and _is_review_outcome(ev)]
+    gates = PR.REVIEW_GATES
+    return [ev for ev in events if _OUTCOME_OF.get(ev.kind) and _is_review_outcome(ev, gates)]
 
 
-def _is_review_outcome(ev: Event) -> bool:
+def _is_review_outcome(ev: Event, gates: Collection[str]) -> bool:
     return (
-        _gate(ev) in PR.REVIEW_GATES
+        _gate(ev) in gates
         and isinstance(ev.data, dict)
         and isinstance(ev.data.get("evidence"), dict)
     )
@@ -129,10 +130,11 @@ def _review_samples(
     seen: set[tuple] = set()
     if reviews is None:
         reviews = _review_outcomes(events)  # filtered BEFORE sorting (see there)
-    for ev in sorted(reviews, key=lambda e: (PR.epoch(e.ts), e.lamport)):
+    epoch = PR.epoch
+    for ev in sorted(reviews, key=lambda e: (epoch(e.ts), e.lamport)):
         evidence = ev.data["evidence"]
         took, chunks = evidence.get("elapsed_s"), evidence.get("chunks_total") or 1
-        end = PR.epoch(ev.ts)
+        end = epoch(ev.ts)
         if not isinstance(took, int | float) or isinstance(took, bool) or took <= 0:
             continue
         if end <= 0 or end > now:
@@ -192,13 +194,14 @@ def _outcome_pass(events: Sequence[Event]) -> tuple[list[_GateRow], list[Event]]
     carry evidence (what `_review_outcomes` finds alone)."""
     rows: list[_GateRow] = []
     reviews: list[Event] = []
+    epoch, gates = PR.epoch, PR.REVIEW_GATES  # resolved once: `PR` re-exports lazily, per access
     for ev in events:
         out = _OUTCOME_OF.get(ev.kind)
         if out is None:
             continue
         if out == "passed" or out == "failed":
-            rows.append((out, _gate(ev), PR.epoch(ev.ts)))
-        if _is_review_outcome(ev):
+            rows.append((out, _gate(ev), epoch(ev.ts)))
+        if _is_review_outcome(ev, gates):
             reviews.append(ev)
     return rows, reviews
 
@@ -209,10 +212,11 @@ def _count_rows(
     """(passed, failed) outcomes, of ``gate`` or of every gate but the review gates (whose
     failure is a finding, not saturation), in ``(now - window, now]``."""
     passed = failed = 0
+    review_gates = PR.REVIEW_GATES
     for out, g, at in rows:
         if gate is not None and g != gate:
             continue
-        if gate is None and g in PR.REVIEW_GATES:
+        if gate is None and g in review_gates:
             continue
         if at <= 0 or at > now or at <= now - window:
             continue
