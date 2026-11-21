@@ -61,6 +61,14 @@ class Finding:
     #: Why a would-be mechanical finding is skipped (cls == skipped), else "".
     skipped: str = field(default="", compare=False)
 
+    def __post_init__(self) -> None:
+        """The invariant the module promises, enforced by the type: a finding's class is one of
+        `CLASSES`, and a kind that is not on the allow-list can never be built as mechanical."""
+        if self.cls not in CLASSES:
+            raise ValueError(f"finding class {self.cls!r} is not one of {CLASSES}")
+        if self.cls == CLS_MECHANICAL and self.kind not in MECHANICAL:
+            raise ValueError(f"{self.kind!r} is not on the mechanical allow-list {MECHANICAL}")
+
     @property
     def key(self) -> str:
         """A stable key: the same finding on two runs has the same key, which is what dedupes a

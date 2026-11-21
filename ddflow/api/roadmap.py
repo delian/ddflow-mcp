@@ -25,10 +25,13 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     op = args.get("action") or "lint"
     if op not in OPS:
         return O.refused(KIND, f"unknown roadmap review operation {op!r}: one of {', '.join(OPS)}")
+    raw = args.get("limit")
     try:
-        limit = max(0, int(args.get("limit") or 0))
+        limit = None if raw is None else int(raw)
     except (TypeError, ValueError):
-        return O.refused(KIND, f"limit must be a whole number of rows, got {args.get('limit')!r}")
+        return O.refused(KIND, f"limit must be a whole number of rows, got {raw!r}")
+    if limit is not None and limit < 0:
+        return O.refused(KIND, f"limit must be 0 (all rows) or more, got {limit}")
     _log, cfg, st = _load(repo, agent)
     report = L.lint_state(st, cfg)
     if not report.items:

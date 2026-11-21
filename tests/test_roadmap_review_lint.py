@@ -462,3 +462,25 @@ def test_a_malformed_limit_is_refused_not_raised(repo):
 
     out = review(repo, {"limit": "abc"})
     assert out.exit == 3 and "limit" in out.reason
+
+
+def test_a_finding_cannot_be_built_with_a_class_its_kind_forbids():
+    import pytest
+
+    with pytest.raises(ValueError):
+        C.Finding("overlap", C.CLS_MECHANICAL, ("A", "B"), "x")
+    with pytest.raises(ValueError):
+        C.Finding("stale_needs", "maybe", ("A", "B"), "x")
+    C.Finding("stale_needs", C.CLS_MECHANICAL, ("A", "B"), "x")  # on the list: fine
+
+
+def test_limit_zero_lists_every_row_and_a_negative_limit_is_refused(repo):
+    from ddflow.api.roadmap import review
+    from ddflow.surfaces.declared.roadmap import _text
+
+    _filed(repo)
+    full = review(repo, {"limit": 0})
+    one = review(repo, {"limit": 1})
+    assert full.exit == 0 and "more (--limit 0" not in _text(full, {})
+    assert "stale_needs" in _text(one, {})
+    assert review(repo, {"limit": -1}).exit == 3

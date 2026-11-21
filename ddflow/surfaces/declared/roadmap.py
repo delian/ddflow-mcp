@@ -26,17 +26,18 @@ def _text(out, a) -> str:
     if "findings" not in d:
         return out.reason
     lines = [out.reason]
-    limit = d.get("limit") or SHOWN
+    limit = SHOWN if d.get("limit") is None else d["limit"]  # 0 lists every row
     for cls in ("mechanical", "skipped", "proposal"):
         rows = [f for f in d["findings"] if f["class"] == cls]
         if not rows:
             continue
         lines.append(f"{cls} ({len(rows)}):")
-        for f in rows[:limit]:
+        shown = rows if limit == 0 else rows[:limit]
+        for f in shown:
             why = f"  [{f['skipped']}]" if f.get("skipped") else ""
             lines.append(f"  {f['kind']}  {' '.join(f['ids'])}: {f['detail']}{why}")
-        if len(rows) > limit:
-            lines.append(f"  ... and {len(rows) - limit} more (--json holds them all)")
+        if len(shown) < len(rows):
+            lines.append(f"  ... and {len(rows) - len(shown)} more (--limit 0 lists all)")
     counts = ", ".join(f"{k}: {n}" for k, n in d["counts"].items())
     lines.append(f"found: {counts}")
     lines += [f"note  {n}" for n in d["notes"]]
@@ -71,9 +72,9 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "limit",
                 type="integer",
-                help="Rows per class in the text view.",
+                help="Rows per class in the text view (0 = all).",
                 default=SHOWN,
-                cli_help="rows shown per class in the text view (default 15; --json has all)",
+                cli_help="rows shown per class in the text view (default 15; 0 = all)",
             ),
         ),
         tool_order=("action", "limit"),
