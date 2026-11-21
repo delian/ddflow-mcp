@@ -17,8 +17,8 @@ from ...core.digest import REDACTED
 from ...core.events import Event
 from ...core.facts import Facts, Finding, Landing, Lease, Outcome, Span
 from ...core.model import State
-from ..logblobs import value as _blob_value
 from ...core.schedule import inherited_deps
+from ..logblobs import value as _blob_value
 
 #: gate.* kinds that are a verdict on a gate (not `started` or `out_of_order`).
 OUTCOMES = ("passed", "failed", "skipped", "unavailable", "partial")
