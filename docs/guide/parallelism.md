@@ -174,6 +174,31 @@ $ ddflow merge B-fix --branch agent-work
 merged B-fix (1c2d3e4f) into main
 ```
 
+**What `ddflow cleanup` reports and does.** `ddflow cleanup` classifies every ddflow worktree,
+branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_doctor` action `cleanup`,
+`apply=true`) carries out only the safe rows.
+
+| class | meaning | `--apply` |
+|---|---|---|
+| `merged` | fully on the base, or only a landed item's merge and pin commits | removes the tree and its branch |
+| `unmerged` | commits nobody landed | merges them for an item the queue calls done; otherwise leaves them and says so (an abandoned item: `ddflow claim <id>` restarts it) |
+| `dirty` | uncommitted edits, which exist nowhere else | never touched |
+| `unreadable` | git could not measure it | never touched |
+| `held` | a live lease holds it | never touched (re-checked under the log lock) |
+| `adopted` | an agent harness's own tree | never touched: the harness removes it |
+| `stranded` | a removed item whose holder still holds its lease and branch | never touched; the row names `ddflow release` |
+| `scratch` | a ci run's leftover tree | pruned once its owner process is gone |
+| `orphan` | a tree no item claims, fully merged | removes it |
+| `stale_branch` | a merged ddflow branch with no tree | deletes the branch |
+
+A **dirty tree of a finished item** (done, abandoned or removed, no lease) has no automatic
+disposal on purpose. Save what it holds first (`git -C <tree> diff HEAD > keep.patch`, and copy
+any untracked files), then a person removes the tree from a terminal where the agent hooks do
+not apply: the forbidden-commands hook refuses a forced `git worktree remove` for an agent, and
+the operator lifts it for their own shell with `DDFLOW_HOOKS_ALLOW` (or the `[hooks]` list in
+the config). A bounded, audited `cleanup --dispose <item> --reason ...` that saves the patch
+itself is filed as DG-cleanup-dispose-dirty.
+
 **What `merge` reports and what it leaves alone.** `sha` is the commit the base points at
 after the landing — the merge commit, or the branch head on a fast-forward; the forge's
 merge commit in PR mode — and `branch_head` is the merged branch's own head, which under a
