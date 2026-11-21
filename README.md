@@ -511,8 +511,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=b5b84abd1948 -->
-<details><summary>All 116 commands</summary>
+<!-- ddflow:begin README/commands sha=b1657da4c0a9 -->
+<details><summary>All 117 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -624,6 +624,7 @@ needs a line written by hand here.
 | `ddflow perf` | perf of the host (fingerprint, measuring wrapper) and the perf report (window, filters, format) |
 | `ddflow probe` | would an item's branch merge clean with main or a peer? (exit 1 = conflict, 2 = could not tell) |
 | `ddflow digest` | the operator queue: what waits on a person, as askable entries |
+| `ddflow roadmap` | see `ddflow roadmap --help` |
 | `ddflow pair` | a PERSON mints a one-time code for a named client with a role (`tokens redeem` spends it) |
 | `ddflow tokens` | see `ddflow tokens --help` |
 | `ddflow spawn` | plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run)… |
