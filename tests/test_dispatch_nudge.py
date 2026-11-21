@@ -129,13 +129,13 @@ def test_for_hook_failure_never_blocks_the_session(tmp_path, monkeypatch):
     assert N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path)) == ""
 
 
-def test_for_hook_unwritable_state_still_does_not_raise(tmp_path, monkeypatch):
+def test_for_hook_unwritable_state_stays_silent_rather_than_repeat(tmp_path, monkeypatch):
+    # Each hook is a fresh process: a line whose fingerprint cannot be recorded would be shown
+    # again at every prompt. A hint that cannot be remembered is not shown (never nags, never raises).
     fake = _patch(_data(1, ("a",)))
     monkeypatch.setattr(N, "save_state", lambda *a, **k: (_ for _ in ()).throw(OSError("ro")))
-    assert (
-        N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path))
-        == "1 slot free; start: a"
-    )
+    for now in (100.0, 5000.0):
+        assert N.for_hook(tmp_path, "prompt", "me", plan=fake, cfg=_cfg(tmp_path), now=now) == ""
 
 
 def test_hook_prompt_handler_carries_the_hint(tmp_path, monkeypatch):

@@ -6,7 +6,8 @@ free; start: A, B`, or "". It starts nothing. The line is shown only when a slot
 AND an item is ready AND it differs from the one last shown (a fingerprint kept in
 `.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits `[dispatch].nudge_cooldown_s`
 after the last. `decide` is pure; `for_hook` never raises, so a failure here can never stand
-between the operator and the session.
+between the operator and the session; a hint whose fingerprint cannot be saved (a read-only
+`.ddflow/local`) is not shown, so it cannot repeat at every prompt.
 
 Harness honesty: Stop and SubagentStop hooks cannot show the model anything in Claude Code
 (not in `[hooks].inject`), so no hint rides them; the next prompt or session start carries it.
@@ -15,12 +16,12 @@ Harness honesty: Stop and SubagentStop hooks cannot show the model anything in C
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ...adapters import digest as DG
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.fsio import atomic_write
 from ...config import Config
 
@@ -113,7 +114,7 @@ def for_hook(
         out = plan(repo, mode="plan", agent=agent, briefs=False)
         if out.exit:
             return ""
-        t = time.time() if now is None else now
+        t = CLOCK.wall() if now is None else now
         state = load_state(repo)
         text, new = decide(
             out.data,
@@ -127,7 +128,7 @@ def for_hook(
             try:
                 save_state(repo, new)
             except OSError:
-                pass  # an unrecorded hint may repeat once; it never blocks
+                return ""  # a hint that cannot be remembered would repeat at every prompt
         return text
     except Exception:
         return ""
