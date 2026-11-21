@@ -269,3 +269,32 @@ def test_the_ready_probe_git_processes_do_not_grow_with_the_lapsed_branches(tmp_
         _seed_lapsed_branches(repo, n)
         counts[name] = _readies_spawns(repo, monkeypatch)
     assert counts["many"] - counts["few"] <= 2, counts
+
+
+def test_projecting_the_items_does_not_deep_copy_every_gate_record(project, monkeypatch):
+    """Rows of the index are built from every item's gate records; `dataclasses.asdict` deep
+    copied each one's evidence first (26k calls, two thirds of the projection on a real log)."""
+    import dataclasses
+    import json
+
+    from ddflow.core.model import fold
+    from ddflow.infra.store import _tables
+
+    cfg = Config.load(project)
+    st = fold(EventLog(project, "tester", log_cfg=cfg.log).read_all(), strict=False)
+    with_gates = [it for it in st.items.values() if it.gates and not it.removed]
+    assert with_gates, "the fixture log records gates"
+    calls = {"n": 0}
+    real = _tables.asdict
+
+    def counting(obj):
+        calls["n"] += 1
+        return real(obj)
+
+    monkeypatch.setattr(_tables, "asdict", counting)
+    rows = _tables._project(st)["items"]
+    assert calls["n"] == 0
+    by_id = {r.key[0]: r for r in rows}
+    for it in with_gates:
+        want = json.dumps({g: dataclasses.asdict(r) for g, r in it.gates.items()})
+        assert by_id[it.id].values[16] == want
