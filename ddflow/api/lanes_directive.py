@@ -29,6 +29,21 @@ def _read(path: str, cap: int) -> tuple[str, str]:
         return "", f"cannot read {path!r}: {exc.strerror or exc}"
 
 
+def _link(st, lane: str, item: str) -> tuple[str, str]:
+    """(item, lease event) the directive is linked to: the named item, else the lane's only
+    unfinished one; the lease only while ``lane`` holds it."""
+    if item:
+        held = st.items.get(item)
+    else:
+        mine = [
+            i for i in st.items.values() if i.lease and i.lease.holder == lane and not i.terminal
+        ]
+        held = mine[0] if len(mine) == 1 else None
+        item = held.id if held else ""
+    ls = held.lease if held else None
+    return item, (ls.event if ls and ls.holder == lane else "")
+
+
 def lane_directive(
     repo: Path,
     lane: str,

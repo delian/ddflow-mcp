@@ -8,7 +8,9 @@ write -- a PERSON approving a lane template -- which records an approval event a
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 from ..core import outcome as O
 from ..services import approval as AP
@@ -161,6 +163,25 @@ def _advise(data: dict, ledger, limit, ctx) -> O.Outcome:
     return O.ok("lanes", **data)
 
 
+def _brief(data: dict, ledger, lane: str, ctx) -> O.Outcome:
+    """``view=brief``: that lane's whole first prompt."""
+    events, st, cfg, at, offer = ctx
+    found = LN.find(ledger, lane) if lane else None
+    if found is None and lane:  # `lanes resume` offers this for an agent past the window
+        found = LN.find(FR.ledger(events, st, cfg, at, offer), lane)
+    if found is None:
+        names = ", ".join(LN.safe(ln.name) for ln in ledger) or "none active"
+        return O.failed(
+            "lanes", f"no lane {LN.safe(lane)!r} (or not one): lanes are {names}", **data
+        )
+    brief = LN.lane_brief(found, st, cfg, ledger)
+    return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
+
+
+#: The default of ``lanes(directive=...)``: nothing to record.
+_NO_DIRECTIVE: Mapping[str, str] = MappingProxyType({})
+
+
 def lanes(
     repo: Path,
     *,
@@ -169,7 +190,7 @@ def lanes(
     now: float | None = None,
     agent: str = "",
     show_all: bool = False,
-    directive: dict | None = None,
+    directive: Mapping[str, str] = _NO_DIRECTIVE,
 ) -> O.Outcome:
     """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
 
@@ -180,7 +201,7 @@ def lanes(
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
     if view == "directive":
-        return lane_directive(Path(repo), lane, agent=agent, **(directive or {}))
+        return lane_directive(Path(repo), lane, agent=agent, **directive)
     log, cfg, st = _load(repo, agent)
     if view == "approve":
         return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)
@@ -217,16 +238,7 @@ def lanes(
     if view == "ended":
         return _ended(data, events, cfg)
     if view == "brief":
-        found = LN.find(ledger, lane) if lane else None
-        if found is None and lane:  # `lanes resume` offers this for an agent past the window
-            found = LN.find(FR.ledger(events, st, cfg, at, offer), lane)
-        if found is None:
-            names = ", ".join(LN.safe(ln.name) for ln in ledger) or "none active"
-            return O.failed(
-                "lanes", f"no lane {LN.safe(lane)!r} (or not one): lanes are {names}", **data
-            )
-        brief = LN.lane_brief(found, st, cfg, ledger)
-        return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
+        return _brief(data, ledger, lane, (events, st, cfg, at, offer))
     if view == "advise":
         return _advise(data, ledger, limit, (log, st, cfg, events, at))
     if view == "lead":
