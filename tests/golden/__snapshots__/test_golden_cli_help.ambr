@@ -4269,6 +4269,7 @@
     'ddflow approvals request',
     'ddflow approvals revoke',
     'ddflow approvals show',
+    'ddflow approvals why',
     'ddflow approvals withdraw',
     'ddflow approve',
     'ddflow archdeps',
