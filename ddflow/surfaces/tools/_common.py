@@ -36,6 +36,16 @@ def _AGENT_KEYS() -> list[str]:
     return list(AGENT_TARGETS)
 
 
+def _AGENT_LIST() -> str:
+    """The agents a user may pass, for a help text: the active ones, then the ones the shipped
+    default SUSPENDS (`[harness].suspended`), named as such so no agent passes one expecting a
+    write. Still every supported harness, from the one registry."""
+    off = set(Config().harness.suspended)
+    active = [k for k in _AGENT_KEYS() if k not in off]
+    paused = [k for k in _AGENT_KEYS() if k in off]
+    return ",".join(active) + (f" (suspended, skipped: {','.join(paused)})" if paused else "")
+
+
 #: `ddflow_wait` over MCP: shorter than the CLI's default, because the client -- not
 #: ddflow -- decides when a tool call has hung, and a timed-out call is a lost answer.
 #: A client aborts a tool call that sent no frame for CLIENT_IDLE_ABORT_S seconds

@@ -214,3 +214,17 @@ def test_load_orders_by_rank(tmp_path):
         text = _GOOD.replace('id = "demo"', f'id = "{name}"').replace("rank = 99", f"rank = {rank}")
         (tmp_path / f"{name}.toml").write_text(text)
     assert [h.id for h in harnessreg.load(tmp_path)] == ["b", "a"]
+
+
+def test_glm_is_suspended_by_default_and_its_descriptor_is_kept():
+    """ZC-suspend: the descriptor, its delta note and its AGENT_TARGETS entry stay (resume is one
+    config line), while `[harness].suspended` takes it out of what adopt offers and writes."""
+    from ddflow.config import Config
+
+    assert Config().harness.suspended == ["glm"]
+    assert harnessreg.get("glm") is not None
+    assert adopt.AGENT_TARGETS["glm"].config == ".zcode/config.json"
+    delta = (
+        Path(harnessreg.__file__).resolve().parent.parent / "templates/drivers/deltas/zcode-glm.md"
+    )
+    assert "SUSPENDED" in delta.read_text("utf-8")

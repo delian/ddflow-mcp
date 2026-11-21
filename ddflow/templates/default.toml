@@ -326,6 +326,9 @@ sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "repo
 preference_tag = "preference"
 record_directives = true
 
+[harness]
+suspended = ["glm"]
+
 [health]
 mode = "propose"
 stall_s = 3600
