@@ -8,11 +8,42 @@ import functools
 from collections.abc import Iterator
 from pathlib import Path
 
+from ._parse import _MERGED, _PARSE_CACHE
+
 #: The merged answer of one `read_all`, valid only inside `read_memo()`: (dir, snapshot flag)
 #: -> (signature of every live shard, events, skipped lines). None outside any scope.
 _READ_MEMO: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "ddflow_read_memo", default=None
 )
+
+
+#: The shards the parse cache kept ONLY because a `read_memo` scope was open, past
+#: `[log].max_cached_events`: evicted when the scope exits. None outside any scope.
+_OVER_CEILING: contextvars.ContextVar[set[Path] | None] = contextvars.ContextVar(
+    "ddflow_over_ceiling", default=None
+)
+
+
+def keep_past_ceiling(path: Path) -> bool:
+    """Whether a shard may stay in the parse cache although the process-wide ceiling is
+    reached: only inside a `read_memo` scope, whose own memo already holds every event of the
+    command, so keeping the parse adds no events and a re-read after an append (this command's
+    own or another agent's) re-parses only the appended tail instead of the whole log. The
+    shard is remembered and evicted when the scope exits, so a long-lived MCP server still
+    ends every call at the ceiling."""
+    over = _OVER_CEILING.get()
+    if over is None:
+        return False
+    over.add(path)
+    return True
+
+
+def _evict_over_ceiling(over: set[Path]) -> None:
+    """Drop what a scope kept past the ceiling: the parsed shards and the merged order of
+    their directories (which holds every event too)."""
+    for path in over:
+        _PARSE_CACHE.pop(path, None)
+        _MERGED.pop(path.parent, None)
 
 
 @contextlib.contextmanager
@@ -27,10 +58,14 @@ def read_memo() -> Iterator[None]:
         yield
         return
     token = _READ_MEMO.set({})
+    over: set[Path] = set()
+    over_token = _OVER_CEILING.set(over)
     try:
         yield
     finally:
+        _OVER_CEILING.reset(over_token)
         _READ_MEMO.reset(token)
+        _evict_over_ceiling(over)
 
 
 def reads_once(fn):

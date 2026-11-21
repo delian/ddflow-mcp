@@ -413,6 +413,13 @@ def _last_heading_line(text: str, head: str) -> int:
     return at
 
 
+def _localized(st) -> bool:
+    """Whether `localize` re-timed any lease of ``st`` (another clone's, first seen here)."""
+    return any(
+        getattr(it.lease, "_localized", False) for it in st.items.values() if it.lease is not None
+    )
+
+
 @reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
@@ -436,7 +443,10 @@ def brief(
 
     log, cfg, loaded = _load(repo, agent)
     store = Store(repo, cfg)
-    st = store.ensure(log)
+    # `ensure` returns the state RAW (a lease of another clone timed by its claimant's clock),
+    # which `_load` then localizes. When no lease was localized the two are the same state, so
+    # the one fold `_load` made serves both (the store still checks it is the log's NOW).
+    st = store.ensure(log, folded=None if _localized(loaded) else loaded)
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     unknown = _unknown_phase(st, phase)
     if unknown:  # as `next` refuses it (Bc2acd426f4)

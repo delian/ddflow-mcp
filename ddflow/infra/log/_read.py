@@ -17,7 +17,13 @@ from typing import Any
 from ...core import digest as D
 from ...core.events import TAIL_MAX_BYTES, TAIL_WINDOW_BYTES, Event
 from .. import fsio
-from ._memo import _READ_MEMO, _signature, read_memo, reads_once  # noqa: F401  (re-exported)
+from ._memo import (  # noqa: F401  (read_memo, reads_once: re-exported)
+    _READ_MEMO,
+    _signature,
+    keep_past_ceiling,
+    read_memo,
+    reads_once,
+)
 from ._parse import (
     _EVENT_FIELDS,
     _MAX_INCREMENTAL,
@@ -118,9 +124,8 @@ class _ReadMixin:
         # eight agents would hold eight times the promised bound.
         held = _cached_events() - len(cached.events if cached is not None else ())
         parsed: _Parsed | None = None
-        kept = (
-            self.log_cfg.reuse_parsed
-            and held + prior + len(fresh) <= self.log_cfg.max_cached_events
+        kept = self.log_cfg.reuse_parsed and (
+            held + prior + len(fresh) <= self.log_cfg.max_cached_events or keep_past_ceiling(path)
         )
         digest, hasher = self._continue_digest(hasher, chunk, cut, whole)
         if kept:
