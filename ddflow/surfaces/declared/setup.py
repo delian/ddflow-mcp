@@ -13,7 +13,7 @@ from __future__ import annotations
 from ...views.output_caps import from_args as _cap
 from ..registry import Command, Param, by_tool
 from ..startcost_texts import start_texts
-from ..tools._common import _AGENT_KEYS, _api, _configure_reported
+from ..tools._common import _AGENT_LIST, _api, _configure_reported
 from ..vocabulary import sources
 from .capflags import capped
 
@@ -158,7 +158,7 @@ COMMANDS: tuple[Command, ...] = (
                 "agents",  # GENERATED from the registry, never typed. A hand-kept list here drifted the moment
                 # `cursor` was added, and `test_every_supported_agent_is_named_where_a_user_would_look`
                 # exists because of it: a capability nobody can find is one nobody uses.
-                help=f"comma-separated: {','.join(_AGENT_KEYS())} (default: all)",
+                help=f"comma-separated: {_AGENT_LIST()} (default: all)",
                 default="",
             ),
             Param("docs", help="where to write the drivers", default="docs/ddflow"),
@@ -215,7 +215,7 @@ COMMANDS: tuple[Command, ...] = (
                 "agents",  # GENERATED from the registry. Hand-kept copies of this list have drifted twice; an agent
                 # reads this spec to decide what it may pass.
                 help="Comma-separated agents to write driver deltas for: "
-                f"{','.join(_AGENT_KEYS())}. Default: all.",
+                f"{_AGENT_LIST()}. Default: all.",
                 mcp_only=True,
             ),
             Param(
