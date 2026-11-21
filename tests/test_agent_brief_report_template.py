@@ -63,3 +63,32 @@ def test_a_fixture_report_following_the_template_lints_cleanly():
         "verdict: landed\nitem T1\ngate research passed\nblockers: none\npointer: tests/test.py"
     )
     assert lint(report) == []
+
+
+def _sections() -> list[tuple[str, str]]:
+    tmpl = P.Template("agent_brief", BRIEF.read_text(encoding="utf-8"), "shipped", BRIEF)
+    return list(AB.split(tmpl.text))
+
+
+def test_the_report_section_is_the_last_of_the_brief():
+    """The brief ENDS with the report template, so it is the last thing the agent reads."""
+    assert _sections()[-1][0] == "report"
+
+
+def test_the_report_template_fits_the_launch_brief_budget():
+    """The template adds to the brief, so its section and the whole shipped brief stay inside
+    the launch brief's cap (`[session].agent_brief_max_chars`, 9,000 by default)."""
+    from ddflow.config import Config
+
+    sections = _sections()
+    report = dict(sections)["report"]
+    assert len(report) <= 700, f"the report section grew to {len(report)} chars"
+    assert sum(len(b) for _, b in sections) <= Config().session.agent_brief_max_chars
+
+
+def test_the_brief_does_not_demand_the_longer_report_form_verbatim():
+    """The 6-line template and the eight-line `--brief` report must not contradict: the brief
+    says to condense the report's facts, not to emit its output as is."""
+    sec = _report_section()
+    assert "condense" in sec
+    assert "ONLY the output" not in sec
