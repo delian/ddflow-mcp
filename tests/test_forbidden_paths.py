@@ -32,6 +32,8 @@ REFUSED = [
     f"rm -Rf {P}",
     f"rm -r {P}/events/../..",
     f"rm -r {P}/..",
+    f"rm -r {P}/../../x/..",
+    f"rm -r {P}/../scratch/..",
     f"rm -r {P}/local/../events/a.jsonl",
     f"rm -rf ./{P}/local/../events/a.jsonl",
     f"mv {P}/local/../events /tmp/x",

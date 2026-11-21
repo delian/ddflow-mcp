@@ -80,23 +80,26 @@ def reaches(word: str) -> bool:
 
 
 def _climbs_out(word: str) -> bool:
-    """Whether `word` leaves `.ddflow` upward and stops at a directory that holds it
-    (`.ddflow/events/..`), not one that goes on into a sibling (`.ddflow/../scratch`)."""
-    if word.startswith("--") and "=" in word:
-        word = word.split("=", 1)[1]
+    """Whether `word` leaves `.ddflow` upward and ends at the directory that holds it or above
+    (`.ddflow/events/..`, `.ddflow/../scratch/..`), not one that goes on into a sibling
+    (`.ddflow/../scratch`). Read by depth, so the spelling of the way back does not matter."""
+    word = word.split("=", 1)[1] if word.startswith("--") and "=" in word else word
     stack: list[str] = []
-    out = False
-    for c in word.split("/"):
-        if c in {"", "."}:
-            continue
+    depth = 0
+    left_at: int | None = None  #: the shallowest depth a `.ddflow` was left at
+    for c in (c for c in word.split("/") if c not in {"", "."}):
         if c != "..":
             stack.append(c)
-            out = False
-        elif stack and stack[-1] != "..":
-            out = stack.pop() == PROTECTED or out
+            depth += 1
+            continue
+        depth -= 1
+        if stack and stack[-1] != "..":
+            gone = stack.pop()
+            if gone == PROTECTED:
+                left_at = depth if left_at is None else min(left_at, depth)
         else:
             stack.append(c)
-    return out
+    return left_at is not None and depth <= left_at
 
 
 def _log_part(word: str) -> bool:
