@@ -84,6 +84,8 @@ ALLOWED = [
     f"rm -r {P}/local/scratch",
     f"rm {P}/local/note.txt",
     f"rm -r {P}/events/../local/scratch",
+    f"rm -r {P}/../scratch",
+    f"rm -r /tmp/{P}/../scratch",
     f"git clean -nd {P}",
     f"git clean -dn {P}",
     f"git clean --dry-run -fd {P}",

@@ -79,13 +79,32 @@ def reaches(word: str) -> bool:
     return PROTECTED in _parts(word) or PROTECTED in word.split("/")
 
 
+def _climbs_out(word: str) -> bool:
+    """Whether `word` leaves `.ddflow` upward and stops at a directory that holds it
+    (`.ddflow/events/..`), not one that goes on into a sibling (`.ddflow/../scratch`)."""
+    if word.startswith("--") and "=" in word:
+        word = word.split("=", 1)[1]
+    stack: list[str] = []
+    out = False
+    for c in word.split("/"):
+        if c in {"", "."}:
+            continue
+        if c != "..":
+            stack.append(c)
+            out = False
+        elif stack and stack[-1] != "..":
+            out = stack.pop() == PROTECTED or out
+        else:
+            stack.append(c)
+    return out
+
+
 def _log_part(word: str) -> bool:
     """Whether `word` is `.ddflow` itself or lies in its event log (`.ddflow/events/...`), not
     the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
     parts = _parts(word)
     if PROTECTED not in parts:
-        # `.ddflow/events/..` climbs out of the log: the directory it names holds the log
-        return PROTECTED in word.split("/")
+        return _climbs_out(word)
     after = parts[parts.index(PROTECTED) + 1 :]
     return not after or after[0] == _EVENTS
 
