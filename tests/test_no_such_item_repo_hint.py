@@ -46,7 +46,10 @@ def test_a_typo_inside_the_project_keeps_the_short_answer(repo):
     run_cli(repo, "init")
     for argv in (("gate", "status", "NOPE"), ("show", "NOPE")):
         code, out, err = run_cli(repo, *argv)
-        assert code != 0 and "--repo" not in out + err, (argv, out, err)
+        text = out + err
+        assert code != 0 and "--repo" not in text, (argv, text)
+        assert str(Path(repo).resolve()) not in text, (argv, text)
+        assert text.strip().startswith("no such item") and "\n" not in text.strip(), (argv, text)
 
 
 def test_no_such_item_outside_any_project_says_there_is_no_project_there(tmp_path):

@@ -78,8 +78,8 @@ def missing_item_hint(reason: str, repo: Path) -> str:
         return reason
     where = f"the repo at {root}" if has_project else f"{root}, which holds no ddflow project"
     return (
-        f"{reason}\n  (looked in {where}: the repo is taken from the current directory; "
-        f"`--repo <path>` names another)"
+        f"{reason}\n  (looked in {where}; a command works on the repo of the current "
+        f"directory unless `--repo <path>` names another)"
     )
 
 
