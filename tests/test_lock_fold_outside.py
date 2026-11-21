@@ -1,6 +1,7 @@
 """Lock contention: a write that decides from a fold must not hold events.lock across a
 SECOND fold when the log moved during the first (measured: holds of 4-13 s on a big log)."""
 
+import json
 import multiprocessing as mp
 import time
 from pathlib import Path
@@ -94,4 +95,11 @@ def test_concurrent_slow_folders_lose_no_write_and_keep_the_clock_ordered(tmp_pa
     events = [e for e in EventLog(tmp_path, "reader").read_all() if e.kind == "task.added"]
     assert len(events) == writers * each  # every write landed
     lamports = [e.lamport for e in events]
-    assert len(set(lamports)) == len(lamports)  # one clock value per write: ordered
+    assert len(set(lamports)) == len(lamports)  # one clock value per write
+    # each writer's shard is in append order, so its own clock values must only go up: a
+    # lamport stamped when the fold was made (outside the lock) rather than at the append
+    # would land out of order here. (`read_all` sorts by lamport, so it cannot show this.)
+    for k in range(writers):
+        shard = (tmp_path / ".ddflow" / "events" / f"w{k}.jsonl").read_text(encoding="utf-8")
+        own = [json.loads(line)["lamport"] for line in shard.splitlines() if line.strip()]
+        assert own == sorted(own) and len(own) >= each
