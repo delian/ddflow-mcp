@@ -14,15 +14,30 @@ from ...adapters import git as G
 from ...config import Config
 from ...config_sections._layers import read_toml
 from ...core import schedule
-from ...core.model import REVIEW, Item, State
+from ...core.model import DONE, REVIEW, Item, Lease, State
 from ...infra import worktree as W
 from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
+from .. import branchsync as BS
+from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
 from .common import _fold
 from .lifecycle import expire
 from .model import Recovery
+from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
+
+
+def _expired_lease(it: Item, lease: Lease | None, now: float, grace_s: int) -> bool:
+    """Is ``it`` owed an ``expired_lease`` finding for a lease that is no longer live?
+
+    A DONE item whose lease lapsed but was never cleared is owed nothing: ``complete``
+    keeps the expired lease record (nothing clears it) and `release --note salvaged` on
+    it is a no-op ('no lease'), so an expired-lease finding would read stale relative to
+    the item's actual state and overstate crash-orphans (Ba73b94a6ad). An ABANDONED item
+    is not "done": its branch may still hold work worth salvaging, so it stays reportable.
+    """
+    return bool(lease) and not lease.live(now, grace_s) and it.state != DONE
 
 
 def scan(
@@ -78,7 +93,7 @@ def scan(
         if it.removed:
             continue
         lease = it.lease
-        if lease and not lease.live(now, cfg.lease.grace_s):
+        if _expired_lease(it, lease, now, cfg.lease.grace_s):
             # Prefer whichever source actually names a tree. These should agree, and
             # after the renew fix they do -- but if they ever diverge, trusting the
             # empty one produces "nothing to salvage" over real work, which is the one
@@ -170,8 +185,8 @@ def _measure_signal(
     the cap, and ranking it FIRST would let every queryable tree hide a genuinely unmerged
     one."""
     wt = W.load_path(repo, rec.worktree) if rec.worktree else None
-    if not wt or not wt.exists():
-        return (3, 0)  # gone: the cheap branch probe, in any order
+    if not wt or not wt.exists() or _no_git_entry(wt):
+        return (3, 0)  # gone, or no .git to measure: the cheap path, in any order
     ahead = facts.ahead(wt, base)
     if ahead > 0:
         return (0, -ahead)  # most unmerged first
@@ -380,9 +395,11 @@ def _gone_tree(
         base = facts.base(cfg.worktree.base_ref)
         rec.advice = (
             f"the worktree is gone but its branch {rec.branch} holds {ahead} "
-            f"unmerged commit(s) — salvage them before sweeping: "
+            f"unmerged commit(s) — resume it: "
             f"`git -C {repo} log {base}..{rec.branch}`"
-            + (f", then `ddflow release {rec.item} --note salvaged`." if held else ".")
+            + " (`ddflow recover --apply` releases the claim automatically)."
+            if held
+            else "."
         )
         return
     rec.salvageable = False  # measured (the branch is gone or fully merged): genuinely empty
@@ -403,18 +420,6 @@ def _stale_base_ref(wt: Path) -> str:
         return ""
     value = (raw.get("worktree") or {}).get("base_ref", "")
     return value if isinstance(value, str) and value.startswith("-") else ""
-
-
-def _note_stale_base_ref(rec: Recovery) -> None:
-    """Append the stale base_ref remedy once every other sentence is set, so a clean,
-    dirty or adopted tree each names the repair (kept out of `_measure` itself: the one
-    branch is cheap, but it must not tip a measured function into a guard grade)."""
-    if rec.stale_base_ref:
-        rec.advice += (
-            f" Its .ddflow/config.toml holds stale worktree.base_ref = "
-            f"{rec.stale_base_ref!r} (a CLI flag, refused) — `ddflow recover --apply` "
-            "repairs it to the default."
-        )
 
 
 def _measure_past_cap(
@@ -457,6 +462,27 @@ def _measure_past_cap(
     )
 
 
+def _note_stale_backlog(rec: Recovery, repo, wt, base, cfg) -> None:
+    """Fill ``rec.behind``/``rec.code_behind`` (DX-orphan-auto-abandon): the behind vs
+    code_behind split the abandon policy keys off. Asked only when the branch holds no
+    merge-ready commits -- a merge-ready tree are never abandoned, and `drift.measure`
+    counts the cheap `behind` with one rev-list before it ever lists commits, so a
+    non-candidate never pays for the scan."""
+    if rec.unmerged_commits == 0:
+        rep = DRIFT.measure(repo, wt, base, cfg=cfg)
+        rec.behind = rep.behind
+        rec.code_behind = rep.code_behind
+
+
+def _note_merge_back(rec: Recovery, repo, wt, base, cfg) -> None:
+    """Fill ``rec.merge_back`` (B909a5afe72) for a tree that holds ONLY committed work: the
+    resume-vs-restart verdict of folding the base back in, so the parked branch is resumed,
+    restarted or abandoned on an answer. A dirty tree is not asked: the verdict reads refs, so
+    it says nothing about uncommitted files, and that tree is salvaged by hand anyway."""
+    if rec.unmerged_commits > 0 and rec.dirty_files == 0:
+        rec.merge_back = BS.merge_back(repo, wt, base, timeout_s=cfg.locks.probe_timeout_s).verdict
+
+
 def _measure(
     rec: Recovery,
     repo: Path,
@@ -485,6 +511,9 @@ def _measure(
     if not wt or not wt.exists():
         _gone_tree(rec, repo, cfg, facts, held)
         return
+    if _no_git_entry(wt):
+        _note_no_git(rec, wt, held)
+        return
     rec.stale_base_ref = _stale_base_ref(wt)
     if budget is not None and not budget.take_tree():
         _measure_past_cap(rec, cfg, facts, wt)
@@ -505,8 +534,24 @@ def _measure(
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
-    if rec.salvageable:
-        rec.advice = (
+    if budget is None or budget.trees is None:
+        # Only the unbudgeted scans (`recover`, `sweep`) feed the abandon policy: the
+        # drift measurement costs ~3 git processes per tree, which a read-only view
+        # (`status`, `brief`) must not pay for every stale lease it lists.
+        _note_stale_backlog(rec, repo, wt, base, cfg)
+        _note_merge_back(rec, repo, wt, base, cfg)
+    rec.advice = _measured_advice(rec, base, wt, held)
+    if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
+        rec.advice += f" ({note})"
+    _note_stale_base_ref(rec)
+
+
+def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
+    """What to do with a measured tree, by what it holds: salvage only UNCOMMITTED work;
+    unmerged COMMITS on a clean tree are a RESUME, never "INSPECT FIRST ... salvage"
+    (B4e7c440b3d)."""
+    if rec.dirty_files > 0:
+        return (
             f"INSPECT FIRST — {rec.dirty_files} uncommitted file(s), "
             f"{rec.unmerged_commits} unmerged commit(s). "
             f"`git -C {wt} diff {base}` then salvage"
@@ -518,8 +563,20 @@ def _measure(
                 else ""
             )
         )
-    elif rec.adopted:
-        rec.advice = (
+    if rec.unmerged_commits > 0:
+        return (
+            f"{rec.unmerged_commits} unmerged commit(s) on the branch, no uncommitted "
+            f"files — resume it"
+            + (" (`ddflow recover --apply` releases the claim automatically)." if held else ".")
+            + (
+                " The tree is adopted: the agent harness's own working tree, not "
+                "ddflow's -- leave the tree to the harness."
+                if rec.adopted
+                else ""
+            )
+        )
+    if rec.adopted:
+        return (
             "clean and fully merged, but adopted: this is the agent harness's own working "
             "tree, not ddflow's -- leave it to the harness. "
         ) + (
@@ -527,24 +584,40 @@ def _measure(
             if held
             else "No lease is held on it."
         )
-    else:
-        # `git worktree remove`, not `ddflow cleanup --apply`: that one removes EVERY
-        # merged tree, a live agent's freshly claimed one included (B5a009b185a).
-        rec.advice = f"clean and fully merged — safe to remove: `git worktree remove {wt}`" + (
-            f" then `ddflow release {rec.item}`." if held else " (no lease is held on it)."
-        )
-    _note_stale_base_ref(rec)
+    # `git worktree remove`, not `ddflow cleanup --apply`: that one removes EVERY
+    # merged tree, a live agent's freshly claimed one included (B5a009b185a).
+    return f"clean and fully merged — safe to remove: `git worktree remove {wt}`" + (
+        f" then `ddflow release {rec.item}`." if held else " (no lease is held on it)."
+    )
 
 
 def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
-    """Report recoverable state; with ``apply``, record expiry for the UNSALVAGEABLE
-    ones only. Salvageable trees are never touched automatically, whatever the policy —
-    the knob controls convenience, not safety."""
-    found = scan(log, cfg, repo)
+    """Report recoverable state; with ``apply``, record expiry for an expired lease whose
+    tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
+    automatically, whatever the policy -- the knob controls convenience, not safety. A
+    clean-of-dirty tree whose branch holds unmerged COMMITS is also expired: the release
+    frees only the claim and the branch keeps the commits, so the item re-enters the
+    ready/resume set (B4e7c440b3d)."""
+    state = _fold(log)
+    found = scan(log, cfg, repo, state=state)
     if apply:
         for rec in found:
-            # `is False` NOT `not ...` -- None means "could not measure" and must never
-            # be swept. `not None` is True, which is how unknown became clean.
-            if rec.kind == "expired_lease" and rec.salvageable is False:
+            # `dirty_files == 0` and `salvageable is not None` NOT `salvageable is False`:
+            # None means "could not measure" and must never be swept, while unmerged commits
+            # (branch work survives the release) must be expired, not parked (`not ...` is
+            # True for None, which is how unknown became clean and how branch work got parked).
+            if (
+                rec.kind == "expired_lease"
+                and rec.dirty_files == 0
+                and rec.salvageable is not None
+                and not rec.adopted
+            ):
+                # The fold keeps an expired lease on its item so recovery still reports
+                # it; recording its expiry again every pass wrote 333 of 350 lease.expired
+                # events as repeats (WF-lease-expired-once). One expiry per lease: a later
+                # lease on the item starts with no `expired_at`.
+                lease = state.items[rec.item].lease
+                if lease is not None and lease.expired_at:
+                    continue
                 expire(log, rec.item, reason=f"swept: {rec.advice}")
     return found

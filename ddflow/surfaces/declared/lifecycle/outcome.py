@@ -39,6 +39,7 @@ COMMANDS: tuple[Command, ...] = (
             shell_cwd=shell_cwd,
             agent=agent,
             approval=a.get("approval", "") or "",
+            check=bool(a.get("check")),
         ),
         payload=(
             *L.COMPLETE_BODY[:10],
@@ -82,6 +83,12 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
             ),
             Param(
+                "check",
+                type="boolean",
+                help="Read-only: print the unmet conditions, approvals needed and what policy would grant; never completes. Exit 0 nothing unmet, 1 unmet, 2 could not run.",
+                cli_help="read-only: print the unmet conditions and what policy would grant; never completes (exit 1 = unmet, 2 = could not run)",
+            ),
+            Param(
                 "changelog",
                 help="Optional 'Added|Changed|Deprecated|Removed|Fixed|Security: text', or skip.",
                 cli_help="'Added: text' (Added|Changed|Deprecated|Removed|Fixed|Security), or skip / internal to keep it out of the changelog; optional",
@@ -112,6 +119,7 @@ COMMANDS: tuple[Command, ...] = (
             *MUTATION_ORDER,
             "force",
             "approval",
+            "check",
         ),
     ),
     Command(
@@ -310,7 +318,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (bound to this exact merge, single-use, not spent by a refused call).",
+                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use).",
                 cli_help="an agent: 'request' files an approval request for forcing this merge (the operator answers in chat), then the approval id",
                 default="",
             ),

@@ -13,17 +13,21 @@ from typing import Any
 
 from ...config import Config
 from ...core import outcome as O
+from ...core.model import fold
 from ...services import claudehooks as CH
 from ...services import enforce as E
 from ...services import forbidden as FB
 from ...services import harnessreg as HR
+from ...services import hookdoors as HD
 from ...services import hookio as HI
 from ...services import hookwriters as HW
 from ...services import identity as ID
 from ...services import launchers as LA
 from ...services import sessions as S
+from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
+from ..dispatch import dispatch as _dispatch
 from .session import _check_msg, _record_compaction, _session_start
 
 
@@ -226,7 +230,10 @@ def _on_session_start(repo: Path, agent: str, p, plan, *, dry_run: bool = False)
         # brief (an external sync, a cadence check, the log fold) would be wasted work.
         return _HookResult(result="not injectable")
     out = _session_start(repo, agent, _synth_stdin(p), dry_run=dry_run)
-    return _HookResult(context=out.data["message"], result="injected")
+    hint = "" if dry_run else N.for_hook(repo, "session_start", agent, plan=_dispatch)
+    return _HookResult(
+        context="\n".join(filter(None, (out.data["message"], hint))), result="injected"
+    )
 
 
 def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -238,7 +245,10 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
         out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
     except Exception:  # a hook must not break the prompt it observes
         return _HookResult(result="skipped")
-    return _HookResult(result=str(out.data.get("result", "")))
+    hint = N.for_hook(
+        repo, "prompt", agent, plan=_dispatch
+    )  # "" unless [dispatch].nudge is on; never raises
+    return _HookResult(context=hint, result=str(out.data.get("result", "")))
 
 
 def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -307,11 +317,75 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
     return _HookResult(result="denied", deny=msg, note=msg)
 
 
+def _on_lifecycle(
+    repo: Path, agent: str, p, plan, *, dry_run: bool = False, ending: bool
+) -> _HookResult:
+    """Stop (after a turn) and SessionEnd: the in-flight note, and for SessionEnd the end.
+    A hook problem is a stderr note, never a failure of the turn."""
+    if p.malformed:
+        return _HookResult(result="skipped", note="ddflow hooks: the hook's stdin is not JSON")
+    sid = S.harness_sid(p.session_id)
+    if not sid:
+        return _HookResult(result="skipped")  # nothing to attribute it to; quiet, as ever
+    if dry_run:
+        return _HookResult(result="dry-run", note="ddflow hooks: dry-run")
+    cfg = Config.load(repo)
+    if not ending and not cfg.session.inflight_note:
+        return _HookResult(result="off")  # before anything is written, a phantom session included
+    log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
+    events = log.read_all()
+    st = fold(events, strict=False)
+    if sid not in st.sessions:
+        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        events = log.read_all()
+        st = fold(events, strict=False)
+    if ending:
+        return _HookResult(
+            result=S.close_ended(log, cfg, sid, events, st, str(p.raw.get("reason") or ""))
+        )
+    return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
+
+
+def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+    return _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=False)
+
+
+def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+    return _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=True)
+
+
 def _on_nothing(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
-    """pre_tool, post_tool, stop and session_end: the entry point accepts them so an agent's
-    hook can be wired to every event today; the handlers (heartbeat, stop protocol, session
-    end) arrive with the tasks that need them."""
+    """post_tool: the entry point accepts it so an agent's hook can be wired to every event
+    today; the handler (heartbeat) arrives with the task that needs it."""
     return _HookResult(result="no handler")
+
+
+#: The events whose hook may carry the change feed (B-rc-changes): a push, not a start.
+_PUSH_EVENTS = ("prompt", "pre_tool", "post_tool")
+
+
+def _with_changes(
+    repo: Path, agent: str, event: str, p, plan, res: _HookResult, *, dry_run: bool
+) -> _HookResult:
+    """``res`` with the change feed's push added as context: only for a harness whose
+    descriptor lists ``event`` in ``inject``, never for a refusal or a probe, and never able
+    to fail the hook (a feed problem is no reason to stop the turn)."""
+    if dry_run or res.deny or res.context or event not in plan.inject:
+        return res
+    try:
+        cfg = Config.load(repo)
+        if not cfg.changes.enabled:
+            return res
+        log, who = ID.open_log(
+            repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
+        )
+        paths = CK.paths_of(p.raw)
+        text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return res  # the dispatcher still answers any other failure with a skipped hook
+    return (
+        _HookResult(context=text, note=res.note, result=res.result, deny=res.deny) if text else res
+    )
 
 
 #: One handler per canonical event (`harnessreg.CANONICAL_EVENTS`).
@@ -321,8 +395,8 @@ _HOOK_HANDLERS = {
     "pre_compact": _on_pre_compact,
     "pre_tool": _on_pre_tool,
     "post_tool": _on_nothing,
-    "stop": _on_nothing,
-    "session_end": _on_nothing,
+    "stop": _on_stop,
+    "session_end": _on_session_end,
 }
 
 
@@ -358,9 +432,10 @@ def _run_hook(
                 note=f"no command-hook descriptor for harness {harness!r}",
                 dry_run=dry_run,
             )
-        res = handler(
-            repo, agent, HI.normalize(plan.normalizer, event, harness, stdin), plan, dry_run=dry_run
-        )
+        payload = HI.normalize(plan.normalizer, event, harness, stdin)
+        res = handler(repo, agent, payload, plan, dry_run=dry_run)
+        if event in _PUSH_EVENTS:
+            res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
         if res.deny:
             denied = HI.emit_deny(plan, event, res.deny)

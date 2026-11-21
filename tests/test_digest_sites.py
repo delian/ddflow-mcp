@@ -18,6 +18,8 @@ import pytest
 
 from ddflow.core import digest as D
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 TEXTS = ["", "plain", "naïve — ünïcode ✓", "line\nbreaks\tand\x00nul"]
 
 

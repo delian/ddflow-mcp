@@ -27,7 +27,10 @@ def p(extra: str = ""):
 
 #: Shipped descriptors that declare v2 sections, read from their vendor's docs. Every other one
 #: still loads with them absent, which means not verified. A new one fails below, so it is noticed.
-V2_DECLARED = {"grok"}
+V2_DECLARED = {"grok", "vibe", "claude", "kilo", "opencode"}
+
+#: Shipped descriptors that fill the reserved [acp] section (XA-headless-facts-claude-kilo).
+ACP_DECLARED = {"claude", "kilo"}
 
 
 def test_shipped_descriptors_still_load_with_v2_not_verified():
@@ -38,7 +41,9 @@ def test_shipped_descriptors_still_load_with_v2_not_verified():
     for h in shipped:
         if h.id not in V2_DECLARED:
             assert h.detect is None and h.headless is None and h.autonomy is None
-        assert h.reserved == {}
+        filled = set(h.reserved) - {"spawn"}  # [spawn] is filled by P-spawn.facts (its own test)
+        if h.id not in ACP_DECLARED:  # [acp] is the one other reserved section a shipped one fills
+            assert filled == set()
 
 
 def test_a_shipped_v2_section_keeps_its_values_and_its_source():
@@ -77,7 +82,7 @@ transcript_path = "~/.acme/t.jsonl"
 [spawn]
 none = true
 [test]
-cmd = "acme -p hi"
+argv = "acme -p hi"
 """
     )
     assert h.detect.client_names == ("acme-cli",)
@@ -89,7 +94,7 @@ cmd = "acme -p hi"
     assert h.telemetry.transcript_path == "~/.acme/t.jsonl"
     assert h.autonomy.profiles == {"yolo": "--yes"} and h.detect.env == ("ACME_SESSION",)
     assert h.continuation.cap == 5 and h.reserved["spawn"].none
-    assert h.reserved["test"].values == {"cmd": "acme -p hi"}
+    assert h.reserved["test"].values == {"argv": "acme -p hi"}
 
 
 def test_falsy_value_is_still_a_fact():

@@ -17,7 +17,7 @@ Installing, Docker, wiring ddflow into an agent, adopting a project that already
 `uvx` fetches and runs the published package in an ephemeral environment on first use —
 no clone, no virtualenv, no `PYTHONPATH`, no install step for an operator to forget, and
 no vendored copy to drift from upstream. ddflow needs **two runtime dependencies**
-beyond `python3` and `git` (Jinja2 and tomlkit, both pure Python), which is what lets it install inside
+beyond `python3` and `git` (Jinja2, tomlkit and PyYAML, the last used only by the skills commands and imported lazily), which is what lets it install inside
 sandboxes, CI images and other tools' ephemeral containers.
 
 Then, from the agent, with no shell at all:
@@ -146,12 +146,22 @@ it writes, so you can check it or do it by hand.
 | **Cursor** | `cursor` | `.cursor/mcp.json` | `.cursor/rules/ddflow.mdc` *+ `AGENTS.md`* |
 | **Kimi Code CLI** | `kimi` | `.kimi-code/mcp.json` | `AGENTS.md` |
 | **opencode** | `opencode` | `opencode.json` | `AGENTS.md` |
-| **ZCode (GLM / Zhipu)** | `glm` | `.zcode/config.json` | `AGENTS.md` |
+| **ZCode (GLM / Zhipu)** — *SUSPENDED* | `glm` | `.zcode/config.json` *(not written: suspended)* | `AGENTS.md` *(not written: suspended)* |
 | **Qwen Code CLI** | `qwen` | `.qwen/settings.json` | `AGENTS.md` + pointer in `QWEN.md` |
 | **Google Antigravity** | `antigravity` | `.agents/mcp_config.json` | `AGENTS.md` |
 | **Devin CLI** | `devin` | `.devin/mcp_config.json` | `AGENTS.md` |
 | **Qodo Command** | `qodo` | `mcp.json` | `AGENTS.md` |
 | **Tabnine** | `tabnine` | `.tabnine/agent/settings.json` | `AGENTS.md` + pointer in `.tabnine/guidelines/` |
+
+**ZCode is suspended.** On the operator's instruction (2026-11-14) ddflow's support for
+ZCode (the `glm` harness) is paused until the agent's code is of good quality. While
+`glm` is in `[harness].suspended` (the default), `ddflow adopt`, `setup` and `onboard`
+neither offer nor write it, naming it (`--agents glm`) is answered with a note and writes
+nothing, `ddflow harness list` shows it as SUSPENDED, and `ddflow doctor` notes a
+`.zcode/config.json` an earlier adopt wrote (nothing deletes it). The descriptor, its delta
+note and the research are kept: `ddflow harness resume glm` (or removing `glm` from
+`[harness].suspended`, or asking the agent to "resume ZCode support") undoes it, and
+`ddflow harness suspend <id>` suspends any other harness the same way.
 
 **7 more are supported with no MCP file to write** — a *verified* absence, not an
 unresearched gap. `adopt` writes the delta doc and the `AGENTS.md` block and names the one

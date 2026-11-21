@@ -29,6 +29,7 @@ from ...services import flow as FS
 from ...services import leases as LS
 from ...services import promotions as PM
 from .._base import _load
+from ..lane_chains import lane_chains
 from .planning import plan_for_offer
 from .reservations import WAITABLE
 
@@ -111,6 +112,7 @@ def next_(
         "held_by_cap": _ready_rows(held),
         "needs_complete": [i.id for i in merged],
         "co_location_hints": co_location_hints(p.ready),
+        "chains": lane_chains(st, cfg, p.ready),
         "excluded_leased": [plain(b) for b in excluded],
         "blocking_deps": _blocking_dep_rows(p.blocking_deps),
         "blocked": [plain(b) for b in p.blocked],

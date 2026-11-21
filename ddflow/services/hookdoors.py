@@ -1,0 +1,301 @@
+"""The doors the change feed reaches a session through: one builder (B-rc-changes).
+
+The feed itself is `services.changefeed`, the cursor `services.seen`. This module decides WHAT
+a door shows and WHEN, so the handlers that call it stay one-liners:
+
+* `brief_section`: ``Changed since you last looked (N)`` in the brief and at SessionStart.
+  A FRESH reader sees nothing (the brief is the state) and its cursor starts now; a resumed
+  one sees what changed since it last looked; its own changes are left out.
+* `claim_section`: the BINDING changes under an item since it was last started, for records
+  that apply to the item's globs.
+* `push`: a prompt, pre-tool or post-tool hook, or an MCP reply: only a BINDING, relevant,
+  undelivered change, at most once per ``[changes].min_interval_s``.
+* `count_line`: the operator's ``N agent changes await your acknowledgement``.
+
+Everything shown is somebody's words: each line is redacted by the feed and fenced as data.
+The cursor advances only after a door DELIVERED (`seen.advance`), never for what was computed.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
+from ..core import provenance as PV
+from ..core import redact as R
+from ..core.admission import conflicts
+from ..core.budget import approx_tokens
+from ..core.defs import key as def_key
+from ..core.events import Event
+from ..core.model import fold
+from ..core.secret_shapes import session_secret_patterns
+from . import changefeed as CF
+from . import seen as SN
+
+
+def _sizes(log) -> tuple[tuple[str, int], ...]:
+    """Per shard (name, size): the cheap fingerprint of how much log there is."""
+    return tuple((n, s) for n, s, _h in log.mark(clock=False).shards)
+
+
+def _clean(cfg: Config) -> Callable[[str], str]:
+    patterns = tuple(session_secret_patterns(cfg.session, cfg.log.redact_builtin_shapes))
+    return lambda text: R.mask_secrets(text, patterns)[0]
+
+
+def _binding_kinds() -> dict[str, bool]:
+    """Each declared record kind's feed weight (its descriptor's ``feed``); none when the
+    record registry is not loaded (the defaults of the feed then apply)."""
+    try:  # by name: services must not import the API layer statically
+        reg = importlib.import_module("ddflow.api.records")
+    except ImportError:  # the feed must not depend on the API surface being importable
+        return {}
+    out: dict[str, bool] = {}
+    for kind in getattr(reg, "KINDS", {}).values():
+        feed = getattr(kind, "feed", None)
+        if feed is not None:
+            out[kind.def_kind] = bool(feed.binding)
+    return out
+
+
+def _mark_of(events: Iterable[Event]) -> int:
+    return max((e.lamport for e in events), default=0)
+
+
+def _fence(e: CF.Entry) -> str:
+    return PV.fence(
+        e.kind,
+        e.id,
+        f"{e.verb} by {e.by or 'unknown'}: {e.summary}"
+        + (f" -- {e.why}" if e.why else "")
+        + (f" [agent weakening: {e.weakening}]" if e.weakening else ""),
+        PV.Origin(PV.AGENT, e.by),
+    )
+
+
+def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
+    """Binding first (newest first inside each class), at most ``max_lines``, the rest counted."""
+    ranked = sorted(entries, key=lambda e: (not e.binding, -e.lamport))
+    shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
+    more = len(ranked) - len(shown)
+    if more > 0:
+        shown.append(f"+{more} more: `ddflow changes`")
+    return shown
+
+
+def _cut(lines: list[str], head: str, max_tokens: int) -> str:
+    """``head`` and as many ``lines`` as fit ``max_tokens`` from the top. The count line (a
+    trailing ``+M more``) and the head are always kept, and the count says how many changes
+    are not shown: those ``_lines`` left out plus the lines cut here."""
+    if max_tokens <= 0:
+        return head
+    more = 0
+    if lines and lines[-1].startswith("+") and " more:" in lines[-1]:
+        more = int(lines[-1][1:].split(" ", 1)[0])
+        lines = lines[:-1]
+    kept: list[str] = []
+    used = approx_tokens(head)
+    for ln in lines:
+        if used + approx_tokens(ln) > max_tokens and kept:
+            more += 1
+            continue
+        kept.append(ln)
+        used += approx_tokens(ln)
+    if more:
+        kept.append(f"+{more} more: `ddflow changes`")
+    return "\n".join([head, *kept])
+
+
+def pending(
+    repo: Path,
+    log,
+    cfg: Config,
+    reader: str,
+    *,
+    relevant_to: Callable[[CF.Entry], bool] | None = None,
+    since: int | None = None,
+) -> tuple[list[CF.Entry], int, tuple[tuple[str, int], ...], SN.Seen]:
+    """``(changes, mark, sizes, cursor)``: the other readers' changes above the cursor. An
+    up-to-date reader (same shard sizes as at its last delivery) reads NO event."""
+    cur = SN.read(repo, reader)
+    sizes = _sizes(log)
+    if since is None and not cur.fresh and cur.sizes == sizes:
+        return [], int(cur.mark or 0), sizes, cur
+    events = log.read_all()
+    mark = _mark_of(events)
+    if since is None and cur.fresh:
+        return [], mark, sizes, cur  # a fresh reader: the brief is the state
+    base = since if since is not None else int(cur.mark or 0)
+    found = CF.changes(
+        events,
+        base,
+        exclude_agent=reader,
+        relevant_to=relevant_to,
+        binding_kinds=_binding_kinds(),
+        clean=_clean(cfg),
+    )
+    return found, mark, sizes, cur
+
+
+def _held_globs(st, cfg: Config, reader: str) -> list[str]:
+    out: list[str] = []
+    for lease in st.active_leases(CLOCK.wall(), cfg.lease.grace_s).values():
+        if lease.holder == reader:
+            out.extend(lease.globs)
+    return out
+
+
+def _record_globs(st, e: CF.Entry) -> list[str] | None:
+    """The globs a changed record is scoped to; None when it applies everywhere or is unknown."""
+    if e.kind == "decision":
+        d = st.decisions.get(e.id)
+        return list(d.globs) if d is not None and d.globs else None
+    rec = st.defs.get(def_key(e.kind, e.id))
+    if rec is None:
+        return None
+    globs = rec.fields.get("globs")
+    return [str(g) for g in globs] if isinstance(globs, list) and globs else None
+
+
+def relevance(st, cfg: Config, reader: str, path: str = "", globs: list[str] | None = None):
+    """A predicate: does the change's record apply to the reader's held item, the path being
+    edited, or everywhere (no globs)? ``globs`` overrides the held item's."""
+    mine = list(globs) if globs is not None else _held_globs(st, cfg, reader)
+    shared = list(cfg.lease.shared_globs)
+
+    def keep(e: CF.Entry) -> bool:
+        theirs = _record_globs(st, e)
+        if theirs is None:
+            return True
+        if path and conflicts([path], theirs, shared):
+            return True
+        return bool(mine) and bool(conflicts(mine, theirs, shared))
+
+    return keep
+
+
+def operator_line(st) -> str:
+    """The operator's count of agent weakenings awaiting acknowledgement; '' when none."""
+    n = sum(1 for rec in st.defs.values() if getattr(rec, "weakening", ""))
+    return (
+        f"{n} agent change{'s' if n != 1 else ''} await{'' if n != 1 else 's'} your acknowledgement: `ddflow changes --weakening`"
+        if n
+        else ""
+    )
+
+
+def brief_section(repo: Path, log, cfg: Config, st, reader: str, *, dry_run: bool = False) -> str:
+    """The brief's ``Changed since you last looked`` section ('' when there is nothing, the
+    feed is off, or the reader is fresh). Advances the cursor to what it listed."""
+    if not cfg.changes.enabled or not reader:
+        return ""
+    found, mark, sizes, cur = pending(repo, log, cfg, reader)
+    if cur.fresh:
+        if not dry_run:
+            SN.advance(repo, reader, mark, sizes)
+        return ""
+    if not found:
+        if not dry_run and cur.sizes != sizes:
+            SN.advance(repo, reader, mark, sizes)
+        return ""
+    head = f"\n## Changed since you last looked ({len(found)})\n{PV.DATA_RULE}"
+    text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.session.brief_max_tokens // 4)
+    if not dry_run:
+        SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+    return text + "\n"
+
+
+def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> str:
+    """The BINDING changes under ``item`` since it was last started: records that apply to
+    its globs (or everywhere), by anyone but the claimant. '' when none."""
+    if not cfg.changes.enabled or item not in st.items:
+        return ""
+    globs = list(st.items[item].globs or [])
+    events = log.read_all()
+    last = max(
+        (
+            e.lamport
+            for e in events
+            if e.subject == item and e.kind in ("lease.released", "lease.expired", "item.completed")
+        ),
+        default=0,
+    )
+    found = [
+        e
+        for e in CF.changes(
+            events,
+            last,
+            exclude_agent=reader,
+            relevant_to=relevance(st, cfg, reader, globs=globs),
+            binding_kinds=_binding_kinds(),
+            clean=_clean(cfg),
+        )
+        if e.binding
+    ]
+    if not found:
+        return ""
+    head = f"## Changed under this item ({len(found)})\n{PV.DATA_RULE}"
+    return (
+        _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.session.brief_max_tokens // 4)
+        + "\n"
+    )
+
+
+def push(
+    repo: Path, log, cfg: Config, reader: str, *, path: str = "", st: Any = None, who: str = ""
+) -> str:
+    """What a hook or an MCP reply adds for ``reader`` now: binding, relevant, undelivered
+    changes, throttled by ``[changes].min_interval_s``. '' when there is nothing (the common
+    case: one cursor read, one ``stat`` per shard). Advances the cursor on a non-empty return."""
+    if not cfg.changes.enabled or not reader:
+        return ""
+    cur = SN.read(repo, reader)
+    now = CLOCK.wall()
+    if not cur.fresh and now - cur.pushed_at < cfg.changes.min_interval_s:
+        return ""
+    sizes = _sizes(log)
+    if not cur.fresh and cur.sizes == sizes:
+        return ""
+    if cur.fresh:  # first call of a reader the brief never met: start now, push nothing
+        SN.advance(repo, reader, _mark_of(log.read_all()), sizes)
+        return ""
+    events = log.read_all()
+    mark = _mark_of(events)
+    if st is None:
+        st = fold(events, strict=False)
+    found = [
+        e
+        for e in CF.changes(
+            events,
+            int(cur.mark or 0),
+            exclude_agent=reader,
+            relevant_to=relevance(st, cfg, reader, path=path),
+            binding_kinds=_binding_kinds(),
+            clean=_clean(cfg),
+        )
+        if e.binding or not cfg.changes.inject_binding_only
+    ]
+    if not found:
+        SN.advance(
+            repo, reader, mark, sizes
+        )  # nothing to deliver: the mark moves, the throttle does not
+        return ""
+    n = sum(e.binding for e in found)
+    head = f"ddflow: {len(found)} change{'s' if len(found) != 1 else ''} since your last look ({n} binding). {PV.DATA_RULE}"
+    text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.changes.hook_max_tokens)
+    SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+    return text
+
+
+def mcp_note(repo: Path, log, cfg: Config, reader: str) -> str:
+    """One MCP ``note:`` for a harness with no usable hook: the count and the command; the
+    cursor advances, so the note appears once per change set."""
+    text = push(repo, log, cfg, reader)
+    if not text:
+        return ""
+    head = text.splitlines()[0].split(". ", 1)[0]
+    return f"{head}. Read them with `ddflow changes`."

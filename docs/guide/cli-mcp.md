@@ -134,7 +134,11 @@ declared in its capabilities) and a sealed `requestState` that the client echoes
 retry. The state is HMAC-bound to the method, the request's name/arguments/uri, the
 `ddflow/agent` caller and a 10-minute expiry, for the life of the server process. A retry
 whose `requestState` is forged, tampered with, presented on another request or expired is
-refused with `-32602`. No tool asks for input yet. CI replays every reply against the
+refused with `-32602`. No tool asks for input yet, but `Server.ask_operator` builds the elicitation (a form request carrying the question) for a client that declared `elicitation`, and returns nothing for one that did not, so the caller says the question in its reply text.
+
+**MCP Tasks.** With `[mcp].tasks = "auto"` (default `off`) a client that declared the `io.modelcontextprotocol/tasks` extension in the `_meta` of a `tools/call` on a 2026-07-28 connection gets `resultType: "task"` (`taskId`, `pollIntervalMs`, `ttlMs`) for `ddflow_gate_run`, `ddflow_review` and `ddflow_job_run`, instead of a call that blocks; `tasks/get`, `tasks/update` and `tasks/cancel` serve it. The task id is the id of a detached job, so it survives a reconnect; no client that did not declare the extension ever receives a task. Knobs `[mcp].task_ttl_s`, `task_poll_ms`, `task_max`; `ddflow help tasks` has the details and the spec (<https://modelcontextprotocol.io/specification/draft/basic/utilities/tasks>, ext-tasks schema 2026-07-28, stable). The operations are registered in `ddflow/surfaces/mcp_tasks.py` (`add_op`).
+
+**What the server learns from a client.** A client that opens with `server/discover` (Claude does, and never sends `initialize`) names itself and its capabilities in the `_meta` of every request (`io.modelcontextprotocol/clientInfo`, `.../clientCapabilities`); a legacy client does it in `initialize`. Both are read the same way: the name settles an `auto` tool profile, the capabilities (`roots`, `elicitation`, `sampling`) say what may be asked of the client, and each distinct name, version and capability set is appended once to the git-ignored `.ddflow/local/mcp_clients.jsonl` (only in a repository that already has `.ddflow/`). Recorded handshakes of Claude Code and the dsh client live in `tests/fixtures/mcp_handshakes/` and are replayed by `tests/test_mcp_client_compat.py`; an unknown method is answered `-32601`, never left waiting. CI replays every reply against the
 official `schema.json` of each revision served (`tests/fixtures/mcp-schema/`, the upstream
 files pinned by commit and sha256).
 
@@ -197,12 +201,20 @@ keeps its exact shape; its schema is under the tool's `_meta["ddflow/outputSchem
 knob off too (see "What `--json` and the MCP tools return has a name", near the top).
 
 **Tool tiers.** A client that loads every tool schema up front still pays that ~91 KB, so
-`[mcp].tools = "core" | "standard" | "all"` (env `DDFLOW_MCP_TOOLS`; default `all`) chooses
+`[mcp].tools = "core" | "standard" | "all" | "full"` (env `DDFLOW_MCP_TOOLS`; default `all`) chooses
 which tools `tools/list` advertises: `core` is 38 KB (the daily loop: brief, next,
 claim, heartbeat, gates, complete, merge, status, show, recall, bugs, lessons, decisions,
 sessions, identify, task add/update, wait, review, help, pr sync, similar, setup), `standard`
-is 66 KB (core plus the commonly used rest), `all` is every tool, byte-identical to
-before. It is a start-time choice and only about what is listed: a tool outside the tier is
+is 66 KB (core plus the commonly used rest), `all` is every tool except the rarely used
+ones (the knob `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart,
+kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, the tail the daily loop never reaches; measured as one
+MCP call of 5,826 in the Claude Code transcripts of this repository), and `full` is every tool,
+those included. The same set keeps the OPTIONAL arguments of those tools out of their family's
+union schema (a family action still takes them, and the tool's own `--help` lists them), which holds the lean `tools/list`
+and the start cost inside their byte and token budgets without cutting a description or a
+limit. Move a tool in or out with `ddflow config --set mcp.rare_tools '["ddflow_wait"]'` (or
+`[]` for none, or the `ddflow_configure` MCP tool, or the config file at any layer); every
+one stays callable by its own name and by its family `action` whatever the set. It is a start-time choice and only about what is listed: a tool outside the tier is
 **still callable by name**, `ddflow_help` and the connection instructions say what the tier
 hides and how to widen it, and `listChanged` stays false, so change the knob and restart the
 server. An unrecognised value is refused on write and lists everything at start. The tier
@@ -229,6 +241,8 @@ now carries its justification as the `prose_reason` of its declaration in
 ddflow adopt [--agents ...]     install into a project, for one or more agents
 ddflow adopt --refresh-docs     rewrite only the driver docs + rules blocks (doctor says when)
 ddflow init                     create .ddflow/ only
+ddflow constellation [verb]     the manifest of sibling projects: list, add, edit, remove, history, sync
+                                (MCP: `ddflow_admin` action `constellation`; guide: docs/guide/constellation.md)
 
 ddflow phase add <id> [...]     add a phase
 ddflow task add <id> --phase .. add a task

@@ -16,6 +16,7 @@ adds what makes it cheap and decides what follows from it:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -192,13 +193,38 @@ def test_check(c) -> bool:
     as the tests when its name says so (the hook "unit tests + end-to-end scenarios") or it is
     the run's own exit -- asked of a failed check alone in ``only_tests_failed`` too, so the two
     stay one heuristic in one place (Ba17fabe249)."""
-    return c.id == "command" or "test" in c.id.lower()
+    return c.id == "command" or _is_test_check_name(c.id)
+
+
+def _is_test_check_name(name: str) -> bool:
+    """Does hook/check name ``name`` say it runs the tests (`unit tests + end-to-end scenarios`,
+    `pytest`, `py.test`) rather than a lint, build or secrets check? The test word is matched
+    whole: `attest` is one word, not "a test", so a lint/build name cannot hide behind a "test"
+    inside a longer word. One heuristic in one place (Ba17fabe249)."""
+    return bool(re.search(r"(?<![a-z])(?:py)?tests?(?![a-z])", name, re.I))
 
 
 def only_tests_failed(checks) -> bool:
     """Did the ci run fail ONLY in its tests? A failed lint, build or secrets check is no test
     failure, so a red that includes one is never baseline-red."""
     return all(c.ok or test_check(c) for c in checks)
+
+
+def check_split(failed: list[str], tests: int) -> dict[str, Any]:
+    """The split of a red ci run whose failed checks are not all the tests (B51e4b4df46): the
+    non-test checks that BLOCK, the test checks judged apart (baseline-red), and a note. {} when
+    only tests failed (or nothing did): there is nothing to split."""
+    test_checks = [c for c in failed if _is_test_check_name(c)]
+    blocking = [c for c in failed if c not in test_checks]
+    if not blocking:
+        return {}
+    return {
+        "blocking": blocking,
+        "test_checks": test_checks,
+        "failing_tests": tests,
+        "note": f"blocked by non-test check(s): {', '.join(blocking)}; {tests} failing test(s) "
+        f"are judged apart (baseline-red) and do not clear it",
+    }
 
 
 def test_files_of(ids: list[str]) -> list[str]:
@@ -267,8 +293,26 @@ def auto_decision(
         return {**out, "why": f"the import reach cannot be told ({sel.full})"}
     changed = set(sel.changed)
     governs = {t.path for t in (*sel.tests, *sel.cut) if t.reason.startswith("governs ")}
-    reached = {t.path for t in (*sel.tests, *sel.cut)}
+    #: A failing test blocks auto-accept only when its failure could be caused by the change:
+    #: it is the item's own changed file (``f in changed`` below), reads a changed data file
+    #: (``reaches_data`` below), or its file has a runtime dependency on a changed file -- it
+    #: imports one, uses a name a changed module re-exports, or sits under a changed conftest.
+    #: The selector's heuristic picks alone ("named after", a spelled identifier, a listed
+    #: package, a phrase, a declared ``GOVERNS``) carry no such signal, so a test that merely
+    #: reaches the change that way must not block auto-accept (B2e41928996).
+    reached = {
+        t.path
+        for t in (*sel.tests, *sel.cut)
+        if t.reason.startswith(("imports ", "uses ", "under changed "))
+    }
     files = test_files_of(ids)
+    #: ``select`` records the naming-convention reason FIRST (``_by_name`` runs before
+    #: ``_data_readers`` and the first reason stays), so a data-file reader's own reason never
+    #: shows up in ``sel``: re-match the failing files against the changed data files directly.
+    #: ``tests`` is the FAILING files on purpose (only their dependence matters here); the
+    #: data-file candidate anchor is the same ``tests/`` root ``select`` uses, so the two call
+    #: sites agree (a miss would be the dangerous direction, an unreached reader auto-accepted).
+    reaches_data = set(TS._data_readers(tree, sorted(changed), files))
     # A guard that DECLARES it governs the changed path is reached via its declared scope, not
     # just by import: an architecture guard declares ``GOVERNS = ("ddflow/**", ...)`` AND
     # imports ddflow modules, so testselect records it "imports ..." (that pick ran before
@@ -283,7 +327,14 @@ def auto_decision(
     # `uncompared`: a failing test whose text was missing (an indeterminate "new offender") is
     # still declined here when the change reaches it, and an unreached one cannot be caused by
     # the change. The `full` branch above substitutes `uncompared` for that missing reach guard.
-    inside = [f for f in files if f in changed or (f in reached and f not in excluded)]
+    # `reaches_data` is deliberately NOT gated by `excluded`: a test that reads a changed data
+    # file has a specific dependence on it (not the trivial whole-tree reach `excluded` strips),
+    # so a guard that also reads a changed data file still blocks.
+    inside = [
+        f
+        for f in files
+        if f in changed or f in reaches_data or (f in reached and f not in excluded)
+    ]
     if inside:
         return {
             **out,

@@ -34,6 +34,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_duplicate": [
+  "ddflow_bug action=duplicate",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_bug_file_tasks": [
   "ddflow_bug action=file_tasks",
   "0.2.8",
@@ -54,8 +59,28 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_bug_search": [
+  "ddflow_bug action=search",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_bug_status": [
+  "ddflow_bug action=status",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_cadence": [
   "ddflow_view action=cadence",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_changes": [
+  "ddflow_view action=changes",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_checkpoint": [
+  "ddflow_admin action=checkpoint",
   "0.2.8",
   "1.0"
  ],
@@ -86,6 +111,16 @@
  ],
  "ddflow_configure": [
   "ddflow_admin action=configure",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_constellation": [
+  "ddflow_admin action=constellation",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_correct": [
+  "ddflow_task action=correct",
   "0.2.8",
   "1.0"
  ],
@@ -184,6 +219,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_handoff": [
+  "ddflow_view action=handoff",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_health": [
   "ddflow_view action=health",
   "0.2.8",
@@ -226,6 +266,11 @@
  ],
  "ddflow_job_run": [
   "ddflow_job action=run",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_kill": [
+  "ddflow_admin action=kill",
   "0.2.8",
   "1.0"
  ],
@@ -296,6 +341,11 @@
  ],
  "ddflow_paths": [
   "ddflow_view action=paths",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_pause": [
+  "ddflow_lease action=pause",
   "0.2.8",
   "1.0"
  ],
@@ -434,6 +484,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_restart": [
+  "ddflow_admin action=restart",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_review": [
   "ddflow_reviewers action=review",
   "0.2.8",
@@ -461,6 +516,11 @@
  ],
  "ddflow_rule_edit": [
   "ddflow_rule action=edit",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_rule_inventory": [
+  "ddflow_view action=rules_inventory",
   "0.2.8",
   "1.0"
  ],
@@ -544,13 +604,33 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_spawn": [
+  "ddflow_admin action=spawn",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_split": [
   "ddflow_task action=split",
   "0.2.8",
   "1.0"
  ],
+ "ddflow_stacks": [
+  "ddflow_view action=stacks",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_status": [
   "ddflow_view action=status",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_stop": [
+  "ddflow_lease action=stop",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_submodules": [
+  "ddflow_view action=submodules",
   "0.2.8",
   "1.0"
  ],

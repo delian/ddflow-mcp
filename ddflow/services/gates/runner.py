@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import signal
 import time
 from collections.abc import Callable
@@ -12,23 +11,26 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core.clock import compact_at
 from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import inflight as INF
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
 from .. import workers as WK
-from ..ci_marker import parse_marker, parse_wait
+from ..ci_marker import failed_checks, parse_marker, parse_wait
 from ..flakes import failed_tests, failure_evidence
-from ..gateenv import child_env
+from ..gateenv import child_env, env_evidence
 from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
+from .suite_shape import _runs_ddflow_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -94,72 +96,6 @@ def _cost_evidence(p: Any) -> dict[str, Any]:
     """cpu_user_s, cpu_sys_s, maxrss_kb, io_*_blocks and resources_source of the run, when measured
     (PM-resource-capture); a run that carries none adds nothing."""
     return p.resources.evidence() if getattr(p, "resources", None) is not None else {}
-
-
-#: Command names that run NO test suite at all: POSIX no-ops and trivial shell builtins. A
-#: `unit_tests` gate whose command is one of these must not be read as a full suite
-#: (B-suite-lock-trivial-foreign-gate): `ddflow config.toml` documents the real suite
-#: spellings (`npm test`, `cargo test`, `go test ./...`, `make check`), which keep the lock.
-#: `test` and `[` are deliberately NOT here: a real suite binary named `test` (./test) must
-#: keep the lock, so the ambiguous names over-lock (the safe direction).
-_NO_SUITE = frozenset({"true", "false", ":", "echo", "printf", "date", "sleep", "pwd", "exit"})
-
-#: Any of these makes the line a compound (at least two jobs), never a lone no-op.
-_COMPOUND = ("&&", "||", "|", ";", "&", "$(", "<(", ">(", "\n", "`")
-
-#: Shell words that lead a command to another: walk them (and their flag args) off.
-_PREFIX = ("uv", "run", "env", "command", "builtin", "exec")
-
-
-def _is_trivial(command: str) -> bool:
-    """Is ``command`` a known non-suite no-op (`true`, `false`, `:`, `echo ...`)? A no-op names
-    no test file, so the naive whole-suite read would queue it on the lock although it runs
-    nothing but a shell builtin.
-
-    The WHOLE command must be the no-op: any shell compound or substitution
-    (`true; make check`, `true &&pytest`, `true <(pytest)`) still runs a suite, so it is not
-    trivial."""
-    if any(c in command for c in _COMPOUND):
-        return False
-    try:
-        words = shlex.split(command, comments=True, posix=True)
-    except ValueError:
-        return False
-    while words and (words[0] in _PREFIX or "=" in words[0] or words[0].startswith("-")):
-        words = words[1:]  # the same prefix `_runs_ddflow_ci` walks off, plus its flag args
-    if not words:
-        return True  # a lone assignment (`A=B`) runs no command at all
-    return words[0].rsplit("/", 1)[-1] in _NO_SUITE
-
-
-def _runs_whole_suite(gdef: GateDef) -> bool:
-    """Does this gate start a full test suite on this host? The `unit_tests` gate, unless its
-    command names test files (a narrowed run), is a known no-op (`true`), or is a `ddflow ci
-    run`, which takes the lock itself (taking it here too would wait on ourselves)."""
-    if gdef.id != "unit_tests" or _runs_ddflow_ci(gdef.command):
-        return False
-    if WK.count_test_files(gdef.command) is not None:
-        return False
-    return not _is_trivial(gdef.command)
-
-
-_SHELL_OPERATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
-
-
-def _runs_ddflow_ci(command: str) -> bool:
-    """Is the WHOLE command one `ddflow ci ...` invocation (optionally via `uv run` or a path)?
-    Such a command takes the suite lock itself; taking it here too would wait on ourselves. A
-    command that also does anything else (`pytest; ddflow ci run`) is not exempt: its other
-    parts run a suite that needs the lock held for it."""
-    try:
-        words = shlex.split(command, comments=True, posix=True)
-    except ValueError:
-        return False
-    if "\n" in command or any(w in _SHELL_OPERATORS for w in words) or not words:
-        return False
-    while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
-        words = words[1:]
-    return bool(words[:1]) and words[0].rsplit("/", 1)[-1] == "ddflow" and words[1:2] == ["ci"]
 
 
 def _waited(gdef: GateDef, p: cmdrunner.CommandRun, out: str) -> float | None:
@@ -236,7 +172,18 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
     holds = _runs_whole_suite(gdef)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
-    with SL.hold(cfg, who, scope=gdef.id) if holds else nullcontext():
+    ticking = on_tick is not None and tick_s > 0
+    with (
+        SL.hold(
+            cfg,
+            who,
+            scope=gdef.id,
+            on_tick=on_tick if ticking else None,
+            tick_s=tick_s if ticking else 0,
+        )
+        if holds
+        else nullcontext()
+    ):
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
@@ -247,13 +194,12 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
             # queue time as `ddflow-suite-wait` (B4f35548c0a). The queue wait is bounded by
             # `[ci].suite_wait_s` and never comes off the run budget, so the wrapping gate
             # timeout must ADD that wait to the budget it enforces: a run that queued near
-            # the gate's own limit was killed at 3600s before it started, and
+            # the gate's own limit was killed at 3600s before it started (B2efda94671), and
             # `[ci].suite_wait_s`/`DDFLOW_CI_SUITE_WAIT_S` was unreachable past that
             # (B83c7a5eb50). A `0`/negative budget stays unlimited; the wait is clamped to
             # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
-        ticking = on_tick is not None and tick_s > 0
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -279,6 +225,9 @@ def _run_evidence(
         **output_evidence(out),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
+        # Which non-test checks the run's hook report says Failed (B2efda94671): a lint
+        # failure beside red tests is a blocker, not a baseline.
+        **({"checks_failed": ck} if gdef.id == "ci" and (ck := failed_checks(out)) else {}),
         # How much of elapsed_s was queueing for the host suite lock or an admission slot,
         # not running (B1d51fb9da1); absent when the run waited for nothing it can name.
         **_wait_evidence(gdef, p, out, lock_wait),
@@ -341,6 +290,32 @@ def run_command_gate(
             **RC.hit_evidence(hit, rc_key or ""),
             "tree_sha": tree_identity(cwd),
         }
+    who = ENV.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
+    tree_at_request = tree_identity(cwd) if rc_key else ""  # the tree the key was made of
+    with INF.enter(
+        cwd, rc_key, conf, who=who, on_tick=on_tick if tick_s > 0 else None
+    ) as ticket:  # a run of this key in flight is shared
+        if ticket.state == "shared":
+            ev = INF.shared_evidence(ticket)
+            return ticket.shared["outcome"], {**ev, "tree_sha": tree_at_request}
+        if ticket.state == "timeout":
+            return "unavailable", {
+                "reason": f"{gdef.id}: {ticket.holder_note}; not shared, not run",
+                "command": gdef.command,
+                "waited_s": round(ticket.waited_s, 1),
+                "tree_sha": tree_at_request,
+            }
+        outcome, ev = _run_command_gate_uncached(
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+        )
+        ticket.publish(outcome, ev)  # the waiters take it, a failure included
+        return outcome, ev
+
+
+def _run_command_gate_uncached(
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+):
+    """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
     # No bytecode cache in either direction. CPython invalidates a `.pyc` on the
     # source's mtime and SIZE -- and an agent editing in a loop produces same-second,
     # same-size edits by accident, which leaves a stale cache that looks valid. The run
@@ -398,6 +373,8 @@ def run_command_gate(
         return "unavailable", _unavailable_evidence(gdef, p)
     out = p.output
     ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait)
+    # The secret-shaped variable NAMES the command saw or lost (never values), and the mode.
+    ev.update(env_evidence(conf))
     if keep_output is not None:
         # The full output the digest is over, so the digest can be checked. A log that
         # cannot be written is said so in the evidence; it does not change the outcome.

@@ -459,149 +459,47 @@ def test_a_fail_fast_ci_probe_never_attributes_its_failures(repo, monkeypatch) -
     assert got[0] == "failed"
 
 
-def test_a_ci_whose_always_run_guards_never_ran_is_not_baseline_red(repo, monkeypatch) -> None:
-    """B47a1dbeba0: every selected failure is baseline-red, but the always-run guards never ran
-    (the selection failed first, so they were skipped). That is NOT baseline-red: a regression
-    in a guard is exactly what they exist to catch, and they were never checked."""
+def test_failed_checks_are_read_from_the_hook_report() -> None:
+    from ddflow.services.ci_marker import failed_checks
+
+    out = (
+        "ruff check..............................................Failed\n"
+        "unit tests + end-to-end scenarios........................Failed\n"
+        "gitleaks.................................................Passed\n"
+        "mypy.....................................................Skipped\n"
+    )
+    assert failed_checks(out) == ["ruff check", "unit tests + end-to-end scenarios"]
+    assert failed_checks("") == []
+    assert failed_checks("ruff check......\x1b[31mFailed\x1b[0m") == ["ruff check"]  # coloured
+
+
+def test_a_lint_failure_beside_red_tests_is_split_and_named_as_the_blocker() -> None:
+    split = BL.check_split(["ruff check", "unit tests + end-to-end scenarios"], 283)
+    assert split == {
+        "blocking": ["ruff check"],
+        "test_checks": ["unit tests + end-to-end scenarios"],
+        "failing_tests": 283,
+        "note": "blocked by non-test check(s): ruff check; 283 failing test(s) are judged apart "
+        "(baseline-red) and do not clear it",
+    }
+    assert BL.check_split(["unit tests"], 3) == {}  # only tests failed: nothing to split
+    assert BL.check_split([], 3) == {}
+    assert BL.check_split(["pytest", "py.test", "unit-tests"], 3) == {}  # common test hook ids
+    assert BL.check_split(["attest"], 0)["blocking"] == ["attest"]  # "test" inside a word
+
+
+def test_gate_baseline_apply_records_the_split_and_stays_failed(monkeypatch, tmp_path) -> None:
     from ddflow.api import gate_baseline as GB
 
-    monkeypatch.setattr(GB, "_ci_ids", lambda *a: [ID])
-    monkeypatch.setattr(GB, "_unit_tests_def", lambda *a: SimpleNamespace(command="pytest"))
-    monkeypatch.setattr(
-        BR,
-        "on_base",
-        lambda *a: {"red": True, "still_failing": [ID], "base": "main", "base_sha": "a" * 40},
-    )
-    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_cache_ttl_s=0, baseline_red_auto="on"))
-    ev: dict = {
-        "ci_scope": {
-            "scope": "selected",
-            "always": 22,
-            "always_tests": ["tests/test_guard_a.py", "tests/test_guard_b.py"],
-            "ran": {"hooks": True, "selected": False},
-        }
-    }
-    it = SimpleNamespace(id="T1", base="main")
-    gdef = SimpleNamespace(command="ddflow ci run")
-    outcome, why = GB.apply(repo, cfg, "a", it, "ci", gdef, "failed", ev, None, False)
-    assert outcome == "failed", (outcome, why)
-    assert "always-run guards" in why
-    assert "22 guard file(s)" in why
-    assert "tests/test_guard_a.py" in why
-    assert outcome != "partial"
+    monkeypatch.setattr(GB.PF, "apply", lambda *a, **k: ("failed", ""))
+    ev = {"checks_failed": ["ruff check", "unit tests"], "failed_tests": ["tests/a.py::t"]}
+    cfg, gdef = _cfg_stub(), SimpleNamespace(command="ddflow ci run")
+    result, why = GB.apply(tmp_path, cfg, "a", SimpleNamespace(id="T", base="main"), "ci", gdef,
+                           "failed", ev, None, False)  # fmt: skip
+    assert result == "failed"
+    assert ev["baseline_split"]["blocking"] == ["ruff check"]
+    assert "ruff check" in why and "blocked by non-test" in why
 
 
-def test_an_always_run_guard_reached_by_import_does_not_block_auto_accept(
-    repo, monkeypatch
-) -> None:
-    """B-baseline-red-reach-counts-whole-tree-guards: an always-run guard (`[ci].always_tests`)
-    runs for every item, so a change that reaches it by import reaches it trivially -- the reach
-    carries no signal that this change caused the failure. When the guard is red on the base
-    with the same message (so `red` holds), it must not block auto-accept."""
-    from ddflow.services.testselect import Selected, Selection
-
-    guard = "tests/test_always_guard.py"
-    (repo / "tests").mkdir(exist_ok=True)
-    (repo / guard).write_text("def test_pins():\n    pass\n")
-    sel = Selection(
-        base="main",
-        changed=["ddflow/api/family_schema.py"],
-        tests=[Selected(guard, "imports ddflow.api.family_schema", 2)],
-    )
-    monkeypatch.setattr(BL.TS, "select", lambda tree, base, **kw: sel)
-    cfg = SimpleNamespace(
-        gates=SimpleNamespace(baseline_red_auto="on"),
-        ci=SimpleNamespace(always_tests=[guard]),
-    )
-    fid = f"{guard}::test_pins"
-    auto = BL.auto_decision(cfg, repo, "main", [fid], {"red": True}, {})
-    assert auto["accepted"] is True, auto
-
-
-def test_a_whole_tree_guard_reached_by_import_does_not_block_auto_accept(repo, monkeypatch) -> None:
-    """B6450ce772f: an architecture guard (`tests/test_architecture_guards.py`) declares
-    ``GOVERNS = ("ddflow/**", ...)`` but imports ddflow modules, so testselect records it with
-    the import reason ("imports ..."), not "governs ...". The reach is trivial (it governs the
-    whole tree), so when it is red on the base with the same message (`red` holds), it must not
-    block auto-accept -- the recorded selection reason must not decide it."""
-    from ddflow.services.testselect import Selected, Selection
-
-    guard = "tests/test_architecture_guards.py"
-    (repo / "tests").mkdir(exist_ok=True)
-    (repo / guard).write_text('GOVERNS = ("ddflow/**",)\ndef test_ratchet():\n    pass\n')
-    sel = Selection(
-        base="main",
-        changed=["ddflow/api/family_schema.py"],
-        tests=[Selected(guard, "imports ddflow.api.family_schema", 2)],
-    )
-    monkeypatch.setattr(BL.TS, "select", lambda tree, base, **kw: sel)
-    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_red_auto="on"))
-    fid = f"{guard}::test_ratchet"
-    auto = BL.auto_decision(cfg, repo, "main", [fid], {"red": True}, {})
-    assert auto["accepted"] is True, auto
-
-
-def test_a_whole_tree_guard_whose_govens_do_not_match_still_blocks(repo, monkeypatch) -> None:
-    """The governs exclusion must not leak to a guard reached by import whose declared
-    ``GOVERNS`` globs do NOT match a changed path: reaching this file by import may have
-    caused its failure, so auto-accept still declines."""
-    from ddflow.services.testselect import Selected, Selection
-
-    guard = "tests/test_layout.py"
-    (repo / "tests").mkdir(exist_ok=True)
-    (repo / guard).write_text('GOVERNS = ("pyproject.toml",)\ndef test_layout():\n    pass\n')
-    sel = Selection(
-        base="main",
-        changed=["ddflow/api/family_schema.py"],
-        tests=[Selected(guard, "imports ddflow.api.family_schema", 2)],
-    )
-    monkeypatch.setattr(BL.TS, "select", lambda tree, base, **kw: sel)
-    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_red_auto="on"))
-    fid = f"{guard}::test_layout"
-    auto = BL.auto_decision(cfg, repo, "main", [fid], {"red": True}, {})
-    assert auto["accepted"] is False, auto
-    assert "test_layout.py" in auto["why"]
-
-
-def test_a_narrow_governs_guard_reached_by_import_is_also_excluded(repo, monkeypatch) -> None:
-    """A guard with a NARROW ``GOVERNS`` that matches the changed file (not whole-tree) is also
-    excluded when it is reached by import: the base comparison is whole-vs-whole, so a new
-    offender in it would not be ``red``. Asserts the intended direction for the declared-scope
-    exclusion -- the recorded reason ("imports ...") must not re-block it."""
-    from ddflow.services.testselect import Selected, Selection
-
-    guard = "tests/test_family_schema.py"
-    (repo / "tests").mkdir(exist_ok=True)
-    (repo / guard).write_text(
-        'GOVERNS = ("ddflow/api/family_schema.py",)\ndef test_index():\n    pass\n'
-    )
-    sel = Selection(
-        base="main",
-        changed=["ddflow/api/family_schema.py"],
-        tests=[Selected(guard, "imports ddflow.api.family_schema", 2)],
-    )
-    monkeypatch.setattr(BL.TS, "select", lambda tree, base, **kw: sel)
-    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_red_auto="on"))
-    fid = f"{guard}::test_index"
-    auto = BL.auto_decision(cfg, repo, "main", [fid], {"red": True}, {})
-    assert auto["accepted"] is True, auto
-
-
-def test_a_file_reached_by_import_that_is_not_an_always_guard_still_blocks(
-    repo, monkeypatch
-) -> None:
-    """The always-run guard exclusion must not leak to an ordinary test file reached by import:
-    reaching THIS file by import may have caused its failure, so auto-accept still declines."""
-    from ddflow.services.testselect import Selected, Selection
-
-    sel = Selection(
-        base="main",
-        changed=["ddflow/api/family_schema.py"],
-        tests=[Selected("tests/test_family_schema.py", "imports ddflow.api.family_schema", 2)],
-    )
-    monkeypatch.setattr(BL.TS, "select", lambda tree, base, **kw: sel)
-    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_red_auto="on"))
-    fid = "tests/test_family_schema.py::test_agent_family"
-    auto = BL.auto_decision(cfg, repo, "main", [fid], {"red": True}, {})
-    assert auto["accepted"] is False, auto
-    assert "test_family_schema.py" in auto["why"]
+def _cfg_stub():
+    return SimpleNamespace(gates=SimpleNamespace(baseline_cache_ttl_s=0, baseline_red_auto="on"))

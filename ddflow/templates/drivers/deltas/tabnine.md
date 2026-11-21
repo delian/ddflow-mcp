@@ -28,3 +28,6 @@ The three scopes — project, user (`~/.tabnine/agent/settings.json`) and system
 **shallow-merged**, not overridden, so a `mcpServers` map defined at a higher scope is
 replaced wholesale by this one rather than merged key-by-key. If you rely on user-level
 servers as well, declare them here too.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

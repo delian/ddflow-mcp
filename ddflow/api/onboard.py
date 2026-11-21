@@ -11,9 +11,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..config import Config
 from ..core import outcome as O
 from ..services import adopt as AD
 from ..services import harness as HS
+from ..services import harness_suspend as HSU
 from ..services import harnessreg as HR
 from ..services import importer_harness as MH
 from ..services import legacy as LG
@@ -214,18 +216,30 @@ def verify(repo: Path) -> O.Outcome:
     return _verification("onboard.verify", suite=True, repo=repo)
 
 
+def _without_suspended(repo: Path, named: list[str]) -> tuple[list[str], list[str]]:
+    """`(agents to onboard, notes)`: a SUSPENDED harness (`[harness].suspended`) is neither
+    offered nor changed, it is said."""
+    # Only a KNOWN harness is held back: an unknown name stays in `want`, so it is still
+    # refused as "no harness" and a typo in the knob hides nothing.
+    off = {w for w in HSU.suspended_ids(Config.load(repo)) if HR.get(w) is not None}
+    return [w for w in named if w not in off], HSU.notes([w for w in named if w in off])
+
+
 def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O.Outcome:
     """Onboard the named agents (default: every one this project was adopted for): report
     whether the server is registered (``ddflow adopt`` registers it), approve it where the
     agent needs that, install hooks at the best ladder level the agent supports, and say
     which level that is. Proposes unless ``apply``; ``apply`` fails while any step is open."""
     adopted = set(AD.adopted_agents(repo))
-    want = list(accept) or [h.id for h in HR.load() if h.id in adopted]
+    named = list(accept) or [h.id for h in HR.load() if h.id in adopted]
+    want, paused = _without_suspended(repo, named)
     unknown = [w for w in want if HR.get(w) is None]
     if unknown:
         return O.failed(
             "onboard.harness", f"no harness {', '.join(unknown)}; known: {', '.join(HR.ids())}"
         )
+    if not want and paused:
+        return O.ok("onboard.harness", harnesses=[], text="\n".join(paused))
     if not want:
         return O.nothing("onboard.harness", "no agent adopted here: name one with --accept <id>")
     rows, lines = [], []
@@ -236,7 +250,7 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
         rows.append({"id": w, "level": level, "steps": steps})
         lines.append(f"{w}: best level {level}")
         lines += [f"  {s['step']:<8} {s['status']:<8} {s['detail']}" for s in steps]
-    data = {"harnesses": rows, "text": "\n".join(lines)}
+    data = {"harnesses": rows, "text": "\n".join([*lines, *paused])}
     open_ = [s for r in rows for s in r["steps"] if s["status"] in ("todo", "refused", "unknown")]
     if apply and open_:
         return O.failed("onboard.harness", f"{len(open_)} step(s) not done", **data)

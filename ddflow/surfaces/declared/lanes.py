@@ -33,8 +33,9 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped). view=brief + lane: that lane's whole first prompt. view=advise: "
-            "concrete moves. view=lead: states with each lane's honest ETA and your pending "
+            "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
+            "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
+            "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. Never starts or stops an agent. Exit 2: nothing to show."
         ),
         call=lambda repo, a, agent: _api().lanes(
@@ -42,11 +43,14 @@ COMMANDS: tuple[Command, ...] = (
             view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
             lane=_target(a),
             agent=agent,
+            show_all=bool(a.get("all")),
         ),
         payload=(
             "view",
             "now",
             "lanes",
+            "gone",
+            "more",
             "lane",
             "brief",
             "moves",
@@ -56,13 +60,14 @@ COMMANDS: tuple[Command, ...] = (
             "fleet_total",
             "resume",
             "coordinator",
+            "ended",
         ),
         render=_text,
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template).",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane> or approve <template>",
+                help="state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended) or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -74,6 +79,7 @@ COMMANDS: tuple[Command, ...] = (
                     "lead",
                     "approve",
                     "coordinator",
+                    "ended",
                 ),
                 default=None,
             ),
@@ -90,6 +96,13 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per phase and, with item, a blocked-by chain.",
                 cli_help="the coordinator's screen: suites, lease holders, pending approvals, ready work per phase",
+            ),
+            Param(
+                "all",
+                type="boolean",
+                help="List every lane: the ghosts too (no event or heartbeat for [lanes].ghost_after_s), and past the [output].max_rows cap (unless [output].allow_full is false).",
+                cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
+                default=False,
             ),
             Param(
                 "item",

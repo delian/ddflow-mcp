@@ -62,13 +62,17 @@ def test_an_agent_requests_a_person_only_partial_by_hand(repo):
 def test_a_failed_or_unmeasured_gate_cannot_be_requested(repo):
     _partial(repo, red=False)
     out = API.approvals_request(
-        repo, "approve.partial", item="T1", target="unit_tests", agent="bot"
+        repo, "approve.partial", item="T1", target="unit_tests", reason="needed", agent="bot"
     )
     assert out.exit != 0 and "baseline-red" in str(out)
     run_cli(repo, "gate", "record", "T1", "critic", "--outcome", "failed", "--reason", "f")
-    out = API.approvals_request(repo, "approve.partial", item="T1", target="critic", agent="bot")
+    out = API.approvals_request(
+        repo, "approve.partial", item="T1", target="critic", reason="needed", agent="bot"
+    )
     assert out.exit != 0
-    out = API.approvals_request(repo, "approve.partial", item="NOPE", target="x", agent="bot")
+    out = API.approvals_request(
+        repo, "approve.partial", item="NOPE", target="x", reason="needed", agent="bot"
+    )
     assert out.exit != 0
 
 
@@ -82,7 +86,7 @@ def test_no_rule_or_window_grants_the_requested_partial(repo):
     )
     for _ in range(3):
         out = API.approvals_request(
-            repo, "approve.partial", item="T1", target="unit_tests", agent="bot"
+            repo, "approve.partial", item="T1", target="unit_tests", reason="needed", agent="bot"
         )
         assert out.exit == 0, out
     from ddflow.api._base import _load_fresh
@@ -100,7 +104,9 @@ def test_no_rule_or_window_grants_the_requested_partial(repo):
 
 def _window_offered(repo, ask_id: str) -> bool:
     """Does the `approvals ask` payload offer the standing-window choice for this ask?"""
-    res = API.approvals_ask(repo, ask_id, agent="bot")
+    from ddflow.api import approvals_harness as AH
+
+    res = AH.approvals_ask(repo, ask_id, agent="bot")
     body = res.data["input"]
     return any("standing window" in o["label"] for o in body["questions"][0]["options"])
 

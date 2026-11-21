@@ -22,6 +22,35 @@ from ddflow.infra.log import EventLog
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
 
+# The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
+# inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
+pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
+
+def dedupe_sys_path(path: list[str]) -> int:
+    """Drop repeated entries from ``path`` in place, keeping each first occurrence (the order
+    imports resolve in); returns how many went. Hundreds of test modules insert the same
+    directory at import, so a worker that collected the whole suite carried ~1350 entries
+    (~130 KB). The kernel refuses one argv or environment string over 128 KB (E2BIG), so
+    anything that hands ``sys.path`` to a child failed there: the multiprocessing forkserver
+    (a `-c` line holding the repr of the path: BrokenPipeError / ConnectionRefusedError at
+    pool start) and a subprocess given it as PYTHONPATH. It showed only where the checkout path
+    is long enough to cross the limit, i.e. on a clone, never in a short-path checkout."""
+    seen = list(dict.fromkeys(path))
+    dropped = len(path) - len(seen)
+    path[:] = seen
+    return dropped
+
+
+COLLECTED_SYS_PATH: list[str] = []
+"""A copy of ``sys.path`` taken right after collection deduped it. Tests that run later may
+insert repo directories again, so a test cannot judge the live path; it judges this snapshot."""
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    dedupe_sys_path(sys.path)
+    COLLECTED_SYS_PATH[:] = sys.path
+
 
 @pytest.fixture(autouse=True)
 def _dedupe_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,6 +98,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
     call of a connection; the suite's many tests that read a call's content blocks would each
     see one extra. tests/test_mcp_first_call.py turns it back on."""
     monkeypatch.setenv("DDFLOW_SESSION_FIRST_CALL", "false")
+
+
+@pytest.fixture(autouse=True)
+def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
+    a failure on a sha with no record; a test that fails a gate must not leave one running.
+    tests/test_gate_baseline_wire.py turns it back on with a fake starter."""
+    monkeypatch.setenv("DDFLOW_BASELINE_MEASURE", "off")
 
 
 @pytest.fixture(autouse=True)

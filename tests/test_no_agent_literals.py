@@ -21,6 +21,12 @@ PKG = Path(__file__).resolve().parents[1] / "ddflow"
 
 #: file (relative to the repo) -> (sites, why they are not descriptor reads)
 BASELINE: dict[str, tuple[int, str]] = {
+    "ddflow/config_sections/harness.py": (
+        1,
+        "the shipped default of [harness].suspended: the operator's 2026-11-14 decision "
+        "(D-zcode-support-suspended-2026-11-14) that the glm harness is suspended; a decision "
+        "about one agent, not a read of its descriptor, and a config layer may not import services",
+    ),
     "ddflow/mcpshim/clients.py": (
         31,
         "the shim's own stdlib table: the clientInfo.name strings clients send (kilo, opencode, "
@@ -34,7 +40,7 @@ BASELINE: dict[str, tuple[int, str]] = {
         "`hooks` subcommands, kept until 1.0 (D-compat-r2)",
     ),
     "ddflow/services/claudehooks.py": (
-        9,
+        6,
         "the legacy hook table: the identities of hook entries already written into "
         "operators' settings files, kept byte for byte",
     ),
@@ -58,10 +64,6 @@ BASELINE: dict[str, tuple[int, str]] = {
     "ddflow/services/adopt/_docs.py": (
         1,
         "the CLAUDE.md pointer written when claude is adopted",
-    ),
-    "ddflow/services/lanes/launch_template.py": (
-        2,
-        "the harness process lanes the shipped launch can start (opencode, kilo)",
     ),
     "ddflow/services/lanes/opencode.py": (2, "the opencode/kilo binaries in preference order"),
     "ddflow/services/swarm/lanehooks.py": (

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import git as G
 from ..config import Config
 from ..core import outcome as O
 from ..core.events import SkewRefused
+from ..infra import worktree as W
 from ..infra.fsio import LockTimeout
 from ..services import approval as AP
 from ..services import drift as DR
@@ -16,11 +19,14 @@ from ..services import leasekeep as LK
 from ..services import mergedrivers as MD
 from ..services import pins as PN
 from ..services import pins_merge as PM
+from ..services import pins_refresh_main as PRM
 from ..services import pins_written as PW
 from ..services.approvals import class_states as APCS
 from ..services.approvals import consume as CN
+from ..services.approvals import policy as PO
 from ..services.approvals.canon import Canon
 from ._base import _load
+from .guard_launch import would_run as _would_run
 
 
 def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the door's flags
@@ -50,12 +56,34 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     cfg = Config.load(repo)
     if verb == "drivers":
         return _drivers(repo, cfg, check=check, install=install)
+    if verb == "refresh-main":
+        return _refresh_main(
+            primary,
+            repo,
+            cfg,
+            only=only,
+            check=check,
+            start=start,
+            agent=agent,
+            approval=approval,
+            on_progress=on_progress,
+        )
     if install:
         actions = PM.install(repo, cfg)
         if not actions:
             return O.nothing("pins", "nothing to install: no pin recipes, or already installed")
         return O.ok("pins", installed=actions)
-    foreign_refused = _foreign_import_refusal() if verb == "regenerate" and not check else None
+    # The foreign-import refusal protects the *interactive* regenerate route, which re-records
+    # transcript pins by running pytest (a foreign import would pin the guard's refusal, not the
+    # real output — Bc28808f9c3) and the after-merge run in a PRIMARY checkout imported from a
+    # foreign worktree (writing the primary's pins from foreign code). Only the after-merge hook
+    # in a linked worktree is exempt: it re-records the recipes that allow it and the linked
+    # worktree's hook is `_after_merge_note`'s job (Bf9931aed2b); refusing it dropped main's rows.
+    foreign_refused = (
+        _foreign_import_refusal()
+        if verb == "regenerate" and not check and not (after_merge and _linked_worktree(repo))
+        else None
+    )
     if foreign_refused is not None:
         return foreign_refused
     refused = _skew_refusal(primary, repo, agent, check=check, after_merge=after_merge)
@@ -75,20 +103,138 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     )
 
 
+def _refresh_main(
+    primary: Path,
+    repo: Path,
+    cfg: Config,
+    *,
+    only: str,
+    check: bool,
+    start: Path | None,
+    agent: str,
+    approval: str,
+    on_progress,
+) -> O.Outcome:
+    """`pins refresh-main`: the one lane that re-records main's stale pins (PIN-refresh-main).
+
+    It takes the owner record (a second caller is refused naming the owner), finds the stale
+    pins, re-records them one recipe after another through the ordinary `pins regenerate` route
+    (so an agent still needs each recipe's approval, and a refused one stops the refresh with the
+    owner kept: the lane comes back with the approval), and releases the record when nothing is
+    left stale. ``--approval`` answers the first recipe re-recorded, an approval being one use of
+    one recipe; ``--only`` refreshes just that recipe. Commit the files through the normal merge."""
+    if check:  # read-only: who owns it, and what is stale; nothing is taken
+        return _refresh_check(primary, repo, cfg, only)
+    log, _cfg, _st = _load(primary, agent)
+    me = log.agent_id
+    base = DR.base_of(primary, repo, cfg)
+    sha = W.rev(repo, base)
+    held = PRM.read(primary, cfg)
+    if held is not None and held.owner != me:  # said first: even a blind caller learns the owner
+        return O.refused("pins", PRM.owned_by(held), owner=held.owner)
+    if not sha:  # no commit to say which main this refresh is for: an owner record needs one
+        return O.failed("pins", f"cannot resolve `{base}` to a commit: no refresh to own")
+    taken = PRM.acquire(primary, cfg, owner=me, base=base, sha=sha)
+    returning = taken.returning  # it already held the refresh: a wait for approvals
+    if not taken.ok:
+        return O.refused("pins", taken.reason, owner=taken.owner.owner if taken.owner else "")
+    found = PN.regenerate(repo, cfg, check=True)  # all of them: what is left is main's
+    if found.problem or found.failed:
+        PRM.release(primary, me)
+        return _regenerate_outcome(found, True)
+    names = [p.name for p in found.stale]
+    if not names:
+        PRM.release(primary, me)
+        why = f"no pin is stale at {base} ({sha[:12]}): nothing to refresh"
+        if found.unavailable:
+            why += "; could not finish: " + ", ".join(p.name for p in found.unavailable)
+        return O.nothing("pins", why)
+    PRM.note_stale(primary, cfg, me, names)
+    if only and only not in names:
+        if not returning:  # a call that re-records nothing must not hold the refresh it took
+            PRM.release(primary, me)
+        return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
+    return _refresh_loop(
+        primary, names, me, f"{base} ({sha[:12]})",
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress,
+    )  # fmt: skip
+
+
+def _refresh_check(primary: Path, repo: Path, cfg: Config, only: str) -> O.Outcome:
+    """`pins refresh-main --check`: the stale pins, and the owner of the refresh when there is one."""
+    out = _regenerate_outcome(PN.regenerate(repo, cfg, only=only, check=True), True)
+    held = PRM.read(primary, cfg)
+    if held is not None:
+        out.data["owner"] = held.owner
+        out.data["note"] = f"the refresh of main's pins is owned by {held.owner}"
+    return out
+
+
+def _refresh_loop(
+    primary: Path,
+    names: list[str],
+    me: str,
+    where: str,
+    *,
+    only: str,
+    start: Path | None,
+    agent: str,
+    approval: str,
+    on_progress,
+) -> O.Outcome:
+    """Re-record the stale ``names`` one recipe after another; the owner record is released when
+    none is left, kept when a recipe was refused (the lane comes back with its approval)."""
+    fixed: list[dict] = []
+    left = list(names)
+    for name in [n for n in names if not only or n == only]:
+        out = pins_regenerate(
+            primary,
+            start=start,
+            only=name,
+            verb="regenerate",
+            agent=agent,
+            approval=approval if not fixed else "",
+            on_progress=on_progress,
+        )
+        if out.exit != O.OK:
+            data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
+            if out.exit == O.REFUSED:
+                return O.refused("pins", out.reason, pins=fixed, **data)
+            PRM.release(primary, me)
+            return O.failed("pins", f"{name}: {out.reason}", pins=fixed, **data)
+        fixed += [p for p in out.data.get("pins", []) if p.get("regenerated")]
+        left.remove(name)
+    if not left:
+        PRM.release(primary, me)
+    got = ", ".join(r["name"] for r in fixed)
+    return O.ok(
+        "pins",
+        pins=fixed,
+        owner=me,
+        fixed=[r["name"] for r in fixed],
+        remaining=left,
+        note=f"refreshed {got} at {where}" + (f"; still stale: {', '.join(left)}" if left else ""),
+    )
+
+
 def _drivers(repo: Path, cfg: Config, *, check: bool, install: bool) -> O.Outcome:
     """`pins drivers`: show the merge-driver lines; `--install` (the consent) writes them;
-    `--check` verifies the merged baselines are still sorted and unique."""
+    `--check` verifies the merged baselines are still sorted and unique, no path has two
+    merge attributes and the pinsregen driver is installed in this tree."""
     if check and install:
         return O.failed(
             "pins",
             "--check and --install are separate steps: run `ddflow pins drivers --install`, then `ddflow pins drivers --check` (MCP: ddflow_pins document=drivers install=true, then check=true)",
         )
     if check:
-        bad = MD.check_baselines(repo, cfg)
+        bad = MD.check_baselines(repo, cfg) + MD.check_attributes(repo, cfg)
         return (
             O.failed("pins", "; ".join(bad))
             if bad
-            else O.ok("pins", note="baselines are sorted and unique")
+            else O.ok(
+                "pins",
+                note="baselines are sorted and unique; one merge attribute per path, the driver is installed",
+            )
         )
     if install:
         gaps = [f"unavailable: {u}" for u in MD.plan(repo, cfg).unavailable]
@@ -119,6 +265,12 @@ def _foreign_import_refusal() -> O.Outcome | None:
     except Exception:
         return None
     if foreign is None:
+        return None
+    # The command guard RUNS the caller's own tree (and a deliberate outside launch): its
+    # transcript commands then import the caller's own code, so they would pin the real
+    # output, never the guard's refusal (Bc28808f9c3). Only a foreign import the guard
+    # would REFUSE must refuse regenerate.
+    if _would_run(foreign):
         return None
     return O.refused(
         "pins",
@@ -151,6 +303,7 @@ def _regenerate_tail(
     if after_merge:
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
     stamp: dict[str, object] = {}
+    pending = None
     # An agent re-records pins only with a valid approval; omitting ``--approval`` must not
     # bypass the pins-are-stale gate (B90b8d3fe89: the check used to apply only when an
     # approval WAS passed, so a bare agent `pins regenerate` re-recorded pins ungated). The
@@ -162,17 +315,26 @@ def _regenerate_tail(
         and not check
         and not after_merge
     ):
-        bad = _regenerate_approval(
-            primary, agent=agent, before=before, only=only, approval=approval
+        gate = _regenerate_approval(
+            primary, repo, agent=agent, before=before, only=only, approval=approval
         )
-        if isinstance(bad, O.Outcome):
-            return bad
-        stamp = bad
+        if isinstance(gate, O.Outcome):
+            return gate
+        pending = gate
+        stamp = gate.stamp
     # attributes follow the recipes (the hook is `--install`'s), even when the regeneration then
     # cannot run; what is written is reported. A refused `--only nosuch` writes nothing.
     attr_actions = [] if check else _follow_the_recipes(repo, cfg, only)
     tick = _lease_tick(primary, agent)
-    rep = PN.regenerate(repo, cfg, only=only, check=check, tick=tick, on_progress=on_progress)
+    rep = PN.regenerate(
+        repo,
+        cfg,
+        only=only,
+        check=check,
+        tick=tick,
+        on_progress=on_progress,
+        spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
+    )
     if not check:
         _record_written(primary, repo, before, watched)
     if rep.problem:
@@ -180,6 +342,7 @@ def _regenerate_tail(
     out = _regenerate_outcome(rep, check, attr_actions)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
+        _spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
     return out
 
@@ -187,34 +350,131 @@ def _regenerate_tail(
 def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check: bool) -> O.Outcome:
     """Run what the post-merge hook runs, on the ``after_merge`` route."""
     if _linked_worktree(repo):
-        # a task worktree's merge of main: its pins are regenerated by `ddflow pins regenerate`,
-        # never by the hook running tests against the worktree's index (B683c75d7b3)
+        # a task worktree's merge of main: its pins are regenerated by `ddflow pins regenerate`
+        # from the primary checkout, never by the hook running tests against the worktree's index
+        # (B683c75d7b3). It must not be REFUSED as a foreign import first (Bf9931aed2b): that
+        # refused message made the hook regenerate nothing, so main's rows were dropped.
         return O.ok(
             "pins",
-            note="pins: post-merge hook skipped in a linked worktree; run `ddflow pins regenerate`",
+            note="pins: post-merge hook skipped in a linked worktree; run `ddflow pins regenerate`"
+            " from the primary checkout",
         )
     note = PM.after_merge(repo, cfg)
     _record_written(primary, repo, before, watched)
     return O.ok("pins", note=note)
 
 
-def _regenerate_approval(primary: Path, *, agent: str, before, only: str, approval: str):
+def _approval_snapshot(
+    repo: Path, cfg, *, only: str, before: dict[str, str | None]
+) -> dict[str, str | None]:
+    """The snapshot a `pins.regenerate` approval binds: the ``only`` recipe's own files when
+    ``only`` names one (re-recording ANOTHER recipe then leaves this approval valid — B0609df6367),
+    else the whole pin-file set a bare regenerate re-records. ``before`` is that whole set as
+    recorded by the caller, kept verbatim for a bare run so a hand-filed request and the door
+    agree byte for byte; the recipe's own files are re-snapshotted here for a named one."""
+    if not only:
+        return before
+    try:
+        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
+    except ValueError:
+        chosen = None
+    return PW.snapshot(repo, chosen.files) if chosen is not None else before
+
+
+def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
+    """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
+    unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
+    commands the agent has not edited (a changed `regen` runs whatever it says)."""
+    try:
+        mine = {r.name: r for r in PN.load_recipes(repo, cfg)}.get(only)
+        trusted = {r.name: r for r in PN.load_recipes(primary, cfg)}.get(only)
+    except ValueError:
+        return False
+    dirty = G.run(repo, "status", "--porcelain", "--", cfg.pins.recipes_file)
+    return mine is not None and mine == trusted and dirty.ok and not dirty.out.strip()
+
+
+def _regenerate_approval(
+    primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
+):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
-    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person."""
+    re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. Both an
+    operator-granted answer and the standing rule's are deferred: the use is spent only once the
+    recipe has actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
     log, cfg, _st = _load(primary, agent)
     if not AP.agent_marker(agent):
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
+    if (
+        not approval
+        and PO.PINS_RULE_ID in cfg.approvals.policy
+        and not _recipe_untouched(primary, repo, cfg, only)
+    ):
+        approval = CN.REQUEST  # an edited recipe is never answered by a standing rule: a person is
     canon = Canon(
         verb="pins.regenerate",
         agent=log.agent_id,
         item=only,
         args={"only": only},
-        state=APCS.pins_state(before),
+        state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
+    if approval and approval != CN.REQUEST:
+        # An operator-granted approval is one use: validate it here for an early refusal, and
+        # spend it only inside the per-tree lock, once a stale recipe is about to re-record
+        # (B91ec37faa1). A concurrent regeneration refuses the lock and re-records nothing, so
+        # the use stays available; the single use cannot cover two re-recordings.
+        d = CN.check(log, canon, approval, cfg=cfg)
+        if not d.ok:
+            return O.refused("pins", d.message)
+        return _PendingSpend(d.stamp, spend=approval, canon=canon)
+    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
-    return decision.stamp
+    return _PendingSpend(decision.stamp)
+
+
+@dataclass(frozen=True)
+class _PendingSpend:
+    """An approval validated but not yet spent; its use is spent only once a recipe has
+    actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
+
+    stamp: dict
+    #: An operator-granted approval id spent INSIDE the per-tree lock once a stale recipe is
+    #: about to re-record, re-validated with ``canon`` ("" = a standing rule answered deferred,
+    #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
+    spend: str = ""
+    canon: Canon | None = None
+
+
+def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
+    """The `pins.regenerate` ``spend`` callback for pending ``spend``: spend the operator-granted
+    approval (one use, under the log lock) INSIDE the per-tree lock, once a stale recipe is about
+    to re-record. "" when it lands, else the refusal -- a run that reaches the lock after the
+    single use went somewhere else is refused before re-recording anything (B91ec37faa1)."""
+
+    def spend_once() -> str:
+        log, cfg, _st = _load(primary, agent)
+        spent = CN.spend(log, pending.canon, pending.spend, cfg=cfg)
+        return "" if spent.ok else spent.message
+
+    return spend_once
+
+
+def _spend_deferred(primary: Path, agent: str, pending: _PendingSpend, out: O.Outcome) -> None:
+    """Spend a deferred standing-rule pins `stamp` only once a recipe has ACTUALLY re-recorded: a
+    current pin or a refused/failed recipe re-records nothing, so the single use stays available
+    for the retry (Bebbcb8261c)."""
+    if not pending.stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
+        return
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log,
+        pending.stamp["ask"],
+        agent=log.agent_id,
+        verb=PO.PINS_VERB,
+        digest=pending.stamp["digest"],
+    )
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:
@@ -235,7 +495,8 @@ def _skew_refusal(
     primary: Path, repo: Path, agent: str, *, check: bool, after_merge: bool
 ) -> O.Outcome | None:
     """The refusal when an older binary would re-record pins, else None. A check writes
-    nothing, and a post-merge hook in a linked worktree records nothing: neither is refused."""
+    nothing, and a post-merge hook in a linked worktree is also not refused (the after-merge
+    route is safe from a worktree, Bf9931aed2b): neither is a skew refusal."""
     if check or (after_merge and _linked_worktree(repo)):
         return None
     reason = _older_binary_refusal(primary, agent)

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "safeguards.max_text_chars"
+new = '600'
+why = "Longest text a safeguard may carry (P-safeguards.model)."
+impact = "additive"

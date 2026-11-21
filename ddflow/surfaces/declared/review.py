@@ -154,6 +154,7 @@ COMMANDS: tuple[Command, ...] = (
             full=bool(a.get("full")),
             exclude=a.get("exclude", "") or "",
             include_pinned=bool(a.get("include_pinned")),
+            approval=a.get("approval", "") or "",
         ),
         # The TRANSCRIPT the run produced — findings already formatted with their
         # severities, which is what this tool has always returned.
@@ -246,6 +247,12 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("reason", help="why --force", default="", cli_only=True),
             Param(
+                "approval",
+                help="an agent: 'request' files an operator approval to lift the review-round budget, then the approval id the refusal names (the route gate skip and merge have)",
+                cli_help="an agent: 'request' files an operator approval for lifting the review-round budget (the operator answers in chat), then the approval id",
+                default="",
+            ),
+            Param(
                 "finding",
                 help="triage: the finding's number (#N) or a unique digest prefix (6+ hex)",
                 cli_only=True,
@@ -277,6 +284,7 @@ COMMANDS: tuple[Command, ...] = (
             "exclude",
             "include_pinned",
             "chunk",
+            "approval",
         ),
     ),
     Command(
@@ -336,6 +344,7 @@ COMMANDS: tuple[Command, ...] = (
             force=bool(a.get("force")),
             pack_=bool(a.get("pack")),
             judge_=bool(a.get("judge")),
+            shas=bool(a.get("shas")),
             agent=agent,
         ),
         payload="",
@@ -396,6 +405,12 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="Cross-family reviewer judges it.",
                 cli_help="have the configured cross-family reviewer judge it (gate: verify)",
+            ),
+            Param(
+                "shas",
+                type="boolean",
+                help="Check each recorded sha: on main, rewritten (equivalent) or missing; id is a task or phase.",
+                cli_help="check the recorded shas of a task or phase (id or --phase)",
             ),
         ),
     ),

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.freeze"
+new = '"warn"'
+why = "What `phase add` does while `freeze_at` or more tasks are open: 'warn' adds it and names the count, 'enforce' refuses it, 'off' leaves the check off (D-scope-focus-2026-11)."
+effect = "applies only to `ddflow phase add`."
+impact = "additive"

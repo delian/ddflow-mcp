@@ -39,14 +39,12 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...core.digest import content_digest
-from ...core.handlers.asks import ANSWERED, EXPIRED, PENDING, asks_of
+from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, PENDING, asks_of, status
 from ...core.model import fold
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 
-APPROVAL = "approval"
 QUESTION = "question"
-APPROVED = "approved"
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
 #: Where an answer may come from: a person at a shell, a credential a caller proved, or an id a credential proved that
@@ -183,13 +181,6 @@ def _mint_code(length: int) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(max(4, length)))
 
 
-def status(row: dict[str, Any], now: float | None = None) -> str:
-    """pending | answered | withdrawn | expired. A pending ask past ``expires_at`` is expired."""
-    if row["state"] != PENDING:
-        return row["state"]
-    return EXPIRED if clock.epoch(row["expires_at"], default=0.0) <= _now(now) else PENDING
-
-
 def get(state, ask_id: str) -> dict[str, Any] | None:
     return asks_of(state).get(ask_id)
 
@@ -214,6 +205,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
     level: int = 0,
     proof: str = "",
     now: float | None = None,
+    window: bool = False,
 ) -> dict[str, Any]:
     """Record a person's answer. Raises `AskRefused` unless every invariant holds. Returns the
     folded row. ``outcome`` is approved/denied for an approval, one of the options for a
@@ -248,6 +240,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
                 "level": level if level >= 1 else 1,
                 "code_presented": code,  # spent now: kept so `verdict` can re-hash it
                 "proof": proof,  # a channel's own evidence (a harness tool_use id), see its verifier
+                "opened_window": window,  # the standing-window choice re-opens the standing window
             },
         )
         return dict(get(_state(log), ask_id) or {})
@@ -321,12 +314,15 @@ def record_policy(
     rule_id: str,
     agent: str,
     notify: int = 0,
+    consume: bool = True,
 ) -> str:
     """A standing rule approved this command (RA-policy): the request, its answer by
     ``policy:<rule>`` (not a person: ``human`` false, ``policy`` true) and its single spend, in one
     transaction. Returns the ask id. Never reachable through `answer`: policy is no answer source.
     ``notify`` nonzero marks an operator notification on the answer (the retry-threshold rule:
-    `approvals log` and `doctor` surface it)."""
+    `approvals log` and `doctor` surface it). ``consume`` False records the answer WITHOUT its
+    spend: a rule whose effect lands later records the spend with [`consume_policy`] once it has
+    (the pins rule, Bebbcb8261c)."""
     with log.transaction():
         asked = request(log, cfg, subject=subject, digest=digest, text=text, command=command)
         answered = {
@@ -345,12 +341,32 @@ def record_policy(
         if notify:
             answered["notify"] = notify
         log.append("ask.answered", asked.id, answered)
+        if consume:
+            log.append(
+                "ask.consumed",
+                asked.id,
+                {"id": asked.id, "by": agent, "verb": command.verb, "digest": digest},
+            )
+    return asked.id
+
+
+def consume_policy(
+    log,
+    ask_id: str,
+    *,
+    agent: str,
+    verb: str,
+    digest: str,
+) -> None:
+    """Spend a standing-rule answer that was recorded WITHOUT one ([`record_policy`]
+    ``consume=False``): the effect the rule pre-approved has now landed, so the spend is recorded
+    here instead of at answer time (Bebbcb8261c)."""
+    with log.transaction():
         log.append(
             "ask.consumed",
-            asked.id,
-            {"id": asked.id, "by": agent, "verb": command.verb, "digest": digest},
+            ask_id,
+            {"id": ask_id, "by": agent, "verb": verb, "digest": digest},
         )
-    return asked.id
 
 
 def sweep(log, now: float | None = None) -> list[str]:

@@ -6,53 +6,82 @@ lock through the process, the scope evidence and the ``Result`` it settles on.
 
 from __future__ import annotations
 
-import os
 import re
-import shlex
 import sys
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.env import DEFAULT as ENV
 from ...config import Config
-from ...infra import fsio
 from ...infra import worktree as W
 from .. import ci_scope as CS
+from .. import durations as DU
 from .. import suitelock as SL
-from .. import workers as WK
-from ..cmdrunner import TIMEOUT, CommandRunner, Declared
-from ..flakes import failed_tests, failure_evidence
-from ..gateenv import child_env
+from ..cmdrunner import TIMEOUT
+from ..flakes import failure_evidence
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
+from ..pins_refresh_main import precheck_note
 from . import admission as AD
-from .precommit import DEFAULT_COMMAND, PRE_COMMIT_CONFIG, PRE_PUSH_RUN, resolve_command
+from .owner_watchdog import owner_env
+from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
+from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _STAGE_NAMES,
+    TESTS_FAILED,
+    _execute,
+    _holder,
+    _killed,
+    _run_stages,
+    _run_test_stages,
+    _say_what_ran,
+    _selection_verdict,
+    _with_workers,
+    _worker_log,
+    localize_hooks,
+)
 from .scratch import merge_tree
 from .shell import scope_to_diff, tool_missing
 from .types import CONFLICT, Check, Result
 
-_HOOK_LINE = re.compile(r"^(?P<name>.+?)\.{3,}.*?(?P<status>Passed|Failed|Skipped)\s*$")
+_HOOK_LINE = re.compile(r"^(?P<name>\S.*?)\.{3,}.*?\b(?P<status>Passed|Failed|Skipped)\s*$")
 TAIL_CHARS = 4000
-TESTS_FAILED = 1  #: pytest's exit when its tests ran to the end and some failed
-
-
-def _killed(p) -> bool:
-    """Whether ``p`` ran and was killed by a signal: the OS reports a negative return code
-    (e.g. -15 for SIGTERM), which is no verdict (B512a5d7f35)."""
-    return p.code is not None and p.code < 0
+CHECK_DETAIL_CHARS = 2000  #: one failing hook's own output kept as its check detail
 
 
 def parse_checks(output: str) -> list[Check]:
-    """Per-hook results from pre-commit's report ("ruff check ......... Failed")."""
+    """Per-hook results from pre-commit's report ("ruff check ......... Failed").
+
+    A failing hook's ``detail`` is the output pre-commit printed for it -- the lines after
+    its "Failed" line and before the next hook's line -- kept so a red merge's cause can be
+    read back (B-post-merge-ci-failure-carries-no-detail)."""
     checks = []
+    failed: Check | None = None
+    lines: list[str] = []
     for line in output.splitlines():
-        m = _HOOK_LINE.match(line.strip())
-        if m and m["status"] != "Skipped":
-            checks.append(Check(m["name"].strip(), m["status"] == "Passed"))
+        # Hook result lines are flush-left; a hook's own output is indented, so an
+        # indented output line that merely ends in the status word is output, not a boundary.
+        m = _HOOK_LINE.match(line)
+        if m:
+            if failed is not None:
+                failed.detail = _check_detail(lines)
+            failed = None
+            lines = []
+            if m["status"] != "Skipped":
+                check = Check(m["name"].strip(), m["status"] == "Passed")
+                checks.append(check)
+                failed = check if m["status"] == "Failed" else None
+        elif failed is not None:
+            lines.append(line)
+    if failed is not None:
+        failed.detail = _check_detail(lines)
     return checks
+
+
+def _check_detail(lines: list[str]) -> str:
+    """The tail of a failed hook's own output, capped, for its check's ``detail``."""
+    kept = [ln.strip() for ln in lines if ln.strip()]
+    return "\n".join(kept)[-CHECK_DETAIL_CHARS:]
 
 
 def _merge_base(
@@ -110,6 +139,8 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     changed_from: str = "",
     tick: tuple[Callable[[], None], float] | None = None,
     rates: Sequence[float] = (),
+    extra_env: dict[str, str] | None = None,
+    klass: str | None = None,
 ) -> Result:
     """Run the CI command on `ref` merged with `base` (default: the repo's default branch).
     ``timeout_s`` replaces `[ci].timeout_s` for this run when it is positive, and budgets the
@@ -128,7 +159,16 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     the caller renews its lease there (DX-long-op-renew).
 
     ``rates`` is what past runs measured (`admission.measured_rates`), for the decision whether
-    a selected run takes the suite slot; none: the file count decides."""
+    a selected run takes the suite slot; none: the file count decides.
+
+    ``extra_env`` is added to the environment of the command (the failed-first plugin's,
+    `ci.failed_first`), after the merge-range variables.
+
+    ``klass`` (default: read from the holder label by `[suites].class_patterns`) names the
+    priority class this run queues as when it takes the host suite slot: a phase's closing
+    full-suite run passes ``phase`` (DX-suite-queue-callers-pass-class); an item's run leaves
+    it empty so a surrounding `suite_class("integrator")` block and a red-main fix's branch
+    name still win."""
     repo = Path(repo)
     cmd, why = (command.strip(), "") if command.strip() else resolve_command(repo, cfg)
     if not cmd:
@@ -146,21 +186,24 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     base, refused = _merge_base(repo, cfg, base, cmd, sha)
     if refused is not None:
         return refused
-    return _settle(
-        cfg,
-        repo,
-        sha,
-        base,
-        cmd,
-        command=command,
-        ref=ref,
-        timeout_s=timeout_s,
-        tick=tick,
-        changed_from=changed_from,
-        full=full,
-        for_item=for_item,
-        rates=rates,
-    )
+    with DU.capturing(repo, cfg, gate="ci"):  # SEG-durations-record: the stages' junit is folded in
+        return _settle(
+            cfg,
+            repo,
+            sha,
+            base,
+            cmd,
+            command=command,
+            ref=ref,
+            timeout_s=timeout_s,
+            tick=tick,
+            changed_from=changed_from,
+            full=full,
+            for_item=for_item,
+            rates=rates,
+            extra_env=extra_env,
+            klass=klass,
+        )
 
 
 def _busy_result(cmd: str, sha: str, busy) -> Result:
@@ -218,6 +261,8 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     full,
     for_item,
     rates,
+    extra_env=None,
+    klass=None,
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -227,7 +272,14 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    env_extra = _merged_range_env(repo, changed_from)
+    # The suite-side watchdog handoff: every test stage gets the owner pid and the OVERALL
+    # deadline (start + budget), so a pytest session ends when its run is gone or over even
+    # where this process's own timeout could not reach it (DX-ci-suite-owner-watchdog).
+    env_extra = {
+        **_merged_range_env(repo, changed_from),
+        **(extra_env or {}),
+        **owner_env(CLOCK.monotonic() + budget),
+    }
 
     def plan(tree):
         return _plan(
@@ -244,12 +296,12 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         )
 
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         return plan(tree)
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override):
+        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
             return Result("failed", command=cmd, sha=sha, reason=stale)
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -262,6 +314,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             used,
             False,
             env_extra,
+            klass=klass,
         )
         return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
 
@@ -304,6 +357,8 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             used,
             plan=merged,
             env_extra=env_extra,
+            klass=klass,
+            suite_scope="ci:selected" if for_item and not full else "ci:full",
         )
     except SL.SuiteBusy as busy:
         return _busy_result(cmd, sha, busy)
@@ -314,7 +369,20 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
-    cfg, holder, repo, sha, base, cmd, budget, tick, used, *, plan, env_extra=None
+    cfg,
+    holder,
+    repo,
+    sha,
+    base,
+    cmd,
+    budget,
+    tick,
+    used,
+    *,
+    plan,
+    env_extra=None,
+    klass=None,
+    suite_scope="ci:full",
 ):
     """A full-suite run: hold the host suite slot, merge ``sha`` with ``base`` INSIDE it (not
     before the queue wait, so a base that moved while the run queued cannot leave the tree stale:
@@ -326,7 +394,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     budget however long it queued (B4f35548c0a)."""
     waited = None
     queued_at = CLOCK.monotonic()
-    with SL.hold(cfg, holder, scope="ci"):
+    with SL.hold(cfg, holder, scope=suite_scope, klass=klass):
         waited = round(CLOCK.monotonic() - queued_at, 6)
         with merge_tree(repo, sha, base, lambda: pin_files(repo, cfg)) as (tree, failure):
             if tree is None:
@@ -351,7 +419,9 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     raise AssertionError("unreachable: SL.hold raises SuiteBusy instead of yielding past here")
 
 
-def _run_locked(cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None):
+def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder + facets
+    cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None, klass=None
+):
     """`_execute`, holding a host suite slot when it runs the whole suite. Returns the process,
     its output prefix, the seconds spent queued for the slot (None without one), and the run's
     own elapsed seconds (B28537b615d). ``holder``
@@ -361,7 +431,7 @@ def _run_locked(cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, e
     alone (B4f35548c0a)."""
     waited: float | None = None
     queued_at = CLOCK.monotonic()
-    with SL.hold(cfg, holder, scope="ci") if full_suite else nullcontext():
+    with SL.hold(cfg, holder, scope="ci:full", klass=klass) if full_suite else nullcontext():
         if full_suite:  # the slot is held: everything before this was queueing
             waited = round(CLOCK.monotonic() - queued_at, 6)
         p, out_prefix, elapsed = _execute(
@@ -393,7 +463,9 @@ def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
     return None
 
 
-def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> str:
+def _stale_pins(
+    tree: Path, cfg: Config, base: str, *, custom: bool = False, repo: Path | None = None
+) -> str:
     """Why the merge result's pinned outputs are stale, or "" (current, none, or not checkable).
 
     A read-only `pins regenerate --check` in the scratch tree, each recipe bounded by
@@ -408,6 +480,10 @@ def _stale_pins(tree: Path, cfg: Config, base: str, *, custom: bool = False) -> 
         return ""
     if not rep.stale:  # a run-wide problem beside a stale pin does not hide it
         return ""
+    if repo is not None:  # a pin stale on main, with an owner refreshing it, is not this item's
+        note = precheck_note(repo, cfg, base=base, stale=[p.name for p in rep.stale])
+        if note:
+            return note
     names = ", ".join(p.name for p in rep.stale)
     return (
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "
@@ -461,30 +537,6 @@ def _merged_range_env(repo: Path, changed_from: str) -> dict[str, str]:
     return {"PRE_COMMIT_FROM_REF": since, "PRE_COMMIT_TO_REF": "HEAD"} if since else {}
 
 
-def _worker_log(scope) -> dict[str, dict]:
-    """The scope's record of the worker counts used, stage -> the count and its inputs."""
-    used: dict[str, dict] = {}
-    if scope is not None:
-        scope.workers = used
-    return used
-
-
-def _with_workers(
-    cmd: str, cfg: Config, used: dict[str, dict], stage: str, holding_suite: bool = False
-) -> str:
-    """``cmd`` with ``{workers}`` replaced, the count and its inputs noted under ``stage``."""
-    cmd, auto = WK.resolve(cmd, cfg, holding_suite=holding_suite)
-    # the hook entry a selection is cut from says `-n auto` (one per core), with or without a
-    # `{workers}` beside it
-    cmd, more = WK.localize_auto(
-        cmd, cfg, holding_suite=holding_suite, files=WK.count_test_files(cmd)
-    )
-    auto = more or auto  # what the command ends up with
-    if auto:
-        used[stage] = {"n": auto.n, **auto.inputs}
-    return cmd
-
-
 def _needs_suite_slot(cfg: Config, cmd: str, scope, rates: Sequence[float] = ()) -> bool:
     """Does this run queue for the host-wide full-suite slot? The whole suite does; a SELECTED
     run does when `admission.decide` says it is heavy, and the scope keeps why."""
@@ -503,213 +555,9 @@ def _runs_whole_suite(cmd: str, scope) -> bool:
     return scope is None or scope.scope != "selected"
 
 
-def _holder(repo: Path, ref: str) -> str:
-    return ENV.get("DDFLOW_AGENT") or f"{ref} of {repo} (pid {os.getpid()})"
-
-
-@contextmanager
-def localize_hooks(
-    tree: Path,
-    cfg: Config,
-    cmd: str,
-    used: dict[str, dict],
-    *,
-    source=None,
-    cores=None,
-    holding_suite: bool = False,
-) -> Iterator[str]:
-    """``cmd``, or -- when the pre-commit config of ``tree`` says ``-n auto`` (one pytest worker
-    per core) -- ``cmd`` reading a temporary copy that says the count this host can afford now
-    (`workers.compute`; its inputs go to ``used``). The committed file is untouched: GitHub CI
-    keeps ``auto``."""
-    config = tree / PRE_COMMIT_CONFIG
-    w = None
-    if "pre-commit run" in cmd and config.is_file():
-        text, w = WK.localize_auto(
-            config.read_text(), cfg, source=source, cores=cores, holding_suite=holding_suite
-        )
-    if w is None:
-        yield cmd
-        return
-    used["hooks"] = {"n": w.n, "replaces": "-n auto", **w.inputs}
-    with fsio.temp_text(text, ".yaml") as name:
-        yield cmd.replace("pre-commit run", f"pre-commit run -c {shlex.quote(str(name))}")
-
-
 def _extra(env_extra) -> dict:
     """``env_extra`` as the keyword the executors take, absent when empty."""
     return {"env_extra": env_extra} if env_extra else {}
-
-
-def _execute(
-    cfg: Config,
-    tree: Path,
-    cmd: str,
-    scope,
-    budget: int,
-    tick=None,
-    holding_suite=False,
-    used=None,
-    env_extra=None,
-):
-    """(the run that decided the verdict, the output of the run before it, and the run's own
-    elapsed seconds summed across its stages): the command as written, or -- for a selected
-    scope -- the hooks without the suite, then the selected tests on the same tree."""
-    selected = scope is not None and scope.scope == "selected"
-    used = _worker_log(scope) if scope is not None else (used if used is not None else {})
-    cmd = _with_workers(cmd, cfg, used, "command", holding_suite=holding_suite)
-    with (
-        localize_hooks(tree, cfg, cmd, used, holding_suite=True)
-        if holding_suite
-        else nullcontext(cmd) as cmd
-    ):
-        return _run_stages(
-            cfg, tree, cmd, scope, budget, tick, used, selected, holding_suite, env_extra
-        )
-
-
-def _run_stages(
-    cfg: Config,
-    tree: Path,
-    cmd: str,
-    scope,
-    budget: int,
-    tick,
-    used,
-    selected,
-    holding_suite=False,
-    env_extra=None,
-):
-    """Returns ``(run, prefix, elapsed)`` on BOTH paths: the run that decided the verdict, the
-    output emitted before it, and the run's own elapsed seconds summed across its stages
-    (``spent`` is initialized from the first stage's ``elapsed_s`` and accumulated per later
-    one, so the selected+always stages are included -- B28537b615d)."""
-    on_tick, tick_s = tick or (None, 0)
-    # The operator's own [ci].command, run as they wrote it; on timeout its whole
-    # process group dies, not just the shell (Bed0f5b6d99).
-    p = CommandRunner().run(
-        Declared(cmd, "[ci].command"),
-        cwd=tree,
-        env={
-            **child_env(cfg, ci=True),
-            **(env_extra or {}),
-            **({"SKIP": scope.skip} if selected else {}),
-        },
-        timeout_s=budget,
-        check_installed=False,  # checked before the scratch worktree was made
-        on_tick=on_tick,
-        tick_s=tick_s,
-    )
-    spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
-    unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
-    if selected:
-        scope.unran = unran
-        scope.ok["hooks"] = p.ran and p.code == 0
-        if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
-            unran.add("hooks")
-    if not (selected and p.ran and p.code == 0):
-        if selected:
-            _say_what_ran(scope, unran)
-        return p, "", spent
-    return _run_test_stages(cfg, tree, scope, budget, used, tick, p, spent, unran, holding_suite)
-
-
-def _run_test_stages(
-    cfg: Config,
-    tree: Path,
-    scope,
-    budget: int,
-    used,
-    tick,
-    p,
-    spent,
-    unran: set[str],
-    holding_suite,
-):
-    """Run the selected-then-always test stages after the hooks passed, and fold the verdict
-    into ``scope``. Extracted from `_run_stages` so the stage fan-out stays under the
-    complexity ratchet."""
-    on_tick, tick_s = tick or (None, 0)
-    before = p.output
-    stages = ((scope.command, "selected"), (scope.always_command, "always"))
-    todo = [(c, label) for c, label in stages if c]
-    red = None  # the selection, when it ran and failed: the guards still run after it
-    for at, (raw, label) in enumerate(todo):
-        cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
-        before += f"\n$ {cmd_}\n"
-        p = CommandRunner().run(
-            Declared(cmd_, "the pre-commit `tests` hook"),
-            cwd=tree,
-            env=child_env(cfg, ci=True),
-            timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
-            check_installed=True,  # a missing runner is unavailable, not a failed test
-            on_tick=on_tick,
-            tick_s=tick_s,
-        )
-        spent += p.elapsed_s
-        scope.ok[label] = p.ran and p.code == 0
-        if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
-            unran.add(label)
-        if label == "always":
-            scope.always_s = p.elapsed_s
-        if at == len(todo) - 1 or not p.ran:
-            break
-        red = None if scope.ok[label] else p
-        before += p.output
-    if red is not None:
-        p = _selection_verdict(red, p, unran)
-    _say_what_ran(scope, unran)
-    return p, before, spent
-
-
-def _selection_verdict(red, guards, unran: set[str]):
-    """The run that decides a selection which failed before ``guards`` ran: the selection's own
-    exit, whatever the guards did (their pass must not read as the run's), with their output, the
-    part of the log not yet in the prefix.
-
-    `_guards_unran` reads a guard stage that ran red as one whose failures are among the failing
-    ids. That holds only for a run that went to its end and lists them; a timeout, a crash or a
-    collection error that interrupted the run gave no verdict on the guards it never reached.
-    "always" goes to ``unran`` then, so the selection alone cannot make the run baseline-red."""
-    finished = guards.code == 0 or (guards.code == TESTS_FAILED and failed_tests(guards.output))
-    if not guards.ran or not finished:
-        unran.add("always")
-    return replace(red, out=guards.output or guards.reason, err="")
-
-
-_STAGE_NAMES = {
-    "hooks": "the non-test hooks",
-    "selected": "the selected tests",
-    "always": "the always-run guards",
-}
-
-
-def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
-    """Make the scope's ``why`` (the line the gate records) say what ran, not what was planned:
-    a failed hook stage stops the test stages, failed guards end the run, and a selected scope
-    that ran no test must not read as 'selected N files'. The guards run after a selection that
-    failed, so what they said is told beside it."""
-    order = ("hooks", "selected", "always")
-    asked = [
-        "hooks",
-        *(
-            label
-            for label, cmd in (("selected", scope.command), ("always", scope.always_command))
-            if cmd
-        ),
-    ]
-    bad = next((st for st in order if st in scope.ok and not scope.ok[st]), "")
-    if not bad:
-        return
-    notrun = [_STAGE_NAMES[st] for st in asked if st not in scope.ok]
-    verb = "could not run" if bad in unran else "failed"
-    scope.why += f"; {_STAGE_NAMES[bad]} {verb}" + (
-        f", so {' and '.join(notrun)} did not run" if notrun else ""
-    )
-    if bad == "selected" and "always" in scope.ok:
-        said = "passed" if scope.ok["always"] else "failed"
-        said = "gave no verdict" if "always" in unran else said
-        scope.why += f"; {_STAGE_NAMES['always']} {said}"
 
 
 def _scope_evidence(scope, sha: str) -> dict:

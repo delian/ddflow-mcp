@@ -25,10 +25,13 @@ _PREVIOUS_PROBE = 300
 
 _DELTA_CAVEAT = (
     "You are shown only the commits since the reviewed head, not the whole change: an "
-    "earlier fix may sit in code you do not see. A `confirmed` finding is the author's "
-    "claim, not proof: report it if these commits show it still holds or contradict the "
-    "claim; where the delta alone cannot tell, say it cannot be verified from a delta "
-    "instead of calling it fixed or unfixed."
+    "earlier finding's code and fix may sit in files you do not see, and a finding whose "
+    "cited code is not touched by these commits cannot be re-checked from them. Re-report "
+    "an earlier finding only when the code you are shown establishes that it still holds; "
+    "a `confirmed` finding is the author's claim, not proof: report it if these commits "
+    "contradict the claim. Where the delta alone cannot tell, say it cannot be verified "
+    "from a delta instead of reporting it as still holds or as fixed -- the fix may be "
+    "outside the delta."
 )
 
 

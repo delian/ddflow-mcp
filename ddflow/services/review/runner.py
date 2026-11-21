@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +20,8 @@ from ...core import unidiff
 from ...core.digest import content_digest
 from .. import prompts as PR
 from .engine import (
-    DID_NOT_CONVERGE,
     TRUNCATED,
     _chunk_budget,
-    _no_answer_in_time,
     chunk_files,
     diff_fence,
     ensure_running,
@@ -43,7 +39,14 @@ from .model import (
     classify_exhaustion,
     finding_digest,
 )
-from .transport import _Cancel, _cancel_on_error, _running
+from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
+    AUTO_CONCURRENCY_CEILING,
+    _bounded,
+    _cancel_twins,
+    _concurrency,
+    _race,
+    _retryable,
+)
 
 
 def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | None:
@@ -145,157 +148,12 @@ def _absorb_chunk(
     return findings
 
 
-#: The most requests `max_concurrency = 0` puts in flight at once. A server queues what
-#: it cannot run, so this bounds only threads and sockets, not what the server carries.
-AUTO_CONCURRENCY_CEILING = 32
-
-
-def _concurrency(rev: Reviewer, requests: int) -> int:
-    """Requests in flight for a review of ``requests`` chunks: the cap, or one wave."""
-    cap = int(rev.max_concurrency)
-    if cap > 0:
-        return cap
-    return max(1, min(requests * max(1, int(rev.hedge)), AUTO_CONCURRENCY_CEILING))
-
-
 def _waves(rev: Reviewer, sent: int) -> int:
     """Rounds of FIRST copies a review of `sent` chunks needs at `rev`'s concurrency: `_race`
     queues every chunk's first copy before any hedge copy. A first copy that fails is
     answered by a hedge copy in a later round, which this does not count -- such a review
     then reads as slower per request than it was, never faster."""
     return max(1, -(-sent // _concurrency(rev, sent))) if sent else 1
-
-
-def _bounded(
-    rev: Reviewer, system: str, user: str, bound: float, token: _Cancel, tree: Path | None
-) -> tuple[str, str]:
-    """One request, cut at ``bound`` seconds by a hard cancel, not by the socket's read timeout
-    alone: that one is renewed by every byte a loaded server trickles, so a request could
-    outlive the bound it stated (bug B-review-chunk-overran-bound: 332 s past 1800 s). The
-    cancel is one second late, so the read timeout still gets the first word."""
-    fired = threading.Event()
-    timer = threading.Timer(bound + 1.0, lambda: (fired.set(), token.cancel()))
-    timer.daemon = True
-    _running.cancel = token
-    timer.start()
-    try:
-        # Resolved through the package so a monkeypatch of
-        # `ddflow.services.review._chat` (test_prompts) is honoured: a static
-        # import would bind engine._chat once at import time.
-        _do_chat = sys.modules[__package__]._chat
-
-        got = _do_chat(rev, system, user, bound, tree)
-    finally:
-        timer.cancel()
-        _running.cancel = None
-    if fired.is_set() and (got[1] or not got[0]):
-        return "", _no_answer_in_time(bound) + " Cancelled at the wall-clock bound."
-    return got
-
-
-def _race(
-    rev: Reviewer,
-    system: str,
-    users: list[str],
-    started: float,
-    *,
-    on_settled: Callable[[int, tuple[str, str]], None] | None = None,
-    on_tick: Callable[[list[int]], None] | None = None,
-    tick_s: float = 0,
-    tree: Path | None = None,
-) -> list[tuple[str, str]]:
-    """(content, error) for every chunk: chunks in parallel, ``rev.hedge`` copies each.
-
-    Up to ``_concurrency(rev, len(users))`` requests are in flight. Every chunk's first copy is
-    queued before any chunk's second, so a narrow cap spends itself on coverage before
-    speculation. A chunk is settled by its first copy to come back ON CONTRACT -- the
-    others are cancelled (`_Cancel`) and any still queued never start -- or, if every
-    copy failed, by its first failure, reported exactly as a sequential review would.
-
-    ``on_settled(i, result)`` is called as each chunk settles, and ``on_tick(waiting)``
-    -- with the indices of the chunks still unsettled -- every ``tick_s`` seconds while
-    any are in flight. Both on THIS thread: the tick renews the caller's lease, and the
-    event log's parse cache is not safe to touch from a worker (roborev 827). A review
-    used to say nothing between its first line and its last for half an hour, and an
-    agent watching a silent tool kills it (bug B9d8bd466c3); meanwhile the lease it
-    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1).
-    """
-
-    if not users:  # `review` refuses an empty diff first; this is for any other caller
-        return []
-    hedge = max(1, int(rev.hedge))
-    n = len(users)
-    cap = _concurrency(rev, n)
-    tokens = {(i, c): _Cancel() for i in range(n) for c in range(hedge)}
-    settled: dict[int, tuple[str, str]] = {}
-    first_failure: dict[int, tuple[str, str]] = {}
-    left = dict.fromkeys(range(n), hedge)
-
-    def attempt(i: int, c: int) -> tuple[str, str] | None:
-        if i in settled or tokens[(i, c)].cancelled:
-            return None  # another copy won, or a queued twin was cancelled before it started
-        remaining = rev.total_budget_s - (time.time() - started)
-        if remaining <= 0:
-            return "", f"total budget {rev.total_budget_s}s exhausted before it started"
-        return _bounded(rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree)
-
-    order = [(i, c) for c in range(hedge) for i in range(n)]
-    with ThreadPoolExecutor(max_workers=min(cap, len(order))) as pool, _cancel_on_error(tokens):
-        futures = {pool.submit(attempt, i, c): (i, c) for i, c in order}
-        pending = set(futures)
-        next_tick = time.time() + tick_s
-        while pending:
-            timeout = max(0.0, next_tick - time.time()) if on_tick and tick_s > 0 else None
-            done, pending = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
-            for fut in done:
-                i, c = futures[fut]
-                got = fut.result()
-                if got is None or i in settled:
-                    continue
-                left[i] -= 1
-                content, err = got
-                if not err and content and parse(content)[1]:
-                    settled[i] = got
-                    _cancel_twins(tokens, i, c, hedge)
-                elif _retryable(err):
-                    # A chunk lost to its OWN size -- out of tokens, or no answer within the
-                    # bound -- is deterministic: a hedge copy is the SAME chunk with the SAME
-                    # budget and timeout, so it must fail identically. Cancel its twins instead
-                    # of running them: a queued one would otherwise start only after this one
-                    # timed out and spend the SAME timeout_s again, so a lost chunk would wait
-                    # hedge x timeout_s while the tick claimed "cut at timeout_s"
-                    # (B-review-chunk-timeout-not-enforced: chunks were still waiting at 3600s
-                    # on a 1800s timeout). `_retry_truncated` then halves it, which is the
-                    # sanctioned recovery, not an identical re-request.
-                    settled[i] = first_failure.get(i, got)
-                    _cancel_twins(tokens, i, c, hedge)
-                elif left[i] == 0:
-                    settled[i] = first_failure.get(i, got)
-                else:
-                    first_failure.setdefault(i, got)
-                    continue
-                if on_settled:
-                    on_settled(i, settled[i])
-            if on_tick and tick_s > 0 and time.time() >= next_tick:
-                next_tick = time.time() + tick_s
-                waiting = [i for i in range(n) if i not in settled]
-                if waiting:
-                    on_tick(waiting)
-    return [settled[i] for i in range(n)]
-
-
-def _cancel_twins(tokens: dict, i: int, c: int, hedge: int) -> None:
-    """Cancel every copy of chunk ``i`` but the settled one ``c``; a queued twin then sees
-    ``i in settled`` in `attempt` and never starts."""
-    for other in range(hedge):
-        if other != c:
-            tokens[(i, other)].cancel()
-
-
-def _retryable(err: str) -> bool:
-    """A chunk lost to its own size: out of tokens, or no answer within the bound. Smaller
-    pieces can fix either; an unreachable endpoint or a bad key they cannot."""
-    return err.startswith((TRUNCATED, DID_NOT_CONVERGE))
 
 
 def _halves(piece: str) -> list[str]:

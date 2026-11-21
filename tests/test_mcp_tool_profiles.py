@@ -17,6 +17,7 @@ from conftest import run_cli, write_config
 from ddflow.surfaces.mcp import TOOLS, Server
 from ddflow.surfaces.tools import families as F
 from ddflow.surfaces.tools import profiles as P
+from ddflow.surfaces.tools.rare import RARE_TOOLS
 
 HOT = set(F.HOT_SINGLES)
 
@@ -82,6 +83,8 @@ def test_the_knob_in_the_config_file_selects_a_profile(repo, monkeypatch):
 
 def test_the_flat_tiers_are_unchanged_and_opt_in(repo, monkeypatch):
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", "all")
+    assert set(_names(_listed(repo)[1])) == set(TOOLS) - RARE_TOOLS
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "full")
     assert set(_names(_listed(repo)[1])) == set(TOOLS)
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", "core")
     assert 25 < len(_listed(repo)[1]) < 60

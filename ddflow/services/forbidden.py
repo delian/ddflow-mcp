@@ -23,39 +23,64 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..config import Config
-from ..infra import git
 from ..infra.log import EventLog
+from . import gate_kill_guard as GK
+from . import pytest_guard as PG
 from . import sessions as S
+from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _CHECKOUT_VALUED,
+    _DURATION,
+    _EVENT_DISCARD_INSTEAD,
+    _GIT_DISCARD_SUBCOMMANDS,
+    _GIT_VALUED,
+    _VALUED,
+    _WRAPPERS,
+    Refusal,
+    _args,
+    _checkout_positions,
+    _dashdash_paths,
+    _discard_reaches_events,
+    _discard_refusal,
+    _elsewhere,
+    _git_discard,
+    _head,
+    _touches_events,
+    _uncommitted_events,
+    is_primary,
+)
+from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _COMMENT_BOUNDARY,
+    _ansi_at,
+    _ansi_c_end,
+    _bare_word,
+    _case_end,
+    _comment,
+    _comment_here,
+    _dquote_close,
+    _dquote_end,
+    _find_body,
+    _has_esac,
+    _heredoc_name,
+    _heredoc_openers,
+    _heredoc_word,
+    _param_end,
+    _skip_span,
+    _strip_continuations,
+    _strip_heredocs,
+    _sub_body,
+)
 
 SOURCE = "forbidden-command"
 #: `DDFLOW_HOOKS_ALLOW=pkill,git stash` lifts those entries for one session; `all` lifts all.
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
-_WRAPPERS = frozenset(
-    {
-        "sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "builtin", "doas",
-        "timeout",
-    }
-)  # fmt: skip
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
-#: What may come right before a `#` that begins a comment: a blank, or an operator
-#: (`)`, `(`, `<`, `>`, `;`, `&`, `|`) -- bash starts a comment after any of these, not
-#: only after a blank. `{` and `}` are reserved words that need a blank, not operators:
-#: a `#` glued to them is a literal `#` inside a word. `\r` is not a blank to the shell:
-#: a `#` glued to it stays inside the word, so a `;` after it is a separator, not a comment
-#: (B-forbidden-guard-multiline-quote-bypass critic #1). The one exception: a `)` that
-#: closes a `$(` / `<(` / `>(` substitution is NOT a boundary (bash glues the `#` to the
-#: substitution's value), decided in `_comment` against the recorded closing parens.
-_COMMENT_BOUNDARY = " \t\n;|&()<>"
-#: git's global options that take their value as the NEXT word.
-_GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
 
 #: `git stash` is forbidden because the stash stack is shared by every worktree, but these
 #: subcommands only READ it; the entry refuses the writing verbs alone (B-hook-blocks-read-only-stash-list).
@@ -85,312 +110,9 @@ _OPERATOR_FORCE = (
 )
 
 
-@dataclass(frozen=True)
-class Refusal:
-    entry: str  #: the forbidden_commands entry that matched
-    command: str  #: the command (one pipeline element) that matched it
-    instead: str  #: the safe alternative
-
-    def message(self) -> str:
-        return (
-            f"ddflow refused `{self.command}`: it matches [hooks].forbidden_commands "
-            f"`{self.entry}`. Instead: {self.instead}. "
-            "(The operator can lift it: DDFLOW_HOOKS_ALLOW in the session, or the config list.)"
-        )
-
-
-_HEREDOC = re.compile(r"(?<![<\d(])<<-?\s*['\"]?([^\s;|&<>()'\"]+)")
-
-
-def _strip_heredocs(text: str) -> str:
-    """The command line without heredoc bodies, which are data, not commands. A `<<` that
-    opens no body (a here-string, a shift, a quoted `a<<b`) drops nothing: only a terminator
-    line that really follows makes it a heredoc."""
-    lines = text.split("\n")
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        i += 1
-        for m in _HEREDOC.finditer(line):
-            end = next((j for j in range(i, len(lines)) if lines[j].strip() == m.group(1)), None)
-            if end is not None:
-                i = end + 1
-                break
-    return "\n".join(out)
-
-
-def _strip_continuations(text: str) -> str:
-    """`text` with a backslash-newline removed (a line continuation joins a `$` / backtick over
-    the break, so it is still a command substitution). A single quote keeps its backslash; `'`
-    inside a `"..."` is literal."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if _ansi_at(text, n, i):
-            j = _ansi_c_end(text, n, i)
-            out.append(text[i:j])
-            i = j
-        elif c == "'":
-            j = text.find("'", i + 1)
-            out.append(text[i:] if j < 0 else text[i : j + 1])
-            i = n if j < 0 else j + 1
-        elif c == '"':
-            out.append('"')
-            j = i + 1
-            while j < n and text[j] != '"':
-                if text[j] == "\\" and j + 1 < n and text[j + 1] == "\n":
-                    j += 2  # a continuation inside the double quote: dropped
-                elif text[j] == "\\":
-                    out.append(text[j : j + 2])
-                    j += 2
-                else:  # includes a `'`, which is literal inside a double quote
-                    out.append(text[j])
-                    j += 1
-            if j < n:
-                out.append('"')
-                j += 1
-            i = j
-        elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
-            i += 2
-        elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener
-            out.append(text[i : i + 2])
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
-def _ansi_c_end(text: str, n: int, k: int) -> int:
-    """Index after the `$'...'` that opened at `k`; a `\\'` inside is a literal quote, not the
-    close, so `_find_body` must not take it for one (bash ANSI-C quoting)."""
-    i = k + 2
-    while i < n:
-        if text[i] == "\\" and i + 1 < n:
-            i += 2
-        elif text[i] == "'":
-            return i + 1
-        else:
-            i += 1
-    return n
-
-
-def _ansi_at(text: str, n: int, k: int) -> bool:
-    """Does `text[k]` open a `$'...'` (bash ANSI-C quote)?"""
-    return text[k] == "$" and k + 1 < n and text[k + 1] == "'"
-
-
 def _sub_open_at(text: str, n: int, k: int) -> bool:
     """Does `text[k]` open a `$(` / `<(` / `>(` substitution or a `$'...'` quote?"""
     return (text[k] in "$<>" and k + 1 < n and text[k + 1] == "(") or _ansi_at(text, n, k)
-
-
-def _bare_word(text: str, n: int, k: int, word: str) -> bool:
-    """`text[k:]` starts the bare keyword `word` -- a word boundary on each side."""
-    if not text.startswith(word, k):
-        return False
-    if k > 0 and text[k - 1] not in " \t\r\n;|&(":
-        return False
-    end = k + len(word)
-    return end >= n or not (text[end].isalnum() or text[end] == "_")
-
-
-def _case_end(text: str, n: int, k: int, bodies: list[str], sub_close: set[int]) -> int:
-    """Index after the `esac` that closes the `case` at `k`; a quoted, commented or escaped
-    span is text, so an `esac` inside it is not the keyword that ends the case (a double
-    quote, `$(` body or backtick body a case arm holds is skipped too, so an `esac` a quote
-    swallows does not drop the depth -- B-forbidden-guard-multiline-quote-bypass critic #2)."""
-    depth = 1
-    k += 4
-    while k < n and depth:
-        if text[k] == "#" and _comment(text, k, -1, sub_close):
-            k2 = text.find("\n", k)
-            k = k2 if k2 >= 0 else n
-        elif text[k] == "'":
-            k2 = text.find("'", k + 1)
-            k = k + 1 if k2 < 0 else k2 + 1
-        elif _ansi_at(text, n, k):
-            k = _ansi_c_end(text, n, k)
-        elif text[k] == '"':
-            k = _dquote_end(text, n, bodies, sub_close, k)
-        elif text[k] == "`" or (text[k] in "$<>" and k + 1 < n and text[k + 1] == "("):
-            k = _sub_body(text, n, bodies, sub_close, k)
-        elif text[k] == "\\":
-            k += 2 if k + 1 < n else 1
-        elif _bare_word(text, n, k, "case"):
-            depth += 1
-            k += 4
-        elif _bare_word(text, n, k, "esac"):
-            depth -= 1
-            k += 4
-        else:
-            k += 1
-    return k
-
-
-def _comment(text: str, k: int, j: int, sub_close: set[int]) -> bool:
-    """`text[k]` is the `#` of a comment that starts right there: the body that opened at `j`
-    begins with it, or the char before it is in `_COMMENT_BOUNDARY` -- but a `)` that closed a
-    `$(` / `<(` / `>(` substitution is NOT one: bash keeps the `#` literal, glued to the
-    substitution's value, so a `;` after it still separates a command
-    (B-forbidden-guard-multiline-quote-bypass residual: `echo $(echo hi)#; git push` runs
-    `git push`)."""
-    if text[k] != "#":
-        return False
-    if k == j:
-        return True
-    prev = text[k - 1]
-    if prev == ")":
-        return k - 1 not in sub_close
-    return prev in _COMMENT_BOUNDARY
-
-
-def _has_esac(text: str, n: int, k: int) -> bool:
-    """A `case` at `k` opens a case STATEMENT, whose `)` separators are pattern terminators,
-    only if a bare `esac` closes it somewhere ahead; a bare `case` WORD (`echo case`) has none
-    and is just a word (B-forbidden-guard-multiline-quote-bypass bare-case)."""
-    j = text.find("esac", k + 4)
-    while j >= 0:
-        if _bare_word(text, n, j, "esac"):
-            return True
-        j = text.find("esac", j + 1)
-    return False
-
-
-def _param_end(text: str, n: int, bodies: list[str], sub_close: set[int], k: int) -> int:
-    """Index just past the `}` that closes the `${` parameter expansion at `k`. The braces nest
-    (``${x:-${y}}``), and a `}` / `)` inside a quoted span, an escape or a `$(` / backtick body
-    in between is part of the expansion, never the closing `}` -- so a `)` inside the expansion
-    is not the close of an enclosing `$(` body, and a `$(` a ``${x:-...}`` holds still records
-    its body (B-forbidden-guard-multiline-quote-bypass critic #2)."""
-    depth = 1
-    i = k + 2
-    while i < n and depth:
-        if text[i] == "$" and i + 1 < n and text[i + 1] == "{":
-            depth += 1
-            i += 2
-        elif text[i] == "}":
-            depth -= 1
-            i += 1
-        elif text[i] == "\\" and i + 1 < n:
-            i += 2
-        elif text[i] == "'":
-            j = text.find("'", i + 1)
-            i = i + 1 if j < 0 else j + 1
-        elif text[i] == '"':
-            i = _dquote_end(text, n, bodies, sub_close, i)
-        elif text[i] == "`" or text[i : i + 2] in ("$(", "<(", ">("):
-            i = _sub_body(text, n, bodies, sub_close, i)
-        else:
-            i += 1
-    return i
-
-
-def _find_body(
-    text: str,
-    n: int,
-    bodies: list[str],
-    sub_close: set[int],
-    j: int,
-    closer: str,
-    case_ok: bool = True,
-) -> int:
-    """The index of `closer` for the `$(` / backtick opened before `j`; nested quotes,
-    substitutions and a nested `( ... )` subshell inside are navigated (so the first plain `)`
-    is not taken for this body's close) but mark no newline. An escaped closer is not the end.
-    ``case_ok`` is False inside a `$((` arithmetic body, whose `case`/`esac` are arithmetic
-    tokens, not a shell case statement (B-forbidden-guard-multiline-quote-bypass critic: a
-    post-arithmetic `esac` must not swallow a later command)."""
-    k = j
-    while k < n:
-        if text[k] == closer:
-            return k
-        k = _skip_span(text, n, bodies, sub_close, k, j, closer, case_ok)
-    return k
-
-
-def _skip_span(
-    text: str,
-    n: int,
-    bodies: list[str],
-    sub_close: set[int],
-    k: int,
-    j: int,
-    closer: str,
-    case_ok: bool = True,
-) -> int:
-    """Index after the span that starts at `k` when it is data, not `closer`: a comment (its
-    `)` is text), a nested `( ... )` subshell, a `case` statement, a quote, an escape, a
-    `${...}` parameter expansion, or a nested substitution. A plain char is not a span (one
-    past it)."""
-    if _comment(text, k, j, sub_close):
-        k2 = text.find("\n", k)
-        return k2 if k2 >= 0 else n
-    c = text[k]
-    if closer == ")" and c == "(":
-        # a nested ( ... ) subshell: its plain `)` (and a `#` after it) is not this body's
-        # close, so skip to one past it (groq critic: `echo $( (echo hi) )#; git push`).
-        return _find_body(text, n, bodies, sub_close, k + 1, ")", case_ok) + 1
-    if case_ok and closer == ")" and _bare_word(text, n, k, "case") and _has_esac(text, n, k):
-        return _case_end(
-            text, n, k, bodies, sub_close
-        )  # a case's `)` separators end patterns, not this `$(` body
-    if c == "'":
-        k2 = text.find("'", k + 1)
-        return k + 1 if k2 < 0 else k2 + 1
-    if _ansi_at(text, n, k):
-        return _ansi_c_end(text, n, k)
-    if c == '"':
-        return _dquote_end(text, n, bodies, sub_close, k)
-    if c == "\\":  # an escaped closer (\) / \`) is not the end of the body
-        return k + 2 if k + 1 < n else k + 1
-    if text[k : k + 2] == "${":
-        return _param_end(
-            text, n, bodies, sub_close, k
-        )  # a `)` inside ${...} is not this body's close
-    if c == "`" or text[k : k + 2] in ("$(", "<(", ">("):
-        return _sub_body(text, n, bodies, sub_close, k)
-    return k + 1
-
-
-def _dquote_end(text: str, n: int, bodies: list[str], sub_close: set[int], j: int) -> int:
-    """The index after the `"` that opened at `j`, recursing into the `$(` / backtick bodies a
-    double-quoted span holds. `<(` / `>(` are NOT special inside double quotes: bash prints
-    them literally and runs no command, so they stay text
-    (B-forbidden-guard-multiline-quote-bypass critic #5, dquote process substitution)."""
-    k = j + 1
-    while k < n:
-        cc = text[k]
-        if cc == '"':
-            return k + 1
-        if cc == "\\":
-            k += 2 if k + 1 < n else 1
-        elif cc == "`" or (cc == "$" and k + 1 < n and text[k + 1] == "("):
-            k = _sub_body(text, n, bodies, sub_close, k)
-        else:
-            k += 1
-    return k
-
-
-def _sub_body(text: str, n: int, bodies: list[str], sub_close: set[int], k: int) -> int:
-    """Index just past the substitution that opened at `k`: a backtick (closer `` ` ``), a `$(` or
-    a `<(` / `>(` process substitution (closer `)`); its body is recorded (a nested
-    substitution's commands run as commands). A `$((` arithmetic expansion runs no commands,
-    but its closing `))` still keeps a following `#` literal, so its OUTER `)` is recorded."""
-    is_arith = text[k] == "$" and k + 2 < n and text[k + 1] == "(" and text[k + 2] == "("
-    closer = "`" if text[k] == "`" else ")"
-    start = k + 3 if is_arith else (k + 2 if text[k] != "`" else k + 1)
-    k2 = _find_body(text, n, bodies, sub_close, start, closer, case_ok=not is_arith)
-    if is_arith:
-        sub_close.add(k2 + 1)  # the outer `)` of `$((...))`: bash glues a following `#` to it
-        return k2 + 2
-    bodies.append(text[start:k2])
-    if closer == ")":
-        sub_close.add(k2)
-    return k2 + 1
 
 
 def _scan(text: str) -> tuple[list[str], list[str]]:
@@ -563,40 +285,7 @@ def _sh_c(head: list[str]) -> int:
     return -1
 
 
-#: Each wrapper's options that take their value as the next word (`sudo -u root`, `nice -n 5`);
-#: its other options (`sudo -n`, `time -p`, `xargs -t`) stand alone.
-_VALUED = {
-    "sudo": frozenset({"-u", "-g", "-C", "-p", "-h", "-r", "-t", "-U", "-D", "-R", "-T"}),
-    "doas": frozenset({"-u", "-C"}),
-    "nice": frozenset({"-n"}),
-    "env": frozenset({"-u", "-C", "-S"}),
-    "xargs": frozenset({"-n", "-I", "-L", "-P", "-s", "-a", "-d", "-E", "-l", "-i"}),
-    "timeout": frozenset({"-k", "-s", "--kill-after", "--signal"}),
-}
 _PYTHON = re.compile(r"(?:python|pypy)\d*(?:\.\d+)*[a-z]?\Z")
-_DURATION = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)[smhd]?")
-
-
-def _head(words: list[str]) -> list[str]:
-    """`words` from the command's own word on: wrappers, their options and values, and
-    VAR=x assignments dropped (`timeout 5 cmd` runs `cmd`)."""
-    i = 0
-    wrapper = ""
-    while i < len(words):
-        w = words[i]
-        if w in _WRAPPERS:
-            wrapper = w
-            i += 1
-        elif "=" in w and not w.startswith("-") and w.split("=")[0].isidentifier():
-            i += 1
-        elif wrapper and w.startswith("-"):
-            i += 2 if w in _VALUED.get(wrapper, ()) else 1
-        elif wrapper == "timeout" and _DURATION.fullmatch(w):
-            i += 1  # the duration is the wrapper's own word...
-            wrapper = "timeout-run"  # ...and only the one: the next word is the command
-        else:
-            break
-    return words[i:]
 
 
 def _python_module(head: list[str]) -> list[str]:
@@ -611,20 +300,6 @@ def _python_module(head: list[str]) -> list[str]:
             return [head[i][2:], *head[i + 1 :]]  # `-mddflow`
         i += 2 if head[i] in ("-W", "-X") else 1
     return head[i + 1 :] if i + 1 < len(head) and head[i] == "-m" else head
-
-
-def _args(head: list[str]) -> list[str]:
-    """The words after the command word; for git, after its subcommand too (kept as word 0)."""
-    if not head:
-        return []
-    cmd = head[0].rsplit("/", 1)[-1]
-    rest = head[1:]
-    if cmd != "git":
-        return rest
-    i = 0
-    while i < len(rest) and rest[i].startswith("-"):
-        i += 2 if rest[i] in _GIT_VALUED else 1
-    return rest[i:]
 
 
 def _word(entry: str, seen: str) -> bool:
@@ -701,38 +376,6 @@ def _inorder(want: list[str], seen: list[str]) -> bool:
     return True
 
 
-def is_primary(cwd: str | Path) -> bool:
-    """Whether `cwd` is in the primary checkout (not an item's worktree)."""
-    r = git.run(cwd or Path.cwd(), "rev-parse", "--git-dir", "--git-common-dir")
-    try:
-        git_dir, common = r.out.split("\n")[:2]
-    except ValueError:
-        return False
-    if not r.ok:
-        return False
-    return (Path(cwd) / git_dir).resolve() == (Path(cwd) / common).resolve()
-
-
-def _elsewhere(cmds: list[list[str]]) -> bool:
-    """Whether the command line may act on another checkout than the cwd's (`git -C dir`,
-    `--git-dir=...`, `GIT_DIR=... git`, `cd dir && ...`): then the cwd cannot say which one,
-    so it is judged as the primary. Only git's own options count, not `make -C`."""
-    for c in cmds:
-        if c[0] in ("cd", "pushd"):
-            return True
-        head = _head(c)
-        lead = c[: len(c) - len(head)]  # the assignments in front of the command word
-        if any(w.startswith(("GIT_DIR=", "GIT_WORK_TREE=")) for w in lead):
-            return True
-        if head and head[0].rsplit("/", 1)[-1] == "git":
-            for w in head[1:]:
-                if not w.startswith("-"):
-                    break  # the subcommand: git's own options are over
-                if w.startswith(("-C", "--git-dir", "--work-tree")):
-                    return True
-    return False
-
-
 def _lifted(env: dict[str, str]) -> tuple[bool, set[str]]:
     raw = env.get(ENV_ALLOW, "").strip()
     items = {s.strip() for s in raw.split(",") if s.strip()}
@@ -760,6 +403,50 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
     )
 
 
+def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+    """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`."""
+    if not words or words[0].rsplit("/", 1)[-1] != "kill":
+        return None
+    hit = GK.live_target(_args(words), cwd)
+    if hit is None:
+        return None
+    pid, m = hit
+    instead = (
+        f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a process you "
+        "started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all"
+    )
+    return Refusal(f"kill {pid}", " ".join(words)[:200], instead, True, gate_run=True)
+
+
+def _pytest_refusal(words: list[str]) -> Refusal | None:
+    """A pytest with no file, directory or node-id target (it runs the WHOLE suite,
+    Bb1af01a9a1): see `pytest_guard`. Not an `xargs -r` run, which starts nothing on empty input."""
+    if PG.xargs_guarded(words):
+        return None
+    head = _head(words)
+    for _ in range(4):  # `setsid nohup env X=1 uv run pytest`: peel each launcher in turn
+        inner = _head(PG.unwrap(head))
+        if inner == head:
+            break
+        head = inner
+    for h in (head, _python_module(head)):
+        if PG.is_pytest(h) and PG.whole_suite(h[1:]):
+            return Refusal("pytest", " ".join(words)[:200], PG.INSTEAD, True, whole_suite=True)
+    return None
+
+
+def _data_refusal(
+    words: list[str], cwd: str | Path, lifted: set[str] | None = None
+) -> Refusal | None:
+    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
+    run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`)."""
+    return (
+        _discard_refusal(words, cwd)
+        or _gate_kill_refusal(words, cwd)
+        or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
+    )
+
+
 def check(
     command: str,
     cfg: Config,
@@ -769,7 +456,7 @@ def check(
 ) -> Refusal | None:
     """The first forbidden command in `command`, or None. `cwd` decides `@primary` entries."""
     entries = [e for e in cfg.hooks.forbidden_commands if e.strip()]
-    if not entries or not command.strip():
+    if not command.strip():
         return None
     everything, lifted = _lifted(os.environ if env is None else env)
     if everything:
@@ -790,6 +477,8 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, " ".join(words)[:200], _instead(entry, words))
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted):
+            return r
     return None
 
 

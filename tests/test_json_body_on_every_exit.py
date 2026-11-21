@@ -138,6 +138,7 @@ def test_no_fallback_body_after_a_command_that_printed_text(repo):
         ("nosuchcommand",),  # the command word does not exist
         ("ci", "--item", "X"),  # a flag the command does not take
     ],
+    ids=("missing-required-arg", "missing-required-arg-complete", "nosuchcommand", "unknown-flag"),
 )
 def test_a_json_usage_error_still_answers_a_body(repo, argv):
     """B831b6afddc: a --json usage error exits 2 with usage on stderr and nothing on stdout,
@@ -146,7 +147,10 @@ def test_a_json_usage_error_still_answers_a_body(repo, argv):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "--json", *argv)
     assert code == 2, err
-    assert err.lstrip().startswith("usage:")
+    # An unknown command word is answered with the nearest-command hint first (UX-typo-first),
+    # not the usage block; every other usage error still prints the usage block.
+    first = "ddflow: 'nosuchcommand' is not a command" if argv == ("nosuchcommand",) else "usage:"
+    assert err.lstrip().startswith(first), err
     body = json.loads(out)  # raises on an empty body
     assert body == {"refusal": {"reason": "usage error", "outcome": "nothing", "exit": 2}}, body
 

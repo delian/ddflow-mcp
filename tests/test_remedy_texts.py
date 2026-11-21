@@ -272,13 +272,18 @@ def test_an_adopted_orphan_is_never_advised_for_removal_or_release(repo, cfg):
 @pytest.mark.parametrize("work", ["dirty", "unmerged"])
 @pytest.mark.parametrize("released", [False, True])
 def test_an_adopted_tree_with_work_is_framed_as_the_harness_tree(repo, cfg, work, released):
-    """Salvageable work in an adopted tree: inspect and salvage, yes -- but the advice
-    must say whose tree it is, and never suggest removing it."""
+    """Work in an adopted tree: never remove it, never suggest removing it, and say whose
+    tree it is. Uncommitted (dirty) work is salvage-first; committed-only work is a RESUME
+    (nothing to salvage -- the branch keeps the commits)."""
     rec = _adopted(repo, cfg, released=released, work=work)
-    assert "INSPECT FIRST" in rec.advice, rec.advice
     assert "adopted" in rec.advice and "harness" in rec.advice, rec.advice
     assert "remove" not in rec.advice and "safe to" not in rec.advice, rec.advice
-    assert ("`ddflow release T1 --note salvaged`" in rec.advice) is not released, rec.advice
+    if work == "dirty":
+        assert "INSPECT FIRST" in rec.advice, rec.advice
+        assert ("`ddflow release T1 --note salvaged`" in rec.advice) is not released, rec.advice
+    else:
+        assert "resume it" in rec.advice, rec.advice
+        assert "`ddflow release T1 --note salvaged`" not in rec.advice, rec.advice
     assert not _unresolved(rec.advice), rec.advice
 
 
@@ -437,3 +442,14 @@ def test_a_refused_registration_carries_the_entry_to_paste(repo):
     assert status == "refused", (status, message)
     assert not _unresolved(message), message
     assert json.dumps(comp.entry()) in message, message
+
+
+def test_the_suspended_zcode_note_names_a_resume_command_that_exists():
+    """ZC-suspend: the delta note of the suspended `glm` harness says so at its head and names
+    the one-line resume; that command is real (the advice scan above judges the same text)."""
+    from ddflow.surfaces.cli import build_parser
+
+    text = (PACKAGE / "templates/drivers/deltas/zcode-glm.md").read_text("utf-8")
+    assert text.split("\n\n", 2)[1].startswith("> **SUSPENDED")
+    assert "ddflow harness resume glm" in text
+    build_parser().parse_args(["harness", "resume", "glm"])

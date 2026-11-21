@@ -66,6 +66,31 @@ LOG_NO_NETWORK_FIELDS: frozenset[tuple[str, str]] = frozenset(
 )
 
 
+#: `(definition kind, field)` pairs whose text keeps its e-mail-shaped parts in the committed log:
+#: the e-mail pass is skipped for them and for nothing else (secrets, paths, hosts and names are
+#: still masked). Each carries WHY. The list is explicit on purpose: a later addition is a
+#: reviewed change to this table and to tests/test_log_redaction_exempt_fields.py, never a
+#: pattern. E-mail-shaped text in any other field or kind is masked as before.
+LOG_EXEMPT_DEF_FIELDS: Mapping[tuple[str, str], str] = {
+    ("constellation_member", "remote"): (
+        "a git remote (user@host:path) is the address a member is restored from; the e-mail pass "
+        "turned git@host into [REDACTED:email] and made the record unrestorable "
+        "(B4588f50270, D-constellation-remote-redaction-2026-11-14); the kind refuses a remote "
+        "with a credential or whitespace"
+    ),
+}
+
+
+def redact_def_fields(def_kind: str, fields: Mapping[str, object], redactor: Redactor) -> dict:
+    """The ``fields`` of a definition of ``def_kind`` redacted leaf by leaf, except that a field
+    in `LOG_EXEMPT_DEF_FIELDS` keeps its e-mail-shaped text (and only that)."""
+    out = {}
+    for k, v in fields.items():
+        keep = (def_kind, k) in LOG_EXEMPT_DEF_FIELDS
+        out[k] = _map_leaves(v, lambda s, keep=keep: redactor.text(s, keep_email=keep).text)
+    return out
+
+
 def redact_network(text: str) -> str:
     """`text` with only its private addresses and private host names marked: the pass a
     lookup field gets, since an id or a sha has neither and a URL or path may (Ba2df74d558)."""
@@ -115,7 +140,9 @@ def redact_event_data(
     text = LOG_TEXT_FIELDS.get(kind, ())
     out = {}
     for k, v in data.items():
-        if k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
+        if k == "fields" and kind.startswith("def.") and isinstance(v, Mapping):
+            out[k] = redact_def_fields(str(data.get("kind", "")), v, redactor)
+        elif k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
             if (kind, k) in LOG_NO_NETWORK_FIELDS:
                 out[k] = v
             else:

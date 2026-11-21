@@ -5,6 +5,7 @@ Split from tests/test_api_layer.py (rule r-small-files); helpers live in api_lay
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +22,32 @@ from api_layer_support import (
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import TOOLS
+
+#: How far apart the CLI's and the MCP call's readings of one clock age may be (seconds):
+#: they run one after the other, so a loaded host gives seconds, never minutes.
+MAX_AGE_SKEW_S = 60
+
+#: doctor's uncommitted-shard note: "... shard(s) not committed (agent-x (2s)): ...".
+_SHARD_AGE = re.compile(r"(shard\(s\) not committed \(\S+ \()(\d+)s\)")
+
+
+def _same_document(tool: str, cli_out: str, text: str) -> None:
+    """The CLI's and the MCP call's text are one document. `run_cli` strips nothing, so the
+    only permitted difference is the trailing newline and ONE clock reading, the shard age,
+    which the two calls read seconds apart: that phrase is masked and its two ages must
+    still be within `MAX_AGE_SKEW_S`, so a wrong age is still caught."""
+    ages = [[int(m.group(2)) for m in _SHARD_AGE.finditer(t)] for t in (cli_out, text)]
+    assert len(ages[0]) == len(ages[1]) and all(
+        abs(a - b) <= MAX_AGE_SKEW_S for a, b in zip(*ages, strict=True)
+    ), f"{tool}: shard ages {ages[0]} vs {ages[1]} differ by more than {MAX_AGE_SKEW_S}s"
+
+    def mask(doc: str) -> str:
+        return _SHARD_AGE.sub(r"\g<1>Ns)", doc.rstrip("\n"))
+
+    assert mask(text) == mask(cli_out), (
+        f"{tool}: the two surfaces render different documents\n"
+        f"CLI: {cli_out[:300]!r}\nMCP: {text[:300]!r}"
+    )
 
 
 @pytest.mark.parametrize("tool", sorted(MIGRATED_WIRE_SHAPES))
@@ -42,7 +69,11 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--phase", "P1", "--globs", "a.py")
-    run_cli(repo, "task", "add", "A", "--title", "A fixture", "--needs", "B")
+    # `task add --needs` refuses an unknown id (2ee73119e); --allow-unknown-needs names the
+    # not-yet-added B, so the second add seeds the edge back and the cycle exists.
+    run_cli(
+        repo, "task", "add", "A", "--title", "A fixture", "--needs", "B", "--allow-unknown-needs"
+    )
     run_cli(
         repo, "task", "add", "B", "--title", "B fixture", "--needs", "A"
     )  # a cycle, so findings exist
@@ -65,6 +96,21 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     # A rule with an explicit id, so the rule tools have a row to compare, not two empties.
     run_cli(
         repo, "rule", "add", "--id", "r-test", "--title", "Test rule", "--content", "test content"
+    )
+    # A lesson with an explicit id, so `ddflow_lesson_show` has a real lesson to return
+    # and the two surfaces compare a lesson, not two refusals.
+    run_cli(
+        repo,
+        "lesson",
+        "add",
+        "--id",
+        "L1",
+        "--title",
+        "pin the grammar",
+        "--why",
+        "a",
+        "--how",
+        "b",
     )
     # A fixed probe result for every companion, so neither surface shells out to detect
     # one. Each probe runs the real tool (npx, docker, ...) with a timeout, and two live
@@ -106,12 +152,9 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     text = reply["result"]["content"][0]["text"]
 
     if tool in TEXT_BODIED:
-        # Document against document. `run_cli` strips nothing, so the only permitted
-        # difference is the trailing newline `print` adds.
-        assert text.rstrip("\n") == cli_out.rstrip("\n"), (
-            f"{tool}: the two surfaces render different documents\n"
-            f"CLI: {cli_out[:300]!r}\nMCP: {text[:300]!r}"
-        )
+        # Document against document: the trailing newline `print` adds and one bounded clock
+        # reading (doctor's shard age) are the only permitted differences.
+        _same_document(tool, cli_out, text)
         assert text.strip(), f"{tool} returned an empty document"
         return
 
@@ -181,7 +224,11 @@ def test_a_migrated_tool_gives_both_surfaces_the_SAME_data(repo):
     from ddflow.surfaces.mcp import Server
 
     run_cli(repo, "init")
-    run_cli(repo, "task", "add", "A", "--title", "A fixture", "--needs", "B")
+    # `task add --needs` refuses an unknown id (2ee73119e); --allow-unknown-needs names the
+    # not-yet-added B, so the second add seeds the edge back and the cycle exists.
+    run_cli(
+        repo, "task", "add", "A", "--title", "A fixture", "--needs", "B", "--allow-unknown-needs"
+    )
     run_cli(
         repo, "task", "add", "B", "--title", "B fixture", "--needs", "A"
     )  # a real cycle, so findings exist
@@ -219,6 +266,10 @@ def test_a_migrated_tool_keeps_its_exit_contract(repo):
     run_cli(repo, "init")
     assert run_cli(repo, "loops")[0] == NOTHING
 
-    run_cli(repo, "task", "add", "A", "--title", "A fixture", "--needs", "B")
+    # `task add --needs` refuses an unknown id (2ee73119e); --allow-unknown-needs names the
+    # not-yet-added B, so the second add seeds the edge back and the cycle exists.
+    run_cli(
+        repo, "task", "add", "A", "--title", "A fixture", "--needs", "B", "--allow-unknown-needs"
+    )
     run_cli(repo, "task", "add", "B", "--title", "B fixture", "--needs", "A")
     assert run_cli(repo, "loops")[0] == FAIL

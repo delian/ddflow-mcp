@@ -17,7 +17,13 @@ from ddflow.surfaces.cli import main
 
 FOUND = [
     L.Recovery(
-        "T1", "agent-a", "expired_lease", worktree="/wt/T1", advice="inspect it", salvageable=True
+        "T1",
+        "agent-a",
+        "expired_lease",
+        worktree="/wt/T1",
+        advice="inspect it",
+        salvageable=True,
+        dirty_files=1,
     ),
     L.Recovery("T2", "agent-b", "orphan_worktree", advice="remove it", salvageable=False),
     L.Recovery("T3", "agent-c", "stale_running", advice="resume it"),

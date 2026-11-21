@@ -30,6 +30,16 @@ verb, a denied, withdrawn, expired, revoked or already spent approval is refused
 spends nothing. A successor agent may spend a predecessor's unspent approval: the digest binds the
 action, not the actor. Take one back with `ddflow approvals revoke ID` while it is unspent.
 
+Because spending is not bound to an identity, a lane whose `DDFLOW_AGENT` is unset or differs
+from the one that asked is not the reason an approval was refused. `ddflow approvals show ID`
+prints `requested by:` (the identity the request was filed under), and a refusal of an approval
+filed by another identity says `requested by X, presented as Y` and that the identity is not the
+cause. What IS identity-bound is the standing `pins_regenerate` rule: it answers only the agent
+holding exactly one live lease, so under any other identity it steps aside and a request for a
+person is filed; that refusal now says so and names the fix (`export DDFLOW_AGENT=<the agent
+holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what). Request
+dedupe and `approvals withdraw` are per requester too.
+
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
 approves nothing beyond what the Limits section says.
@@ -49,6 +59,9 @@ configuration, command reviewers and credentials, which need L4. With no signer,
 terminal-only, and over chat only if you opt in on this machine (`accept_chat_for_t3`, rated no
 stronger than L2; `forbid_chat_for_t3` in any layer turns it off for good). `ddflow approvals log`
 shows who asked, who answered, by which channel and level, what was spent and what looks wrong;
+`ddflow approvals why ID` names who or what approved one request (operator, standing window, policy
+rule, retry rule or none) with the evidence, marks standing-rule answers `automatic` (no person gave
+them) and flags an approval whose proof does not hold as an anomaly;
 `ddflow gate list --overrides` and `ddflow doctor` surface the same.
 
 ## Standing rules (off by default)
@@ -57,9 +70,40 @@ shows who asked, who answered, by which channel and level, what was spent and wh
 target), bounded by the standing window (`standing_window_s`, at most 24 hours, over
 `standing_verbs`), recorded as `policy:<rule>` and never as you, and reported in `approvals log` and
 `doctor`. They cover T2 only: a rule is never applied to a verb that needs more than L1.
+`pins_regenerate` is the one rule for a command, not a gate: an agent's `ddflow pins regenerate
+--only <recipe>` is approved once per recipe and work item, for the recipes in
+`policy_pin_recipes` only (default readme-knobs, default-toml, golden-snapshots, result-schemas: the
+generated files). It needs three things from you, in the machine-local layer
+(`.ddflow/local/config.toml`): `policy` listing `pins_regenerate`, `standing_verbs` listing
+`pins.regenerate` (it is not in the default list), and a recipe whose files all sit inside
+`[lease].shared_globs`. A recipe not on the list, a bare `pins regenerate` (every recipe), a recipe
+whose definition in the agent's tree differs from the primary checkout's, an agent that does not
+hold exactly one live work item, `--approval request` and a second use all ask you as before.
 `auto_approve_after_retries` answers the next filing after N refused ones and notifies you. Relayed
 consent (an agent's `--yes --reason "the operator said so"`) still works for a few operations until
 you list them in `require_approval`; each use is warned about.
+
+**A list in a lower layer REPLACES the list above it; it does not add to it.** A machine-local
+`policy = ["pins_regenerate"]` over a project file that lists four rules turns those four OFF.
+Name every rule you want, in the layer you set it, for example:
+
+```toml
+[approvals]
+policy = ["complete_unavailable", "claim_unavailable", "skip_after_unavailable", "accept_baseline_red", "pins_regenerate"]
+standing_verbs = ["complete.force", "claim.force", "gate.skip.failed_review", "approve.partial", "pins.regenerate"]
+```
+
+`standing_verbs` replaces its list the same way. An id no rule is registered for (`pins_regenerate`
+on a ddflow older than this one) is accepted by the config load and does nothing: no rule runs for it
+and nothing is refused or warned.
+
+Switch it on, once (a prompt to your agent, which runs these; as an agent it files a `config.set`
+approval for you): "let agents regenerate the generated pin files without asking me". That is
+`ddflow config --local --set approvals.policy '["pins_regenerate"]'` and
+`ddflow config --local --set approvals.standing_verbs '["complete.force","claim.force","gate.skip.failed_review","approve.partial","pins.regenerate"]'`
+(over MCP: `ddflow_configure` with the same key and value); change the list with
+`approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
+`doctor`. The rule has a standing window of its own (`standing_window_s`, opened by its first use and extended by each later one): its uses never open or extend the window of `complete.force` and the other rules, and the window choice in a chat answer is not offered for it.
 
 ## Limits, stated plainly
 

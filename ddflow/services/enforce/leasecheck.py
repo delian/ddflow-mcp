@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import glob
-import json
 import os
-import shlex
 import time
 from pathlib import Path
 
+from ...adapters import git as G
 from ...config import Config
-from ...core import clock
 from ...core.admission import new_file_globs
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.flow import env_chain
@@ -18,7 +15,6 @@ from ...core.globs import inside as path_in_glob
 from ...core.model import Lease, fold
 from ...core.outcome import FAIL, OK, Verdict
 from ...core.schedule import is_shared, shared_globs
-from ...infra import git as G
 from ...infra import proc as P
 from ...infra import worktree as W
 from ...infra.log import EventLog
@@ -29,7 +25,12 @@ from .. import leases
 from .. import pins_written as PW
 from .. import upgrade_written as UW
 from ..leaseclock import localize
-from .hooks import MAX_LISTED_PATHS
+from .leasecheck_messages import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _add_globs_arg,
+    _derived_identity_lines,
+    _lapsed_lines,
+    _uncovered_message,
+)
 from .staged import (
     _UNKNOWN_STAGED,
     _committing_tree,
@@ -38,6 +39,67 @@ from .staged import (
     staged_bytes,
     staged_paths,
 )
+
+_MERGE_FILE_TAIL_CHARS = 6  # git mkstemp writes exactly six ASCII random characters
+
+
+def _git_merge_temp(path: str) -> bool:
+    """``git merge``'s own transient working-directory temp file, not work.
+
+    A custom merge driver (`pinsregen`) makes git write the ancestor/ours/theirs
+    blobs as ``.merge_file_XXXXXX`` temp files in the tree it is merging in; a
+    concurrent ``git add -A`` stages them and then they vanish as git finishes,
+    leaving an 'AD' index entry no lease covers (B-merge-driver-temp-staged). Down
+    here it is refused as outside the lease, with a remedy to widen the globs to the
+    temp names -- widening nothing real. Git cleans these files up itself, so they
+    are never a commit the agent made and never belong to a lease.
+
+    The name alone is not enough: git's ``mkstemp`` turns the ``XXXXXX`` tail into
+    exactly six ASCII random characters, so the match is ``.merge_file_`` followed by six
+    alphanumerics, ASCII-only (``isascii``: ``isalnum`` alone would also match a real
+    Unicode name like ``.merge_file_\u03a9\u00e9\u00e9\u00e9\u00e9\u00e9``). A real
+    ``.merge_file_payload`` at the tree root does not match and is still refused outside
+    its lease (a broad prefix would wave it straight through).
+    """
+    name = path.rsplit("/", 1)[-1]
+    tail = name[len(".merge_file_") :]
+    return (
+        name.startswith(".merge_file_")
+        and len(tail) == _MERGE_FILE_TAIL_CHARS
+        and tail.isascii()
+        and tail.isalnum()
+    )
+
+
+def _not_work(path: str) -> bool:
+    """A staged path the lease check waves through: ddflow's own output, or git's
+    transient merge temp file. Keeping one predicate here (rather than a second
+    comprehension in `_check_lease`) holds `_check_lease` under the complexity
+    budget `tests/test_architecture_guards.py` ratchets."""
+    return any(path.startswith(prefix) for prefix in SELF_MANAGED) or _git_merge_temp(path)
+
+
+def _unstage_git_temp(repo: Path, staged: list[str]) -> list[str]:
+    """Unstage git's transient ``.merge_file_XXXXXX`` files before the commit.
+
+    Returns the temp paths whose ``git reset`` did not take. ``_not_work`` waves temp
+    files past the lease check, but a filter alone leaves the 'AD' entry staged and the
+    commit writes the transient blob into history -- the thing the bug says must not
+    happen. Git cleans the file up itself, so dropping the index entry speaks to nothing
+    the agent made and stages nothing of the agent's. A path that could not be dropped is
+    the one case that must NOT be waived: the caller keeps it in ``paths``, so the lease
+    check refuses it (fail-closed) instead of silently committing the transient blob.
+
+    ``git reset HEAD -- <path>``, not ``git rm --cached``: a tracked path that happens to
+    match (a real ``.merge_file_123456`` committed elsewhere) must be restored to its
+    ``HEAD`` version, not deleted from the index -- ``rm --cached`` would stage the file's
+    removal and let the commit delete a tracked file.
+    """
+    stuck: list[str] = []
+    for name in (p for p in staged if _git_merge_temp(p)):
+        if not G.run(_index_tree(repo), "reset", "HEAD", "--", name).ok:
+            stuck.append(name)
+    return stuck
 
 
 def _made_tree(repo: Path, lease: Lease) -> Path | None:
@@ -71,70 +133,6 @@ def _tree_bound(repo: Path, state, cfg: Config, here: Path | None, now: float) -
     held = [*state.active_leases(now, cfg.lease.grace_s).values()]
     held += state.expired_leases(now, cfg.lease.grace_s).values()
     return any(lz.worktree and W.load_path(repo, lz.worktree).resolve() == here for lz in held)
-
-
-def _lapsed_lines(
-    item_id: str, lease: Lease, now: float, me: str, *, allowed: bool = False
-) -> list[str]:
-    """What to say about a lapsed lease on this work: when it lapsed, and how to renew
-    it -- as its holder, since a heartbeat from the tree will not revive an expired one.
-
-    Matched by the tree alone (the holder is not the identity this hook resolved), the
-    committer is USUALLY the holder under a derived name, but may be someone `recover`
-    sent to take the abandoned work over. Both readings are offered rather than telling
-    a newcomer to resurrect a claim its holder abandoned.
-    """
-    idle = clock.fmt_age(now - lease.renewed_at, "min")
-    ago = clock.fmt_age(max(0, now - lease.renewed_at - lease.ttl_s), "min")
-    ttl = clock.fmt_age(lease.ttl_s, "min")
-    whose = "Your lease" if lease.holder == me else "The lease"
-    lines = [
-        f"{whose} on {item_id} (held by {lease.holder}) LAPSED {ago} ago: no",
-        f"heartbeat for {idle}, past its {ttl} TTL, and nobody has taken",
-        "it over.",
-    ]
-    if allowed:
-        return [
-            *lines,
-            f"Renew it so later commits are not on a lapse: ddflow --agent {lease.holder} heartbeat {item_id}",
-            "",
-        ]
-    if lease.holder == me:
-        lines += ["Renew it, then commit again:"]
-    else:
-        lines += [f"This is that item's tree. If you are {lease.holder}, renew it, then commit:"]
-    lines.append(f"    ddflow --agent {lease.holder} heartbeat {item_id}")
-    if lease.holder != me:
-        # The path `claim`'s own refusal names (`_claim_blocker`): a bare claim of an
-        # expired lease is refused, since a crashed agent's tree often holds finished
-        # work, and `--force` would also waive the dependency and overlap checks.
-        lines += [
-            f"If you are not {lease.holder}, the work was abandoned; take it over by:",
-            f"    ddflow recover --item {item_id}    # what its tree holds; salvage it",
-            f"    ddflow release {item_id} --note salvaged",
-            f"    ddflow claim {item_id}",
-        ]
-    return [*lines, ""]
-
-
-def _derived_identity_lines(me: str, held_by: dict[str, Lease]) -> list[str]:
-    """Nobody said who is committing, so the identity was derived from this tree -- and
-    "ANOTHER agent" may be the committer itself, working outside its item's tree under
-    a name it declared only to its claim (an MCP `as_agent`, a `--agent`). The hook
-    cannot tell (B9aeb141b9a); it says how the name was found and what the holder
-    should do, rather than blaming it for its own lease.
-    """
-    lines = [
-        f"Nothing declared who is committing, so this hook named you {me}, from this",
-        "tree. If you ARE one of the holders above, you are outside its item's tree:",
-    ]
-    for item_id, lease in held_by.items():
-        where = lease.worktree or "(no tree recorded)"
-        lines += [
-            f"  {lease.holder} on {item_id}: commit in {where},",
-            f"    or declare yourself:  DDFLOW_AGENT={lease.holder} git commit ...",
-        ]
-    return [*lines, ""]
 
 
 def _merged_in(tree: Path) -> str:
@@ -465,83 +463,6 @@ def _accepted_note(accepted: list, now: float, me: str) -> str:
     return "\n".join(lines).rstrip()
 
 
-def _add_globs_arg(paths: list[str]) -> str:
-    """The already-shell-quoted `--add-globs` VALUE for the advice: ONE JSON array,
-    each staged path `glob.escape`d, wrapped by `shlex.quote`. Every other notation
-    splits on commas (`globspec.parse`), so a staged path holding a comma would be
-    printed as a command that ADDS DIFFERENT globs; JSON keeps each path whole,
-    `glob.escape` keeps metacharacters literal (a staged `src/a[b].py` must not
-    become a class matching `src/ab.py`), and `shlex.quote` keeps the printed
-    command copy-runnable (rubber_duck/critic rounds on DX-hook-suggests-add-globs)."""
-    return shlex.quote(json.dumps([glob.escape(p) for p in paths]))
-
-
-def _uncovered_message(
-    cfg: Config,
-    state,
-    uncovered: list[str],
-    stolen: dict[str, str],
-    lapsed: list,
-    mine: list[str],
-    me: str,
-    now: float,
-    mode: str,
-    agent: str,
-) -> str:
-    """The refusal / warning text for staged paths no lease I hold covers."""
-    lines = [
-        f"ddflow: {len(uncovered)} staged path(s) are not covered by a lease you hold.",
-        "",
-    ]
-    for p in uncovered[:MAX_LISTED_PATHS]:
-        lines.append(f"  {p}" + (f"   <-- held by {stolen[p]}" if p in stolen else ""))
-    if len(uncovered) > MAX_LISTED_PATHS:
-        lines.append(f"  ... and {len(uncovered) - MAX_LISTED_PATHS} more")
-    lines.append("")
-    widen = _add_globs_arg(uncovered)
-    if stolen and all(v.endswith(f"({me})") for v in stolen.values()):
-        lines += [
-            f"These paths belong to another item YOU hold, bound to a tree of its own: "
-            f"commit them there, or widen THIS item's claim "
-            f"(`ddflow update <ID> --add-globs {widen}`).",
-            "",
-        ]
-    elif stolen:
-        lines += [
-            "STOP: paths marked above are leased by ANOTHER agent. Committing them races",
-            "that agent's work. Coordinate, or wait for the lease to be released.",
-            "",
-        ]
-        # `_load` writes the derived name back into cfg.agent.id; its source says so.
-        derived = not cfg.agent.id or cfg.sources.get("agent.id") == "derived"
-        if not agent and derived:
-            held_by = {
-                item_id: lease
-                for item_id, lease in state.active_leases(now, cfg.lease.grace_s).items()
-                if any(path_in_glob(p, g) for p in stolen for g in lease.globs)
-            }
-            lines += _derived_identity_lines(me, held_by)
-    for item_id, lease in lapsed:
-        lines += _lapsed_lines(item_id, lease, now, me)
-    held = ", ".join(mine) if mine else "(no live lease)"
-    if lapsed and not mine:
-        held = "nothing live (the lease above lapsed)"
-    lines += [
-        f"You hold: {held}",
-        "",
-        "Otherwise, claim the work or widen the claim you already hold:"
-        if lapsed
-        else "Fix by claiming the work, or by widening the claim you already hold:",
-        "    ddflow next                     # what may be started",
-        "    ddflow claim <ID>                # lease it and get a worktree",
-        f"    ddflow update <ID> --add-globs {widen}  # add THESE paths;"
-        " --globs would replace the list",
-        "",
-        f'Policy is [enforce].commit_without_lease = "{mode}" in .ddflow/config.toml.',
-    ]
-    return "\n".join(lines)
-
-
 def _with_contested(
     repo: Path, log, cfg, state, paths, uncovered, me, here, now, bound=False
 ) -> tuple[list[str], dict[str, str]]:
@@ -571,7 +492,8 @@ def _check_lease(repo: Path, cfg: Config, *, agent: str = "") -> Verdict:
         return (
             (0, _UNKNOWN_STAGED + "\n\n(warning only)") if mode == "warn" else (1, _UNKNOWN_STAGED)
         )
-    paths = [p for p in staged if not any(p.startswith(prefix) for prefix in SELF_MANAGED)]
+    stuck = set(_unstage_git_temp(repo, staged))
+    paths = [p for p in staged if p in stuck or not _not_work(p)]
     paths = _commit_scope(_index_tree(repo), paths, cfg, lease=True)
     if not paths:
         return Verdict(OK, "")

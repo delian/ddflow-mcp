@@ -66,6 +66,29 @@ KNOWN_UNREAD: dict[str, str] = {
     # proves the accessors do read them.
     "prices.limit": "read via PricesConfig.limit_of (self.limit); services/limit_routing has no production caller yet",
     "prices.reset": "read via PricesConfig.reset_of (self.reset); services/limit_routing has no production caller yet",
+    # Read via the EtaConfig handed to services/eta/data.build (a parameter the name-based
+    # scan cannot see): `build(facts, eta)` reads `eta.window_days` / `eta.min_samples`, and
+    # tests/test_eta_data.py proves both are live (test_gate_durations_respect_the_rolling_window,
+    # test_figures_under_min_samples_are_withheld_not_zero). data.build has no production caller
+    # yet -- the ETA-model / ETA-simulator / ETA-cli items consume the tables after this one.
+    "eta.window_days": "read via EtaConfig in services/eta/data.build(); no production caller yet (ETA-model/simulator items follow)",
+    "eta.min_samples": "read via EtaConfig in services/eta/data.build(); no production caller yet (ETA-model/simulator items follow)",
+    # The R-eta-prediction shipping bar (the item's falsifier), declared here so a stale model
+    # is demoted rather than trusted; read by the prediction item (not yet built).
+    "eta.coverage_bar": "the R-eta-prediction shipping bar; read by the prediction item (not yet built)",
+    # [regen] is declared config-only (RG-classes-config); each knob is read by the item named.
+    "regen.conflict_class": "read by RG-sync-class (the merge/sync conflict path); config-only until then",
+    "regen.recipe_classes": "read by RG-sync-class (per-recipe override of conflict_class); config-only until then",
+    "regen.stale_status": "read by RG-stale-generated-state (status/brief/digest); config-only until then",
+    "regen.main_red_exempt": "read by RG-stale-generated-state and RG-main-red-classify; config-only until then",
+    "regen.auto_commit": "read by RG-refresh-trigger (the merge-tail refresh); config-only until then",
+    "regen.data_only": "read by RG-diff-scope-verify (additions-only guard, operator 2026-11-16); config-only until then",
+    "regen.max_regens_per_day": "read by RG-refresh-trigger (daily cap); config-only until then",
+    "regen.max_regens_per_sha": "read by RG-refresh-trigger (per-sha cap); config-only until then",
+    "regen.max_diff_lines": "read by RG-diff-scope-verify (diff size cap); config-only until then",
+    # Read only by tests/test_default_toml.py::test_the_file_stays_under_the_size_limit — the
+    # size ratchet IS the check, so the packaged file's bound has no production reader.
+    "quality.default_toml_max_bytes": "read by tests/test_default_toml.py (the default.toml size ratchet); no production reader — the test is the check",
 }
 
 

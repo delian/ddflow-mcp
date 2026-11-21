@@ -14,7 +14,7 @@ import time
 from ...api import reporting as A
 from ...api import surf_reporting as R
 from ...views import output_caps as OC
-from ...views.markdown import addenda_lines, cap_held, may_hold_work
+from ...views.markdown import addenda_lines, cap_held, may_hold_work, needs_salvage
 from ...views.progress import status_tasks_note
 from ..context import FAIL, OK, REFUSED, Ctx
 from ..declared.setup import doctor_history_kwargs
@@ -97,14 +97,26 @@ def _yield_lines(r) -> list[str]:
     return ["", "Yield requested:", *(f"  [y] {t}" for t in r["yields"])]
 
 
+def _completed_lines(r) -> list[str]:
+    """The newest completions. The count is the whole queue's (`core.progress.totals`),
+    never the rows a cut list holds (B6341fe42ca); a bounded list says "last N of TOTAL"."""
+    if not r["done"]:
+        return []
+    want = r.get("completed_shown", 12)
+    rows = sorted(r["done"], key=lambda x: x.completed_at)
+    rows = rows[-want:] if want else rows
+    n = r["totals"].counts["done"]
+    out = [f"Completed (last {len(rows)} of {n}):" if len(rows) < n else "Completed:"]
+    for t in rows:
+        sha = f"  ({t.merged_sha[:8]})" if t.merged_sha else ""
+        out.append(f"  [x] {t.id:<12} {t.title}{sha}")
+    return out
+
+
 def _queue_lines(r) -> list[str]:
     """Completed, in flight, ready, blocked — the four lists a person scans for."""
     out: list[str] = []
-    if r["done"]:
-        out.append("Completed:")
-        for t in sorted(r["done"], key=lambda x: x.completed_at)[-12:]:
-            sha = f"  ({t.merged_sha[:8]})" if t.merged_sha else ""
-            out.append(f"  [x] {t.id:<12} {t.title}{sha}")
+    out += _completed_lines(r)
     if r["running"]:
         out.append("")
         out.append("In flight:")
@@ -211,10 +223,10 @@ def _status_body(d: dict, r: dict, by_tag_lines: tuple = ()) -> list[str]:
     return [
         f"# {r['repo']}",
         "",
-        f"{len(r['done'])}/{r['tasks']} tasks complete across {r['phases']} phase(s); "
+        f"{r['totals'].definition()} across {r['phases']} phase(s); "
         f"{r['hours']:.1f} agent-hours, {d['commits']} commit(s).",
         "",
-        status_tasks_note(),
+        status_tasks_note(r["totals"]),
         "",
         *_queue_lines(r),
         *_recorded_line(r),
@@ -282,8 +294,8 @@ def cmd_research_show(a, c: Ctx) -> int:
     return _show(a, c, only="research")
 
 
-def _show(a, c: Ctx, only: str = "") -> int:
-    out = A.show(c.repo, a.id, agent=c.requested_agent)
+def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, one branch per field
+    out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return FAIL
@@ -306,6 +318,11 @@ def _show(a, c: Ctx, only: str = "") -> int:
     print(f"{it.id} [{it.kind}] {it.title}\n  state {it.state}")
     if it.needs:
         print(f"  needs {', '.join(it.needs)}")
+    blocker = out.data["item"].get("blocker")
+    if blocker:
+        # Who works the unmet dep, not only the dep's state (Bc19d52bc58): `next` says why
+        # an item is blocked, so `show` says it too.
+        print(f"  blocker {blocker['detail']}")
     if it.globs:
         print(f"  globs {', '.join(it.globs)}")
     if it.lease:
@@ -374,6 +391,8 @@ def _bug_opening(b: dict) -> list[str]:
     if marks:
         lines.append(f"  {'; '.join(marks)}")
     lines.append(f"  {found}")
+    if b.get("tags"):
+        lines.append(f"  tags {', '.join(b['tags'])}")
     if b.get("upstream_sent_at"):
         where = b.get("upstream_url") or b.get("upstream_delivery") or "upstream"
         lines.append(f"  reported upstream {b['upstream_sent_at']}: {where}")
@@ -444,7 +463,7 @@ def render_recover(out, a) -> str:
     may = out.data.get("salvageable", len(salvageable))
     lines = [f"{total} recoverable situation(s); {may} may contain work:\n"]
     for r in found:
-        flag = "!! " if may_hold_work(r) else "   "
+        flag = "!! " if needs_salvage(r) else "   "
         lines.append(f"{flag}{r.item}  [{r.kind}]  was: {r.holder}")
         if r.worktree:
             lines.append(f"     worktree {r.worktree}")

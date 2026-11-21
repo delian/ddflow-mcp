@@ -38,7 +38,9 @@ def _blow(log: EventLog, n: int = 14) -> None:
         log.append(
             "lesson.recorded",
             f"L{i}",
-            {"title": f"lesson {i}", "rule": "rule " + ("x" * 400)},
+            # named after the task and its file, so the brief ranks them as bearing on it:
+            # an unrelated lesson is no longer listed, and so would never need cutting
+            {"title": f"T9 lesson {i}", "rule": "T9 src/T9.py rule " + ("x" * 400)},
         )
 
 

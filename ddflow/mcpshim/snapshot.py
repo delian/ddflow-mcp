@@ -52,6 +52,10 @@ def _field_problems(data: dict[str, Any]) -> list[str]:
             out.append(f"{key} must be a list")
     if not isinstance(data.get("capabilities"), dict):
         out.append("capabilities must be an object")
+    if "client" in data and not isinstance(data["client"], str):
+        out.append("client must be a string")
+    if "limits" in data and not isinstance(data["limits"], dict):
+        out.append("limits must be an object")
     info = data.get("server_info")
     if not isinstance(info, dict) or not isinstance(info.get("name"), str):
         out.append("server_info must be an object with a name")
