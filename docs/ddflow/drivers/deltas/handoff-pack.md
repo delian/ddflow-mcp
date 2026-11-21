@@ -26,7 +26,7 @@ at launch: `ddflow lanes directive <lane> --item ID --text-file prompt.txt [--ag
 (default 4000; a cut says so), linked to the lane's item and lease. RESUME then prints, for each stopped
 lane with a directive, the item, worktree, branch, lease time left, harness agent id, brief path, the whole
 directive (fenced data) and `DDFLOW_AGENT=<lane> ddflow lanes brief <lane>`, the command that resumes it
-under the SAME identity. A lane with no recorded directive keeps the generic row. A coordinator records
+under the SAME identity. A lane with no recorded directive gets the same row without the directive lines (its command still names the identity: `DDFLOW_AGENT=<lane> ddflow lanes brief <lane>`). A coordinator records
 every launch (see the lead habits in `implement-phase.md`).
 
 Trust: every free text (directive, report, preference, prompt) is redacted again, cut at
