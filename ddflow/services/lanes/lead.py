@@ -43,10 +43,22 @@ def eta(item: Item | None, state: State) -> str:
     return "ETA: last open item on the critical path"
 
 
-def summary(ledger: Sequence[Lane], state: State, now: float) -> str:
-    """The lead's rollup: the ledger table, then every lane's honest ETA where one exists."""
-    lines = [render_ledger(ledger, now)]
-    for lane in ledger:
+def summary(
+    shown: Sequence[Lane],
+    state: State,
+    now: float,
+    footer: str = "",
+    eta_over: Sequence[Lane] | None = None,
+) -> str:
+    """The lead's rollup: the lane table (``shown``), then every lane's honest ETA.
+
+    ``shown`` is the capped table (roster.shown + footer); ``eta_over`` is the pool lead
+    SELECTION reads -- the full ledger, so a lane that should lead but ranks past
+    [output].max_rows is still considered (the cap is a display limit, not a selection one).
+    """
+    pool = shown if eta_over is None else eta_over
+    lines = [render_ledger(shown, now, footer)]
+    for lane in pool:
         estimate = eta(state.items.get(lane.item), state)
         if estimate:
             lines.append(f"  {safe(lane.name)}: {estimate}")

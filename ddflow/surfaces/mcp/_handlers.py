@@ -8,6 +8,7 @@ Every JSON-RPC method handler (`tools/list`, `tools/call`, `resources/*`, `promp
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,10 +17,12 @@ from typing import Any, ClassVar
 from ddflow.core import agentname as AN
 from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 
+from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
+from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
 from .. import registry as _REGISTRY
 from ..mcp_heartbeat import heartbeat
@@ -80,17 +83,55 @@ class _Handlers:
         params = msg.get("params") or {}
         want = params.get("protocolVersion", "")
         self.protocol = protocol.legacy_version(want)
-        ci = params.get("clientInfo")
-        self.client_info = dict(ci) if isinstance(ci, dict) else {}
+        self._learn_client(msg)
+        return _ok(
+            msg.get("id"),
+            protocol.initialize_result(self.protocol, self._handshake_text()),
+        )
+
+    def _learn_client(self, msg: dict[str, Any]) -> None:
+        """Take the client's name and capabilities from `msg` (`initialize`, or the `_meta` of
+        a modern request), record them once, and settle an `auto` tier by the name."""
+        info, caps = protocol.client_of(msg)
+        if self._client_learned and (
+            not info or (info, caps) == (self.client_info, self.client_caps)
+        ):
+            return
+        self.client_info, self.client_caps = info, caps
+        self._client_learned = True
+        # a label for lifecycle detection: a file or lock trouble never fails a handshake
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, LookupError):
+            _surf().record_client(self.repo, info, caps)
         if self._tier_auto:
             budget, limits = _surf().profile_inputs(self.repo, self.client_info)
             self.tier = _PROFILES.settle(
                 _PROFILES.AUTO, str(self.client_info.get("name", "")), budget=budget, limits=limits
             )
-        return _ok(
-            msg.get("id"),
-            protocol.initialize_result(self.protocol, self._handshake_text()),
-        )
+
+    def offers(self, capability: str) -> bool:
+        """Did the client declare `capability` (roots, elicitation, sampling)?"""
+        return capability in self.client_caps
+
+    def can_elicit(self) -> bool:
+        return protocol.elicits(self.client_caps)
+
+    def ask_operator(self, method: str, params: dict[str, Any], question: str):
+        """An elicitation asking the operator `question`, as the `InputRequiredResult` answering
+        a modern `method` request, where the client offers elicitation; None where it does not
+        (a legacy connection, or a client without it): the caller then says the question in its
+        reply text, the instruction-text fallback."""
+        meta = params.get("_meta")
+        if not (isinstance(meta, dict) and protocol.META_VERSION in meta and self.can_elicit()):
+            return None
+        ask = {
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "message": question,
+                "requestedSchema": {"type": "object", "properties": {}},
+            },
+        }
+        return protocol.input_required(method, params, {"operator": ask})
 
     def _m_silent(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
         """`notifications/initialized` and `notifications/cancelled`: nothing is answered."""
@@ -100,7 +141,7 @@ class _Handlers:
         return _ok(msg.get("id"), {})
 
     def _m_tools_list(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
-        advertised = tier_tools(self.tier)
+        advertised = tier_tools(self.tier, self.rare)
         tools = [
             {
                 "name": n,
@@ -112,7 +153,9 @@ class _Handlers:
             if n in advertised
         ]
         if self.tier in _PROFILES.PROFILES:  # the family tools are not in `TOOLS`
-            tools = sorted((*tools, *_PROFILES.family_entries(self.tier)), key=lambda t: t["name"])
+            tools = sorted(
+                (*tools, *_PROFILES.family_entries(self.tier, self.rare)), key=lambda t: t["name"]
+            )
         return _ok(msg.get("id"), {"tools": tools})
 
     def _resolve(self, asked: str, args: dict[str, Any]):
@@ -141,10 +184,7 @@ class _Handlers:
         mid = msg.get("id")
         params = msg.get("params") or {}
         args = params.get("arguments") or {}
-        allow_older: Any = None
-        if ALLOW_OLDER in args:
-            args = dict(args)
-            allow_older = args.pop(ALLOW_OLDER)
+        args, allow_older = self._split_allow_older(args)
         routed, name, spec, args, used, clash = self._resolve(params.get("name", ""), args)
         if isinstance(routed, str):
             return _ok(mid, _text(routed, error=True))
@@ -159,9 +199,9 @@ class _Handlers:
             return _ok(mid, _text(problem, error=True))
         # An argument kept only for callers of an older release: dropped here, so no api
         # lambda sees it, and said once in the reply (`deprecation_note`).
-        retired = {n: why for n, why in (spec.get("deprecated") or {}).items() if n in args}
-        if retired:
-            args = {k: v for k, v in args.items() if k not in retired}
+        args, retired = self._split_retired(spec, args)
+        task_mode = _TASKS.mode_of(self, msg) if modern else ""
+        args = _TASKS.mark_args(task_mode, args)
         # The per-call identity, stripped BEFORE the tool sees its arguments so no
         # api lambda has to know it exists. Validated with the same rule as a
         # declaration: it becomes a log shard filename either way.
@@ -180,17 +220,20 @@ class _Handlers:
         # scraping stdout, and no swapping process-global streams -- which is what
         # made the string path non-reentrant. `api` is where a protocol adapter
         # belongs: above the domain, beside the other surface, not THROUGH it.
+        if task_mode == "worker":
+            return _TASKS.create_worker(self, msg, agent)
         if spec.get("identify") and modern:
             return _ok(mid, _text(_modern_identify_note(agent)))
         if spec.get("identify"):
             return _ok(mid, self._identify(args))
         if "api" in spec:
-            return self._call_api(
+            reply = self._call_api(
                 mid,
                 _Call(
                     name, spec, args, agent, per_call, params, modern, allow_older, retired, used
                 ),
             )
+            return _TASKS.job_reply(self, reply, agent) if task_mode == "job" else reply
         # No argv fallback. Every tool declares `api`, `ARGV_TOOLS_CEILING` is 0, and
         # `test_every_tool_has_exactly_one_dispatch_mechanism` requires exactly one
         # mechanism per tool — so a tool arriving here has NO dispatch, which is a
@@ -204,6 +247,20 @@ class _Handlers:
                 error=True,
             ),
         )
+
+    @staticmethod
+    def _split_allow_older(args: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        """The arguments without `allow_older_version`, and its value (None when not given)."""
+        if ALLOW_OLDER not in args:
+            return args, None
+        rest = dict(args)
+        return rest, rest.pop(ALLOW_OLDER)
+
+    @staticmethod
+    def _split_retired(spec: dict[str, Any], args: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        """The arguments without those kept only for older callers, and which were given."""
+        retired = {n: why for n, why in (spec.get("deprecated") or {}).items() if n in args}
+        return {k: v for k, v in args.items() if k not in retired}, retired
 
     def _first_call_note(self, tool: str, agent: str) -> str:
         """The session start, once, on the first call of this connection (api.firstcall).
@@ -341,7 +398,11 @@ class _Handlers:
             structured=self._structured(call.modern)
             and "outputSchema" in _result_declaration(name, spec),
             hint=(
-                (lambda body: _NEXT.hints(name, args, body, self.tier, limit=self._next_limit))
+                (
+                    lambda body: _NEXT.hints(
+                        name, args, body, self.tier, limit=self._next_limit, rare=self.rare
+                    )
+                )
                 if self._next_limit
                 else None
             ),
@@ -349,7 +410,7 @@ class _Handlers:
         # The footer goes on LAST, after the reason block, so it never comes between
         # a caller and the answer it asked for — `content[0]` is still the body and
         # `jtool`-style consumers are untouched.
-        if name == "ddflow_help" and (tiered := tier_note(self.tier)):
+        if name == "ddflow_help" and (tiered := tier_note(self.tier, rare=self.rare)):
             out["content"].append({"type": "text", "text": tiered})
         if call.retired:
             out["content"].append({"type": "text", "text": deprecation_note(name, call.retired)})
@@ -442,6 +503,29 @@ class _Handlers:
             },
         )
 
+    def _task_method(self, msg: dict[str, Any], modern: bool, fn: Any) -> dict[str, Any]:
+        """`tasks/get|update|cancel`: only for a client that declared the extension on this
+        request, with `[mcp].tasks = auto`; for any other it is a method that does not exist."""
+        mid = msg.get("id")
+        if not (modern and _TASKS.declared(msg) and _TASKS.enabled(self.repo)):
+            return _err(mid, -32601, f"method not found: {msg.get('method')}")
+        params = msg.get("params")
+        task_id = params.get("taskId") if isinstance(params, dict) else None
+        agent = self._caller(params if isinstance(params, dict) else {}, {}, modern)[0]
+        try:
+            return _ok(mid, fn(self.repo, task_id, agent))
+        except ValueError as exc:
+            return _err(mid, protocol.INVALID_PARAMS, str(exc))
+
+    def _m_tasks_get(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
+        return self._task_method(msg, modern, _TASKS.get)
+
+    def _m_tasks_update(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
+        return self._task_method(msg, modern, _TASKS.update)
+
+    def _m_tasks_cancel(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
+        return self._task_method(msg, modern, _TASKS.cancel)
+
     #: Method name -> handler: what `_dispatch` looks a message up in.
     _METHODS: ClassVar[dict[str, Callable[..., dict[str, Any] | None]]] = {
         "initialize": _m_initialize,
@@ -454,4 +538,7 @@ class _Handlers:
         "resources/read": _m_resources_read,
         "prompts/list": _m_prompts_list,
         "prompts/get": _m_prompts_get,
+        MCP.TASKS_GET: _m_tasks_get,
+        MCP.TASKS_UPDATE: _m_tasks_update,
+        MCP.TASKS_CANCEL: _m_tasks_cancel,
     }

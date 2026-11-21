@@ -44,10 +44,10 @@ source of truth; everything else is derived.
 
 **Start every session with `ddflow_brief`** (MCP) or `ddflow brief` (shell). It
 returns work left from a crash, what is ready, why the rest is blocked, and
-past lessons — it replaces reading this project's lesson and rule files.
+past lessons — replacing this project's lesson and rule files.
 
-**Claim before you edit.** `ddflow_claim` leases the item and gives you an isolated
-git worktree. An unclaimed edit can be destroyed by a parallel agent.
+**Claim before you edit.** `ddflow_claim` leases the item in an isolated
+worktree. An unclaimed edit can be destroyed by a parallel agent.
 
 **Pre-file triage.** Before adding a task or bug: check for a duplicate or
 closable overlap, check what is planned, reuse core modules and prior research,
@@ -56,7 +56,7 @@ one if none fits) with `--needs` and `no-deps` when it has no prerequisite. A
 bug's phase and `--needs` go on its fix task.
 
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
-and satisfy each gate → `ddflow_merge` → `ddflow_complete`.
+and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `ddflow stop`.
 
 **Four rules are enforced, not requested:**
 

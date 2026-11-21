@@ -10,6 +10,9 @@ WAIT_GLOB = "waiting-on-glob"
 WAIT_DEP = "waiting-on-dep"
 STOPPED_DONE = "stopped (done)"
 STOPPED_ENDED = "stopped (session ended, item unfinished)"
+#: A free lane with no event for `[lanes].ghost_after_s`: history, not a lane. Left out of the
+#: default table (counted in its footer) and never offered work or a resume.
+GONE = "gone"
 #: The lease lapsed and the log does not say why: never "context exhausted" or "crash".
 STOPPED_UNKNOWN = "stopped (reason unknown)"
 

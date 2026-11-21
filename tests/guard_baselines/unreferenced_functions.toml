@@ -82,6 +82,21 @@ baseline = 0
 # The moved volatile status renderer (B-mcp-instructions-volatile-prefix): the brief
 # renderer calls it; tests/test_mcp_instructions.py and tests/test_handshake_recoverable.py pin it.
  "ddflow/services/brief_volatile.py:volatile_lines" = "B-mcp-instructions-volatile-prefix"
-# The baseline store's gate-facing entry (GM-baseline-store): ci and unit_tests read the base
-# through it once GM-baseline-wire switches them from the clean-worktree run; tests/test_baseline_store.py pins it.
-"ddflow/services/baseline_store.py:baseline_for_cfg" = "GM-baseline-wire"
+# The farthest-first reviewer picker, delivered and tested by DX-reviewer-independence-picker but
+# NOT wired into run.py dispatch: run.py keeps _order_cross_family_first (tier, then priority),
+# because replacing its within-family priority with the picker's distance ordering is a live
+# dispatch change deferred past this item (bug B19066e802f pins priority within a tier). The
+# callers that land it are the "_prefer_independent ordering" half of this item's plan note.
+"ddflow/api/review/tier.py:prefer_independent" = "DX-picker-dispatch"
+# Pinned by tests/test_event_kind_discovery.py; core.model.HANDLERS still splats each handler
+# module by hand instead of calling it.
+"ddflow/core/events.py:discover_handlers" = "ARCH-handlers-discovery-wiring"
+# The safeguard record kind's door checks (P-safeguards.model): the enforcing doors call them.
+"ddflow/core/safeguards.py:trigger_event" = "P-safeguards.enforce"
+"ddflow/core/safeguards.py:active_on" = "P-safeguards.enforce"
+# CO-wake-events built the subscription fire; the event write path does not call it yet.
+"ddflow/services/wake/events.py:fire_on_event" = "CO-wake-fire-wiring"
+# B-rc-changes built the operator line; no door calls it yet (only tests/test_changefeed.py).
+"ddflow/services/hookdoors.py:operator_line" = "RC-operator-line-wiring"
+# The reader's last-look writer that `ddflow sync-check` keeps its mark with.
+"ddflow/services/seen.py:set_extra" = "B-mu-sync-check"

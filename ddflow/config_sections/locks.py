@@ -41,6 +41,19 @@ class LocksConfig:
             "a write to a file another agent's lease covers is refused, not logged",
         ),
     )
+    acquire: str = knob(
+        "declared",
+        doc="How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-acquire): 'declared' (today) acquires the whole declaring globs as exclusive leases at claim and refuses on prefix overlap; 'lazy' records the globs as ADVISORY intent only and the pre-edit hook acquires a lease on the EXACT files at first write, when the file is free (shared and new-file globs stay exempt), queuing or refusing with the holder named when not. The exact files are released when the item merges or the lease lapses. Change it for the project (`ddflow config locks.acquire ...`), for this machine (add --local), per run (DDFLOW_LOCKS_ACQUIRE), or over MCP with `ddflow_configure`; an organisation locks it in its shared config.",
+        choices=("declared", "lazy"),
+        strictest=(
+            "declared",
+            "a claim takes its declared globs as exclusive leases (lazy releases them early)",
+        ),
+    )
+    hot_files: list[str] = knob(
+        factory=list,
+        doc="Whole-directory leases over these globs are prone to stall many waiters at once (a hot file measured by lease-wait, LK-measure). A claim whose declared glob is a directory over one warns and proposes the file-level alternative; a claim whose glob covers every hot file is warned with the list of hot files it would hold. Populated by `LK-measure`; empty means no hot-file advice. Change it for the project (`ddflow config locks.hot_files ...`), for this machine (add --local), per run (DDFLOW_LOCKS_HOT_FILES), or over MCP with `ddflow_configure`; an organisation locks it in its shared config.",
+    )
     undeclared_write: str = knob(
         "warn",
         doc="What `gate status`, `brief` and `complete` do about a task whose diff has files in none of its lease globs (measured: 45% of the files tasks touch are undeclared, so parallel agents cannot see the overlap). 'warn' names them and the exact call that declares them (`ddflow update <id> --globs ...`, MCP `ddflow_task action=update`), 'block' makes `complete` refuse until they are declared, 'off' disables. When git cannot say what the task changed the check could not run: a warning, never a block and never a pass. Change it for the project (`ddflow config locks.undeclared_write ...`), for this machine (add --local), per run (DDFLOW_LOCKS_UNDECLARED_WRITE), or over MCP with `ddflow_configure`.",

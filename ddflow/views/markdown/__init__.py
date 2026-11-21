@@ -67,6 +67,7 @@ _SUBMODULE_OF = {
     "_UNMEASURED": "report",
     "addenda_lines": "report",
     "may_hold_work": "report",
+    "needs_salvage": "report",
     "new_reports_block": "report",
     "new_reports_line": "report",
     "recovery_band": "report",

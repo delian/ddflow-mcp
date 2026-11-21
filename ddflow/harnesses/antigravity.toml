@@ -51,3 +51,75 @@ sources = ["https://antigravity.google/docs/hooks"]
 record = "R-hx-antigravity"
 unverified = ["MCP instructions", "worktree dir", "exit code 2"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "spawn of a concurrent session with a role and an initial prompt"
+"native.blocking" = "unknown"
+"native.background" = "yes"
+"native.steer" = "yes"
+"native.resume" = "yes"
+"native.abort" = "yes"
+"native.result" = "sent to the parent when it finishes; the subagent then goes idle"
+"native.depth" = "10"
+"native.isolation" = "App: inherit, branch (isolated worktree) or share; CLI not documented"
+
+[facts."spawn.native.tool"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "call name not read"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page says subagents run asynchronously but not whether the invoking call waits"
+
+[facts."spawn.native.background"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents run asynchronously in the background; a parent can start several"
+
+[facts."spawn.native.steer"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the parent or the user can message a subagent; in the CLI start a prompt with @name"
+
+[facts."spawn.native.resume"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "an idle subagent wakes on a message with its context; a killed one cannot be re-awoken"
+
+[facts."spawn.native.abort"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "Stop Subagent in the panel, k in the CLI, or the parent terminates it"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.depth"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "strictly enforced nesting limit"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://antigravity.google/docs/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"

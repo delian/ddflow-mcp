@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""MCP protocol checks with external tooling, no LLM (B-ac-mcp-tests; R-agent-compat).
+
+    scripts/ci/mcp-conformance probe [--json] [--fetch]
+    scripts/ci/mcp-conformance run   [--json] [--fetch]
+
+`run` drives the MCP inspector CLI (`npx @modelcontextprotocol/inspector --cli ... --format json`),
+one process per assertion, against ddflow's stdio server (tests/compat/mcp/serve): tools/list is
+name-ordered and unique, a read-only tool answers, an unknown tool is a tool error (inspector exit
+5), resources/list and prompts/list answer. It reports one row per tool:
+
+    {"inspector": {"outcome": passed|failed|unavailable, ...}, "conformance": {...}}
+
+The official conformance runner (`@modelcontextprotocol/conformance server`) tests a server BY URL
+only, and ddflow has no HTTP transport yet (B-mcp-http-transport), so that row is `unavailable`.
+Per-revision protocol assertions over stdio need no node and live in tests/compat/mcp/.
+
+Packages are used only if already installed (`npx --no-install`); `--fetch` lets npx download them
+(the ci job). Exit 0 = every row passed or unavailable-by-design with the inspector passed,
+1 = a check failed, 2 = nothing ran (node/npx/inspector missing): `unavailable` is never a pass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVE = ROOT / "tests" / "compat" / "mcp" / "serve"
+#: Pinned so a new inspector release cannot change a ci verdict unseen.
+INSPECTOR = "@modelcontextprotocol/inspector@2.15.0"
+READ_ONLY_TOOL = "ddflow_help"
+TOOL_ERROR_EXIT = 5  # the inspector CLI's exit code for isError / tool not found
+TIMEOUT_S = 120
+
+CONFORMANCE_REASON = (
+    "the conformance runner tests a server by URL only (no stdio server mode) and ddflow has no "
+    "HTTP transport yet (B-mcp-http-transport)"
+)
+
+
+def _npx_base(fetch: bool) -> list[str] | None:
+    if not (shutil.which("node") and shutil.which("npx")):
+        return None
+    return ["npx", "--yes" if fetch else "--no-install", INSPECTOR]
+
+
+def _inspect(base: list[str], env: dict, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [*base, "--cli", str(SERVE), *args, "--format", "json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=TIMEOUT_S,
+    )
+
+
+def _missing_package(cp: subprocess.CompletedProcess) -> bool:
+    err = (cp.stderr or "").lower()
+    return cp.returncode != 0 and ("missing packages" in err or "npx canceled" in err)
+
+
+def _result(cp: subprocess.CompletedProcess) -> dict | None:
+    try:
+        return json.loads(cp.stdout)["result"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _checks(base: list[str], env: dict) -> dict:
+    failures: list[str] = []
+    first = _inspect(base, env, "--method", "tools/list")
+    if _missing_package(first):
+        return {"outcome": "unavailable", "reason": f"{INSPECTOR} is not installed (use --fetch)"}
+    res = _result(first)
+    tools = [t.get("name") for t in (res or {}).get("tools", [])]
+    if first.returncode != 0 or not tools:
+        failures.append(f"tools/list: exit {first.returncode}, {len(tools)} tool(s)")
+    else:
+        if tools != sorted(tools):
+            failures.append("tools/list is not name-ordered")
+        if len(tools) != len(set(tools)):
+            failures.append("tools/list repeats a name")
+        if READ_ONLY_TOOL not in tools:
+            failures.append(f"tools/list lacks {READ_ONLY_TOOL}")
+    ok = _inspect(base, env, "--method", "tools/call", "--tool-name", READ_ONLY_TOOL)
+    if ok.returncode != 0 or _result(ok) is None:
+        failures.append(f"{READ_ONLY_TOOL} call: exit {ok.returncode}")
+    bad = _inspect(base, env, "--method", "tools/call", "--tool-name", "ddflow_no_such_tool")
+    if bad.returncode != TOOL_ERROR_EXIT:
+        failures.append(
+            f"an unknown tool exited {bad.returncode}, not the tool-error code {TOOL_ERROR_EXIT}"
+        )
+    for method in ("resources/list", "prompts/list"):
+        cp = _inspect(base, env, "--method", method)
+        if cp.returncode != 0 or _result(cp) is None:
+            failures.append(f"{method}: exit {cp.returncode}")
+    if failures:
+        return {"outcome": "failed", "failures": failures}
+    return {"outcome": "passed", "tools": len(tools)}
+
+
+def run(fetch: bool) -> dict:
+    rows = {"conformance": {"outcome": "unavailable", "reason": CONFORMANCE_REASON}}
+    base = _npx_base(fetch)
+    if base is None:
+        rows["inspector"] = {"outcome": "unavailable", "reason": "node/npx not installed"}
+        return {"inspector": rows["inspector"], "conformance": rows["conformance"]}
+    with tempfile.TemporaryDirectory(prefix="mcp-conformance-") as tmp:
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        env = {
+            **os.environ,
+            "DDFLOW_MCP_REPO": tmp,
+            "DDFLOW_MCP_PYTHON": sys.executable,
+            "PYTHONPATH": str(ROOT),
+            "DDFLOW_AGENT": "mcp-conformance",
+        }
+        rows["inspector"] = _checks(base, env)
+    return {"inspector": rows["inspector"], "conformance": rows["conformance"]}
+
+
+def probe(fetch: bool) -> dict:
+    base = _npx_base(fetch)
+    out = {"node": bool(shutil.which("node")), "npx": bool(shutil.which("npx")), "inspector": False}
+    if base:
+        cp = subprocess.run([*base, "--help"], capture_output=True, text=True, timeout=TIMEOUT_S)
+        out["inspector"] = cp.returncode == 0
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("verb", choices=("probe", "run"))
+    ap.add_argument("--json", action="store_true", help="print JSON (the default for run)")
+    ap.add_argument("--fetch", action="store_true", help="let npx download the packages")
+    a = ap.parse_args(argv)
+    if a.verb == "probe":
+        out = probe(a.fetch)
+        print(json.dumps(out))
+        return 0 if out["inspector"] else 2
+    rows = run(a.fetch)
+    print(json.dumps(rows, indent=None if a.json else 2))
+    outcomes = rows["inspector"]["outcome"]
+    return {"passed": 0, "failed": 1}.get(outcomes, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

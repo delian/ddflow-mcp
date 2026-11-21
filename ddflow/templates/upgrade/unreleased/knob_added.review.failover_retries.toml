@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.failover_retries"
+new = "1"
+why = "How many times the whole reviewer chain is retried after the cool-down when every reviewer failed (DX-reviewer-failover)."
+impact = "additive"

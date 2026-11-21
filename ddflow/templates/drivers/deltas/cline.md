@@ -32,3 +32,6 @@ code reads, so prefer the UI over hand-editing.
 
 The `kilo` target covers Kilo Code and Roo, which share Cline's lineage but do have a
 project file.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

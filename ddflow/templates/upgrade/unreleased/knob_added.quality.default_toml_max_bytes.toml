@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "quality.default_toml_max_bytes"
+new = "40000"
+why = "The packaged default.toml is a generated knob catalog, not a hand-held source file, so its size bound is separate from the r-small-files max_file_bytes (B9c002fb8a5)."
+impact = "additive"

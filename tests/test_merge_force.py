@@ -317,7 +317,7 @@ def test_pr_mode_still_refuses_unsettled_gates_before_opening_a_request(repo, re
     through the PR branch ahead of the require_gates check)."""
     from importlib import import_module
 
-    M = import_module("ddflow.api.lifecycle.merge")
+    M = import_module("ddflow.api.lifecycle.merge_target")
     _claimed(repo)
     run_cli(repo, "config", "flow.integration", "pr")
     reached = []

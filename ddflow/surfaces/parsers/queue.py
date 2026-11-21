@@ -26,7 +26,7 @@ HANDLERS = {
 def register(s: argparse._SubParsersAction) -> None:
     """Add the queue subcommands to `s`, the root `ddflow` subparsers."""
     # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli import cmd_item_update
+    from ..cli_commands import cmd_item_update
 
     add_commands(
         s,

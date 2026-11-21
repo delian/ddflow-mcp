@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "def.acked"
+why = "The operator acknowledges an agent's weakening of a managed definition (record-surface RC2): it clears the record's awaiting-acknowledgement flag."
+impact = "additive"

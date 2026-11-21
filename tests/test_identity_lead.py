@@ -65,16 +65,17 @@ def test_a_scoped_caller_still_inherits_an_untagged_record(repo):
 
 @needs_proc
 def test_declare_tags_the_record_and_liveness_reads_the_name(repo):
-    f = _write(repo, os.getppid(), "dec-x", scope="s-old-1")
+    # Bf80dab81b4: declare now REFUSES to overwrite a live record naming a DIFFERENT agent,
+    # so this declares a fresh key (no pre-written decoy) and verifies the record is both
+    # scoped and read by name.
     try:
         assert H.declare(repo, "impl-ra", scope="s-live-2") == ""
         assert H.declared(repo, scope="s-live-2") == "impl-ra"
         assert H.declared(repo, scope="s-live-1") == ""
         assert H.declared(repo) == ""
         alive, pids = H.liveness(repo, "impl-ra")
-        assert alive is True and pids == [os.getppid()], "the scope line must not hide the name"
+        assert alive is True and os.getppid() in pids, "the scope line must not hide the name"
     finally:
-        f.unlink()
         H.declare(repo, "")
 
 

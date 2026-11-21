@@ -191,3 +191,98 @@ unverified = [
   "[detect] env: the only KILO-prefixed variable seen on a running kilo child (read from /proc, names only) was KILO_TREE_SITTER_WASM_DIR, an internal path; whether the agent's tool subprocesses inherit it, and any session id variable, were not read; probe: kilo run --help lists none",
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",
 ]
+
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "task"
+"native.blocking" = "yes"
+"native.background" = "unknown"
+"native.steer" = "unknown"
+"native.resume" = "unknown"
+"native.abort" = "unknown"
+"native.result" = "unknown"
+"native.depth" = "unknown"
+"native.isolation" = "unknown"
+"process.session" = "kilo run -s <id> [--fork] [--attach <url>]; kilo serve; kilo attach <url>"
+"process.steer" = "POST /session/{id}/prompt_async queues a prompt while the session is busy"
+"process.abort" = "POST /session/{id}/abort"
+
+[facts."spawn.native.tool"]
+s = "unverified"
+src = "ddflow/harnesses/kilo.toml [orchestration].dispatch"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not read from the binary"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "operator observation, R-spawn (2026-10)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "operator-observed that the task tool blocks the parent; the mechanism is unverified on Kilo. opencode 1.19.0, the same engine family, was observed blocking (see opencode)"
+
+[facts."spawn.native.background"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "opencode 1.19.0 answered false to the detach route; Kilo not probed model-backed"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.result"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.isolation"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.process.session"]
+s = "verified"
+src = "kilo run --help and kilo --help, Kilo 7.8.27"
+d = "2026-11-16"
+ver = "7.8.27"
+probe = "kilo run --help"
+by = "docs read, lane-spawn-facts"
+note = "flags read from the help text; no server was started"
+
+[facts."spawn.process.steer"]
+s = "unverified"
+src = "R-spawn-opencode-probe (opencode 1.19.0 schema)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not read on Kilo 7.8.27: starting kilo serve was not done here (consent: it may reach the network)"
+
+[facts."spawn.process.abort"]
+s = "unverified"
+src = "R-spawn-opencode-probe (opencode 1.19.0 schema)"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "not read on Kilo 7.8.27"

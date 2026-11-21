@@ -12,7 +12,7 @@ from ...core import progress as PR
 from ...core.events import version_key
 from ...core.model import fold
 from ...core.plain import plain
-from ...infra.log import EventLog
+from ...infra.log import EventLog, reads_once
 from ...services import gates as G
 from ...services import leasebreak as LBR
 from ...services import leases as L
@@ -103,6 +103,7 @@ STATUS_LIST_LIMIT = 25
 BY_TAG_TOP_BLOCKERS = 5
 
 
+@reads_once  # the log is read from disk once per call (B7d27cdbbcf)
 def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "") -> O.Outcome:
     """One answer to "what is the state of this project?".
 

@@ -39,7 +39,10 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
 ]
 
-# Two runtime dependencies. Jinja2 is here because of a bug, not a convenience: prompts
+# Three runtime dependencies beyond argcomplete. PyYAML is the third (D-unify-deps-r2): required, but
+# used ONLY by the skills code (SKILL.md front matter, sync sidecars, skills-lock.json), imported inside
+# the functions that read or write YAML, never at module level; ddflow's own config stays TOML
+# (tests/test_import_hygiene.py). Jinja2 is here because of a bug, not a convenience: prompts
 # are Jinja2 templates and the project venv once lacked it, so `pytest` was green and
 # `uv run pytest` red on one commit. `services/prompts.py` keeps a LOUD fallback renderer
 # for stripped deployments; `tests/test_template_engines.py` runs both engines. tomlkit is
@@ -48,6 +51,7 @@ classifiers = [
 dependencies = [
     "argcomplete>=3.7.2",
     "jinja2>=3.1.6",
+    "pyyaml>=6.0",
     "tomlkit>=0.13",
 ]
 
@@ -55,7 +59,10 @@ dependencies = [
 # Two entry points on purpose. `ddflow` is the human/CI surface; `ddflow-mcp` is what
 # an MCP client spawns, so the client's config never has to carry a subcommand.
 ddflow = "ddflow.surfaces.cli:main"
-ddflow-mcp = "ddflow.surfaces.mcp:main"
+# `ddflow-mcp` is the stdlib shim (ddflow.mcpshim.shim): it holds the client's connection while a
+# worker child serves it. One-line fallback to the previous in-process server: set
+# DDFLOW_MCP_SHIM=0 in the MCP server's environment, or run `python -m ddflow.surfaces.mcp`.
+ddflow-mcp = "ddflow.mcpshim.shim:main"
 
 [project.urls]
 Homepage = "https://github.com/delian/ddflow-mcp"

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from helpers import git as _git
 
-from ddflow.api.gates import _run
+from ddflow.api.gates import _execute
 from ddflow.services import gates as G
 
 
@@ -73,24 +73,24 @@ def test_a_source_commit_supersedes_without_paths(tmp_path):
 def test_found_text_names_the_verdict_and_summary():
     # B267a6b0b5e: a superseded run's refusal must still say what it found, so the
     # outcome is not lost. The helper carries the verdict and the suite's summary lines.
-    assert _run._found_text("failed", {"summary": ["112 passed", "3 failed"]}) == (
+    assert _execute._found_text("failed", {"summary": ["112 passed", "3 failed"]}) == (
         "FAILED 112 passed; 3 failed"
     )
-    assert _run._found_text("passed", {"summary": ["10 passed"]}) == "PASSED 10 passed"
-    assert _run._found_text("passed", {}) == "PASSED"
+    assert _execute._found_text("passed", {"summary": ["10 passed"]}) == "PASSED 10 passed"
+    assert _execute._found_text("passed", {}) == "PASSED"
 
 
 def test_found_text_names_the_failing_test_ids():
     # B4ba4673c0a: the failing test ids survive a supersede alongside the verdict.
     assert (
-        _run._found_text(
+        _execute._found_text(
             "failed", {"summary": ["206 failed"], "failed_tests": ["tests/a.py::test_1"]}
         )
         == "FAILED 206 failed; tests/a.py::test_1"
     )
-    assert _run._found_text("failed", {"failed_tests": ["tests/a.py::test_1"]}) == (
+    assert _execute._found_text("failed", {"failed_tests": ["tests/a.py::test_1"]}) == (
         "FAILED tests/a.py::test_1"
     )
     many = [f"tests/a.py::test_{n}" for n in range(81)]
-    text = _run._found_text("failed", {"failed_tests": many})
+    text = _execute._found_text("failed", {"failed_tests": many})
     assert text.endswith("tests/a.py::test_79 (and 1 more)")
