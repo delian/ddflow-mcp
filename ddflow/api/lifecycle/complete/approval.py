@@ -63,7 +63,15 @@ def _override_by_approval(log, cfg, item, v, hard, force, approval, agent, base,
 def _spend_deferred(log, cfg, item, v, hard, approval, agent, base, stamp):
     """(event fields, refusal) once the bugs of a deferred-spend completion closed: spend the
     approval `_override_by_approval(spend=False)` validated (``stamp`` holds it), or leave
-    ``stamp`` alone when no override was involved (Bcb42cfc9a6)."""
+    ``stamp`` alone when no override was involved (Bcb42cfc9a6).
+
+    A window exists between the validation and this spend (the bug closure runs the test on
+    the unfixed tree, which takes seconds to minutes and cannot hold the log's lock). The
+    approval is bound to this item and its blocker digest, so the only other consumer is a
+    second `complete` of the SAME item: when that one wins, this call is refused with the
+    approval's own message, the closed bug stays closed (its regression test was verified),
+    and the item is complete -- the right outcome. The cost of the old order was a lost
+    approval on every refused closure, a far likelier event."""
     if not stamp.get("approval"):
         return stamp, None
     _, spent, denied = _override_by_approval(log, cfg, item, v, hard, False, approval, agent, base)
