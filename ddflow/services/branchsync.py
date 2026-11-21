@@ -423,12 +423,6 @@ def merge_back_note(verdict: str) -> str:
     }.get(verdict, "")
 
 
-def _is_ancestor(tree: Path, a: str, b: str) -> bool | None:
-    """Is ``a`` an ancestor of ``b``? True/False; None when git could not tell."""
-    r = W.git(tree, "merge-base", "--is-ancestor", a, b)
-    return r.code == 0 if r.code in (0, 1) else None
-
-
 def merge_back(
     repo: Path,
     tree: Path,
@@ -452,10 +446,10 @@ def merge_back(
     fact about it (the adopt/adoption resume paths refuse a dirty tree on that before they
     act on the verdict).
     """
-    up = _is_ancestor(tree, base, head)
+    up = G.is_ancestor(tree, base, head)
     if up is True:
         return MergeBack("up_to_date", base, "none")
-    sup = _is_ancestor(tree, head, base)
+    sup = G.is_ancestor(tree, head, base)
     if sup is True:
         return MergeBack("superseded", base, "none")
     if up is None or sup is None:
