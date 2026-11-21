@@ -131,6 +131,8 @@ from ._lock import (
 from ._lock import (
     _still_locked as _still_locked,
 )
+from ._memo import read_memo as read_memo
+from ._memo import reads_once as reads_once
 from ._parse import (
     _EVENT_FIELDS as _EVENT_FIELDS,
 )
@@ -284,5 +286,7 @@ __all__ = [
     "canonical",
     "clear_parse_cache",
     "default_agent_id",
+    "read_memo",
+    "reads_once",
     "utcnow",
 ]

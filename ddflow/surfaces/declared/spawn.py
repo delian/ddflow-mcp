@@ -46,7 +46,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("spawn",),
-        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it",
+        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it, `stop <lane>` stops it",
         tool="ddflow_spawn",
         family="ddflow_admin",
         action="spawn",
@@ -57,8 +57,8 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
-            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status with "
-            "lane reads one. A plan starts nothing: it returns route (native|process|manual), mode "
+            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status|stop with "
+            "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (native|process|manual), mode "
             "and the agent_action envelope. A run starts one approved-template worker detached from "
             "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "
             "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
@@ -75,11 +75,11 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "verb",
-                help="status: read a started lane.",
-                cli_help="`status <lane>`: read a lane started with --run",
+                help="status: read a started lane; stop: stop it.",
+                cli_help="`status <lane>`: read a lane started with --run; `stop <lane>`: interrupt it, then stop it after lanes.stop_grace_s",
                 positional=True,
                 nargs="?",
-                choices=("status",),
+                choices=("status", "stop"),
                 default=None,
             ),
             Param(

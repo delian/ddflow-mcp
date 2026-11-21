@@ -53,6 +53,10 @@ def _companion_lines(statuses) -> list[str]:
                 f"       installed ({st.detail}). A {st.companion.kind} tool — the agent "
                 f"shells out to it, so there is nothing to register."
             )
+            if st.companion.configure:
+                lines.append(f"       -> configure: {st.companion.configure}")
+            if st.companion.note:
+                lines.append(f"          note: {st.companion.note}")
         elif st.state == "installed":
             lines.append(f"       installed ({st.detail}) but no agent is configured to launch it.")
             lines.append(f"       -> ddflow companions add --id {st.companion.id}")
@@ -61,6 +65,8 @@ def _companion_lines(statuses) -> list[str]:
         else:
             lines.append(f"       not here: {st.detail}")
             lines.append(f"       -> ask the operator, then: {st.companion.install}")
+            if st.companion.configure:
+                lines.append(f"          then configure: {st.companion.configure}")
             if st.companion.note:
                 lines.append(f"          note: {st.companion.note}")
             if st.companion.is_mcp:
@@ -306,19 +312,20 @@ def cmd_config(a, c: Ctx) -> int:
     if getattr(a, "value", None) and not key:
         print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
         return FAIL
+    edit = A.ConfigEdit(
+        set=key,
+        value=value,
+        append_toml=a.append_toml or "",
+        filter=a.filter or "",
+        explain=bool(a.explain),
+        origin=bool(getattr(a, "origin", False)),
+        local=bool(getattr(a, "local", False)),
+    )
+    if (refused := A.refuse_local_from_worktree(c.repo, edit, c._start)) is not None:
+        print(refused.reason, file=sys.stderr)
+        return refused.exit
     out = A.configure(
-        c.repo,
-        A.ConfigEdit(
-            set=key,
-            value=value,
-            append_toml=a.append_toml or "",
-            filter=a.filter or "",
-            explain=bool(a.explain),
-            origin=bool(getattr(a, "origin", False)),
-            local=bool(getattr(a, "local", False)),
-        ),
-        agent=c.requested_agent,
-        approval=getattr(a, "approval", "") or "",
+        c.repo, edit, agent=c.requested_agent, approval=getattr(a, "approval", "") or ""
     )
     if out.exit != OK:  # failed (1), nothing (2) or refused (3): never collapsed into 0
         print(out.reason, file=sys.stderr)

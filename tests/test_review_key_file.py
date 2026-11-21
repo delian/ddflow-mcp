@@ -114,7 +114,9 @@ def test_status_and_hints_name_but_never_show(tmp_path):
     assert FAKE not in RK.status(ENV, rev.api_key_file)
     none = RV.Reviewer(name="n", api_key_env=ENV)
     assert RK.key_hints([rev, none]) == [f"reviewer n: {RK.status(ENV, '')}"]
-    assert f"${ENV}" in RK.key_hints([none])[0] and "api_key_file" in RK.key_hints([none])[0]
+    # The hint names the mechanism, not the variable: code scanning (alert 471) flags an
+    # env var name that flows into a status line as clear-text logging of a secret.
+    assert "env var" in RK.key_hints([none])[0] and "api_key_file" in RK.key_hints([none])[0]
 
 
 # -- the three kinds ---------------------------------------------------------------------

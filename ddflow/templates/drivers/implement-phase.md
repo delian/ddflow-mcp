@@ -99,6 +99,16 @@ ddflow next --phase <NAME>                       # [ddflow_next]
   lease, or on a file conflict. Do not invent work.
 - **exit 1** — failure: `--phase` names no phase or item. A typo, not an empty queue.
 
+When driving **a phase that depends on work outside it**, `next --phase <NAME>` also
+returns a `blocking_deps` list: the ready upstream work that blocks the phase. **Start
+those first** — they are outside the phase, so `next --phase` never offers them as
+in-phase work, and a lane that ignores them idles. For what is blocked and why, run
+`ddflow next --blocked` [`ddflow_next`]: each row names the unmet dependency AND whether
+that dep is `leased by <holder>`, `running with no live lease (interrupted)` (recover it
+first — nobody is working it) or `open (unclaimed)` (start it first). A dep that is only
+`running` with no holder is one **you** must start, not wait for; do not sit on it.
+
+
 Never take an item that `next` did not offer.
 
 **Model-tier hint (advisory).** An item tagged `tier:fast`, `tier:balanced` or `tier:deep`
