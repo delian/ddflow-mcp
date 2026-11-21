@@ -53,7 +53,14 @@ class _ProjectionMixin:
         """
         return self._rebuild(log, only_if_stale=False)
 
-    def _rebuild(self, log: EventLog, *, only_if_stale: bool, folded: State | None = None) -> State:
+    def _rebuild(
+        self,
+        log: EventLog,
+        *,
+        only_if_stale: bool,
+        folded: State | None = None,
+        folded_from: list | None = None,
+    ) -> State:
         """Take the rebuild lock and rebuild; with `only_if_stale`, first ask again under
         the lock, so a rebuild another process finished while this one waited is not
         redone. The ONE place the lock is taken."""
@@ -64,21 +71,41 @@ class _ProjectionMixin:
         self._ensure_dir()
         with _flock(self.lock_path, sys.modules[__package__].REBUILD_LOCK_TIMEOUT_S):
             if only_if_stale and not self.stale(log):
-                return self._state_of(log, folded)
-            return self._rebuild_locked(log, folded)
+                return self._state_of(log, folded, folded_from)
+            return self._rebuild_locked(log, folded, folded_from)
 
     @staticmethod
-    def _state_of(log: EventLog, folded: State | None) -> State:
+    def _folded_these(folded: State | None, folded_from: list | None, events: list) -> bool:
+        """Was ``folded`` folded from exactly ``events``? Its event count is the log's AND the
+        events it came from are these objects at both ends and the middle (a count alone does
+        not name content): a re-read after any change parses the changed shards afresh, so
+        anything but the very same events fails this and is folded again."""
+        n = len(events)
+        return (
+            folded is not None
+            and folded_from is not None
+            and folded.event_count == n == len(folded_from)
+            and n > 0
+            and events[0] is folded_from[0]
+            and events[-1] is folded_from[-1]
+            and events[n // 2] is folded_from[n // 2]
+        )
+
+    @classmethod
+    def _state_of(
+        cls, log: EventLog, folded: State | None, folded_from: list | None = None
+    ) -> State:
         """The folded state of the log as it is NOW: ``folded`` when the caller already folded
-        exactly these events (its event count is the log's), else a fold. A fold is the one
-        expensive step of a read command on a big log, and `brief` folds it for its own load
-        first; the count is the same check `status` makes of the state it was handed."""
+        exactly these events, else a fold. A fold is the one expensive step of a read command
+        on a big log, and `brief` folds it for its own load first."""
         events = log.read_all()
-        if folded is not None and folded.event_count == len(events):
+        if cls._folded_these(folded, folded_from, events):
             return folded
         return fold(events, strict=False)
 
-    def _rebuild_locked(self, log: EventLog, folded: State | None = None) -> State:
+    def _rebuild_locked(
+        self, log: EventLog, folded: State | None = None, folded_from: list | None = None
+    ) -> State:
         """Bring the projection current with the log. The ONLY write path. The caller
         holds `lock_path`.
 
@@ -151,7 +178,7 @@ class _ProjectionMixin:
             # full rebuild, exactly as `stale()` already decides for the trigram flip.
             reconciling = False
         events = log.read_all()
-        if folded is not None and folded.event_count == len(events):
+        if self._folded_these(folded, folded_from, events):
             state = folded
         else:
             state = fold(events, strict=False)
@@ -436,7 +463,9 @@ class _ProjectionMixin:
         gone += collect_over_cap(self.path.parent, mine)
         return gone
 
-    def ensure(self, log: EventLog, folded: State | None = None) -> State:
+    def ensure(
+        self, log: EventLog, folded: State | None = None, folded_from: list | None = None
+    ) -> State:
         """The folded state, with the index made current on the way when it is behind.
 
         A READ path, so it never fails for the index's sake: the index is a cache, and
@@ -445,13 +474,14 @@ class _ProjectionMixin:
         rebuild that another process finished while this one waited for the lock is not
         redone.
 
-        ``folded``: a State the caller already folded from the log's events; used (instead of
-        folding again) when its event count is the log's now, and never otherwise.
+        ``folded`` and ``folded_from``: a State the caller already folded and the events it
+        folded it from; used (instead of folding again) only when the log's events now are
+        those same objects, and never otherwise.
         """
         if not self.stale(log):
-            return self._state_of(log, folded)
+            return self._state_of(log, folded, folded_from)
         try:
-            return self._rebuild(log, only_if_stale=True, folded=folded)
+            return self._rebuild(log, only_if_stale=True, folded=folded, folded_from=folded_from)
         except (TimeoutError, OSError, sqlite3.OperationalError) as exc:
             # Only the environment (a held lock, a full or read-only disk, a locked
             # database) degrades to the log. A bug in the projection -- a bad statement,
@@ -464,7 +494,7 @@ class _ProjectionMixin:
                 f"answering from the log. `ddflow rebuild` retries.",
                 file=sys.stderr,
             )
-            return self._state_of(log, folded)
+            return self._state_of(log, folded, folded_from)
 
     def _cannot_write(self, exc: BaseException) -> bool:
         """SQLITE_CANTOPEN counts as the environment only when the index's directory

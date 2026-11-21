@@ -412,3 +412,36 @@ def test_a_collector_someone_else_turned_off_stays_off():
         assert not gc.isenabled()
     finally:
         gc.enable()
+
+
+def test_a_context_copied_out_of_a_scope_cannot_keep_a_shard_past_its_end(project):
+    """A task started inside a read scope that outlives it still holds the scope's context:
+    it must not add to a scope that has already evicted what it kept."""
+    import contextvars
+
+    cfg = Config.load(project)
+    cfg.log.max_cached_events = 10
+    log = EventLog(project, "tester", log_cfg=cfg.log)
+    with R.read_memo():
+        inner = contextvars.copy_context()
+    P.clear_parse_cache()
+    inner.run(log.read_all)  # the scope is over: no shard is kept past the ceiling
+    assert P._cached_events() <= 10
+
+
+def test_the_store_folds_again_unless_the_events_are_the_ones_folded(project):
+    """The event count alone does not name content: a State folded from other events of the
+    same length must not be written to the index as the log's."""
+    from ddflow.core.model import fold
+    from ddflow.infra.store import Store
+
+    cfg = Config.load(project)
+    log = EventLog(project, "tester", log_cfg=cfg.log)
+    events = log.read_all()
+    same = fold(events, strict=False)
+    other = fold(events, strict=False)
+    other.items.clear()  # a State that is NOT the log's, with the log's event count
+    store = Store(project, cfg)
+    assert store._state_of(log, same, list(events)) is same
+    assert store._state_of(log, other, [*events[1:], events[0]]) is not other  # other objects order
+    assert store._state_of(log, other, None) is not other

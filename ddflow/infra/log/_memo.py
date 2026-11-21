@@ -17,9 +17,20 @@ _READ_MEMO: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
 )
 
 
-#: The shards the parse cache kept ONLY because a `read_memo` scope was open, past
-#: `[log].max_cached_events`: evicted when the scope exits. None outside any scope.
-_OVER_CEILING: contextvars.ContextVar[set[Path] | None] = contextvars.ContextVar(
+class _Over:
+    """What one `read_memo` scope kept in the parse cache past `[log].max_cached_events`:
+    the shards, and whether the scope is still open (a context copied into a task that
+    outlives it still sees this object, and must not add to it)."""
+
+    __slots__ = ("is_open", "paths")
+
+    def __init__(self) -> None:
+        self.paths: set[Path] = set()
+        self.is_open = True
+
+
+#: The open scope's `_Over`; None outside any scope.
+_OVER_CEILING: contextvars.ContextVar[_Over | None] = contextvars.ContextVar(
     "ddflow_over_ceiling", default=None
 )
 
@@ -32,16 +43,18 @@ def keep_past_ceiling(path: Path) -> bool:
     shard is remembered and evicted when the scope exits, so a long-lived MCP server still
     ends every call at the ceiling."""
     over = _OVER_CEILING.get()
-    if over is None:
+    if over is None or not over.is_open:
         return False
-    over.add(path)
+    over.paths.add(path)
     return True
 
 
-def _evict_over_ceiling(over: set[Path]) -> None:
+def _evict_over_ceiling(over: _Over) -> None:
     """Drop what a scope kept past the ceiling: the parsed shards and the merged order of
-    their directories (which holds every event too)."""
-    for path in over:
+    their directories (which holds every event too). The scope is closed first: nothing
+    that still holds a copy of its context can add to it afterwards."""
+    over.is_open = False
+    for path in over.paths:
         _PARSE_CACHE.pop(path, None)
         _MERGED.pop(path.parent, None)
 
@@ -58,7 +71,7 @@ def read_memo() -> Iterator[None]:
         yield
         return
     token = _READ_MEMO.set({})
-    over: set[Path] = set()
+    over = _Over()
     over_token = _OVER_CEILING.set(over)
     try:
         yield

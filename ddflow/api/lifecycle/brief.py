@@ -41,7 +41,7 @@ from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
 from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
-from .._base import _load
+from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from .heartbeat import _waiters
@@ -446,7 +446,10 @@ def brief(
     # `ensure` returns the state RAW (a lease of another clone timed by its claimant's clock),
     # which `_load` then localizes. When no lease was localized the two are the same state, so
     # the one fold `_load` made serves both (the store still checks it is the log's NOW).
-    st = store.ensure(log, folded=None if _localized(loaded) else loaded)
+    clean = not _localized(loaded)
+    st = store.ensure(
+        log, folded=loaded if clean else None, folded_from=events_of(loaded) if clean else None
+    )
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     unknown = _unknown_phase(st, phase)
     if unknown:  # as `next` refuses it (Bc2acd426f4)
