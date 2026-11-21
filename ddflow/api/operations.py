@@ -42,7 +42,7 @@ from ..services import testselect as TS
 from ..services import workers as WK
 from ..services.cadence import DueContext, due_all
 from ..services.gates import load_gates, parallel_test_advice
-from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES  # registers its evaluator
+from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, count_unit, done_counts
 from ..services.schedule import calendar as schedule_calendar
 from ._base import _load

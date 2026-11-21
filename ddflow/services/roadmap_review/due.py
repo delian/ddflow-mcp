@@ -12,16 +12,14 @@ evaluator already reports it), so a project that scheduled `roadmap_review=7` by
 and is not listed twice. A due row carries ``runs``: the procedure to follow, which `ddflow cadence`
 prints and the session-start text points at.
 
-Lives here, not in `services/cadence.py`, so the whole family stays in one package. It registers
-itself (`register_due`) when imported, and `api/operations.py`, the one caller of `due_all`,
-imports it.
+Lives here so the whole family stays in one package; `services/cadence.py` registers `due` beside
+the built-in evaluators.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from ..cadence import register_due
 from ..schedule import calendar_due
 
 #: (pass name, the procedure a due row names). The one table: `PASS_NAMES`, the evaluator and
@@ -61,6 +59,3 @@ def due(ctx) -> list[dict[str, Any]]:
     for row in rows:
         row["runs"] = runs[row["cadence"]]
     return rows
-
-
-register_due("roadmap", due)

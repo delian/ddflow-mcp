@@ -20,7 +20,6 @@ from ddflow.core import clock
 from ddflow.core.model import State
 from ddflow.services import cadence as CAD
 from ddflow.services import schedule as SV
-from ddflow.services.roadmap_review import due as _roadmap_due  # noqa: F401  (registers the evaluator)
 
 DAY = 86400.0
 RAN_AT = "2026-11-01T00:00:00Z"
