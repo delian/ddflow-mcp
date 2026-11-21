@@ -14,6 +14,11 @@
                           re-point the items that need this one to need ID instead
     --drop-edges          drop the items that need this one from its needs
   
+  To restart an abandoned item: `ddflow claim <id>` takes it up again (its branch and
+  worktree are kept when they held work, and the claim says the item was abandoned and
+  why), or `ddflow block <id> --reopen --reason ...` then `ddflow unblock <id>` puts it
+  back in the queue unclaimed. Either way the abandon stays in the log.
+  
   '''
 # ---
 # name: test_help[ddflow adopt]
