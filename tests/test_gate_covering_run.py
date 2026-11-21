@@ -24,8 +24,8 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.core.records import GateRecord
 from ddflow.infra.log import EventLog
+from ddflow.services import covering_run as COV
 from ddflow.services import testscope as TSC
-from ddflow.services.gates import covering as COV
 from ddflow.services.gates.evidence import digest
 
 CMD = "pytest -q"
@@ -74,7 +74,7 @@ def _find(tree, runs, *, limit=20, merged=None):
     cfg.ci.covering_run_max = limit
     it = NS(id="T1", kind="task", merged_sha=tree.merged if merged is None else merged, gates={})
     st = NS(items={r.id: r for r in runs})
-    return COV.find(cfg, st, it, CMD, tree.path)
+    return COV.covering_run(cfg, st, it, CMD, tree.path)
 
 
 def test_a_verified_whole_suite_run_on_a_tree_holding_the_merge_covers_the_item(tree):

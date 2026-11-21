@@ -25,9 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...infra import worktree as W
-from .. import logblobs as LB
-from . import evidence as EV
+from ..infra import worktree as W
+from . import logblobs as LB
+from .gates import evidence as EV
 
 GATE = "unit_tests"
 #: a pytest summary line that reports failures or errors is no whole-suite pass
@@ -36,7 +36,7 @@ _PASSED = re.compile(r"\bpassed\b", re.I)
 
 
 @dataclass(frozen=True)
-class Covering:
+class CoveringRun:
     """The verified run that settles an item: whose, on what tree, at what content."""
 
     item: str
@@ -90,7 +90,7 @@ def _holds(tree: Path, head: str, merged_sha: str) -> bool:
     return W.git(tree, "merge-base", "--is-ancestor", merged_sha, found.out).ok
 
 
-def find(cfg: Any, st: Any, it: Any, command: str, tree: Path) -> Covering | None:
+def covering_run(cfg: Any, st: Any, it: Any, command: str, tree: Path) -> CoveringRun | None:
     """The newest verified whole-suite run whose tree holds ``it``'s merged commit, looking at
     no more than `[ci].covering_run_max` candidates (newest first); None when there is none."""
     merged = str(getattr(it, "merged_sha", "") or "")
@@ -109,5 +109,5 @@ def find(cfg: Any, st: Any, it: Any, command: str, tree: Path) -> Covering | Non
     for at, item, ev in runs[:limit]:
         tree_sha = str(ev["tree_sha"])
         if _holds(tree, EV.head_of(tree_sha), merged):
-            return Covering(item, tree_sha, merged, at, str(ev.get("output_digest", "")))
+            return CoveringRun(item, tree_sha, merged, at, str(ev.get("output_digest", "")))
     return None

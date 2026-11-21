@@ -9,11 +9,11 @@ from pathlib import Path
 from ..core.bookkeeping import STATE_EXCLUDE, is_state
 from ..infra import git as GIT
 from ..infra import worktree as W
+from . import covering_run as COV
 from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial
-from .gates import covering as COV
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
 
@@ -106,7 +106,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     pytest -- except that after a ci gate whose SELECTED run passed on this tree, a cut test list
     or a selector that wants the whole suite is covered by that run (B9ec96cb844). Each answer says why. The base is the item's, else the configured base ref,
     else the default branch."""
-    if cover := COV.find(cfg, st, it, command, tree):  # a merged item (B9e3ecdb39e)
+    if cover := COV.covering_run(cfg, st, it, command, tree):  # a merged item (B9e3ecdb39e)
         return Scope("covered", cover.why(), covered_by=cover.covered_by(), via=cover.evidence())
     if cfg.gates.unit_tests_scope != "selected":
         return Scope("full", f'[gates].unit_tests_scope = "{cfg.gates.unit_tests_scope}"')
