@@ -101,33 +101,44 @@ def _rm_hits(args: list[str]) -> bool:
     return any(_log_part(a) and (recursive or _EVENTS in a.split("/")) for a in targets)
 
 
+def _find_entry(head: list[str]) -> str:
+    """The entry a `find` over the log matches: `-delete`, or an action that removes or moves."""
+    paths, actions, delete = find_parts(head)
+    if delete and any(reaches(p) for p in paths):
+        return f"find {PROTECTED} -delete"
+    destroys = any(a and a[0].rsplit("/", 1)[-1] in _DESTROYERS | {"rm"} for a in actions)
+    if destroys and any(_log_part(p) for p in paths):
+        return f"find {PROTECTED} -exec rm"
+    return ""
+
+
+def _clean_entry(head: list[str]) -> str:
+    """The entry a `git clean` over the log matches (a dry run `-n` is allowed)."""
+    args = _args(head)
+    dry = any(a == "--dry-run" or (a.startswith("-") and a[1:2] != "-" and "n" in a) for a in args)
+    if args[:1] == ["clean"] and not dry and any(reaches(a) for a in args[1:]):
+        return f"git clean {PROTECTED}"
+    return ""
+
+
+def _entry(head: list[str]) -> str:
+    """The path-guard entry the command `head` matches, or ''."""
+    name = head[0].rsplit("/", 1)[-1]
+    if name in _DESTROYERS:
+        return f"{name} {PROTECTED}" if any(reaches(a) for a in head[1:]) else ""
+    if name == "rm":
+        return f"rm -r {PROTECTED}" if _rm_hits(head[1:]) else ""
+    if name == "find":
+        return _find_entry(head)
+    return _clean_entry(head) if name == "git" else ""
+
+
 def refusal(words: list[str], lifted: set[str]) -> Refusal | None:
     """The data-loss refusal for a command that destroys the event log by its path, or None."""
     head = _head(words)
     if not head or LIFT in lifted:
         return None
-    name = head[0].rsplit("/", 1)[-1]
-    entry = ""
-    if name in _DESTROYERS and any(reaches(a) for a in head[1:]):
-        entry = f"{name} {PROTECTED}"
-    elif name == "rm" and _rm_hits(head[1:]):
-        entry = f"rm -r {PROTECTED}"
-    elif name == "find":
-        paths, actions, delete = find_parts(head)
-        sweeps = any(reaches(p) for p in paths)
-        if sweeps and delete:
-            entry = f"find {PROTECTED} -delete"
-        elif any(_log_part(p) for p in paths) and any(
-            a and a[0].rsplit("/", 1)[-1] in _DESTROYERS | {"rm"} for a in actions
-        ):
-            entry = f"find {PROTECTED} -exec rm"
-    elif name == "git":
-        args = _args(head)
-        dry = any(
-            a == "--dry-run" or (a.startswith("-") and a[1:2] != "-" and "n" in a) for a in args
-        )
-        if args[:1] == ["clean"] and not dry and any(reaches(a) for a in args[1:]):
-            entry = f"git clean {PROTECTED}"
+    entry = _entry(head)
     if not entry or entry in lifted:
         return None
     return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
