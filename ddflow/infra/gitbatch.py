@@ -21,27 +21,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..adapters.git_aheads import branch_aheads
 from . import git as G
 from . import worktree as W
-
-
-def _branch_aheads(repo: Path | str, base: str) -> dict[str, int]:
-    """Commits ahead of ``base`` per local branch NAME, one `for-each-ref` (the by-name twin of
-    `branch_tip_aheads`, for a caller that holds branch names, not tips). Empty when git could
-    not answer or has no ``ahead-behind`` atom: the caller then asks per branch."""
-    target = base
-    if base:
-        resolved = G.run(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-        if resolved.ok:
-            target = resolved.out
-    r = G.run(repo, "for-each-ref", f"--format=%(refname) %(ahead-behind:{target})", "refs/heads")
-    out: dict[str, int] = {}
-    if r.ok:
-        for line in r.out.splitlines():
-            parts = line.split()
-            if len(parts) == 3 and parts[1].isdigit():  # noqa: PLR2004 -- name ahead behind
-                out[parts[0].removeprefix("refs/heads/")] = int(parts[1])
-    return out
 
 
 class RepoFacts:
@@ -75,7 +57,7 @@ class RepoFacts:
         branch is answered by the one `for-each-ref`; a name it lacks (a remote or missing
         ref) is counted by itself, which is also where git's own refusal surfaces."""
         if base not in self._named:
-            self._named[base] = _branch_aheads(self.repo, base)
+            self._named[base] = branch_aheads(self.repo, base)
         known = self._named[base].get(branch)
         return known if known is not None else G.commits_ahead(self.repo, base, branch)
 
