@@ -110,3 +110,4 @@
 {"agent":"rs-l1","data":{"at":1795342236.1678681,"holder":"rs-l1"},"id":"ec97b6ae77fb809ecd56930db","kind":"lease.renewed","lamport":221136,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:10:37.355248Z"}
 {"agent":"rs-l1","data":{"at":1795342369.107066,"holder":"rs-l1"},"id":"eebc53e2809bb6414a30d7328","kind":"lease.renewed","lamport":221149,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:12:49.954570Z"}
 {"agent":"rs-l1","data":{"at":1795342504.2351608,"holder":"rs-l1"},"id":"e05e829904368c9b3f6daa0c2","kind":"lease.renewed","lamport":221166,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:15:04.424174Z"}
+{"agent":"rs-l1","data":{"at":1795342639.494717,"holder":"rs-l1"},"id":"e25d8e5c187eac6fc17970cb2","kind":"lease.renewed","lamport":221186,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:17:19.708544Z"}
