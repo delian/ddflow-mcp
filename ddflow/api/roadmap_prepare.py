@@ -136,7 +136,8 @@ def prepare(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     if not S.scope(snap):
         return O.nothing(KIND, "no live work to review", action="prepare")
     phase = str(args.get("phase") or "")
-    if bad := _phase_problem(snap, phase):
+    bad = _phase_problem(snap, phase)
+    if bad is not None:  # an Outcome that is refused is falsy: compare to None
         return bad
     digest = S.graph_digest(snap)
     run_id = str(args.get("id") or "") or (
