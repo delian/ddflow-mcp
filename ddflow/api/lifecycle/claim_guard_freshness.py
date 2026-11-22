@@ -21,8 +21,10 @@ def _events(ctx: ClaimContext):
 
 def _check_freshness(ctx: ClaimContext) -> O.Outcome | Note | None:
     """The refusal or note for a drifted task, or None; forcing the claim passes it."""
-    knobs = getattr(ctx.cfg, "freshness", None)  # no config in the context: nothing to measure
-    if knobs is None or ctx.skip or not (knobs.warn_commits or knobs.block_commits):
+    if ctx.cfg is None:  # no config in the context: nothing to measure
+        return None
+    knobs = ctx.cfg.freshness
+    if ctx.skip or not (knobs.warn_commits or knobs.block_commits):
         return None
     try:
         f = FR.measure(ctx.repo, ctx.st, _events(ctx), ctx.item, cfg=ctx.cfg)
