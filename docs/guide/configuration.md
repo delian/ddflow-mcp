@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-922 knobs across 87 sections, every one documented in place and listed, with its default
+926 knobs across 88 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=306f79e4c5e7 -->
-<details><summary>All 922 knobs across 87 sections</summary>
+<!-- ddflow:begin README/knobs sha=caf294f3c1f8 -->
+<details><summary>All 926 knobs across 88 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -480,6 +480,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `inflight.stale_s` | `86400` |  |
 | `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
 | `intake.freeze_at` | `1500` |  |
+| `lane_owner.record_on_claim` | `true` |  |
+| `lane_owner.ttl_s` | `5400` |  |
+| `lane_owner.fence` | `"refuse"` | `refuse` \| `off` |
+| `lane_owner.sessions_dir` | `""` |  |
 | `lanes.window_s` | `86400` |  |
 | `lanes.ghost_after_s` | `7200` |  |
 | `lanes.stale_after_s` | `0` |  |
