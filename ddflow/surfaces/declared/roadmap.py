@@ -60,6 +60,9 @@ def _list_text(out, d) -> str:
 
 def _text(out, a) -> str:
     d = out.data
+    if d.get("action") == "prepare" and "domains" in d:
+        rows = [f"  {x['domain']}  {x['kind']}: {x['records']} record(s)" for x in d["domains"]]
+        return "\n".join([out.reason, *rows])
     if d.get("action") in ("run", "apply", "rollback"):
         return _run_text(out, d)
     if d.get("action") == "list":
@@ -129,6 +132,11 @@ COMMANDS: tuple[Command, ...] = (
             "reopened",
             "runs",
             "open_proposals",
+            "dir",
+            "domains",
+            "files",
+            "queue_digest",
+            "limits",
         ),
         render=_text,
         cli=CliPolicy(shown=(O.OK, O.NOTHING, O.FAIL)),
@@ -138,9 +146,9 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="lint",
-                choices=("lint", "check", "run", "plan", "apply", "rollback", "list"),
-                help="lint (default)|check|run|plan|apply|rollback|list",
-                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs",
+                choices=("lint", "check", "run", "plan", "apply", "rollback", "list", "prepare"),
+                help="lint (default)|check|run|plan|apply|rollback|list|prepare",
+                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs; prepare [RUN]: write the files of a reviewer run",
             ),
             Param(
                 "id",

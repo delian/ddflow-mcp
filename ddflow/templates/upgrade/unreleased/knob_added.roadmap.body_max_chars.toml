@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.body_max_chars"
+new = '6000'
+why = "A text longer than this is cut in a reviewer data file, and says so (bounded)."
+impact = "additive"

@@ -55,6 +55,8 @@ TEMPLATE_NAMES: tuple[str, ...] = (
     "approvals",
     # The pull-request description (`[flow].pr_body_template`, BL-pr-evidence-template).
     "pr_body",
+    # The instructions of a read-only roadmap reviewer (`ddflow roadmap review prepare`).
+    "roadmap_review",
 )
 
 
