@@ -193,6 +193,11 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
   - Globs: ddflow/**
   - Priority: 100
 
+### Schedule
+
+- **r-roadmap-weekly-review**: The queue reviews itself weekly: mechanical fixes apply, everything that changes intent is a proposal; full agent review every 3 weeks
+  - Globs: ddflow/**
+
 ### Size
 
 - **r-small-files**: Split any Python file over 30 KB into a module or package: small files lock fewer parallel agents and fit small context windows
