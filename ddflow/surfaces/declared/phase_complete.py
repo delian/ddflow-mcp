@@ -49,6 +49,12 @@ LIFT = Command(
         ),
     ),
     tool_order=("id", "needs", "reason", "undo"),
+    flag_exempt={
+        "--need": (
+            "MCP carries the edge as the family's existing `needs` property: a property of "
+            "its own would cost schema bytes in the lean tools list"
+        )
+    },
 )
 
 COMMANDS: tuple[Command, ...] = (

@@ -56,15 +56,18 @@ def locked(floors: list[str], item: str, need: str) -> bool:
     return any(f in (f"{item}:{need}", f"*:{need}", need) for f in floors)
 
 
+_LEGACY_NOTE = (
+    "<phase>: its tasks inherit the phase's needs (written before needs_apply); "
+    "`ddflow update <phase> --set needs_apply=phase` would stop that, "
+    "`needs_apply=tasks` keeps it explicit"
+)
+
+
 def doctor_notes(st: State) -> list[str]:
     """Notes for the doctor: lifted edges, and phases whose behaviour a migration changes."""
     notes = [
         f"phase need lifted: {i} no longer waits on {n} ({why})" for i, n, why in active_lifts(st)
     ]
     for p in legacy_inheriting_phases(st):
-        notes.append(
-            f"{p.id}: its tasks inherit the phase's needs (written before needs_apply); "
-            f"`ddflow update {p.id} --set needs_apply=phase` would stop that, "
-            f"`needs_apply=tasks` keeps it explicit"
-        )
+        notes.append(_LEGACY_NOTE.replace("<phase>", p.id))
     return notes
