@@ -202,6 +202,15 @@ def _lease_left(ln: LN.Lane, st: State, now: float, grace_s: float) -> int:
     return max(1, int(ls.remaining_s(now)))  # past the ttl but in the grace it is still held
 
 
+def _entry(entries: Sequence[Entry], name: str) -> Entry | None:
+    """The entry called ``name`` exactly (no search), else the one a unique part of it names."""
+    exact = next((x for x in entries if x.name == name), None)
+    if exact is not None:
+        return exact
+    found = LN.find([_as_lane(x) for x in entries], name)
+    return next((x for x in entries if found and x.name == found.name), None)
+
+
 def resume(
     entries: Sequence[Entry], name: str, st: State, now: float, grace_s: float = 0.0
 ) -> dict[str, Any]:
@@ -211,12 +220,9 @@ def resume(
     once another agent holds the item the answer turns to "already taken over".
     """
     base: dict[str, Any] = {"lane": name, "eligible": False, "item": "", "command": ""}
-    e = next((x for x in entries if x.name == name), None)  # an exact name needs no search
+    e = _entry(entries, name)
     if e is None:
-        found = LN.find([_as_lane(x) for x in entries], name)
-        if found is None:
-            return {**base, "reason": f"no agent {LN.safe(name)!r} in the registry"}
-        e = next(x for x in entries if x.name == found.name)
+        return {**base, "reason": f"no agent {LN.safe(name)!r} in the registry"}
     base.update(lane=e.name, item=e.item, worktree=e.worktree, stop_reason=e.stop_reason)
     who, what = LN.safe(e.name), LN.safe(e.item)  # the log's words: never printed raw
     it = st.items.get(e.item)
