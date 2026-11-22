@@ -319,6 +319,64 @@ def append_line(path: Path | str, line: str) -> None:
         os.close(fd)
 
 
+def open_append_nofollow(path: Path | str, mode: int = 0o600) -> int:
+    """A read-write O_APPEND descriptor on ``path`` (created ``mode``, 0600 by default) that NEVER
+    follows a symlink: a link in the last component fails with ``OSError`` (ELOOP). The caller
+    closes it with `close_fd`."""
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, mode)
+
+
+def read_tail_nofollow(path: Path | str, n: int) -> tuple[bytes, int]:
+    """(the last ``n`` bytes of ``path``, its size) without following a symlink or blocking on a
+    FIFO; ``OSError`` when it cannot be opened that way. Reads at most ``n`` bytes."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        size = os.fstat(fd).st_size
+        start = max(0, size - max(0, n))
+        os.lseek(fd, start, os.SEEK_SET)
+        chunks: list[bytes] = []
+        left = size - start
+        while left > 0:
+            got = os.read(fd, min(left, 1 << 16))
+            if not got:
+                break
+            chunks.append(got)
+            left -= len(got)
+        return b"".join(chunks), size
+    finally:
+        os.close(fd)
+
+
+def truncate_nofollow(path: Path | str, size: int) -> None:
+    """Cut ``path`` to ``size`` bytes through a descriptor opened without following a symlink."""
+    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+    try:
+        os.ftruncate(fd, size)
+    finally:
+        os.close(fd)
+
+
+def write_all(fd: int, data: bytes) -> int:
+    """Write every byte of ``data`` to ``fd`` (a short write is retried); the bytes written."""
+    done = 0
+    while done < len(data):
+        n = os.write(fd, data[done:])
+        if n <= 0:
+            break
+        done += n
+    return done
+
+
+def fd_size(fd: int) -> int:
+    return os.fstat(fd).st_size
+
+
+def close_fd(fd: int) -> None:
+    """Close ``fd``, ignoring a descriptor that is already closed."""
+    with contextlib.suppress(OSError):
+        os.close(fd)
+
+
 def lock_path_for(path: Path | str) -> Path:
     """The lock file that guards `path`: `.<name>.lock` beside it."""
     path = Path(path)

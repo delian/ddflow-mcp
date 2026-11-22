@@ -1,0 +1,355 @@
+"""The durable per-lane input and output log (RS-lane-io-log).
+
+A restart kills every lane and wipes /tmp; the lane's own log, kept in its durable work directory,
+is what a restored or taking-over agent reads to see what the lane saw and said. Frames carry a
+sequence number and a hash chain (a torn or edited log is detected), secrets are redacted before
+they are written, and everything is bounded.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+import time
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.core.secret_shapes import session_secret_patterns
+from ddflow.services import lane_driver as ld
+from ddflow.services import lane_headless as lh
+from ddflow.services import lane_iolog as IO
+from ddflow.services import lane_iolog_view as V
+
+KEY = "sk-ant-api03-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"  # shaped like a provider key
+EXACT = "hunter2-not-a-shape-xyz"  # redacted only because the launcher injected it
+
+
+def spec(tmp_path, **kw):
+    base = {
+        "lane": "lane-a",
+        "dir": tmp_path / "work" / "lane-a",
+        "max_bytes": 1 << 20,
+        "max_segments": 3,
+        "max_frame_chars": 400,
+        "retention_days": 0,
+        "patterns": tuple(session_secret_patterns(Config().session)),
+        "secrets": (),
+        "owner": "sess-1",
+        "epoch": 1,
+    }
+    base.update(kw)
+    return IO.Spec(**base)
+
+
+def opened(tmp_path, **kw):
+    log = IO.open_log(spec(tmp_path, **kw))
+    assert not isinstance(log, IO.Refused), log
+    return log
+
+
+def lines(path):
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+
+
+def test_frames_carry_a_sequence_and_a_hash_chain(tmp_path):
+    log = opened(tmp_path)
+    log.frame("in", "prompt", "do the work")
+    log.frame("out", "stdout", '{"type":"text"}')
+    log.frame("out", "stderr", "warning")
+    log.close()
+    got = lines(tmp_path / "work" / "lane-a" / "io.jsonl")
+    assert [f["seq"] for f in got] == [1, 2, 3]
+    assert [f["dir"] for f in got] == ["in", "out", "out"]
+    assert got[0]["prev"] == "" and got[1]["prev"] == got[0]["h"] and got[2]["prev"] == got[1]["h"]
+    assert all(f["owner"] == "sess-1" and f["epoch"] == 1 and f["lane"] == "lane-a" for f in got)
+    verdict = IO.verify(tmp_path / "work" / "lane-a")
+    assert verdict.ok and verdict.frames == 3 and verdict.problems == ()
+
+
+def test_a_torn_tail_is_detected_and_then_marked_not_hidden(tmp_path):
+    log = opened(tmp_path)
+    log.frame("out", "stdout", "one")
+    log.close()
+    path = tmp_path / "work" / "lane-a" / "io.jsonl"
+    with path.open("a") as fh:
+        fh.write('{"seq":2,"dir":"out","kind":"stdout","da')  # the writer died mid-frame
+    verdict = IO.verify(path.parent)
+    assert not verdict.ok
+    assert [p.kind for p in verdict.problems] == ["torn_tail"]
+    # the next writer cuts the torn bytes, records that it did, and the chain carries on
+    again = opened(tmp_path)
+    again.frame("out", "stdout", "two")
+    again.close()
+    verdict = IO.verify(path.parent)
+    assert verdict.ok, verdict.problems
+    kinds = [f["kind"] for f in lines(path)]
+    assert kinds == ["stdout", "marker", "stdout"]
+    marker = lines(path)[1]
+    assert "torn" in marker["data"] and marker["seq"] == 2
+
+
+def test_an_edited_frame_breaks_the_chain_at_that_frame(tmp_path):
+    log = opened(tmp_path)
+    for i in range(4):
+        log.frame("out", "stdout", f"line {i}")
+    log.close()
+    path = tmp_path / "work" / "lane-a" / "io.jsonl"
+    got = lines(path)
+    got[1]["data"] = "line EDITED"
+    path.write_text("".join(json.dumps(f, sort_keys=True) + "\n" for f in got))
+    verdict = IO.verify(path.parent)
+    assert not verdict.ok
+    assert (verdict.problems[0].kind, verdict.problems[0].seq) == ("bad_hash", 2)
+
+
+def test_a_removed_frame_is_a_gap(tmp_path):
+    log = opened(tmp_path)
+    for i in range(4):
+        log.frame("out", "stdout", f"line {i}")
+    log.close()
+    path = tmp_path / "work" / "lane-a" / "io.jsonl"
+    keep = path.read_text().splitlines()
+    path.write_text("\n".join([keep[0], keep[2], keep[3]]) + "\n")
+    verdict = IO.verify(path.parent)
+    assert not verdict.ok
+    assert verdict.problems[0].kind in ("gap", "bad_chain")
+    assert verdict.problems[0].seq == 3
+
+
+def test_a_planted_secret_is_redacted_before_it_is_written(tmp_path):
+    log = opened(tmp_path, secrets=(EXACT,))
+    log.frame("in", "prompt", f"use {KEY} and then {EXACT} please")
+    log.frame("out", "stdout", f'{{"token":"{EXACT}"}}')
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert KEY not in raw and EXACT not in raw
+    first = lines(tmp_path / "work" / "lane-a" / "io.jsonl")[0]
+    assert first["red"] >= 2
+    assert "REDACTED" in first["data"].upper()
+
+
+def test_a_secret_split_across_two_chunks_is_still_redacted(tmp_path):
+    log = opened(tmp_path)
+    log.feed("out", "stderr", "key is " + KEY[:20])  # no newline yet: held back
+    log.feed("out", "stderr", KEY[20:] + " done\n")
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert KEY not in raw and KEY[:20] not in raw
+    assert "done" in raw
+
+
+def test_a_long_line_is_cut_and_says_so(tmp_path):
+    log = opened(tmp_path, max_frame_chars=100)
+    log.frame("out", "stdout", "x" * 5000)
+    log.close()
+    (frame,) = lines(tmp_path / "work" / "lane-a" / "io.jsonl")
+    assert len(frame["data"]) <= 100 and frame["cut"] > 0
+
+
+def test_the_cap_rotates_and_the_oldest_goes_with_a_visible_marker(tmp_path):
+    log = opened(tmp_path, max_bytes=2000, max_segments=3)
+    for i in range(200):
+        log.frame("out", "stdout", f"line {i} " + "y" * 60)
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    files = sorted(p.name for p in folder.glob("io*.jsonl"))
+    assert len(files) <= 3 and "io.jsonl" in files
+    assert sum(p.stat().st_size for p in folder.glob("io*.jsonl")) <= 3 * 2000 + 1000
+    got = V.read(folder, tail=10_000)
+    marks = [f for f in got.frames if f["kind"] == "truncated"]
+    assert marks and "dropped" in marks[0]["data"]
+    assert got.frames[-1]["seq"] > 190
+    # the chain goes on across rotated files, and across the cut the oldest kept frame starts it
+    assert IO.verify(folder).ok
+
+
+def test_files_are_private(tmp_path):
+    log = opened(tmp_path)
+    log.frame("out", "stdout", "x")
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    assert stat.S_IMODE((folder / "io.jsonl").stat().st_mode) == 0o600
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_a_symlinked_log_is_never_followed(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me\n")
+    (folder / "io.jsonl").symlink_to(victim)
+    got = IO.open_log(spec(tmp_path))
+    assert isinstance(got, IO.Refused) and "symlink" in got.reason
+    assert victim.read_text() == "keep me\n"
+    assert not IO.verify(folder).ok
+
+
+def test_a_symlinked_directory_is_refused(tmp_path):
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "lane-a").symlink_to(real)
+    got = IO.open_log(spec(tmp_path))
+    assert isinstance(got, IO.Refused) and "symlink" in got.reason
+    assert not list(real.iterdir())
+
+
+def test_a_reader_returns_a_bounded_tail_and_filters(tmp_path):
+    log = opened(tmp_path)
+    for i in range(300):
+        log.frame("out", "stdout" if i % 2 else "stderr", f"n{i}")
+    log.frame("in", "prompt", "needle here")
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    got = V.read(folder, tail=5)
+    assert [f["seq"] for f in got.frames] == [297, 298, 299, 300, 301]
+    assert got.more > 0
+    only = V.read(folder, tail=500, kinds=("stderr",))
+    assert only.frames and all(f["kind"] == "stderr" for f in only.frames)
+    since = V.read(folder, tail=500, since=295)
+    assert [f["seq"] for f in since.frames][0] == 296
+    hit = V.read(folder, tail=500, grep="needle")
+    assert [f["kind"] for f in hit.frames] == ["prompt"]
+
+
+def test_the_render_stays_inside_its_token_budget(tmp_path):
+    log = opened(tmp_path)
+    log.frame("in", "prompt", "the assignment: " + "word " * 80)
+    for i in range(500):
+        log.frame("out", "stdout", f"output line {i} " + "z" * 100)
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    text = V.render(folder, "lane-a", tail=500, max_tokens=450, current_epoch=1)
+    assert len(text) / 4 <= 450  # the estimate is chars / 4, with a little for the footer
+    assert "assignment" in text  # the head of the assignment is kept
+    assert "output line 499" in text  # and the newest frames
+    assert "left out" in text  # what was dropped is counted
+    assert str(folder / "io.jsonl") in text  # a pointer to the raw file
+
+
+def test_a_lane_without_a_log_says_so(tmp_path):
+    text = V.render(tmp_path / "work" / "nobody", "nobody", tail=10, max_tokens=300, current_epoch=0)
+    assert "no io log" in text.lower() and "nobody" in text
+
+
+def test_frames_of_a_fenced_owner_are_marked(tmp_path):
+    first = opened(tmp_path, owner="old-session", epoch=1)
+    first.frame("out", "stdout", "from the old owner")
+    first.close()
+    second = opened(tmp_path, owner="new-session", epoch=2)
+    second.frame("out", "stdout", "from the new owner")
+    second.close()
+    folder = tmp_path / "work" / "lane-a"
+    got = V.read(folder, tail=10, current_epoch=2)
+    flags = {f["data"]: f.get("fenced", False) for f in got.frames}
+    assert flags == {"from the old owner": True, "from the new owner": False}
+    assert "fenced" in V.render(folder, "lane-a", tail=10, max_tokens=500, current_epoch=2)
+
+
+def test_a_log_dir_listing_never_reads_past_its_read_bound(tmp_path):
+    log = opened(tmp_path, max_bytes=1 << 20)
+    for i in range(50):
+        log.frame("out", "stdout", f"{i}" * 50)
+    log.close()
+    got = V.read(tmp_path / "work" / "lane-a", tail=1000, read_bytes=1000)
+    assert got.frames and got.truncated  # older frames exist but the read stopped at its bound
+
+
+def test_old_logs_of_other_lanes_are_pruned_by_retention(tmp_path):
+    root = tmp_path / "work"
+    old = root / "old-lane"
+    old.mkdir(parents=True)
+    f = old / "io.jsonl"
+    f.write_text("{}\n")
+    past = time.time() - 40 * 86400
+    os.utime(f, (past, past))
+    fresh = root / "fresh-lane"
+    fresh.mkdir()
+    (fresh / "io.jsonl").write_text("{}\n")
+    got = IO.prune(root, retention_days=30, now=time.time())
+    assert got == 1 and not f.exists() and (fresh / "io.jsonl").exists()
+    assert IO.prune(root, retention_days=0, now=time.time()) == 0
+
+
+# the headless driver feeds it ------------------------------------------------------------------
+
+
+CHILD = """\
+import sys
+sys.stderr.write('warn: using %s\\n')
+print('{"type": "text", "text": "hello"}')
+print('line with the injected value %s')
+sys.stdout.flush()
+sys.stdin.read()
+"""
+
+
+def run_lane(argv, io_spec, **kw):
+    driver = lh.ProcessHeadless()
+    h = driver.start(
+        ld.LaunchSpec(name="lane-a", argv=tuple(argv), pass_env=("PATH",), io_log=io_spec, **kw)
+    )
+    assert not isinstance(h, ld.Result), h
+    list(driver.events(h))
+    deadline = time.time() + 30
+    while driver.status(h).state == "running" and time.time() < deadline:
+        time.sleep(0.02)
+    st = driver.status(h)
+    driver.stop(h)
+    return st
+
+
+def test_the_headless_driver_logs_prompt_output_error_and_exit(tmp_path):
+    io_spec = spec(tmp_path)
+    script = tmp_path / "child.py"
+    script.write_text(CHILD % (KEY, EXACT))
+    argv = [sys.executable, str(script)]
+    st = run_lane(
+        argv,
+        io_spec,
+        prompt=f"assignment with {EXACT}",
+        secret_env={"LANE_KEY": EXACT},
+    )
+    assert st.exit_code == 0
+    folder = io_spec.dir
+    raw = (folder / "io.jsonl").read_text()
+    assert KEY not in raw and EXACT not in raw
+    got = lines(folder / "io.jsonl")
+    kinds = [(f["dir"], f["kind"]) for f in got]
+    assert kinds[0] == ("meta", "start")
+    assert ("in", "prompt") in kinds and ("out", "stdout") in kinds and ("out", "stderr") in kinds
+    assert kinds[-1] == ("meta", "exit")
+    assert "hello" in raw and "warn" in raw
+    assert IO.verify(folder).ok
+
+
+def test_a_launch_with_no_io_log_spec_writes_nothing(tmp_path):
+    st = run_lane([sys.executable, "-c", "print('x')"], None)
+    assert st.exit_code == 0
+    assert not (tmp_path / "work").exists()
+
+
+def test_the_knobs_are_declared_and_default_on():
+    cfg = Config()
+    assert cfg.lane_io.enabled is True
+    assert cfg.lane_io.max_bytes > 0 and cfg.lane_io.max_segments >= 1
+    assert cfg.lane_io.retention_days == 30
+
+
+def test_a_spec_for_a_lane_follows_the_knobs(tmp_path):
+    cfg = Config()
+    got = IO.spec_for(tmp_path, cfg, "lane-a", owner="s", epoch=3)
+    assert isinstance(got, IO.Spec)
+    assert got.dir == tmp_path / ".ddflow" / "local" / "work" / "lane-a"
+    assert (got.owner, got.epoch, got.max_bytes) == ("s", 3, cfg.lane_io.max_bytes)
+    cfg.lane_io.enabled = False
+    assert IO.spec_for(tmp_path, cfg, "lane-a") is None
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "", "."])
+def test_a_lane_name_that_is_a_path_gets_no_log(tmp_path, name):
+    got = IO.spec_for(tmp_path, Config(), name)
+    assert got is None or isinstance(got, IO.Refused)

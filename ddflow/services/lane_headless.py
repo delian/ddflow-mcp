@@ -16,13 +16,14 @@ import shutil
 import threading
 from collections import deque
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..adapters.lanes import NO_RESULT_DETAIL
 from ..infra import fsio, proc
 from ..infra import git as G
 from .engines import limit_detect, render_argv, stream_map
+from . import lane_iolog as IO
 from .engines.safety import DEFAULT, EngineError
 from .lane_driver import (
     Lane,
@@ -65,6 +66,9 @@ class _Run:
     skipped: int = 0
     dropped: int = 0
     reader_done: bool = False
+    iolog: IO.IoLog | None = field(default=None, repr=False)
+    io_note: str = ""  #: why no io log is kept for this lane ("" when one is, or none was asked)
+    io_exit: bool = False
     stopped: bool = False
     cleaned: bool = False
     threads: list = field(default_factory=list, repr=False)
@@ -84,9 +88,14 @@ def _read_stdout(run: _Run) -> None:
             line = stream.readline(cap + 1)
             if not line:
                 break
+            if run.iolog is not None:
+                run.iolog.feed("out", "stdout", line)
             if len(line) > cap and not line.endswith("\n"):
                 while (rest := stream.readline(cap + 1)) and not rest.endswith("\n"):
                     pass  # drop the overlong line to its end, never buffer it
+                if run.iolog is not None:
+                    run.iolog.flush()
+                    run.iolog.frame("meta", "marker", f"a stdout line over {cap} chars: its rest is not kept")
                 with run.cond:
                     run.skipped += 1
                 continue
@@ -117,8 +126,45 @@ def _read_stderr(run: _Run) -> None:
     try:
         for chunk in iter(lambda: run.popen.stderr.read(1024), ""):  # type: ignore[attr-defined]
             run.stderr.extend(chunk)
+            if run.iolog is not None:
+                run.iolog.feed("out", "stderr", chunk)
     except (OSError, ValueError):
         pass
+
+
+def _open_iolog(run: _Run, secret_values: tuple[str, ...]) -> None:
+    """Start the lane's io log when its spec asks for one: the start and the prompt are its first
+    frames. A log that cannot be kept leaves the lane running and the reason in its status."""
+    want = run.spec.io_log
+    if isinstance(want, IO.Refused):
+        run.io_note = f"io log not kept: {want.reason}"
+        return
+    if not isinstance(want, IO.Spec):
+        return
+    got = IO.open_log(replace(want, secrets=(*want.secrets, *secret_values)))
+    if isinstance(got, IO.Refused):
+        run.io_note = f"io log not kept: {got.reason}"
+        return
+    run.iolog = got
+    prog = Path(run.spec.argv[0]).name if run.spec.argv else "?"
+    got.frame(
+        "meta",
+        "start",
+        f"pid {run.popen.pid}; program {prog}; scope {run.spec.scope}; resume {run.spec.resume}",  # type: ignore[attr-defined]
+    )
+    if run.spec.prompt:
+        got.frame("in", "prompt", run.spec.prompt)
+
+
+def _close_iolog(run: _Run, code: int | None, state: str) -> None:
+    """The exit frame (once) and the end of the log; what the readers still held is written first."""
+    log = run.iolog
+    if log is None or run.io_exit:
+        return
+    run.io_exit = True
+    log.flush()
+    log.frame("meta", "exit", f"exit {code} ({state})")
+    log.close()
 
 
 def _write_stdin(popen, text: str) -> None:
@@ -259,6 +305,7 @@ class ProcessHeadless:
             private=private,
             unit=unit,
         )
+        _open_iolog(run, secret_values)
         for fn in (_read_stdout, _read_stderr):
             t = threading.Thread(target=fn, args=(run,), daemon=True)
             t.start()
@@ -313,6 +360,7 @@ class ProcessHeadless:
             )
         for t in h.threads:
             t.join(timeout=2)
+        _close_iolog(h, p.returncode, "stopped")
         self._cleanup(h)
         return ok(f"exit {p.returncode}")
 
@@ -327,6 +375,8 @@ class ProcessHeadless:
                 if code is None
                 else ("stopped" if h.stopped else "exited" if code == 0 else "failed")
             )
+            if code is not None:
+                _close_iolog(h, code, state)
             no_result = state == "exited" and "settled" not in h.seen
             hit = None
             if code is not None and h.spec.limit is not None:
@@ -345,7 +395,7 @@ class ProcessHeadless:
                 skipped=h.skipped,
                 dropped=h.dropped,
                 capabilities=h.capabilities,
-                detail=NO_RESULT_DETAIL if no_result else "",
+                detail=NO_RESULT_DETAIL if no_result else h.io_note,
             )
 
     @staticmethod
@@ -359,6 +409,8 @@ class ProcessHeadless:
     def _cleanup(self, h: _Run) -> None:
         if not h.cleaned:
             h.cleaned = True
+            if h.iolog is not None:
+                h.iolog.close()
             self._rm(h.private)
 
 

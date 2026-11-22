@@ -1,0 +1,554 @@
+"""The durable per-lane input and output log: what a launched lane was told and what it said (RS-lane-io-log).
+
+A restart kills every lane and wipes /tmp. The lane's own record, kept in its durable work directory
+(``.ddflow/local/work/<lane>/io.jsonl``, see ``workdir``), is what a restored or taking-over agent
+reads to see what the lane saw and said, without replaying raw output into its context
+(``lane_iolog_view`` renders it within a token budget).
+
+One JSON object per line, a FRAME::
+
+    {v, seq, ts, lane, dir, kind, owner, epoch, data, red?, cut?, prev, h}
+
+``dir`` is ``in`` (what ddflow sent: the prompt), ``out`` (stdout, stderr) or ``meta`` (start, exit,
+and the markers this module writes: ``marker`` and ``truncated``). ``seq`` counts from 1 without a
+gap. ``prev`` is the previous frame's ``h`` and ``h`` the sha256 of ``prev`` and this frame without
+``h``: an edited, removed or reordered frame breaks the chain at that frame, and a frame cut off at
+the end of the file is a torn tail. ``owner`` and ``epoch`` are the control session that launched the
+lane and its epoch (RS-owner-epoch); a reader marks the frames of an older epoch as fenced.
+
+Everything is bounded and private (rule r-bounded-everything): a frame holds at most
+``[lane_io] max_frame_chars`` characters (a longer line is cut and says so), a file at most
+``max_bytes`` (then it rotates; past ``max_segments`` files the oldest goes, with a visible
+``truncated`` marker frame, and the chain carries on), a read at most ``read_max_bytes``. Files are
+0600 and the directory 0700; a symlink is never followed. Text is redacted BEFORE it is written
+(the exact secret values the launcher injected, then the session's secret patterns); a text that
+cannot be redacted is replaced, never written raw. One writer per lane: a second concurrent one
+breaks the chain, which verify reports.
+
+Only what ddflow launches itself is captured (the headless driver). Harness subagents are covered
+by the transcript reader (``transcripts``), a separate read-only source.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import threading
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..adapters import fsio
+from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.digest import hasher
+from ..config import Config
+from ..config_sections.lane_io import LaneIoConfig
+from ..core.redact.engine import mask_secrets
+from ..core.secret_shapes import session_secret_patterns
+from . import workdir as WD
+
+FILE = "io.jsonl"
+VERSION = 1
+#: Characters held back when an unfinished line is cut at the frame size, so a secret that straddles
+#: the cut is whole in the next frame and redacted there.
+_HOLD = 256
+_MIN_SECRET = 6  #: shorter injected values are not worth redacting (and would mangle text)
+_HASH_HEX = 32
+_UNREDACTABLE = "[frame dropped: its text could not be redacted]"
+
+
+@dataclass(frozen=True)
+class Spec:
+    """Everything one lane's writer needs; built by ``spec_for`` from the ``[lane_io]`` knobs."""
+
+    lane: str
+    dir: Path
+    max_bytes: int
+    max_segments: int
+    max_frame_chars: int
+    retention_days: int
+    patterns: tuple[str, ...] = field(default=(), repr=False)
+    secrets: tuple[str, ...] = field(default=(), repr=False)  #: exact values to remove (never shown)
+    owner: str = ""
+    epoch: int = 0
+
+
+@dataclass(frozen=True)
+class Refused:
+    """No log is kept (the lane still runs); ``reason`` says why."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Problem:
+    kind: str  #: torn_tail | bad_line | bad_hash | bad_chain | gap | oversized | symlink
+    seq: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    frames: int = 0
+    first_seq: int = 0
+    last_seq: int = 0
+    head: str = ""
+    problems: tuple[Problem, ...] = ()
+    cut_at_start: bool = False  #: older frames were dropped by rotation: the chain starts later
+    files: int = 0
+    stopped: str = ""  #: why reading stopped early, "" when it did not
+
+
+def segment_paths(folder: Path, limit: int = 64) -> list[Path]:
+    """The log files of ``folder``, OLDEST first (``io.<n>.jsonl`` high to low, then ``io.jsonl``)."""
+    rotated: list[tuple[int, Path]] = []
+    try:
+        for p in folder.glob("io.*.jsonl"):
+            mid = p.name[3:-6]
+            if mid.isdigit():
+                rotated.append((int(mid), p))
+    except OSError:
+        return []
+    rotated.sort(key=lambda t: -t[0])
+    return [p for _n, p in rotated[:limit]] + [folder / FILE]
+
+
+def _seg(folder: Path, n: int) -> Path:
+    return folder / (FILE if n == 0 else f"io.{n}.jsonl")
+
+
+def canon(body: dict) -> str:
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def chain_hash(prev: str, body: dict) -> str:
+    return hasher((prev + "\n" + canon(body)).encode()).hexdigest()[:_HASH_HEX]
+
+
+def _variants(value: str) -> list[str]:
+    """The forms a secret value can take in a text: itself and its JSON-escaped form."""
+    out = [value]
+    esc = json.dumps(value)[1:-1]
+    if esc != value:
+        out.append(esc)
+    return out
+
+
+def tail_bytes(path: Path, n: int) -> tuple[bytes, int]:
+    """(the last ``n`` bytes of ``path``, the file size); never follows a symlink."""
+    return fsio.read_tail_nofollow(path, n)
+
+
+def parse_frame(line: bytes) -> dict | None:
+    try:
+        got = json.loads(line)
+    except ValueError:
+        return None
+    return got if isinstance(got, dict) else None
+
+
+class IoLog:
+    """The writer of one lane's log. Thread-safe: the stdout and stderr readers share it."""
+
+    def __init__(self, spec: Spec, fd: int, seq: int, prev: str) -> None:
+        self.spec = spec
+        self._fd = fd
+        self._seq = seq
+        self._prev = prev
+        self._size = fsio.fd_size(fd)
+        self._lock = threading.RLock()
+        self._pending: dict[tuple[str, str], str] = {}
+        self._secrets = tuple(
+            v for s in spec.secrets if len(s) >= _MIN_SECRET for v in _variants(s)
+        )
+        self.closed = False
+        self._staged: tuple[int, str] = (seq, prev)
+
+    # -- redaction ----------------------------------------------------------------------------
+
+    def redact(self, text: str) -> tuple[str, int]:
+        """(clean text, how many redactions): the injected values first, then the patterns. A text
+        that cannot be redacted becomes a fixed placeholder, never the raw text."""
+        n = 0
+        try:
+            for s in self._secrets:
+                if s in text:
+                    n += text.count(s)
+                    text = text.replace(s, "[REDACTED]")
+            text, m = mask_secrets(text, self.spec.patterns)
+        except Exception:
+            return _UNREDACTABLE, 1
+        return text, n + m
+
+    # -- appending ----------------------------------------------------------------------------
+
+    def head(self) -> tuple[int, str]:
+        """(last seq, its hash): the anchor of the chain so far."""
+        with self._lock:
+            return self._seq, self._prev
+
+    def frame(self, direction: str, kind: str, text: str) -> int:
+        """Append one frame (redacted, cut to the frame size); its seq, 0 when the log is closed."""
+        clean, red = self.redact(text if isinstance(text, str) else str(text))
+        cap = self.spec.max_frame_chars
+        cut = max(0, len(clean) - cap)
+        return self._append(direction, kind, clean[:cap], red, cut)
+
+    def feed(self, direction: str, kind: str, chunk: str) -> None:
+        """Text that arrives in pieces: a frame per finished line. An unfinished line waits for its
+        end; one longer than a frame goes out in frame-sized pieces, keeping the last few
+        characters back so a secret across the join is redacted whole."""
+        if not chunk:
+            return
+        with self._lock:
+            key = (direction, kind)
+            buf = self._pending.get(key, "") + chunk
+            cap = self.spec.max_frame_chars
+            while True:
+                nl = buf.find("\n")
+                if nl >= 0 and nl <= cap:
+                    self.frame(direction, kind, buf[:nl])
+                    buf = buf[nl + 1 :]
+                    continue
+                if len(buf) > cap:
+                    hold = min(_HOLD, cap // 2)
+                    if nl >= 0:  # a finished line longer than a frame: cut it, drop its rest
+                        self.frame(direction, kind, buf[:nl])
+                        buf = buf[nl + 1 :]
+                        continue
+                    self.frame(direction, kind, buf[: len(buf) - hold])
+                    buf = buf[len(buf) - hold :]
+                break
+            self._pending[key] = buf
+
+    def flush(self) -> None:
+        """Write what is waiting for a line end (a last line without one)."""
+        with self._lock:
+            waiting, self._pending = self._pending, {}
+            for (direction, kind), text in waiting.items():
+                if text:
+                    self.frame(direction, kind, text)
+
+    def close(self) -> None:
+        with self._lock:
+            if self.closed:
+                return
+            self.flush()
+            self.closed = True
+            fsio.close_fd(self._fd)
+
+    def _append(self, direction: str, kind: str, data: str, red: int, cut: int) -> int:
+        with self._lock:
+            if self.closed:
+                return 0
+            line, body_seq = self._line(direction, kind, data, red, cut)
+            if self._size and self._size + len(line) > self.spec.max_bytes:
+                self._rotate()
+                line, body_seq = self._line(direction, kind, data, red, cut)
+            self._write(line)
+            return body_seq
+
+    def _line(self, direction: str, kind: str, data: str, red: int, cut: int) -> tuple[bytes, int]:
+        """The next frame as a line, computed from the current chain head (committed by `_write`)."""
+        seq = self._seq + 1
+        body: dict = {
+            "v": VERSION,
+            "seq": seq,
+            "ts": round(CLOCK.wall(), 3),
+            "lane": self.spec.lane,
+            "dir": direction,
+            "kind": kind,
+            "owner": self.spec.owner,
+            "epoch": self.spec.epoch,
+            "data": data,
+            "prev": self._prev,
+        }
+        if red:
+            body["red"] = red
+        if cut:
+            body["cut"] = cut
+        h = chain_hash(self._prev, body)
+        self._staged = (seq, h)
+        return (canon({**body, "h": h}) + "\n").encode(), seq
+
+    def _write(self, line: bytes) -> None:
+        self._size += fsio.write_all(self._fd, line)
+        self._seq, self._prev = self._staged
+
+    # -- rotation -----------------------------------------------------------------------------
+
+    def _rotate(self) -> None:
+        """Close the active file as ``io.1.jsonl`` (older ones move up), delete what is past
+        ``max_segments`` and say so in a ``truncated`` marker that opens the new active file."""
+        folder, keep = self.spec.dir, self.spec.max_segments
+        dropped_frames, dropped_bytes, first, last = 0, 0, 0, 0
+        oldest = _seg(folder, keep - 1)
+        if keep == 1:
+            oldest = _seg(folder, 0)
+        if oldest.is_file() and not oldest.is_symlink():
+            dropped_frames, dropped_bytes, first, last = _census(oldest)
+            oldest.unlink()
+        for n in range(keep - 2, -1, -1):
+            src, dst = _seg(folder, n), _seg(folder, n + 1)
+            if src.is_file() and not src.is_symlink() and keep > 1:
+                src.replace(dst)
+        fsio.close_fd(self._fd)
+        self._fd = _open_active(_seg(folder, 0))
+        self._size = 0
+        if dropped_frames:
+            note = (
+                f"dropped {dropped_frames} frames (seq {first}-{last}, {dropped_bytes} bytes) "
+                f"with the oldest log file: the cap is {self.spec.max_bytes} bytes a file, "
+                f"{keep} files; the chain goes on"
+            )
+            line, _ = self._line("meta", "truncated", note, 0, 0)
+            self._write(line)
+
+
+def _census(path: Path) -> tuple[int, int, int, int]:
+    """(frames, bytes, first seq, last seq) of a file about to be deleted (one bounded pass)."""
+    frames, first, last = 0, 0, 0
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            for raw in fh:
+                got = parse_frame(raw)
+                if got is None or not isinstance(got.get("seq"), int):
+                    continue
+                frames += 1
+                first = first or got["seq"]
+                last = got["seq"]
+    except OSError:
+        return 0, 0, 0, 0
+    return frames, size, first, last
+
+
+def _open_active(path: Path) -> int:
+    return fsio.open_append_nofollow(path, 0o600)
+
+
+def _last_frame(folder: Path, window: int) -> tuple[int, str] | str:
+    """(seq, hash) of the newest complete frame in the log, (0, "") for an empty one, or why it
+    cannot be read. Looks at the newest non-empty file only, through its last ``window`` bytes."""
+    for path in reversed(segment_paths(folder)):
+        try:
+            if path.is_symlink():
+                return f"{path} is a symlink"
+            if not path.exists() or path.stat().st_size == 0:
+                continue
+            data, size = tail_bytes(path, window)
+        except OSError as exc:
+            return f"cannot read {path}: {exc.strerror or exc}"
+        rows = [r for r in data.split(b"\n") if r.strip()]
+        if size > window:
+            rows = rows[1:]  # the first row of a window may be a part
+        for raw in reversed(rows):
+            got = parse_frame(raw)
+            if got and isinstance(got.get("seq"), int) and isinstance(got.get("h"), str):
+                return got["seq"], got["h"]
+            return f"the last frame of {path} is unreadable: move the log aside"
+        return f"{path} holds no complete frame in its last {window} bytes"
+    return 0, ""
+
+
+def open_log(spec: Spec) -> IoLog | Refused:
+    """Open (creating it, 0700/0600) the log of ``spec.lane``; ``Refused`` when it cannot be kept
+    safely (a symlink, an unreadable tail, no permission). A torn tail left by a writer that died
+    is cut off and recorded in a marker frame; the chain and the sequence go on."""
+    folder = spec.dir
+    if spec.max_bytes <= 0:
+        return Refused("[lane_io] max_bytes is 0: no log is kept")
+    if folder.is_symlink():
+        return Refused(f"{folder} is a symlink: a lane log is never followed out of its folder")
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if folder.is_symlink() or not folder.is_dir():
+            return Refused(f"{folder} is not a plain directory")
+    except OSError as exc:
+        return Refused(f"cannot create {folder}: {exc.strerror or exc}")
+    active = folder / FILE
+    if active.is_symlink():
+        return Refused(f"{active} is a symlink: not followed")
+    window = 8 * spec.max_frame_chars + 4096
+    torn = 0
+    try:
+        if active.exists():
+            data, size = tail_bytes(active, window)
+            if data and not data.endswith(b"\n"):
+                idx = data.rfind(b"\n")
+                if idx < 0 and size > len(data):
+                    return Refused(f"{active} ends in more than {window} bytes without a line end")
+                cut_at = size - len(data) + idx + 1 if idx >= 0 else 0
+                torn = size - cut_at
+                fsio.truncate_nofollow(active, cut_at)
+        last = _last_frame(folder, window)
+        if isinstance(last, str):
+            return Refused(last)
+        fd = _open_active(active)
+    except OSError as exc:
+        return Refused(f"cannot open {active}: {exc.strerror or exc}")
+    log = IoLog(spec, fd, last[0], last[1])
+    if torn:
+        log.frame(
+            "meta",
+            "marker",
+            f"torn tail of {torn} bytes dropped: the writer before this one stopped in a frame",
+        )
+    return log
+
+
+# -- verification -----------------------------------------------------------------------------
+
+
+def verify(
+    folder: Path, *, read_bytes: int | None = None, anchors: Mapping[int, str] | None = None
+) -> Verdict:
+    """Walk the whole log (oldest file first) and check each frame: it parses, its seq follows,
+    its ``prev`` is the last hash and its ``h`` is the hash of its own content; a file that ends
+    without a line end is a torn tail. Reads at most ``read_bytes`` per file (default
+    ``[lane_io] read_max_bytes``); a file past it stops the walk and says so. ``anchors`` are
+    (seq -> hash) pairs the committed log recorded when the lane ended: a hash that differs is
+    ``anchor_mismatch``, a seq past the end of the log ``anchor_ahead`` (the tail was cut off), a
+    seq older than the kept frames is only noted as rotated away. A folder with no log is ``ok``
+    with zero frames."""
+    limit = LaneIoConfig().read_max_bytes if read_bytes is None else read_bytes
+    problems: list[Problem] = []
+    frames = first = last_seq = 0
+    prev_h = ""
+    started = False
+    cut_at_start = False
+    stopped = ""
+    files = 0
+    seen: dict[int, str] = {}
+    for path in segment_paths(folder):
+        try:
+            if path.is_symlink():
+                problems.append(Problem("symlink", last_seq + 1, f"{path.name} is a symlink"))
+                continue
+            if not path.exists():
+                continue
+            data, size = tail_bytes(path, limit)
+        except OSError as exc:
+            problems.append(Problem("bad_line", last_seq + 1, f"cannot read {path.name}: {exc}"))
+            continue
+        files += 1
+        if size > limit:
+            problems.append(Problem("oversized", last_seq + 1, f"{path.name} is {size} bytes"))
+            stopped = f"{path.name} is past the read bound of {limit} bytes"
+            break
+        rows = data.split(b"\n")
+        tail = rows.pop()  # "" when the file ends with a line end
+        if tail.strip():
+            problems.append(
+                Problem("torn_tail", last_seq + 1, f"{path.name} ends in {len(tail)} bytes without a line end")
+            )
+        for raw in rows:
+            if not raw.strip():
+                continue
+            got = parse_frame(raw)
+            if got is None or not isinstance(got.get("seq"), int) or not isinstance(got.get("h"), str):
+                problems.append(Problem("bad_line", last_seq + 1, f"{path.name}: a line that is not a frame"))
+                continue
+            seq = got["seq"]
+            body = {k: v for k, v in got.items() if k != "h"}
+            if not started:
+                started = True
+                first = seq
+                cut_at_start = seq > 1
+            else:
+                if seq != last_seq + 1:
+                    problems.append(Problem("gap", seq, f"seq {seq} follows {last_seq}"))
+                if got.get("prev") != prev_h:
+                    problems.append(Problem("bad_chain", seq, "prev is not the hash of the frame before"))
+            if chain_hash(str(got.get("prev", "")), body) != got["h"]:
+                problems.append(Problem("bad_hash", seq, "the frame's hash does not match its content"))
+            frames += 1
+            last_seq, prev_h = seq, got["h"]
+            if anchors and seq in anchors:
+                seen[seq] = got["h"]
+    for seq, want in sorted((anchors or {}).items()):
+        if seq > last_seq:
+            problems.append(Problem("anchor_ahead", seq, f"the log ends at seq {last_seq}"))
+        elif seq in seen and seen[seq] != want:
+            problems.append(Problem("anchor_mismatch", seq, "the hash recorded in the event log differs"))
+    return Verdict(
+        ok=not problems and not stopped,
+        frames=frames,
+        first_seq=first,
+        last_seq=last_seq,
+        head=prev_h,
+        problems=tuple(problems),
+        cut_at_start=cut_at_start,
+        files=files,
+        stopped=stopped,
+    )
+
+
+# -- retention --------------------------------------------------------------------------------
+
+
+def prune(root: Path, *, retention_days: int, now: float, limit: int = 2000) -> int:
+    """Delete the log files under ``root`` (one folder per lane) whose last write is older than
+    ``retention_days``; the count deleted. 0 days keeps all. Looks at ``limit`` folders at most and
+    never follows a symlink."""
+    if retention_days <= 0:
+        return 0
+    cutoff = now - retention_days * 86_400.0
+    gone = seen = 0
+    try:
+        folders = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
+    except OSError:
+        return 0
+    for folder in folders:
+        seen += 1
+        if seen > limit:
+            break
+        for path in segment_paths(folder, limit=1000):
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+                    gone += 1
+            except OSError:
+                continue
+    return gone
+
+
+# -- building a spec --------------------------------------------------------------------------
+
+
+def spec_for(
+    repo: Path,
+    cfg: Config,
+    lane: str,
+    *,
+    owner: str = "",
+    epoch: int = 0,
+    secrets: Iterable[str] = (),
+) -> Spec | Refused | None:
+    """The writer spec of ``lane`` under ``repo``'s work directory, from ``[lane_io]``; None when
+    the log is off, ``Refused`` (with why) when its work directory cannot be used. Also prunes the
+    other lanes' logs older than ``retention_days``."""
+    io = cfg.lane_io
+    if not io.enabled or io.max_bytes <= 0:
+        return None
+    got = WD.ensure(repo, cfg, lane)
+    if not got.ok or got.path is None:
+        return Refused(got.reason)
+    root = got.path.parent
+    with contextlib.suppress(Exception):
+        prune(root, retention_days=int(io.retention_days), now=CLOCK.wall())
+    return Spec(
+        lane=lane,
+        dir=got.path,
+        max_bytes=int(io.max_bytes),
+        max_segments=int(io.max_segments),
+        max_frame_chars=int(io.max_frame_chars),
+        retention_days=int(io.retention_days),
+        patterns=tuple(session_secret_patterns(cfg.session, cfg.log.redact_builtin_shapes)),
+        secrets=tuple(secrets),
+        owner=owner,
+        epoch=int(epoch),
+    )
