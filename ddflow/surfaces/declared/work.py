@@ -1,6 +1,6 @@
 """`ddflow work path|list`: the durable work directory per lane or item, declared once
-(RS-durable-work-dir). CLI only for now: the start-cost ceiling leaves no room for an MCP action
-(see `_WHY`); no new always-listed tool."""
+(RS-durable-work-dir). Served over MCP as the `work` action of the existing `ddflow_session`
+family (`all=true` lists); `work list` is the CLI spelling of that list."""
 
 from __future__ import annotations
 
@@ -29,19 +29,29 @@ def _list_text(out, a) -> str:
     return "\n".join(lines)
 
 
-_WHY = (
-    "the tools/list budget has no room: main sits exactly at the 33200-token session-start ceiling "
-    "(tests/test_session_start_budget.py), so an MCP action waits for an operator decision to raise it"
-)
+def _text(out, a) -> str:
+    return _list_text(out, a) if "work" in out.data else _path_text(out, a)
+
+
+def _call(repo, a, agent):
+    if a.get("all"):
+        return _api().work_list(repo, agent=agent)
+    return _api().work_path(repo, a.get("item", "") or "", agent=agent)
+
 
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("work", "path"),
-        summary="print (and create) the durable work directory of a lane or item",
-        reason=_WHY,
-        call=lambda repo, a, agent: _api().work_path(repo, a.get("item", "") or "", agent=agent),
-        payload=("name", "path", "created", "bytes", "cap"),
-        render=_path_text,
+        summary="print (and create) the durable work directory of a lane or item; --all lists them",
+        tool="ddflow_work_path",
+        family="ddflow_session",
+        action="work",
+        tier="all",
+        description="Path of a lane's or item's durable work dir (default yours), created if "
+        "missing; all=true lists them.",
+        call=_call,
+        payload=("name", "path", "created", "bytes", "cap", "work", "more"),
+        render=_text,
         params=(
             Param(
                 "item",
@@ -51,12 +61,19 @@ COMMANDS: tuple[Command, ...] = (
                 nargs="?",
                 default="",
             ),
+            Param(
+                "all",
+                type="boolean",
+                help="Any state.",
+                cli_help="list every work directory with its size instead",
+                default=False,
+            ),
         ),
     ),
     Command(
         path=("work", "list"),
         summary="list the durable work directories with size and cap",
-        reason=_WHY,
+        reason="the same list is `ddflow_session action=work all=true` over MCP",
         call=lambda repo, a, agent: _api().work_list(repo, agent=agent),
         payload=("work", "more"),
         render=_list_text,

@@ -66,12 +66,6 @@ EXEMPTIONS: tuple[Command, ...] = (
         reason="its only command, `plan check`, is CLI-only: a pre-filing convenience on a document",
     ),
     Command(
-        path=("work",),
-        reason="`work path` and `work list` are CLI-only for now: main sits exactly at the 33200-token "
-        "session-start ceiling (tests/test_session_start_budget.py), so an MCP action waits for the "
-        "operator to raise it (RS-durable-work-dir)",
-    ),
-    Command(
         path=(),
         tool="ddflow_list",
         flag_exempt={

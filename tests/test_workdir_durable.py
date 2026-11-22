@@ -166,6 +166,19 @@ def test_the_cli_path_defaults_to_the_callers_lane(repo):
     assert code == 0 and Path(out.strip().splitlines()[-1]).name == "lane-me"
 
 
+def test_the_mcp_family_action_serves_the_same_answers(repo):
+    from conftest import run_cli
+    from helpers import rpc_call, tool_json
+
+    from ddflow.surfaces.mcp import Server
+
+    run_cli(repo, "init")
+    got = tool_json(rpc_call(Server(repo), "ddflow_session", action="work", item="rs-m"))
+    assert Path(got["path"]).name == "rs-m" and Path(got["path"]).is_dir()
+    listed = tool_json(rpc_call(Server(repo), "ddflow_session", action="work", all=True))
+    assert [r["name"] for r in listed["work"]] == ["rs-m"]
+
+
 def test_the_knobs_are_declared_with_defaults():
     cfg = Config()
     assert cfg.work.dir == ".ddflow/local/work"
