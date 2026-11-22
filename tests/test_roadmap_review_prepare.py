@@ -311,3 +311,13 @@ def test_the_cli_prepares_a_run_and_lists_its_slices(repo):
     assert "cliRun" in out and "d01" in out
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     assert not state.cadences  # preparing records no pass: only a run of the pass does
+
+
+def test_a_reviews_dir_that_is_a_file_is_a_failure_not_a_traceback(repo):
+    _seed(repo)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text('[roadmap]\nreviews_dir = "blocker"\n')
+    (repo / "blocker").write_text("a file where the directory should be")
+    out = _api(repo, id="x1")
+    assert out.exit == 1 and "cannot write the run directory" in out.reason
