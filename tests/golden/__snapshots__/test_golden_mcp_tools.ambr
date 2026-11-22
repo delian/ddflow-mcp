@@ -993,7 +993,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1009,9 +1009,13 @@
           "type": "string",
           "description": "Comma-separated ids it depends on. ..."
          },
+         "needs_apply": {
+          "type": "string",
+          "description": "Who the needs bind: 'phase' (the phase itself only; ..."
+         },
          "globs": {
           "type": "string",
-          "description": "Path globs this item writes, comma-separated or a JSON array. REPLACES the list (a claimed item's lease too); ..."
+          "description": "Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; ..."
          },
          "body": {
           "type": "string",
@@ -1192,6 +1196,14 @@
           "type": "string",
           "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
+         "need": {
+          "type": "string",
+          "description": "The need id whose edge to lift."
+         },
+         "undo": {
+          "type": "boolean",
+          "description": "Restore a lifted edge instead."
+         },
          "field": {
           "type": "string",
           "description": "The field to replace: title, body, tags, ... or a kind's own (summary, rule, why, author_model)."
@@ -1215,6 +1227,7 @@
            "fold",
            "rename",
            "phase_complete",
+           "phase_lift",
            "correct"
           ],
           "description": "What to do; see the tool description for each action's arguments."
