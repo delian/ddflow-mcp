@@ -56,3 +56,8 @@ class HandoffPackConfig:
         True,
         doc="Whether `ddflow session message` also records the message as a directive note (target, text, time) in the log, so a fresh lead session finds what the previous one told each lane. The inbox itself is local files that a restart may lose. Off keeps messages out of the log.",
     )
+    max_directive_bytes: int = knob(
+        4000,
+        doc="Bytes of one lane launch directive (the prompt a coordinator gave a lane, recorded by `ddflow lanes directive`) kept in the log and printed by `ddflow handoff` RESUME. The text is redacted first; a longer one is cut on a character boundary with a visible marker. 0 keeps none of the text.",
+        check=int_at_least(0),
+    )

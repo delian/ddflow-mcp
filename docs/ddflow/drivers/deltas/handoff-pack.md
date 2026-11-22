@@ -18,6 +18,17 @@ Directives: with `[handoff_pack] record_directives` on (default), `ddflow sessio
 records the message as a `session.note` with source `directive` (`[to <lane>] text`, redacted),
 because the inbox itself is local files a restart can lose.
 
+Lane launch directives (RS-lane-directive-record): a harness subagent never passes through ddflow, so
+a restart that loses the coordinator's scratch files also loses what each lane was told. Record it
+at launch: `ddflow lanes directive <lane> --item ID --text-file prompt.txt [--agent-id ID --brief-path P]`
+(MCP: `ddflow_view action=lanes view=directive lane= text=`). It writes one `session.note` of source
+`directive` flagged `launch` (no new event kind), redacted and cut at `[handoff_pack] max_directive_bytes`
+(default 4000; a cut says so), linked to the lane's item and lease. RESUME then prints, for each stopped
+lane with a directive, the item, worktree, branch, lease time left, harness agent id, brief path, the whole
+directive (fenced data) and `DDFLOW_AGENT=<lane> ddflow lanes brief <lane>`, the command that resumes it
+under the SAME identity. A lane with no recorded directive gets the same row without the directive lines (its command still names the identity: `DDFLOW_AGENT=<lane> ddflow lanes brief <lane>`). A coordinator records
+every launch (see the lead habits in `implement-phase.md`).
+
 Trust: every free text (directive, report, preference, prompt) is redacted again, cut at
 `[handoff_pack] note_chars`, and fenced as recorded DATA (`<ddflow-record ... trust="agent">`) with
 any fence-like text defanged; the wire form carries only the fenced text. Rows per section are

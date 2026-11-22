@@ -36,7 +36,8 @@ COMMANDS: tuple[Command, ...] = (
             "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
-            "asks. Never starts or stops an agent. Exit 2: nothing to show."
+            "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
+            "Never starts or stops an agent. Exit 2: nothing to show."
         ),
         call=lambda repo, a, agent: _api().lanes(
             repo,
@@ -44,6 +45,15 @@ COMMANDS: tuple[Command, ...] = (
             lane=_target(a),
             agent=agent,
             show_all=bool(a.get("all")),
+            directive={
+                "text": a.get("text") or "",
+                "text_file": a.get("text_file") or "",
+                "item": a.get("item") or "",
+                "agent_id": a.get("agent_id") or "",
+                "brief": a.get("brief_path") or "",
+            }
+            if a.get("view") == "directive"
+            else None,
         ),
         payload=(
             "view",
@@ -80,6 +90,7 @@ COMMANDS: tuple[Command, ...] = (
                     "approve",
                     "coordinator",
                     "ended",
+                    "directive",
                 ),
                 default=None,
             ),
@@ -107,7 +118,32 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "item",
                 help="With coordinator: an item whose blocked-by chain to show.",
-                cli_help="with --coordinator: an item whose blocked-by chain to show",
+                cli_help="with --coordinator: an item whose blocked-by chain to show; with directive: the lane's item",
+                default="",
+            ),
+            Param(
+                "text",
+                help="With directive: the lane's launch prompt.",
+                cli_help="with directive: the prompt the lane was given",
+                default="",
+            ),
+            Param(
+                "text_file",
+                help="",
+                cli_help="with directive: read the prompt from this file instead of --text",
+                cli_only=True,
+                default="",
+            ),
+            Param(
+                "agent_id",
+                help="With directive: harness agent id.",
+                cli_help="with directive: the harness agent id of the launched lane",
+                default="",
+            ),
+            Param(
+                "brief_path",
+                help="With directive: brief file path.",
+                cli_help="with directive: where the lane's brief file is kept",
                 default="",
             ),
             Param(
@@ -118,7 +154,10 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
             ),
         ),
-        flag_exempt={"--watch": "a blocking redraw loop: an MCP call answers once"},
+        flag_exempt={
+            "--watch": "a blocking redraw loop: an MCP call answers once",
+            "--text-file": "an MCP caller passes the prompt itself as `text`",
+        },
     ),
 )
 

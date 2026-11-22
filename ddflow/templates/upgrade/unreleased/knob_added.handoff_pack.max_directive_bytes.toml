@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.max_directive_bytes"
+new = '4000'
+why = "Bytes of one lane launch directive kept in the log and printed by the handoff pack's RESUME (redacted, cut with a visible marker); 0 keeps none."
+impact = "additive"
