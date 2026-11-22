@@ -254,14 +254,41 @@ def test_an_instance_falls_back_to_the_environment_the_harness_exports(tmp_path)
     assert PO.current(str(tmp_path / "none"), environ={}) is None
 
 
+def test_an_inherited_pid_variable_is_not_believed_without_proof(tmp_path, sleeper):
+    other = sleeper("s-x")  # alive, but not an ancestor of this process and no session file
+    env = {"CLAUDE_PID": str(other.pid), "CLAUDE_CODE_SESSION_ID": "s-x"}
+    assert PO.current(str(tmp_path / "none"), environ=env) is None
+    # the harness's session file for that pid proves it
+    (tmp_path / f"{other.pid}.json").write_text(
+        json.dumps({"sessionId": "s-x", "procStart": other.start})
+    )
+    assert PO.current(str(tmp_path), environ=env).session == "s-x"
+    (tmp_path / f"{other.pid}.json").write_text(
+        json.dumps({"sessionId": "s-other", "procStart": other.start})
+    )
+    assert PO.current(str(tmp_path), environ=env) is None  # it names another session
+
+
+def test_a_namespace_of_another_pid_space_is_never_called_dead_by_its_boot_id():
+    rec = replace(_me(), pidns="pid:[4026539999]", boot_id="another-boot", pid=1)
+    assert PO.verdict(rec, _me())[0] == "unknown"
+
+
 # --- through the commands -------------------------------------------------------------
 
 
 def _controller(monkeypatch, tmp_path, session: str, pid: int) -> None:
+    """Run the next commands under control session ``session`` in the process ``pid``: the
+    session file the harness keeps for it, and the variables it exports."""
+    sessions = tmp_path / "sessions"
+    sessions.mkdir(exist_ok=True)
+    (sessions / f"{pid}.json").write_text(
+        json.dumps({"sessionId": session, "procStart": PO.proc_start(pid)})
+    )
     monkeypatch.setenv("DDFLOW_LANE_OWNER_RECORD_ON_CLAIM", "true")
     monkeypatch.setenv("CLAUDE_PID", str(pid))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
-    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(tmp_path / "no-session-files"))
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(sessions))
 
 
 def _json(repo, *argv, agent=""):
@@ -302,6 +329,7 @@ def test_the_adopt_command_takes_an_orphan_and_fences_the_old_owner(
     code, data, err = _json(repo, "lanes", "adopt", LANE, "--epoch", "1")
     assert code == 3 and "epoch is now 2" in json.dumps(data), (code, data)
     # the old owner wakes up (its session id comes back from a resumed process): fenced
+    (tmp_path / "sessions" / f"{os.getpid()}.json").unlink()  # the test is not the old owner
     woken = sleeper("s-old")  # the same session in a process that is alive again
     _controller(monkeypatch, tmp_path, "s-old", woken.pid)
     code, out, err = run_cli(repo, "heartbeat", "U", agent=LANE)

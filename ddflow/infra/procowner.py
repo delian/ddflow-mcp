@@ -99,21 +99,33 @@ def _session_file(root: Path, pid: int) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _matches(info: dict | None, start: str) -> bool:
+    """A session file that names the live process (its start time matches): not a reused pid."""
+    return bool(
+        info and start and str(info.get("procStart", "")) == start and info.get("sessionId")
+    )
+
+
 def current(sessions_dir: str, environ: Mapping[str, str] | None = None) -> Instance | None:
     """The control session this process runs under, or None when there is none to name.
 
     First the nearest ancestor with a harness session file (``<sessions_dir>/<pid>.json`` with
     ``sessionId`` and ``procStart``) whose start time matches the live process; then the
-    variables the harness exports (``CLAUDE_PID``, ``CLAUDE_CODE_SESSION_ID``). Never raises."""
+    variables the harness exports (``CLAUDE_PID``, ``CLAUDE_CODE_SESSION_ID``), believed only
+    when that pid is one of our ancestors or its session file confirms the session id and start
+    time (an inherited variable outlives its process, and a re-used pid is somebody else).
+    Never raises."""
     env = os.environ if environ is None else environ
     root = Path(sessions_dir).expanduser() if sessions_dir else None
+    ancestors: set[int] = set()
     pid = os.getpid()
-    for _ in range(64):  # ancestors: a process tree is never deeper in practice
+    for _ in range(64):  # a process tree is never deeper in practice
         if pid <= 1:
             break
+        ancestors.add(pid)
         info = _session_file(root, pid) if root is not None else None
         start = proc_start(pid)
-        if info and start and str(info.get("procStart", "")) == start and info.get("sessionId"):
+        if _matches(info, start):
             return _here(str(info["sessionId"]), pid, start)
         pid = _ppid(pid)
     try:
@@ -121,21 +133,25 @@ def current(sessions_dir: str, environ: Mapping[str, str] | None = None) -> Inst
     except ValueError:
         return None
     start = proc_start(epid) if epid > 1 else ""
-    return _here(session, epid, start) if session and start else None
+    if not (session and start):
+        return None
+    info = _session_file(root, epid) if root is not None else None
+    confirmed = _matches(info, start) and info.get("sessionId") == session
+    return _here(session, epid, start) if epid in ancestors or confirmed else None
 
 
 def verdict(rec: Instance, here: Instance | None) -> tuple[str, str]:
     """('alive' | 'dead' | 'unknown', why) for the process ``rec`` names, seen from ``here``.
 
-    Decidable only on the same host: another boot id means the machine restarted (dead); in the
-    same pid namespace the pid and start time answer (a missing or re-used pid is dead). Another
+    Decidable only on the same host and pid namespace (a boot id of another namespace is not
+    comparable): another boot id means the machine restarted (dead); otherwise the pid and start time answer (a missing or re-used pid is dead). Another
     host, another pid namespace or an unreadable /proc is unknown, never guessed."""
     if here is None or not here.host or rec.host != here.host:
         return "unknown", "recorded on another host or from somewhere it cannot be checked"
-    if rec.boot_id and here.boot_id and rec.boot_id != here.boot_id:
-        return "dead", "the machine rebooted since (boot id changed)"
     if rec.pidns != here.pidns or not here.pidns:
         return "unknown", "recorded in another pid namespace (a container), pids are not comparable"
+    if rec.boot_id and here.boot_id and rec.boot_id != here.boot_id:
+        return "dead", "the machine rebooted since (boot id changed)"
     if not Path("/proc/self").exists():
         return "unknown", "no /proc to check the process in"
     now = proc_start(rec.pid)
