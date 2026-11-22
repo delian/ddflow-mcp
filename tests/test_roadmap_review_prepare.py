@@ -110,6 +110,22 @@ def test_a_task_doc_carries_bodies_cut_at_the_bound_and_the_state_of_what_lies_o
     assert len(uncut["body"]) == 50 and "body_cut_at" not in uncut
 
 
+def test_a_phase_body_cut_is_marked_and_counted_like_a_task_body():
+    snap = queue(item("A"))
+    snap["P"] = {**snap["P"], "body": "p" * 30}
+    (dom,) = PP.split_tasks(snap, by="phase", per_domain=5)
+    doc = PP.task_doc(snap, dom, body_max=10, run="r")
+    assert doc["phases"][0]["body_cut_at"] == 10 and doc["bodies_cut"] == 1
+
+
+def test_the_reviewer_instructions_allow_the_commands_they_tell_the_reviewer_to_run():
+    text = (
+        Path(PP.__file__).parents[2] / "templates" / "prompts" / "roadmap_review.md"
+    ).read_text()
+    allowed = text.split("read-only commands", 1)[1].split("Do not run", 1)[0]
+    assert "git ls-tree -r main" in text and "ls-tree" in allowed
+
+
 def test_the_index_lists_every_open_work_item_and_no_phase_or_settled_one():
     snap = phases_with(PA=2)
     snap["gone"] = item("gone", state="done", parent="PA")

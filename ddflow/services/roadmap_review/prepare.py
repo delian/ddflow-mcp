@@ -173,8 +173,10 @@ def task_doc(snap: Snap, domain: Domain, *, body_max: int, run: str) -> dict[str
                 "tags": d["tags"],
                 "created_at": d.get("created_at", ""),
                 "body": body,
+                **({"body_cut_at": body_max} if was_cut else {}),
             }
         )
+        cut += was_cut
     refs = {
         n: {
             "state": snap[n]["state"],
