@@ -397,6 +397,12 @@ stale_s = 86400
 freeze = "warn"
 freeze_at = 1500
 
+[lane_owner]
+record_on_claim = true
+ttl_s = 5400
+fence = "refuse"
+sessions_dir = "~/.claude/sessions"
+
 [lanes]
 window_s = 86400
 ghost_after_s = 7200
