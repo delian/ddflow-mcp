@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "queue.started"
+why = "The merge queue's life is in the event log, so queue use and wait are measurable (CL-run-events): enqueued, started, finished (landed), parked."
+impact = "additive"

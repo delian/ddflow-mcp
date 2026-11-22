@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/mergequeue_events.py:REASON_MAX" = "length cap of a queue reason carried by a queue.finished/queue.parked event, so the committed log holds a record, not a check's whole output"

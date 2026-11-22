@@ -310,7 +310,10 @@ def test_three_items_that_each_add_a_knob_land_in_queue_order_with_green_pins(pr
         "# pins\nt1 wrote this\n\n\n\n<!-- gen -->\n4 knobs\n- a\n- t1\n- t2\n- t3\n"
     )
     assert subprocess.run([sys.executable, "gen.py", "--check"], cwd=proj).returncode == 0
-    assert _git(proj, "status", "--porcelain", "--untracked-files=no").strip() == ""
+    # no tracked file is left modified but the event log: the queue's own events (CL-run-events)
+    # are appended after the last landing commit, and the log is committed at the next door
+    dirty = _git(proj, "status", "--porcelain", "--untracked-files=no").splitlines()
+    assert [ln for ln in dirty if ".ddflow/events/" not in ln] == []
     assert {r["state"] for r in _status(proj).values()} == {"merged"}
     assert _ci_outcome(proj, "T3") == "passed"
     # the later branches' pins conflicted with what had landed; they were re-recorded, not merged
