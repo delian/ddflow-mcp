@@ -183,6 +183,51 @@ def test_changed_since_lists_committed_staged_unstaged_and_untracked(repo):
     assert C.changed_since(repo, base, exclude=["*.txt", "docs/**"]) == ["a.py"]
 
 
+def test_changed_since_sees_a_change_only_the_index_still_holds(repo):
+    """Staged and then undone in the work tree: the work tree equals ``sha`` and only the index
+    differs. The same for a path taken out of the index but left on disk."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write(repo, "a.py", "staged\n")
+    _git(repo, "add", "a.py")
+    _write(repo, "a.py", "1\n")  # the work tree is back to what ``base`` has
+    assert C.changed_since(repo, base) == ["a.py"]
+    _git(repo, "reset", "-q")
+    _git(repo, "rm", "-q", "--cached", "docs/d.md")  # out of the index, still on disk
+    assert C.changed_since(repo, base) == ["docs/d.md"]
+
+
+def test_changed_since_compares_the_index_against_sha_not_against_head(repo):
+    """Review finding: HEAD moved after ``sha`` and the work tree was put back to ``sha`` while the
+    index kept HEAD's content: only `diff --cached <sha>` sees it (the index against sha)."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write(repo, "a.py", "2\n")
+    _git(repo, "commit", "-qam", "edit a")  # HEAD != base, the index holds the edit
+    _write(repo, "a.py", "1\n")  # the work tree is back to ``base``
+    assert C.changed_since(repo, base) == ["a.py"]
+    assert C.changed_paths(repo, ref=base, include=("staged",)) == ["a.py"]
+
+
+def test_changed_since_is_the_tracked_staged_and_untracked_kinds_against_the_ref(repo):
+    """The equivalence the fold rests on: `changed_since` is `changed_paths` read against ``sha``
+    for the three tree kinds, then narrowed by `selected`."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write(repo, "a.py", "2\n")
+    _git(repo, "commit", "-qam", "edit a")
+    _write(repo, "docs/d.md", "2\n")
+    _git(repo, "add", "docs/d.md")
+    (repo / "gone.txt").unlink()
+    _write(repo, "new.txt", "n\n")
+    raw = C.changed_paths(repo, ref=base, include=("tracked", "staged", "untracked"), renames=False)
+    assert raw == C.changed_since(repo, base) == ["a.py", "docs/d.md", "gone.txt", "new.txt"]
+    assert C.changed_paths(repo, ref="0" * 40, include=("tracked",)) is None  # unknown is unknown
+
+
+def test_selected_is_the_one_include_and_exclude_test():
+    assert C.selected("docs/d.md", ["docs/**"], []) and not C.selected("a.py", ["docs/**"], [])
+    assert C.selected("a.py", [], []) and not C.selected("a.py", [], ["*.py"])
+    assert not C.selected("docs/d.md", ["docs/**"], ["docs/**"])  # exclude wins
+
+
 def test_changed_since_counts_both_sides_of_a_rename(repo):
     base = _git(repo, "rev-parse", "HEAD")
     _git(repo, "mv", "a.py", "b.py")
