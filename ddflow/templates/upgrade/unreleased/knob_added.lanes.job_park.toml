@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.job_park"
+new = "true"
+why = "A detached job stopped by SIGTERM or SIGHUP writes a park record (time, signal, resume command) to its job log, which job list shows, instead of reading as killed (RS-lane-unit)."
+impact = "additive"
