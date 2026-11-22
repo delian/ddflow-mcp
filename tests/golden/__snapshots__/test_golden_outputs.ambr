@@ -6257,6 +6257,22 @@
           never the whole queue per event. A hand edit of `wave:*` is overwritten on
           the next restamp. `false`: nothing is stamped on its own; `ddflow waves
           --stamp` still does it on request and `--check` reports what is stale.
+      work.dir = '.ddflow/local/work'   [default]
+          The folder, relative to the repository, that holds one durable work
+          directory per lane or item (`ddflow work path <name>` prints and creates
+          it): the lane brief, rollback files, salvage patches and review outputs that
+          must survive a restart that wipes /tmp. Keep it inside the git-ignored
+          `.ddflow/local` layer.
+      work.max_bytes = 104857600   [default]
+          Most bytes one work directory may hold. `ddflow work path` refuses a
+          directory past it and says its size, and a brief is not written into one. 0
+          refuses every directory that holds anything.
+      work.scan_max_files = 20000   [default]
+          Most files counted when measuring one work directory; a bigger directory is
+          reported as measured so far (a count with a '+').
+      work.list_max = 50   [default]
+          Most work directories `ddflow work list` prints, newest first; the rest are
+          counted.
       worktree.enabled = True   [default]
           Whether tasks run in isolated git worktrees. Turn off only for a single-
           agent, single-task project; parallel agents in one tree destroy each other's

@@ -28,6 +28,14 @@ def handoff(repo: Path, *, agent: str = "", now: float | None = None) -> O.Outco
     suites, _queued = SL.running(cfg, now=at)
     reader = TR.reader(cfg, Path(repo)) if cfg.handoff_pack.transcript_fallback else None
     pack: dict[str, Any] = HP.build(
-        events, st, cfg, at, plan, schedules=defs, suites=suites, transcript_reader=reader
+        events,
+        st,
+        cfg,
+        at,
+        plan,
+        schedules=defs,
+        suites=suites,
+        transcript_reader=reader,
+        repo=Path(repo),
     )
     return O.ok("handoff", handoff=pack, text=HP.render(pack, at))

@@ -23,6 +23,7 @@ import platform
 import re
 import shlex
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from ..adapters.proc import cpu_count
@@ -37,6 +38,7 @@ from . import coordinator_view as CV
 from . import fleet as FL
 from . import lane_directive as LD
 from . import lanes as LN
+from . import workdir as WD
 from .sessions import redact
 
 SECTIONS = PACK_SECTIONS
@@ -289,8 +291,9 @@ def _risks(
     cv: dict[str, Any],
     resume: Sequence[dict[str, Any]],
     shown: set[str],
+    tmp_only: Sequence[str] = (),
 ) -> list[str]:
-    out = []
+    out = list(tmp_only)
     failed = sum(1 for r in resume if r["class"] == FL.FAILED)
     if resume:
         out.append(
@@ -321,6 +324,7 @@ def build(
     schedules: Sequence[dict[str, Any]] = (),
     suites: Sequence[dict[str, Any]] = (),
     transcript_reader: Any = None,
+    repo: Path | None = None,
 ) -> dict[str, Any]:
     """The pack as a dict: only the sections ``[handoff_pack] sections`` names, each cut at
     ``max_rows``, free text fenced. ``partial`` names the rows each section left out."""
@@ -333,13 +337,14 @@ def build(
     ledger = LN.build(events, st, wide, now, plan)
     entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
+    directives = LD.latest(events, cfg)
     resume = _resume(
         entries,
         st,
         now,
         cfg.lease.grace_s,
         cfg=cfg,
-        directives=LD.latest(events, cfg),
+        directives=directives,
         transcript_reader=transcript_reader,
         enrich=cap,
     )
@@ -369,7 +374,15 @@ def build(
     if "machine" in want:
         pack["machine"] = _machine()
     if "risks" in want:
-        pack["risks"] = _risks(entries, cv, resume, want)
+        tmp_only = WD.tmp_notes(
+            cfg,
+            [
+                (h["lane"], directives.get(PV.clean(h["lane"]), {}).get("brief", ""))
+                for h in cv["holders"]
+            ],
+            repo,
+        )
+        pack["risks"] = _risks(entries, cv, resume, want, tmp_only)
     return pack
 
 

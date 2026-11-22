@@ -4020,5 +4020,42 @@
    "additionalProperties": true
   },
   "array_schema": null
+ },
+ "ddflow_work_path": {
+  "command": "work_path",
+  "schema": "work_path@1",
+  "shape": "object",
+  "payload": [
+   "name",
+   "path",
+   "created",
+   "bytes",
+   "cap",
+   "work",
+   "more"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "work_path@1"
+    },
+    "name": {},
+    "path": {},
+    "created": {},
+    "bytes": {},
+    "cap": {},
+    "work": {},
+    "more": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
  }
 }
