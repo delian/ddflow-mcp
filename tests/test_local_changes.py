@@ -196,6 +196,17 @@ def test_changed_since_sees_a_change_only_the_index_still_holds(repo):
     assert C.changed_since(repo, base) == ["docs/d.md"]
 
 
+def test_changed_since_compares_the_index_against_sha_not_against_head(repo):
+    """Review finding: HEAD moved after ``sha`` and the work tree was put back to ``sha`` while the
+    index kept HEAD's content: only `diff --cached <sha>` sees it (the index against sha)."""
+    base = _git(repo, "rev-parse", "HEAD")
+    _write(repo, "a.py", "2\n")
+    _git(repo, "commit", "-qam", "edit a")  # HEAD != base, the index holds the edit
+    _write(repo, "a.py", "1\n")  # the work tree is back to ``base``
+    assert C.changed_since(repo, base) == ["a.py"]
+    assert C.changed_paths(repo, ref=base, include=("staged",)) == ["a.py"]
+
+
 def test_changed_since_is_the_tracked_staged_and_untracked_kinds_against_the_ref(repo):
     """The equivalence the fold rests on: `changed_since` is `changed_paths` read against ``sha``
     for the three tree kinds, then narrowed by `selected`."""

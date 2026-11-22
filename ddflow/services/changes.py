@@ -244,7 +244,9 @@ def changed_paths(
         "committed": lambda: G.paths(
             root, *pre, *diff, *([f"{base}...{tip}"] if fork else [base, tip]), *tail
         ),
-        "staged": lambda: G.paths(root, *pre, "diff", "--cached", *flags, *tail),
+        "staged": lambda: G.paths(
+            root, *pre, "diff", "--cached", *flags, *([ref] if ref else []), *tail
+        ),
         "tracked": lambda: G.paths(root, *pre, *diff, ref or "HEAD", *tail),
         "untracked": lambda: G.files(root, "untracked", pathspec=tuple(spec), literal=literal),
     }

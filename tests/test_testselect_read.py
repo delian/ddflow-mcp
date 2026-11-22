@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ddflow.services import testidents as TI
 from ddflow.services import testreach as TR
 from ddflow.services import testselect as TS
@@ -17,5 +19,8 @@ def test_an_unreadable_or_missing_file_reads_as_empty_and_bad_bytes_are_replaced
 
 
 def test_the_modules_use_that_one_spelling_and_keep_none_of_their_own():
-    assert not hasattr(TS, "_read")
+    assert not hasattr(TS, "_read") and not hasattr(TI, "_read")
     assert TI.module_text is TR.read_text_or_empty
+    for mod in (TS, TI):  # no private read-or-empty under another name either
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert 'except OSError:\n        return ""' not in src
