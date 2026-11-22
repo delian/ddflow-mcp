@@ -44,6 +44,13 @@ transcript_fallback = false`.
 RISKS also names (WORK_ONLY_IN_TMP, RS-durable-work-dir) a running lane whose recorded brief path is under
 the temporary directory and not in `[work] dir`, with the command that makes the durable copy (only the brief path is recorded today; no rollback path is, so none is checked; the doctor/health wiring waits on the health module's lease).
 
+Order (B17de0f371d): FLEET and RESUME list the lanes that matter first. An agent holding no live lease
+and silent for `[lanes] ghost_after_s` (the rule the lanes view applies; 0: none) is a ghost: left out and
+counted by class ("N ghost agent(s) hidden: ..."), with `ddflow lanes fleet` / `ddflow recover` listing
+them. The rest come grouped: dead with a live lease first (the holder stopped, the lease still runs: its
+owner resumes it at once under the same identity; RESUME marks it "lease still held"), then live, then
+stopped, idle, finished, each newest-heard-from first. `fleet_hidden` and `resume_hidden` carry the counts.
+
 Trust: every free text (directive, report, preference, prompt) is redacted again, cut at
 `[handoff_pack] note_chars`, and fenced as recorded DATA (`<ddflow-record ... trust="agent">`) with
 any fence-like text defanged; the wire form carries only the fenced text. Rows per section are
