@@ -344,6 +344,19 @@ stopped being true is **forgotten with a reason**, never deleted: "we thought X 
 is what stops the next agent re-learning X. An OptMem `LOG.txt` imports as memories
 dated when they became true; one over `max_chars` is left out and counted, never cut. The log is committed: never put a secret in one.
 
+### Lessons mid-work: the re-recall floor
+
+Lessons reach you at the brief; while you hold a task, `ddflow heartbeat` re-scores the live
+lessons against it every `[cadence].recall_recheck_s` (at most `recall_recheck_max` times)
+and lists those at or above **`[cadence].recall_recheck_floor`** (default `0.20`). That
+floor is not `[dedupe].show_floor` (`0.35`): 0.35 is how alike two records are when one
+likely duplicates the other, and a lesson that bears on a task is far less alike than that. On
+40 recent tasks against the 139 live lessons the best match per task had median 0.16 and
+maximum 0.44, so at 0.35 only 3 tasks ever heard a lesson (the log's 891 re-recalls surfaced
+none). At 0.20 sixteen did, and the ones read were on topic; at 0.15 the extra matches were
+noise. Set it per project (`ddflow config cadence.recall_recheck_floor 0.25`, the config
+file, or `DDFLOW_CADENCE_RECALL_RECHECK_FLOOR`): lower to hear more, higher to hear less.
+
 ## Lessons that check themselves
 
 A lesson can name the mistake in **code**, not just in prose:
