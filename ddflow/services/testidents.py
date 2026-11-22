@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from ..core import unidiff
 from ..infra import worktree as W
 from .testreach import module_name
+from .testreach import read_text_or_empty as module_text
 
 _MIN_LEN = 8
 _DEFINES = re.compile(
@@ -102,10 +103,7 @@ def changed_identifiers(
         diffs = [_diff(tree, f"{base}...{tip}", "--", f)] if base else []
         if tip == "HEAD":
             diffs.append(_diff(tree, "HEAD", "--", f))
-        try:
-            text = (root / f).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            text = ""
+        text = module_text(root / f)
         tracked = W.git(tree, "ls-files", "--error-unmatch", "--", f).code == 0
         touched = set(range(1, text.count("\n") + 2)) if not tracked else set()
         removed: list[str] = []
@@ -220,10 +218,7 @@ def changed_phrases(
     out: dict[str, str] = {}
     for f in py:
         if f in untracked:
-            try:
-                lines[f] += (root / f).read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
-                pass
+            lines[f] += module_text(root / f).splitlines()
         for phrase in sorted(_phrases(lines[f])):
             if len(out) < _PHRASE_CAP:
                 out.setdefault(phrase, f)
