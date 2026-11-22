@@ -35,6 +35,7 @@ def test_enqueue_start_finish_emit_their_events_in_order(proj):
     assert [e.kind for e in evs] == ["queue.enqueued", "queue.started", "queue.finished"]
     enq, started, fin = (e.data for e in evs)
     assert enq["seq"] == started["seq"] == fin["seq"] and enq["agent"] == "t1"
+    assert enq["item"] == started["item"] == fin["item"] == "T1", "the payload names the item too"
     assert started["attempt"] == 1
     assert fin["sha"] == landed and landed, "the finished event names the commit main moved to"
     assert fin["reason"] == "" and fin["took_s"] >= 0

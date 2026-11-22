@@ -3,7 +3,7 @@
 
 The queue itself is machine-local files (`.ddflow/local/mergequeue`, never committed), so before
 these events the committed log could not say how many items used the queue or how long they
-waited. The subject is the item; every event carries the entry's ``seq`` and ``agent``. The
+waited. The subject is the item (also repeated as the ``item`` field, so a reader of the payload alone knows it); every event carries the entry's ``seq`` and ``agent``. The
 records are written by the API layer (the one that holds the log) and fold into nothing: a
 reader (`ddflow metrics`, the lanes ledger) reads the events themselves. Never raises: a record
 that cannot be written must not stop the line."""
@@ -25,4 +25,6 @@ def emit(log: Any, kind: str, entry: Entry, **data: Any) -> None:
     if "reason" in data:
         data["reason"] = str(data["reason"])[:REASON_MAX]
     with contextlib.suppress(Exception):
-        log.append(kind, entry.item, {"seq": entry.seq, "agent": entry.agent, **data})
+        log.append(
+            kind, entry.item, {"item": entry.item, "seq": entry.seq, "agent": entry.agent, **data}
+        )
