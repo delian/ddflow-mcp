@@ -314,6 +314,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_main": [
+  "ddflow_view action=main",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_memory_add": [
   "ddflow_memory action=add",
   "0.2.8",
