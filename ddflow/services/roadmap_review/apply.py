@@ -125,7 +125,8 @@ def _abandon_problem(snap: Snap, work: dict[str, dict[str, Any]], op: Mapping[st
         return why
     deps = _dependents(snap, work, dup)
     if not keep:
-        return ""
+        # an abandon that strands its dependents is the operator's call (`ddflow abandon`), not a plan's
+        return f"{', '.join(deps)} still need {dup}: re-point them first" if deps else ""
     held = [d for d in deps if snap[d].get("claimed") and d != dup]
     if held:
         return f"{', '.join(held)} needs {dup} and is claimed or has a branch: not re-pointed"
@@ -162,9 +163,10 @@ def _replay(
     work = _work(snap)
     who: dict[str, list[str]] = {}
     gone: dict[str, dict[str, Any]] = {}
+    survivors: set[str] = set()
     for f in findings:
         op, key, kind = f.get("op"), f["key"], f["kind"]
-        why = _skip_reason(op, gone, snap, trial := _copy(work))
+        why = _skip_reason(op, gone, survivors, snap, trial := _copy(work))
         if why:
             plan.skipped.append({"key": key, "kind": kind, "why": why})
             continue
@@ -175,6 +177,7 @@ def _replay(
             who.setdefault(iid, []).append(key)
             continue
         keep = op.get("repoint_to") or ""
+        survivors.add(keep)
         gone[iid] = {"id": iid, "into": keep, "key": key, "before": {"state": snap[iid]["state"]}}
         plan.abandon[iid] = reason(iid, keep)
         for d in _dependents(snap, prior, iid):
@@ -182,12 +185,18 @@ def _replay(
     return work, gone, who
 
 
-def _skip_reason(op, gone, snap: Snap, trial: dict[str, dict[str, Any]]) -> str:
-    """Why a finding is skipped (applying it to ``trial`` otherwise), or ''."""
+def _skip_reason(op, gone, survivors, snap: Snap, trial: dict[str, dict[str, Any]]) -> str:
+    """Why a finding is skipped (applying it to ``trial`` otherwise), or ''. Chains of duplicates
+    (C into A, A into B) take one link per run: the dependents of C were pointed at A, so A must
+    still stand when the run ends."""
     if not op:
         return "it carries no change to apply"
     if op["id"] in gone:
         return f"{op['id']} is abandoned as a duplicate in this run"
+    if op["id"] in survivors:
+        return f"{op['id']} is the survivor of a duplicate abandoned in this run: next run"
+    if op.get("repoint_to") in gone:
+        return f"{op['repoint_to']} is abandoned as a duplicate in this run: next run"
     return _op_problem(snap, trial, op)
 
 

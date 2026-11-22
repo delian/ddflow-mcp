@@ -217,7 +217,8 @@ def apply(
 
     ``extra(state, result)`` (the state the batch is planned against, under the lock when it
     records; the result the batch reports) returns more events to append in the same decision
-    -- an audit record, a reopen -- and may raise to stop the batch before anything is written."""
+    -- an audit record, a reopen -- and may raise to stop the batch before anything is written;
+    a dry run calls it too (and appends nothing), so it refuses what the real run would."""
     abandon = abandon or {}
     if dry_run:
         return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=True, extra=extra)
@@ -262,9 +263,11 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool, extra=None) 
     retargets, refusal = _retargets(log, cfg, plans, kind)
     if refusal is not None:
         return refusal
+    more = (
+        extra(st, result) if extra is not None else []
+    )  # a dry run must not promise what the real run refuses
     if dry_run:
         return O.ok(kind, **result)
-    more = extra(st, result) if extra is not None else []
     return _record(log, cfg, st, plans, abandon, kind, result, retargets, more)
 
 

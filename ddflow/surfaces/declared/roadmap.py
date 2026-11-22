@@ -44,7 +44,7 @@ def _run_text(out, d) -> str:
         f"  skipped  {s.get('why') or s.get('skipped', '')}" for s in d.get("skipped", [])[:SHOWN]
     ]
     lines += [f"note  {n}" for n in d.get("notes", [])]
-    if d.get("applied") or d.get("abandoned"):
+    if (d.get("applied") or d.get("abandoned")) and not d.get("dry_run"):
         lines.append(f"undo with: ddflow roadmap review rollback {d['run']}")
     return "\n".join(lines)
 
@@ -96,7 +96,7 @@ COMMANDS: tuple[Command, ...] = (
         action="roadmap",
         tier="all",
         help_group="Reading the queue",
-        description="Roadmap review. lint: read-only report. check: validate a findings file (id). run: apply the mechanical findings and file proposals per [roadmap].mode. apply: one proposal (id) with the operator's approval. rollback: undo a run (id). list: the runs.",
+        description="Roadmap review: lint, check FILE, run, plan, apply PROPOSAL, rollback RUN, list.",
         wire_shape=((["roadmap", "review"], {})),
         call=_call,
         payload=(
@@ -138,9 +138,9 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="lint",
-                choices=("lint", "check", "run", "apply", "rollback", "list"),
-                help="lint (default)|check|run|apply|rollback|list.",
-                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs",
+                choices=("lint", "check", "run", "plan", "apply", "rollback", "list"),
+                help="lint (default)|check|run|plan|apply|rollback|list.",
+                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs",
             ),
             Param(
                 "id",
@@ -159,7 +159,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="apply: the operator's approval id (`--approval request` files one).",
+                cli_only=True,
+                cli_help="apply: the operator's approval id (`--approval request` files one)",
             ),
             Param(
                 "yes",
@@ -176,6 +177,6 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="rows shown per class in the text view (default 15; 0 = all)",
             ),
         ),
-        tool_order=("action", "id", "limit", "approval"),
+        tool_order=("action", "id", "limit"),
     ),
 )

@@ -64,7 +64,10 @@ def check_findings(cfg, st, snap, findings) -> K.CheckReport:
 
 
 def _run_id(agent_key: str, digest: str) -> str:
-    return f"rv-{CLOCK.now_utc():%Y%m%d%H%M%S}-{content_digest(agent_key + digest, length=4)}"
+    """Time-ordered and unique: the digest also reads the nanosecond clock, so two runs over an
+    unchanged queue in one second are two runs."""
+    salt = content_digest(f"{agent_key}{digest}{CLOCK.wall_ns()}", length=6)
+    return f"rv-{CLOCK.now_utc():%Y%m%d%H%M%S}-{salt}"
 
 
 def _stage(items: dict[str, Any]) -> dict[str, Any]:
@@ -85,7 +88,7 @@ def _split(cfg, checked: K.CheckReport) -> tuple[list[dict], list[dict]]:
     """``(mechanical to apply, proposals to file)``: in `propose` mode nothing is mechanical."""
     mech = [f for f in checked.accepted if f["class"] == C.CLS_MECHANICAL]
     props = [f for f in checked.accepted if f["class"] == C.CLS_PROPOSAL]
-    if cfg.roadmap.mode != "apply-safe":
+    if cfg.roadmap.mode == "propose":
         props += [{**f, "class": C.CLS_PROPOSAL} for f in mech]
         mech = []
     order = {k: n for n, k in enumerate(C.MECHANICAL)}
@@ -116,12 +119,13 @@ def run(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     snap, scope, report, checked = _gather(cfg, st)
     if not report.items:
         return O.nothing(KIND, "no live work to review", action="run")
-    mech, props = _split(cfg, checked)
+    mech, found = _split(cfg, checked)
+    props, known = _partition(st, found)
     qd = S.graph_digest(snap)
     run_id = _run_id(agent, qd)
     plan = _plan_mechanical(cfg, st, snap, scope, mech, run_id)
     data = _run_data(run_id, cfg, report, checked, mech, props, plan)
-    data["dry_run"] = dry
+    data["dry_run"], data["proposals_known"] = dry, len(known)
     if dry:
         return O.Outcome(kind=KIND, data=data, exit=O.OK, reason=_run_reason(data, dry=True))
     if not plan.empty:
@@ -133,8 +137,7 @@ def run(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
                 exit=out.exit,
                 reason=f"nothing applied: {out.reason}",
             )
-    filed = _file_proposals(repo, st, props, agent)
-    data["proposals_filed"], data["proposals_known"] = filed
+    data["proposals_filed"] = _file_proposals(repo, props, agent)
     _record_pass(repo, agent, run_id, data)
     return O.Outcome(kind=KIND, data=data, exit=O.OK, reason=_run_reason(data, dry=False))
 
@@ -229,17 +232,22 @@ def _body(f: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _file_proposals(repo, st, props, agent) -> tuple[list[str], int]:
-    """File each proposal as a record of the `proposal` kind, id ``RRP-<key>``. One already
-    decided (accepted or rejected) is not filed again; an expired one is brought back."""
+def _partition(st, props) -> tuple[list[dict], list[dict]]:
+    """``(to file, already known)``: a proposal already decided (accepted or rejected) or still open
+    is not filed again; an expired one is brought back."""
+    new, known = [], []
+    for f in props:
+        held = st.defs.get(D.key(PR.KIND, f"RRP-{f['key']}"))
+        live = held is not None and held.live and held.fields.get("state", "open") != "expired"
+        (known if live else new).append(f)
+    return new, known
+
+
+def _file_proposals(repo, props, agent) -> list[str]:
+    """File each proposal as a record of the `proposal` kind, id ``RRP-<key>``; the ids filed."""
     filed: list[str] = []
-    known = 0
     for f in props:
         pid = f"RRP-{f['key']}"
-        held = st.defs.get(D.key(PR.KIND, pid))
-        if held is not None and held.live and held.fields.get("state", "open") != "expired":
-            known += 1
-            continue
         fields = {
             "title": _title(f),
             "type": "task",
@@ -251,7 +259,7 @@ def _file_proposals(repo, st, props, agent) -> tuple[list[str], int]:
         out = DEFS.def_record_unchecked(repo, PR.KIND, pid, fields, agent=agent)
         if out.exit == O.OK:
             filed.append(pid)
-    return filed, known
+    return filed
 
 
 def _record_pass(repo, agent, run_id, data) -> None:
@@ -299,13 +307,15 @@ def _proposal(st, pid: str) -> tuple[dict[str, Any], str, str] | str:
     m, ids, cls = _CHANGE.search(body), _IDS.search(body), _CLASS.search(body)
     if m is None or ids is None or cls is None:
         return f"{pid} carries no change to apply: do it by hand, then reject it"
-    finding = {
-        "kind": cls.group(1),
-        "ids": ids.group(1).split(),
-        "class": "proposal",
-        "op": json.loads(m.group(1)),
-    }
-    return finding, key, body
+    try:
+        op = json.loads(m.group(1))
+    except ValueError:
+        return f"{pid}'s recorded change is not valid JSON (edited by hand?): reject it"
+    return (
+        {"kind": cls.group(1), "ids": ids.group(1).split(), "class": "proposal", "op": op},
+        key,
+        body,
+    )
 
 
 def apply_proposal(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:

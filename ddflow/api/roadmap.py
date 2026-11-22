@@ -28,7 +28,7 @@ from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = ("lint", "check", "run", "apply", "rollback", "list")
+OPS = ("lint", "check", "run", "plan", "apply", "rollback", "list")
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -46,6 +46,8 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
             return O.refused(KIND, f"limit must be a whole number of rows, got {raw!r}")
     if limit is not None and limit < 0:
         return O.refused(KIND, f"limit must be 0 (all rows) or more, got {limit}")
+    if op == "plan":  # what `run` would do, changing nothing: the dry run an agent can ask for
+        op, args = "run", {**args, "dry_run": True}
     if op in ("run", "apply", "rollback", "list"):
         return {
             "run": RA.run,

@@ -346,8 +346,7 @@ def _file_edge_proposal(repo) -> str:
 
     finding = {"key": C.key_of("overlap", ["A", "K"], EDGE), "kind": "overlap", "ids": ["A", "K"],
                "detail": "A and K edit overlapping files", "evidence": "", "op": EDGE}  # fmt: skip
-    st = _state(repo)
-    filed, _known = RA._file_proposals(repo, st, [finding], "")
+    filed = RA._file_proposals(repo, [finding], "")
     return filed[0]
 
 
@@ -392,7 +391,7 @@ def _file_other(repo) -> str:
     op = {"op": "needs_add", "id": "W", "dep": "K"}
     finding = {"key": C.key_of("overlap", ["W", "K"], op), "kind": "overlap", "ids": ["W", "K"],
                "detail": "W and K overlap", "evidence": "", "op": op}  # fmt: skip
-    return RA._file_proposals(repo, _state(repo), [finding], "")[0][0]
+    return RA._file_proposals(repo, [finding], "")[0]
 
 
 def test_a_proposal_that_no_longer_applies_is_refused_and_an_applied_one_can_be_rolled_back(repo):
@@ -415,7 +414,7 @@ def test_a_proposal_without_a_change_cannot_be_applied(repo):
     _seed(repo)
     finding = {"key": C.key_of("no_globs", ["A"], None), "kind": "no_globs", "ids": ["A"],
                "detail": "A has no globs", "evidence": "", "op": None}  # fmt: skip
-    pid = RA._file_proposals(repo, _state(repo), [finding], "")[0][0]
+    pid = RA._file_proposals(repo, [finding], "")[0]
     out = _api(repo, action="apply", id=pid, yes=True, reason="ok")
     assert out.exit == 3 and "no change" in out.reason
     assert _api(repo, action="apply", id="nope", yes=True, reason="ok").exit == 3
@@ -444,3 +443,94 @@ def test_the_new_knobs_are_declared_and_the_allow_list_copy_still_matches():
     cfg = Config.load()
     assert cfg.roadmap.mode == "apply-safe" and cfg.roadmap.max_mechanical == 200
     assert RC.MECHANICAL_CLASSES == C.MECHANICAL
+
+
+def test_an_agent_reaches_every_operation_through_the_view_family_with_its_approval(
+    repo, monkeypatch
+):
+    """No tool and no property of its own: `ddflow_view action=roadmap op=<verb>` carries the
+    proposal id and the family's existing `approval` argument to the operation."""
+    from ddflow.api import roadmap_apply as RA
+    from ddflow.core import outcome as O
+    from ddflow.surfaces import mcp
+
+    seen: dict[str, Any] = {}
+
+    def spy(_repo, args, _agent=""):
+        seen.update(args)
+        return O.nothing("roadmap.review", "spy", action="apply")
+
+    monkeypatch.setattr(RA, "apply_proposal", spy)
+    run_cli(repo, "init")
+    reply = mcp.Server(repo, called_from=repo).handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "ddflow_view",
+            "arguments": {"action": "roadmap", "op": "apply", "id": "RRP-x", "approval": "Q123"},
+        }}
+    )  # fmt: skip
+    assert "spy" in json.dumps(reply), reply
+    assert seen["id"] == "RRP-x" and seen["approval"] == "Q123" and seen["action"] == "apply"
+
+
+# -- what the reviews found (RR-apply rounds 1 and 2) ----------------------------------------------
+
+
+def test_chains_of_duplicates_take_one_link_per_run_and_never_leave_a_dangling_need():
+    snap = queue(item("A"), item("B"), item("C"), item("D", needs=["C"]))
+    plan = AP.plan_ops([dup("C", "A"), dup("A", "B")], snap)
+    assert plan.abandon == {"C": "duplicate of A"} and [e["id"] for e in plan.entries] == ["D"]
+    assert plan.entries[0]["needs"] == ["A"]  # A stands: the second link waits for the next run
+    assert "survivor" in plan.skipped[0]["why"]
+    plan = AP.plan_ops([dup("A", "B"), dup("C", "A")], snap)
+    assert "abandoned as a duplicate" in plan.skipped[0]["why"]  # a survivor already gone
+
+
+def test_an_abandon_that_would_strand_its_dependents_is_not_planned():
+    snap = queue(item("A"), item("U", needs=["A"]))
+    plan = AP.plan_ops([fnd("stale", ["A"], {"op": "abandon", "id": "A"})], snap)
+    assert plan.empty and "re-point them first" in plan.skipped[0]["why"]
+    free = queue(item("A"))
+    assert AP.plan_ops([fnd("stale", ["A"], {"op": "abandon", "id": "A"})], free).abandon
+
+
+def test_a_dry_run_reports_only_the_proposals_a_real_run_would_file_and_offers_no_undo(repo):
+    _seed(repo)
+    run_cli(repo, "task", "add", "N1", "--phase", "P", "--title", "no globs one")
+    _api(repo, action="run")
+    plan = _api(repo, action="plan")
+    assert plan.data["dry_run"] and plan.data["proposals"] == []  # all already open
+    code, text, err = run_cli(repo, "roadmap", "review", "plan")
+    assert code == 0 and "undo with" not in text, (text, err)
+
+
+def test_two_runs_over_an_unchanged_queue_get_two_run_ids(repo):
+    _seed(repo)
+    first = _api(repo, action="run").data["run"]
+    second = _api(repo, action="run").data["run"]
+    assert first != second
+
+
+def test_a_proposal_whose_recorded_change_was_edited_into_bad_json_is_refused_not_a_crash(repo):
+    from ddflow.api import defs as DEFS
+
+    _seed(repo)
+    pid = _file_edge_proposal(repo)
+    body = _state(repo).defs[f"proposal:{pid}"].fields["body"]
+    DEFS.def_update(repo, "proposal", pid, {"body": body.replace('"op": "needs_add"', '"op": ')})
+    out = _api(repo, action="apply", id=pid, yes=True, reason="ok")
+    assert out.exit == 3 and "not valid JSON" in out.reason
+
+
+def test_the_batch_runs_its_extra_hook_on_a_dry_run_too_and_appends_nothing(repo):
+    from ddflow.api import batch as B
+
+    _seed(repo)
+    calls = []
+
+    def extra(_st, _result):
+        calls.append(1)
+        raise ValueError("refused by the hook")
+
+    with pytest.raises(ValueError, match="refused by the hook"):
+        B.apply(repo, [{"id": "A", "tags": ["x"]}], dry_run=True, extra=extra)
+    assert calls and _item(repo, "A")["tags"] == []
