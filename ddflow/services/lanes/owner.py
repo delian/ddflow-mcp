@@ -345,17 +345,7 @@ def _refusal(
 ) -> str:
     """Why ``here`` may not take ``lane`` as it stands ('' when it may)."""
     if cur is None:
-        if epoch not in (None, 0):
-            return (
-                f"lost the compare-and-swap: lane {lane} has no owner yet (epoch 0), not {epoch}; "
-                "run `ddflow lanes owners` again"
-            )
-        if live_lease and epoch != 0:
-            return (
-                f"lane {lane} has no owner on record but holds a live lease: it may be running "
-                "under a control session that predates owners; pass epoch=0 to take it deliberately"
-            )
-        return ""
+        return _refusal_unowned(lane, epoch, live_lease)
     if epoch is not None and epoch != cur.epoch:
         return (
             f"lost the compare-and-swap: lane {lane}'s epoch is now {cur.epoch} (owner session "
@@ -365,18 +355,8 @@ def _refusal(
         return ""
     cls, decided, why = _judge(cfg, st, cur, here, now)
     stalled = cfg.lane_owner.ttl_s > 0 and now - beat(st, cur, lane) > cfg.lane_owner.ttl_s
-    if cls == "peer" and decided and stalled and epoch == cur.epoch:
-        return ""  # alive but silent past the ttl, and the caller named its epoch: fenced, not signalled
     if cls == "peer" and decided:
-        return (
-            f"lane {lane}'s owner is alive ({why}): it is not an orphan, and ddflow never stops a "
-            "process it did not start"
-            + (
-                f"; it shows no sign of life for {cfg.lane_owner.ttl_s}s: pass epoch={cur.epoch} to take it, fenced"
-                if stalled
-                else ""
-            )
-        )
+        return _refusal_alive(cfg, lane, cur, epoch, stalled, why)
     if cls == "peer":
         return (
             f"lane {lane}'s owner cannot be checked from here and its heartbeat is fresh ({why}); "
@@ -388,6 +368,40 @@ def _refusal(
             f"epoch={cur.epoch}, the epoch you saw in `ddflow lanes owners`"
         )
     return ""
+
+
+def _refusal_unowned(lane: str, epoch: int | None, live_lease: bool) -> str:
+    """A lane with no owner on record: any epoch but 0 lost the swap; a live lease needs epoch 0."""
+    if epoch not in (None, 0):
+        return (
+            f"lost the compare-and-swap: lane {lane} has no owner yet (epoch 0), not {epoch}; "
+            "run `ddflow lanes owners` again"
+        )
+    if live_lease and epoch != 0:
+        return (
+            f"lane {lane} has no owner on record but holds a live lease: it may be running "
+            "under a control session that predates owners; pass epoch=0 to take it deliberately"
+        )
+    return ""
+
+
+def _refusal_alive(
+    cfg: Config, lane: str, cur: Owned, epoch: int | None, stalled: bool, why: str
+) -> str:
+    """A live owner is not taken, unless it is silent past the ttl and the caller named its epoch
+    (fenced by the new epoch, never signalled)."""
+    if stalled and epoch == cur.epoch:
+        return ""
+    text = (
+        f"lane {lane}'s owner is alive ({why}): it is not an orphan, and ddflow never stops a "
+        "process it did not start"
+    )
+    if stalled:
+        text += (
+            f"; it shows no sign of life for {cfg.lane_owner.ttl_s}s: pass epoch={cur.epoch} to "
+            "take it, fenced"
+        )
+    return text
 
 
 def _handoff(log: Any, lane: str, here: PO.Instance, cur: Owned | None, new: Owned) -> None:
