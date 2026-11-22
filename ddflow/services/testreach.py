@@ -26,6 +26,15 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 
+def read_text_or_empty(path: Path) -> str:
+    """The text of ``path`` (undecodable bytes replaced), or "" when it cannot be read: the one
+    spelling of "read it, or treat it as naming nothing" the selection modules share."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def module_name(path: str) -> str:
     """``pkg/sub/mod.py`` -> ``pkg.sub.mod``; a package's ``__init__.py`` is the package;
     a ``src/`` layout's prefix is not part of the name."""
