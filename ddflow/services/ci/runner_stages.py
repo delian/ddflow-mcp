@@ -173,7 +173,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         check_installed=False,  # checked before the scratch worktree was made
         on_tick=on_tick,
         tick_s=tick_s,
-        suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).unit,
+        suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
     )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
@@ -234,7 +234,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
             tick_s=tick_s,
-            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).unit,
+            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
         )
         spent += p.elapsed_s
         scope.ok[label] = p.ran and p.code == 0

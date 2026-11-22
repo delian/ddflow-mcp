@@ -6,6 +6,8 @@ $FAKE_SD_TAKEN with systemd's own message and a unit name systemd would not acce
 parenthesis, a slash...), and otherwise execs the command after `--`, like the real
 `systemd-run --scope` (same pid, command runs in the caller's environment). The fake `systemctl`
 answers `show -p LoadState ... <unit>.scope` with `loaded` for a taken name, else `not-found`.
+With $FAKE_SD_KEEP set every unit the fake starts stays "taken" afterwards, like a scope that
+failed and was not collected: the next run reusing the name is refused.
 """
 
 from __future__ import annotations
@@ -36,6 +38,9 @@ fi
 if [ -n "$unit" ] && grep -qx "$unit" "$FAKE_SD_TAKEN" 2>/dev/null; then
   echo "Failed to start transient scope unit: Unit $unit.scope was already loaded or has a fragment file." >&2
   exit 1
+fi
+if [ -n "$unit" ] && [ -n "$FAKE_SD_KEEP" ]; then
+  echo "$unit" >> "$FAKE_SD_TAKEN"   # a scope that stays loaded after its command (a failed one)
 fi
 exec "$@"
 """

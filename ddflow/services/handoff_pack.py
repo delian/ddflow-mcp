@@ -36,6 +36,7 @@ from ..core.events import Event
 from ..core.records import State
 from . import coordinator_view as CV
 from . import fleet as FL
+from . import handoff_order as HO
 from . import lane_directive as LD
 from . import lanes as LN
 from . import workdir as WD
@@ -246,16 +247,31 @@ def _resume(
     directives: dict[str, dict[str, Any]] | None = None,
     transcript_reader: Any = None,
     enrich: int = 0,
+    order: Sequence[FL.Entry] | None = None,
 ) -> list[dict[str, Any]]:
-    """One row per unfinished item a stopped agent left, most urgent first. Each row is the
+    """One row per unfinished item a stopped agent left, in ``order`` (the handoff order: dead with
+    a live lease, then the most recently heard from; default: the registry's). Each row is the
     registry's own resume answer (pure, idempotent): a taken-over or finished item has none.
     A lane whose launch directive was recorded (`ddflow lanes directive`) carries it whole, with
     the branch, the lease time left and the command that resumes it under the SAME identity."""
     rows, seen = [], set()
     cfg = cfg or Config()
     directives = directives or {}
-    for e in entries:
+    for e in order if order is not None else entries:
         res = FL.resume(entries, e.name, st, now, grace_s)
+        live_lease = False
+        if not res["eligible"] and HO.dead_with_live_lease(e, cfg, now):
+            # it stopped but its lease still runs: the same identity resumes it at once
+            it0 = st.items.get(e.item)
+            if it0 is not None and not it0.terminal:
+                res = {
+                    **res,
+                    "eligible": True,
+                    "item": e.item,
+                    "worktree": e.worktree,
+                    "command": f"ddflow lanes brief {LN.safe(e.name)}",
+                }
+                live_lease = True
         if not res["eligible"] or res["item"] in seen:
             continue
         seen.add(res["item"])
@@ -268,6 +284,7 @@ def _resume(
                 "worktree": LN.safe(res.get("worktree", "")),
                 "branch": LN.safe(it.lease.branch) if it and it.lease else "",
                 "lease_s": e.lease_s,
+                "lease_live": live_lease,
                 "stop_reason": e.stop_reason,
                 "command": f"DDFLOW_AGENT={shlex.quote(LN.safe(e.name))} {res['command']}",
                 **(
@@ -284,6 +301,17 @@ def _resume(
             }
         )
     return rows
+
+
+def _hidden_resumes(
+    entries: Sequence[FL.Entry], ghosts: set[str], st: State, now: float, grace_s: float
+) -> dict[str, int]:
+    """The resumable items of the ghosts left out of RESUME, counted by class."""
+    out: dict[str, int] = {}
+    for e in entries:
+        if e.name in ghosts and FL.resume(entries, e.name, st, now, grace_s)["eligible"]:
+            out[e.cls] = out.get(e.cls, 0) + 1
+    return out
 
 
 def _risks(
@@ -338,6 +366,7 @@ def build(
     entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
     directives = LD.latest(events, cfg)
+    shown, ghost_counts, ghosts = HO.arrange(entries, cfg, now)
     resume = _resume(
         entries,
         st,
@@ -347,6 +376,7 @@ def build(
         directives=directives,
         transcript_reader=transcript_reader,
         enrich=cap,
+        order=shown,
     )
     pack: dict[str, Any] = {"partial": partial}
     if "queue" in want:
@@ -357,10 +387,12 @@ def build(
             "suites": _cut(cv["suites"], cap, partial, "queue.suites"),
         }
     if "fleet" in want:
-        pack["fleet"] = [e.as_dict(now) for e in _cut(entries, cap, partial, "fleet")]
+        pack["fleet"] = [e.as_dict(now) for e in _cut(shown, cap, partial, "fleet")]
         pack["fleet_total"] = len(entries)
+        pack["fleet_hidden"] = ghost_counts
     if "resume" in want:
         pack["resume"] = _cut(resume, cap, partial, "resume")
+        pack["resume_hidden"] = _hidden_resumes(entries, ghosts, st, now, cfg.lease.grace_s)
     if "asks" in want:
         pack["asks"] = _cut(cv["approvals"], cap, partial, "asks")
     if "schedules" in want:
@@ -410,14 +442,29 @@ def _sec_queue(pack: dict[str, Any], now: float) -> list[str]:
     return out + _more(pack, "queue.suites", "suites")
 
 
+def _by_class(counts: dict[str, int]) -> str:
+    return ", ".join(
+        f"{n} {cls}" for cls, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    )
+
+
 def _sec_fleet(pack: dict[str, Any], now: float) -> list[str]:
-    return [_fleet_lines(pack, now), *_more(pack, "fleet", "agents")]
+    out = [_fleet_lines(pack, now), *_more(pack, "fleet", "agents")]
+    hidden = pack.get("fleet_hidden") or {}
+    if hidden:
+        out.append(
+            f"  ({sum(hidden.values())} ghost agent(s) hidden: {_by_class(hidden)}; silent past "
+            "lanes.ghost_after_s with no live lease: `ddflow lanes fleet` lists them)"
+        )
+    return out
 
 
 def _resume_lines(r: dict[str, Any]) -> list[str]:
     head = f"  {r['lane']} [{r['class']}] {r['item']}: {r['command']}" + (
         f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else ""
     )
+    if r.get("lease_live"):
+        head += f"  (lease still held, {max(1, int(r['lease_s']) // 60)}m left)"
     if not r.get("directive"):
         why = r.get("directive_unavailable")
         return (
@@ -446,7 +493,14 @@ def _resume_lines(r: dict[str, Any]) -> list[str]:
 
 def _sec_resume(pack: dict[str, Any], now: float) -> list[str]:
     out = [line for r in pack["resume"] for line in _resume_lines(r)] or ["  nothing to resume"]
-    return out + _more(pack, "resume", "resumes")
+    out += _more(pack, "resume", "resumes")
+    hidden = pack.get("resume_hidden") or {}
+    if hidden:
+        out.append(
+            f"  ({sum(hidden.values())} older stopped lane(s) with unfinished items hidden: "
+            f"{_by_class(hidden)}; silent past lanes.ghost_after_s: `ddflow recover` lists them)"
+        )
+    return out
 
 
 def _sec_asks(pack: dict[str, Any], now: float) -> list[str]:
