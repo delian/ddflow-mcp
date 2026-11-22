@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-952 knobs across 92 sections, every one documented in place and listed, with its default
+955 knobs across 93 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=5c4175cc49fb -->
-<details><summary>All 952 knobs across 92 sections</summary>
+<!-- ddflow:begin README/knobs sha=39264dc0de36 -->
+<details><summary>All 955 knobs across 93 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -218,6 +218,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `cadence.every_days` | `[]` |  |
 | `cadence.recall_recheck_s` | `1800` |  |
 | `cadence.recall_recheck_max` | `3` |  |
+| `cadence.recall_recheck_floor` | `0.2` |  |
 | `cadence.unproven_since` | `"2026-10-20"` |  |
 | `cadence.unproven_window_days` | `30` |  |
 | `changes.enabled` | `true` |  |
@@ -734,6 +735,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `perf_metrics.report_default_window` | `"28d"` |  |
 | `perf_metrics.report_max_rows` | `20` |  |
 | `perf_metrics.report_width` | `76` |  |
+| `phases.needs_apply_default` | `"phase"` | `phase` \| `tasks` |
+| `phases.locked_needs` | `[]` |  |
 | `pins.recipes_file` | `".ddflow/pins.toml"` |  |
 | `pins.timeout_s` | `900` |  |
 | `pins.after_merge_timeout_s` | `120` |  |
