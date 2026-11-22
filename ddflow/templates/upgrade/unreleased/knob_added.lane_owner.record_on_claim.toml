@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_owner.record_on_claim"
+new = 'true'
+why = "Whether a claim records the control session making it as the lane's owner (lane.owned, epoch 1; a new owner instance takes the next epoch)."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_owner.fence"
+new = '"refuse"'
+why = "What a stale owner's heartbeat or claim does after its lane was adopted: refuse (default), warn or off."
+impact = "additive"

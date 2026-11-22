@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_owner.ttl_s"
+new = '5400'
+why = "Seconds of silence after which an owner that cannot be checked from this host is listed as an orphan; an owner on this host is decided by boot id, pid and start time at once."
+impact = "additive"

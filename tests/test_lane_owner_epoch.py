@@ -291,6 +291,8 @@ def test_the_adopt_command_takes_an_orphan_and_fences_the_old_owner(
     _controller(monkeypatch, tmp_path, "s-old", woken.pid)
     code, out, err = run_cli(repo, "heartbeat", "U", agent=LANE)
     assert code == 3 and "epoch 2" in out + err, (code, out, err)
+    code, out, err = run_cli(repo, "claim", "U", agent=LANE)
+    assert code == 3 and "epoch 2" in out + err, (code, out, err)
     # the adopter heartbeats fine
     _controller(monkeypatch, tmp_path, "s-new", os.getpid())
     assert run_cli(repo, "heartbeat", "U", agent=LANE)[0] == 0

@@ -46,7 +46,7 @@ COMMANDS: tuple[Command, ...] = (
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
-            "view=owners: lanes by owning control session (mine, peers, orphans). view=adopt + lane + epoch: take an orphan (compare-and-swap; the old owner is fenced). "
+            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
             "Never starts or stops an agent. Exit 2: nothing to show."
         ),
         call=lambda repo, a, agent: (
@@ -92,7 +92,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended), owners (mine, peers, orphans), adopt <lane> or approve <template>.",
+                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt or approve <template>.",
                 cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane> or approve <template>",
                 positional=True,
                 nargs="?",
@@ -123,13 +123,13 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "coordinator",
                 type="boolean",
-                help="The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per phase and, with item, a blocked-by chain.",
+                help="Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain.",
                 cli_help="the coordinator's screen: suites, lease holders, pending approvals, ready work per phase",
             ),
             Param(
                 "all",
                 type="boolean",
-                help="List every lane: the ghosts too (no event or heartbeat for [lanes].ghost_after_s), and past the [output].max_rows cap (unless [output].allow_full is false).",
+                help="List every lane, ghosts too, past the [output].max_rows cap.",
                 cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
                 default=False,
             ),
@@ -167,7 +167,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "epoch",
                 type="integer",
-                help="With adopt: the epoch seen in owners; the swap fails if it moved.",
+                help="With adopt: epoch seen in owners (fails if moved).",
                 cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
                 default=None,
             ),
