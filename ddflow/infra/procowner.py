@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 _BOOT_ID = "/proc/sys/kernel/random/boot_id"
-_MAX_DEPTH = 64
 #: The variables a Claude Code process exports to everything it starts: its pid and session id.
 _ENV_PID = "CLAUDE_PID"
 _ENV_SESSION = "CLAUDE_CODE_SESSION_ID"
@@ -53,16 +51,13 @@ def boot_id() -> str:
 def pid_namespace() -> str:
     """The pid namespace this process is in ('' when unreadable): pids of another one mean nothing."""
     try:
-        return os.readlink("/proc/self/ns/pid")
+        return str(Path("/proc/self/ns/pid").readlink())
     except OSError:
         return ""
 
 
 def hostname() -> str:
-    try:
-        return socket.gethostname()
-    except OSError:
-        return ""
+    return os.uname().nodename
 
 
 def proc_start(pid: int) -> str:
@@ -113,7 +108,7 @@ def current(sessions_dir: str, environ: Mapping[str, str] | None = None) -> Inst
     env = os.environ if environ is None else environ
     root = Path(sessions_dir).expanduser() if sessions_dir else None
     pid = os.getpid()
-    for _ in range(_MAX_DEPTH):
+    for _ in range(64):  # ancestors: a process tree is never deeper in practice
         if pid <= 1:
             break
         info = _session_file(root, pid) if root is not None else None

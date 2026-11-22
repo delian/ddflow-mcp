@@ -16,11 +16,11 @@ from ...services import identity as ID
 from ...services import inbox as IB
 from ...services import leasebreak as LB
 from ...services import leases as L
-from ...services.lanes import owner as OW
 from ...services import recall as RC
 from ...services import session_note_report as FNR
 from ...services import waits as WT
 from ...services.cleanup import stranded_text
+from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from .._base import _load, events_of
 from ..report import item_report

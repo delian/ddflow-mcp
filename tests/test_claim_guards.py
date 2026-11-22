@@ -45,6 +45,7 @@ def test_the_builtin_guards_are_found_by_convention_in_run_order():
         "freshness",
         "sync",
         "phasebranch",
+        "lane_owner",  # RS-owner-epoch: a replaced owner may not claim as the lane
     ]
 
 

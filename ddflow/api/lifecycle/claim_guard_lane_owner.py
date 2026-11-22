@@ -15,4 +15,4 @@ def _refuse_stale_owner(ctx: ClaimContext) -> O.Outcome | None:
     return O.refused("item.claimed", why, id=ctx.item)
 
 
-register("lane_owner", _refuse_stale_owner, order=15)
+register("lane_owner", _refuse_stale_owner, order=90)

@@ -107,7 +107,7 @@ def test_the_view_tells_mine_from_peers_from_orphans(log, cfg, sleeper):
     assert orphan["class"] == "orphan" and orphan["decided"] is True
     assert "exited" in orphan["why"]
     # orphans first: they are what a new control session came to find
-    assert [r["class"] for r in _rows(log, cfg, me)["rows"]][0] == "orphan"
+    assert _rows(log, cfg, me)["rows"][0]["class"] == "orphan"
 
 
 def test_a_changed_boot_id_decides_an_owner_dead_without_waiting_for_a_heartbeat(log, cfg):
@@ -244,6 +244,7 @@ def test_an_instance_falls_back_to_the_environment_the_harness_exports(tmp_path)
 
 
 def _controller(monkeypatch, tmp_path, session: str, pid: int) -> None:
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_RECORD_ON_CLAIM", "true")
     monkeypatch.setenv("CLAUDE_PID", str(pid))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(tmp_path / "no-session-files"))

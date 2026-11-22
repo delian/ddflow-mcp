@@ -27,11 +27,9 @@ def _target(a) -> str:
 
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
-    from ...api import lanes_owner as LO
-
     if a.get("view") == "owners":
-        return LO.lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
-    return LO.lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
+        return _api().lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
+    return _api().lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
 
 
 COMMANDS: tuple[Command, ...] = (

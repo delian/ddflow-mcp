@@ -22,7 +22,6 @@ from ...services import branchsync as BS
 from ...services import choices as CHO
 from ...services import claimguards as GD
 from ...services import leases as L
-from ...services.lanes import owner as OW
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
@@ -32,6 +31,7 @@ from ...services import waiting as WG
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
+from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from .._base import _load
 from .._globwarn import hot_file_warnings, missing_globs
