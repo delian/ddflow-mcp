@@ -10,6 +10,7 @@ mechanical change could clobber, so an apply can tell that an item changed since
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import Any
 
 from ...adapters.digest import content_digest
@@ -58,3 +59,19 @@ def digest(item: dict[str, Any]) -> str:
     """A short digest of an item's mutable fields (order of lists is part of it)."""
     raw = json.dumps([item.get(k) for k in DIGESTED], sort_keys=True, default=str)
     return content_digest(raw, length=16)
+
+
+def graph_digest(snap: dict[str, dict[str, Any]]) -> str:
+    """A digest of the dependency GRAPH of every live item (state, needs, parent): what the
+    derived waves read. A claim, a lease or a heartbeat does not move it, so a run planned over
+    twenty seconds is not refused because another lane claimed something."""
+    raw = json.dumps(
+        [[i, d["state"], sorted(d["needs"]), d.get("parent", "")] for i, d in sorted(snap.items())],
+        default=str,
+    )
+    return content_digest(raw, length=16)
+
+
+def digests(snap: dict[str, dict[str, Any]], ids: Iterable[str]) -> dict[str, str]:
+    """`digest` of each of ``ids`` ('' for an id the queue no longer has)."""
+    return {i: digest(snap[i]) if i in snap else "" for i in sorted(set(ids))}

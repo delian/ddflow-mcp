@@ -4941,6 +4941,26 @@
           How many times the whole chain is retried, after `failover_cooldown_s`, when
           every reviewer in it was unavailable (0 = never; each retry waits the cool-
           down).
+      roadmap.mode = 'apply-safe'   [default]
+          What `ddflow roadmap review run` does with its findings (default `apply-
+          safe`). `apply-safe` APPLIES the mechanical classes of `mechanical_classes`
+          in one atomic batch under a before-state snapshot (every changed item's
+          digest is recorded, so `ddflow roadmap review rollback <run>` restores them
+          exactly) and files everything else as a PROPOSAL for the operator; `propose`
+          applies nothing and files the mechanical findings as proposals too; `off`
+          does nothing, and the cadence pass stays due. A proposal changes the queue
+          only through `ddflow roadmap review apply <proposal> --approval <id>`, never
+          by this knob. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'off', the strictest (the review
+          changes nothing and files nothing); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      roadmap.max_mechanical = 200   [default]
+          The most mechanical findings one `roadmap review run` applies (default 200;
+          they go in the class order stale needs, moved globs, exact duplicates, wave
+          tags). The rest are counted in the report and taken by the next run, so a
+          first run over a queue with thousands of stale needs stays one reviewable
+          batch with a bounded audit record. 0 applies none.
       roadmap.review_every_days = 7.0   [default]
           How often the DETERMINISTIC roadmap review falls due, in days (default 7,
           once a week; the cadence pass `roadmap_review`): `ddflow cadence`, `doctor`

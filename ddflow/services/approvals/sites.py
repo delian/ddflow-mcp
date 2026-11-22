@@ -88,6 +88,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/services/approvals/relayed.py:gate": 1,  # upgrade.self and plan.confirm
     "ddflow/surfaces/commands/review.py:_reviewers_add": 1,
     "ddflow/api/setup/config.py:configure": 1,
+    "ddflow/api/roadmap_apply.py:_consent": 1,
     "ddflow/api/pin_files.py:_regenerate_approval": 1,
     "ddflow/api/pin_files.py:_regenerate_tail": 1,  # routes an agent's regenerate to the approval
     "ddflow/services/leases/claim.py:_take_over": 1,  # names the claim take-over route owed
@@ -289,6 +290,15 @@ SITES: tuple[Site, ...] = (
         "the plan and the tasks it still holds back (relayed `--yes --reason` still works, warned, until [approvals].require_approval lists the verb)",
         ("ddflow/services/approvals/relayed.py:gate",),
         "ddflow plan confirm <plan> --approval ID",
+    ),
+    Site(
+        "roadmap.apply",
+        "A",
+        T2,
+        L1,
+        "the proposal, its recorded change and the digest of every item the change touches (an edited proposal or a changed item is a different approval)",
+        ("ddflow/api/roadmap_apply.py:_consent",),
+        "ddflow roadmap review apply <proposal> --approval ID",
     ),
     Site(
         "skew.override",

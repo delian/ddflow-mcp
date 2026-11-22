@@ -698,7 +698,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=3400802f76a9 -->
+<!-- ddflow:begin README/tools sha=ac9e07565020 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -881,7 +881,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
 | Reading the queue | `ddflow_changes` | all | Records changed since you last looked. |
 | Reading the queue | `ddflow_handoff` | all | One screen a fresh lead session restarts the fleet from, derived from the log when asked (nothing is… |
-| Reading the queue | `ddflow_roadmap_review` | all | Roadmap review. |
+| Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
 | Help | `ddflow_help` | core | What ddflow IS, what it can do, and what the workflow is. |
 | view | `ddflow_archdeps` | standard | The external-dependency census as a read-only report: every dependency family (third-party packages and the… |
@@ -900,8 +900,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=6fe9f38561de -->
-<details><summary>All 914 knobs across 86 sections</summary>
+<!-- ddflow:begin README/knobs sha=e51c57d56305 -->
+<details><summary>All 916 knobs across 86 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1573,6 +1573,8 @@ long default is left to `ddflow config --explain`.
 | `review.gate_order` | `[]` |  |
 | `review.failover_cooldown_s` | `300` |  |
 | `review.failover_retries` | `1` |  |
+| `roadmap.mode` | `"apply-safe"` | `apply-safe` \| `propose` \| `off` |
+| `roadmap.max_mechanical` | `200` |  |
 | `roadmap.review_every_days` | `7.0` |  |
 | `roadmap.full_review_every_days` | `21.0` |  |
 | `roadmap.mechanical_classes` | (long: see `ddflow config --explain`) |  |
