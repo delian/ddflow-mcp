@@ -902,8 +902,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=780e232df707 -->
-<details><summary>All 920 knobs across 87 sections</summary>
+<!-- ddflow:begin README/knobs sha=caf294f3c1f8 -->
+<details><summary>All 926 knobs across 88 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1199,6 +1199,8 @@ long default is left to `ddflow config --explain`.
 | `health.mode_crashed` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.host_checks` | `true` |  |
+| `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
@@ -1807,6 +1809,10 @@ long default is left to `ddflow config --explain`.
 | `wake.max_payload_chars` | `2000` |  |
 | `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
+| `work.dir` | `".ddflow/local/work"` |  |
+| `work.max_bytes` | `104857600` |  |
+| `work.scan_max_files` | `20000` |  |
+| `work.list_max` | `50` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |
 | `worktree.branch_prefix` | `"ddflow/"` |  |
