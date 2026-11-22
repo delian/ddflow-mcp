@@ -1401,6 +1401,18 @@
           "type": "boolean",
           "description": "The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per ..."
          },
+         "text": {
+          "type": "string",
+          "description": "With directive: the lane's launch prompt."
+         },
+         "agent_id": {
+          "type": "string",
+          "description": "With directive: harness agent id."
+         },
+         "brief_path": {
+          "type": "string",
+          "description": "With directive: brief file path."
+         },
          "run": {
           "type": "boolean",
           "description": "Correct per mode."

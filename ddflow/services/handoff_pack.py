@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import platform
 import re
+import shlex
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -34,18 +35,14 @@ from ..core.events import Event
 from ..core.records import State
 from . import coordinator_view as CV
 from . import fleet as FL
+from . import lane_directive as LD
 from . import lanes as LN
 from .sessions import redact
 
 SECTIONS = PACK_SECTIONS
-#: The `session.note` source that marks a lead's message to a lane as a directive.
-DIRECTIVE = "directive"
-_TARGET = re.compile(r"^\[to ([^\]\n]{1,80})\]\s*")
-
-
-def directive_text(to: str, text: str) -> str:
-    """The note text a recorded directive carries: its target first, so the pack can name it."""
-    return f"[to {PV.clean(to)}] {text}"
+DIRECTIVE = LD.DIRECTIVE
+TARGET = LD.TARGET
+directive_text = LD.target_text
 
 
 def record_directive(
@@ -90,7 +87,7 @@ def _directives(events: Sequence[Event], cfg: Config) -> list[dict[str, Any]]:
         if e.kind == "session.prompt":
             target, by, kind = "", "operator", "operator-prompt"
         elif e.data.get("source") == DIRECTIVE:
-            m = _TARGET.match(text)
+            m = TARGET.match(text)
             target = PV.clean(m.group(1)) if m else ""
             text = text[m.end() :] if m else text
             by, kind = PV.clean(e.agent), "directive"
@@ -184,25 +181,56 @@ def _schedules(defs: Sequence[dict[str, Any]], cfg: Config) -> list[dict[str, An
     ]
 
 
+def _directive_of(cfg: Config, d: dict[str, Any] | None, item: str) -> dict[str, Any]:
+    """The recorded launch directive of a lane for its unfinished ``item``, fenced as data; the
+    empty answer when none was recorded (or it was for another item)."""
+    if not d or (d["item"] and item and d["item"] != item):
+        return {"directive": "", "agent_id": "", "brief": "", "directive_at": "", "cut": False}
+    fenced = PV.fence(
+        "directive", d["id"][:12], d["text"], PV.Origin(PV.AGENT, d["by"], ""), inline=False
+    )
+    return {
+        "directive": fenced,
+        "agent_id": d["agent_id"],
+        "brief": d["brief"],
+        "directive_at": d["at"],
+        "cut": d["cut"],
+    }
+
+
 def _resume(
-    entries: Sequence[FL.Entry], st: State, now: float, grace_s: float
+    entries: Sequence[FL.Entry],
+    st: State,
+    now: float,
+    grace_s: float,
+    *,
+    cfg: Config | None = None,
+    directives: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """One row per unfinished item a stopped agent left, most urgent first. Each row is the
-    registry's own resume answer (pure, idempotent): a taken-over or finished item has none."""
+    registry's own resume answer (pure, idempotent): a taken-over or finished item has none.
+    A lane whose launch directive was recorded (`ddflow lanes directive`) carries it whole, with
+    the branch, the lease time left and the command that resumes it under the SAME identity."""
     rows, seen = [], set()
+    cfg = cfg or Config()
+    directives = directives or {}
     for e in entries:
         res = FL.resume(entries, e.name, st, now, grace_s)
         if not res["eligible"] or res["item"] in seen:
             continue
         seen.add(res["item"])
+        it = st.items.get(res["item"])
         rows.append(
             {
                 "lane": LN.safe(e.name),
                 "class": e.cls,
                 "item": LN.safe(res["item"]),
                 "worktree": LN.safe(res.get("worktree", "")),
+                "branch": LN.safe(it.lease.branch) if it and it.lease else "",
+                "lease_s": e.lease_s,
                 "stop_reason": e.stop_reason,
-                "command": res["command"],
+                "command": f"DDFLOW_AGENT={shlex.quote(LN.safe(e.name))} {res['command']}",
+                **_directive_of(cfg, directives.get(PV.clean(e.name)), res["item"]),
             }
         )
     return rows
@@ -256,7 +284,9 @@ def build(
     ledger = LN.build(events, st, wide, now, plan)
     entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
-    resume = _resume(entries, st, now, cfg.lease.grace_s)
+    resume = _resume(
+        entries, st, now, cfg.lease.grace_s, cfg=cfg, directives=LD.latest(events, cfg)
+    )
     pack: dict[str, Any] = {"partial": partial}
     if "queue" in want:
         pack["queue"] = {
@@ -315,12 +345,28 @@ def _sec_fleet(pack: dict[str, Any], now: float) -> list[str]:
     return [_fleet_lines(pack, now), *_more(pack, "fleet", "agents")]
 
 
+def _resume_lines(r: dict[str, Any]) -> list[str]:
+    head = f"  {r['lane']} [{r['class']}] {r['item']}: {r['command']}" + (
+        f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else ""
+    )
+    if not r.get("directive"):
+        return [head]
+    where = ", ".join(
+        x
+        for x in (
+            f"worktree {r['worktree']}" if r["worktree"] else "",
+            f"branch {r['branch']}" if r.get("branch") else "",
+            f"lease {r['lease_s'] // 60}m left" if r.get("lease_s") else "lease not held",
+            f"agent id {r['agent_id']}" if r.get("agent_id") else "",
+            f"brief {r['brief']}" if r.get("brief") else "",
+        )
+        if x
+    )
+    return [head, f"    {where}", f"    recorded {r['directive_at']}: {r['directive']}"]
+
+
 def _sec_resume(pack: dict[str, Any], now: float) -> list[str]:
-    out = [
-        f"  {r['lane']} [{r['class']}] {r['item']}: {r['command']}"
-        + (f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else "")
-        for r in pack["resume"]
-    ] or ["  nothing to resume"]
+    out = [line for r in pack["resume"] for line in _resume_lines(r)] or ["  nothing to resume"]
     return out + _more(pack, "resume", "resumes")
 
 

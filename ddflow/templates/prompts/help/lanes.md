@@ -15,6 +15,10 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
     ddflow lanes fleet           every agent the log has seen, past the lane window: role, harness,
                                  model, items, lease, stop reason; lost and live work first
     ddflow lanes resume <lane>   how to resume a stopped lane, or who took its item over; read-only
+    ddflow lanes directive <lane> --item ID --text-file F
+                                 record the prompt a lane was launched with (redacted, cut at
+                                 [handoff_pack].max_directive_bytes), so `ddflow handoff` RESUME can
+                                 print it, with the item, worktree and branch, after a restart
     ddflow handoff               the handoff pack for a fresh lead session: queue, fleet, what to resume
                                  (with the command), pending asks, schedules, directives, reports,
                                  preferences, machine profile, risks; fenced as data; see [handoff_pack]

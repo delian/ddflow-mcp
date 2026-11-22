@@ -2328,6 +2328,11 @@
           note (target, text, time) in the log, so a fresh lead session finds what the
           previous one told each lane. The inbox itself is local files that a restart
           may lose. Off keeps messages out of the log.
+      handoff_pack.max_directive_bytes = 4000   [default]
+          Bytes of one lane launch directive (the prompt a coordinator gave a lane,
+          recorded by `ddflow lanes directive`) kept in the log and printed by `ddflow
+          handoff` RESUME. The text is redacted first; a longer one is cut on a
+          character boundary with a visible marker. 0 keeps none of the text.
       harness.suspended = ['glm']   [default]
           Harness ids whose support is SUSPENDED (default ["glm"]: ZCode, until the
           agent's code is of good quality; operator decision D-zcode-support-
