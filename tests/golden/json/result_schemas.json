@@ -39,7 +39,8 @@
    "port",
    "port_advice",
    "broke",
-   "bug"
+   "bug",
+   "claim_notes"
   ],
   "output_schema": {
    "type": "object",
@@ -59,6 +60,7 @@
     "port_advice": {},
     "broke": {},
     "bug": {},
+    "claim_notes": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
