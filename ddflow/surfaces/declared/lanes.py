@@ -9,6 +9,7 @@ daemon (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different
 
 from __future__ import annotations
 
+from ...api.lanes_owner import lanes_adopt, lanes_owners
 from ..registry import Command, Param, by_tool
 from ..tools._common import _api
 
@@ -28,8 +29,8 @@ def _target(a) -> str:
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
     if a.get("view") == "owners":
-        return _api().lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
-    return _api().lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
+        return lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
+    return lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
 
 
 COMMANDS: tuple[Command, ...] = (
