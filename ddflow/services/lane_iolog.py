@@ -75,6 +75,9 @@ class Spec:
     )  #: exact values to remove (never shown)
     owner: str = ""
     epoch: int = 0
+    read_max_bytes: int = (
+        8_388_608  #: ``[lane_io] read_max_bytes``: how far a recovery read may reach
+    )
 
 
 @dataclass(frozen=True)
@@ -525,10 +528,10 @@ def open_log(spec: Spec) -> IoLog | Refused:
         return Refused(f"{active} is a symlink: not followed")
     window = 8 * spec.max_frame_chars + 4096
     try:
-        last = _last_frame(spec.dir, window, LaneIoConfig().read_max_bytes)
+        last = _last_frame(spec.dir, window, spec.read_max_bytes)
         if isinstance(last, str):  # nothing is cut before the log is known to be openable
             return Refused(last)
-        torn = _cut_torn(active, window, LaneIoConfig().read_max_bytes)
+        torn = _cut_torn(active, window, spec.read_max_bytes)
         if isinstance(torn, Refused):
             return torn
         fd = _open_active(active)
@@ -751,6 +754,7 @@ def spec_for(
         max_segments=int(io.max_segments),
         max_frame_chars=int(io.max_frame_chars),
         retention_days=int(io.retention_days),
+        read_max_bytes=int(io.read_max_bytes),
         patterns=tuple(session_secret_patterns(cfg.session, cfg.log.redact_builtin_shapes)),
         secrets=tuple(secrets),
         owner=owner,

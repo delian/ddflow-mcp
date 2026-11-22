@@ -682,3 +682,20 @@ def test_a_folder_holding_only_an_empty_log_opens_at_seq_one(tmp_path):
     assert log.frame("out", "stdout", "first") == 1
     log.close()
     assert IO.verify(folder).ok
+
+
+def test_open_log_honours_the_configured_read_bound(tmp_path):
+    """bug_hunt: [lane_io] read_max_bytes was ignored by open_log (it read the default)."""
+    big = opened(tmp_path, max_frame_chars=8192)
+    big.frame("out", "stdout", "q" * 6000)
+    big.close()
+    folder = tmp_path / "work" / "lane-a"
+    tight = IO.open_log(spec(tmp_path, max_frame_chars=64, read_max_bytes=1024))
+    assert isinstance(tight, IO.Refused) and "no complete frame" in tight.reason
+    roomy = IO.open_log(spec(tmp_path, max_frame_chars=64, read_max_bytes=1 << 20))
+    assert not isinstance(roomy, IO.Refused)
+    roomy.close()
+    assert IO.verify(folder).ok
+    cfg = Config()
+    cfg.lane_io.read_max_bytes = 4096
+    assert IO.spec_for(tmp_path, cfg, "lane-b").read_max_bytes == 4096
