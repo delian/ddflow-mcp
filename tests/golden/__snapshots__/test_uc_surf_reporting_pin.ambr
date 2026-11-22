@@ -2216,8 +2216,6 @@
         "recoverable": [],
         "main": {
           "state": "unknown",
-          "head": "f577cf37fccaaed62d9daeddc04829466ce15e82",
-          "verified": "",
           "evidence": "none",
           "new_count": 0,
           "owner": "",
