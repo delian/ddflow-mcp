@@ -302,7 +302,7 @@ def test_the_shipped_docs_describe_it_and_name_no_repository():
         "ddflow/templates/drivers/implement-phase.md": "max_rounds",
         "ddflow/templates/prompts/help/gates.md": "max_rounds",
         "ddflow/templates/prompts/help/manual.md": "max_rounds",
-        "README.md": "review.max_rounds",
+        "docs/guide/configuration.md": "review.max_rounds",  # the knob table left the README
     }
     for rel, needle in shipped.items():
         assert needle in (root / rel).read_text(), rel
