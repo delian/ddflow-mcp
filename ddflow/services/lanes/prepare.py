@@ -36,6 +36,7 @@ from ...adapters.registry import Registry
 from ...config import Config
 from ...infra import fsio
 from .. import harnessreg as HR
+from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
 from ..engines import stream_map
 from ..engines.safety import EngineError
@@ -356,6 +357,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         fixed_env=dict(hooks.env),
         home=home,
         pass_env=pass_env,
+        io_log=IV.for_launch(r.repo, r.cfg, r.agent),
         **opts,
     )
     if isinstance(spec, Result):

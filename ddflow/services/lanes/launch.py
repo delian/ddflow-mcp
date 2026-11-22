@@ -31,6 +31,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
 from ..swarm import conformance_io as CIO
@@ -85,18 +86,40 @@ class Launched:
         ``signals`` are what only it knows (``ended.SIGNALS``). None when ``[lanes] end_record``
         is off. Call it once, after the lane stopped."""
         t = self.template
+        status = self.driver.status(self.handle)  # the exit frame of the io log is written here
+        self._anchor(append, lane, item)
         return EN.record(
             append,
             cfg,
             lane=lane,
             item=item,
-            status=self.driver.status(self.handle),
+            status=status,
             harness=t.harness,
             model=t.model,
             route=t.route,
             usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
             signals=signals,
         )
+
+    def _anchor(self, append: Any, lane: str, item: str) -> None:
+        """Record the head of the lane's io log in the committed log (``lane_iolog_view.anchor_text``),
+        so a log whose tail was cut off is caught by ``ddflow lanes log --check``. Nothing when the
+        lane kept no log; a failure to write it never loses the end record."""
+        io = getattr(self.handle, "iolog", None)
+        if io is None:
+            return
+        seq, h = io.head()
+        if seq:
+            with contextlib.suppress(Exception):
+                append(
+                    "session.note",
+                    item,
+                    {
+                        "text": IV.anchor_text(lane, seq, h, CLOCK.wall()),
+                        "item": item,
+                        "source": IV.ANCHOR_SOURCE,
+                    },
+                )
 
     def release(self) -> None:
         """Free the held endpoint slots (idempotent). Call after the lane stops and its
@@ -230,6 +253,31 @@ def _start(req: Request, t: T.Template, drv: Any, spec: Any) -> tuple[Any, conte
         raise
 
 
+def _watch_head(req: Request, handle: Any) -> None:
+    """While the lane runs, record the head of its io log in the committed log every
+    ``[lane_io] anchor_interval_s`` seconds (the end of the lane records the last one): a crash or a
+    restart leaves a recent pointer, so a tail cut off afterwards is detectable."""
+    io = getattr(handle, "iolog", None)
+    if io is None or req.log is None:
+        return
+
+    def note(seq: int, digest: str) -> None:
+        with contextlib.suppress(
+            Exception
+        ):  # as the end record's: a note that fails loses nothing else
+            req.log.append(
+                "session.note",
+                req.item,
+                {
+                    "text": IV.anchor_text(req.agent, seq, digest, CLOCK.wall()),
+                    "item": req.item,
+                    "source": IV.ANCHOR_SOURCE,
+                },
+            )
+
+    io.set_anchor(note, float(req.cfg.lane_io.anchor_interval_s))
+
+
 def _audit(req: Request, text: str) -> None:
     if req.log is not None:
         req.log.append(
@@ -327,6 +375,7 @@ def launch(req: Request) -> Launched | Refused:
         slots.close()
         ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
+    _watch_head(req, h)
     note = json.dumps(
         {
             "template": t.name,

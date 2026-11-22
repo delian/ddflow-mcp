@@ -20,6 +20,8 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
                                  [handoff_pack].max_directive_bytes), so `ddflow handoff` RESUME can
                                  print it, with the item, worktree and branch, after a restart; with none recorded, `handoff` RESUME
                                  and `lanes brief` read the harness subagent transcript (see [handoff_pack] transcript_*)
+    ddflow lanes log <lane>      what a launched lane was told and said (its redacted io log): the assignment and
+                                 the newest frames within a token budget; --kind, --text, --since, --check
     ddflow work path [name]      print (and create) a durable work directory under .ddflow/local/work/
                                  (default: your lane); `ddflow work list` shows each with size and cap ([work])
     ddflow handoff               the handoff pack for a fresh lead session: queue, fleet, what to resume

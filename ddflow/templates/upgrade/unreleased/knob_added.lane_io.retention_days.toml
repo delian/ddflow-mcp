@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.retention_days"
+new = '30'
+why = "Days a lane's io log is kept after its last frame; other lanes' older logs are deleted when a lane starts."
+impact = "additive"
