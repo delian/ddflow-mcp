@@ -4388,6 +4388,21 @@
       perf_metrics.report_width = 76   [default]
           The width in characters the perf report's text/markdown renderer keeps every
           line within (terminal and chat alike).
+      phases.needs_apply_default = 'phase'   [default]
+          Who a NEW phase's `needs` bind when `phase add` gives no --needs-apply.
+          'phase' (default): the phase itself cannot start or close until they are
+          done, and its tasks do not inherit them unless a task opts in (`inherit`).
+          'tasks': the tasks inherit too (the historical behaviour). Phases written
+          before the flag keep inheriting until `update --set needs_apply=...`
+          migrates them; `doctor` lists them. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'tasks', the
+          strictest (a phase's tasks wait on its needs); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      phases.locked_needs = []   [default]
+          Need edges `phase lift` may not remove (a company floor): entries
+          `item:need`, `*:need` or a bare need id. A lift of a listed edge is refused,
+          naming this knob.
       pins.recipes_file = '.ddflow/pins.toml'   [default]
           The project's pin recipes, as data: one `[[pin]]` table per kind of pin file
           with `name`, `files` (the pin files it owns), `check` (an argv; exit 0 = the

@@ -59,6 +59,14 @@ lookup = { "kind" = "a kind word", "was" = "a state word" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
 [[kind]]
+name = "phase.need_lifted"
+doc = "One edge of an item's needs was lifted with a reason, or put back (undo)."
+fields = { "decision" = ["str"], "need" = ["str"], "reason" = ["str"], "undo" = ["bool"] }
+text = ["reason"]
+lookup = { "decision" = "an id", "need" = "an id" }
+exempt = "audited change of an existing record's edge: the reason is its recorded text, and a decision holds the dedupe check"
+
+[[kind]]
 name = "phase.completed"
 doc = "A phase was deliberately retired after its tasks settled."
 fields = { "evidence" = ["str"], "kind" = ["str"], "tasks" = ["int"] }

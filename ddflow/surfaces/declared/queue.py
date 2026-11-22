@@ -94,6 +94,7 @@ COMMANDS: tuple[Command, ...] = (
             answer=_answer(a),
             agent=agent,
             allow_unknown_needs=bool(a.get("allow_unknown_needs")),
+            needs_apply=a.get("needs_apply", "") or "",
         ),
         payload=("id", "warning"),
         params=(
@@ -101,8 +102,14 @@ COMMANDS: tuple[Command, ...] = (
             Param("title", help="One-line description.", cli_help="", default=""),
             Param("needs", help="Comma-separated ids this phase depends on.", cli_help=""),
             Param(
+                "needs_apply",
+                help="phase | tasks: who the needs bind.",
+                cli_help="'phase' or 'tasks' (default: [phases].needs_apply_default)",
+                default="",
+            ),
+            Param(
                 "globs",
-                help="Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; the phase's dependencies are INHERITED by every task in it.",
+                help="Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; the phase's needs bind the phase itself; its tasks inherit them only with --needs-apply tasks (or a task's inherit flag).",
                 cli_help=GLOBS_HELP,
                 action=_Globs,
             ),
@@ -139,6 +146,7 @@ COMMANDS: tuple[Command, ...] = (
             "id",
             "title",
             "needs",
+            "needs_apply",
             "globs",
             "body",
             "tags",
@@ -175,7 +183,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "imported",
                 type="boolean",
-                help="Close an IMPORTED phase instead: its imported source is the evidence recorded.",
+                help="Close an IMPORTED phase: its import is the evidence.",
                 cli_help="close an IMPORTED phase (its imported source is the evidence recorded)",
             ),
             Param(
@@ -187,7 +195,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "dry_run",
                 type="boolean",
-                help="Run the worked-door checks and print the result, writing nothing.",
+                help="Run the worked-door checks; write nothing.",
                 cli_help="run the checks and print the result, writing nothing",
             ),
         ),
@@ -249,7 +257,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "priority",
                 type="integer",
-                help="Lower is offered first (default 100; a DX or bug-fix task: its band).",
+                help="Lower is offered first (default 100).",
                 cli_help="lower is offered first (default 100; a task tagged dx or a bug fix gets its [schedule] band)",
             ),
             Param(

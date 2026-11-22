@@ -694,6 +694,10 @@ report_default_window = "28d"
 report_max_rows = 20
 report_width = 76
 
+[phases]
+needs_apply_default = "phase"
+locked_needs = []
+
 [pins]
 recipes_file = ".ddflow/pins.toml"
 timeout_s = 900

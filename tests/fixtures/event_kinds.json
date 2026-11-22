@@ -831,6 +831,7 @@
     "kind": ["str"],
     "line": ["str"],
     "needs": ["list"],
+    "needs_apply": ["str"],
     "priority": ["int"],
     "related": ["str"],
     "source": ["str"],
@@ -847,6 +848,15 @@
    },
    "v": 1
   },
+  "phase.need_lifted": {
+   "fields": {
+    "decision": ["str"],
+    "need": ["str"],
+    "reason": ["str"],
+    "undo": ["bool"]
+   },
+   "v": 1
+  },
   "phase.removed": {
    "fields": {},
    "v": 1
@@ -854,6 +864,7 @@
   "phase.updated": {
    "fields": {
     "body": ["str"],
+    "needs_apply": ["str"],
     "title": ["str"]
    },
    "v": 1
@@ -1234,6 +1245,7 @@
    "fields": {
     "body": ["str"],
     "globs": ["list"],
+    "inherit": ["bool"],
     "needs": ["list"],
     "parent": ["str"],
     "priority": ["int"],

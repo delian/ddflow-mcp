@@ -29,6 +29,7 @@ from ..autoorder import is_decide
 from ..flow import stack_base, unknown_line
 from ..globs import inside as path_in_glob
 from ..graph import find_cycles
+from ..graph_needs import binds_descendant
 from ..model import ABANDONED, BLOCKED, DONE, OPEN, REVIEW, RUNNING, Item, Lease, State
 
 
@@ -382,7 +383,8 @@ def inherited_deps(state: State, it: Item, cfg: Config | None = None) -> list[tu
         return pairs
     mine = state.descendants(it.id) | {it.id} | {a.id for a in ancestors}
     for anc in ancestors:
-        pairs += [(anc.id, d) for d in anc.needs if d not in mine]
+        if binds_descendant(anc, it):
+            pairs += [(anc.id, d) for d in anc.needs if d not in mine]
     seen: set[tuple[str, str]] = set()
     return [p for p in pairs if not (p in seen or seen.add(p))]
 
