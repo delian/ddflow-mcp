@@ -31,6 +31,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
 from ..swarm import conformance_io as CIO
@@ -85,18 +86,36 @@ class Launched:
         ``signals`` are what only it knows (``ended.SIGNALS``). None when ``[lanes] end_record``
         is off. Call it once, after the lane stopped."""
         t = self.template
+        status = self.driver.status(self.handle)  # the exit frame of the io log is written here
+        self._anchor(append, lane, item)
         return EN.record(
             append,
             cfg,
             lane=lane,
             item=item,
-            status=self.driver.status(self.handle),
+            status=status,
             harness=t.harness,
             model=t.model,
             route=t.route,
             usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
             signals=signals,
         )
+
+    def _anchor(self, append: Any, lane: str, item: str) -> None:
+        """Record the head of the lane's io log in the committed log (``lane_iolog_view.anchor_text``),
+        so a log whose tail was cut off is caught by ``ddflow lanes log --check``. Nothing when the
+        lane kept no log; a failure to write it never loses the end record."""
+        io = getattr(self.handle, "iolog", None)
+        if io is None:
+            return
+        seq, h = io.head()
+        if seq:
+            with contextlib.suppress(Exception):
+                append(
+                    "session.note",
+                    item,
+                    {"text": IV.anchor_text(lane, seq, h), "item": item, "source": IV.ANCHOR_SOURCE},
+                )
 
     def release(self) -> None:
         """Free the held endpoint slots (idempotent). Call after the lane stops and its

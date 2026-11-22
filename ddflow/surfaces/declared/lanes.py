@@ -44,6 +44,7 @@ COMMANDS: tuple[Command, ...] = (
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
+            "view=log + lane: what a launched lane was told and said (tail, since, kind, text filter, max_tokens, check). "
             "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
             "Never starts or stops an agent. Exit 2: nothing to show."
         ),
@@ -56,6 +57,16 @@ COMMANDS: tuple[Command, ...] = (
                 lane=_target(a),
                 agent=agent,
                 show_all=bool(a.get("all")),
+                iolog={
+                    "tail": a.get("tail"),
+                    "since": a.get("since"),
+                    "kind": a.get("kind") or "",
+                    "grep": a.get("text") or "",
+                    "max_tokens": a.get("max_tokens"),
+                    "check": bool(a.get("check")),
+                }
+                if a.get("view") == "log"
+                else None,
                 directive={
                     "text": a.get("text") or "",
                     "text_file": a.get("text_file") or "",
@@ -85,13 +96,14 @@ COMMANDS: tuple[Command, ...] = (
             "ended",
             "owners",
             "owner",
+            "log",
         ),
         render=_text,
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane> or approve <template>",
+                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane>, log <lane> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -107,6 +119,7 @@ COMMANDS: tuple[Command, ...] = (
                     "directive",
                     "owners",
                     "adopt",
+                    "log",
                 ),
                 default=None,
             ),
@@ -139,8 +152,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "text",
-                help="With directive: the lane's launch prompt.",
-                cli_help="with directive: the prompt the lane was given",
+                help="With directive: the prompt; with log: a filter.",
+                cli_help="with directive: the prompt the lane was given; with log: only frames holding this text",
                 default="",
             ),
             Param(
@@ -168,6 +181,40 @@ COMMANDS: tuple[Command, ...] = (
                 help="With adopt: epoch seen in owners (fails if moved).",
                 cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
                 default=None,
+            ),
+            Param(
+                "tail",
+                type="integer",
+                help="With log: newest frames to show.",
+                cli_help="with log: how many of the newest frames to show ([lane_io] tail)",
+                default=None,
+            ),
+            Param(
+                "since",
+                type="integer",
+                help="With log: only frames after this seq.",
+                cli_help="with log: only frames after this sequence number",
+                default=None,
+            ),
+            Param(
+                "kind",
+                help="With log: in, out, meta, stdout, stderr, prompt, start, exit, marker (comma list).",
+                cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated)",
+                default="",
+            ),
+            Param(
+                "max_tokens",
+                type="integer",
+                help="With log: answer size cap.",
+                cli_help="with log: most tokens to render ([lane_io] max_tokens)",
+                default=None,
+            ),
+            Param(
+                "check",
+                type="boolean",
+                help="With log: walk the hash chain.",
+                cli_help="with log: walk the whole hash chain and the anchors in the event log, and say what breaks",
+                default=False,
             ),
             Param(
                 "watch",
