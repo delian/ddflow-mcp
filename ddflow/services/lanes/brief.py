@@ -117,5 +117,13 @@ def lane_brief(lane: Lane, st: State, cfg: Config, others: Sequence[Lane] = ()) 
     lines += ["", "## Previous run", *_previous_run(lane, st, cfg)]
     if held_by_others:
         lines += ["", "## Other lanes working now", ", ".join(sorted(held_by_others))]
+    lines += [
+        "",
+        "## Where your outputs go",
+        f"Anything that matters beyond one command (a brief, a rollback file, a salvage patch, a "
+        f"review or research output) goes under `{cfg.work.dir}/{safe(lane.name)}/` "
+        f"(`ddflow work path` prints and creates it) and into ddflow records. /tmp and session "
+        "scratchpads are wiped by a restart.",
+    ]
     lines += ["", "## Next", *_next_steps(lane, it)]
     return "\n".join(lines) + "\n"
