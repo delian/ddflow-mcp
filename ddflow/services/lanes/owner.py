@@ -12,8 +12,8 @@ parent's session). One event kind, ``lane.owned``, records an owner at an EPOCH:
   DECIDABLY dead (boot id, pid and start time: no heartbeat to wait out); an owner that cannot
   be checked from here (another host or pid namespace), or a live one that is silent past the ttl
   (a stalled owner), only once its heartbeat is stale AND the caller names its epoch; any other
-  live owner never. Nothing is signalled: a process ddflow did not
-  start is never stopped.
+  live owner never. Nothing is signalled: `adopt` never stops a
+  process, a stalled owner is fenced.
 * ``fenced``: a write by a control session that owned the lane at an OLDER epoch is refused
   (Kleppmann's fencing: a paused old owner must not act after a takeover). A stranger that never
   owned the lane is not fenced; and a session that is the current owner by id is not fenced by
