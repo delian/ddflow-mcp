@@ -424,6 +424,11 @@ def _handoff(log: Any, lane: str, here: PO.Instance, cur: Owned | None, new: Own
     log.append("session.note", sid, {"text": text, "item": "", "source": "adopt", "lane": lane})
 
 
+def _vars(names: Sequence[str]) -> str:
+    """Environment variable names, from the harness descriptors, for a message."""
+    return "/".join(names) or "none"
+
+
 def adopt(
     log: Any,
     cfg: Config,
@@ -444,7 +449,8 @@ def adopt(
         return Adopted(
             False,
             "this command runs under no known control session (no harness session file or "
-            "CLAUDE_PID and CLAUDE_CODE_SESSION_ID); run it from the control session",
+            f"{_vars(HR.session_pid_vars())} and {_vars(HR.session_env_vars())}); "
+            "run it from the control session",
             None,
         )
     at = CLOCK.wall() if now is None else now
