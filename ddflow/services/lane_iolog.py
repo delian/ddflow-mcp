@@ -54,7 +54,7 @@ VERSION = 1
 #: Characters held back when an unfinished line is cut at the frame size, so a secret that straddles
 #: the cut is whole in the next frame and redacted there.
 _HOLD = 256
-_MIN_SECRET = 6  #: shorter injected values are not worth redacting (and would mangle text)
+_MIN_SECRET = 4  #: shorter injected values are not redacted by value (a 1-3 character value would mangle text)
 _HASH_HEX = 32
 _UNREDACTABLE = "[frame dropped: its text could not be redacted]"
 
@@ -113,7 +113,7 @@ def segment_paths(folder: Path, limit: int = 64) -> list[Path]:
     except OSError:
         return []
     rotated.sort(key=lambda t: -t[0])
-    return [p for _n, p in rotated[:limit]] + [folder / FILE]
+    return [p for _n, p in rotated[-limit:]] + [folder / FILE]
 
 
 def _seg(folder: Path, n: int) -> Path:
@@ -194,10 +194,14 @@ class IoLog:
         that cannot be redacted becomes a fixed placeholder, never the raw text."""
         n = 0
         try:
-            for s in self._secrets:
-                if s in text:
-                    n += text.count(s)
-                    text = text.replace(s, "[REDACTED]")
+            runs = self._secret_runs(text)  # overlapping secrets are one stretch: replaced whole
+            if runs:
+                pieces, at = [], 0
+                for start, end in runs:
+                    pieces += [text[at:start], "[REDACTED]"]
+                    at = end
+                text = "".join(pieces) + text[at:]
+                n = len(runs)
             text, m = mask_secrets(text, self.spec.patterns)
         except (PatternError, re.error):
             return _UNREDACTABLE, 1
@@ -247,22 +251,36 @@ class IoLog:
         """Where an unfinished line longer than a frame is split: at most ``cap`` characters go out,
         at least ``hold`` stay back (more than the longest injected secret), the split is moved to a
         space when one is in reach, and never lands inside an occurrence of an injected secret (the
-        piece then ends before it, or holds all of it when it starts the line: it is redacted whole)."""
+        piece then ends before the run of secrets that covers it, or holds all of that run when it
+        starts the line: it is redacted whole)."""
         hold = min(cap - 1, max(_HOLD, self._longest + 1))
         cut = min(len(buf) - hold, cap)
         gap = max(buf.rfind(" ", 0, cut), buf.rfind("\t", 0, cut))
         if gap > cut // 2:
             cut = gap + 1
-        for _ in range(len(self._secrets) + 1):  # until no secret straddles the cut
-            moved = False
-            for secret in self._secrets:
-                pos = buf.find(secret, max(0, cut - len(secret) + 1), cut + len(secret) - 1)
-                if 0 <= pos < cut < pos + len(secret):
-                    cut = pos if pos > 0 else pos + len(secret)
-                    moved = True
-            if not moved:
+        for start, end in self._secret_runs(buf):
+            if start < cut < end:
+                cut = start if start > 0 else end
                 break
         return max(1, cut)
+
+    def _secret_runs(self, buf: str) -> list[tuple[int, int]]:
+        """The stretches of ``buf`` covered by occurrences of injected secrets, overlapping ones
+        merged, in order: a cut inside one would leave part of a secret in a frame of its own."""
+        spans: list[tuple[int, int]] = []
+        for secret in self._secrets:
+            at = buf.find(secret)
+            while at >= 0:
+                spans.append((at, at + len(secret)))
+                at = buf.find(secret, at + 1)
+        spans.sort()
+        runs: list[tuple[int, int]] = []
+        for start, end in spans:
+            if runs and start < runs[-1][1]:
+                runs[-1] = (runs[-1][0], max(runs[-1][1], end))
+            else:
+                runs.append((start, end))
+        return runs
 
     def flush(self) -> None:
         """Write what is waiting for a line end (a last line without one)."""
@@ -452,16 +470,23 @@ def _plain_folder(folder: Path) -> Refused | None:
     return None
 
 
-def _cut_torn(active: Path, window: int) -> int | Refused:
-    """Cut a half-written last line off ``active``; the bytes cut (0 when the file ends whole)."""
+def _cut_torn(active: Path, window: int, limit: int) -> int | Refused:
+    """Cut a half-written last line off ``active``; the bytes cut (0 when the file ends whole). The
+    last line end is looked for in a window that doubles up to ``limit`` (a frame written under a
+    larger ``max_frame_chars`` is longer than this writer's window)."""
     if not active.exists():
         return 0
-    data, size = tail_bytes(active, window)
-    if not data or data.endswith(b"\n"):
-        return 0
-    idx = data.rfind(b"\n")
+    span = window
+    while True:
+        data, size = tail_bytes(active, span)
+        if not data or data.endswith(b"\n"):
+            return 0
+        idx = data.rfind(b"\n")
+        if idx >= 0 or size <= len(data) or span >= limit:
+            break
+        span = min(limit, span * 2)
     if idx < 0 and size > len(data):
-        return Refused(f"{active} ends in more than {window} bytes without a line end")
+        return Refused(f"{active} ends in more than {span} bytes without a line end")
     cut_at = size - len(data) + idx + 1 if idx >= 0 else 0
     fsio.truncate_nofollow(active, cut_at)
     return size - cut_at
@@ -483,7 +508,7 @@ def open_log(spec: Spec) -> IoLog | Refused:
         last = _last_frame(spec.dir, window, LaneIoConfig().read_max_bytes)
         if isinstance(last, str):  # nothing is cut before the log is known to be openable
             return Refused(last)
-        torn = _cut_torn(active, window)
+        torn = _cut_torn(active, window, LaneIoConfig().read_max_bytes)
         if isinstance(torn, Refused):
             return torn
         fd = _open_active(active)

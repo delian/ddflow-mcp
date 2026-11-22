@@ -233,3 +233,10 @@ def test_a_failing_anchor_note_never_escapes_the_log(repo):
     log._anchored_at = 0.0  # one interval has passed
     assert log.frame("out", "stdout", "still written") > 0
     log.close()
+
+
+def test_a_tail_that_is_not_a_number_is_refused_not_a_traceback(repo):
+    from ddflow.api.lanes_log import lanes_log
+
+    out = lanes_log(repo, LANE, Config(), [], {"tail": "abc"})
+    assert out.exit == 1 and "whole number" in out.reason

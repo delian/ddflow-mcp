@@ -45,8 +45,13 @@ def _bad_args(args: Mapping[str, Any]) -> str:
     header is refused, not raised to a floor the caller did not ask for."""
     for name, floor in (("tail", 1), ("since", 0), ("max_tokens", MIN_TOKENS)):
         got = args.get(name)
-        if got is not None and int(got) < floor:
-            return f"{name} must be at least {floor}"
+        if got is None:
+            continue
+        try:
+            if int(got) < floor:
+                return f"{name} must be at least {floor}"
+        except (TypeError, ValueError):
+            return f"{name} must be a whole number, not {str(got)[:20]!r}"
     return ""
 
 
@@ -70,17 +75,17 @@ def lanes_log(
 ) -> O.Outcome:
     """`view=log`: the lane's io log, bounded. ``args``: tail, since, kind, grep, max_tokens, check."""
     io = cfg.lane_io
+    base = wire_shape(view="log", lane=lane)
+    if bad := _bad_args(args):
+        return O.failed("lanes", bad, **{**base, "text": bad})
+    folder, why = _folder(repo, cfg, lane)
+    if folder is None:
+        return O.failed("lanes", why, **{**base, "text": why})
     tail = int(args.get("tail") or io.tail)
     cap = int(args.get("max_tokens") or io.max_tokens)
     since = int(args.get("since") or 0)
     check = bool(args.get("check"))
     kinds, grep = _kinds(args.get("kind") or ""), str(args.get("grep") or "")
-    folder, why = _folder(repo, cfg, lane)
-    base = wire_shape(view="log", lane=lane)
-    if folder is None:
-        return O.failed("lanes", why, **{**base, "text": why})
-    if bad := _bad_args(args):
-        return O.failed("lanes", bad, **{**base, "text": bad})
     held = any(p.exists() for p in IO.segment_paths(folder))
     verdict = None
     if check and held:

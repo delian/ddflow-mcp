@@ -329,7 +329,7 @@ def test_the_headless_driver_logs_prompt_output_error_and_exit(tmp_path):
 def test_a_launch_with_no_io_log_spec_writes_nothing(tmp_path):
     st = run_lane([sys.executable, "-c", "print('x')"], None)
     assert st.exit_code == 0
-    assert not (tmp_path / "work").exists()
+    assert not list(tmp_path.rglob("io*.jsonl")) and not (tmp_path / ".ddflow").exists()
 
 
 def test_the_knobs_are_declared_and_default_on():
@@ -588,3 +588,36 @@ def test_a_read_window_that_starts_on_a_frame_keeps_that_frame(tmp_path):
     last = (folder / "io.jsonl").read_bytes().splitlines(keepends=True)[-1]
     got = V.read(folder, tail=5, read_bytes=len(last))
     assert [f["data"] for f in got.frames] == ["n2"] and got.truncated
+
+
+def test_overlapping_secrets_cannot_make_the_cut_oscillate(tmp_path):
+    z, a = "abcdef123456", "34567890WXYZ"  # overlap: the second starts inside the first
+    log = opened(tmp_path, max_frame_chars=64, secrets=(z, a))
+    log.feed("out", "stdout", z[:8] + a + "." * 60)
+    log.flush()
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "abcdef12" not in raw and "34567890" not in raw
+
+
+def test_more_rotated_files_than_the_walk_limit_keeps_the_newest(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    for n in range(1, 9):
+        (folder / f"io.{n}.jsonl").write_text("")
+    (folder / "io.jsonl").write_text("")
+    got = [p.name for p in IO.segment_paths(folder, limit=3)]
+    assert got == ["io.3.jsonl", "io.2.jsonl", "io.1.jsonl", "io.jsonl"]  # oldest first, the newest three
+
+
+def test_a_torn_tail_after_a_frame_longer_than_the_window_is_still_cut(tmp_path):
+    big = opened(tmp_path, max_frame_chars=8192)
+    big.frame("out", "stdout", "q" * 6000)
+    big.close()
+    path = tmp_path / "work" / "lane-a" / "io.jsonl"
+    with path.open("a") as fh:
+        fh.write('{"seq":2,"da')
+    small = opened(tmp_path, max_frame_chars=64)  # its window is smaller than the frame before the tear
+    small.close()
+    assert [f["kind"] for f in lines(path)] == ["stdout", "marker"]
+    assert IO.verify(path.parent).ok

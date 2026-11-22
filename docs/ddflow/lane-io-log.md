@@ -37,7 +37,7 @@ duplicate them.
   built-in provider shapes). An unfinished line is held until its end, and a line longer than a frame is
   cut with the last 256 characters held back, so a secret split across two reads is whole when redacted.
   A text that cannot be redacted is replaced by a placeholder, never written raw. A split never lands inside
-  an injected secret, and a value shorter than six characters is not redacted by value (it would mangle
+  an injected secret, and a value shorter than four characters is not redacted by value (it would mangle
   ordinary words); the patterns still apply to it.
 - Files are 0600, the directory 0700, a symlink is never followed (opening uses O_NOFOLLOW), and the
   log lives under `[work] dir`, never under `/tmp`.
