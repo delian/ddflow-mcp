@@ -2837,6 +2837,46 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      lane_io.enabled = True   [default]
+          Whether a lane that ddflow launches itself (the headless driver) keeps an
+          append-only, redacted log of the prompt it was given, each line of its
+          output and error stream, and its exit, under its durable work directory
+          (`.ddflow/local/work/<lane>/io.jsonl`). A restored or taking-over agent
+          reads it with `ddflow lanes log <lane>`. Off writes nothing. Harness
+          subagents that ddflow does not launch are not covered: their transcripts are
+          the transcript reader's.
+      lane_io.max_bytes = 4194304   [default]
+          Bytes at which a lane's active log file is closed and a new one started
+          (rotation). With `max_segments` it bounds one lane's log to about `max_bytes
+          * max_segments`. 0 refuses to keep a log.
+      lane_io.max_segments = 4   [default]
+          Files one lane's log keeps (the active one and the rotated ones). Past it
+          the oldest is deleted and a visible `truncated` marker frame records how
+          many frames went; the hash chain goes on across the cut.
+      lane_io.max_frame_chars = 8192   [default]
+          Longest text one frame holds. A longer line is cut and the frame says so
+          (`cut`).
+      lane_io.retention_days = 30   [default]
+          Days a lane's log is kept after its last frame: when a lane starts, the log
+          files of other lanes older than this are deleted. 0 keeps them until the
+          work directory is removed.
+      lane_io.read_max_bytes = 8388608   [default]
+          Most bytes of one log file a read looks at: `ddflow lanes log` reads a
+          file's tail up to it, and `--verify` stops at a file bigger than it and says
+          so.
+      lane_io.anchor_interval_s = 900   [default]
+          Seconds between the notes (`session.note`, source `lane-io-anchor`) that
+          record the head of a running lane's log (its last sequence number and hash)
+          in the committed event log, written while frames arrive, so a log whose tail
+          was cut off after a crash or restart is caught by `ddflow lanes log
+          --check`. One more is written when the lane ends. 0 writes only the one at
+          the end. Each note is an event in the committed log: a long interval writes
+          fewer.
+      lane_io.tail = 40   [default]
+          Frames `ddflow lanes log <lane>` shows when no `--tail` is given.
+      lane_io.max_tokens = 1500   [default]
+          Most tokens (an estimate) `ddflow lanes log` renders for one answer; older
+          frames are left out and counted. The raw file stays on disk for a grep.
       lane_owner.record_on_claim = True   [default]
           Whether `ddflow claim` records the control session that makes the claim as
           the lane's owner (a `lane.owned` event: session id, boot id, pid and process

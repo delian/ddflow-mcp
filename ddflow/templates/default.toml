@@ -410,6 +410,7 @@ max_segments = 4
 max_frame_chars = 8192
 retention_days = 30
 read_max_bytes = 8388608
+anchor_interval_s = 900
 tail = 40
 max_tokens = 1500
 
