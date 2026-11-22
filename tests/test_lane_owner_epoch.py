@@ -80,12 +80,8 @@ def _dead(session: str = "s-dead") -> PO.Instance:
     ends, so its pid cannot be handed to another process meanwhile."""
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     _EXITED.append(p)
-    start = ""
-    for _ in range(200):  # until it has exited: a zombie still has a start time
-        start = PO.proc_start(p.pid)
-        if start and PO._zombie(p.pid):
-            break
-        time.sleep(0.01)
+    start = PO.proc_start(p.pid)
+    os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)  # blocks until it exited, does not reap
     return replace(_me(), session=session, pid=p.pid, start=start or "1")
 
 
@@ -153,6 +149,21 @@ def test_adopt_takes_an_orphan_and_bumps_the_epoch(log, cfg):
     assert row["class"] == "mine" and row["epoch"] == 2
     notes = [e for e in log.read_all() if e.kind == "session.note"]
     assert notes and LANE in notes[-1].data["text"] and "epoch 1 -> 2" in notes[-1].data["text"]
+
+
+def test_a_live_owner_silent_past_the_ttl_is_taken_only_with_its_epoch_and_is_fenced(
+    log, cfg, sleeper
+):
+    peer = sleeper("s-stalled")
+    ev = OW.record_claim(log, cfg, LANE, peer)
+    late = ev.at + cfg.lane_owner.ttl_s + 1
+    fresh = OW.adopt(log, cfg, LANE, _me(), epoch=1, now=ev.at + 5)
+    assert not fresh.ok and "alive" in fresh.why
+    blind = OW.adopt(log, cfg, LANE, _me(), now=late)
+    assert not blind.ok and "epoch=1" in blind.why  # it says how to take it, deliberately
+    got = OW.adopt(log, cfg, LANE, _me(), epoch=1, now=late)
+    assert got.ok and got.owned.epoch == 2
+    assert "epoch 1" in OW.fenced(log.read_all(), cfg, LANE, peer)  # the paused owner is fenced
 
 
 def test_adopt_of_an_unowned_lane_with_a_stale_epoch_loses_the_swap(log, cfg):

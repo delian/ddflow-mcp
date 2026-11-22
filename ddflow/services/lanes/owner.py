@@ -10,8 +10,9 @@ parent's session). One event kind, ``lane.owned``, records an owner at an EPOCH:
   append lock (``decide_then_append``), so of two controllers that read the same epoch only one
   writes epoch+1 and the other is told the epoch moved. It takes a lane whose owner is
   DECIDABLY dead (boot id, pid and start time: no heartbeat to wait out); an owner that cannot
-  be checked from here (another host or pid namespace) only once its heartbeat is stale AND the
-  caller names its epoch; a live owner never. Nothing is signalled: a process ddflow did not
+  be checked from here (another host or pid namespace), or a live one that is silent past the ttl
+  (a stalled owner), only once its heartbeat is stale AND the caller names its epoch; any other
+  live owner never. Nothing is signalled: a process ddflow did not
   start is never stopped.
 * ``fenced``: a write by a control session that owned the lane at an OLDER epoch is refused
   (Kleppmann's fencing: a paused old owner must not act after a takeover). A stranger that never
@@ -363,8 +364,19 @@ def _refusal(
     if _same(cur, here):
         return ""
     cls, decided, why = _judge(cfg, st, cur, here, now)
+    stalled = cfg.lane_owner.ttl_s > 0 and now - beat(st, cur, lane) > cfg.lane_owner.ttl_s
+    if cls == "peer" and decided and stalled and epoch == cur.epoch:
+        return ""  # alive but silent past the ttl, and the caller named its epoch: fenced, not signalled
     if cls == "peer" and decided:
-        return f"lane {lane}'s owner is alive ({why}): it is not an orphan; ddflow never stops a process it did not start"
+        return (
+            f"lane {lane}'s owner is alive ({why}): it is not an orphan, and ddflow never stops a "
+            "process it did not start"
+            + (
+                f"; it shows no sign of life for {cfg.lane_owner.ttl_s}s: pass epoch={cur.epoch} to take it, fenced"
+                if stalled
+                else ""
+            )
+        )
     if cls == "peer":
         return (
             f"lane {lane}'s owner cannot be checked from here and its heartbeat is fresh ({why}); "

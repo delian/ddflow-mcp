@@ -47,8 +47,10 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
 - A dead owner is taken at once; without `--epoch` the swap is on the epoch read now.
 - An owner that cannot be checked from here is taken only when its heartbeat is stale AND you
   pass its epoch (you looked).
-- A live owner is never taken, and ddflow never signals a process it did not start: stop it
-  yourself first. A lane with no owner on record that holds a live lease needs `--epoch 0`.
+- A live owner is not an orphan and is not taken, and ddflow never signals a process it did not
+  start. The one exception is a stalled owner (a paused or hung process, the case fencing exists
+  for): alive but with no sign of life for `[lane_owner] ttl_s`, it is taken when you pass its
+  epoch, and the new epoch fences it if it ever wakes. A lane with no owner on record that holds a live lease needs `--epoch 0`.
 
 ## Fencing
 
