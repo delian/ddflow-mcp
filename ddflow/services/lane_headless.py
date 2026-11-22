@@ -68,7 +68,6 @@ class _Run:
     reader_done: bool = False
     iolog: IO.IoLog | None = field(default=None, repr=False)
     io_note: str = ""  #: why no io log is kept for this lane ("" when one is, or none was asked)
-    io_exit: bool = False
     stopped: bool = False
     cleaned: bool = False
     threads: list = field(default_factory=list, repr=False)
@@ -163,19 +162,16 @@ def _close_iolog(run: _Run, code: int | None, state: str) -> None:
     A reader still open (a grandchild holds the pipe) is said in the frame: what it reads after is
     not kept."""
     log = run.iolog
-    if log is None or run.io_exit:
+    if log is None or log.closed:
         return
-    run.io_exit = True
     for t in run.threads:  # the readers drain what is left in the pipes before the exit is written
         t.join(timeout=2)
-    log.flush()
     late = (
         "; an output reader is still open, later output is not kept"
         if any(t.is_alive() for t in run.threads)
         else ""
     )
-    log.frame("meta", "exit", f"exit {code} ({state}){late}")
-    log.close()
+    log.finish(f"exit {code} ({state}){late}")
 
 
 def _io_failure(run: _Run) -> str:

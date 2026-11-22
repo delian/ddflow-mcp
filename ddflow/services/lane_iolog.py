@@ -304,6 +304,18 @@ class IoLog:
             self.closed = True
             fsio.close_fd(self._fd)
 
+    def finish(self, text: str) -> bool:
+        """Write what is waiting, then ONE ``exit`` frame carrying ``text``, then close: all under
+        the lock, so two callers racing to end the lane write one exit frame between them. False
+        when the log was already closed (the other caller did it)."""
+        with self._lock:
+            if self.closed:
+                return False
+            self.flush()
+            self.frame("meta", "exit", text)
+            self.close()
+            return True
+
     def _append(self, direction: str, kind: str, data: str, red: int, cut: int) -> int:
         with self._lock:
             if self.closed or self.failed:

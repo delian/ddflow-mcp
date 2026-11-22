@@ -558,7 +558,6 @@ def test_the_exit_frame_waits_for_the_readers_it_can_wait_for(tmp_path):
     log = opened(tmp_path)
     run = SimpleNamespace(
         iolog=log,
-        io_exit=False,
         threads=[
             SimpleNamespace(
                 join=lambda timeout=None: joined.append(timeout), is_alive=lambda: False
@@ -655,3 +654,31 @@ def test_a_secret_longer_than_a_frame_is_replaced_and_the_frame_stays_within_its
     got = lines(tmp_path / "work" / "lane-a" / "io.jsonl")
     assert got and all(len(f["data"]) <= 64 for f in got)
     assert "Qw8Qw8" not in "".join(f["data"] for f in got)
+
+
+def test_two_callers_ending_the_lane_write_one_exit_frame(tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    from ddflow.services import lane_headless as H
+
+    log = opened(tmp_path)
+    log.frame("out", "stdout", "x")
+    run = SimpleNamespace(iolog=log, threads=[])
+    workers = [threading.Thread(target=H._close_iolog, args=(run, 0, "exited")) for _ in range(8)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    kinds = [f["kind"] for f in lines(tmp_path / "work" / "lane-a" / "io.jsonl")]
+    assert kinds.count("exit") == 1 and kinds[-1] == "exit"
+
+
+def test_a_folder_holding_only_an_empty_log_opens_at_seq_one(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    (folder / "io.jsonl").write_text("")
+    log = opened(tmp_path)
+    assert log.frame("out", "stdout", "first") == 1
+    log.close()
+    assert IO.verify(folder).ok
