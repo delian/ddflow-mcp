@@ -339,3 +339,12 @@ def test_a_holder_that_stopped_renewing_long_before_the_boot_did_not_die_with_it
     assert [row["holder"] for row in f.evidence["lanes"]] == ["lane-a"]
     later = _found([quiet], _restart(detected_at=T - 7200, window_s=3600))
     assert not any(x.kind == H.RESTARTED for x in later)
+
+
+def test_without_a_known_boot_time_the_renewal_window_is_not_applied():
+    """When only the detection time is known it can be long after the boot: do not drop a lane that
+    was running at the boot for a gap that the late detection created."""
+    lane = _lane("A", "lane-a", renewed=T - 5000, progress=T - 5000, expires=T + 5000)
+    rec = _restart(boot_time=0.0, detected_at=T - 300)
+    (f,) = [x for x in _found([lane], rec) if x.kind == H.RESTARTED]
+    assert [row["holder"] for row in f.evidence["lanes"]] == ["lane-a"]
