@@ -71,9 +71,7 @@ def test_ghosts_are_left_out_and_counted_by_class():
     pack, _ = _pack(_fleet())
     names = _names(pack)
     assert not any(n.startswith(("ghost", "done")) for n in names)
-    assert (
-        pack["fleet_hidden"] == {"stalled": 4, "idle": 3} or sum(pack["fleet_hidden"].values()) == 7
-    )
+    assert pack["fleet_hidden"] == {"stalled": 4, "idle": 3}
     assert pack["fleet_total"] == 10  # everything on record, as before
     text = HP.render(pack, NOW)
     assert "7 ghost agent(s) hidden" in text and "lanes.ghost_after_s" in text
