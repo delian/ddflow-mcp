@@ -89,6 +89,7 @@ from .handlers.items import (
     _definition,
     _h_added,
     _h_item_reworked,
+    _h_need_lifted,
     _h_removed,
     _h_reopened,
     _h_state,

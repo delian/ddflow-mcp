@@ -11,6 +11,7 @@ from ddflow.api import items as _items
 from ...config import csv_list
 from ...core import flow as F
 from ...core import globspec as GS
+from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
 from ...core.model import fold
@@ -116,6 +117,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     answer: DD.Answer | None = None,
     agent: str = "",
     allow_unknown_needs: bool = False,
+    needs_apply: str = "",
 ) -> O.Outcome:
     """Add a phase — an umbrella that completes when its tasks do.
 
@@ -127,6 +129,11 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     if bad:
         return O.failed("phase.added", bad, id=item)
     log, cfg, st = _items._load(repo, agent)
+    needs_apply = needs_apply or cfg.phases.needs_apply_default
+    if needs_apply not in GN.NEEDS_APPLY:
+        return O.failed(
+            "phase.added", f"--needs-apply is one of {', '.join(GN.NEEDS_APPLY)}", id=item
+        )
     bad = _bad_line(cfg, line) if line else ""
     if bad:
         return O.failed("phase.added", bad, id=item)
@@ -166,6 +173,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
                 "tags": csv_list(tags),
                 "priority": priority,
                 "line": line,
+                "needs_apply": needs_apply,
                 **chk.fields,
             },
         )

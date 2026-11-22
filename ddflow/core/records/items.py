@@ -154,6 +154,14 @@ class Item:
     title: str = ""
     parent: str = ""  # a task's phase; "" for a phase
     needs: list[str] = field(default_factory=list)
+    #: Who a PHASE's `needs` bind (D-phase-needs-scope-accepted-2026-11-11): "phase" = the
+    #: phase itself only, "tasks" = its tasks too, "" = a phase written before the flag, which
+    #: keeps the historical behaviour (its tasks inherit) until it is migrated.
+    needs_apply: str = field(default="", metadata={"omit_empty": True})
+    #: A task's opt-in to inherit its phase's needs although the phase says "phase".
+    inherit: bool = field(default=False, metadata={"omit_empty": True})
+    #: Edges removed by `phase lift`: need id -> reason. Restored by `--undo`.
+    lifted_needs: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     globs: list[str] = field(default_factory=list)
     #: True once an `updated` event named the globs (even to none): the item's own say, so a
     #: fix task with no globs of its own stops taking its bug's at claim (B5df7832d0a).

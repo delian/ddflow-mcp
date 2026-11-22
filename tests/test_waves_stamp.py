@@ -97,7 +97,7 @@ def test_a_phase_level_need_is_inherited(repo):
     _manual(repo)
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P1")
-    run_cli(repo, "phase", "add", "P2", "--needs", "P1", "--title", "P2")
+    run_cli(repo, "phase", "add", "P2", "--needs", "P1", "--title", "P2", "--needs-apply", "tasks")
     run_cli(repo, "task", "add", "T1", "--phase", "P1", "--globs", "t1.py", "--title", "T1")
     run_cli(repo, "task", "add", "T2", "--phase", "P2", "--globs", "t2.py", "--title", "T2")
     got = json.loads(run_cli(repo, "waves", "--json")[1])["waves"]

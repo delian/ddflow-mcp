@@ -9,7 +9,7 @@ a live lease when its globs or resources change.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ import ddflow.api.item_moves as IM
 from ddflow.api import items as _items
 
 from ...core import globspec as GS
+from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import schedule as SCH
 from ...core.flow import line_order
@@ -82,6 +83,12 @@ class ItemEdit:
     #: ``field=value`` items: a record of another kind's own fields (a lesson's ``why``, a
     #: bug's ``severity``) and, over MCP, ``add_tags=a,b`` style list edits (DX-update-universal).
     set: list[str] | None = None
+    #: Who a phase's needs bind (`--set needs_apply=phase|tasks`) and a task's opt-in to its
+    #: phase's needs (`--set inherit=true`): D-phase-needs-scope-accepted-2026-11-11. Folded
+    #: from ``set`` by `item_set`, never a flag of their own (the update schema stays small),
+    #: so `item_edit` does not encode them: ``set_only`` says so to the parity test.
+    needs_apply: str | None = field(default=None, metadata={"set_only": True})
+    inherit: bool | None = field(default=None, metadata={"set_only": True})
 
 
 def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outcome:
@@ -223,6 +230,8 @@ def plan_edit(cfg, st, it, edit: ItemEdit) -> dict[str, Any] | O.Outcome:
         make = O.refused if isinstance(moved, IM.Refusal) else O.failed
         return make("item.updated", f"{it.id}: {moved}", id=it.id)
     fields.update(moved)
+    if (scope := _scope_refusal(it, edit)) is not None:
+        return scope
     unchanged = _nothing_to_change(it, edit, fields)
     if unchanged:
         return O.nothing("item.updated", unchanged, id=it.id)
@@ -254,6 +263,19 @@ def _adjust_list(it, edit: ItemEdit, fields: dict[str, Any], name: str) -> None:
     if held is None:
         held = list(getattr(it, name))
     fields[name] = GS.adjust(held, add, rem)
+
+
+def _scope_refusal(it, edit: ItemEdit) -> O.Outcome | None:
+    """`needs_apply` is a phase's flag and `inherit` a task's: the failure naming the other."""
+    if edit.needs_apply is not None and edit.needs_apply not in GN.NEEDS_APPLY:
+        msg = f"needs_apply must be one of {', '.join(GN.NEEDS_APPLY)}, not {edit.needs_apply!r}"
+    elif edit.needs_apply is not None and it.kind != "phase":
+        msg = "needs_apply is a phase's flag; a task opts in with inherit"
+    elif edit.inherit is not None and it.kind == "phase":
+        msg = "inherit is a task's flag; a phase uses needs_apply"
+    else:
+        return None
+    return O.failed("item.updated", f"{it.id}: {msg}", id=it.id)
 
 
 def _nothing_to_change(it, edit: ItemEdit, fields: dict[str, Any]) -> str:
@@ -423,6 +445,10 @@ def _edit_fields(edit: ItemEdit) -> dict[str, Any]:
         fields["priority"] = int(edit.priority)
     if edit.line is not None:
         fields["line"] = edit.line
+    if edit.needs_apply is not None:
+        fields["needs_apply"] = edit.needs_apply
+    if edit.inherit is not None:
+        fields["inherit"] = edit.inherit
     return fields
 
 
