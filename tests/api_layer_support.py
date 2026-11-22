@@ -271,6 +271,9 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_phase_close",
     # Writes a `phase.completed` retire: a second call finds the phase already done.
     "ddflow_phase_complete",
+    # Writes a `phase.need_lifted`: a lift then an undo is not the same as one call, and a second
+    # lift finds the edge already gone and is refused.
+    "ddflow_phase_lift",
     "ddflow_task_add",
     "ddflow_split",
     # Settles a contest: a second call finds nothing contested and is refused (exit 3).
