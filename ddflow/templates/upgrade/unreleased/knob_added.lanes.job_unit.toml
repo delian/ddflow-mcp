@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.job_unit"
+new = "\"auto\""
+why = "A detached job (a spawned lane's supervisor, job run, review --detach) starts in its own transient systemd user scope where systemd-run and a user manager work, so a restart of the unit hosting the agents no longer kills it; the setsid launch is the fallback, and required refuses to run uncontained (RS-lane-unit, B9b7680178f)."
+impact = "additive"

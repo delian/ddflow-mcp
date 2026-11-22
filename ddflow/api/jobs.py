@@ -12,6 +12,7 @@ from ..core import outcome as O
 from ..core.model import fold
 from ..infra import worktree as W
 from ..services import jobs as J
+from ..services.lanes import unit as UNIT
 from ._base import _load
 
 #: Where launched jobs write their output: under `.ddflow/local/`, which `init` ignores.
@@ -90,14 +91,32 @@ def _record(log, cfg, st, item: str, command: str, pid: int, log_path: str, cwd:
     return jid
 
 
+def _launch(cfg, owner: str, item: str, command: str, where: Path, out: Path, resume: str):
+    """Start `command` detached in the scope `[lanes].job_unit` plans (its own cgroup, so a
+    restart of the unit hosting the agents leaves it running), or the plain setsid launch where
+    that is off or unavailable. Returns (pid, plan); raises RuntimeError when `required` cannot."""
+    plan = UNIT.plan(cfg, owner=owner, item=item, resume=resume or f"ddflow job list (item {item})")
+    return J.launch(command, where, out, plan), plan
+
+
 def job_run(
-    repo: Path, item: str, command: str, *, log_file: str = "", cwd: str = "", agent: str = ""
+    repo: Path,
+    item: str,
+    command: str,
+    *,
+    log_file: str = "",
+    cwd: str = "",
+    agent: str = "",
+    resume: str = "",
 ) -> O.Outcome:
     """Launch `command` for `item`, detached, and record it.
 
     Runs in the item's worktree when it has one (that is where its code is), else the
-    repository. Detached into its own session, so it outlives the agent, the MCP server
-    and a restarted remote-control service -- which is the point of a multi-hour run.
+    repository. Detached into its own session and, where systemd can run one, its own
+    systemd user scope (`[lanes].job_unit`): it outlives the agent and the MCP server, and a
+    restart of the unit hosting them; it does NOT outlive a reboot or a stop of the user
+    manager. Where no scope can run, the plain setsid launch stays inside the hosting cgroup
+    and dies with that unit (docs/guide/workflow.md, "What a detached job survives").
     """
 
     log, cfg, st = _load(repo, agent)
@@ -118,15 +137,22 @@ def job_run(
     # log, truncating the first and interleaving both exit markers (roborev 835).
     out = Path(log_file) if log_file else repo / JOB_LOG_DIR / f"{item}-{clock.run_stamp()}.log"
     try:
-        pid = J.launch(command, where, out)
+        pid, plan = _launch(cfg, log.agent_id, item, command, where, out, resume)
     except RuntimeError as exc:
         return O.failed("job.started", str(exc), id="")
     jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
-    return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where))
+    return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 
 def job_detach(
-    repo: Path, item: str, command: str, *, cwd: str = "", log_file: str = "", agent: str = ""
+    repo: Path,
+    item: str,
+    command: str,
+    *,
+    cwd: str = "",
+    log_file: str = "",
+    agent: str = "",
+    resume: str = "",
 ) -> O.Outcome:
     """`ddflow review --detach` (and other long commands whose own guards already ran): launch
     `command` detached into its own session, streamed to a job log, and record it.
@@ -147,11 +173,11 @@ def job_detach(
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        pid = J.launch(command, where, out)
+        pid, plan = _launch(cfg, log.agent_id, item, command, where, out, resume)
     except RuntimeError as exc:
         return O.failed("job.started", str(exc), id="")
     jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
-    return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where))
+    return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 
 def job_add(
