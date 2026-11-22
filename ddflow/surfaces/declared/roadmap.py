@@ -96,7 +96,7 @@ COMMANDS: tuple[Command, ...] = (
         action="roadmap",
         tier="all",
         help_group="Reading the queue",
-        description="Periodic roadmap review of the queue.",
+        description="Roadmap review: run it, or see the op argument for the verbs.",
         wire_shape=((["roadmap", "review"], {})),
         call=_call,
         payload=(
@@ -139,7 +139,7 @@ COMMANDS: tuple[Command, ...] = (
                 nargs="?",
                 default="lint",
                 choices=("lint", "check", "run", "plan", "apply", "rollback", "list"),
-                help="lint (default)|check|run|plan|apply|rollback|list.",
+                help="lint (default)|check|run|plan|apply|rollback|list",
                 cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs",
             ),
             Param(
@@ -172,11 +172,17 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "limit",
                 type="integer",
-                help="Rows per class in the text view (0 = all).",
+                help="Rows per class (0 = all).",
                 default=SHOWN,
                 cli_help="rows shown per class in the text view (default 15; 0 = all)",
             ),
         ),
         tool_order=("action", "id", "limit"),
+        flag_exempt={
+            "--dry-run": "MCP asks for the dry run with op=plan (a flag would cost a property in tools/list)",
+            "--approval": "the view family's own `approval` argument carries it",
+            "--yes": "a person's consent at a terminal; an agent spends an approval instead",
+            "--reason": "a person's consent at a terminal; an agent spends an approval instead",
+        },
     ),
 )

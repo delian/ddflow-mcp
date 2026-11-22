@@ -197,7 +197,7 @@ def _h_reopened(st: State, ev: Event) -> None:
     --reopen`), or an ABANDONED one because the abandon is undone (`ddflow roadmap review
     rollback` of an exact duplicate). Anything else is left exactly as it is."""
     it = st.items.get(ev.subject)
-    if it is None or it.state not in (DONE, ABANDONED):
+    if it is None or not it.terminal:
         return
     it.state = OPEN
     it.completed_at = ""
