@@ -326,3 +326,16 @@ def test_a_lease_that_had_lapsed_before_the_boot_did_not_die_with_the_restart():
     # after the window only the lane that was running at the boot keeps the finding alive
     late = _found([early], _restart(detected_at=T - 7200, window_s=3600))
     assert not any(x.kind == H.RESTARTED for x in late)
+
+
+def test_a_holder_that_stopped_renewing_long_before_the_boot_did_not_die_with_it():
+    """A long lease (7 days) whose holder went quiet two days before the boot is still 'valid at the
+    boot', but it did not die with the restart: only a recent renewal counts."""
+    quiet = _lane(
+        "X", "lane-x", renewed=BOOT - 172_800, progress=BOOT - 172_800, expires=BOOT + 432_000
+    )
+    recent = _lane("A", "lane-a", renewed=BOOT - 60, progress=BOOT - 60, expires=BOOT + 5000)
+    (f,) = [x for x in _found([quiet, recent], _restart()) if x.kind == H.RESTARTED]
+    assert [row["holder"] for row in f.evidence["lanes"]] == ["lane-a"]
+    later = _found([quiet], _restart(detected_at=T - 7200, window_s=3600))
+    assert not any(x.kind == H.RESTARTED for x in later)

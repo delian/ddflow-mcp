@@ -613,7 +613,7 @@ def _restarted(r: Restart, dead: list[Lane], now: float) -> Finding:
 
 
 def _restart_noise(
-    found: list[Finding], restart: Restart, lanes: list[Lane], now: float
+    found: list[Finding], restart: Restart, lanes: list[Lane], now: float, alive_s: float = 0
 ) -> list[Finding]:
     """``found`` with the IDLE/ORPHAN_WAIT of the lanes the restart killed folded into ONE RESTARTED
     finding. The folding lasts ``window_s``; the finding itself lasts as long as a lane that died with
@@ -674,5 +674,5 @@ def inspect(
     out += _readies(list(ready))
     out += _merge_hangs(list(merges))
     if restart is not None:
-        out = _restart_noise(out, restart, lanes, now)
+        out = _restart_noise(out, restart, lanes, now, limits.stall_s)
     return sorted(out, key=lambda f: (KINDS.index(f.kind), f.item, f.holder))
