@@ -22,7 +22,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import clock
 from ..core.model import DONE, State
-from . import healthwatch
+from . import healthwatch, phase_start
 from .export import ops
 from .roadmap_review import due as roadmap_due
 from .schedule import (
@@ -272,3 +272,4 @@ register_due("calendar", lambda c: calendar_due(c.st, c.calendar, c.now))
 register_due("unproven", unproven_phases)
 register_due("health", healthwatch.due)
 register_due("roadmap", roadmap_due.due)
+register_due("phase_review", phase_start.due)

@@ -25,6 +25,7 @@ from typing import Any
 
 from ..core import outcome as O
 from ..infra import fsio
+from ..services import phase_start as PH
 from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import prepare as PP
 from ..services.roadmap_review import run as RUN
@@ -203,11 +204,24 @@ def _tail(data: dict[str, Any], missing: list[str], dry: bool) -> str:
     return "nothing recorded (dry run)" if dry else "nothing recorded"
 
 
-def _record(log, run: str, reports, missing, filed, problems, findings) -> None:
+def _record(log, run: str, reports, missing, filed, problems, findings, phase: str = "") -> None:
+    """Record the pass: `roadmap_full_review` for a whole-queue run, `phase_review:<phase>` for a
+    run scoped to one phase (RR-phase-start), each with the same evidence."""
     ev = {"run": run, "slices": len(reports), "missing": missing, "proposals_filed": filed,
-          "problems": len(problems), "findings": findings}  # fmt: skip
+          "problems": len(problems), "findings": findings, "phase": phase}  # fmt: skip
     text = f"collected {run}: {len(filed)} proposal(s) filed"
-    log.append("cadence.ran", PASS, {"result": text, "evidence": ev})
+    log.append(
+        "cadence.ran", PH.cadence_name(phase) if phase else PASS, {"result": text, "evidence": ev}
+    )
+
+
+def _collected(st, run: str, phase: str) -> bool:
+    """Was this run's pass already recorded?"""
+    if not phase:
+        return any(r["run"] == run for r in RN.runs(st) if r["subject"] == RN.FULL)
+    return any(
+        r.get("evidence", {}).get("run") == run for r in st.cadences.get(PH.cadence_name(phase), [])
+    )
 
 
 def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -222,7 +236,8 @@ def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     man = _manifest(RP._run_dir(repo, cfg, run))
     if isinstance(man, str):
         return O.refused(KIND, man, action="collect")
-    if any(r["run"] == run for r in RN.runs(st) if r["subject"] == RN.FULL):
+    phase = str(man.get("phase") or "")
+    if _collected(st, run, phase):
         return O.nothing(KIND, f"run {run} was already collected", action="collect", run=run)
     findings, reports, sizes = _read_slices(RP._run_dir(repo, cfg, run), man, cfg)
     rep = RA.check_findings(cfg, st, S.snapshot(st), findings)
@@ -238,7 +253,7 @@ def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         "proposals_filed": filed, "proposals_known": len(known) + len(rep.dropped),
     }  # fmt: skip
     if (not missing or bool(args.get("yes"))) and not dry:
-        _record(log, run, reports, missing, filed, problems, len(findings))
+        _record(log, run, reports, missing, filed, problems, len(findings), phase)
         data["recorded"] = True
     shown = len(new) if dry else len(filed)
     return O.Outcome(
