@@ -1,5 +1,5 @@
 """The fold of the lane run records: `lane.ended` and the `lane.budget_*` / `lane.cap_unenforced`
-kinds (XA-lane-end-record).
+kinds (XA-lane-end-record) and `lane.owned`, a lane's control-session owner and epoch (RS-owner-epoch).
 
 They are records for the log, `ddflow lanes` and `ddflow metrics swarm`, which read the events
 themselves (the ledger and the cost sum are pure functions of the log); nothing in the
@@ -20,4 +20,7 @@ LANE_HANDLERS = {
     "lane.budget_warned": h_lane_record,
     "lane.budget_stopped": h_lane_record,
     "lane.cap_unenforced": h_lane_record,
+    # first writer: services/lanes/owner.py (`ddflow claim`, `ddflow lanes adopt`); read by
+    # `lanes owners` and the stale-owner fence, folded into nothing (RS-owner-epoch)
+    "lane.owned": h_lane_record,
 }

@@ -20,10 +20,17 @@ from ...services import recall as RC
 from ...services import session_note_report as FNR
 from ...services import waits as WT
 from ...services.cleanup import stranded_text
+from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
-from .._base import _load
+from .._base import _load, events_of
 from ..report import item_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
+
+
+def _owner_fenced(log, cfg, st) -> str:
+    """A stale control session may not keep the lane alive: the fence's refusal ('' to go on);
+    a lane with no owner yet gets this session as its first (`services.lanes.owner`)."""
+    return OW.heartbeat_check(log, cfg, events_of(st) or log.read_all(), log.agent_id)
 
 
 def heartbeat(
@@ -38,6 +45,17 @@ def heartbeat(
     holder, never taking the lease over, and standing in some OTHER tree renews nothing.
     """
     log, cfg, st = _load(repo, agent)
+    if why := _owner_fenced(log, cfg, st):
+        return O.refused(
+            "lease.renewed",
+            why,
+            id=item,
+            renewed=False,
+            waiters=[],
+            globs_withheld="",
+            yield_requested="",
+            recall="",
+        )
     if not item:
         item, missing = _the_held_item(repo, st, log.agent_id, called_from)
         if missing is not None:

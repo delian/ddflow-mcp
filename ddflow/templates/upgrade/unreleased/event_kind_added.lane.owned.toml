@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "lane.owned"
+why = "A control session became a lane's owner at an epoch: by claiming it (epoch 1, or the next for a new owner instance) or by adopting an orphan (compare-and-swap on the epoch). Read by `ddflow lanes owners` and the stale-owner fence (RS-owner-epoch)."
+impact = "additive"

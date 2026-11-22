@@ -2837,6 +2837,36 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      lane_owner.record_on_claim = True   [default]
+          Whether `ddflow claim` records the control session that makes the claim as
+          the lane's owner (a `lane.owned` event: session id, boot id, pid and process
+          start time, epoch). A new owner instance claiming the same lane takes the
+          next epoch. Off records nothing at a claim: `ddflow lanes owners` then lists
+          the lane as unowned and only `ddflow lanes adopt` writes owners.
+      lane_owner.ttl_s = 5400   [default]
+          Seconds without any sign of life (the owner record, or a renewal of one of
+          the lane's leases) after which an owner that cannot be checked (recorded on
+          another host or in another pid namespace) is listed as an orphan by `ddflow
+          lanes owners`. An owner on this host is decided by its boot id, pid and
+          start time at once, never by waiting for this. 0 never ages an undecidable
+          owner into an orphan.
+      lane_owner.fence = 'refuse'   [default]
+          What a write by a stale owner does after its lane was adopted (`ddflow lanes
+          adopt`): 'refuse' (default) refuses the lane's heartbeat and claim with the
+          new owner and epoch named; 'off' does not check. Only a control session that
+          owned the lane at an older epoch is ever fenced, never a stranger. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'refuse', the strictest (a paused old owner cannot act
+          after a takeover); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      lane_owner.sessions_dir = ''   [default]
+          Directory where the harness keeps one `<pid>.json` per live control session
+          (`sessionId`, `procStart`). Empty (the default) uses the one each harness
+          descriptor declares (`[env] sessions_dir`). ddflow reads it, nearest
+          ancestor first, to name the control session a command runs under; without a
+          file the process id and session id variables the descriptor names are used.
+          A command under no known session records no owner.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not

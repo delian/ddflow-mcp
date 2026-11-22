@@ -138,6 +138,7 @@ from .knowledge import (
     similar,
 )
 from .lane_views import lanes, lanes_watch
+from .lanes_owner import lanes_adopt, lanes_owners
 from .lifecycle import (
     DEFAULT_CHECK_RECOVERY,
     DEFAULT_NEXT_KIND,
@@ -338,6 +339,8 @@ __all__ = [
     "job_list",
     "job_run",
     "lanes",
+    "lanes_adopt",
+    "lanes_owners",
     "lanes_watch",
     "lesson_add",
     "lesson_search",

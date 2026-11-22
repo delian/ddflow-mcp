@@ -637,6 +637,22 @@
    },
    "v": 1
   },
+  "lane.owned": {
+   "fields": {
+    "boot_id": ["str"],
+    "epoch": ["int"],
+    "host": ["str"],
+    "lane": ["str"],
+    "pid": ["int"],
+    "pidns": ["str"],
+    "prev_epoch": ["int"],
+    "prev_session": ["str"],
+    "session": ["str"],
+    "start": ["str"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
   "lane.released_for_gate": {
    "fields": {
     "author": ["str"],

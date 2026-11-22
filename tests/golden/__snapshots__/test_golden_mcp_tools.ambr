@@ -1316,7 +1316,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "List every lane: the ghosts too (no event or heartbeat for [lanes].ghost_after_s), and past the [output].max_rows ..."
+          "description": "List every lane, ghosts too, past the [output].max_rows cap."
          },
          "mode": {
           "type": "string",
@@ -1392,7 +1392,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended) or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
+          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
@@ -1400,7 +1400,7 @@
          },
          "coordinator": {
           "type": "boolean",
-          "description": "The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per ..."
+          "description": "Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain."
          },
          "text": {
           "type": "string",
@@ -1413,6 +1413,10 @@
          "brief_path": {
           "type": "string",
           "description": "With directive: brief file path."
+         },
+         "epoch": {
+          "type": "integer",
+          "description": "With adopt: epoch seen in owners (fails if moved)."
          },
          "run": {
           "type": "boolean",

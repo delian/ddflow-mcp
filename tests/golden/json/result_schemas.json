@@ -2523,7 +2523,9 @@
    "fleet_total",
    "resume",
    "coordinator",
-   "ended"
+   "ended",
+   "owners",
+   "owner"
   ],
   "output_schema": {
    "type": "object",
@@ -2546,6 +2548,8 @@
     "resume": {},
     "coordinator": {},
     "ended": {},
+    "owners": {},
+    "owner": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

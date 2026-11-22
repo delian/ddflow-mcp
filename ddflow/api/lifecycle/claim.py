@@ -31,6 +31,7 @@ from ...services import waiting as WG
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
+from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from .._base import _load
 from .._globwarn import hot_file_warnings, missing_globs
@@ -334,6 +335,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return lz
 
     _leave_line(repo, log.agent_id, item)
+    OW.record_claim(log, cfg, log.agent_id, OW.current_instance(cfg))  # RS-owner-epoch
     bound = _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
     if isinstance(bound, O.Outcome):
         return bound

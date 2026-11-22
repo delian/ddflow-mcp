@@ -180,6 +180,8 @@ class Subagents:
 @dataclass(frozen=True)
 class Env:
     session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
+    pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
+    sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
 
 
 @dataclass(frozen=True)
@@ -522,6 +524,16 @@ def title_of(agent: str) -> str:
 #: Environment variables an older ddflow or another tool already set for a session id; kept
 #: after the descriptors' so nothing that worked stops working (D-compat-r2).
 LEGACY_SESSION_ENV = ("DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
+
+
+def session_pid_vars() -> tuple[str, ...]:
+    """Every environment variable that names the harness process id, in rank order."""
+    return tuple(var for h in load() for var in (h.env.pid if h.env else ()))
+
+
+def session_dirs() -> tuple[str, ...]:
+    """Every directory a harness keeps its live-session files in, in rank order."""
+    return tuple(h.env.sessions_dir for h in load() if h.env and h.env.sessions_dir)
 
 
 def session_env_vars() -> tuple[str, ...]:

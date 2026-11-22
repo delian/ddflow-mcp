@@ -69,3 +69,11 @@ supervisor-only classes arrive as `signals` to `ended.classify`; the rest come f
 `ddflow lanes` shows `stopped (<class>)` instead of "reason unknown" and `ddflow lanes advise`
 maps the class to the move; `ddflow lanes ended` (MCP `ddflow_lanes`, `view=ended`) lists the
 records, newest first.
+
+## Lane owner records
+
+`lane.owned` (same file, fold in `core/handlers/lane.py`, writers `services/lanes/owner.py`): a
+control session became a lane's owner at an epoch. Payload: `lane`, `epoch`, `via` (`claim`,
+`heartbeat` or `adopt`), `session`, `boot_id`, `pidns`, `host`, `pid`, `start` (the owner's process life),
+`prev_epoch` and `prev_session`. Written by `ddflow claim` and `ddflow lanes adopt`; read by
+`ddflow lanes owners` and the stale-owner fence. See `lane-owner.md`.
