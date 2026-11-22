@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "health.host_checks"
+new = "true"
+why = "ddflow doctor reads the hosting arrangement (linger, user manager, unit restart policy, start limit, KillMode, pending reboot, changed boot id) and notes each gap with an owner, a next call and a dedupe key; read-only, skipped where systemd is absent (RS-host-selfheal)."
+impact = "additive"
