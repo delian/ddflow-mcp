@@ -44,7 +44,7 @@ COMMANDS: tuple[Command, ...] = (
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
-            "view=log + lane: what a launched lane was told and said (tail, since, kind, text filter, max_tokens, check). "
+            "view=log + lane: what a launched lane was told and said. "
             "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
             "Never starts or stops an agent. Exit 2: nothing to show."
         ),
@@ -152,7 +152,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "text",
-                help="With directive: the prompt; with log: a filter.",
+                help="With directive: the prompt; log: filter.",
                 cli_help="with directive: the prompt the lane was given; with log: only frames holding this text",
                 default="",
             ),
@@ -185,34 +185,36 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "tail",
                 type="integer",
-                help="With log: newest frames to show.",
+                help="With log: last N frames.",
                 cli_help="with log: how many of the newest frames to show ([lane_io] tail)",
                 default=None,
             ),
             Param(
                 "since",
                 type="integer",
-                help="With log: only frames after this seq.",
+                help="",
                 cli_help="with log: only frames after this sequence number",
+                cli_only=True,
                 default=None,
             ),
             Param(
                 "kind",
-                help="With log: in, out, meta, stdout, stderr, prompt, start, exit, marker (comma list).",
+                help="With log: in,out,meta,stderr,...",
                 cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated)",
                 default="",
             ),
             Param(
                 "max_tokens",
                 type="integer",
-                help="With log: answer size cap.",
+                help="",
                 cli_help="with log: most tokens to render ([lane_io] max_tokens)",
+                cli_only=True,
                 default=None,
             ),
             Param(
                 "check",
                 type="boolean",
-                help="With log: walk the hash chain.",
+                help="With log: verify the chain.",
                 cli_help="with log: walk the whole hash chain and the anchors in the event log, and say what breaks",
                 default=False,
             ),
@@ -227,6 +229,8 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt={
             "--watch": "a blocking redraw loop: an MCP call answers once",
             "--text-file": "an MCP caller passes the prompt itself as `text`",
+            "--since": "an MCP caller bounds a log read with tail, kind and text, which keeps the tool list short",
+            "--max-tokens": "the size cap of a log read is the [lane_io] max_tokens knob on MCP, which keeps the tool list short",
         },
     ),
 )
