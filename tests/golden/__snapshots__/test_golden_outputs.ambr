@@ -2498,6 +2498,22 @@
           acted on, by a typo); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
+      health.host_checks = True   [default]
+          Whether `ddflow doctor` reads the hosting arrangement and notes what would
+          not survive a restart (RS-host-selfheal): lingering of the user, the systemd
+          user manager's state, the restart policy, start limit and KillMode of the
+          units named by host_units, a pending reboot (`/var/run/reboot-required`) and
+          a boot id that changed since ddflow last looked. Each note carries an owner,
+          the next call and a dedupe key. Read-only: ddflow never edits a unit,
+          enables linger or reboots. Skipped silently where systemd is absent. False
+          turns every host check off.
+      health.host_units = ['claude-rc@*.service']   [default]
+          Glob patterns of the systemd USER units that host this project's agents
+          (default the Claude Code remote-control template `claude-rc@*.service`).
+          `ddflow doctor` checks linger, the user manager and these units' restart
+          policy, start limit and KillMode only on a host where at least one such unit
+          is loaded; an empty list leaves those checks off (a pending reboot and a
+          changed boot id are still noted).
       hooks.forbidden_commands = ['pkill', 'killall', 'git stash', 'git push', 'git reset --hard @primary', 'rm -rf .ddflow', '--force', '--force-with-lease']   [default]
           Commands the PreToolUse hook (`ddflow hooks install --claude`) refuses in a
           Bash tool call, naming the safe alternative. Each entry is a word sequence
@@ -6257,6 +6273,22 @@
           never the whole queue per event. A hand edit of `wave:*` is overwritten on
           the next restamp. `false`: nothing is stamped on its own; `ddflow waves
           --stamp` still does it on request and `--check` reports what is stale.
+      work.dir = '.ddflow/local/work'   [default]
+          The folder, relative to the repository, that holds one durable work
+          directory per lane or item (`ddflow work path <name>` prints and creates
+          it): the lane brief, rollback files, salvage patches and review outputs that
+          must survive a restart that wipes /tmp. Keep it inside the git-ignored
+          `.ddflow/local` layer.
+      work.max_bytes = 104857600   [default]
+          Most bytes one work directory may hold. `ddflow work path` refuses a
+          directory past it and says its size, and a brief is not written into one. 0
+          refuses every directory that holds anything.
+      work.scan_max_files = 20000   [default]
+          Most files counted when measuring one work directory; a bigger directory is
+          reported as measured so far (a count with a '+').
+      work.list_max = 50   [default]
+          Most work directories `ddflow work list` prints, newest first; the rest are
+          counted.
       worktree.enabled = True   [default]
           Whether tasks run in isolated git worktrees. Turn off only for a single-
           agent, single-task project; parallel agents in one tree destroy each other's

@@ -23,6 +23,7 @@ from ...services import cachettl as CTL
 from ...services import claudehooks as CH
 from ...services import cleanup as CL
 from ...services import configcompat as CC
+from ...services import doctor_host as DH
 from ...services import embed as EMB
 from ...services import eventcommit as EC
 from ...services import external as EX
@@ -431,6 +432,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes.extend(
         [*RH.doctor_notes(repo), *RH.host_notes(_finished_ids(st))]
     )  # identity, core.bare, orphan suites
+    notes.extend(DH.doctor_notes(repo, cfg))  # linger, user manager, unit restart policy, reboot
     if store.stale(log):
         notes.append("index is stale; it rebuilds automatically on next read")
     notes += _loose_shards(repo)

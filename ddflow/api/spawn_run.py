@@ -21,6 +21,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
 from ..services import modelreg
+from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
@@ -29,6 +30,7 @@ from ..services.lanes import registry as REG
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ._base import _load
+from .briefing import agent_brief
 from .jobs import job_detach
 from .lifecycle.claim import claim
 from .lifecycle.heartbeat import release
@@ -110,6 +112,21 @@ def _inputs(
     return inp, t
 
 
+def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
+    """The lane's brief written to its durable work directory at launch (RS-durable-work-dir), so it
+    survives a restart that wipes /tmp. Best effort: "" when the brief cannot be rendered or the
+    directory is over its cap; the launch never fails on it."""
+    try:
+        got = agent_brief(repo, item=item, for_agent=lane, note="", agent=caller)
+        if got.exit or not got.data.get("brief"):
+            return ""
+        _log, cfg, _st = _load(repo, caller)
+        written = WD.write_brief(repo, cfg, lane, got.data["brief"])
+    except OSError:  # a full or read-only disk must not leave a half-started launch
+        return ""
+    return str(written) if written else ""
+
+
 def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
     """Claim the item for the lane, register it and start its supervisor (nothing was refused)."""
     lane = f"{t.name}-{clock.run_stamp()}"
@@ -127,6 +144,7 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         started_at=CLOCK.wall(),
     )  # fmt: skip
     REG.write(entry, exclusive=True)
+    brief_file = launch_brief(repo, item, lane, caller)
     command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
     job = job_detach(
         repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
@@ -143,6 +161,7 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     text = (
         f"started lane {lane} on {item}: job pid {pid}, worktree {worktree}, "
         f"log {entry.log}\n  watch: ddflow spawn status {lane}"
+        + (f"\n  brief kept at {brief_file}" if brief_file else "")
     )
     return O.ok(
         "spawn",

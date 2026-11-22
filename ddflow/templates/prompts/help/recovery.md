@@ -91,3 +91,9 @@ hosting unit, not a reboot or a stop of the user manager. A stop leaves a park l
 (`ddflow-job-parked: ... resume: <command>`; `[lanes].job_park`), which `ddflow job list` shows.
 The table of what survives what is in docs/guide/workflow.md. Prompt example: "never run a detached
 job outside its own systemd scope" is `ddflow config lanes.job_unit required`.
+
+`ddflow doctor` also reads the hosting arrangement (`[health].host_checks`): linger, the user manager,
+the restart policy, start limit and KillMode of the units in `[health].host_units`, a pending reboot
+and a changed boot id, each as one note with an owner, the next call and a dedupe key. It only
+reports. The layout table and the recommended unit drop-in are in docs/guide/operations-restart.md.
+Prompt example: "stop checking the host in doctor" is `ddflow config health.host_checks false`.

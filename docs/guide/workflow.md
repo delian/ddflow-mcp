@@ -385,6 +385,9 @@ why); `ddflow job list` shows it for a running job with the stop command, which 
 | reboot or power cut | **killed** | **killed** | restarts only if enabled |
 | SIGKILL of the job | killed | killed | killed |
 
+The host-level view (the unit's restart policy, linger, what `ddflow doctor` says) is in
+[operations-restart.md](operations-restart.md).
+
 Nothing short of a system service survives a stop of the user manager or a reboot; installing
 one is the host administrator's call, and for those cases the answer is durable state: the event
 log, leases and worktrees, then `ddflow handoff` and a resume under the same identity.

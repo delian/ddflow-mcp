@@ -352,6 +352,8 @@ mode_locked = "inherit"
 mode_crashed = "apply"
 mode_runaway = "inherit"
 mode_orphan_wait = "inherit"
+host_checks = true
+host_units = ["claude-rc@*.service"]
 
 [hooks]
 forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --hard @primary", "rm -rf .ddflow", "--force", "--force-with-lease"]
@@ -1073,6 +1075,12 @@ subscriptions = {}
 
 [waves]
 auto_stamp = true
+
+[work]
+dir = ".ddflow/local/work"
+max_bytes = 104857600
+scan_max_files = 20000
+list_max = 50
 
 [worktree]
 enabled = true
