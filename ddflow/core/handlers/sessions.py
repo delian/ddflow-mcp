@@ -54,6 +54,8 @@ def _h_ci_result(st: State, ev: Event) -> None:
             "sha": d.get("sha", ""),
             "subject": ev.subject,
             "checks": list(d.get("checks") or []),
+            # CL-run-events: where the run started and what it tested; "" for an older event.
+            **{k: d.get(k, "") for k in ("base_sha", "tested_sha", "tree", "scope")},
         }
     )
     del st.ci_results[:-CI_RESULTS_KEPT]

@@ -25,6 +25,7 @@ from ..services import flakes as FL
 from ..services import flow as FS
 from ..services import lanerelease as LR
 from ..services import mergequeue as MQ
+from ..services import mergequeue_events as QE
 from ..services import pins as PN
 from ..services import pins_text as PT
 from ..services import suitelock as SL
@@ -209,12 +210,20 @@ def _one(repo: Path, e: MQ.Entry, **kw) -> dict | None:
     """Integrate one entry; None when it was removed from the line after it was picked."""
     if (e := MQ.take(repo, e)) is None:
         return None
+    log = _load(repo, kw.get("agent", ""))[0]
+    QE.emit(
+        log, "queue.started", e, attempt=e.attempts, waited_s=round(e.started_at - e.queued_at, 1)
+    )
     detail: dict = {}
     try:
         state, reason, sha = _land(repo, e, detail, **kw)
     except Exception as exc:  # one entry's crash parks it; the line goes on
         state, reason, sha = MQ.PARKED, f"the integrator failed on it: {exc!r}", ""
     MQ.finish(repo, e, state, reason=reason, sha=sha, detail=detail)
+    QE.emit(
+        log, "queue.finished" if state == MQ.MERGED else "queue.parked", e,
+        reason=reason, sha=sha, took_s=round(e.duration_s, 1),
+    )  # fmt: skip
     if e.released:
         with contextlib.suppress(Exception):  # advisory: telling the lane never stops the line
             _l, cfg, st = _load(repo, kw.get("agent", ""))

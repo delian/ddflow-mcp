@@ -105,6 +105,7 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
             command=res.command,
             exit_code={"passed": 0, "failed": 1}.get(res.status, 2),
             ci_scope=res.scope or None,
+            ci_run=res.run or None,
             waited_s=res.waited_s,
             elapsed_s=res.elapsed_s,
             ran_by=CI_RUN,
@@ -299,6 +300,8 @@ def run(
     data.update(_keep_failing_ids(repo, res))
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
+    if res.run:
+        data["run_line"] = CM.run_line(res.run)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
     if item and not command and os.environ.get(IN_GATE_ENV) != "ci":
         why = _record_gate(repo, item, res, agent, called_from, data)

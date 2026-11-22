@@ -10,6 +10,26 @@ MARKER = "ddflow-ci-scope "
 _MARKER_LINE = re.compile(rf"^{MARKER}(\{{.*\}})\s*$", re.M)
 
 
+#: Printed by `ddflow ci run` with what it tested (CL-run-events): the gate that ran it records the
+#: JSON as evidence ``ci_run`` (base_sha, tested_sha, tree, scope).
+RUN_MARKER = "ddflow-ci-run "
+_RUN_LINE = re.compile(rf"^{RUN_MARKER}(\{{.*\}})\s*$", re.M)
+
+
+def run_line(run: dict) -> str:
+    return RUN_MARKER + json.dumps(run, separators=(",", ":"))
+
+
+def parse_run(output: str) -> dict:
+    """The run record a `ci run` printed (the last such line of ``output``), or {}."""
+    found = _RUN_LINE.findall(output or "")
+    try:
+        data = json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 #: Printed by `ddflow ci run` after it waited for the host suite lock (B1d51fb9da1): the
 #: seconds it queued, which the gate that ran it records as evidence ``waited_s``.
 WAIT_MARKER = "ddflow-suite-wait "

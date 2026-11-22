@@ -110,6 +110,7 @@ from .handlers.links import (
 )
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
+from .handlers.queue import QUEUE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.sessions import (
     _h_ci_result,
@@ -241,6 +242,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **LANERELEASE_HANDLERS,
     **PAUSE_HANDLERS,
     **WAKE_HANDLERS,
+    # first writer: api/mergequeue_add.py / mergequeue_run.py (services/mergequeue_events.py)
+    **QUEUE_HANDLERS,
     # first writer: services/batchgate.py (the batch record of batched gates)
     **BATCH_HANDLERS,
     # first writer: services/installmanifest.py (an onboarding writer's run)

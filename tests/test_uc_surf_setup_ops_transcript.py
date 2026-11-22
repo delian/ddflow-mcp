@@ -116,7 +116,7 @@ def _normalise(text: str, repo: Path) -> str:
         text,
     )
     text = re.sub(r"\bQ[0-9a-f]{10}\b", "<ask>", text)  # an approval request id is random
-    text = re.sub(r"\b[0-9a-f]{10,12}\b", "<hex>", text)
+    text = re.sub(r"\b[0-9a-f]{10,40}\b", "<hex>", text)  # a sha, short or full (ci run prints its run record)
     text = re.sub(r"\b\d+\.\d+s\b", "<secs>", text)
     return re.sub(rf"(?<![\d.]){re.escape(ddflow.__version__)}(?!\.?\d)", "<VERSION>", text)
 

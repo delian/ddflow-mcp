@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/ci/owner.py:TAIL_CHARS" = "length of the failing check's output tail a filed bug keeps as evidence (the verdict is at the end of a hook's output); a bound on a record's text"

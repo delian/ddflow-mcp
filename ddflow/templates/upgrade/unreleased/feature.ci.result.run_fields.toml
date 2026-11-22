@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "ci.result.run_fields"
+why = "A ci run records the base sha it started from, the commit and tree it tested and its scope (full, selected or command): in the ci.result event (base_sha, tested_sha, tree, scope), in the ci gate's evidence (ci_run) and in `ddflow ci run`'s result (run). CL-run-events."
+effect = "Nothing to change: the fields are additive and a log written before them reads as before (the fold gives the empty string); a reader of ci.result may use them."
+impact = "additive"
