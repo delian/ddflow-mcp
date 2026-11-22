@@ -61,3 +61,21 @@ class HandoffPackConfig:
         doc="Bytes of one lane launch directive (the prompt a coordinator gave a lane, recorded by `ddflow lanes directive`) kept in the log and printed by `ddflow handoff` RESUME. The text is redacted first; a longer one is cut on a character boundary with a visible marker. 0 keeps none of the text.",
         check=int_at_least(0),
     )
+    transcript_fallback: bool = knob(
+        True,
+        doc="Whether `ddflow handoff` RESUME reads the harness subagent transcripts for a stopped lane that has no recorded directive (the first user record: the prompt the lane was launched with). Read-only, bounded and redacted; off reads nothing.",
+    )
+    transcript_dir: str = knob(
+        "",
+        doc="The folder holding the harness sessions to read lane prompts from (each session has a subagents folder with agent-<id>.jsonl files). Empty derives ~/.claude/projects/<this repository path with every non-alphanumeric character as a dash>.",
+    )
+    transcript_scan_max: int = knob(
+        300,
+        doc="Most subagent transcripts (the newest by modification time) the fallback looks at. The harness deletes old ones; a lane older than the newest N is reported as not found.",
+        check=int_at_least(1),
+    )
+    transcript_first_bytes: int = knob(
+        65536,
+        doc="Bytes read from the start of each subagent transcript: only its first record (the lane's prompt) is used; a longer record is cut at this bound with a visible marker.",
+        check=int_at_least(1),
+    )
