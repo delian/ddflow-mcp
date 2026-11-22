@@ -621,3 +621,11 @@ def test_a_torn_tail_after_a_frame_longer_than_the_window_is_still_cut(tmp_path)
     small.close()
     assert [f["kind"] for f in lines(path)] == ["stdout", "marker"]
     assert IO.verify(path.parent).ok
+
+
+def test_a_four_character_injected_secret_is_redacted_by_value(tmp_path):
+    log = opened(tmp_path, secrets=("1234", "ab"))
+    log.frame("in", "prompt", "my PIN is 1234 and ab is kept")
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "1234" not in raw and "ab is kept" in raw  # a 2-character value is not redacted by value
