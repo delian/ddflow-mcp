@@ -10,6 +10,8 @@ from typing import Any
 
 from ...core import outcome as O
 from ...core.model import DONE, fold
+from ...infra import worktree as W
+from ...services import drift_notice as DN
 from ...services import eventcommit as EC
 from ...services import healthwatch as HW
 from ...services import identity as ID
@@ -93,6 +95,7 @@ def heartbeat(
             new_reports=_new_report_count(st, item),
             yield_requested=_yield_request(log, cfg, item),
             recall=_recheck(log, st, cfg, item),
+            drift=_drift(repo, st, cfg, item),
             **_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=True),
         )
     return O.nothing(
@@ -104,6 +107,18 @@ def heartbeat(
         globs_withheld="",
         yield_requested="",
         recall="",
+    )
+
+
+def _drift(repo: Path, st, cfg, item: str) -> str:
+    """The one-line "your base moved" notice for ``item``'s own tree, "" when none is due (once per
+    change of the base's tip, `[sync].notify`). Never raises, never refuses."""
+    it = st.items.get(item)
+    lease = it.lease if it is not None else None
+    if lease is None or not lease.worktree:
+        return ""
+    return DN.line(
+        repo, W.load_path(repo, lease.worktree), "heartbeat", cfg=cfg, item_globs=list(it.globs)
     )
 
 

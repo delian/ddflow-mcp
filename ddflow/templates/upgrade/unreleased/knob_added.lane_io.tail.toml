@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.tail"
+new = '40'
+why = "Frames `ddflow lanes log <lane>` shows when no --tail is given."
+impact = "additive"

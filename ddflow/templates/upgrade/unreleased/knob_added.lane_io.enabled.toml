@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.enabled"
+new = 'true'
+why = "Whether a lane ddflow launches keeps an append-only, redacted log of its prompt, output and exit in its work directory, read with `ddflow lanes log <lane>`."
+impact = "additive"

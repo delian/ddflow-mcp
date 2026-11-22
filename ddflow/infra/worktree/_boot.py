@@ -112,11 +112,16 @@ def observe_boot(repo: Path | str, now: float | None = None) -> dict[str, object
     missing marker is a baseline, not a reboot; an unreadable one is unknown. The write is
     best-effort: an unwritable marker cannot un-prove a change two readable values prove. On a
     change the previous and current ids are also kept in ``restart.json`` (``restart_record``),
-    stamped ``now`` (the caller's clock) when given.
+    stamped ``now`` (the caller's clock) when given. In a repository with no ``.ddflow/`` (not
+    adopted) nothing is written and ``changed`` is False.
     """
     cur = boot_id()
     if not cur:
         return {"boot_id": "", "previous": stored_boot(repo), "changed": False}
+    if not (Path(repo) / ".ddflow").is_dir():
+        # An unadopted repository gets nothing written: a read (`ddflow status`) must not create
+        # `.ddflow/`, which would also make the "is this project adopted?" check answer yes.
+        return {"boot_id": cur, "previous": "", "changed": False}
     m = boot_marker(repo)
     try:
         prev = m.read_text(encoding="utf-8").strip()

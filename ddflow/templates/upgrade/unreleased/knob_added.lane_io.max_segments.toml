@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.max_segments"
+new = '4'
+why = "Files one lane's io log keeps; past it the oldest is deleted and a truncated marker frame says so."
+impact = "additive"

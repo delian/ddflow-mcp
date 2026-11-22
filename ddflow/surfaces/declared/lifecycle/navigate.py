@@ -426,6 +426,7 @@ COMMANDS: tuple[Command, ...] = (
             "port_advice",
             "broke",
             "bug",
+            "claim_notes",
         ),
         # `claim` is the one operation that needs to know WHERE THE CALLER IS, not just
         # which repo: adoption turns on whether the caller was already standing in a
@@ -502,12 +503,20 @@ COMMANDS: tuple[Command, ...] = (
         description="Renew the lease on an item. Call periodically during long work, "
         "or the lease expires and another agent may take the item.",
         call=L.heartbeat_call,
-        payload=("renewed", "waiters", "globs_withheld", "yield_requested", "recall", "wake"),
+        payload=(
+            "renewed",
+            "waiters",
+            "globs_withheld",
+            "yield_requested",
+            "recall",
+            "wake",
+            "drift",
+        ),
         render=L.heartbeat_text,
         cli=CliPolicy(
             notes=L.heartbeat_notes,
             body=lambda out, a: out.body(
-                ("renewed", "waiters", "globs_withheld", "new_reports", "recall")
+                ("renewed", "waiters", "globs_withheld", "new_reports", "recall", "drift")
             ),
             call_kwargs=L.heartbeat_kwargs,
         ),

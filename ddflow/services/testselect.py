@@ -121,7 +121,7 @@ def behaviour_neutral(tree: Path, base: str, changed: list[str]) -> bool:
         return False
     for path in py:
         base_blob = GIT.run(tree, "show", f"{base}:{path}")
-        ours = _read(tree / path)
+        ours = TR.read_text_or_empty(tree / path)
         if not base_blob.ok or not ours:
             return False
         ours_sig = _signature(ours)
@@ -337,7 +337,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     if phrases is None:
         phrases = TI.changed_phrases(tree, base, [c for c in changed if c in py])
     if idents or packages or phrases:  # no changed name or listing, nothing to read the tests for
-        texts = {t: _read(tree / t) for t in tests}
+        texts = {t: TR.read_text_or_empty(tree / t) for t in tests}
         pick.many(TI.spelling_tests(idents, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
@@ -351,13 +351,6 @@ def _membership(tree: Path, base: str) -> list[str] | None:
     return CH.changed_paths(
         tree, base, include=("committed", "tracked", "untracked"), diff_filter="AD"
     )
-
-
-def _read(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
 
 
 def _governs(source: str) -> list[str]:
@@ -424,10 +417,8 @@ def _data_readers(tree: Path, changed: list[str], tests: list[str]) -> dict[str,
     def names(test: str, word: str) -> bool:
         if (test, word) not in seen:
             if test not in sources:
-                try:
-                    sources[test] = (tree / test).read_text("utf-8", errors="replace")
-                except OSError:  # unreadable: it names nothing, rather than failing the run
-                    sources[test] = ""
+                # unreadable: it names nothing, rather than failing the run
+                sources[test] = TR.read_text_or_empty(tree / test)
             seen[test, word] = _names(sources[test], word)
         return seen[test, word]
 

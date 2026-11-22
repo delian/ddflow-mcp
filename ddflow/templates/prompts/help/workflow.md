@@ -8,8 +8,14 @@ out to be two concerns, rather than abandoning it and filing two new ones.
 
 Two things make an item safe to hand out, and both are declared on it:
 
-- **`--needs`** — the ids it waits for. Inherited: a phase's dependency governs every
-  task inside it, so you declare it once. `ddflow task add` (and `ddflow update
+- **`--needs`** — the ids it waits for. A phase's needs bind the phase itself (it cannot
+  start or close before them); its tasks inherit them only when you say so:
+  `ddflow phase add P2 --needs P1 --needs-apply tasks` (default `phase`, see
+  `[phases].needs_apply_default`), or one task opts in with
+  `ddflow update T --set inherit=true`. A phase written before the flag keeps inheriting
+  until `ddflow update P --set needs_apply=phase|tasks` migrates it (`doctor` lists them).
+  `ddflow phase lift P2 --need P1 --reason "..."` removes one edge, audited (`--undo`
+  restores it; an edge in `[phases].locked_needs` cannot be lifted). `ddflow task add` (and `ddflow update
   --needs`) refuses an id that does not exist — `no such id`, with a "did you mean"
   when one is close — so a typo surfaces straight away instead of as work waiting on a
   ghost. An imported queue is the one exception: a dependency nothing produced is kept

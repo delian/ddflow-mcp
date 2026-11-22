@@ -86,6 +86,7 @@ max_missed = 1
 every_days = []
 recall_recheck_s = 1800
 recall_recheck_max = 3
+recall_recheck_floor = 0.2
 unproven_since = "2026-10-20"
 unproven_window_days = 30
 
@@ -250,6 +251,10 @@ pr_body_template = ""
 pr_body_cell_max = 200
 version_files = {}
 
+[freshness]
+warn_commits = 5
+block_commits = 0
+
 [gates]
 max_run_timeout_s = 21600
 record_kill_facts = true
@@ -402,6 +407,17 @@ stale_s = 86400
 [intake]
 freeze = "warn"
 freeze_at = 1500
+
+[lane_io]
+enabled = true
+max_bytes = 4194304
+max_segments = 4
+max_frame_chars = 8192
+retention_days = 30
+read_max_bytes = 8388608
+anchor_interval_s = 900
+tail = 40
+max_tokens = 1500
 
 [lane_owner]
 record_on_claim = true
@@ -678,6 +694,10 @@ prop_select_min_runs = 3
 report_default_window = "28d"
 report_max_rows = 20
 report_width = 76
+
+[phases]
+needs_apply_default = "phase"
+locked_needs = []
 
 [pins]
 recipes_file = ".ddflow/pins.toml"
@@ -1042,6 +1062,10 @@ remote_ssh_connect_timeout_s = 15
 remote_copy_timeout_s = 600
 remote_lanes_root = "ddflow-lanes"
 remote_detail_chars = 200
+
+[sync]
+notify = "relevant"
+relevant_commits = 1
 
 [triggers]
 max_fires_per_hour = 10

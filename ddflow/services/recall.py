@@ -37,7 +37,7 @@ def cadence_id(item: str) -> str:
 
 
 def matched_lessons(st: State, item: str, cfg: Config) -> list[tuple[str, float]]:
-    """The live, uncontested lessons scoring at least `[dedupe].show_floor` against the
+    """The live, uncontested lessons scoring at least `[cadence].recall_recheck_floor` against the
     item's text, best first as ``(id, score)``. An absent item simply matches nothing. The
     item itself can never be among them: it is a task/phase (``st.items``), while these are
     the ``st.lessons`` records, so a task that is its own topic scores no self."""
@@ -53,7 +53,7 @@ def matched_lessons(st: State, item: str, cfg: Config) -> list[tuple[str, float]
         limit=None,
         kinds=("lesson",),
     )
-    return [(i, s) for i, s in hits if s >= cfg.dedupe.show_floor]
+    return [(i, s) for i, s in hits if s >= cfg.cadence.recall_recheck_floor]
 
 
 def due(st: State, item: str, cfg: Config, now: float) -> bool:

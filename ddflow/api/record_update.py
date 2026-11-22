@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import globspec as GS
+from ..core import graph_needs as GN
 from ..core import outcome as O
 from ..core import record_fields as RF
 from ..core.defs import key as def_key
@@ -232,6 +233,22 @@ def _fold_set_lists(edit, extra: dict[str, str]) -> None:
             setattr(edit, name, [p for p in extra.pop(name).split(",") if p])
 
 
+def _fold_needs_scope(edit, extra: dict) -> str:
+    """Fold `--set needs_apply=phase|tasks` / `--set inherit=true|false` (D-phase-needs-scope-
+    accepted-2026-11-11) onto ``edit``; the reason either is refused, or ""."""
+    if "needs_apply" in extra:
+        v = str(extra.pop("needs_apply"))
+        if v not in GN.NEEDS_APPLY:
+            return f"needs_apply must be one of {', '.join(GN.NEEDS_APPLY)}, not {v!r}"
+        edit.needs_apply = v
+    if "inherit" in extra:
+        v = str(extra.pop("inherit")).lower()
+        if v not in ("true", "false"):
+            return f"inherit must be true or false, not {v!r}"
+        edit.inherit = v == "true"
+    return ""
+
+
 def item_set(kd_kind: str, rid: str, edit) -> str:
     """For a work item: fold the list edits carried in ``--set`` onto ``edit`` and return why any
     other ``--set`` item is refused ("" when none is): a task's own fields are flags."""
@@ -239,6 +256,8 @@ def item_set(kd_kind: str, rid: str, edit) -> str:
     if bad:
         return bad
     _fold_set_lists(edit, extra)
+    if bad := _fold_needs_scope(edit, extra):
+        return bad
     if extra:
         return " ".join(
             [
@@ -248,7 +267,7 @@ def item_set(kd_kind: str, rid: str, edit) -> str:
                 repr(sorted(extra)[0]),
                 "to set: its fields are the update flags (--title --body --append-body --tags",
                 "--needs --globs --parent --priority ...), and --set carries only add_/remove_",
-                "tags, needs and globs. Nearest verb: ddflow update --help.",
+                "tags, needs and globs, needs_apply (phase) and inherit (task). Nearest verb: ddflow update --help.",
             ]
         )
     return ""

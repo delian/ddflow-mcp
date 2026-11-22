@@ -53,7 +53,20 @@ def _two_phase_project(repo):
     """P2 needs P1. Neither task re-declares that dependency — the point of the test."""
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "core", "--globs", "core/**")
-    run_cli(repo, "phase", "add", "P2", "--title", "api", "--needs", "P1", "--globs", "api/**")
+    run_cli(
+        repo,
+        "phase",
+        "add",
+        "P2",
+        "--title",
+        "api",
+        "--needs",
+        "P1",
+        "--globs",
+        "api/**",
+        "--needs-apply",
+        "tasks",
+    )
     run_cli(
         repo,
         "task",
@@ -200,7 +213,18 @@ def test_inheritance_is_transitive_through_nested_sub_tasks(repo):
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "core/**")
     run_cli(
-        repo, "phase", "add", "P2", "--title", "P2 fixture", "--needs", "P1", "--globs", "api/**"
+        repo,
+        "phase",
+        "add",
+        "P2",
+        "--title",
+        "P2 fixture",
+        "--needs",
+        "P1",
+        "--globs",
+        "api/**",
+        "--needs-apply",
+        "tasks",
     )
     run_cli(
         repo,
@@ -384,7 +408,18 @@ def test_next_and_claim_agree_on_every_item_in_a_mixed_plan(repo):
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "core/**")
     run_cli(
-        repo, "phase", "add", "P2", "--title", "P2 fixture", "--needs", "P1", "--globs", "api/**"
+        repo,
+        "phase",
+        "add",
+        "P2",
+        "--title",
+        "P2 fixture",
+        "--needs",
+        "P1",
+        "--globs",
+        "api/**",
+        "--needs-apply",
+        "tasks",
     )
     run_cli(
         repo,
@@ -472,7 +507,18 @@ def _queue_with_an_inherited_dep(repo):
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "p1/**")
     run_cli(
-        repo, "phase", "add", "P2", "--title", "P2 fixture", "--globs", "p2/**", "--needs", "P1"
+        repo,
+        "phase",
+        "add",
+        "P2",
+        "--title",
+        "P2 fixture",
+        "--globs",
+        "p2/**",
+        "--needs",
+        "P1",
+        "--needs-apply",
+        "tasks",
     )
     run_cli(
         repo,

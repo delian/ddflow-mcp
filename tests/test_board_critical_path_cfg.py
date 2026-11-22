@@ -50,7 +50,18 @@ def _queue(repo) -> None:
         "--globs",
         "core/g.py",
     )
-    run_cli(repo, "phase", "add", "P-next", "--title", "next", "--needs", "P-gate")
+    run_cli(
+        repo,
+        "phase",
+        "add",
+        "P-next",
+        "--title",
+        "next",
+        "--needs",
+        "P-gate",
+        "--needs-apply",
+        "tasks",
+    )
     for i in (1, 2, 3):
         needs = ("--needs", f"D{i - 1}") if i > 1 else ()
         run_cli(

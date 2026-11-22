@@ -32,6 +32,7 @@ def cmd_phase_add(a, c: Ctx) -> int:
             answer=answer,
             agent=c.requested_agent,
             allow_unknown_needs=a.allow_unknown_needs,
+            needs_apply=a.needs_apply or "",
         ),
     )
     done = D.finish(a, c, out)

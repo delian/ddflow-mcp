@@ -15,6 +15,7 @@ from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
 from ...services import claudehooks as CH
+from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
 from ...services import harnessreg as HR
@@ -248,7 +249,11 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
     hint = N.for_hook(
         repo, "prompt", agent, plan=_dispatch
     )  # "" unless [dispatch].nudge is on; never raises
-    return _HookResult(context=hint, result=str(out.data.get("result", "")))
+    here = getattr(p, "cwd", "")  # the tree the agent works in; "" when the harness names none
+    moved = DN.for_tree(repo, Path(here), "hook") if here else ""  # once per change of the base
+    return _HookResult(
+        context="\n".join(filter(None, (moved, hint))), result=str(out.data.get("result", ""))
+    )
 
 
 def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
