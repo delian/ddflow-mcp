@@ -2900,15 +2900,15 @@
           job-<owner>-<item>-<token>`, the same path ci suites take) when systemd-run
           and a user manager are usable, so a restart of the unit hosting the agents
           (claude-rc@<project>.service, KillMode=control-group) does not kill it, and
-          otherwise falls back to the plain setsid launch, which stays inside the
+          otherwise starts the plain setsid launch instead, which stays inside the
           hosting cgroup; the job log's first line names the unit (or `none` and why).
-          required refuses the launch rather than fall back. off is the setsid launch
-          alone. A scope does NOT survive a reboot or a stop of the user manager
-          (`systemctl stop user@UID`): docs/guide/workflow.md has the table. Stop a
-          unit by hand with `systemctl --user stop <unit>.scope`; ddflow never stops
-          one. An unrecognised value in a config file is warned about, reported by
-          `doctor` and falls back to 'required', the strictest (no detached job runs
-          uncontained: a host without a usable user manager refuses the launch);
+          required refuses the launch rather than start the plain one. off is the
+          setsid launch alone. A scope does NOT survive a reboot or a stop of the user
+          manager (`systemctl stop user@UID`): docs/guide/workflow.md has the table.
+          Stop a unit by hand with `systemctl --user stop <unit>.scope`; ddflow never
+          stops one. An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'required', the strictest (no detached job
+          runs uncontained: a host without a usable user manager refuses the launch);
           `config --set`, `ddflow_configure` and the environment refuse it, and so
           does loading ddflow's own source tree, where the file and the code are one
           commit.
