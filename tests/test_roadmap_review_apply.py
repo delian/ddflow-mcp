@@ -521,7 +521,7 @@ def test_a_proposal_whose_recorded_change_was_edited_into_bad_json_is_refused_no
     assert out.exit == 3 and "not valid JSON" in out.reason
 
 
-def test_the_batch_runs_its_extra_hook_on_a_dry_run_too_and_appends_nothing(repo):
+def test_the_batch_runs_its_alongside_hook_on_a_dry_run_too_and_appends_nothing(repo):
     from ddflow.api import batch as B
 
     _seed(repo)
@@ -532,7 +532,7 @@ def test_the_batch_runs_its_extra_hook_on_a_dry_run_too_and_appends_nothing(repo
         raise ValueError("refused by the hook")
 
     with pytest.raises(ValueError, match="refused by the hook"):
-        B.apply(repo, [{"id": "A", "tags": ["x"]}], dry_run=True, extra=extra)
+        B.apply(repo, [{"id": "A", "tags": ["x"]}], dry_run=True, alongside=extra)
     assert calls and _item(repo, "A")["tags"] == []
 
 
