@@ -228,3 +228,18 @@ def test_the_knob_is_declared_with_a_default_and_a_doc():
         Path(__file__).resolve().parent.parent
         / "ddflow/templates/upgrade/unreleased/knob_added.handoff_pack.max_directive_bytes.toml"
     ).is_file()
+
+
+def test_a_lane_name_with_characters_the_target_cleans_still_finds_its_directive():
+    """The directive is keyed by the cleaned target; the resume row must look it up the same way."""
+    g = Log()
+    g.task("U", "u.py")
+    odd = "lane 'odd' <x>"
+    g.session(odd, "s2", T0 - 400, tool="claude-code", model="m")
+    g.claim(odd, "U", T0 - 300, "u.py")
+    sink = _Sink()
+    LD.record(sink, Config(), "s2", odd, PROMPT, item="U")
+    kind, subject, data = sink.rows[0]
+    g.add(kind, subject, "lead", T0 - 250, **data)
+    row = _row(_pack(g)[0], lane=next(r["lane"] for r in _pack(g)[0]["resume"]))
+    assert PROMPT in row["directive"]

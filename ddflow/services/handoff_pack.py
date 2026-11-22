@@ -230,7 +230,7 @@ def _resume(
                 "lease_s": e.lease_s,
                 "stop_reason": e.stop_reason,
                 "command": f"DDFLOW_AGENT={shlex.quote(LN.safe(e.name))} {res['command']}",
-                **_directive_of(cfg, directives.get(e.name), res["item"]),
+                **_directive_of(cfg, directives.get(PV.clean(e.name)), res["item"]),
             }
         )
     return rows
