@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_added"
+key = "cadence.recall_recheck_floor"
+new = "0.2"
+why = "The mid-work lesson re-recall used [dedupe].show_floor (0.35, the duplicate threshold) as its relevance floor, so it surfaced almost no lesson (bug B6cc80024eb); it now has its own floor, tuned on 40 recent tasks."
+effect = "Projects that never set the knob start hearing lessons on a heartbeat (at most [cadence].recall_recheck_max times per item, every recall_recheck_s). Raise the floor, or set recall_recheck_s to 0, to hear less."
+impact = "additive"
