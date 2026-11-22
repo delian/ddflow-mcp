@@ -52,6 +52,10 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
   for): alive but with no sign of life for `[lane_owner] ttl_s`, it is taken when you pass its
   epoch, and the new epoch fences it if it ever wakes. A lane with no owner on record that holds a live lease needs `--epoch 0`.
 
+The swap is atomic within one clone's log (the append lock). Two clones that adopt the same lane
+before they see each other's events both write epoch N+1; the merged log then shows two owners at
+one epoch and the later record wins, so adopt from ONE control clone (the primary checkout).
+
 ## Fencing
 
 A write by a control session that owned the lane at an older epoch is refused once another
