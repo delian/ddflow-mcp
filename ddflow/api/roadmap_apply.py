@@ -210,6 +210,7 @@ def _apply_plan(repo, cfg, agent, run_id, plan: AP.Plan, qd, snap, label, propos
             agent=agent,
             kind="roadmap.review.apply",
             extra=audit,
+            extra_first=True,  # a torn log then holds an audit of a change not made, never the reverse
         )
     except AP.Changed as exc:
         return O.refused(KIND, str(exc))

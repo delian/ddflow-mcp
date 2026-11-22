@@ -534,3 +534,29 @@ def test_the_batch_runs_its_extra_hook_on_a_dry_run_too_and_appends_nothing(repo
     with pytest.raises(ValueError, match="refused by the hook"):
         B.apply(repo, [{"id": "A", "tags": ["x"]}], dry_run=True, extra=extra)
     assert calls and _item(repo, "A")["tags"] == []
+
+
+def test_a_log_torn_after_the_audit_leaves_a_run_that_rollback_refuses_not_a_change_without_audit(
+    repo, monkeypatch
+):
+    from ddflow.infra.log import EventLog as EL
+
+    _seed(repo)
+    real = EL.append
+    state = {"audited": False}
+
+    def torn(self, kind, subject, data=None, *a, **kw):
+        if kind.endswith(".updated") and state["audited"]:
+            raise OSError("disk full")  # the log tears after the audit event
+        if kind == "cadence.ran" and subject == RN.APPLY:
+            state["audited"] = True
+        return real(self, kind, subject, data, *a, **kw)
+
+    monkeypatch.setattr(EL, "append", torn)
+    with pytest.raises(OSError):
+        _api(repo, action="run")
+    monkeypatch.setattr(EL, "append", real)
+    (rec,) = [r for r in RN.runs(_state(repo)) if r["subject"] == RN.APPLY]
+    assert _item(repo, "A")["needs"] == ["D"]  # the change was not made
+    out = _api(repo, action="rollback", id=rec["run"])
+    assert out.exit == 3 and "changed since" in out.reason  # refused, nothing half-restored

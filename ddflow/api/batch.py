@@ -158,9 +158,17 @@ def _retargets(log, cfg, plans, kind):
     return retargets, None
 
 
-def _record(log, cfg, st, plans, abandon, kind, result, retargets, extra=()) -> O.Outcome:
+def _record(
+    log, cfg, st, plans, abandon, kind, result, retargets, extra=(), first=False
+) -> O.Outcome:
     """Append the planned events (the caller holds the lock and planned ``retargets``), then the
-    ``extra`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision."""
+    ``extra`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision
+    (``first``: before the item events, so a log torn between the two holds the audit of a change
+    that was not made, which a rollback refuses, never a change with no audit)."""
+    if first:
+        for ev_kind, subject, data in extra:
+            log.append(ev_kind, subject, data)
+        extra = ()
     for it, fields in plans:
         log.append(f"{it.family}.updated", it.id, fields)
     for it, lease, globs, res in retargets:
@@ -211,6 +219,7 @@ def apply(
     agent: str = "",
     kind: str = "item.batch",
     extra: Callable[[Any, dict[str, Any]], list[tuple[str, str, dict[str, Any]]]] | None = None,
+    extra_first: bool = False,
 ) -> O.Outcome:
     """Apply ``entries`` (``{"id": ..., <ItemEdit field>: ...}``) and abandon the items in
     ``abandon`` (id -> reason), all or nothing. ``dry_run`` plans and records nothing.
@@ -221,17 +230,29 @@ def apply(
     a dry run calls it too (and appends nothing), so it refuses what the real run would."""
     abandon = abandon or {}
     if dry_run:
-        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=True, extra=extra)
+        return _decide(
+            *_load(repo, agent),
+            entries,
+            abandon,
+            kind,
+            dry_run=True,
+            extra=extra,
+            first=extra_first,
+        )
     log, _cfg, _st = _load(repo, agent)
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
     # The fold is made outside the lock and the log proved unchanged under it
     # (`decide_then_append`), so a racing batch still re-plans from the state it lands on.
     with log.decide_then_append(lambda: _load_fresh(repo, agent)) as loaded:
-        return _decide(*loaded, entries, abandon, kind, dry_run=False, extra=extra)
+        return _decide(
+            *loaded, entries, abandon, kind, dry_run=False, extra=extra, first=extra_first
+        )
 
 
-def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool, extra=None) -> O.Outcome:
+def _decide(
+    log, cfg, st, entries, abandon, kind, *, dry_run: bool, extra=None, first: bool = False
+) -> O.Outcome:
     """Plan the batch from ``st``, check it, and record it unless ``dry_run``."""
     if callable(entries):
         entries = entries(st)  # derived from THIS state, so under the lock from the locked one
@@ -268,7 +289,7 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool, extra=None) 
     )  # a dry run must not promise what the real run refuses
     if dry_run:
         return O.ok(kind, **result)
-    return _record(log, cfg, st, plans, abandon, kind, result, retargets, more)
+    return _record(log, cfg, st, plans, abandon, kind, result, retargets, more, first)
 
 
 def _fold_entries(st, a, b, why: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
