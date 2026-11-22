@@ -107,3 +107,11 @@ class HealthConfig:
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
+    host_checks: bool = knob(
+        True,
+        doc="Whether `ddflow doctor` reads the hosting arrangement and notes what would not survive a restart (RS-host-selfheal): lingering of the user, the systemd user manager's state, the restart policy, start limit and KillMode of the units named by host_units, a pending reboot (`/var/run/reboot-required`) and a boot id that changed since ddflow last looked. Each note carries an owner, the next call and a dedupe key. Read-only: ddflow never edits a unit, enables linger or reboots. Skipped silently where systemd is absent. False turns every host check off.",
+    )
+    host_units: list[str] = knob(
+        factory=lambda: ["claude-rc@*.service"],
+        doc="Glob patterns of the systemd USER units that host this project's agents (default the Claude Code remote-control template `claude-rc@*.service`). `ddflow doctor` checks linger, the user manager and these units' restart policy, start limit and KillMode only on a host where at least one such unit is loaded; an empty list leaves those checks off (a pending reboot and a changed boot id are still noted).",
+    )
