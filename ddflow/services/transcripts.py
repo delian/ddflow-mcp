@@ -64,7 +64,7 @@ def _identity(lane: str) -> list[re.Pattern[str]]:
     end = r"(?![\w\-]|\.\w)"  # a sentence-ending dot is not part of a name
     return [
         re.compile(rf"\byou are (?:the )?lane\s+{name}{end}", re.IGNORECASE),
-        re.compile(rf"DDFLOW_AGENT={name}{end}"),
+        re.compile(rf"(?<![\w])DDFLOW_AGENT={name}{end}"),
     ]
 
 

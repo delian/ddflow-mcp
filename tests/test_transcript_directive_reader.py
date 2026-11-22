@@ -294,3 +294,35 @@ def test_a_first_record_that_is_not_a_user_record_is_never_the_assignment(tmp_pa
     (d / "agent-as.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
     got = TR.find(_cfg(tmp_path), "lane-gone")
     assert not got.ok and got.text == ""
+
+
+def test_a_directive_recorded_for_other_work_is_not_replaced_by_the_transcript(tmp_path):
+    _agent(tmp_path, "a1", PROMPT)
+    g = multi_lane()
+    g.add(
+        "session.note", "s2", "lead", T0 - 250, text="[to lane-gone] for another item",
+        source="directive", launch=True, item="OTHER",
+    )  # fmt: skip
+    cfg = _cfg(tmp_path)
+    pack, _ = _pack(g, lambda c: None, lambda lane: TR.find(cfg, lane))
+    row = next(r for r in pack["resume"] if r["lane"] == "lane-gone")
+    assert row["directive"] == "" and "OTHER" in row["directive_unavailable"]
+
+
+def test_a_longer_variable_name_is_not_a_declaration_of_the_lane(tmp_path):
+    _agent(tmp_path, "a1", "Example: MY_DDFLOW_AGENT=lane-gone is not the lane variable.")
+    assert not TR.find(_cfg(tmp_path), "lane-gone").ok
+
+
+def test_max_rows_zero_means_every_row_so_every_row_is_enriched(tmp_path):
+    _agent(tmp_path, "a1", PROMPT)
+    cfg = _cfg(tmp_path)
+    pack, _ = _pack(
+        multi_lane(),
+        lambda c: setattr(c.handoff_pack, "max_rows", 0),
+        lambda lane: TR.find(cfg, lane),
+    )
+    row = next(r for r in pack["resume"] if r["lane"] == "lane-gone")
+    assert (
+        row["directive_source"] == "transcript"
+    )  # 0 prints every row (not none), so none is skipped

@@ -199,7 +199,10 @@ def _directive_of(
     one (`ddflow lanes directive`), else what the harness transcript says (RS-transcript-directive-
     reader, marked unverified), else why neither is available. A recorded one for another item is
     not offered."""
-    if d and not (d["item"] and item and d["item"] != item):
+    if d and d["item"] and item and d["item"] != item:  # recorded for other work: not offered
+        why = f"a directive is recorded for item {d['item']}, not {item}"
+        return {**_NO_DIRECTIVE, "directive_unavailable": PV.clean(why)}
+    if d:
         fenced = PV.fence(
             "directive", d["id"][:12], d["text"], PV.Origin(PV.AGENT, d["by"], ""), inline=False
         )
