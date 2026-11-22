@@ -4696,6 +4696,15 @@
           unannounced change stops the release); `config --set`, `ddflow_configure`
           and the environment refuse it, and so does loading ddflow's own source tree,
           where the file and the code are one commit.
+      restart.window_s = 3600   [default]
+          How long after a machine restart is seen the per-lane IDLE and ORPHAN_WAIT
+          findings of the lanes that died with it are folded into the single RESTARTED
+          health finding. The finding itself shows for that long and then for as long
+          as a lane that died with the restart still holds a lease. CRASHED is never
+          folded. 0 turns the finding and the folding off.
+      restart.lanes_max = 10   [default]
+          Most lanes and most vanished /tmp files the RESTARTED finding names; the
+          rest are counted.
       resultcache.enabled = True   [default]
           Whether a `ci` or `unit_tests` command gate reuses a recorded result for the
           same code tree, command and environment instead of running again. The key is
