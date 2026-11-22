@@ -437,6 +437,7 @@ def claim_text(out, a, ctx) -> str:
             f"\n  cd there and work."
         )
     msg += _sync_warn(d)
+    msg += "".join(f"\n  NOTE: {n['text']}" for n in d.get("claim_notes") or [])  # claim guards
     # Every claim says what it now covers: an agent that passed ten paths and was
     # recorded holding one had no way to tell (Bb3cb64444e).
     msg += f"\n  globs:    {', '.join(d['globs']) or '(none -- nothing is protected)'}"

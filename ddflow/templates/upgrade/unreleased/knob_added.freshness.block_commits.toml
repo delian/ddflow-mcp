@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "freshness.block_commits"
+new = '0'
+why = "How many such commits make ddflow claim refuse the task until it is refreshed (0: never)."
+impact = "additive"

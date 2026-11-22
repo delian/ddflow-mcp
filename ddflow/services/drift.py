@@ -158,6 +158,24 @@ def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
     return tuple(Commit(sha, subj, tuple(ps)) for sha, (subj, ps) in seen.items())
 
 
+def commits_touching(
+    tree: Path, since_sha: str, base: str, globs: Iterable[str]
+) -> tuple[tuple[Commit, ...], tuple[Commit, ...]] | None:
+    """``(commits the base gained after ``since_sha``, those of them touching ``globs``)``, or None
+    when git could not say. The window is ``since_sha..base``, whatever the tree has taken."""
+    got = _commits(tree, f"{since_sha}..{base}")
+    if got is None:
+        return None
+    return got, tuple(c for c in got if _touches(c, globs))
+
+
+def sha_before(tree: Path, base: str, ts: str) -> str:
+    """The newest commit of ``base`` made at or before the ISO time ``ts``, or "" (none, or git
+    could not say): where the base stood when a task was filed or last reviewed."""
+    r = git(tree, "rev-list", "-1", f"--until={ts}", base)
+    return r.out.strip() if r.ok else ""
+
+
 def _touches_code(c: Commit, ignore: Iterable[str]) -> bool:
     """Does the commit change any path the ignore list does not cover?"""
     gl = tuple(ignore)
