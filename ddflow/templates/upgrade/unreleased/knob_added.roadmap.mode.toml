@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "roadmap.mode"
-new = "apply-safe"
+new = "\"apply-safe\""
 why = "What `ddflow roadmap review run` does: apply the mechanical classes under a snapshot and file proposals (apply-safe), only file proposals (propose), or nothing (off)."
 impact = "additive"
