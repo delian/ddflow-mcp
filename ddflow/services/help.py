@@ -50,6 +50,7 @@ TOPICS: dict[str, str] = {
     "verify": "checking that a done task is really done, and what to do when it is not",
     "constellation": "the manifest of sibling projects: members with remote, role and trust",
     "lanes": "which agents are working, their state, their brief, and what to do next",
+    "lane-owner": "which control session owns each lane, orphans after a restart, adopting and fencing",
     "metrics": "cycle time, review rounds, waits, forecast and retro, derived from the log",
     "viewers": "list and show: tasks, phases, bugs, research, sessions and the log, on CLI and MCP",
     "update": "ddflow update: the same edit operations on every record kind, from one catalogue",
