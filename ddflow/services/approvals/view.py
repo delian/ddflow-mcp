@@ -23,6 +23,22 @@ def verified_level(row: dict[str, Any], cfg=None) -> int:
     return E.verified_level(row, cfg)
 
 
+def answered_by_person(state, ask_id: str) -> bool:
+    """Is ``ask_id`` an ask a PERSON answered (terminal, credential or attested chat), and did
+    not deny? The operator's word on a record rests on this and on nothing the recorder says
+    about itself (B77e80b2991): a pending, withdrawn or expired ask, an answer a standing policy
+    gave, and a line appended without a recorded source all fail."""
+    row = asks_of(state).get(ask_id)
+    return bool(
+        row
+        and row["state"] == E.ANSWERED
+        and row["outcome"] != E.DENIED
+        and row["human"]
+        and not row["policy"]
+        and row["source"] in E.ANSWER_SOURCES
+    )
+
+
 def withdraw(log, ask_id: str, *, actor: Actor, now: float | None = None) -> None:
     """The asker takes back a request still waiting (an approver may too)."""
     E.withdraw(log, ask_id, actor=actor, now=now)

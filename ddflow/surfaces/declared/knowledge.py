@@ -521,6 +521,7 @@ COMMANDS: tuple[Command, ...] = (
                 by=a.get("by", "") or "",
                 item=a.get("item", "") or "",
                 supersedes=a.get("supersedes", "") or "",
+                ask=a.get("ask", "") or "",
                 answer=_answer(a),
             ),
             agent=agent,
@@ -577,8 +578,14 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="The task it arose from.", cli_help="", default=""),
             Param(
                 "by",
-                help="'operator' or 'agent' or a name.",
-                cli_help="operator | agent | a name",
+                help="'agent' or a name; 'operator' counts only with `ask`.",
+                cli_help="agent | a name | operator (needs --ask)",
+                default="",
+            ),
+            Param(
+                "ask",
+                help="Id of the ask a person answered: the operator's word, needed for by=operator.",
+                cli_help="the answered ask (Q...) that makes --by operator true",
                 default="",
             ),
             Param(
@@ -600,6 +607,7 @@ COMMANDS: tuple[Command, ...] = (
             "alternatives",
             "globs",
             "by",
+            "ask",
             "supersedes",
             "item",
             "tags",

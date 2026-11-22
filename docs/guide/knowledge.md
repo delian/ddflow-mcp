@@ -12,8 +12,14 @@ ddflow decision add --title "Storage is SQLite with WAL" \
   --decision "One file, WAL mode, BEGIN IMMEDIATE for writes." \
   --context "Three call sites were each opening their own connection." \
   --alternatives "Postgres — rejected: no server allowed in this deployment." \
-  --globs "src/storage/*" --by operator
+  --globs "src/storage/*" --by operator --ask Q1a2b3c4d5e
 ```
+
+`--by operator` is believed only with `--ask <id>`, the id of an ask a person answered (at
+the terminal, or in chat and attested: `ddflow approvals ask <Q>`, then `attest`). Without
+one the decision is stored as an agent's (`trust="agent"`), the claim is kept as `claimed_by`
+and `ddflow doctor` notes it as forged trust. An answered ask is not tied to one decision:
+it shows that a person answered, not that they said this.
 
 **`--globs` is what makes a decision consulted rather than merely filed.** `ddflow
 brief` and `ddflow decision applicable <item>` surface the decisions governing an
@@ -107,7 +113,7 @@ decision **accepted** — what changes is that none of it is shown anonymously:
 
 - Each decision, lesson and memory is wrapped in
   `<ddflow-record kind="lesson" id="L-12" by="agent-id" source="docs/ADR-7.md" trust="agent">…</ddflow-record>`.
-  `trust` is `operator` (a decision recorded with `--by operator` — what its recorder said; there are no signatures), `imported` (the importer
+  `trust` is `operator` (a decision recorded with `--by operator --ask <answered ask id>`: a person answered that ask; there are no signatures), `imported` (the importer
   wrote it; `source` names the file) or `agent` (everything else; `by` is the agent id on the
   event that recorded it). Only the first is ever operator-decided. `recall` also prints the
   same fact as a line (`recorded by an agent (x)`, `imported from docs/ADR-7.md`) and each

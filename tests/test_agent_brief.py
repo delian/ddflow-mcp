@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers_answered_ask import answered_ask
 
 from ddflow.config_sections.session import AGENT_BRIEF_SECTIONS
 from ddflow.services import agent_brief as AB
@@ -184,7 +185,7 @@ def test_flags_of_the_other_form_are_refused_not_ignored(proj):
     assert run_cli(proj, "brief", "--for-agent", "a", "T1", "--phase", "P1")[0] == 1
 
 
-def _decide(repo, did, globs, by="operator"):
+def _decide(repo, did, globs, by="operator", ask=""):
     run_cli(
         repo,
         "decision",
@@ -198,6 +199,7 @@ def _decide(repo, did, globs, by="operator"):
         "--by",
         by,
         *(["--globs", globs] if globs else []),
+        *(["--ask", ask] if ask else []),
     )
 
 
@@ -207,11 +209,12 @@ def _decision_ids(out):
     return re.findall(r'kind="decision" id="([^"]+)"', out)
 
 
-def test_decisions_rank_glob_matches_before_unscoped_and_operator_before_agent(proj):
-    _decide(proj, "D-unscoped", "")
-    _decide(proj, "D-broad", "**")
+def test_decisions_rank_glob_matches_before_unscoped_and_operator_before_agent(proj, monkeypatch):
+    ask = answered_ask(proj, monkeypatch)
+    _decide(proj, "D-unscoped", "", ask=ask)
+    _decide(proj, "D-broad", "**", ask=ask)
     _decide(proj, "D-a-agent", "src/widget.py", by="agent")
-    _decide(proj, "D-z-operator", "src/widget.py")
+    _decide(proj, "D-z-operator", "src/widget.py", ask=ask)
     ids = _decision_ids(brief(proj)[1])
     order = ["D-z-operator", "D-a-agent", "D-broad", "D-unscoped"]
     assert [i for i in ids if i in order] == order
