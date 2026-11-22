@@ -59,7 +59,10 @@ def cmd_lesson(a, c: Ctx) -> int:
             return out.exit
         n = out.data.get("sites", 0)
         note = f" — inventory: {n} site(s) now" if a.pattern else ""
-        c.out(f"lesson {out.data['id']} recorded{note}", out.body(("id", "sites", "inventory")))
+        warn = "".join(f"\n  NOTE: {w}" for w in out.data["warnings"])
+        c.out(
+            f"lesson {out.data['id']} recorded{note}{warn}", out.body(("id", "sites", "inventory"))
+        )
         return OK
     if a.lesson_cmd == "verify":
         out = A.lessons_verify(c.repo, agent=c.requested_agent)

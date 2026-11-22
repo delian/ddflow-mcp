@@ -13,6 +13,7 @@ from ....core.schedule import Plan
 from ....core.tier import tier_of
 from ....infra.worktree import load_path
 from ....services import jobs as J
+from ....services import lesson_snippet as LS
 from ....services.completion import changed_paths, readme_report
 from ....services.gates import (
     load_gates,
@@ -300,7 +301,7 @@ def _brief_lessons(out: list[str], cfg: Config, lessons: list[dict], state: Stat
         "",
     ]
     for ls in lessons:
-        rule = (ls.get("rule") or "")[: cfg.lessons.snippet_chars]
+        rule = LS.snippet(ls, cfg.lessons.snippet_chars)
         rec = state.lessons.get(ls.get("id", ""))
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
         out.append(

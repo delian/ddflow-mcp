@@ -403,6 +403,10 @@ ddflow lesson add --title "Truncating a slug can leave a trailing separator" \
 ddflow lesson search "cutting a url short leaves a dangling hyphen"
 ```
 
+Put the action in `--rule`: the briefs show it, cut at `[lessons].snippet_chars`. A lesson
+recorded without one is kept and `lesson add` says so; its briefs show `why: ... how: ...`
+instead (same cut), so an older lesson with only a why or a how still says something.
+
 Retrieval is BM25 over FTS5 and finds that entry despite no shared keyword. Probed
 against embeddings and found sufficient at lesson-corpus scale ([R4](../../docs/RESEARCH.md));
 `lessons.search_backend` exists for when that stops being true.

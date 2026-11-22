@@ -17,6 +17,7 @@ from ..services import agent_brief as AB
 from ..services import brief_roles as BR
 from ..services import harnessreg as HR
 from ..services import launchbrief as LBS
+from ..services import lesson_snippet as LS
 from ..services import prompts as P
 from ..services import searchcore as SC
 from ..services.guidance import charter as CH
@@ -48,7 +49,7 @@ def _lesson_lines(cfg, store, st, query: str, count: int) -> list[str]:
     hits = SC.search_table(store, "lessons", query, count) if query and count > 0 else []
     lines = []
     for ls in hits:
-        rule = (ls.get("rule") or "")[: cfg.lessons.snippet_chars]
+        rule = LS.snippet(ls, cfg.lessons.snippet_chars)
         rec = st.lessons.get(ls.get("id", ""))
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
         text = f"**{ls.get('title', '')}** — {rule}"

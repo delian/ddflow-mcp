@@ -58,6 +58,12 @@ class LessonDraft:
     answer: DD.Answer | None = None
 
 
+NO_RULE = (
+    "no --rule: put the action a future agent must take in --rule; the brief shows its "
+    "why/how snippet instead"
+)
+
+
 def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     """Record a transferable rule — the pattern, not the incident.
 
@@ -119,7 +125,13 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         )
         log.append("lesson.recorded", lid, data | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, lid, chk)
-    return O.ok("lesson.recorded", id=lid, sites=len(sites), inventory=sites, **chk.data())
+    # A lesson with no `rule` is recorded, not refused (what is already filed stays valid), but
+    # it is said: the brief then shows its why/how, which reads as background, not as the rule.
+    warnings = [] if draft.rule.strip() else [NO_RULE]
+    return O.ok(
+        "lesson.recorded", id=lid, sites=len(sites), inventory=sites, warnings=warnings,
+        **chk.data(),
+    )  # fmt: skip
 
 
 def lesson_show(repo: Path, item: str) -> O.Outcome:
