@@ -372,8 +372,9 @@ def _shell_group(
 def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
     """The shell line of one run. With ``scope`` (a transient systemd USER scope's unit name)
     it is a `systemd-run --user --scope` line with a hard `RuntimeMaxSec` wall-clock cap and
-    `kill-on-owner-exit` (`KillMode=control-group`), the operator's line as its single
-    `sh -c` word; `run_shell`'s own `shell=True` (and the outer watch) is unchanged."""
+    `kill-on-owner-exit` (`KillMode=control-group`), `--collect` so a scope that ended failed
+    is not kept loaded (its name would refuse a later start: Bdf64d92e87), the operator's line
+    as its single `sh -c` word; `run_shell`'s own `shell=True` (and the outer watch) is unchanged."""
     if scope:
         wrapped = " ".join(
             shlex.quote(w)
@@ -382,6 +383,7 @@ def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
                 "--user",
                 "--scope",
                 "--quiet",
+                "--collect",
                 f"--unit={scope}",
                 f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
                 "--property=KillMode=control-group",

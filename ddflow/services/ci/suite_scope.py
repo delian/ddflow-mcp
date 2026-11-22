@@ -17,7 +17,10 @@ otherwise; ``required`` runs ONLY in a scope and reports unavailable where syste
 ``off`` is the watcher alone. The unit name is ``ddflow-ci-<owner>-<pid>-<token>``: the owner
 label (a ci owner reads ``HEAD of /tmp/x (pid N)``) is cleaned to ``[A-Za-z0-9_.-]`` and cut to
 ``STEM_MAX`` characters by the one cleaner the lane job units share, and the token is fresh for
-every name (Bc0133ca85e). The unit name is recorded in the gate evidence, and `doctor`
+every name (Bc0133ca85e). Every stage of a run (hooks, selected tests, always tests) takes its
+own name from ``ScopePlan.next_unit`` and a name still loaded is skipped, because a scope the
+previous stage left behind would refuse the next stage's start (Bdf64d92e87). The unit name is
+recorded in the gate evidence, and `doctor`
 names a scope that outlived its run (``systemctl --user stop`` is the operator's call, never
 done for them). The wrapper hands the run's whole line to ``sh -c`` inside ``systemd-run``, so
 the scope's cap covers the hooks and the test stage alike; ``run_shell`` still leads a session
@@ -93,6 +96,7 @@ def systemd_available() -> bool:
             "--user",
             "--scope",
             "--quiet",
+            "--collect",
             f"--unit={probe_unit}",
             f"--property={RUNTIME_MAX}=infinity",
             "--",
@@ -114,20 +118,67 @@ def unit(owner: str, pid: int | None = None) -> str:
     )
 
 
-class ScopePlan:
-    """What one suite run does for containment: which mode and the unit name ("" = watcher)."""
+def fresh_unit(owner: str, pid: int | None = None) -> str:
+    """A unit name no scope of the user manager holds: a fresh token per try, a name still loaded
+    skipped, at most `TRIES` tries; "" when every candidate is taken (Bdf64d92e87)."""
+    for _ in range(TRIES):
+        name = unit(owner, pid)
+        if not loaded(name):
+            return name
+    return ""
 
-    def __init__(self, mode: str, unit_name: str = "", refusal: str = "") -> None:
+
+class ScopePlan:
+    """What one suite run does for containment: which mode and the unit name ("" = watcher).
+
+    A run has several stages (hooks, selected tests, always tests); each takes its OWN unit name
+    from `next_unit`, never the plan's single one again: a scope the previous stage left loaded
+    (a failed one is kept until collected) would refuse the next stage's start and fail the whole
+    run on an infrastructure message (Bdf64d92e87). ``unit`` is the name the plan reported, which
+    the first stage takes."""
+
+    def __init__(
+        self,
+        mode: str,
+        unit_name: str = "",
+        refusal: str = "",
+        *,
+        owner: str = "",
+        pid: int | None = None,
+    ) -> None:
         self.mode = mode
         self.unit = unit_name
         self.refusal = refusal
+        self.owner = owner
+        self.pid = pid
+        self.names: list[str] = []  # every unit handed to a stage, in order
+
+    def next_unit(self) -> str:
+        """The unit name for the next stage ("" = the process-group watcher for it): the plan's own
+        name for the first stage, a fresh checked one (`fresh_unit`) for every later one. When
+        every candidate is taken, `auto` runs that stage in the watcher; `required` still gets a
+        fresh name, which systemd refuses by name: a stage is never run uncontained there."""
+        if not self.unit:
+            return ""
+        if not self.names:
+            name = self.unit
+        else:
+            name = fresh_unit(self.owner, self.pid)
+            if not name and self.mode == "required":
+                name = unit(self.owner, self.pid)
+        if name:
+            self.names.append(name)
+        return name
 
     def __repr__(self) -> str:  # the evidence and any debug string read this, never the fields
         return f"ScopePlan({self.mode!r}, {self.unit!r})"
 
     def evidence(self) -> dict[str, str]:
         """The scope's record for the gate evidence: the mode asked for and the cgroup that ran."""
-        return {"mode": self.mode, "scope": self.unit or "process-group"}
+        out = {"mode": self.mode, "scope": self.unit or "process-group"}
+        if len(self.names) > 1:  # one unit per stage: say which cgroup ran which
+            out["scopes"] = ",".join(self.names)
+        return out
 
 
 def plan(cfg: Any, *, owner: str = "ci") -> ScopePlan:
@@ -139,18 +190,21 @@ def plan(cfg: Any, *, owner: str = "ci") -> ScopePlan:
     if mode == "off":
         return ScopePlan("off", "", "")
     available = systemd_available()
-    unit_name = unit(owner) if available else ""
+    unit_name = fresh_unit(owner) if available else ""
+    if available and not unit_name:  # every candidate name is taken: as without systemd
+        available = False
     if mode == "required" and not available:
         return ScopePlan(
             "required",
             "",
-            "suite_scope=required needs systemd-run on PATH and a user bus; not falling back",
+            "suite_scope=required needs systemd-run on PATH, a user bus and a free unit name; "
+            "not falling back",
         )
     if mode == "auto" and not available:
         return ScopePlan(
             "off", "", ""
         )  # the watcher, which the evidence says (never a silent guess)
-    return ScopePlan(mode, unit_name, "")
+    return ScopePlan(mode, unit_name, "", owner=owner)
 
 
 def scope_notes() -> list[str]:

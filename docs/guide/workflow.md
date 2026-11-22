@@ -392,6 +392,16 @@ Nothing short of a system service survives a stop of the user manager or a reboo
 one is the host administrator's call, and for those cases the answer is durable state: the event
 log, leases and worktrees, then `ddflow handoff` and a resume under the same identity.
 
+**Unit names.** A ci suite scope is `ddflow-ci-<owner>-<pid>-<token>` and a job scope
+`ddflow-job-<owner>-<item>-<token>`; both come from one cleaner (`services/ci/suite_scope.py`):
+every run of characters outside `A-Za-z0-9_.-` in the owner label (a ci owner reads
+`HEAD of /tmp/x (pid N)`) becomes one `-`, the part is cut to 80 characters, and the token is
+fresh for every name, so systemd accepts the name and two scopes never share one. A ci run has
+several stages (hooks, selected tests, always tests) and **each stage gets its own name**: a name
+a user manager still holds loaded is skipped (three tries; `auto` then runs that stage under the
+process-group watcher, `required` lets systemd refuse it), and every scope is started with
+`--collect`, so a scope that ended failed is not kept loaded either.
+
 **The park record.** A stop (SIGTERM from `systemctl stop`, or a user-manager shutdown) reaches
 the job's wrapper, which appends `ddflow-job-parked: <time> by SIGTERM; resume: <command>` to the
 job log and the usual `ddflow-job-exit: 143` line before it ends, so `ddflow job list` reads

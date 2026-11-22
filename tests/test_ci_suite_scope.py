@@ -41,6 +41,7 @@ def test_auto_takes_the_process_group_watcher_where_systemd_is_absent(monkeypatc
 def test_auto_takes_a_systemd_scope_here(monkeypatch):
     monkeypatch.setattr(S, "systemd_available", lambda: True)
     monkeypatch.setattr(S, "unit", lambda owner, pid=None: "ddflow-ci-test")
+    monkeypatch.setattr(S, "loaded", lambda name: False)  # the name is free: no real systemctl
     plan = S.plan(_cfg("auto"), owner="ci")
     assert plan.mode == "auto" and plan.unit == "ddflow-ci-test"
     assert plan.evidence() == {"mode": "auto", "scope": "ddflow-ci-test"}
@@ -91,6 +92,7 @@ def test_the_command_line_stays_shell_quoted(monkeypatch):
 
 def test_the_scope_wrapper_records_its_name(monkeypatch):
     monkeypatch.setattr(S, "systemd_available", lambda: True)
+    monkeypatch.setattr(S, "loaded", lambda name: False)  # no real systemctl
     plan = S.plan(_cfg("auto"), owner="ci")
     assert plan.evidence()["scope"].startswith("ddflow-ci-ci-")
 
