@@ -35,6 +35,6 @@ class LaneOwnerConfig:
         strictest=("refuse", "a paused old owner cannot act after a takeover"),
     )
     sessions_dir: str = knob(
-        "~/.claude/sessions",
-        doc="Directory where the harness keeps one `<pid>.json` per live control session (`sessionId`, `procStart`). ddflow reads it, nearest ancestor first, to name the control session a command runs under; without a file the `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID` the harness exports are used. A command under no known session records no owner.",
+        "",
+        doc="Directory where the harness keeps one `<pid>.json` per live control session (`sessionId`, `procStart`). Empty (the default) uses the one each harness descriptor declares (`[env] sessions_dir`). ddflow reads it, nearest ancestor first, to name the control session a command runs under; without a file the process id and session id variables the descriptor names are used. A command under no known session records no owner.",
     )

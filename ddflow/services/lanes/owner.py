@@ -37,6 +37,7 @@ from ...core import clock as CK
 from ...core import provenance as PV
 from ...core.events import Event
 from ...infra import procowner as PO
+from .. import harnessreg as HR
 from .. import sessions as S
 
 KIND = "lane.owned"
@@ -123,7 +124,10 @@ def _last_of_top(recs: list[Owned]) -> Owned:
 
 def current_instance(cfg: Config) -> PO.Instance | None:
     """The control session this command runs under; None when it runs under none."""
-    return PO.current(cfg.lane_owner.sessions_dir)
+    own = cfg.lane_owner.sessions_dir
+    return PO.current(
+        (own,) if own else HR.session_dirs(), HR.session_pid_vars(), HR.session_env_vars()
+    )
 
 
 def _same(rec: Owned, here: PO.Instance) -> bool:

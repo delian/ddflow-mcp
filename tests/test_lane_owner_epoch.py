@@ -35,6 +35,11 @@ def cfg() -> Config:
     return Config()
 
 
+def _cur(sessions_dir: str, env: dict) -> PO.Instance | None:
+    """`procowner.current` with the variable names a Claude Code descriptor declares."""
+    return PO.current([sessions_dir], ["CLAUDE_PID"], ["CLAUDE_CODE_SESSION_ID"], environ=env)
+
+
 def _me() -> PO.Instance:
     """This very test process, as a control session that is alive."""
     pid = os.getpid()
@@ -292,37 +297,37 @@ def test_an_instance_is_read_from_the_harness_session_file(tmp_path, monkeypatch
     (tmp_path / f"{pid}.json").write_text(
         json.dumps({"pid": pid, "sessionId": "sess-1", "procStart": PO.proc_start(pid)})
     )
-    here = PO.current(str(tmp_path), environ={})
+    here = _cur(str(tmp_path), {})
     assert here is not None and (here.session, here.pid) == ("sess-1", pid)
     assert here.start == PO.proc_start(pid) and here.boot_id == PO.boot_id()
     # a session file whose start time does not match the live process is a reused pid: ignored
     (tmp_path / f"{pid}.json").write_text(
         json.dumps({"pid": pid, "sessionId": "sess-1", "procStart": "1"})
     )
-    assert PO.current(str(tmp_path), environ={}) is None
+    assert _cur(str(tmp_path), {}) is None
 
 
 def test_an_instance_falls_back_to_the_environment_the_harness_exports(tmp_path):
     pid = os.getpid()
     env = {"CLAUDE_PID": str(pid), "CLAUDE_CODE_SESSION_ID": "sess-env"}
-    here = PO.current(str(tmp_path / "none"), environ=env)
+    here = _cur(str(tmp_path / "none"), env)
     assert here is not None and (here.session, here.pid) == ("sess-env", pid)
-    assert PO.current(str(tmp_path / "none"), environ={}) is None
+    assert _cur(str(tmp_path / "none"), {}) is None
 
 
 def test_an_inherited_pid_variable_is_not_believed_without_proof(tmp_path, sleeper):
     other = sleeper("s-x")  # alive, but not an ancestor of this process and no session file
     env = {"CLAUDE_PID": str(other.pid), "CLAUDE_CODE_SESSION_ID": "s-x"}
-    assert PO.current(str(tmp_path / "none"), environ=env) is None
+    assert _cur(str(tmp_path / "none"), env) is None
     # the harness's session file for that pid proves it
     (tmp_path / f"{other.pid}.json").write_text(
         json.dumps({"sessionId": "s-x", "procStart": other.start})
     )
-    assert PO.current(str(tmp_path), environ=env).session == "s-x"
+    assert _cur(str(tmp_path), env).session == "s-x"
     (tmp_path / f"{other.pid}.json").write_text(
         json.dumps({"sessionId": "s-other", "procStart": other.start})
     )
-    assert PO.current(str(tmp_path), environ=env) is None  # it names another session
+    assert _cur(str(tmp_path), env) is None  # it names another session
 
 
 def test_a_namespace_of_another_pid_space_is_never_called_dead_by_its_boot_id():

@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "lane_owner.sessions_dir"
-new = '"~/.claude/sessions"'
-why = "Where the harness keeps one file per live control session; read to name the session a command runs under."
+new = '""'
+why = "Where the harness keeps one file per live control session; empty uses the directory each harness descriptor declares."
 impact = "additive"

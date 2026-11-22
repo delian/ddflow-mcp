@@ -14,16 +14,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .harness_identity import _stat
 
 _BOOT_ID = "/proc/sys/kernel/random/boot_id"
-#: The variables a Claude Code process exports to everything it starts: its pid and session id.
-_ENV_PID = "CLAUDE_PID"
-_ENV_SESSION = "CLAUDE_CODE_SESSION_ID"
 
 
 @dataclass(frozen=True)
@@ -105,38 +102,54 @@ def _matches(info: dict | None, start: str) -> bool:
     )
 
 
-def current(sessions_dir: str, environ: Mapping[str, str] | None = None) -> Instance | None:
+def current(
+    sessions_dirs: Sequence[str],
+    pid_vars: Sequence[str],
+    session_vars: Sequence[str],
+    environ: Mapping[str, str] | None = None,
+) -> Instance | None:
     """The control session this process runs under, or None when there is none to name.
 
-    First the nearest ancestor with a harness session file (``<sessions_dir>/<pid>.json`` with
-    ``sessionId`` and ``procStart``) whose start time matches the live process; then the
-    variables the harness exports (``CLAUDE_PID``, ``CLAUDE_CODE_SESSION_ID``), believed only
-    when that pid is one of our ancestors or its session file confirms the session id and start
-    time (an inherited variable outlives its process, and a re-used pid is somebody else).
-    Never raises."""
+    First the nearest ancestor with a harness session file (``<dir>/<pid>.json`` with
+    ``sessionId`` and ``procStart``, in any of ``sessions_dirs``) whose start time matches the
+    live process; then the variables the harness exports (``pid_vars``, ``session_vars``),
+    believed only when that pid is one of our ancestors or its session file confirms the
+    session id and start time (an inherited variable outlives its process, and a re-used pid is
+    somebody else). Never raises."""
     env = os.environ if environ is None else environ
-    root = Path(sessions_dir).expanduser() if sessions_dir else None
+    roots = [Path(d).expanduser() for d in sessions_dirs if d]
     ancestors: set[int] = set()
     pid = os.getpid()
     for _ in range(64):  # a process tree is never deeper in practice
         if pid <= 1:
             break
         ancestors.add(pid)
-        info = _session_file(root, pid) if root is not None else None
         start = proc_start(pid)
-        if _matches(info, start):
-            return _here(str(info["sessionId"]), pid, start)
+        for root in roots:
+            info = _session_file(root, pid)
+            if _matches(info, start):
+                return _here(str(info["sessionId"]), pid, start)
         pid = _ppid(pid)
-    try:
-        epid, session = int(env.get(_ENV_PID, "") or 0), str(env.get(_ENV_SESSION, "") or "")
-    except ValueError:
-        return None
+    epid = _first_int(env, pid_vars)
+    session = next((str(env[v]) for v in session_vars if env.get(v)), "")
     start = proc_start(epid) if epid > 1 else ""
     if not (session and start):
         return None
-    info = _session_file(root, epid) if root is not None else None
-    confirmed = _matches(info, start) and info.get("sessionId") == session
+    confirmed = False
+    for root in roots:
+        info = _session_file(root, epid)
+        confirmed = confirmed or (_matches(info, start) and info.get("sessionId") == session)
     return _here(session, epid, start) if epid in ancestors or confirmed else None
+
+
+def _first_int(env: Mapping[str, str], names: Sequence[str]) -> int:
+    for name in names:
+        try:
+            if env.get(name):
+                return int(env[name])
+        except ValueError:
+            continue
+    return 0
 
 
 def verdict(rec: Instance, here: Instance | None) -> tuple[str, str]:

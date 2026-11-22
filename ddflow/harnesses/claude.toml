@@ -65,6 +65,8 @@ stop = "AskUserQuestion / operator approval"
 
 [env]
 session_id = ["CLAUDE_CODE_SESSION_ID"]
+pid = ["CLAUDE_PID"]
+sessions_dir = "~/.claude/sessions"
 
 [detect]
 process_names = ["claude"]
