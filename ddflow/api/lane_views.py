@@ -27,11 +27,13 @@ from ..services.lanes.redraw import watch as _watch
 from ._base import _load
 from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
+from .lanes_log import NO_ARGS, lanes_log
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
+    "log",
     "directive",
     "ended",
     "lease",
@@ -191,12 +193,14 @@ def lanes(
     agent: str = "",
     show_all: bool = False,
     directive: Mapping[str, str] = _NO_DIRECTIVE,
+    iolog: Mapping[str, object] = NO_ARGS,
 ) -> O.Outcome:
     """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
 
     ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only).
     ``directive`` (view ``directive``, the one write besides ``approve``): text, text_file,
-    item, agent_id and brief of the launch directive to record for ``lane``."""
+    item, agent_id and brief of the launch directive to record for ``lane``. ``iolog`` (view ``log``):
+    tail, since, kind, grep, max_tokens and check of the lane's io log read (RS-lane-io-log)."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
@@ -205,6 +209,8 @@ def lanes(
     log, cfg, st = _load(repo, agent)
     if view == "approve":
         return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)
+    if view == "log":
+        return lanes_log(Path(repo), lane, cfg, log.read_all(), iolog)
     at = time.time() if now is None else now
     limit = FL.limit_for(Path(repo), cfg, st, log.read_all)
     events = log.read_all()
@@ -230,6 +236,7 @@ def lanes(
         "ended": [],
         "owners": {},
         "owner": {},
+        "log": {},
     }
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)

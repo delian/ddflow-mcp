@@ -2529,7 +2529,8 @@
    "coordinator",
    "ended",
    "owners",
-   "owner"
+   "owner",
+   "log"
   ],
   "output_schema": {
    "type": "object",
@@ -2554,6 +2555,7 @@
     "ended": {},
     "owners": {},
     "owner": {},
+    "log": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

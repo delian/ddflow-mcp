@@ -1644,9 +1644,9 @@
   
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
-                import, lane-owner, lanes, manual, mcp, memory, metrics, onboard, parallel,
-                recovery, tasks, tokens, update, upgrade, verify, viewers, workflow. Omit for the
-                overview.
+                import, lane-io-log, lane-owner, lanes, manual, mcp, memory, metrics, onboard,
+                parallel, recovery, tasks, tokens, update, upgrade, verify, viewers, workflow. Omit
+                for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -1921,12 +1921,12 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}
                           state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended,
-                          owners, adopt <lane> or approve <template>
+                          owners, adopt <lane>, log <lane> or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -1937,7 +1937,8 @@
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
     --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
                           directive: the lane's item
-    --text TEXT           with directive: the prompt the lane was given
+    --text TEXT           with directive: the prompt the lane was given; with log: only frames
+                          holding this text
     --text-file TEXT_FILE
                           with directive: read the prompt from this file instead of --text
     --agent-id AGENT_ID   with directive: the harness agent id of the launched lane
@@ -1945,6 +1946,14 @@
                           with directive: where the lane's brief file is kept
     --epoch EPOCH         with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if
                           it moved; 0 = no owner yet)
+    --tail TAIL           with log: how many of the newest frames to show ([lane_io] tail)
+    --since SINCE         with log: only frames after this sequence number
+    --kind KIND           with log: only these directions or kinds (comma list: in, out, meta,
+                          stdout, stderr, prompt, start, exit, marker, truncated)
+    --max-tokens MAX_TOKENS
+                          with log: most tokens to render ([lane_io] max_tokens)
+    --check               with log: walk the whole hash chain and the anchors in the event log, and
+                          say what breaks
     --watch               redraw when the log changes or every [lanes] watch_interval_s
   
   '''

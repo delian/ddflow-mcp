@@ -32,6 +32,7 @@ from ...config import Config
 from ...infra import fsio, paths
 from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
+from .. import lane_iolog_view as IV
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -294,6 +295,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         home=home,
         pass_env=pass_env,
         stream_rules=stream_map.parse_rules(list(STREAM_RULES)),
+        io_log=IV.for_launch(repo, cfg or Config(), agent),
         **opts,
     )
     return LanePrep(b, spec, hooks, ep, home)

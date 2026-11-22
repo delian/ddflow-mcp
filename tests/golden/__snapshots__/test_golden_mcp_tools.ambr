@@ -1392,7 +1392,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
+          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
          },
          "lane": {
           "type": "string",
@@ -1404,7 +1404,7 @@
          },
          "text": {
           "type": "string",
-          "description": "With directive: the lane's launch prompt."
+          "description": "With directive: the prompt; log: filter."
          },
          "agent_id": {
           "type": "string",
