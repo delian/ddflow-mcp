@@ -326,3 +326,11 @@ def test_max_rows_zero_means_every_row_so_every_row_is_enriched(tmp_path):
     assert (
         row["directive_source"] == "transcript"
     )  # 0 prints every row (not none), so none is skipped
+
+
+def test_a_u_escape_cut_at_any_digit_drops_the_whole_escape_not_just_the_backslash():
+    for cut in ("\\u", "\\u1", "\\u12", "\\u123"):
+        assert TR._string_at('"abc' + cut) == ("abc", False), cut
+    # an escaped backslash followed by a literal u12 is text, and stays
+    assert TR._string_at('"a\\\\u12') == ("a\\u12", False)
+    assert TR._string_at('"a\\\\\\u12') == ("a\\", False)  # escaped backslash, then a cut \u12
