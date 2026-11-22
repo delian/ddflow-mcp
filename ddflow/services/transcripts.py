@@ -18,13 +18,13 @@ the first user record of ``<project folder>/<session>/subagents/agent-<id>.jsonl
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
+from . import harnessreg
 from . import lane_directive as LD
 
 
@@ -47,16 +47,26 @@ def unavailable(reason: str) -> Found:
     return Found(ok=False, reason=reason)
 
 
+def _expand(raw: str, home: Path | None) -> Path:
+    """``raw`` with a leading ``~/`` taken from ``home`` (the real home when none is given)."""
+    if raw.startswith("~/"):
+        return (home if home is not None else Path.home()) / raw[2:]
+    return Path(raw).expanduser()
+
+
 def root(cfg: Config, repo: Path | None = None, *, home: Path | None = None) -> Path | None:
     """The folder holding the harness sessions of this project: ``[handoff_pack] transcript_dir``,
-    else ``~/.claude/projects/<repo path with every non-alphanumeric as '-'>``."""
+    else the harness descriptors' transcript roots (``[transcripts] root``) joined with the
+    repository path (every non-alphanumeric as a dash): the first that exists, else the first."""
     given = cfg.handoff_pack.transcript_dir
     if given:
-        return Path(os.path.expanduser(given))
+        return Path(given).expanduser()
     if repo is None:
         return None
-    base = home if home is not None else Path(os.path.expanduser("~"))
-    return base / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(repo).resolve()))
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(Path(repo).resolve()))
+    roots = [r for h in harnessreg.load() if h.transcripts for r in h.transcripts.root]
+    cands = [_expand(r, home) / slug for r in roots]
+    return next((c for c in cands if c.is_dir()), cands[0] if cands else None)
 
 
 def _identity(lane: str) -> list[re.Pattern[str]]:

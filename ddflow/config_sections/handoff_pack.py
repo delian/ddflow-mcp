@@ -67,7 +67,7 @@ class HandoffPackConfig:
     )
     transcript_dir: str = knob(
         "",
-        doc="The folder holding the harness sessions to read lane prompts from (each session has a subagents folder with agent-<id>.jsonl files). Empty derives ~/.claude/projects/<this repository path with every non-alphanumeric character as a dash>.",
+        doc="The folder holding the harness sessions to read lane prompts from (each session has a subagents folder with agent-<id>.jsonl files). Empty derives it from the harness descriptors' transcript root plus this repository's path with every non-alphanumeric character as a dash.",
     )
     transcript_scan_max: int = knob(
         300,

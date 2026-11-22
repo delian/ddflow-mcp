@@ -164,7 +164,10 @@ def test_the_reader_writes_nothing(tmp_path):
 def test_the_default_directory_is_the_harness_project_folder_of_the_repo(tmp_path):
     cfg = Config()
     d = TR.root(cfg, Path("/home/x/src/proj"), home=tmp_path)
-    assert d == tmp_path / ".claude" / "projects" / "-home-x-src-proj"
+    assert d is not None and d.name == "-home-x-src-proj" and tmp_path in d.parents
+    # a root that exists wins over one that does not
+    (tmp_path / ".claude" / "projects" / "-home-x-src-proj").mkdir(parents=True)
+    assert TR.root(cfg, Path("/home/x/src/proj"), home=tmp_path) == d
 
 
 def _pack(g: Log, cfg_edit, reader):

@@ -32,7 +32,7 @@ every launch (see the lead habits in `implement-phase.md`).
 Transcript fallback (RS-transcript-directive-reader): when no directive was recorded for a stopped lane,
 RESUME (and `ddflow lanes brief <lane>`) read the prompt the HARNESS kept: the first user record of
 `<project folder>/<session>/subagents/agent-<id>.jsonl` (default folder
-`~/.claude/projects/<repo path, non-alphanumerics as dashes>`, `[handoff_pack] transcript_dir`). Read-only
+the harness descriptor's `[transcripts] root` plus the repo path with non-alphanumerics as dashes, `[handoff_pack] transcript_dir`). Read-only
 and bounded: only the newest `transcript_scan_max` files, only the first `transcript_first_bytes` of each,
 text redacted and cut at `max_directive_bytes`, a symlink never followed, nothing ever written there. A
 lane matches only by "You are lane <lane>" or `DDFLOW_AGENT=<lane>` in that prompt (newest file wins),
