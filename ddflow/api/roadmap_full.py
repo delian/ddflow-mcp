@@ -172,7 +172,8 @@ def _read_slices(
         rep = {"slice": name, "state": "missing", "findings": 0, "dropped_over_cap": 0}
         reports.append(rep)
         try:
-            raw = path.read_bytes() if not cap else path.read_bytes()[: cap + 1]
+            with path.open("rb") as fh:  # never more than the cap plus one byte, whatever the size
+                raw = fh.read(cap + 1 if cap else -1)
         except OSError:
             continue
         if cap and len(raw) > cap:

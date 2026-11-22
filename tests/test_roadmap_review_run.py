@@ -316,3 +316,21 @@ def test_the_cli_runs_the_agent_half_end_to_end(repo):
     assert code == 0 and "the pass is recorded" in out, (out, err)
     code, out, err = run_cli(repo, "roadmap", "review", "list")
     assert code == 0 and "roadmap_full_review" in out
+
+
+def test_a_findings_file_is_read_only_up_to_the_cap(repo, monkeypatch):
+    """A reviewer cannot make `collect` load an unbounded file: no whole-file read is made."""
+    _seed(repo)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text("[roadmap]\ncheck_max_bytes = 100\n")
+    _api(repo, "prepare", id="r10")
+    big = repo / ".ddflow/local/reviews/r10/findings/d01.json"
+    big.write_text("[" + " " * 10_000 + "]")
+
+    def whole(self):
+        raise AssertionError("the whole findings file was read")
+
+    monkeypatch.setattr(Path, "read_bytes", whole)
+    got = _api(repo, "collect", id="r10", dry_run=True)
+    assert got.data["slices"][0]["state"].startswith("invalid: larger than")
