@@ -4,7 +4,8 @@ A run is recorded as a `cadence.ran` event whose ``evidence`` carries what it ch
 digest each changed item had afterwards, so the log alone can undo it (`apply.rollback_plan`)
 and no side file can drift from it. Three subjects:
 
-* ``roadmap_review``           the pass itself (resets the cadence), with its counts and proposals;
+* ``roadmap_review``           the deterministic pass itself (resets the cadence), with its counts and proposals;
+* ``roadmap_full_review``      the agent pass: a run's findings collected (resets the full-review cadence);
 * ``roadmap_review.apply``     a batch that changed items: a mechanical run, or one approved proposal;
 * ``roadmap_review.rollback``  an undo, naming the run it undid.
 """
@@ -14,9 +15,10 @@ from __future__ import annotations
 from typing import Any
 
 PASS = "roadmap_review"
+FULL = "roadmap_full_review"
 APPLY = "roadmap_review.apply"
 ROLLBACK = "roadmap_review.rollback"
-SUBJECTS = (PASS, APPLY, ROLLBACK)
+SUBJECTS = (PASS, FULL, APPLY, ROLLBACK)
 
 
 def runs(state) -> list[dict[str, Any]]:

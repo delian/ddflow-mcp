@@ -63,8 +63,28 @@ def _prepare_text(out, d) -> str:
     return "\n".join([out.reason, *rows])
 
 
+def _agent_text(out, d) -> str:
+    lines = [out.reason]
+    lines += [f"  started  {x['slice']}  job {x['job']}" for x in d.get("launched", [])[:SHOWN]]
+    lines += [f"  waits    {x['slice']}: {x['why']}" for x in d.get("not_launched", [])[:SHOWN]]
+    lines += [
+        f"  slice    {x['slice']}: {x['state']}, {x['findings']} finding(s)"
+        for x in d.get("slices", [])[:SHOWN]
+    ]
+    lines += [
+        f"  refused  #{p['index']} {p['code']} ({p.get('slice', '')}): {p['message']}"
+        for p in d.get("problems", [])[:SHOWN]
+    ]
+    lines += [
+        f"  proposal {p['kind']}  {' '.join(p['ids'])}" for p in d.get("proposals", [])[:SHOWN]
+    ]
+    return "\n".join(lines)
+
+
 def _text(out, a) -> str:
     d = out.data
+    if d.get("action") in ("full", "collect", "stop"):
+        return _agent_text(out, d)
     if d.get("action") == "prepare" and "domains" in d:
         return _prepare_text(out, d)
     if d.get("action") in ("run", "apply", "rollback"):
@@ -140,6 +160,12 @@ COMMANDS: tuple[Command, ...] = (
             "domains",
             "files",
             "queue_digest",
+            "launched",
+            "not_launched",
+            "slices",
+            "missing",
+            "recorded",
+            "running",
             "limits",
         ),
         render=_text,
@@ -150,9 +176,21 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="lint",
-                choices=("lint", "check", "run", "plan", "apply", "rollback", "list", "prepare"),
-                help="lint (default)|check|run|plan|apply|rollback|list|prepare",
-                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs; prepare [RUN]: write the files of a reviewer run",
+                choices=(
+                    "lint",
+                    "check",
+                    "run",
+                    "plan",
+                    "apply",
+                    "rollback",
+                    "list",
+                    "prepare",
+                    "full",
+                    "collect",
+                    "stop",
+                ),
+                help="lint (default)|check|run|plan|apply|rollback|list|prepare|full|collect|stop",
+                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; plan: what run would do, changing nothing; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs; prepare [RUN]: write the files of a reviewer run; full [RUN]: prepare and start the read-only reviewers; collect RUN: file their findings as proposals; stop RUN: start no more",
             ),
             Param(
                 "id",
