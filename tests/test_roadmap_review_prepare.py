@@ -266,7 +266,7 @@ def test_the_knobs_refuse_a_path_out_of_the_repository_and_a_zero_bound():
     from ddflow.config_sections import roadmap as RC
 
     check = {f.name: f.default for f in RC.RoadmapConfig.__dataclass_fields__.values()}
-    assert check["domain_by"] == "phase" and check["domain_tasks"] == 120
+    assert check["domain_by"] == "phase" and check["domain_tasks"] == 80
     from ddflow.config_sections._docs import DECLARED
 
     dirs, tasks = DECLARED["roadmap.reviews_dir"], DECLARED["roadmap.domain_tasks"]

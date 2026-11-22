@@ -88,8 +88,8 @@ class RoadmapConfig:
         ),
     )
     domain_tasks: int = knob(
-        120,
-        doc="The most open tasks one reviewer slice holds (default 120): a reviewer reads every body in its slice, so this bounds one agent's context. A smaller number means more slices and more agents. 0 is refused.",
+        80,
+        doc="The most open tasks one reviewer slice holds (default 80): a reviewer reads every body in its slice, so this bounds one agent's context. A smaller number means more slices and more agents. 0 is refused.",
         check=lambda v: (
             ""
             if isinstance(v, int) and not isinstance(v, bool) and v >= 1
@@ -97,8 +97,8 @@ class RoadmapConfig:
         ),
     )
     body_max_chars: int = knob(
-        6000,
-        doc="A task, phase, decision, rule or bug text longer than this many characters is cut in a reviewer's data file (default 6000), and the record says it was cut, so a reviewer's context holds the whole slice. 0 cuts nothing.",
+        4000,
+        doc="A task, phase, decision, rule or bug text longer than this many characters is cut in a reviewer's data file (default 4000), and the record says it was cut, so a reviewer's context holds the whole slice. 0 cuts nothing.",
         check=_count,
     )
     max_findings: int = knob(

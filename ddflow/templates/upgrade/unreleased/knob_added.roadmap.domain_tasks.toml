@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "roadmap.domain_tasks"
-new = '120'
+new = '80'
 why = "The most open tasks one reviewer slice holds (bounds one agent context)."
 impact = "additive"
