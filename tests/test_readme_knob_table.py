@@ -13,10 +13,11 @@ from ddflow.config import KNOB_CHOICES, Config
 from ddflow.core.digest import content_digest
 from ddflow.views import knob_table as KT
 
-README = Path(__file__).resolve().parents[1] / "README.md"
+README = Path(__file__).resolve().parents[1] / KT.HOME  # the table left the README
 
 
 def _readme() -> str:
+    """The file holding the table: the configuration guide, not the front door."""
     return README.read_text("utf-8")
 
 
@@ -28,13 +29,13 @@ def _counts() -> tuple[int, int]:
 
 def test_the_readme_knob_table_is_what_the_declarations_render():
     """The generated block is current. When this fails, a knob, its default or its values
-    changed: run `uv run python -m ddflow.views.knob_table README.md` and commit."""
+    changed: run `uv run python -m ddflow.views.knob_table docs/guide/configuration.md` and commit."""
     readme = _readme()
     assert readme.count(f"<!-- ddflow:begin {KT.REGION} sha=") == 1
     assert readme.count(KT.END) == 1
     assert not KT.hand_edited(readme)
     assert KT.replace(readme, KT.render()) == readme, (
-        "README.md's knob table is stale: `uv run python -m ddflow.views.knob_table README.md`"
+        "the guide's knob table is stale: `uv run python -m ddflow.views.knob_table docs/guide/configuration.md`"
     )
 
 
