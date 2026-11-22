@@ -3725,7 +3725,12 @@
    "restored",
    "reopened",
    "runs",
-   "open_proposals"
+   "open_proposals",
+   "dir",
+   "domains",
+   "files",
+   "queue_digest",
+   "limits"
   ],
   "output_schema": {
    "type": "object",
@@ -3762,6 +3767,11 @@
     "reopened": {},
     "runs": {},
     "open_proposals": {},
+    "dir": {},
+    "domains": {},
+    "files": {},
+    "queue_digest": {},
+    "limits": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
