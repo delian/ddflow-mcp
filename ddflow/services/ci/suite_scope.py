@@ -14,7 +14,10 @@ owner vanished without killing it. A systemd scope fixes both:
 
 The knob `[ci].suite_scope` picks: ``auto`` takes systemd where it works and the watcher
 otherwise; ``required`` runs ONLY in a scope and reports unavailable where systemd cannot;
-``off`` is the watcher alone. The unit name is recorded in the gate evidence, and `doctor`
+``off`` is the watcher alone. The unit name is ``ddflow-ci-<owner>-<pid>-<token>``: the owner
+label (a ci owner reads ``HEAD of /tmp/x (pid N)``) is cleaned to ``[A-Za-z0-9_.-]`` and cut to
+``STEM_MAX`` characters by the one cleaner the lane job units share, and the token is fresh for
+every name (Bc0133ca85e). The unit name is recorded in the gate evidence, and `doctor`
 names a scope that outlived its run (``systemctl --user stop`` is the operator's call, never
 done for them). The wrapper hands the run's whole line to ``sh -c`` inside ``systemd-run``, so
 the scope's cap covers the hooks and the test stage alike; ``run_shell`` still leads a session
@@ -23,6 +26,7 @@ and keeps its owner watch as the outer guard (the scope is the inner, cgroup-lev
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Any
 
@@ -34,6 +38,43 @@ from ...config_sections.ci import CI_SUITE_SCOPES
 SYSTEMD_RUN = "systemd-run"
 #: The RuntimeMax property name: a wall-clock cap the whole scope must obey.
 RUNTIME_MAX = "RuntimeMaxSec"
+#: Every ci suite scope's name starts so; `systemctl --user list-units 'ddflow-ci-*'` finds them.
+PREFIX = "ddflow-ci-"
+#: The owner part of a unit name is cut so the whole name stays well under systemd's 255
+#: characters with its `.scope` (a protocol limit, not a tunable).
+STEM_MAX = 80
+_SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+#: Distinct tokens tried before every candidate name proves taken (one random token is enough; a
+#: second try covers the collision, the third is the bound). Shared with the lane job units
+#: (`services/lanes/unit.py`), which use the same helpers below.
+TRIES = 3
+
+
+def token() -> str:
+    """A fresh random suffix: every scope of every stage of every run gets its own."""
+    return secrets.token_hex(3)
+
+
+def clean(text: str) -> str:
+    """`text` restricted to what a systemd unit name may safely carry: every run of other
+    characters (a space, a slash, a parenthesis: the ci owner label is `HEAD of /tmp/x (pid N)`)
+    becomes one `-`, and the ends lose `-` and `.` (Bc0133ca85e)."""
+    return _SAFE.sub("-", text).strip("-.")
+
+
+def loaded(name: str) -> bool:
+    """Is a scope of this name already known to the user manager (running, or a failed one that
+    was never collected)? `systemctl --user show` answers `LoadState=not-found` for a free name;
+    a host where it cannot run says nothing, and the name is taken as free (`systemd-run` itself
+    still refuses a duplicate)."""
+    try:
+        out = _proc.capture(
+            ["systemctl", "--user", "show", "-p", "LoadState", "--value", f"{name}.scope"],
+            timeout=_proc.TIMEOUTS["probe"],
+        )
+    except (OSError, _proc.SubprocessError):
+        return False
+    return out.ran and out.returncode == 0 and out.stdout.strip() not in ("", "not-found")
 
 
 def systemd_available() -> bool:
@@ -63,8 +104,14 @@ def systemd_available() -> bool:
 
 
 def unit(owner: str, pid: int | None = None) -> str:
-    """The transient scope unit name the run records and `systemctl` addresses."""
-    return f"ddflow-ci-{owner}-{_proc.current_pid() if pid is None else pid}-{secrets.token_hex(3)}"
+    """The transient scope unit name the run records and `systemctl` addresses:
+    `ddflow-ci-<owner>-<pid>-<token>`, the owner cleaned (`clean`) and bounded, the token fresh
+    on every call (Bc0133ca85e)."""
+    stem = clean(owner)[:STEM_MAX].rstrip("-.")
+    return (
+        f"{PREFIX}{stem + '-' if stem else ''}{_proc.current_pid() if pid is None else pid}"
+        f"-{token()}"
+    )
 
 
 class ScopePlan:

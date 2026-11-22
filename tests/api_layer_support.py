@@ -326,6 +326,10 @@ WRITES_NOT_COMPARABLE = {
     # tests/test_mcp_lifecycle.py instead. (B-mcp-server-lifecycle)
     "ddflow_restart",
     "ddflow_kill",
+    # Creates the durable work directory on first use (`created` is True once, then False), so
+    # the second surface's body differs by construction; the list form answers 'nothing' with a
+    # refusal block on MCP only. Pinned by tests/test_workdir_durable.py. (B733a792c10)
+    "ddflow_work_path",
 }
 
 

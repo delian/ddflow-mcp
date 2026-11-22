@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import signal
-import stat
 import sys
 import time
 from pathlib import Path
@@ -25,55 +24,13 @@ from ddflow.config import Config
 from ddflow.core.model import Job
 from ddflow.services import jobs as J
 from ddflow.services.lanes import unit as U
-
-# The fake: logs its argv (one line per call) to $FAKE_SD_LOG, refuses a unit named in
-# $FAKE_SD_TAKEN with systemd's own message, and otherwise execs the command after `--`, like the
-# real `systemd-run --scope` (same pid, command runs in the caller's environment).
-_FAKE_RUN = """#!/bin/sh
-echo "$*" >> "$FAKE_SD_LOG"
-unit=
-for a in "$@"; do
-  case "$a" in
-    --unit=*) unit=${a#--unit=} ;;
-    --) shift; break ;;
-  esac
-  shift
-done
-if [ -n "$unit" ] && grep -qx "$unit" "$FAKE_SD_TAKEN" 2>/dev/null; then
-  echo "Failed to start transient scope unit: Unit $unit.scope was already loaded or has a fragment file." >&2
-  exit 1
-fi
-exec "$@"
-"""
-
-_FAKE_CTL = """#!/bin/sh
-echo "systemctl $*" >> "$FAKE_SD_LOG"
-last=
-for a in "$@"; do last=$a; done
-unit=${last%.scope}
-if grep -qx "$unit" "$FAKE_SD_TAKEN" 2>/dev/null; then echo loaded; else echo not-found; fi
-"""
-
-
-def _exe(path: Path, text: str) -> None:
-    path.write_text(text, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+from tests import fake_systemd_support as FS
 
 
 @pytest.fixture
 def fake_systemd(tmp_path, monkeypatch):
     """A PATH whose `systemd-run` and `systemctl` are the fakes; returns (log file, taken file)."""
-    bindir = tmp_path / "fakebin"
-    bindir.mkdir()
-    _exe(bindir / "systemd-run", _FAKE_RUN)
-    _exe(bindir / "systemctl", _FAKE_CTL)
-    log, taken = tmp_path / "sd.log", tmp_path / "sd.taken"
-    log.write_text("", encoding="utf-8")
-    taken.write_text("", encoding="utf-8")
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_SD_LOG", str(log))
-    monkeypatch.setenv("FAKE_SD_TAKEN", str(taken))
-    return log, taken
+    return FS.install(tmp_path, monkeypatch)
 
 
 @pytest.fixture
