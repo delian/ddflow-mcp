@@ -94,6 +94,14 @@ def _no_real_job_units(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[health].host_checks`` (default on) makes `ddflow doctor` read the HOST's systemd user
+    manager and units; the suite's doctor tests must not depend on the machine they run on, and
+    `run_cli` subprocesses inherit this. tests/test_doctor_host.py turns it on with fakes."""
+    monkeypatch.setenv("DDFLOW_HEALTH_HOST_CHECKS", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_wave_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[waves].auto_stamp`` (default on) tags every open task with ``wave:N`` after a command
     that changed the graph; the many tests that read an item's ``tags`` back would each see
