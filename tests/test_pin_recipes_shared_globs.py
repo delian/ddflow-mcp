@@ -42,3 +42,17 @@ def test_every_standing_pin_recipe_is_covered_by_shared_globs():
             ".ddflow/config.toml: the standing pins_regenerate rule refuses it"
         )
         assert PO._generated_recipe(None, name, cfg), name
+
+
+def test_every_pins_toml_recipe_is_covered_by_shared_globs():
+    """GM-pin-recipes-shared-globs: not only the standing list: EVERY recipe in .ddflow/pins.toml
+    (loop-transcript, knowledge-pin were outside), so no generated file sits outside the globs."""
+    cfg = _committed_cfg()
+    recipes = PN.load_recipes(ROOT, cfg)
+    assert recipes, "no recipes in .ddflow/pins.toml"
+    for recipe in recipes:
+        outside = [f for f in recipe.files if not is_shared(f, cfg.lease.shared_globs)]
+        assert not outside, (
+            f"recipe {recipe.name!r} writes {outside}, outside [lease].shared_globs in "
+            ".ddflow/config.toml"
+        )
