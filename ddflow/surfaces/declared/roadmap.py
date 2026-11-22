@@ -201,6 +201,11 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="check: the findings file (JSON; `lint --json` output qualifies); apply: the proposal id; rollback: the run id",
             ),
             Param(
+                "phase",
+                cli_only=True,
+                cli_help="full, prepare: review only this phase's tasks (a phase review; collect records phase_review:<phase>)",
+            ),
+            Param(
                 "dry_run",
                 type="boolean",
                 cli_only=True,
@@ -231,6 +236,7 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt={
             "--dry-run": "MCP asks for the dry run with op=plan (a flag would cost a property in tools/list)",
             "--approval": "the view family's own `approval` argument carries it",
+            "--phase": "the view family's own `phase` argument carries it",
             "--yes": "a person's consent at a terminal; an agent spends an approval instead",
             "--reason": "a person's consent at a terminal; an agent spends an approval instead",
         },

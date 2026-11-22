@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "lesson-empty-rule-snippet"
+why = "A lesson with an empty `rule` showed only its title in the brief, so 17 of 132 lessons could not drive anything (bug B69a9a4d431)."
+effect = "The session brief and the launch brief show a bounded `why: ... how: ...` snippet (cut at [lessons].snippet_chars) when the rule is empty, and `ddflow lesson add` without --rule records the lesson and prints a NOTE."
+impact = "additive"

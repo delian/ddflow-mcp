@@ -260,6 +260,7 @@ def test_the_registry_runs_the_builtins_in_the_order_cadence_always_listed_them(
         "unproven",
         "health",
         "roadmap",
+        "phase_review",
     ]
 
 

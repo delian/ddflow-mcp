@@ -85,12 +85,15 @@ def open_tasks_by_phase(snap: Snap) -> dict[str, list[str]]:
     return {p: ids for p, ids in by.items() if ids}
 
 
-def split_tasks(snap: Snap, *, by: str, per_domain: int) -> list[Domain]:
+def split_tasks(snap: Snap, *, by: str, per_domain: int, phase: str = "") -> list[Domain]:
     """The slices of the open tasks. ``by`` is ``phase`` (consecutive phases are packed together
     until a slice would pass ``per_domain`` tasks; a bigger phase is cut into chunks) or ``all``
-    (every open task in id order, cut into chunks of ``per_domain``)."""
+    (every open task in id order, cut into chunks of ``per_domain``). ``phase`` names ONE phase: only
+    its tasks are sliced (a phase review), chunked at ``per_domain``."""
     groups = open_tasks_by_phase(snap)
-    if by == "all":
+    if phase:
+        groups = {phase: groups.get(phase, [])} if groups.get(phase) else {}
+    if by == "all" and not phase:
         everything = [t for ids in groups.values() for t in ids]
         pieces = [([], c) for c in _chunks(sorted(everything), per_domain)]
         domains = [
@@ -288,10 +291,17 @@ SCOPE_TEXT = {
 
 
 def manifest_doc(
-    run: str, *, by: str, digest: str, domains: Sequence[Domain], limits: Mapping[str, Any]
+    run: str,
+    *,
+    by: str,
+    digest: str,
+    domains: Sequence[Domain],
+    limits: Mapping[str, Any],
+    phase: str = "",
 ) -> dict[str, Any]:
     return {
         "run": run,
+        "phase": phase,
         "schema": "roadmap-review-run@1",
         "domain_by": by,
         "queue_digest": digest,
