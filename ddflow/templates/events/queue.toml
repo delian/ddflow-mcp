@@ -1,0 +1,31 @@
+# Event kinds owned by the merge queue (services/mergequeue_events.py, core/handlers/queue.py). One [[kind]] per kind.
+
+[[kind]]
+name = "queue.enqueued"
+doc = "An item entered the merge queue: the entry number, who queued it and whether the agent handed the item over."
+fields = { "seq" = ["int"], "agent" = ["str"], "released" = ["bool"] }
+lookup = { "seq" = "an entry number compared with the started and finished events", "agent" = "an agent id compared" }
+exempt = "a machine record of a queue entry: numbers, an agent id and a flag"
+
+[[kind]]
+name = "queue.started"
+doc = "The integrator took the entry: which attempt this is and how many seconds the entry waited in line."
+fields = { "seq" = ["int"], "agent" = ["str"], "attempt" = ["int"], "waited_s" = ["float", "int"] }
+lookup = { "seq" = "an entry number compared", "agent" = "an agent id compared" }
+exempt = "a machine record of a queue entry: numbers and an agent id"
+
+[[kind]]
+name = "queue.finished"
+doc = "The integrator landed the entry: the commit the base moved to, how long it took, and a note when the landing was not entirely clean."
+fields = { "seq" = ["int"], "agent" = ["str"], "reason" = ["str"], "sha" = ["str"], "took_s" = ["float", "int"] }
+text = ["reason"]
+lookup = { "seq" = "an entry number compared", "agent" = "an agent id compared", "sha" = "a commit sha" }
+exempt = "a machine record of a queue entry; the note repeats what the entry itself says"
+
+[[kind]]
+name = "queue.parked"
+doc = "The integrator could not land the entry and set it aside: why, and how long the attempt took; the next entry goes on."
+fields = { "seq" = ["int"], "agent" = ["str"], "reason" = ["str"], "sha" = ["str"], "took_s" = ["float", "int"] }
+text = ["reason"]
+lookup = { "seq" = "an entry number compared", "agent" = "an agent id compared", "sha" = "a commit sha" }
+exempt = "a machine record of a queue entry; the reason repeats what the entry itself says"

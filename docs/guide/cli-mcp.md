@@ -41,6 +41,18 @@ the escape hatch — recorded as a skip, never as a pass.
 `ddflow merge <id> --queue` is the same enqueue from the merge command: it puts the item in the queue
 instead of landing it, so the integrator lands it with the rest.
 
+**What a run and the queue record.** Every `ddflow ci run` records, beside its scope, the commit the
+base pointed at when it started (`base_sha`), the commit and the tree it tested (`tested_sha`,
+`tree`: the scratch merge of the branch with that base) and how much it took (`scope`: `full`,
+`selected` or `command`): in the result's `run`, in the `ci` gate's evidence as `ci_run`, and in the
+`ci.result` event of the after-merge check. A red whole-suite run can then be told from a moved base
+or a changed tree. The merge queue writes `queue.enqueued`, `queue.started`, `queue.finished` (landed;
+carries the commit) and `queue.parked` (carries the reason) events, subject the item, so queue use
+and wait are measurable from the log; `ddflow history --kind queue.finished` lists them. A bug the
+post-merge check files carries the item whose landing broke the base (`bug.found` `item`, from the
+`worktree.merged` range) and a bounded tail of the failing check. Old logs lack all of these and
+read as before. There is no knob: the records are additive.
+
 **Changelog line (optional).** `ddflow complete P1.T1 --changelog "Added: tax rounding"` (and
 `ddflow bug fixed B1 --regression-test ... --changelog "Security: ..."`, MCP `changelog` on
 `ddflow_complete` / `ddflow_bug_fixed`) records one line for the project's changelog on the

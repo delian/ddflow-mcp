@@ -186,8 +186,10 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
     base, refused = _merge_base(repo, cfg, base, cmd, sha)
     if refused is not None:
         return refused
+    start = W.rev(repo, base) if base else ""
+    facts = {"base_sha": start} if start else {}  # the base the run STARTED from (CL-run-events)
     with DU.capturing(repo, cfg, gate="ci"):  # SEG-durations-record: the stages' junit is folded in
-        return _settle(
+        res = _settle(
             cfg,
             repo,
             sha,
@@ -203,7 +205,37 @@ def run(  # noqa: PLR0913 -- one keyword per facet of a run, all keyword-only
             rates=rates,
             extra_env=extra_env,
             klass=klass,
+            facts=facts,
         )
+    res.run = facts
+    return res
+
+
+def _tested(tree: Path) -> dict[str, str]:
+    """The commit and the tree the checks run in: ``tested_sha`` and ``tree`` (empty when git
+    cannot say, never guessed)."""
+    out = W.git(tree, "rev-parse", "HEAD", "HEAD^{tree}")
+    names = ("tested_sha", "tree")
+    shas = out.out.split() if out.ok else []
+    return dict(zip(names, shas, strict=True)) if len(shas) == len(names) else {}
+
+
+def _noting(facts: dict, decide):
+    """``decide`` after noting which commit and tree the checks run in (CL-run-events)."""
+
+    def noting(tree):
+        facts.update(_tested(tree))
+        return decide(tree)
+
+    return noting
+
+
+def _run_scope(override: bool, planned) -> str:
+    """How much the run took: ``command`` (a named command), ``selected`` (an item's tests) or
+    ``full`` (the project's whole command)."""
+    if override:
+        return "command"
+    return "selected" if planned is not None and planned.scope == "selected" else "full"
 
 
 def _busy_result(cmd: str, sha: str, busy) -> Result:
@@ -263,6 +295,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     rates,
     extra_env=None,
     klass=None,
+    facts=None,
 ) -> Result:
     """Once ``sha`` and ``base`` are resolved: plan the scope, decide the host suite slot, merge
     the tree when the checks RUN -- under the slot for a full-suite run, so a base that moved
@@ -282,7 +315,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     }
 
     def plan(tree):
-        return _plan(
+        planned = _plan(
             cfg,
             repo,
             cmd,
@@ -294,6 +327,8 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             override=override,
             for_item=for_item,
         )
+        facts["scope"] = _run_scope(override, planned[1])
+        return planned
 
     def merged(tree):
         if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
@@ -337,12 +372,14 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     # full-suite run has no scope to plan and merges afresh INSIDE the slot, so its conflict (if
     # any) is decided there, not before the wait; a named command merges once and takes no slot.
     if for_item and not override:
-        if (settled := _merged_once(repo, cfg, sha, base, cmd, scoped_run)) is not None:
+        if (
+            settled := _merged_once(repo, cfg, sha, base, cmd, _noting(facts, scoped_run))
+        ) is not None:
             return settled
     elif override:
-        return _merged_once(repo, cfg, sha, base, cmd, override_run)
+        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, override_run))
     elif not _needs_suite_slot(cfg, cmd, None, rates):
-        return _merged_once(repo, cfg, sha, base, cmd, terse_run)
+        return _merged_once(repo, cfg, sha, base, cmd, _noting(facts, terse_run))
 
     try:
         p, out_prefix, waited, cmd, scope, elapsed = _run_under_slot(
@@ -355,7 +392,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             budget,
             tick,
             used,
-            plan=merged,
+            plan=_noting(facts, merged),
             env_extra=env_extra,
             klass=klass,
             suite_scope="ci:selected" if for_item and not full else "ci:full",
