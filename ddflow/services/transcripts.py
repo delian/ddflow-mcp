@@ -68,21 +68,30 @@ def _identity(lane: str) -> list[re.Pattern[str]]:
     ]
 
 
+def _trim_escape(text: str) -> str:
+    """``text`` without an escape cut in half at the read bound: a lone trailing backslash or a
+    ``\\u`` with fewer than four hex digits. A genuinely invalid escape is left to fail."""
+    m = re.search(r"(\\+)u[0-9a-fA-F]{0,3}$", text)
+    if m and len(m.group(1)) % 2 == 1:
+        return text[: m.end(1) - 1]
+    tail = re.search(r"\\+$", text)
+    if tail and len(tail.group(0)) % 2 == 1:
+        return text[:-1]
+    return text
+
+
 def _string_at(text: str) -> tuple[str, bool] | None:
     """The JSON string that starts at ``text[0] == '"'`` and whether it was complete; a string cut
-    by the read bound yields its decodable prefix."""
-    dec = json.JSONDecoder()
+    by the read bound yields its true prefix (never an invented character); a corrupt one, None."""
     try:
-        value, _end = dec.raw_decode(text)
+        value, _end = json.JSONDecoder().raw_decode(text)
         return str(value), True
     except ValueError:
         pass
-    for drop in range(0, 13):  # an escape cut in half at the bound: drop what is not decodable
-        try:
-            return str(json.loads(text[: len(text) - drop] + '"')), False
-        except ValueError:
-            continue
-    return None
+    try:
+        return str(json.loads(_trim_escape(text) + '"')), False
+    except ValueError:
+        return None
 
 
 def _joined(content: object) -> str:
@@ -123,14 +132,13 @@ def first_user_record(path: Path, limit: int) -> tuple[str, str, bool] | None:
     when the record was longer than ``limit`` and only its prefix is returned."""
     try:
         with path.open("rb") as fh:
-            raw = fh.read(max(1, limit))
+            raw = fh.read(max(1, limit) + 1)  # one byte past the bound tells "ends exactly here"
     except OSError:
         return None
     line, nl, _rest = raw.partition(b"\n")
-    text = line.decode("utf-8", errors="replace")
-    if nl or len(raw) < limit:  # the record ends inside what was read
-        return _whole(text)
-    got = _partial(text)  # cut by the bound
+    if nl or len(raw) <= limit:  # the record ends inside the bound
+        return _whole(line.decode("utf-8", errors="replace"))
+    got = _partial(line[:limit].decode("utf-8", errors="replace"))  # cut by the bound
     return (got[0], "", False) if got and got[0] else None
 
 
