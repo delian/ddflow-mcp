@@ -44,6 +44,7 @@ from . import gates as G
 from . import jobs as JOBS
 from . import leasebreak as LB
 from . import leases as L
+from . import recovery_boot as RB
 from . import waiting as WT
 from .gates import running
 from .schedule import last_run_epoch
@@ -119,7 +120,7 @@ def modes(cfg, override: str = "") -> dict[str, str]:
     # `propose`: a global `--mode apply` still only REPORTS them; `recover` performs the
     # SAFE_AUTO half, never the health pass.
     out = {}
-    detectors = {H.LAPSED_ALIVE, H.READY_TO_LAND, H.MERGE_INTERRUPTED}
+    detectors = {H.LAPSED_ALIVE, H.READY_TO_LAND, H.MERGE_INTERRUPTED, H.RESTARTED}
     for k in H.KINDS:
         m = own.get(k, "inherit")
         if m == "inherit":
@@ -215,6 +216,7 @@ def _lane(it, st, cfg, repo, now, hint, rec, act, alive, clone) -> H.Lane:
             lz.renewed_at,
             lapsed_alive=ok is True,
             live_pids=tuple(found) if ok else (),
+            expires_at=lz.renewed_at + lz.ttl_s,
         )
     # a job in flight is progress (until it outlives its budget: that is a RUNAWAY)
     at = hint if hint >= now else max(lz.acquired_at, act(lz), hint)
@@ -226,8 +228,9 @@ def _lane(it, st, cfg, repo, now, hint, rec, act, alive, clone) -> H.Lane:
         work = _work(it, lz, repo, cfg)
     pids = tuple(found) if gone else ()
     return H.Lane(
-        i, lz.holder, True, at, work, recorded, lz.worktree, lz.renewed_at, gone, pids, asked
-    )
+        i, lz.holder, True, at, work, recorded, lz.worktree, lz.renewed_at, gone, pids, asked,
+        expires_at=lz.renewed_at + lz.ttl_s,
+    )  # fmt: skip
 
 
 def _expired(log, st, cfg, repo, now, recoveries) -> dict[str, Any]:
@@ -462,6 +465,7 @@ def inspect(
         _runs(repo, st),
         _readies(repo, st, cfg, now, alive),
         _merges(repo, st, cfg, now, alive),
+        restart=RB.fact(repo, cfg, now, events, holders=[ln.holder for ln in lanes]),
     )
     found += _loop_runaways(events, st, cfg)
     return list({f.key: f for f in found}.values())

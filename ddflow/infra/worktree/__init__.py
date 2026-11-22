@@ -104,6 +104,8 @@ _SUBMODULE_OF = {
     "boot_id": "_boot",
     "boot_marker": "_boot",
     "observe_boot": "_boot",
+    "restart_record": "_boot",
+    "boot_time": "_boot",
     "stored_boot": "_boot",
     # _create
     "create": "_create",

@@ -298,6 +298,14 @@ research outputs there (and the conclusions in ddflow records). `spawn --run` wr
 there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
 (WORK_ONLY_IN_TMP).
 
+**After a restart** (RS-restart-finding). When the machine's boot id changes, `ddflow health` (and the
+brief) shows ONE `restarted` finding in place of ten IDLE/ORPHAN_WAIT alarms: when it was seen, the
+lanes whose lease predates the boot (they died with it) with the time each lease has left, the
+recorded `/tmp` briefs that vanished, and the next call: `ddflow handoff`. CRASHED is not folded: recovery
+still needs it. It lasts `[restart] window_s` and names at most `[restart] lanes_max` rows;
+`.ddflow/local/restart.json` keeps the previous and the current boot id (the boot marker alone holds
+only the current one). Advice only: it starts and stops nothing.
+
 **Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
 filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
 back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks
