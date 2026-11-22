@@ -3188,7 +3188,7 @@
 # ---
 # name: test_help[ddflow roadmap review]
   '''
-  usage: ddflow roadmap review [-h] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}] [id]
+  usage: ddflow roadmap review [-h] [--phase PHASE] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}] [id]
   
   positional arguments:
     {lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}
@@ -3204,6 +3204,8 @@
   
   options:
     -h, --help            show this help message and exit
+    --phase PHASE         full, prepare: review only this phase's tasks (a phase review; collect
+                          records phase_review:<phase>)
     --dry-run             run, apply, rollback: show what would change and change nothing
     --approval APPROVAL   apply: the operator's approval id (`--approval request` files one)
     --yes                 apply: a person's consent (with --reason)

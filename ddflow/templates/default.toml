@@ -840,6 +840,9 @@ reviews_dir = ".ddflow/local/reviews"
 reviewer_launch = ""
 max_reviewers = 40
 reviewer_timeout_s = 3600
+phase_review_every_days = 7.0
+phase_review_on_start = true
+phase_review_max_due = 10
 
 [roles]
 budget_tokens = 600
