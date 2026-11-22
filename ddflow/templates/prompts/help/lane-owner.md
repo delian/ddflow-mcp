@@ -14,7 +14,8 @@ lanes it still manages from the orphans a dead one left. Read-only unless you ad
 An owner is dead when its boot id changed or, on this host, its pid is gone or re-used (no heartbeat
 to wait out). One that cannot be checked from here is an orphan only past `[lane_owner] ttl_s` and
 needs `--epoch` to be taken. A live owner is not taken, unless it is stalled (silent past the ttl) and
-you pass its epoch: the new epoch then fences it. Nothing is ever signalled.
+you pass its epoch: the new epoch then fences it. `adopt` never stops or signals a process: a stalled owner
+is fenced, not killed.
 MCP: `ddflow_lanes view=owners`, `view=adopt lane= epoch=` (or `ddflow_view action=lanes`).
 
 Ask your agent, in plain words:

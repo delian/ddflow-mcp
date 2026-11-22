@@ -471,7 +471,9 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     cur = _last_of_top(recs)
     if _same(cur, here):
         return ""
-    old = [r for r in recs if r.epoch < cur.epoch and _same(r, here)]
+    # an owner at an older epoch, or at the SAME epoch when two clones both adopted and their logs
+    # merged: the later record is the owner, the other is fenced from then on
+    old = [r for r in recs if r is not cur and r.epoch <= cur.epoch and _same(r, here)]
     if not old:
         return ""
     return (

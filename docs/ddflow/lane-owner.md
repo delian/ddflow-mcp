@@ -47,14 +47,15 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
 - A dead owner is taken at once; without `--epoch` the swap is on the epoch read now.
 - An owner that cannot be checked from here is taken only when its heartbeat is stale AND you
   pass its epoch (you looked).
-- A live owner is not an orphan and is not taken, and ddflow never signals a process it did not
-  start. The one exception is a stalled owner (a paused or hung process, the case fencing exists
+- A live owner is not an orphan and is not taken, and adopt never signals or stops a process (a
+  harness session is the coordinator itself; stopping it is the operator's act). The one exception is a stalled owner (a paused or hung process, the case fencing exists
   for): alive but with no sign of life for `[lane_owner] ttl_s`, it is taken when you pass its
   epoch, and the new epoch fences it if it ever wakes. A lane with no owner on record that holds a live lease needs `--epoch 0`.
 
 The swap is atomic within one clone's log (the append lock). Two clones that adopt the same lane
-before they see each other's events both write epoch N+1; the merged log then shows two owners at
-one epoch and the later record wins, so adopt from ONE control clone (the primary checkout).
+before they see each other's events both write epoch N+1; once the logs merge the later record is
+the owner and the other session is fenced from then on, but until they merge both may have acted,
+so adopt from ONE control clone (the primary checkout).
 
 ## Fencing
 

@@ -65,7 +65,10 @@ def hostname() -> str:
 def proc_start(pid: int) -> str:
     """The start time (clock ticks since boot, field 22 of /proc/<pid>/stat) of ``pid``, '' if it
     cannot be read: with the pid it identifies one process life."""
-    got = _stat(int(pid)) if int(pid) > 0 else None
+    try:
+        got = _stat(int(pid)) if int(pid) > 0 else None
+    except (TypeError, ValueError):
+        return ""
     return got[2] if got else ""
 
 

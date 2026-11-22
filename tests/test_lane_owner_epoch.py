@@ -231,6 +231,23 @@ def test_a_stale_owner_is_fenced_after_the_adoption(log, cfg, sleeper):
     assert OW.fenced(log.read_all(), cfg, LANE, sleeper("s-stranger")) == ""  # never an owner
 
 
+def test_when_two_clones_both_adopted_the_loser_is_fenced_once_the_logs_merge(log, cfg, sleeper):
+    OW.record_claim(log, cfg, LANE, _dead())
+    a, b = _me(), sleeper("s-b")
+    # both wrote epoch 2 without seeing each other (two clones), then the logs merged
+    for who in (a, b):
+        log.append(OW.KIND, LANE, OW._data(LANE, who, 2, "adopt", None))
+    events = log.read_all()
+    winner = OW.latest(events)[LANE].session
+    loser = b if winner == a.session else a
+    assert OW.fenced(events, cfg, LANE, loser) != ""
+    assert OW.fenced(events, cfg, LANE, a if loser is b else b) == ""
+
+
+def test_proc_start_of_garbage_is_empty_not_an_error():
+    assert PO.proc_start("garbage") == "" and PO.proc_start(None) == ""  # type: ignore[arg-type]
+
+
 def test_the_same_session_resumed_is_not_fenced_by_its_own_older_record(log, cfg):
     old = replace(_me(), session="s-me", boot_id="boot-before-the-restart")
     OW.record_claim(log, cfg, LANE, old)
