@@ -103,9 +103,24 @@ def _partial(line: str) -> tuple[str, bool] | None:
     return _string_at(line[m.end() - 1 :])
 
 
+def _whole(text: str) -> tuple[str, str, bool] | None:
+    """(prompt, timestamp, True) of one complete record line; None when it is not a user record
+    with text, or does not parse (a corrupt file)."""
+    try:
+        rec = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(rec, dict) or rec.get("type") != "user":
+        return None
+    msg = rec.get("message")
+    body = _joined(msg.get("content") if isinstance(msg, dict) else None)
+    return (body, str(rec.get("timestamp") or ""), True) if body else None
+
+
 def first_user_record(path: Path, limit: int) -> tuple[str, str, bool] | None:
     """(text, timestamp, whole) of the file's FIRST record when it is a user record; None when the
-    file is unreadable, empty, corrupt or its first record is something else."""
+    file is unreadable, empty, corrupt or its first record is something else. ``whole`` is False
+    when the record was longer than ``limit`` and only its prefix is returned."""
     try:
         with path.open("rb") as fh:
             raw = fh.read(max(1, limit))
@@ -113,24 +128,8 @@ def first_user_record(path: Path, limit: int) -> tuple[str, str, bool] | None:
         return None
     line, nl, _rest = raw.partition(b"\n")
     text = line.decode("utf-8", errors="replace")
-    if nl:  # a whole line: it must parse, or the file is corrupt
-        try:
-            rec = json.loads(text)
-        except ValueError:
-            return None
-        if not isinstance(rec, dict) or rec.get("type") != "user":
-            return None
-        msg = rec.get("message")
-        body = _joined(msg.get("content") if isinstance(msg, dict) else None)
-        return (body, str(rec.get("timestamp") or ""), True) if body else None
-    if len(raw) < limit:  # the whole file is one record without a newline
-        try:
-            rec = json.loads(text)
-        except ValueError:
-            return None
-        msg = rec.get("message") if isinstance(rec, dict) and rec.get("type") == "user" else None
-        body = _joined(msg.get("content") if isinstance(msg, dict) else None)
-        return (body, str(rec.get("timestamp") or ""), True) if body else None
+    if nl or len(raw) < limit:  # the record ends inside what was read
+        return _whole(text)
     got = _partial(text)  # cut by the bound
     return (got[0], "", False) if got and got[0] else None
 
