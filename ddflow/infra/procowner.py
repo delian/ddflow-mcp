@@ -18,6 +18,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from .harness_identity import _stat
+
 _BOOT_ID = "/proc/sys/kernel/random/boot_id"
 #: The variables a Claude Code process exports to everything it starts: its pid and session id.
 _ENV_PID = "CLAUDE_PID"
@@ -63,11 +65,8 @@ def hostname() -> str:
 def proc_start(pid: int) -> str:
     """The start time (clock ticks since boot, field 22 of /proc/<pid>/stat) of ``pid``, '' if it
     cannot be read: with the pid it identifies one process life."""
-    try:
-        raw = Path(f"/proc/{int(pid)}/stat").read_bytes().decode("utf-8", "replace")
-        return raw[raw.rfind(")") + 1 :].split()[19]
-    except (OSError, ValueError, IndexError):
-        return ""
+    got = _stat(int(pid)) if int(pid) > 0 else None
+    return got[2] if got else ""
 
 
 def _zombie(pid: int) -> bool:
@@ -80,11 +79,8 @@ def _zombie(pid: int) -> bool:
 
 
 def _ppid(pid: int) -> int:
-    try:
-        raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
-        return int(raw[raw.rfind(")") + 1 :].split()[1])
-    except (OSError, ValueError, IndexError):
-        return 0
+    got = _stat(pid)
+    return got[1] if got else 0
 
 
 def _here(session: str, pid: int, start: str) -> Instance:
