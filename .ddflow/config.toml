@@ -42,6 +42,8 @@ shared_globs = [
   "tests/guard_baselines/**",
   "tests/golden/json/result_schemas.json",
   "tests/test_uc_surf_setup_ops_transcript.json",
+  "tests/test_uc_surf_loop_transcript.json",
+  "tests/data/uc_surf_knowledge_pin.json",
   "ddflow/templates/default.toml",
   "ddflow/templates/default.d/**",
 ]
