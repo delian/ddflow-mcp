@@ -3275,6 +3275,65 @@
   },
   "array_schema": null
  },
+ "ddflow_main": {
+  "command": "main",
+  "schema": "main@1",
+  "shape": "object",
+  "payload": [
+   "state",
+   "head",
+   "verified",
+   "evidence",
+   "record",
+   "behind",
+   "reference",
+   "new",
+   "known_red",
+   "checks",
+   "bugs",
+   "fix_tasks",
+   "owner",
+   "suspects",
+   "since",
+   "why",
+   "line",
+   "filed"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "main@1"
+    },
+    "state": {},
+    "head": {},
+    "verified": {},
+    "evidence": {},
+    "record": {},
+    "behind": {},
+    "reference": {},
+    "new": {},
+    "known_red": {},
+    "checks": {},
+    "bugs": {},
+    "fix_tasks": {},
+    "owner": {},
+    "suspects": {},
+    "since": {},
+    "why": {},
+    "line": {},
+    "filed": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_restart": {
   "command": "restart",
   "schema": "restart@1",

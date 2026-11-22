@@ -90,7 +90,9 @@ def _main_red_block(repo: Path, st, cfg) -> str:
     if not state.red:
         return ""
     held = (
-        f" Merges that do not fix it are held ([merge].when_main_red = {cfg.merge.when_main_red})."
+        " Merges that do not fix it are held ([merge].when_main_red = hold)."
+        if cfg.merge.when_main_red == "hold"
+        else f" Merges still land, with a warning ([merge].when_main_red = {cfg.merge.when_main_red})."
     )
     return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"
 

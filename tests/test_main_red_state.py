@@ -336,3 +336,12 @@ def test_merge_of_an_unrelated_item_is_held_while_main_is_red(repo: Path) -> Non
     run_cli(repo, "config", "merge.when_main_red", "warn")
     code, out, err = run_cli(repo, "merge", "T5")
     assert "landing T5 anyway" in out + err and "cannot merge T5: main is RED" not in out + err
+
+
+def test_the_brief_says_merges_are_held_only_when_the_knob_holds_them(repo: Path) -> None:
+    _red_repo(repo)
+    _code, held, _ = run_cli(repo, "brief")
+    assert "Main is red" in held and "are held" in held
+    run_cli(repo, "config", "merge.when_main_red", "warn")
+    _code, warned, _ = run_cli(repo, "brief")
+    assert "Main is red" in warned and "are held" not in warned and "with a warning" in warned
