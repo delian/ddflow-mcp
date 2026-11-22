@@ -974,6 +974,14 @@
           How many mid-work lesson re-scorings one item may cause before it goes
           quiet. 0 is no cap. A small number keeps the reminder occasional rather than
           a nag; the interval `recall_recheck_s` still bounds how fast it can run.
+      cadence.recall_recheck_floor = 0.2   [default]
+          Cosine similarity (0-1) a lesson must reach against the held item to be re-
+          surfaced mid-work (`recall_recheck_s`). Its own floor, not
+          `[dedupe].show_floor`: that is the score of a likely DUPLICATE (0.35), and
+          related text scores far lower. Tuned on 40 recent tasks against the 139 live
+          lessons: the best match per task had median 0.16 and maximum 0.44; at 0.20
+          sixteen tasks got a lesson and the ones read were on topic, at 0.15 the
+          matches were already noise. Lower it to hear more, raise it to hear less.
       cadence.unproven_since = '2026-10-20'   [default]
           Phases created on or after this date (YYYY-MM-DD) that have had zero
           completions in `unproven_window_days` are listed by `ddflow cadence` as

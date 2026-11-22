@@ -211,6 +211,15 @@ def int_between(lo: int, hi: int) -> Callable[[Any], str]:
     )
 
 
+def float_between(lo: float, hi: float) -> Callable[[Any], str]:
+    """The `check=` of a number knob (an int is fine, as TOML `1` is) from ``lo`` to ``hi``."""
+    return lambda v: (
+        ""
+        if isinstance(v, int | float) and not isinstance(v, bool) and lo <= v <= hi
+        else f"must be a number from {lo:g} to {hi:g}"
+    )
+
+
 def declared_tables() -> tuple[
     dict[str, tuple[str, ...]],
     dict[str, tuple[str, str]],
