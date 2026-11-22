@@ -43,7 +43,7 @@ def _kinds(text: str) -> tuple[str, ...]:
 def _bad_args(args: Mapping[str, Any]) -> str:
     """Why an argument cannot be honoured ("" when all can): a size cap too small to hold even the
     header is refused, not raised to a floor the caller did not ask for."""
-    for name, floor in (("tail", 0), ("since", 0), ("max_tokens", MIN_TOKENS)):
+    for name, floor in (("tail", 1), ("since", 0), ("max_tokens", MIN_TOKENS)):
         got = args.get(name)
         if got is not None and int(got) < floor:
             return f"{name} must be at least {floor}"

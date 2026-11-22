@@ -164,14 +164,14 @@ def anchor_text(lane: str, seq: int, h: str, ts: float = 0.0) -> str:
     return f"lane={lane} seq={seq} h={h}" + (f" ts={ts:.3f}" if ts else "")
 
 
-def owner_of(repo: Path, cfg: Config, lane: str) -> tuple[str, int, list[Event]]:
-    """(session, epoch, events): the lane's current owner record and the log it came from,
-    ("", 0, []) when the log cannot be read."""
+def owner_of(repo: Path, cfg: Config, lane: str) -> tuple[str, int, list[Event]] | None:
+    """(session, epoch, events): the lane's current owner record and the log it came from
+    (("", 0, events) for a lane with no owner record); None when the event log cannot be read."""
     try:
         events = EventLog(repo, "lane-io", log_cfg=cfg.log).read_all()
         rec = OW.latest(events).get(lane)
     except (OSError, ValueError):
-        return "", 0, []
+        return None
     return (rec.session, rec.epoch, events) if rec is not None else ("", 0, events)
 
 
@@ -181,8 +181,10 @@ def for_launch(repo: Path, cfg: Config, lane: str) -> IO.Spec | IO.Refused | Non
     with the lane's current owner and epoch."""
     if not cfg.lane_io.enabled:
         return None
-    session, epoch, _events = owner_of(repo, cfg, lane)
-    return IO.spec_for(repo, cfg, lane, owner=session, epoch=epoch)
+    owner = owner_of(repo, cfg, lane)
+    if owner is None:  # not stamped with a guess: the fence needs the real owner and epoch
+        return IO.Refused("the event log could not be read, so the lane's owner and epoch are unknown")
+    return IO.spec_for(repo, cfg, lane, owner=owner[0], epoch=owner[1])
 
 
 def _head_block(lane: str, head: dict[str, Any] | None, cap: int) -> list[str]:

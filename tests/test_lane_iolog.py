@@ -515,3 +515,48 @@ def test_the_exit_frame_follows_the_last_line_the_lane_printed(tmp_path):
     assert got[-1]["kind"] == "exit"
     assert got[-2]["data"] == "the very last line"
     assert IO.verify(io_spec.dir).ok
+
+
+def test_overlapping_injected_secrets_are_replaced_longest_first(tmp_path):
+    long_one, short_one = "abcdef123456", "abcdef12"
+    log = opened(tmp_path, secrets=(short_one, long_one))  # the shorter one is a prefix, and first
+    log.frame("out", "stdout", f"value {long_one} end")
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "3456" not in raw and "abcdef" not in raw
+
+
+def test_the_cut_moves_until_no_secret_straddles_it(tmp_path):
+    a, b = "x" * 10, "y" * 95
+    log = opened(tmp_path, max_frame_chars=100, secrets=(a, b))
+    log.feed("out", "stdout", b + "." * (91 - len(b) + 0) + a + "z" * 40)
+    log.flush()
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "xxxx" not in raw and "yyyy" not in raw
+
+
+def test_an_empty_log_with_an_anchor_is_not_ok(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    (folder / "io.jsonl").write_text("")
+    got = IO.verify(folder, anchors={4: "0" * 32})
+    assert not got.ok and [p.kind for p in got.problems] == ["anchor_ahead"]
+    assert IO.verify(folder).ok
+
+
+def test_the_exit_frame_waits_for_the_readers_it_can_wait_for(tmp_path):
+    from types import SimpleNamespace
+
+    from ddflow.services import lane_headless as H
+
+    joined = []
+    log = opened(tmp_path)
+    run = SimpleNamespace(
+        iolog=log,
+        io_exit=False,
+        threads=[SimpleNamespace(join=lambda timeout=None: joined.append(timeout), is_alive=lambda: False)],
+    )
+    H._close_iolog(run, 0, "exited")
+    assert joined == [2]
+    assert [f["kind"] for f in lines(tmp_path / "work" / "lane-a" / "io.jsonl")] == ["exit"]

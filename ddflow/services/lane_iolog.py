@@ -161,8 +161,12 @@ class IoLog:
         self._size = fsio.fd_size(fd)
         self._lock = threading.RLock()
         self._pending: dict[tuple[str, str], str] = {}
+        # longest first: a shorter value that is a prefix of a longer one must not leave its tail
         self._secrets = tuple(
-            v for s in spec.secrets if len(s) >= _MIN_SECRET for v in _variants(s)
+            sorted(
+                {v for s in spec.secrets if len(s) >= _MIN_SECRET for v in _variants(s)},
+                key=lambda v: (-len(v), v),
+            )
         )
         self.closed = False
         self.failed = ""  #: why the log stopped (a write error): later frames are dropped, the lane goes on
@@ -245,10 +249,15 @@ class IoLog:
         gap = max(buf.rfind(" ", 0, cut), buf.rfind("\t", 0, cut))
         if gap > cut // 2:
             cut = gap + 1
-        for secret in self._secrets:
-            pos = buf.find(secret, max(0, cut - len(secret) + 1), cut + len(secret) - 1)
-            if 0 <= pos < cut < pos + len(secret):
-                cut = pos if pos > 0 else pos + len(secret)
+        for _ in range(len(self._secrets) + 1):  # until no secret straddles the cut
+            moved = False
+            for secret in self._secrets:
+                pos = buf.find(secret, max(0, cut - len(secret) + 1), cut + len(secret) - 1)
+                if 0 <= pos < cut < pos + len(secret):
+                    cut = pos if pos > 0 else pos + len(secret)
+                    moved = True
+            if not moved:
+                break
         return max(1, cut)
 
     def flush(self) -> None:
@@ -290,7 +299,7 @@ class IoLog:
         if now - self._anchored_at < self._anchor_every:
             return
         self._anchored_at = now
-        with contextlib.suppress(OSError, ValueError):  # the committed log is not this log's to break
+        with contextlib.suppress(Exception):  # the committed log is not this log's to break
             self._anchor(self._seq, self._prev)
 
     def _line(self, direction: str, kind: str, data: str, red: int, cut: int) -> tuple[bytes, int]:
@@ -561,7 +570,11 @@ class _Walk:
         """Compare the committed log's anchors with the walk. Not when the walk stopped early (the
         log's end was not reached, so "ahead" or "missing" would be a guess). An anchor older than the
         first kept frame was rotated away; one inside the kept range whose frame is absent is a splice."""
-        if self.stopped or not self.started:
+        if self.stopped:
+            return
+        if not self.started:  # no frame at all: every anchor points at frames the log no longer holds
+            for seq in sorted(self.want):
+                self.bad("anchor_ahead", seq, "the log holds no frame")
             return
         for seq, want in sorted(self.want.items()):
             if seq > self.last_seq:

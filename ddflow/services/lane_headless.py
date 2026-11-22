@@ -164,6 +164,8 @@ def _close_iolog(run: _Run, code: int | None, state: str) -> None:
     if log is None or run.io_exit:
         return
     run.io_exit = True
+    for t in run.threads:  # the readers drain what is left in the pipes before the exit is written
+        t.join(timeout=2)
     log.flush()
     late = "; an output reader is still open, later output is not kept" if any(
         t.is_alive() for t in run.threads

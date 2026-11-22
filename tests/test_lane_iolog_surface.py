@@ -205,3 +205,33 @@ def test_anchors_of_leaves_out_notes_of_an_older_log_of_the_same_name():
     events = [note(5, 100.0), note(9, 500.0), NS(kind="session.note", data={"source": "x", "text": "lane=lane-a seq=1 h=ab"})]
     assert V.anchors_of(events, LANE) == {5: "ab", 9: "ab"}
     assert V.anchors_of(events, LANE, not_before=300.0) == {9: "ab"}
+
+
+def test_a_tail_of_zero_is_refused(repo):
+    plant(repo, 3)
+    code, out, err = run_cli(repo, "lanes", "log", LANE, "--tail", "0")
+    assert code != 0 and "at least 1" in out + err
+
+
+def test_an_unreadable_event_log_gives_no_log_not_an_unowned_one(repo, monkeypatch):
+    def boom(self):
+        raise OSError("event log unreadable")
+
+    monkeypatch.setattr(EventLog, "read_all", boom)
+    got = V.for_launch(repo, Config(), LANE)
+    assert isinstance(got, IO.Refused) and "owner and epoch are unknown" in got.reason
+
+
+def test_a_failing_anchor_note_never_escapes_the_log(repo):
+    from types import SimpleNamespace
+
+    from ddflow.services.lanes import launch as LA
+
+    spec = IO.spec_for(repo, Config(), LANE)
+    log = IO.open_log(spec)
+    boom = SimpleNamespace(append=lambda *a: (_ for _ in ()).throw(RuntimeError("log closed")))
+    req = SimpleNamespace(log=boom, item="X-1", agent=LANE, cfg=Config())
+    LA._watch_head(req, SimpleNamespace(iolog=log))
+    log._anchored_at = 0.0  # one interval has passed
+    assert log.frame("out", "stdout", "still written") > 0
+    log.close()

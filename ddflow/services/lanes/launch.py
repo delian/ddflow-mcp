@@ -262,15 +262,16 @@ def _watch_head(req: Request, handle: Any) -> None:
         return
 
     def note(seq: int, digest: str) -> None:
-        req.log.append(
-            "session.note",
-            req.item,
-            {
-                "text": IV.anchor_text(req.agent, seq, digest, CLOCK.wall()),
-                "item": req.item,
-                "source": IV.ANCHOR_SOURCE,
-            },
-        )
+        with contextlib.suppress(Exception):  # as the end record's: a note that fails loses nothing else
+            req.log.append(
+                "session.note",
+                req.item,
+                {
+                    "text": IV.anchor_text(req.agent, seq, digest, CLOCK.wall()),
+                    "item": req.item,
+                    "source": IV.ANCHOR_SOURCE,
+                },
+            )
 
     io.set_anchor(note, float(req.cfg.lane_io.anchor_interval_s))
 
