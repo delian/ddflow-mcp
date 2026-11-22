@@ -101,7 +101,7 @@ def test_block_commits_refuses_until_settled_and_forcing_the_claim_goes_past(rep
     code, out, err = _claim(repo)
     assert code == 3 and "refusing to claim T" in out + err and "DRIFTED" in out + err, (out, err)
     code, out, err = _claim(repo, "--force")
-    assert code != 3 or "DRIFTED" not in out + err  # the force flag is the operator's way past
+    assert code == 0 and out.startswith("claimed T"), (out, err)  # forcing the claim goes past it
 
 
 def test_confirmed_is_a_fresh_tag_and_it_clears_the_task_until_the_base_moves_again(repo):
@@ -167,12 +167,37 @@ def test_both_knobs_at_zero_turn_the_check_off(repo):
     assert code == 0 and "DRIFTED" not in out
 
 
-def test_the_knobs_are_declared_and_refuse_a_negative_count():
+def test_the_knobs_are_declared_and_refuse_a_negative_count(tmp_path):
     from ddflow.config import Config
     from ddflow.config_sections._docs import DECLARED
 
-    cfg = Config.load()
+    cfg = Config.load(tmp_path)
     assert (cfg.freshness.warn_commits, cfg.freshness.block_commits) == (5, 0)
     assert DECLARED["freshness.warn_commits"].check(-1) and not DECLARED[
         "freshness.warn_commits"
     ].check(0)
+
+
+def test_a_stamp_tag_with_no_review_event_still_sees_a_decision_made_after_the_stamps_day(repo):
+    """Review finding: an imported item carrying only `fresh:<sha>` lost the decisions component."""
+    _filed(repo, warn_commits=9)
+    sha = _git(repo, "rev-parse", "HEAD")
+    from ddflow.infra.log import EventLog
+
+    EventLog(repo, "x").append("task.added", "U", {"title": "imported", "tags": [f"fresh:{sha}"],
+                                                    "globs": ["mine/*.py"], "parent": "P"})  # fmt: skip
+    run_cli(
+        repo,
+        "decision",
+        "add",
+        "--id",
+        "D-late",
+        "--title",
+        "late",
+        "--decision",
+        "x",
+        "--globs",
+        "mine/*.py",
+    )
+    _code, out, err = run_cli(repo, "claim", "U")
+    assert "decisions changed: D-late (added)" in out and "since it was stamped" in out, (out, err)

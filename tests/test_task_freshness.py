@@ -110,3 +110,25 @@ def test_the_text_names_what_moved_and_the_three_ways_to_settle_the_task():
 def test_drift_core_helpers_exist_for_the_window_and_the_stamp(tmp_path):
     assert D.sha_before(tmp_path, "main", "2026-01-01T00:00:00Z") == ""  # not a git tree: unknown
     assert D.commits_touching(tmp_path, "abc", "main", ["a.py"]) is None
+
+
+def test_events_in_any_order_give_the_same_review_point():
+    """Review finding: the answer depended on the order the events arrived in."""
+    tagged = ev("T", "task.updated", "2026-02-01T00:00:00Z", tags=["fresh:aaa"])
+    edited = ev("T", "task.updated", "2026-03-01T00:00:00Z", body="rewritten", tags=["fresh:aaa"])
+    forward = FR.reviewed_at("2026-01-01T00:00:00Z", [tagged, edited], "T")
+    assert forward == FR.reviewed_at("2026-01-01T00:00:00Z", [edited, tagged], "T")
+    assert forward[1:] == ("edit", "")
+
+
+def test_an_empty_stamp_is_unknown_never_head_to_base(tmp_path):
+    """Review finding: `..base` means HEAD..base, which looked like a genuinely fresh task."""
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    assert D.commits_touching(tmp_path, "", "main", ["a.py"]) is None
+
+
+def test_the_head_line_says_stamped_for_a_tag_whose_event_is_not_in_the_log():
+    assert "since it was stamped" in FR.text_of(drifted(how="stamp"), warn=1, block=0)[1]
+    assert "since it was last reviewed" in FR.text_of(drifted(how="edit"), warn=1, block=0)[1]

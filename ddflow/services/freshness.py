@@ -6,8 +6,9 @@ touching its files, decisions that govern them added or superseded, files rename
 items its text names that finished since. It uses the one drift calculation (`services.drift`), never
 its own git. `text_of` says it in one paragraph and names the three ways to settle a drifted task.
 
-"Reviewed" is the newest `fresh:<sha>` tag (an explicit stamp: the base sha the reader looked at),
-else the last edit of the body or globs, else the filing time. A stamp that is a tag needs no new
+"Reviewed" is the NEWEST of: the filing, an edit of the body or globs (the description was rewritten
+against the code of that day) and a new `fresh:<sha>` tag (an explicit stamp: the base sha the reader
+looked at). A stamp that is a tag needs no new
 event kind: `ddflow update ITEM --add-tags fresh:<sha>` is the refresh.
 """
 
@@ -35,7 +36,8 @@ class Freshness:
     base: str
     #: The base sha the task is measured from ("" = unknown: nothing is claimed about drift).
     since: str
-    #: Where that stamp came from: "tag", "edit" or "filed".
+    #: Where that stamp came from: "filed", "edit", "tag" (a review event) or "stamp" (a tag whose
+    #: event is not in the log: an imported item).
     how: str
     #: The base's tip now: what a CONFIRMED refresh stamps.
     tip: str = ""
@@ -64,7 +66,9 @@ def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str,
     `fresh:<sha>` tag (``how`` "tag", with that ``sha``). ``events`` carry ``subject``, ``kind``,
     ``ts``, ``data``."""
     best, how, sha, seen = created_at, "filed", "", ""
-    for ev in events:
+    for ev in sorted(
+        events, key=lambda e: getattr(e, "ts", "")
+    ):  # chronological, whatever the order
         if getattr(ev, "subject", None) != item or not str(ev.kind).endswith(".updated"):
             continue
         data = getattr(ev, "data", {}) or {}
@@ -121,11 +125,13 @@ def measure(
     base = it.base or W.default_branch(repo)
     tip = D.stamp(repo, base)
     at, how, since = reviewed_at(it.created_at, list(events), item)
-    if not since and not at:
-        since = stamp_of(it.tags)  # a stamp whose event is not in the log (an imported item)
-        how = "tag" if since else how
+    if how == "filed" and stamp_of(it.tags):
+        # a stamp no review event carries (an item filed or imported WITH the tag) is the review
+        since, how, at = stamp_of(it.tags), "stamp", ""
     elif not since:
-        since = D.sha_before(repo, base, at)
+        since = D.sha_before(repo, base, at) if at else ""
+    if since and not at:
+        at = D.sha_time(repo, since)  # decisions and finished items are judged from the stamp's day
     if not since or not tip:
         return Freshness(item, base, "", how, tip, detail="the stamp or the base does not resolve")
     globs = [str(g) for g in it.globs]
@@ -170,7 +176,8 @@ def text_of(f: Freshness, *, warn: int, block: int) -> tuple[str, str]:
         parts.append("moved or deleted: " + ", ".join(f"{a} -> {b}" for a, b in f.moved))
     if f.finished:
         parts.append(f"finished since it was written: {', '.join(f.finished)}")
-    head = f"{f.item} has DRIFTED since it was {'filed' if f.how == 'filed' else 'last reviewed'}: "
+    since = {"filed": "filed", "stamp": "stamped"}.get(f.how, "last reviewed")
+    head = f"{f.item} has DRIFTED since it was {since}: "
     fix = (
         "settle it before relying on it: REVISED (edit its body), OBSOLETE (abandon it), or "
         f"CONFIRMED (read the new code, then `ddflow update {f.item} --add-tags fresh:{f.tip[:12]}`)"

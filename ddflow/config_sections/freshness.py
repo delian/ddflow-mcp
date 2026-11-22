@@ -22,7 +22,7 @@ class FreshnessConfig:
 
     warn_commits: int = knob(
         5,
-        doc="How many commits that landed on the base since a task was filed or last reviewed may touch the task's files before `ddflow claim` says the task has DRIFTED (default 5; 0 never says). The claim answer then names the commits' count, the files, the decisions added or superseded that govern them, files that were renamed or deleted and finished items the description names; and tells you to settle the task before relying on it: edit the body (REVISED), abandon it (OBSOLETE), or record `ddflow update ITEM --add-tags fresh:<sha>` once you have read the new code and the description still holds (CONFIRMED). Reviewed means: the newest `fresh:<sha>` tag, else the last edit of the body or globs, else the filing time.",
+        doc="How many commits that landed on the base since a task was filed or last reviewed may touch the task's files before `ddflow claim` says the task has DRIFTED (default 5; 0 never says). The claim answer then names the commits' count, the files, the decisions added or superseded that govern them, files that were renamed or deleted and finished items the description names; and tells you to settle the task before relying on it: edit the body (REVISED), abandon it (OBSOLETE), or record `ddflow update ITEM --add-tags fresh:<sha>` once you have read the new code and the description still holds (CONFIRMED). Reviewed means the NEWEST of: the filing, an edit of the body or globs (rewritten against that day's code) and a new `fresh:<sha>` tag.",
         check=_count,
     )
     block_commits: int = knob(

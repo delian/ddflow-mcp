@@ -163,10 +163,19 @@ def commits_touching(
 ) -> tuple[tuple[Commit, ...], tuple[Commit, ...]] | None:
     """``(commits the base gained after ``since_sha``, those of them touching ``globs``)``, or None
     when git could not say. The window is ``since_sha..base``, whatever the tree has taken."""
+    if not since_sha:  # `..base` would mean HEAD..base: an empty stamp is unknown, not "from HEAD"
+        return None
     got = _commits(tree, f"{since_sha}..{base}")
     if got is None:
         return None
     return got, tuple(c for c in got if _touches(c, globs))
+
+
+def sha_time(tree: Path, sha: str) -> str:
+    """The committer time of ``sha`` as an ISO string, or "" (does not resolve): when a `fresh:<sha>`
+    stamp was taken, for the decisions and finished items that came after it."""
+    r = git(tree, "show", "-s", "--format=%cI", f"{sha}^{{commit}}")
+    return r.out.strip() if r.ok else ""
 
 
 def sha_before(tree: Path, base: str, ts: str) -> str:
