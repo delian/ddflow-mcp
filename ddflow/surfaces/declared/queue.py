@@ -103,7 +103,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("needs", help="Comma-separated ids this phase depends on.", cli_help=""),
             Param(
                 "needs_apply",
-                help="Who the needs bind: 'phase' (the phase itself only; its tasks do not inherit unless a task sets inherit) or 'tasks' (its tasks inherit too). Default [phases].needs_apply_default.",
+                help="phase | tasks: who the needs bind.",
                 cli_help="'phase' or 'tasks' (default: [phases].needs_apply_default)",
                 default="",
             ),
@@ -183,7 +183,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "imported",
                 type="boolean",
-                help="Close an IMPORTED phase instead: its imported source is the evidence recorded.",
+                help="Close an IMPORTED phase: its import is the evidence.",
                 cli_help="close an IMPORTED phase (its imported source is the evidence recorded)",
             ),
             Param(
@@ -195,7 +195,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "dry_run",
                 type="boolean",
-                help="Run the worked-door checks and print the result, writing nothing.",
+                help="Run the worked-door checks; write nothing.",
                 cli_help="run the checks and print the result, writing nothing",
             ),
         ),
@@ -257,7 +257,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "priority",
                 type="integer",
-                help="Lower is offered first (default 100; a DX or bug-fix task: its band).",
+                help="Lower is offered first (default 100).",
                 cli_help="lower is offered first (default 100; a task tagged dx or a bug fix gets its [schedule] band)",
             ),
             Param(

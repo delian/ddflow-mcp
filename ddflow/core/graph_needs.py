@@ -64,7 +64,7 @@ def doctor_notes(st: State) -> list[str]:
     for p in legacy_inheriting_phases(st):
         notes.append(
             f"{p.id}: its tasks inherit the phase's needs (written before needs_apply); "
-            f"`ddflow phase update {p.id} --needs-apply phase` would stop that, "
-            f"`--needs-apply tasks` keeps it explicit"
+            f"`ddflow update {p.id} --set needs_apply=phase` would stop that, "
+            f"`needs_apply=tasks` keeps it explicit"
         )
     return notes

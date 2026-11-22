@@ -9,7 +9,7 @@ a live lease when its globs or resources change.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -84,9 +84,11 @@ class ItemEdit:
     #: bug's ``severity``) and, over MCP, ``add_tags=a,b`` style list edits (DX-update-universal).
     set: list[str] | None = None
     #: Who a phase's needs bind (`--set needs_apply=phase|tasks`) and a task's opt-in to its
-    #: phase's needs (`--set inherit=true`): D-phase-needs-scope-accepted-2026-11-11.
-    needs_apply: str | None = None
-    inherit: bool | None = None
+    #: phase's needs (`--set inherit=true`): D-phase-needs-scope-accepted-2026-11-11. Folded
+    #: from ``set`` by `item_set`, never a flag of their own (the update schema stays small),
+    #: so `item_edit` does not encode them: ``set_only`` says so to the parity test.
+    needs_apply: str | None = field(default=None, metadata={"set_only": True})
+    inherit: bool | None = field(default=None, metadata={"set_only": True})
 
 
 def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outcome:
