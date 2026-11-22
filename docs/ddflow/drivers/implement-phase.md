@@ -291,6 +291,14 @@ scratch files: right after launching a lane, `ddflow lanes directive <lane> --it
 `ddflow handoff` RESUME prints it with the command that resumes the lane under the same identity.
 Keep briefs under `.ddflow/local/work/`, not `/tmp`.
 
+**Keep what matters in the work directory** (RS-durable-work-dir). `/tmp` and session scratchpads are
+wiped by a restart; `.ddflow/local/work/<lane-or-item>/` is not. `ddflow work path [name]` prints and
+creates it (default: your own lane), `ddflow work list` shows each with its size against `[work]
+max_bytes`. Put the lane brief, rollback files of bulk record changes, salvage patches and review or
+research outputs there (and the conclusions in ddflow records). `spawn --run` writes each lane's brief
+there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
+(WORK_ONLY_IN_TMP).
+
 **Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
 filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
 back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks
