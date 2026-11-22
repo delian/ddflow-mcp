@@ -91,7 +91,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("id", help="The record to correct.", cli_help="", positional=True),
             Param(
                 "field",
-                help="The field to replace: title, body, tags, ... or a kind's own (summary, rule, why, author_model).",
+                help="The field to replace: title, body, tags, ... or a kind's own.",
                 cli_help="the field to replace (body, title, summary, author_model, ...)",
                 required=True,
             ),

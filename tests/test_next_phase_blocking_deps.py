@@ -30,6 +30,8 @@ def _chained(repo):
         "P-up",
         "--globs",
         "down/**",
+        "--needs-apply",
+        "tasks",
     )
     run_cli(
         repo,

@@ -39,12 +39,29 @@ SAMPLE = {
 
 
 def test_every_item_edit_field_is_encoded():
-    fields = {f.name for f in dataclasses.fields(api.ItemEdit)}
+    # a field folded from `--set` by `item_set` is marked ``set_only`` on the dataclass: it has
+    # no flag, so `item_edit` cannot encode it (test_set_only_fields_are_folded_from_set)
+    fields = {f.name for f in dataclasses.fields(api.ItemEdit) if not f.metadata.get("set_only")}
     assert fields == set(SAMPLE), "add the new ItemEdit field to item_edit and to SAMPLE"
     edit = item_edit(SAMPLE)
     defaults = api.ItemEdit()
     for f in dataclasses.fields(api.ItemEdit):
+        if f.metadata.get("set_only"):
+            continue
         assert getattr(edit, f.name) != getattr(defaults, f.name), f"item_edit drops {f.name}"
+
+
+def test_set_only_fields_are_folded_from_set():
+    """The exemption above is honest only while `--set` really carries them onto the edit."""
+    from ddflow.api.record_update import item_set
+
+    edit = api.ItemEdit(set=["needs_apply=tasks", "inherit=true"])
+    assert item_set("phase", "P", edit) == ""
+    assert (edit.needs_apply, edit.inherit) == ("tasks", True)
+    assert {f.name for f in dataclasses.fields(api.ItemEdit) if f.metadata.get("set_only")} == {
+        "needs_apply",
+        "inherit",
+    }
 
 
 def test_cli_and_declared_paths_build_the_same_edit(monkeypatch, tmp_path):

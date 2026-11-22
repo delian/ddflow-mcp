@@ -993,7 +993,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1009,9 +1009,13 @@
           "type": "string",
           "description": "Comma-separated ids it depends on. ..."
          },
+         "needs_apply": {
+          "type": "string",
+          "description": "phase | tasks: who the needs bind."
+         },
          "globs": {
           "type": "string",
-          "description": "Path globs this item writes, comma-separated or a JSON array. REPLACES the list (a claimed item's lease too); ..."
+          "description": "Comma-separated path globs this phase writes: what lets two agents work different phases in parallel; ..."
          },
          "body": {
           "type": "string",
@@ -1023,7 +1027,7 @@
          },
          "priority": {
           "type": "integer",
-          "description": "Lower is offered first (default 100; a DX or bug-fix task: its band)."
+          "description": "Lower is offered first (default 100)."
          },
          "line": {
           "type": "string",
@@ -1162,7 +1166,7 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase: its import is the evidence."
          },
          "base": {
           "type": "string",
@@ -1170,7 +1174,7 @@
          },
          "dry_run": {
           "type": "boolean",
-          "description": "Run the worked-door checks and print the result, writing nothing."
+          "description": "Run the worked-door checks; write nothing."
          },
          "edits": {
           "type": "string",
@@ -1192,9 +1196,13 @@
           "type": "string",
           "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
+         "undo": {
+          "type": "boolean",
+          "description": "Undo the lift."
+         },
          "field": {
           "type": "string",
-          "description": "The field to replace: title, body, tags, ... or a kind's own (summary, rule, why, author_model)."
+          "description": "The field to replace: title, body, tags, ... or a kind's own."
          },
          "text": {
           "type": "string",
@@ -1215,6 +1223,7 @@
            "fold",
            "rename",
            "phase_complete",
+           "phase_lift",
            "correct"
           ],
           "description": "What to do; see the tool description for each action's arguments."

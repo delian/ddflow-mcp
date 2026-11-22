@@ -42,9 +42,9 @@ checked = "knowledge.memory_add"
 [[kind]]
 name = "phase.added"
 doc = "A phase was added to the queue."
-fields = { "body" = ["str"], "dedupe" = ["dict"], "globs" = ["list"], "kind" = ["str"], "line" = ["str"], "needs" = ["list"], "priority" = ["int"], "related" = ["str"], "source" = ["str"], "tags" = ["list"], "title" = ["str"] }
+fields = { "body" = ["str"], "dedupe" = ["dict"], "globs" = ["list"], "kind" = ["str"], "line" = ["str"], "needs" = ["list"], "needs_apply" = ["str"], "priority" = ["int"], "related" = ["str"], "source" = ["str"], "tags" = ["list"], "title" = ["str"] }
 text = ["body", "title", "line"]
-lookup = { "kind" = "a kind word", "source" = "an origin id or path" }
+lookup = { "kind" = "a kind word", "needs_apply" = "a scope word", "source" = "an origin id or path" }
 checked = "items.phase_add"
 
 [[kind]]

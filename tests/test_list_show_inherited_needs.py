@@ -33,6 +33,8 @@ def _project(repo):
         "P0",
         "--globs",
         "api/**",
+        "--needs-apply",
+        "tasks",
     )
     # The dependency is declared ONCE, on the phase; the task's own needs stay empty.
     run_cli(
