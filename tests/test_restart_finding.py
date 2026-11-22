@@ -18,10 +18,13 @@ def _limits() -> H.Limits:
     return H.Limits(stall_s=3600, runaway_s=14400, idle_s=900, reply_s=0, crash_s=0, orphan_s=0)
 
 
-def _lane(item: str, holder: str, renewed: float, progress: float, live: bool = True) -> H.Lane:
+def _lane(
+    item: str, holder: str, renewed: float, progress: float, live: bool = True, expires: float = 0.0
+) -> H.Lane:
     return H.Lane(
-        item=item, holder=holder, live=live, progress_at=progress, work=False, renewed_at=renewed
-    )
+        item=item, holder=holder, live=live, progress_at=progress, work=False, renewed_at=renewed,
+        expires_at=expires,
+    )  # fmt: skip
 
 
 def _restart(**kw) -> H.Restart:
@@ -310,3 +313,16 @@ def test_the_same_vanished_path_is_listed_once(tmp_path, monkeypatch):
         )  # fmt: skip
     got = RB._vanished(Config(), g.events, ["lane-a", "lane-b"])
     assert got.count(shared) == 1
+
+
+def test_a_lease_that_had_lapsed_before_the_boot_did_not_die_with_the_restart():
+    early = _lane(
+        "X", "lane-x", renewed=BOOT - 200_000, progress=BOOT - 200_000, expires=BOOT - 100_000
+    )
+    during = _lane("A", "lane-a", renewed=BOOT - 60, progress=BOOT - 60, expires=BOOT + 5000)
+    found = _found([early, during], _restart())
+    (f,) = [x for x in found if x.kind == H.RESTARTED]
+    assert [row["holder"] for row in f.evidence["lanes"]] == ["lane-a"]
+    # after the window only the lane that was running at the boot keeps the finding alive
+    late = _found([early], _restart(detected_at=T - 7200, window_s=3600))
+    assert not any(x.kind == H.RESTARTED for x in late)
