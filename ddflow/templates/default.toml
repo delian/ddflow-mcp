@@ -250,6 +250,10 @@ pr_body_template = ""
 pr_body_cell_max = 200
 version_files = {}
 
+[freshness]
+warn_commits = 5
+block_commits = 0
+
 [gates]
 max_run_timeout_s = 21600
 record_kill_facts = true
