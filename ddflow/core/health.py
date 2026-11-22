@@ -621,10 +621,15 @@ def _restart_noise(
     if restart.window_s <= 0:
         return found
     cut = restart.boot_time or restart.detected_at
-    # died WITH the restart: the lease was last renewed before the boot and was still running at it
-    # (a lease that had lapsed before the boot belongs to a holder that died earlier)
+    # died WITH the restart: the lease was last renewed shortly before the boot (within ``alive_s``,
+    # the stall threshold: a holder that stopped renewing earlier was already dead) and was still
+    # running at it (a lease that had lapsed before the boot belongs to a holder that died earlier)
     dead = [
-        ln for ln in lanes if ln.renewed_at < cut and (not ln.expires_at or ln.expires_at >= cut)
+        ln
+        for ln in lanes
+        if ln.renewed_at < cut
+        and (alive_s <= 0 or cut - ln.renewed_at <= alive_s)
+        and (not ln.expires_at or ln.expires_at >= cut)
     ]
     within = now - restart.detected_at <= restart.window_s
     if not within and not dead:
