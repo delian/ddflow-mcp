@@ -23,6 +23,9 @@ def _committed_cfg() -> Config:
     cfg.root = ROOT
     data = tomllib.loads((ROOT / ".ddflow" / "config.toml").read_text(encoding="utf-8"))
     cfg.lease.shared_globs = list(data["lease"]["shared_globs"])
+    named = data.get("approvals", {}).get("policy_pin_recipes")
+    if named is not None:  # a committed override of the standing list is the list to guard
+        cfg.approvals.policy_pin_recipes = list(named)
     return cfg
 
 
