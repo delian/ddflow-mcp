@@ -2844,12 +2844,13 @@
           after a takeover); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
-      lane_owner.sessions_dir = '~/.claude/sessions'   [default]
+      lane_owner.sessions_dir = ''   [default]
           Directory where the harness keeps one `<pid>.json` per live control session
-          (`sessionId`, `procStart`). ddflow reads it, nearest ancestor first, to name
-          the control session a command runs under; without a file the `CLAUDE_PID`
-          and `CLAUDE_CODE_SESSION_ID` the harness exports are used. A command under
-          no known session records no owner.
+          (`sessionId`, `procStart`). Empty (the default) uses the one each harness
+          descriptor declares (`[env] sessions_dir`). ddflow reads it, nearest
+          ancestor first, to name the control session a command runs under; without a
+          file the process id and session id variables the descriptor names are used.
+          A command under no known session records no owner.
       lanes.window_s = 86400   [default]
           How far back a lane's last event may be for `ddflow lanes` to list it (a
           lane holding a live lease is always listed). Older agents are history, not

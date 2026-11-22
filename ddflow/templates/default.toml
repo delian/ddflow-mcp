@@ -405,7 +405,7 @@ freeze_at = 1500
 record_on_claim = true
 ttl_s = 5400
 fence = "refuse"
-sessions_dir = "~/.claude/sessions"
+sessions_dir = ""
 
 [lanes]
 window_s = 86400
