@@ -317,6 +317,7 @@ def test_the_post_merge_check_files_the_bug_of_a_red_suite_record(repo: Path) ->
     out = LM._with_main_bug({}, repo, Config.load(repo), "")
     assert [b for b in out["bugs"] if b.startswith("Bci-main-red")] and out["fix_tasks"]
     assert LM._with_main_bug({}, repo, Config.load(repo), "") == {}  # open already: once
+    assert out["status"] == "nothing to check"  # the merge's text view reads a status
 
 
 def test_status_brief_and_digest_show_a_red_main(repo: Path) -> None:
@@ -345,3 +346,21 @@ def test_the_brief_says_merges_are_held_only_when_the_knob_holds_them(repo: Path
     run_cli(repo, "config", "merge.when_main_red", "warn")
     _code, warned, _ = run_cli(repo, "brief")
     assert "Main is red" in warned and "are held" not in warned and "with a warning" in warned
+
+
+def test_warn_lets_an_unrelated_item_land_while_main_is_red(repo: Path) -> None:
+    _red_repo(repo)
+    _commit(repo, "base.txt")  # claim from a head after the red records
+    run_cli(repo, "task", "add", "T5", "--title", "t", "--globs", "t5.txt")
+    code, out, err = run_cli(repo, "claim", "T5")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T5"
+    (tree / "t5.txt").write_text("five")
+    _git(tree, "add", "t5.txt")
+    _git(tree, "commit", "-qm", "T5: five")
+    held, hout, herr = run_cli(repo, "merge", "T5")
+    assert held == 3 and "main is red" in (hout + herr).lower()
+    run_cli(repo, "config", "merge.when_main_red", "warn")
+    code, out, err = run_cli(repo, "merge", "T5")
+    assert code == 0 and "landing T5 anyway" in out + err, out + err
+    assert (repo / "t5.txt").read_text() == "five"

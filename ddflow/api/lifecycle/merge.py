@@ -114,6 +114,7 @@ def _with_main_bug(ci_after: dict, repo: Path, cfg, agent: str) -> dict:
     if not red["bugs"]:
         return ci_after
     return {
+        "status": "nothing to check",  # no CI command ran; the human view names the status
         **ci_after,
         "bugs": [*ci_after.get("bugs", []), *red["bugs"]],
         "fix_tasks": {**ci_after.get("fix_tasks", {}), **red["fix_tasks"]},
