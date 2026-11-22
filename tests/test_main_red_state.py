@@ -24,7 +24,7 @@ from ddflow.services import ci as CI
 from ddflow.services import mainwatch as MW
 
 CMD = "pytest -q"
-LM = importlib.import_module("ddflow.api.lifecycle.merge")  # the module, not the re-exported verb
+LM = importlib.import_module("ddflow.api.lifecycle.merge_mainred")
 
 
 def _shas(n: int) -> list[str]:

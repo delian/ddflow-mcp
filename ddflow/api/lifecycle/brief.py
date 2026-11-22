@@ -83,20 +83,6 @@ def _waiting_on_you(repo: Path, st, cfg, held_ids: list[str]) -> str:
     )
 
 
-def _main_red_block(repo: Path, st, cfg) -> str:
-    """The first thing an agent reads while main is RED (DX-main-red-state), "" otherwise:
-    green and unknown say nothing here (`ddflow main`, `ddflow status`)."""
-    state = MW.current(repo, cfg, st)
-    if not state.red:
-        return ""
-    held = (
-        " Merges that do not fix it are held ([merge].when_main_red = hold)."
-        if cfg.merge.when_main_red == "hold"
-        else f" Merges still land, with a warning ([merge].when_main_red = {cfg.merge.when_main_red})."
-    )
-    return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"
-
-
 def _queue_block(repo: Path, st, cfg) -> str:
     """Entries waiting in the merge queue with nobody integrating, "" when all is well."""
     warn = LR.warning(repo, cfg, st)
@@ -586,7 +572,7 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
-    text = _main_red_block(repo, st, cfg) + text
+    text = MW.brief_block(repo, cfg, st) + text
     text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
         "brief",

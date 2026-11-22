@@ -58,6 +58,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         render=_text,
         cli=CliPolicy(shown=(O.OK, O.FAIL, O.NOTHING)),
+        flag_exempt={"--file": "the CLI spelling of the run parameter (run=true over MCP)"},
         params=(
             Param(
                 "run",

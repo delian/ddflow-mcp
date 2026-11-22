@@ -436,6 +436,21 @@ def merge_verdict(cfg: Any, state: MainState, item: str) -> tuple[str, str]:
     fix = f" Land {', '.join(state.fix_tasks)} first." if state.fix_tasks else ""
     return (
         f"cannot merge {item}: {text}.{fix} Merges that do not fix main are held "
-        f"([merge].when_main_red = hold); a person sets it to warn to allow them, or forces.",
+        f"([merge].when_main_red = hold); a person sets it to warn to allow them.",
         "",
     )
+
+
+def brief_block(repo: Path, cfg: Any, st: Any) -> str:
+    """The first thing an agent reads while main is RED, "" otherwise: green and unknown say
+    nothing in the brief (`ddflow main`, `ddflow status`)."""
+    state = current(repo, cfg, st)
+    if not state.red:
+        return ""
+    mode = cfg.merge.when_main_red
+    held = (
+        " Merges that do not fix it are held ([merge].when_main_red = hold)."
+        if mode == "hold"
+        else f" Merges still land, with a warning ([merge].when_main_red = {mode})."
+    )
+    return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"

@@ -24,8 +24,8 @@ suite record once (`Bci-main-red-...`, through `bug found`).
 
 While main is red `ddflow merge` of an item that does not fix it is refused before any git
 action (`[merge].when_main_red = "hold"`, the default): the fix task of the red's bug and the
-item that broke main still land. `warn` lands the branch and names the red. A person can
-force a landing; an agent cannot, it waits for the fix or a person sets `warn`.
+item that broke main still land. `warn` lands the branch and names the red. A hold cannot be
+forced past: land the fix, or a person sets `warn`.
 
 Prompt examples: "is main green?" is `ddflow main` (over MCP `ddflow_view` with `action=main`);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP
