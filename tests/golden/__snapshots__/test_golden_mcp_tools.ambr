@@ -1011,7 +1011,7 @@
          },
          "needs_apply": {
           "type": "string",
-          "description": "Who the needs bind: 'phase' (the phase itself only; ..."
+          "description": "phase | tasks: who the needs bind."
          },
          "globs": {
           "type": "string",
@@ -1027,7 +1027,7 @@
          },
          "priority": {
           "type": "integer",
-          "description": "Lower is offered first (default 100; a DX or bug-fix task: its band)."
+          "description": "Lower is offered first (default 100)."
          },
          "line": {
           "type": "string",
@@ -1166,7 +1166,7 @@
          },
          "imported": {
           "type": "boolean",
-          "description": "Close an IMPORTED phase instead: its imported source is the evidence recorded."
+          "description": "Close an IMPORTED phase: its import is the evidence."
          },
          "base": {
           "type": "string",
@@ -1174,7 +1174,7 @@
          },
          "dry_run": {
           "type": "boolean",
-          "description": "Run the worked-door checks and print the result, writing nothing."
+          "description": "Run the worked-door checks; write nothing."
          },
          "edits": {
           "type": "string",
@@ -1196,17 +1196,13 @@
           "type": "string",
           "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
-         "need": {
-          "type": "string",
-          "description": "The need id whose edge to lift."
-         },
          "undo": {
           "type": "boolean",
-          "description": "Restore a lifted edge instead."
+          "description": "Undo the lift."
          },
          "field": {
           "type": "string",
-          "description": "The field to replace: title, body, tags, ... or a kind's own (summary, rule, why, author_model)."
+          "description": "The field to replace: title, body, tags, ... or a kind's own."
          },
          "text": {
           "type": "string",
