@@ -24,6 +24,8 @@ from ..config import Config
 from ..core.globs import inside
 from . import changes as CH
 from . import drift as D
+from .enforce.driftchecks import rulebooks
+from .pins import pin_files
 
 #: Surfaces that say the notice, each with its own "already told" fingerprint.
 SURFACES = ("heartbeat", "brief", "gate_status", "hook")
@@ -150,9 +152,6 @@ def for_tree(repo: Path, here: Path, surface: str, *, cfg: Config | None = None)
 def _measure(
     repo: Path, tree: Path, base: str, cfg: Config, globs: Iterable[str], since
 ) -> D.DriftReport:
-    from .enforce.driftchecks import rulebooks
-    from .pins import pin_files
-
     diff = CH.changed_paths(tree, base, tip="HEAD", include=("committed",)) or []
     return D.measure(
         repo, tree, base, since=since, cfg=cfg, rulebooks=rulebooks(), globs=list(globs),
