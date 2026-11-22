@@ -19,6 +19,7 @@ GUARDS = (
     "tests/test_registry.py",  # hand-rolled register() idioms
     "tests/test_no_agent_literals.py",  # hard-coded agent names
     "tests/test_ci_always_guards.py",  # this file: deleting a flag must be caught too
+    "tests/test_driver_copies_agree.py",  # B3acfabb8d4: a driver copy edited alone broke main
 )
 
 

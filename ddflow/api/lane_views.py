@@ -26,7 +26,7 @@ from ..services.lanes import lead as LD
 from ..services.lanes.redraw import watch as _watch
 from ._base import _load
 from .fleet import fleet_view
-from .lanes_directive import lane_directive
+from .lanes_directive import brief_section, lane_directive
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 
@@ -163,7 +163,7 @@ def _advise(data: dict, ledger, limit, ctx) -> O.Outcome:
     return O.ok("lanes", **data)
 
 
-def _brief(data: dict, ledger, lane: str, ctx) -> O.Outcome:
+def _brief(data: dict, ledger, lane: str, ctx, repo: Path) -> O.Outcome:
     """``view=brief``: that lane's whole first prompt."""
     events, st, cfg, at, offer = ctx
     found = LN.find(ledger, lane) if lane else None
@@ -174,7 +174,7 @@ def _brief(data: dict, ledger, lane: str, ctx) -> O.Outcome:
         return O.failed(
             "lanes", f"no lane {LN.safe(lane)!r} (or not one): lanes are {names}", **data
         )
-    brief = LN.lane_brief(found, st, cfg, ledger)
+    brief = LN.lane_brief(found, st, cfg, ledger) + brief_section(repo, cfg, events, found.name)
     return O.ok("lanes", **{**data, "lane": found.name, "brief": brief})
 
 
@@ -238,7 +238,7 @@ def lanes(
     if view == "ended":
         return _ended(data, events, cfg)
     if view == "brief":
-        return _brief(data, ledger, lane, (events, st, cfg, at, offer))
+        return _brief(data, ledger, lane, (events, st, cfg, at, offer), Path(repo))
     if view == "advise":
         return _advise(data, ledger, limit, (log, st, cfg, events, at))
     if view == "lead":

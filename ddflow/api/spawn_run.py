@@ -128,7 +128,10 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     )  # fmt: skip
     REG.write(entry, exclusive=True)
     command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
-    job = job_detach(repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller)
+    job = job_detach(
+        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
+        resume=f"ddflow spawn status {lane}",
+    )  # fmt: skip
     if job.exit != O.OK:
         why = f"the supervisor did not start: {job.reason}"
         REG.update(repo, lane, state=REG.FAILED, detail=why)

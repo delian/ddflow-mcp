@@ -81,3 +81,13 @@ why, the check, the note) and doctor then lists each finding as an `accepted his
 0 if nothing else is wrong. It binds to the event's id and the content it had when accepted (and to
 a clock regression's shard, position and values): a later edit of the same event, or a new
 mismatch or regression, is a PROBLEM again.
+
+## Detached jobs and restarts
+
+A `setsid` job stays in the cgroup of the unit that started it, so a restart of that unit kills it.
+Detached jobs (`job run`, a spawned lane's supervisor, `review --detach`) therefore start in their
+own systemd user scope by default (`[lanes].job_unit`, `auto`); a scope survives a restart of the
+hosting unit, not a reboot or a stop of the user manager. A stop leaves a park line in the job log
+(`ddflow-job-parked: ... resume: <command>`; `[lanes].job_park`), which `ddflow job list` shows.
+The table of what survives what is in docs/guide/workflow.md. Prompt example: "never run a detached
+job outside its own systemd scope" is `ddflow config lanes.job_unit required`.

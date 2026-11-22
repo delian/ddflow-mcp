@@ -326,6 +326,10 @@ sections = ["queue", "fleet", "resume", "asks", "schedules", "directives", "repo
 preference_tag = "preference"
 record_directives = true
 max_directive_bytes = 4000
+transcript_fallback = true
+transcript_dir = ""
+transcript_scan_max = 300
+transcript_first_bytes = 65536
 
 [harness]
 suspended = ["glm"]
@@ -423,6 +427,8 @@ brief_text_chars = 1200
 stop_grace_s = 10
 event_buffer = 1000
 scope = "none"
+job_unit = "auto"
+job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
 stream_rules_dir = ".ddflow/streams.d"
 endpoint_slots = 1

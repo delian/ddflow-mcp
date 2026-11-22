@@ -2333,6 +2333,24 @@
           recorded by `ddflow lanes directive`) kept in the log and printed by `ddflow
           handoff` RESUME. The text is redacted first; a longer one is cut on a
           character boundary with a visible marker. 0 keeps none of the text.
+      handoff_pack.transcript_fallback = True   [default]
+          Whether `ddflow handoff` RESUME reads the harness subagent transcripts for a
+          stopped lane that has no recorded directive (the first user record: the
+          prompt the lane was launched with). Read-only, bounded and redacted; off
+          reads nothing.
+      handoff_pack.transcript_dir = ''   [default]
+          The folder holding the harness sessions to read lane prompts from (each
+          session has a subagents folder with agent-<id>.jsonl files). Empty derives
+          it from the harness descriptors' transcript root plus this repository's path
+          with every non-alphanumeric character as a dash.
+      handoff_pack.transcript_scan_max = 300   [default]
+          Most subagent transcripts (the newest by modification time) the fallback
+          looks at. The harness deletes old ones; a lane older than the newest N is
+          reported as not found.
+      handoff_pack.transcript_first_bytes = 65536   [default]
+          Bytes read from the start of each subagent transcript: only its first record
+          (the lane's prompt) is used; a longer record is cut at this bound with a
+          visible marker.
       harness.suspended = ['glm']   [default]
           Harness ids whose support is SUSPENDED (default ["glm"]: ZCode, until the
           agent's code is of good quality; operator decision D-zcode-support-
@@ -2893,6 +2911,32 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
+      lanes.job_unit = 'auto'   [default]
+          Where a detached job (a spawned lane's supervisor, `job run`, `review
+          --detach`, a task job) runs: auto | off | required. auto starts it in its
+          own transient systemd user scope (`systemd-run --user --scope --unit ddflow-
+          job-<owner>-<item>-<token>`, the same path ci suites take) when systemd-run
+          and a user manager are usable, so a restart of the unit hosting the agents
+          (claude-rc@<project>.service, KillMode=control-group) does not kill it, and
+          otherwise starts the plain setsid launch instead, which stays inside the
+          hosting cgroup; the job log's first line names the unit (or `none` and why).
+          required refuses the launch rather than start the plain one. off is the
+          setsid launch alone. A scope does NOT survive a reboot or a stop of the user
+          manager (`systemctl stop user@UID`): docs/guide/workflow.md has the table.
+          Stop a unit by hand with `systemctl --user stop <unit>.scope`; ddflow never
+          stops one. An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'required', the strictest (no detached job
+          runs uncontained: a host without a usable user manager refuses the launch);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      lanes.job_park = True   [default]
+          Whether a detached job's wrapper writes a park record to the job log when it
+          is stopped by SIGTERM or SIGHUP (a `systemctl stop` of its unit, a user-
+          manager shutdown): `ddflow-job-parked: <time> by SIGTERM; resume:
+          <command>`, so `ddflow job list` says the job was parked and how to continue
+          instead of 'killed'. False writes none. SIGKILL and a power cut write
+          nothing either way.
       lanes.pass_env = ['PATH', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR']   [default]
           Environment variable NAMES a launched lane inherits from the launching
           process, besides its own private home and the key names its launch spec
