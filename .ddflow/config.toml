@@ -37,6 +37,7 @@ heartbeat_s = 300
 # regenerate --install` writes, keep them current.
 shared_globs = [
   "README.md",
+  "docs/guide/configuration.md",
   "tests/golden/__snapshots__/**",
   "tests/guard_baselines/**",
   "tests/golden/json/result_schemas.json",
