@@ -902,8 +902,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=8384bb85c08a -->
-<details><summary>All 920 knobs across 87 sections</summary>
+<!-- ddflow:begin README/knobs sha=306f79e4c5e7 -->
+<details><summary>All 922 knobs across 87 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1199,6 +1199,8 @@ long default is left to `ddflow config --explain`.
 | `health.mode_crashed` | `"apply"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
 | `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
+| `health.host_checks` | `true` |  |
+| `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
