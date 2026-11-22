@@ -644,3 +644,14 @@ def test_a_four_character_injected_secret_is_redacted_by_value(tmp_path):
     log.close()
     raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
     assert "1234" not in raw and "ab is kept" in raw  # a 2-character value is not redacted by value
+
+
+def test_a_secret_longer_than_a_frame_is_replaced_and_the_frame_stays_within_its_size(tmp_path):
+    secret = "Qw8" * 34  # 102 characters, longer than a 64-character frame
+    log = opened(tmp_path, max_frame_chars=64, secrets=(secret,))
+    log.feed("out", "stdout", secret + "tail" * 40)
+    log.flush()
+    log.close()
+    got = lines(tmp_path / "work" / "lane-a" / "io.jsonl")
+    assert got and all(len(f["data"]) <= 64 for f in got)
+    assert "Qw8Qw8" not in "".join(f["data"] for f in got)
