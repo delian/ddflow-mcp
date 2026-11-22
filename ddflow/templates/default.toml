@@ -403,6 +403,16 @@ stale_s = 86400
 freeze = "warn"
 freeze_at = 1500
 
+[lane_io]
+enabled = true
+max_bytes = 4194304
+max_segments = 4
+max_frame_chars = 8192
+retention_days = 30
+read_max_bytes = 8388608
+tail = 40
+max_tokens = 1500
+
 [lane_owner]
 record_on_claim = true
 ttl_s = 5400
