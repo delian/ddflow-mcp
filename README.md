@@ -900,8 +900,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=d0066dff0291 -->
-<details><summary>All 912 knobs across 87 sections</summary>
+<!-- ddflow:begin README/knobs sha=5c5de7a2b5ce -->
+<details><summary>All 918 knobs across 87 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1175,6 +1175,10 @@ long default is left to `ddflow config --explain`.
 | `handoff_pack.preference_tag` | `"preference"` |  |
 | `handoff_pack.record_directives` | `true` |  |
 | `handoff_pack.max_directive_bytes` | `4000` |  |
+| `handoff_pack.transcript_fallback` | `true` |  |
+| `handoff_pack.transcript_dir` | `""` |  |
+| `handoff_pack.transcript_scan_max` | `300` |  |
+| `handoff_pack.transcript_first_bytes` | `65536` |  |
 | `harness.suspended` | `["glm"]` |  |
 | `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
 | `health.stall_s` | `3600` |  |
@@ -1254,6 +1258,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.stop_grace_s` | `10` |  |
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
+| `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
+| `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.endpoint_slots` | `1` |  |
