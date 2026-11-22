@@ -136,6 +136,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         # next question about whether `.ddflow` existed answered yes about itself.
         # The directory is created on the first append instead.
         self._lamport = 0
+        self._fold_retries: int | None = None
         self._meta: SMT.ShardMeta | None = None
         self._redactor: Any = None
         self._lookup_net = True
@@ -230,16 +231,40 @@ class EventLog(_GuardMixin, _ReadMixin):
         the lock across the read is one way to get it; proving, under the lock, that the
         log did not change is another, and it holds the lock for a handful of `stat` calls
         (`mark(clock=False)`) instead of a read of every shard (~36x dearer on NFS). When
-        the mark HAS changed `decide()` runs again inside the lock, which is the old
-        behaviour exactly -- so `decide` must be safe to call twice, and must take any
-        clock it uses afresh.
+        the mark HAS changed the lock is let go and `decide()` runs again outside it, up to
+        `[lease].fold_retries` times; the last try runs inside the lock, which is the old
+        behaviour exactly -- so `decide` must be safe to call several times, and must take
+        any clock it uses afresh.
         """
-        before = self.mark(clock=False)
-        decided = decide()
-        with self.transaction():
-            if self.mark(clock=False) != before:
-                decided = decide()
-            yield decided
+        retries = 0
+        while True:
+            before = self.mark(clock=False)
+            decided = decide()
+            with self.transaction():
+                if self.mark(clock=False) == before:
+                    yield decided
+                    return
+                # only a write that lost the race asks for the budget (a config read)
+                if retries >= self._fold_retry_budget():
+                    # The old behaviour exactly, once the optimistic tries are spent: decide
+                    # again with the lock held, so the write is still judged on the log it
+                    # lands on.
+                    decided = decide()
+                    yield decided
+                    return
+            # The log moved while `decide` ran (a fold takes seconds on a big log). Let go of
+            # the lock and fold again OUTSIDE it: holding it across the second fold is what
+            # stalled every other writer.
+            retries += 1
+
+    def _fold_retry_budget(self) -> int:
+        """`[lease].fold_retries`, read on first need (only a contended write asks)."""
+        if self._fold_retries is None:
+            try:
+                self._fold_retries = max(0, int(Config.load(self.root).lease.fold_retries))
+            except (OSError, ValueError, TypeError, AttributeError):
+                self._fold_retries = max(0, int(Config().lease.fold_retries))
+        return self._fold_retries
 
     # -- transactions ---------------------------------------------------------------
     @contextlib.contextmanager
@@ -374,7 +399,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             # it outright rather than appending JSON onto an operator-writable file.
             raise ValueError(f"refusing to write {self.shard}: it is a symlink")
         created = not self.shard.exists()
-        fd = os.open(self.shard, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+        fd = os.open(self.shard, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         try:
             # A shard that does not end in a newline holds a torn append from a writer
             # that died mid-line (every writer holds this lock, so none is mid-line now).

@@ -53,6 +53,7 @@ from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
 from . import leases as L
 from . import shardmarks  # noqa: F401  (registers the shard-mark append hook, Ba24a8d32ee)
+from .identity_alias import mapped as alias_of
 
 
 class AgentId(NamedTuple):
@@ -139,6 +140,10 @@ def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> 
     """
     if (proof := _CREDENTIAL.get()) is not None:
         return AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
+    return _aliased(root, cfg, _named(root, cfg, declared))
+
+
+def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     if declared:
         return AgentId(declared, "explicit")
     env = os.environ.get("DDFLOW_AGENT", "")
@@ -150,6 +155,14 @@ def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> 
     elif env:
         return AgentId(env, "env")
     return AgentId(default_agent_id(root), "derived")
+
+
+def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
+    """A name the holder of a live lease declared as its alias acts as that holder
+    (`identity_alias`); the identity only, never `agent_marker`."""
+    grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
+    holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
+    return AgentId(holder, "alias") if holder else who
 
 
 #: Environment variables an agent harness sets in the shells it runs, so a command it

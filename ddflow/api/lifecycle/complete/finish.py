@@ -15,11 +15,13 @@ from ....services import gate_accept as GA
 from ....services import leases as L
 from ....services import ledger as LG
 from ....services import progress_line as PL
+from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
+from ...report import item_report
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
@@ -35,6 +37,7 @@ from .approval import (
     _only_unavailable,
     _override_by_approval,
     _person_force,
+    _spend_deferred,
 )
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
 from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
@@ -217,8 +220,11 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
         "bugs_closed": closed,
         **_chore_base(v),
     }
+    # With bugs still to close, the approval is only VALIDATED here and spent below once they
+    # closed: a closure `bug fixed` refuses must not cost the operator's single use.
+    later = bool(closing and pending)
     force, stamp, denied = _override_by_approval(
-        log, cfg, item, v, hard, force, approval, agent, base
+        log, cfg, item, v, hard, force, approval, agent, base, spend=not later
     )
     if denied is not None:
         _remember_declared_model(st, log, cfg, model, model_source)
@@ -253,6 +259,15 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             _remember_declared_model(st, log, cfg, model, model_source)
             return failed
         base["bugs_closed"] = closed
+        # validated above; the bugs closed, so the approval is spent now
+        stamp, denied = (
+            _spend_deferred(log, cfg, item, v, hard, approval, agent, base, stamp)
+            if later
+            else (stamp, None)
+        )
+        if denied is not None:
+            _remember_declared_model(st, log, cfg, model, model_source)
+            return denied
     # BEFORE the completion event: a crash between the two leaves the reports with tasks
     # of their own and the item still completable, never stranded on a done task.
 
@@ -288,8 +303,13 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
         },
     )
     L.release(log, item, note="completed")
-    SF.settle(log, st, cfg, item)
+    SF.settle_completed(log, st, cfg, item)
+    said = _final_report_note(repo, item, agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
+    if said:
+        # AM-final-report-note: "a crashed agent with no report records nothing and says
+        # so" -- the completion names why it recorded nothing instead of staying silent.
+        extra["final_report"] = said
     extra.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
     extra.update(_refuted_extra(st, item))
 
@@ -319,6 +339,18 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     return O.ok("item.completed", forced=forced, woke=waiting, **base, **extra)
+
+
+def _final_report_note(repo: Path, item: str, agent: str) -> str:
+    """Record the final report as a session note, best-effort: a report that cannot be built
+    must never make the completion look failed (AM-final-report-note). Returns the text the
+    completion says when NOTHING was recorded (a crashed agent), else ""."""
+    try:
+        rep = item_report(repo, item=item, agent=agent)
+        fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
+    except FNR.SOFT_ERRORS as exc:  # informational only; say so instead of staying silent
+        return f"no final report recorded ({type(exc).__name__})"
+    return fr.reason if fr.exit and fr.kind == "final.report" else ""
 
 
 def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> dict[str, Any]:

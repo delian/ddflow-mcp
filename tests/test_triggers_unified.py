@@ -209,11 +209,21 @@ def test_due_cadences_reads_the_calendar_from_config_or_takes_an_explicit_one(tm
     cfg = Config()
     cfg.cadence.every_days = ["bug_hunt=7"]
     st = _calendar_state({})
-    assert [d["cadence"] for d in due_cadences(tmp_path, cfg, st)] == ["bug_hunt"]
+    # The shipped roadmap passes (RR-pass-def) are the only calendar-like rows besides the named
+    # entries: exactly these, none other, so a stray extra row still fails here.
+    shipped = ["roadmap_full_review", "roadmap_review"]
+    day_rows = lambda got: sorted(d["cadence"] for d in got if d["unit"] == "days")  # noqa: E731
+    assert [d["cadence"] for d in due_cadences(tmp_path, cfg, st)].count("bug_hunt") == 1
+    assert day_rows(due_cadences(tmp_path, cfg, st)) == sorted(["bug_hunt", *shipped])
     # an explicit calendar overrides the config's, and nothing calendar-based falls due that it
-    # does not name
+    # does not name, apart from the shipped defaults
     got = due_cadences(tmp_path, cfg, st, calendar={"other": 1.0})
-    assert [d["cadence"] for d in got if d["unit"] == "days"] == ["other"]
+    assert day_rows(got) == sorted(["other", *shipped])
+    # a calendar naming a shipped pass replaces the default: reported once, at its own period
+    got = due_cadences(tmp_path, cfg, st, calendar={"roadmap_review": 3.0})
+    assert [(d["cadence"], d["every"]) for d in got if d["cadence"] == "roadmap_review"] == [
+        ("roadmap_review", 3.0)
+    ]
 
 
 def test_one_predicate_decides_what_a_period_in_days_is():
@@ -242,7 +252,15 @@ def test_one_predicate_decides_what_a_period_in_days_is():
 
 
 def test_the_registry_runs_the_builtins_in_the_order_cadence_always_listed_them():
-    assert list(CA.evaluators()) == ["count", "lessons", "export", "calendar", "health"]
+    assert list(CA.evaluators()) == [
+        "count",
+        "lessons",
+        "export",
+        "calendar",
+        "unproven",
+        "health",
+        "roadmap",
+    ]
 
 
 def test_due_all_matches_the_old_hand_written_composition_over_the_grid(tmp_path):
@@ -256,6 +274,7 @@ def test_due_all_matches_the_old_hand_written_composition_over_the_grid(tmp_path
         old += CA.lessons_cadence(st, cfg)
         old += CA.export_cadence(tmp_path, cfg)
         old += SV.calendar_due(st, days, T0)
+        old += CA.roadmap_due.due(CA.DueContext(tmp_path, cfg, st, days, T0))
         got = CA.due_all(CA.DueContext(tmp_path, cfg, st, days, T0))
         assert got == old, (tasks, phases, result)
 

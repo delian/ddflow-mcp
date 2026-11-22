@@ -246,6 +246,7 @@
    "fields": {
     "checks": ["list"],
     "ok": ["bool"],
+    "output_log": ["str"],
     "sha": ["str"],
     "stage": ["str"],
     "status": ["str"]
@@ -301,6 +302,16 @@
    },
    "v": 1
   },
+  "def.acked": {
+   "fields": {
+    "by": ["str"],
+    "digest": ["str"],
+    "id": ["str"],
+    "kind": ["str"],
+    "provenance": ["dict"]
+   },
+   "v": 1
+  },
   "def.merged": {
    "fields": {
     "digest": ["str"],
@@ -309,7 +320,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -322,7 +334,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -334,7 +347,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "split_into": ["list"]
+    "split_into": ["list"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -346,7 +360,8 @@
     "provenance": ["dict"],
     "reason": ["str"],
     "source": ["str"],
-    "successor": ["str"]
+    "successor": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -358,7 +373,8 @@
     "kind": ["str"],
     "provenance": ["dict"],
     "reason": ["str"],
-    "source": ["str"]
+    "source": ["str"],
+    "weakening": ["str"]
    },
    "v": 1
   },
@@ -501,6 +517,19 @@
    },
    "v": 1
   },
+  "item.paused": {
+   "fields": {
+    "branch": ["str"],
+    "committed": ["int"],
+    "holder": ["str"],
+    "not_committed": ["str"],
+    "note": ["str"],
+    "sha": ["str"],
+    "uncommitted": ["int"],
+    "worktree": ["str"]
+   },
+   "v": 1
+  },
   "item.reopened": {
    "fields": {
     "claims": ["list"],
@@ -554,6 +583,73 @@
     "log": ["str"],
     "pid": ["int"],
     "proc_start": ["str"]
+   },
+   "v": 1
+  },
+  "lane.budget_stopped": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.budget_warned": {
+   "fields": {
+    "cap": ["float"],
+    "fraction": ["float"],
+    "lane": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.cap_unenforced": {
+   "fields": {
+    "cap": ["float"],
+    "lane": ["str"],
+    "reason": ["str"],
+    "source": ["str"],
+    "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.ended": {
+   "fields": {
+    "class": ["str"],
+    "cost_usd": ["float", "null"],
+    "detail": ["str"],
+    "dropped": ["int"],
+    "events": ["int"],
+    "exit_code": ["int", "null"],
+    "exit_meaning": ["str"],
+    "harness": ["str"],
+    "item": ["str"],
+    "lane": ["str"],
+    "limit": ["str"],
+    "model": ["str"],
+    "reset": ["str"],
+    "route": ["str"],
+    "session": ["str"],
+    "skipped": ["int"],
+    "tokens": ["dict", "null"]
+   },
+   "v": 1
+  },
+  "lane.owned": {
+   "fields": {
+    "boot_id": ["str"],
+    "epoch": ["int"],
+    "host": ["str"],
+    "lane": ["str"],
+    "pid": ["int"],
+    "pidns": ["str"],
+    "prev_epoch": ["int"],
+    "prev_session": ["str"],
+    "session": ["str"],
+    "start": ["str"],
+    "via": ["str"]
    },
    "v": 1
   },
@@ -1154,6 +1250,27 @@
   },
   "upgrade.applied": {
    "fields": {},
+   "v": 1
+  },
+  "wake.failed": {
+   "fields": {
+    "fail": ["str"],
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.sent": {
+   "fields": {
+    "kind": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "wake.unavailable": {
+   "fields": {
+    "reason": ["str"]
+   },
    "v": 1
   },
   "worktree.adopted": {

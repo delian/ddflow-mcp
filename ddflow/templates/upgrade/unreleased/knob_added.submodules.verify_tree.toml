@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_added"
+key = "submodules.verify_tree"
+new = '"refuse"'
+why = "A fresh worktree holds each submodule as an empty directory, and git run inside one silently answers for the parent repository (CN-submodule-detect)."
+effect = "a claim whose worktree holds an uninitialised submodule, or one whose .git pointer is missing or answers for the parent, is refused naming the exact `git submodule update --init --recursive`; `warn` claims and lists the problems, `off` checks nothing."
+impact = "additive"

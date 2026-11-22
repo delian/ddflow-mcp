@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_owner.sessions_dir"
+new = '""'
+why = "Where the harness keeps one file per live control session; empty uses the directory each harness descriptor declares."
+impact = "additive"

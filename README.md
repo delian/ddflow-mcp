@@ -10,9 +10,9 @@ dependent ones wait. Every task passes a quality pipeline whose gates cannot be 
 assertion. If an agent crashes, its work is found rather than lost. If everything except
 the log is destroyed, the project's decision history rebuilds from the log alone.
 
-**Two dependencies beyond `python3` and `git`** (Jinja2, for the prompt templates, see
+**Three dependencies beyond `python3` and `git`** (Jinja2, for the prompt templates, see
 [Extending it by writing text, not code](docs/guide/customisation.md#extending-it-by-writing-text-not-code); and
-tomlkit, which edits `.ddflow/config.toml` without losing its comments). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code, Gemini CLI,
+tomlkit, which edits `.ddflow/config.toml` without losing its comments; and PyYAML, used only by the skills commands for `SKILL.md` front matter, imported lazily, so ddflow's own configuration stays TOML). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code, Gemini CLI,
 Codex, Copilot, Cursor, Kimi, opencode, Aider, a CI job, a Makefile, or a human at a
 terminal — over a CLI
 and an MCP server that are the same implementation.
@@ -190,21 +190,22 @@ the same implementation, so neither drifts from the other.
 | **see what the workflow is** | `ddflow workflow` | `ddflow_workflow` |
 | **onboard an existing project** | `ddflow onboard status` (standing drift report; also `preflight`, `legacy`, `memory`, `test-gate`, `verify`, `harness`; `ddflow help onboard` walks the stages; propose by default, `--apply` acts, `--accept NAME` approves one item) | `ddflow_onboard` (stage, apply, accept) |
 | **the pre-push checks, on the merge result** | `ddflow ci run` (the `ci` gate; `ddflow ci status` shows what would run): a scratch worktree of your branch merged with the base, then the project's own `pre-commit run --hook-stage pre-push` (or `[ci].command`, run as written; with the default, a `language: fail` tripwire hook runs on the diff being checked, not over every file); exit 0 passed, 1 failed, 2 could not run (never a pass). After a merge lands, `[ci].on_merge` (`fast` default: the pre-commit set without the test hooks; `full`; `off`) checks the base, records a `ci.result` and files a bug and fix task per failing check; the pre-push hook reports with `ddflow ci record` | `ddflow_ci` (run, status) |
-| **check a done task really is done** | `ddflow verify <id>` (or `--all` / `--phase P` to sweep every done task, worst first, `--file-bugs` to file what fails; `--reopen` sends a completion that fails back to the queue with its gates cleared (`--reason` says why; `--force` reopens one that holds); `--pack` prints the evidence pack (requirement fenced as data, what landed, mechanical findings) for an independent verifier and `--judge` hands it to the cross-family reviewer (gate `verify`, optional, never part of the default pipeline); on a task that is not done it names work that landed anyway): landed on main, declared files exist, tests exist, no gate failed or skipped without a reason (exit 1 = a claim does not hold) | `ddflow_verify` |
+| **check a done task really is done** | `ddflow verify <id>` (or `--all` / `--phase P` to sweep every done task, worst first, `--file-bugs` to file what fails; `--reopen` sends a completion that fails back to the queue with its gates cleared (`--reason` says why; `--force` reopens one that holds); `--shas` checks the recorded sha of one task or `--phase P` (ok, `rewritten, equivalent <sha>` found by patch-id or landed paths, or `missing`; exit 1 = missing); `--pack` prints the evidence pack (requirement fenced as data, what landed, mechanical findings) for an independent verifier and `--judge` hands it to the cross-family reviewer (gate `verify`, optional, never part of the default pipeline); on a task that is not done it names work that landed anyway): landed on main, declared files exist, tests exist, no gate failed or skipped without a reason (exit 1 = a claim does not hold) | `ddflow_verify` |
+| **check what a report says was filed** | `ddflow verify-filed <id>... [--phase P --kind K --tag T]` or `--manifest FILE` (TOML/JSON of expected records with kind, phase, needs, tags incl. `wave:N`): each is OK, MISSING or WRONG (field, expected, found); exit 0 all OK, 1 some wrong, 2 could not run, 3 refused; a lane that stopped saying work is still running shows as `no claim made` in `ddflow lanes` unless a live pid is recorded; knobs under `[verify]`; `ddflow help verify-filed` | `ddflow_doctor` (action verify_filed) |
 | **what a finished task required and changed** | `ddflow show <id>` on a done task prints its completion ledger: requirement digest, files and tests the landing changed, skipped gates, forced flag, later amendments | `ddflow_show` |
 | **one-page state of the project** | `ddflow workflow state` | `ddflow_workflow_state` |
 | **project rules** | `ddflow rule add\|edit\|list\|search\|show\|remove` | `ddflow_rule_add` · `_edit` · `_list` · `_search` · `_show` · `_remove` |
 | **change the workflow** | `ddflow workflow pipeline task …` · `workflow gate <id> …` · `workflow drop <id>` | `ddflow_workflow_pipeline` · `_gate` · `_drop` |
-| **change any setting** | `ddflow config --explain` · `--set <key> <value>` | `ddflow_configure` |
+| **change any setting** | `ddflow config --explain` · `--origin` · `--set <key> <value>` | `ddflow_configure` |
 | **add a phase / a task** | `ddflow phase add P1 --title …` · `ddflow task add P1.T1 --phase P1 --globs 'src/**'` | `ddflow_phase_add` · `ddflow_task_add` |
 | **get a plan into the queue** | see [From plan mode to the queue](docs/guide/workflow.md#from-plan-mode-to-the-queue) | same |
 | **know what to work on** | `ddflow next` | `ddflow_next` |
 | **start a task** | `ddflow claim <id>` → work → `ddflow gate …` → `ddflow merge` → `ddflow complete` | `ddflow_claim`, `ddflow_gate_*`, `ddflow_merge`, `ddflow_complete` |
 | **turn on shell completion** (bash · zsh · fish: commands, options, values and ids) | `ddflow completion install [<shell>]` · `uninstall [<shell>]` · `bash`/`zsh`/`fish` — one guarded startup-file line, applied only with `--yes` consent; see `ddflow help completion` | none: a person's act |
-| **see everything about one item or bug** (a done task's author model; each field `ddflow correct` replaced is marked with who, when and why, never with its old text, and `--secret` corrections carry no digest) | `ddflow show <id>` (phase, task, bug or research id); `--history` lists every correction in order; `--json` and the MCP show carry the same `corrections` field | `ddflow_show` |
+| **see everything about one item or bug** (a done task's author model; each field `ddflow correct` replaced is marked with who, when and why, never with its old text, and `--secret` corrections carry no digest; a blocked item names its unmet dependency and whether it is `leased by <holder>`, `running with no live lease (interrupted)` or `open (unclaimed)`) | `ddflow show <id>` (phase, task, bug or research id); `--history` lists every correction in order; `--json` and the MCP show carry the same `corrections` field | `ddflow_show` |
 | **see progress / effort** | `ddflow progress` · `ddflow status` · `ddflow board` | `ddflow_progress` · `ddflow_status` · `ddflow_board` |
 | **find out if we're going in circles** | `ddflow loops` | `ddflow_loops` |
-| **see which agents are working, and what each needs next** | `ddflow lanes [--watch]` · `ddflow lanes brief <lane>` · `ddflow lanes advise` · `ddflow lanes lead` (read-only; see [Lanes](docs/guide/parallelism.md#lanes-who-is-working-and-what-to-do-next)) | `ddflow_lanes` (`view`, `lane`) |
+| **see which agents are working, and what each needs next** | `ddflow lanes [--watch]` · `ddflow lanes brief <lane>` · `ddflow lanes advise` · `ddflow lanes lead` · `ddflow lanes ended` (read-only; see [Lanes](docs/guide/parallelism.md#lanes-who-is-working-and-what-to-do-next)) | `ddflow_lanes` (`view`, `lane`) |
 | **see where the time went, and when a phase will end** | `ddflow metrics` · `ddflow metrics forecast [--phase P]` · `ddflow metrics retro <id>` · `ddflow metrics skips` · `ddflow metrics lanes` · `ddflow metrics suitewaste` (why whole-suite runs happen and the avoidable share) (read-only, from the log; a figure under `[metrics] min_samples` is `n/a`, never 0) | `ddflow_metrics` (`view`, `item`, `phase`, `since`, `group_by`) |
 | **record a lesson / decision / research / bug** | `ddflow lesson add` · `decision add` · `research` · `bug found\|fixed` | `ddflow_lesson_add` · `ddflow_decision_add` · `ddflow_research_add` · `ddflow_bug_*` |
 | **correct a value recorded wrongly** (a typo, a wrong fact, a wrong author model; history kept: the old text stays in the log until a scrub, so rotate a leaked secret) | `ddflow correct <id> --field F (--text T \| --from-file P) --reason WHY [--secret]` -- an agent corrects its own records and records on an item it holds; anything else needs `--approval request` (see `ddflow help update`) | `ddflow_task action=correct` |
@@ -465,7 +466,7 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 - [Keeping the two surfaces honest](docs/guide/cli-mcp.md#keeping-the-two-surfaces-honest)
 - [Command reference](docs/guide/cli-mcp.md#command-reference)
 
-**[Configuration](docs/guide/configuration.md)**: How configuration works and the id schemes. The generated knob table stays in the README.
+**[Configuration](docs/guide/configuration.md)**: How configuration works and the id schemes. The generated knob table lives there, under "All knobs".
 
 - [Configuration](docs/guide/configuration.md#configuration-1)
 - [Id schemes](docs/guide/configuration.md#id-schemes)
@@ -494,6 +495,7 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 
 - [Parallelism and coordination](docs/guide/parallelism.md#parallelism-and-coordination-1)
 - [Many agents, one server: identity, state and sharing](docs/guide/parallelism.md#many-agents-one-server-identity-state-and-sharing)
+- [Lane consolidation: release at enqueue, lane reuse and wake reasons](docs/ddflow/lane-consolidation.md)
 
 **[Gitflow, pull requests and tags](docs/guide/gitflow.md)**: Branches, pull requests, version tags, release lines and environment branches.
 
@@ -510,8 +512,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=036ba17b76e9 -->
-<details><summary>All 108 commands</summary>
+<!-- ddflow:begin README/commands sha=5d85f46dea26 -->
+<details><summary>All 119 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -540,6 +542,8 @@ needs a line written by hand here.
 | `ddflow block` | see `ddflow block --help` |
 | `ddflow unblock` | release a blocked item back into the queue (exit 2 = not blocked) |
 | `ddflow merge` | merge an item's branch from the primary checkout |
+| `ddflow pause` | step away from an item you hold: commit the work, leave a note, give it back |
+| `ddflow stop` | leave: finish what the gates allow, pause the rest, leave no item RUNNING |
 | `ddflow pr` | pull/merge requests: what reviewers did ([flow].integration = pr) |
 | `ddflow version` | version tags: the next version, and cutting it |
 | `ddflow promote` | environment branches: move work one step downstream ([flow].environments) |
@@ -608,8 +612,12 @@ needs a line written by hand here.
 | `ddflow identify` | who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT) |
 | `ddflow list` | list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query… |
 | `ddflow archdeps` | the external-dependency census: families, importing modules, home, violations |
+| `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
+| `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
+| `ddflow constellation` | the manifest of sibling projects: list, add, edit, remove, history, sync |
 | `ddflow dispatch` | the dispatcher's plan: what to start now, in order, on which lane (advise only) |
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
+| `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
 | `ddflow lease` | the lease holders and how long each has been quiet (idle ones flagged); the holders of `lanes --coordinator` |
 | `ddflow restart` | soft upgrade: reload this MCP server's code and re-bind its tools, keeping the connection |
 | `ddflow kill` | hard upgrade: end this MCP server's process so your client respawns it fresh |
@@ -617,12 +625,17 @@ needs a line written by hand here.
 | `ddflow perf` | perf of the host (fingerprint, measuring wrapper) and the perf report (window, filters, format) |
 | `ddflow probe` | would an item's branch merge clean with main or a peer? (exit 1 = conflict, 2 = could not tell) |
 | `ddflow digest` | the operator queue: what waits on a person, as askable entries |
+| `ddflow roadmap` | see `ddflow roadmap --help` |
 | `ddflow pair` | a PERSON mints a one-time code for a named client with a role (`tokens redeem` spends it) |
 | `ddflow tokens` | see `ddflow tokens --help` |
+| `ddflow spawn` | plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run)… |
 | `ddflow stacks` | show the stack this repository resolves to and its build, smoke, lock-check and test commands |
+| `ddflow submodules` | git submodules: which exist, which are unusable in a tree, which an item's globs cross |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
+| `ddflow verify-filed` | check what a report says was filed: ids or a manifest (kind, phase, needs, tags) against the state; OK… |
 | `ddflow watch` | wait for a job, a file line, a process or a gate, renewing your leases; exit 2 = not yet (resume with the… |
 | `ddflow waves` | print the dependency waves; --stamp writes the derived wave:N tags, --check exits 1 when they are stale |
+| `ddflow work` | see `ddflow work --help` |
 
 </details>
 <!-- ddflow:end README/commands -->
@@ -641,7 +654,7 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
-<!-- ddflow:begin README/agents sha=d6d716d6e6ce -->
+<!-- ddflow:begin README/agents sha=e419ef04f6f4 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -653,7 +666,7 @@ Both surfaces are one implementation — the MCP server maps each tool onto the 
 | Cursor | `cursor` | `.cursor/mcp.json` | cursor | native hook |
 | Kimi Code | `kimi` | `.kimi-code/mcp.json` | claude | native hook |
 | opencode | `opencode` | `opencode.json` | plugin | plugin |
-| Z Code (GLM) | `glm` | `.zcode/config.json` | not verified | nv |
+| Z Code (GLM) (suspended) | `glm` | `.zcode/config.json` | not verified | nv |
 | Qwen Code | `qwen` | `.qwen/settings.json` | claude | native hook |
 | Google Antigravity | `antigravity` | `.agents/mcp_config.json` | antigravity | declared, not delivering |
 | Devin | `devin` | `.devin/mcp_config.json` | claude | native hook |
@@ -686,7 +699,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=63dc303c8396 -->
+<!-- ddflow:begin README/tools sha=cfc61ab73288 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -697,22 +710,22 @@ drift. The groups are the ones `ddflow help` prints.
 **Families**: one tool with an `action`; the old tool name keeps working as a hidden alias, said once per session:
 
 - `ddflow_gate` (8 actions): `status` (was `ddflow_gate_status`), `list` (was `ddflow_gate_list`), `run` (was `ddflow_gate_run`), `record` (was `ddflow_gate_record`), `verify` (was `ddflow_gate_verify`), `skip` (was `ddflow_gate_skip`), `ci` (was `ddflow_ci`), `tests` (was `ddflow_tests`)
-- `ddflow_view` (23 actions): `queue` (was `ddflow_queue`), `board` (was `ddflow_board`), `progress` (was `ddflow_progress`), `loops` (was `ddflow_loops`), `status` (was `ddflow_status`), `render` (was `ddflow_render`), `list` (was `ddflow_list`), `history` (was `ddflow_history`), `cadence` (was `ddflow_cadence`), `pins` (was `ddflow_pins`), `lanes` (was `ddflow_lanes`), `metrics` (was `ddflow_metrics`), `health` (was `ddflow_health`), `docs` (was `ddflow_docs`), `archdeps` (was `ddflow_archdeps`), `dispatch` (was `ddflow_dispatch`), `vigil` (was `ddflow_vigil`), `paths` (was `ddflow_paths`), `perf` (was `ddflow_perf`), `digest` (was `ddflow_digest`), `rules_inventory` (was `ddflow_rule_inventory`), `stacks` (was `ddflow_stacks`), `waves` (was `ddflow_waves`)
+- `ddflow_view` (27 actions): `queue` (was `ddflow_queue`), `board` (was `ddflow_board`), `progress` (was `ddflow_progress`), `loops` (was `ddflow_loops`), `status` (was `ddflow_status`), `render` (was `ddflow_render`), `list` (was `ddflow_list`), `history` (was `ddflow_history`), `cadence` (was `ddflow_cadence`), `pins` (was `ddflow_pins`), `lanes` (was `ddflow_lanes`), `metrics` (was `ddflow_metrics`), `health` (was `ddflow_health`), `docs` (was `ddflow_docs`), `archdeps` (was `ddflow_archdeps`), `changes` (was `ddflow_changes`), `dispatch` (was `ddflow_dispatch`), `handoff` (was `ddflow_handoff`), `vigil` (was `ddflow_vigil`), `paths` (was `ddflow_paths`), `perf` (was `ddflow_perf`), `digest` (was `ddflow_digest`), `roadmap` (was `ddflow_roadmap_review`), `rules_inventory` (was `ddflow_rule_inventory`), `stacks` (was `ddflow_stacks`), `submodules` (was `ddflow_submodules`), `waves` (was `ddflow_waves`)
 - `ddflow_reviewers` (10 actions): `pr_sync` (was `ddflow_pr_sync`), `pr_status` (was `ddflow_pr_status`), `pr_threads` (was `ddflow_pr_threads`), `companions` (was `ddflow_companions`), `companions_verify` (was `ddflow_companions_verify`), `companions_add` (was `ddflow_companions_add`), `detect` (was `ddflow_reviewers_detect`), `list` (was `ddflow_reviewers_list`), `review` (was `ddflow_review`), `review_triage` (was `ddflow_review_triage`)
 - `ddflow_ship` (5 actions): `version_show` (was `ddflow_version_show`), `version_cut` (was `ddflow_version_cut`), `promote_add` (was `ddflow_promote_add`), `promote_deployed` (was `ddflow_promote_deployed`), `promote_status` (was `ddflow_promote_status`)
 - `ddflow_workflow` (7 actions): `flow_show` (was `ddflow_flow_show`), `flow_choose` (was `ddflow_flow_choose`), `show`, `pipeline` (was `ddflow_workflow_pipeline`), `gate` (was `ddflow_workflow_gate`), `drop` (was `ddflow_workflow_drop`), `state` (was `ddflow_workflow_state`)
 - `ddflow_task` (13 actions): `phase_add` (was `ddflow_phase_add`), `split` (was `ddflow_split`), `add` (was `ddflow_task_add`), `research_add` (was `ddflow_research_add`), `update` (was `ddflow_update`), `remove` (was `ddflow_remove`), `resolve` (was `ddflow_resolve`), `phase_close` (was `ddflow_phase_close`), `batch` (was `ddflow_batch`), `fold` (was `ddflow_task_fold`), `rename` (was `ddflow_rename`), `phase_complete` (was `ddflow_phase_complete`), `correct` (was `ddflow_correct`)
 - `ddflow_memory` (11 actions): `lesson_verify` (was `ddflow_lesson_verify`), `lesson_add` (was `ddflow_lesson_add`), `lesson_search` (was `ddflow_lesson_search`), `recall` (was `ddflow_recall`), `similar` (was `ddflow_similar`), `dupes` (was `ddflow_dupes`), `link` (was `ddflow_link`), `add` (was `ddflow_memory_add`), `list` (was `ddflow_memory_list`), `forget` (was `ddflow_memory_forget`), `lesson_show` (was `ddflow_lesson_show`)
-- `ddflow_bug` (9 actions): `fixed` (was `ddflow_bug_fixed`), `invalid` (was `ddflow_bug_invalid`), `found` (was `ddflow_bug_found`), `file_tasks` (was `ddflow_bug_file_tasks`), `dedupe` (was `ddflow_bug_dedupe`), `status` (was `ddflow_bug_status`), `duplicate` (was `ddflow_bug_duplicate`), `reopen`, `tag`
-- `ddflow_doctor` (10 actions): `recover` (was `ddflow_recover`), `cleanup` (was `ddflow_cleanup`), `replay` (was `ddflow_replay`), `rebuild` (was `ddflow_rebuild`), `verify` (was `ddflow_verify`), `bisect` (was `ddflow_bisect`), `hooks` (was `ddflow_hooks`), `check`, `precommit` (was `ddflow_precommit`), `record` (was `ddflow_record`)
-- `ddflow_admin` (12 actions): `onboard` (was `ddflow_onboard`), `import` (was `ddflow_import`), `import_verify` (was `ddflow_import_verify`), `prompts` (was `ddflow_prompts`), `upgrade` (was `ddflow_upgrade`), `export` (was `ddflow_export`), `setup` (was `ddflow_setup`), `configure` (was `ddflow_configure`), `external_sync` (was `ddflow_external_sync`), `restart` (was `ddflow_restart`), `kill` (was `ddflow_kill`), `sync` (was `ddflow_sync`)
+- `ddflow_bug` (10 actions): `fixed` (was `ddflow_bug_fixed`), `invalid` (was `ddflow_bug_invalid`), `found` (was `ddflow_bug_found`), `file_tasks` (was `ddflow_bug_file_tasks`), `search` (was `ddflow_bug_search`), `dedupe` (was `ddflow_bug_dedupe`), `status` (was `ddflow_bug_status`), `duplicate` (was `ddflow_bug_duplicate`), `reopen`, `tag`
+- `ddflow_doctor` (11 actions): `recover` (was `ddflow_recover`), `cleanup` (was `ddflow_cleanup`), `replay` (was `ddflow_replay`), `rebuild` (was `ddflow_rebuild`), `verify` (was `ddflow_verify`), `verify_filed` (was `ddflow_verify_filed`), `bisect` (was `ddflow_bisect`), `hooks` (was `ddflow_hooks`), `check`, `precommit` (was `ddflow_precommit`), `record` (was `ddflow_record`)
+- `ddflow_admin` (15 actions): `onboard` (was `ddflow_onboard`), `import` (was `ddflow_import`), `import_verify` (was `ddflow_import_verify`), `prompts` (was `ddflow_prompts`), `upgrade` (was `ddflow_upgrade`), `export` (was `ddflow_export`), `setup` (was `ddflow_setup`), `configure` (was `ddflow_configure`), `external_sync` (was `ddflow_external_sync`), `checkpoint` (was `ddflow_checkpoint`), `constellation` (was `ddflow_constellation`), `restart` (was `ddflow_restart`), `kill` (was `ddflow_kill`), `spawn` (was `ddflow_spawn`), `sync` (was `ddflow_sync`)
 - `ddflow_decision` (5 actions): `add` (was `ddflow_decision_add`), `list` (was `ddflow_decision_list`), `applicable` (was `ddflow_decision_applicable`), `supersede` (was `ddflow_decision_supersede`), `show` (was `ddflow_decision_show`)
-- `ddflow_session` (9 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`)
-- `ddflow_lease` (8 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
+- `ddflow_session` (10 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`), `work` (was `ddflow_work_path`)
+- `ddflow_lease` (10 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `pause` (was `ddflow_pause`), `stop` (was `ddflow_stop`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
 - `ddflow_job` (4 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`)
 - `ddflow_rule` (7 actions): `add` (was `ddflow_rule_add`), `list` (was `ddflow_rule_list`), `search` (was `ddflow_rule_search`), `edit` (was `ddflow_rule_edit`), `remove` (was `ddflow_rule_remove`), `sync` (was `ddflow_rule_sync`), `show` (was `ddflow_rule_show`)
 
-<details><summary>All 148 MCP tools by their own name (the flat list): 34 in the `core` tier, 54 more in `standard`, 60 more in `all`</summary>
+<details><summary>All 160 MCP tools by their own name (the flat list): 34 in the `core` tier, 58 more in `standard`, 68 more in `all`</summary>
 
 | Group | Tool | Tier | What it does |
 |---|---|---|---|
@@ -720,6 +733,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Setting up | `ddflow_companions_add` | all | WRITES the agent config: registers companion MCP servers that are ALREADY installed (exit 3 for one that is… |
 | Setting up | `ddflow_companions_verify` | all | Launch MCP companions and require a JSON-RPC answer to `initialize`. |
 | Setting up | `ddflow_configure` | standard | Read or write .ddflow/config.toml (WRITES). |
+| Setting up | `ddflow_constellation` | all | Manifest of sibling projects (.ddflow/constellation.toml): verb list, add, edit, remove, history, sync. |
 | Setting up | `ddflow_hooks` | all | Inspect or install the enforcement git hook — the one layer of this workflow that does not depend on the… |
 | Setting up | `ddflow_identify` | core | Declare WHO you are on this connection before anything that writes. |
 | Setting up | `ddflow_onboard` | standard | The onboarding stages in one call: status (standing drift report), preflight, legacy, memory, test-gate… |
@@ -746,7 +760,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Shaping the work | `ddflow_import` | all | For a project that ALREADY HAS HISTORY and is adopting ddflow now: reads its todo checklists, lessons… |
 | Shaping the work | `ddflow_import_verify` | all | Was this project's history imported, is that still true, and did anyone FINISH it? |
 | Shaping the work | `ddflow_phase_add` | standard | Add a phase to the queue. |
-| Shaping the work | `ddflow_phase_close` | all | Close a phase whose work PREDATES ddflow: one `ddflow import` created whose every task is done or abandoned. |
+| Shaping the work | `ddflow_phase_close` | all | Close a phase whose every task is done or abandoned, without a phase gate pipeline. |
 | Shaping the work | `ddflow_phase_complete` | all | Retire a phase this project worked whose every task is done or abandoned, for a person directly and for an… |
 | Shaping the work | `ddflow_remove` | standard | Take an item out of the queue. |
 | Shaping the work | `ddflow_resolve` | standard | Settle a CONTESTED item: two clones each added the same id with different content, or each claimed it, and a… |
@@ -764,14 +778,18 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_job_add` | all | Register a long-running process you started some other way (torchrun, a launcher script), by pid, while it… |
 | Doing the work | `ddflow_job_end` | all | Record that a job ended and how. |
 | Doing the work | `ddflow_job_list` | all | Long-running jobs and their LIVE status: running, exited (with the exit code its log recorded), gone… |
-| Doing the work | `ddflow_job_run` | all | Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached into… |
+| Doing the work | `ddflow_job_run` | all | Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached in… |
 | Doing the work | `ddflow_next` | core | What may be started RIGHT NOW, and why the rest may not. |
+| Doing the work | `ddflow_pause` | standard | Step away from an item you hold without finishing it: uncommitted work is committed on its branch (never… |
 | Doing the work | `ddflow_release` | standard | Give up a lease without completing the item — when you are handing off, stopping, or recovering someone… |
+| Doing the work | `ddflow_stop` | standard | Run before ending for ANY reason: tokens running out, compaction, end of turn, a person's stop. |
 | Doing the work | `ddflow_unblock` | standard | Release a BLOCKED item -- and every blocked item beneath it -- back into the queue, so `next` can offer them… |
 | Doing the work | `ddflow_wait` | core | Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. |
+| Doing the work | `ddflow_checkpoint` | standard | Commit .ddflow/events (and the blobs they name) and nothing else, without finishing an item. |
 | Doing the work | `ddflow_dispatch` | all | Compute which queue items to start right now from the free slots, the ready set, conflicts and pin waits… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
 | Doing the work | `ddflow_probe` | standard | Conflict probe: runs `git merge-tree --write-tree` between an item's branch and main (default) or another… |
+| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|stop with lane reads or… |
 | Doing the work | `ddflow_suggest` | standard | Suggest a change to the agent that holds the item's lease: cut your patch onto their tip (commit-tree… |
 | Doing the work | `ddflow_sync` | standard | Merge the item's recorded base branch into its worktree branch (never rebase) when safe: refuses with… |
 | Doing the work | `ddflow_watch` | all | Wait for ONE thing and return what happened, renewing your leases meanwhile: a job (job: exit status), a… |
@@ -805,6 +823,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_bug_fixed` | core | Close a bug. |
 | What the project remembers | `ddflow_bug_found` | core | Report a bug the moment you find it, BEFORE fixing it. |
 | What the project remembers | `ddflow_bug_invalid` | core | Close a bug as a FALSE finding -- nothing was broken, so nothing was fixed. |
+| What the project remembers | `ddflow_bug_search` | standard | Case-insensitive full-text search over every recorded bug's summary, title, scope, globs and tags. |
 | What the project remembers | `ddflow_bug_status` | standard | How many bugs are open, counted by severity (critical/high/medium/low/unset), and how many of them are… |
 | What the project remembers | `ddflow_decision_add` | core | Record an architectural decision so the project stays consistent and the reasoning survives: HOW the… |
 | What the project remembers | `ddflow_decision_applicable` | standard | The architectural decisions that govern a specific item's declared files. |
@@ -833,6 +852,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file it as a bug, task, lesson… |
+| What the project remembers | `ddflow_work_path` | all | Path of a lane's or item's durable work dir (default yours), created if missing; all=true lists them. |
 | Looking at it | `ddflow_board` | standard | The whole work queue as a readable board, with the critical path. |
 | Looking at it | `ddflow_brief` | core | START HERE every session. |
 | Looking at it | `ddflow_docs` | all | Documentation, read-only. |
@@ -847,6 +867,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Looking at it | `ddflow_show` | core | Everything known about one phase, task, bug or research note: state, dependencies, globs, the lease holder… |
 | Looking at it | `ddflow_status` | core | The state of the whole project in one answer: how many tasks are done and which, what is in flight and who… |
 | Looking at it | `ddflow_verify` | standard | Re-check a done task's claims; fails if one does not hold. |
+| Looking at it | `ddflow_verify_filed` | all | Read back the records a report claims were filed; name each gap. |
 | Looking at it | `ddflow_vigil` | all | One compact health snapshot in one pass: open bugs by severity + fixed in the window, stale pins, active… |
 | When something is wrong | `ddflow_bisect` | all | Which earlier test file makes `victim` fail only in full-suite order? |
 | When something is wrong | `ddflow_cadence` | all | Which periodic whole-repo passes are due — integration tests, architecture review, mutation testing, dedupe… |
@@ -860,10 +881,14 @@ drift. The groups are the ones `ddflow help` prints.
 | When something is wrong | `ddflow_restart` | all | Reload this ddflow MCP server's code and re-bind its tools WITHOUT an agent restart: over MCP the server… |
 | Reading the queue | `ddflow_digest` | all | The operator queue in one fold: every thing waiting on a person to act — pending approval requests… |
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
+| Reading the queue | `ddflow_changes` | all | Records changed since you last looked. |
+| Reading the queue | `ddflow_handoff` | all | One screen a fresh lead session restarts the fleet from, derived from the log when asked (nothing is… |
+| Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
 | Help | `ddflow_help` | core | What ddflow IS, what it can do, and what the workflow is. |
 | view | `ddflow_archdeps` | standard | The external-dependency census as a read-only report: every dependency family (third-party packages and the… |
 | view | `ddflow_paths` | all | The workflow-path variant lens over the event log: the directly-follows gate graph with median gaps, the top… |
+| view | `ddflow_submodules` | all | The repository's git submodules (`.gitmodules` entries and index gitlinks), which of them are not… |
 
 </details>
 <!-- ddflow:end README/tools -->
@@ -872,787 +897,11 @@ drift. The groups are the ones `ddflow help` prints.
 
 ### All knobs
 
-The table is generated from the knob declarations themselves (`uv run python -m
-ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by hand unless
-given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
-long default is left to `ddflow config --explain`.
+The table of every knob (its default and, for an enumerated knob, its values) is generated from
+the knob declarations and lives in the configuration guide, so a new knob never grows this
+file: [All knobs](docs/guide/configuration.md#all-knobs). `ddflow config --explain` prints any
+one of them with its doc.
 
-<!-- ddflow:begin README/knobs sha=0c018dcf016b -->
-<details><summary>All 768 knobs across 71 sections</summary>
-
-| Knob | Default | Values |
-|---|---|---|
-| `adapters.platform` | `"auto"` | `auto` \| `posix` |
-| `adapters.lane_transport` | `"local"` | `local` |
-| `adapters.network_consent` | `{}` |  |
-| `adapters.managed_files_consent` | `{}` |  |
-| `adapters.managed_files_backup` | `true` |  |
-| `agent.id` | `""` |  |
-| `agent.reviewer_family_must_differ` | `true` |  |
-| `agent.reviewer_independence` | `"model"` | `family` \| `model` \| `off` |
-| `agent.families` | (long: see `ddflow config --explain`) |  |
-| `agent.family` | `""` |  |
-| `agent.routers` | `{hydrafusion = []}` |  |
-| `agent.roles` | (long: see `ddflow config --explain`) |  |
-| `agent.actors` | `{}` |  |
-| `agent.default_role` | `"agent"` |  |
-| `agent.operator_role` | `"operator"` |  |
-| `agent.ask_ttl_s` | `86400` |  |
-| `agent.ask_code_length` | `8` |  |
-| `agent.token_ttl_h` | `168` |  |
-| `agent.token_max_ttl_h` | `720` |  |
-| `agent.pair_ttl_s` | `300` |  |
-| `agent.pair_code_length` | `10` |  |
-| `agent.pair_max_attempts` | `5` |  |
-| `agent.capability_verbs` | (long: see `ddflow config --explain`) |  |
-| `agent.require_operator_token` | `false` |  |
-| `approvals.use_ttl_s` | `3600` |  |
-| `approvals.auto_request` | `true` |  |
-| `approvals.reason_chars` | `300` |  |
-| `approvals.min_digest_chars` | `8` |  |
-| `approvals.accept_harness` | `true` |  |
-| `approvals.transcript_dirs` | `[]` |  |
-| `approvals.expiry_warn_s` | `600` |  |
-| `approvals.policy` | `[]` |  |
-| `approvals.policy_max_uses` | `1` |  |
-| `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
-| `approvals.policy_unavailable_runs` | `3` |  |
-| `approvals.auto_approve_after_retries` | `0` |  |
-| `approvals.standing_window_s` | `3600` |  |
-| `approvals.standing_verbs` | (long: see `ddflow config --explain`) |  |
-| `approvals.accept_chat_for_t3` | `false` |  |
-| `approvals.forbid_chat_for_t3` | `false` |  |
-| `approvals.require_approval` | `[]` |  |
-| `baseline.keep` | `14` |  |
-| `bugs.file_task` | `true` |  |
-| `bugs.phase` | `"bugs"` |  |
-| `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
-| `bugs.named_scope_at` | `20` |  |
-| `bugs.repro_capture` | `"full"` | `off` \| `basic` \| `full` |
-| `bugs.repro_max_bytes` | `65536` |  |
-| `bugs.repro_tail_bytes` | `4096` |  |
-| `bugs.repro_events` | `10` |  |
-| `bugs.repro_test_timeout_s` | `300` |  |
-| `bugs.repro_runs` | `1` |  |
-| `bugs.repro_env` | (long: see `ddflow config --explain`) |  |
-| `bugs.repro_redact_extra` | `[]` |  |
-| `cadence.integration_tests_every_tasks` | `5` |  |
-| `cadence.architecture_review_every_phases` | `2` |  |
-| `cadence.mutation_tests_every_phases` | `3` |  |
-| `cadence.dedupe_sweep_every_tasks` | `4` |  |
-| `cadence.lessons_pass_every_phases` | `4` |  |
-| `cadence.max_missed` | `1` |  |
-| `cadence.every_days` | `[]` |  |
-| `cadence.recall_recheck_s` | `1800` |  |
-| `cadence.recall_recheck_max` | `3` |  |
-| `chore.globs` | (long: see `ddflow config --explain`) |  |
-| `chore.skip_gates` | (long: see `ddflow config --explain`) |  |
-| `ci.command` | `""` |  |
-| `ci.base` | `""` |  |
-| `ci.ruff_autofix` | `true` |  |
-| `ci.pins_precheck` | `true` |  |
-| `ci.timeout_s` | `3600` |  |
-| `ci.workers` | `"auto"` |  |
-| `ci.min_workers` | `1` |  |
-| `ci.suite_min_workers` | `8` |  |
-| `ci.max_workers` | `48` |  |
-| `ci.max_concurrent_suites` | `1` |  |
-| `ci.selected_lock_tests` | `20` |  |
-| `ci.selected_lock_s` | `600` |  |
-| `ci.selected_lock_min_runs` | `5` |  |
-| `ci.selected_lock_runs` | `50` |  |
-| `ci.suite_wait_s` | `1800` |  |
-| `ci.suite_queue_stale_s` | `120` |  |
-| `ci.suite_queue_grace_s` | `120` |  |
-| `ci.keep_env` | `[]` |  |
-| `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
-| `ci.tests_scope` | `"selected"` | `selected` \| `full` |
-| `ci.always_tests` | (long: see `ddflow config --explain`) |  |
-| `companions.probe_cache_ttl_s` | `300` |  |
-| `companions.tool_probe_timeout_s` | `20.0` |  |
-| `companions.tool_run_timeout_s` | `300.0` |  |
-| `dedupe.on_match` | `"ask"` | `ask` \| `warn` \| `off` |
-| `dedupe.show_floor` | `0.35` |  |
-| `dedupe.ask_threshold` | `0.55` |  |
-| `dedupe.max_candidates` | `3` |  |
-| `dedupe.min_words` | `8` |  |
-| `dedupe.research_task_asks` | `false` |  |
-| `dedupe.kinds` | (long: see `ddflow config --explain`) |  |
-| `digest.escalate_after` | `"1h, 24h"` |  |
-| `digest.escalate_after_red_main` | `"6h"` |  |
-| `digest.text_chars` | `400` |  |
-| `digest.spotcheck_min` | `1` |  |
-| `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
-| `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
-| `docs.link_timeout_s` | `10` |  |
-| `docs.check_paths` | `[]` |  |
-| `docs.lint_command` | `""` |  |
-| `docs.ignore_paths` | `[]` |  |
-| `docs.ignore_names` | `[]` |  |
-| `docs.extract` | `[]` |  |
-| `docs.count` | `[]` |  |
-| `docs.cli_command` | `[]` |  |
-| `docs.command_timeout_s` | `20` |  |
-| `enforce.commit_without_lease` | `"warn"` | `block` \| `warn` \| `off` |
-| `enforce.install_hooks_on_setup` | `true` |  |
-| `enforce.require_item_trailer` | `false` |  |
-| `enforce.item_trailer_keys` | `["Item"]` |  |
-| `enforce.forbidden_trailers` | `[]` |  |
-| `enforce.trailer_waivers` | `{}` |  |
-| `enforce.event_secrets` | `"block"` | `block` \| `warn` \| `off` |
-| `enforce.generated_views` | `"block"` | `block` \| `warn` \| `off` |
-| `enforce.stale_docs` | `"warn"` | `block` \| `warn` \| `off` |
-| `enforce.merge_commit_scope` | `"own"` | `own` \| `all` |
-| `enforce.lapsed_lease` | `"accept"` | `accept` \| `holder` \| `refuse` |
-| `enforce.environment_commits` | `"block"` | `block` \| `warn` \| `off` |
-| `enforce.complexity_warn_at` | `18` |  |
-| `enforce.doc_globs` | `["**/*.md", "**/*.rst", "**/*.adoc"]` |  |
-| `enforce.doc_exclude` | (long: see `ddflow config --explain`) |  |
-| `enforce.stale_rules` | `"block"` | `block` \| `warn` \| `off` |
-| `enforce.readme_with_code` | `"warn"` | `block` \| `warn` \| `off` |
-| `enforce.readme_code_globs` | `["ddflow/**"]` |  |
-| `enforce.readme_files` | `["README.md"]` |  |
-| `enforce.behind` | `"warn"` | `block` \| `warn` \| `off` |
-| `enforce.max_behind` | `50` |  |
-| `enforce.machine_local_keys` | `[]` |  |
-| `eta.window_days` | `30.0` |  |
-| `eta.min_samples` | `10` |  |
-| `eta.coverage_bar` | `0.8` |  |
-| `evaluation.max_miss_rate` | `0.0` |  |
-| `evaluation.min_fixtures` | `1` |  |
-| `export.documents` | `[]` |  |
-| `export.redact` | `true` |  |
-| `export.max_bytes` | `60000` |  |
-| `export.refresh` | `"off"` | `off` \| `merge` \| `phase_close` \| `docs_gate` |
-| `export.security_contact` | `""` |  |
-| `export.security_response_days` | `0` |  |
-| `export.tables` | `{}` |  |
-| `fasttrack.tiny_cold_max_source_lines` | `10` |  |
-| `flow.model` | `"trunk"` | `trunk` \| `gitflow` |
-| `flow.integration` | `"merge"` | `merge` \| `pr` |
-| `flow.forge` | `"auto"` | `auto` \| `github` \| `gitlab` |
-| `flow.remote` | `"origin"` |  |
-| `flow.claims` | `"local"` | `local` \| `remote` |
-| `flow.develop_branch` | `"develop"` |  |
-| `flow.production_branch` | `""` |  |
-| `flow.feature_prefix` | `"feature/"` |  |
-| `flow.bugfix_prefix` | `"bugfix/"` |  |
-| `flow.hotfix_prefix` | `"hotfix/"` |  |
-| `flow.release_prefix` | `"release/"` |  |
-| `flow.bugfix_tags` | `["bug", "bugfix", "fix"]` |  |
-| `flow.hotfix_tags` | `["hotfix"]` |  |
-| `flow.pr_merge` | `"on_approval"` | `on_approval` \| `auto` \| `human` |
-| `flow.pr_draft` | `false` |  |
-| `flow.pr_labels` | `[]` |  |
-| `flow.pr_reviewers` | `[]` |  |
-| `flow.stack` | `true` |  |
-| `flow.on_changes_requested` | `"reopen"` | `reopen` \| `block` |
-| `flow.sync_on_next` | `true` |  |
-| `flow.tag_prefix` | `"v"` |  |
-| `flow.initial_version` | `"0.1.0"` |  |
-| `flow.lines` | `{}` |  |
-| `flow.current_line` | `"current"` |  |
-| `flow.port_strategy` | `"forward-merge"` | `forward-merge` \| `cherry-pick` |
-| `flow.environments` | `[]` |  |
-| `flow.auto_promote` | `[]` |  |
-| `flow.pr_body_template` | `""` |  |
-| `flow.pr_body_cell_max` | `200` |  |
-| `flow.version_files` | `{}` |  |
-| `gates.max_run_timeout_s` | `21600` |  |
-| `gates.task_pipeline` | (long: see `ddflow config --explain`) |  |
-| `gates.doc_pipeline` | (long: see `ddflow config --explain`) |  |
-| `gates.doc_globs` | `["docs/**", "*.md", "**/*.md"]` |  |
-| `gates.phase_pipeline` | (long: see `ddflow config --explain`) |  |
-| `gates.kind_pipelines` | `{}` |  |
-| `gates.required` | `["implement", "unit_tests", "merge"]` |  |
-| `gates.merge_blocked_by_failed` | `["ci"]` |  |
-| `gates.unavailable_is_failure` | `false` |  |
-| `gates.allow_skip_with_reason` | `true` |  |
-| `gates.skip_followup` | `"auto"` | `auto` \| `warn` \| `off` |
-| `gates.require_outcome` | `true` |  |
-| `gates.enforce_order` | `"warn"` | `warn` \| `block` \| `off` |
-| `gates.promotion_pipeline` | `["unit_tests", "merge"]` |  |
-| `gates.rate_min_runs` | `5` |  |
-| `gates.rate_max_fail` | `0.9` |  |
-| `gates.evidence_required` | (long: see `ddflow config --explain`) |  |
-| `gates.unit_tests_scope` | `"selected"` | `selected` \| `full` |
-| `gates.unit_tests_small_lines` | `150` |  |
-| `gates.unit_tests_max_files` | `100` |  |
-| `gates.unit_tests_hub_importers` | `100` |  |
-| `gates.unit_tests_max_hops` | `2` |  |
-| `gates.unit_tests_name_max_tests` | `30` |  |
-| `gates.baseline_red_auto` | `"on"` | `on` \| `off` |
-| `gates.baseline_cache_ttl_s` | `86400` |  |
-| `gates.baseline_red_rate_warn` | `10` |  |
-| `gates.baseline_red_notify_to` | `"coordinator"` |  |
-| `gates.scrub_env` | (long: see `ddflow config --explain`) |  |
-| `gates.keep_env` | `[]` |  |
-| `gates.scrub_secret_names` | `"warn"` | `off` \| `warn` \| `on` |
-| `gates.secret_name_patterns` | (long: see `ddflow config --explain`) |  |
-| `gates.standards_wait_s` | `900` |  |
-| `govern.quota_mark_1` | `0.4` |  |
-| `govern.quota_mark_2` | `0.6` |  |
-| `govern.quota_mark_3` | `0.8` |  |
-| `govern.context_mark_1` | `0.6` |  |
-| `govern.context_mark_2` | `0.75` |  |
-| `govern.context_mark_3` | `0.85` |  |
-| `govern.context_mark_4` | `0.95` |  |
-| `govern.hysteresis` | `0.05` |  |
-| `govern.cooldown_s` | `300` |  |
-| `govern.tier_cap_1` | `"balanced"` | `fast` \| `balanced` \| `deep` |
-| `govern.tier_cap_2` | `"fast"` | `fast` \| `balanced` \| `deep` |
-| `govern.tier_cap_2_other` | `"balanced"` | `fast` \| `balanced` \| `deep` |
-| `govern.effort_cap_1` | `"medium"` | `low` \| `medium` \| `high` |
-| `govern.effort_cap_2` | `"low"` | `low` \| `medium` \| `high` |
-| `govern.reviewer_floor_tier` | `"balanced"` | `fast` \| `balanced` \| `deep` |
-| `govern.effort_floor` | `"low"` | `low` \| `medium` \| `high` |
-| `govern.deep_floor` | `true` |  |
-| `govern.load_governs` | `true` |  |
-| `grants.max_count` | `3` |  |
-| `grants.ttl_h` | `48` |  |
-| `handoff.max_files` | `3` |  |
-| `handoff.max_lines` | `60` |  |
-| `handoff.max_bytes` | `65536` |  |
-| `handoff.max_open_per_owner_file` | `5` |  |
-| `handoff.min_interval_s` | `30` |  |
-| `handoff.reject_breaker` | `3` |  |
-| `handoff.ttl_s` | `86400` |  |
-| `handoff.kinds` | `["fix", "gate_fix", "refactor", "doc"]` |  |
-| `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
-| `health.stall_s` | `3600` |  |
-| `health.runaway_s` | `14400` |  |
-| `health.interval_s` | `900` |  |
-| `health.shown` | `10` |  |
-| `health.idle_s` | `900` |  |
-| `health.check_budget_s` | `60` |  |
-| `health.reply_s` | `600` |  |
-| `health.crash_s` | `300` |  |
-| `health.orphan_s` | `300` |  |
-| `health.mode_idle` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_stalled` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_unresponsive` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_locked` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_crashed` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_runaway` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `health.mode_orphan_wait` | `"inherit"` | `inherit` \| `off` \| `propose` \| `apply` |
-| `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
-| `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
-| `hooks.fixture_max_age_months` | `6` |  |
-| `hooks.fixture_max_reply_bytes` | `65536` |  |
-| `ids.bug` | `"{prefix}{hash}"` |  |
-| `ids.lesson` | `"{prefix}{hash}"` |  |
-| `ids.research` | `"{prefix}{hash}"` |  |
-| `ids.decision` | `"{prefix}{hash}"` |  |
-| `ids.memory` | `"{prefix}{hash}"` |  |
-| `ids.job` | `"{prefix}{hash}"` |  |
-| `ids.session` | `"s{time}-{pid}"` |  |
-| `ids.fix_task` | `"fix-{parent}"` |  |
-| `ids.fix_task_followup` | `"fix-{parent}-{seq}"` |  |
-| `ids.gate_skip_followup` | `"gskip-{parent}-{seq}"` |  |
-| `ids.promotion` | `"promote-{env}-{seq}"` |  |
-| `ids.ci_bug` | `"Bci-{slug}-{digest}"` |  |
-| `ids.split_child` | `"{parent}.{seq}"` |  |
-| `ids.imported_phase` | `"{user-text}"` |  |
-| `ids.imported_task` | `"{phase}.{slug}"` |  |
-| `importer.max_tasks` | `200` |  |
-| `importer.preview_rows` | `8` |  |
-| `importer.phase_slug_chars` | `32` |  |
-| `importer.task_slug_chars` | `40` |  |
-| `importer.todo_globs` | `[]` |  |
-| `importer.lesson_globs` | `[]` |  |
-| `importer.lesson_summary_globs` | `[]` |  |
-| `importer.decision_globs` | `[]` |  |
-| `importer.research_globs` | `[]` |  |
-| `importer.journal_globs` | `[]` |  |
-| `importer.memory_globs` | `[]` |  |
-| `importer.archive_globs` | `[]` |  |
-| `lanes.window_s` | `86400` |  |
-| `lanes.stale_after_s` | `0` |  |
-| `lanes.fleet_window_s` | `0` |  |
-| `lanes.fleet_max_rows` | `18` |  |
-| `lanes.fleet_items` | `5` |  |
-| `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
-| `lanes.fleet_reason_chars` | `120` |  |
-| `lanes.watch_interval_s` | `5` |  |
-| `lanes.advise_max` | `10` |  |
-| `lanes.idle_s` | `1800` |  |
-| `lanes.coordinator_max_rows` | `15` |  |
-| `lanes.brief_notes` | `3` |  |
-| `lanes.brief_text_chars` | `1200` |  |
-| `lanes.stop_grace_s` | `10` |  |
-| `lanes.event_buffer` | `1000` |  |
-| `lanes.scope` | `"none"` | `none` \| `systemd` |
-| `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
-| `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
-| `lanes.endpoint_slots` | `1` |  |
-| `lanes.slot_wait_s` | `600` |  |
-| `lanes.release_mode` | `"flag"` | `off` \| `flag` \| `auto` |
-| `lanes.release_max` | `4` |  |
-| `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
-| `lanes.release_machine_gates` | `["standards"]` |  |
-| `lease.ttl_s` | `1800` |  |
-| `lease.heartbeat_s` | `300` |  |
-| `lease.renew_long_commands` | `true` |  |
-| `lease.renew_log_min_s` | `120` |  |
-| `lease.grace_s` | `120` |  |
-| `lease.acquire_timeout_s` | `30` |  |
-| `lease.record_lock_wait_s` | `180` |  |
-| `lease.waiter_reservation_s` | `300` |  |
-| `lease.wait_max_s` | `600` |  |
-| `lease.wait_queue` | `false` |  |
-| `lease.idle_max_s` | `900` |  |
-| `lease.hold_max_s` | `3600` |  |
-| `lease.release_at_merge` | `true` |  |
-| `lease.break_on_timeout` | `false` |  |
-| `lease.reconcile_tests` | `"affected"` | `full` \| `affected` \| `off` |
-| `lease.inbox_max_chars` | `2000` |  |
-| `lease.inbox_max_pending` | `50` |  |
-| `lease.inbox_ttl_s` | `86400` |  |
-| `lease.inbox_retain_s` | `86400` |  |
-| `lease.wait_cap_s` | `1800` |  |
-| `lease.reclaim_policy` | `"report"` | `report` \| `auto` |
-| `lease.resume_own` | `true` |  |
-| `lease.shared_globs` | `[]` |  |
-| `lease.new_file_globs` | (long: see `ddflow config --explain`) |  |
-| `lease.append_only_globs` | `[]` |  |
-| `lease.scan_view_trees_max` | `16` |  |
-| `lease.scan_view_verdicts_max` | `0` |  |
-| `lessons.search_backend` | `"fts5"` | `fts5` \| `like` |
-| `lessons.max_results` | `5` |  |
-| `lessons.snippet_chars` | `320` |  |
-| `lessons.cadence_growth_pct` | `20.0` |  |
-| `lessons.cadence_min_entries` | `25` |  |
-| `lessons.auto_capture_on_bug` | `true` |  |
-| `lessons.require_regression_test` | `true` |  |
-| `lessons.reflect_after_items` | `3` |  |
-| `lessons.test_file_globs` | (long: see `ddflow config --explain`) |  |
-| `lessons.verify_output_lines` | `12` |  |
-| `lessons.verify_load_ratio` | `1.0` |  |
-| `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
-| `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
-| `locks.suggest_globs` | `true` |  |
-| `locks.suggest_history` | `30` |  |
-| `locks.suggest_min_items` | `2` |  |
-| `locks.suggest_shown` | `5` |  |
-| `locks.snapshot` | `true` |  |
-| `locks.snapshot_max_age_s` | `1800` |  |
-| `locks.probe` | `true` |  |
-| `locks.probe_timeout_s` | `30` |  |
-| `locks.probe_at` | `["claim", "gate", "merge"]` |  |
-| `locks.probe_merge_tree_min_git` | `"2.38"` |  |
-| `locks.optimistic` | `false` |  |
-| `locks.review_reuse` | `"off"` | `off` \| `disjoint` |
-| `log.reuse_parsed` | `true` |  |
-| `log.max_cached_events` | `200000` |  |
-| `log.redact_builtin_shapes` | `true` |  |
-| `log.commit_events` | `true` |  |
-| `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
-| `log.commit_events_message` | `"events: {reason}"` |  |
-| `log.pre_push_events` | `"warn"` | `warn` \| `block` \| `off` |
-| `log.snapshot` | `false` |  |
-| `log.snapshot_min_events` | `5000` |  |
-| `log.snapshot_max_mb` | `256` |  |
-| `log.snapshot_stale_days` | `7` |  |
-| `log.snapshot_touch_s` | `86400` |  |
-| `log.evidence_blobs` | `false` |  |
-| `log.evidence_blob_keys` | (long: see `ddflow config --explain`) |  |
-| `log.evidence_blob_min_bytes` | `256` |  |
-| `loops.max_claims_per_item` | `3` |  |
-| `loops.max_gate_flaps` | `4` |  |
-| `loops.max_reopens` | `2` |  |
-| `loops.max_repeated_failures` | `3` |  |
-| `loops.max_duplicate_items` | `2` |  |
-| `loops.no_progress_window` | `60` |  |
-| `loops.wait_cycle` | `true` |  |
-| `loops.wait_cycle_shown` | `5` |  |
-| `loops.wait_alarm_s` | `1200` |  |
-| `loops.on_detect` | `"warn"` | `warn` \| `block` |
-| `mcp.tools` | `"auto"` | `auto` \| `lean` \| `families` \| `hot+families` \| `core` \| `standard` \| `all` |
-| `mcp.worker_tools` | `"core"` | `core` \| `standard` \| `all` |
-| `mcp.lane_tools` | `""` |  |
-| `mcp.profile_lean_budget_tokens` | `16000` |  |
-| `mcp.profile_mid_budget_tokens` | `32000` |  |
-| `mcp.output_schemas` | `"off"` | `off` \| `on` |
-| `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
-| `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
-| `mcp.stale_check_every_s` | `60.0` |  |
-| `mcp.progress_s` | `20.0` |  |
-| `mcp.init_snapshot_max_age_s` | `300.0` |  |
-| `memory.max_chars` | `280` |  |
-| `memory.brief_items` | `12` |  |
-| `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
-| `merge_queue.max_batch` | `5` |  |
-| `merge_queue.run_unit_tests` | `false` |  |
-| `merge_queue.timeout_s` | `0` |  |
-| `merge_queue.eta_default_s` | `900` |  |
-| `merge_queue.eta_history` | `5` |  |
-| `merge_queue.keep_history` | `50` |  |
-| `merge_queue.auto_run` | `"on"` | `on` \| `off` |
-| `merge_queue.auto_run_after_s` | `120` |  |
-| `merge_queue.auto_run_max_parallel` | `1` |  |
-| `metrics.min_samples` | `10` |  |
-| `metrics.top` | `5` |  |
-| `metrics.runs_window_days` | `30` |  |
-| `metrics.outlier_runs` | `0` |  |
-| `metrics.forecast_runs` | `1000` |  |
-| `metrics.forecast_seed` | `0` |  |
-| `metrics.forecast_low_pct` | `50` |  |
-| `metrics.forecast_high_pct` | `90` |  |
-| `metrics.grid_step_s` | `3600` |  |
-| `metrics.grid_max_folds` | `24` |  |
-| `metrics.stage_size_small` | `50` |  |
-| `metrics.stage_size_large` | `300` |  |
-| `metrics.lock_probe_max` | `50` |  |
-| `metrics.lock_red_main_window_s` | `86400` |  |
-| `metrics.lock_falsifier_conflict_pct` | `5` |  |
-| `metrics.lock_falsifier_red_main_pct` | `10` |  |
-| `metrics.lock_revert_key` | `"locks.mode"` |  |
-| `metrics.lock_revert_value` | `"strict"` |  |
-| `naming.template` | `"{role}-{family}-{host}-{rand}"` |  |
-| `naming.scope` | `"global"` | `global` \| `host` \| `family` |
-| `naming.on_collision` | `"suffix"` | `suffix` \| `refuse` |
-| `naming.max_length` | `48` |  |
-| `naming.rand_length` | `4` |  |
-| `naming.max_tries` | `32` |  |
-| `naming.host_length` | `12` |  |
-| `naming.host_label` | `""` |  |
-| `notify.channel` | `"terminal"` | `terminal` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
-| `notify.ask_channel` | `"harness"` | `harness` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
-| `notify.endpoints` | `{}` |  |
-| `notify.token_env` | `{}` |  |
-| `notify.send_timeout_s` | `10.0` |  |
-| `notify.ask_timeout_s` | `300.0` |  |
-| `notify.ask_attempts` | `3` |  |
-| `notify.email_host` | `""` |  |
-| `notify.email_port` | `587` |  |
-| `notify.email_from` | `""` |  |
-| `notify.email_to` | `""` |  |
-| `notify.email_user` | `""` |  |
-| `notify.email_password_env` | `""` |  |
-| `notify.email_tls` | `true` |  |
-| `output.max_rows` | `50` |  |
-| `output.max_chars` | `30000` |  |
-| `output.non_ascii_weight` | `4` |  |
-| `output.allow_full` | `true` |  |
-| `output.status_fix_tasks_in_headline` | `false` |  |
-| `output.status_completed_shown` | `12` |  |
-| `output.json_envelope` | `false` |  |
-| `perf_metrics.ring_max_bytes` | `2000000` |  |
-| `perf_metrics.ring_max_age_s` | `604800` |  |
-| `perf_metrics.aggregate_min_samples` | `3` |  |
-| `perf_metrics.detect_min_samples` | `8` |  |
-| `perf_metrics.detect_relative_threshold` | `0.2` |  |
-| `perf_metrics.detect_absolute_floor_s` | `5.0` |  |
-| `perf_metrics.detect_persistence_windows` | `2` |  |
-| `perf_metrics.detect_creep_alpha` | `0.1` |  |
-| `perf_metrics.detect_creep_threshold` | `0.1` |  |
-| `perf_metrics.flaky_window_s` | `604800` |  |
-| `perf_metrics.flaky_quarantine_after` | `3` |  |
-| `perf_metrics.flaky_quarantine_expiry_s` | `2592000` |  |
-| `perf_metrics.flaky_retry_cost_s` | `60.0` |  |
-| `perf_metrics.budget_gate_p90_s` | `180.0` |  |
-| `perf_metrics.budget_test_file_s` | `120.0` |  |
-| `perf_metrics.budget_stage_lease_wait_s` | `120.0` |  |
-| `perf_metrics.budget_stage_merge_wait_s` | `120.0` |  |
-| `perf_metrics.budget_breach_min_samples` | `3` |  |
-| `perf_metrics.budget_severity` | `"warn"` | `warn` \| `block` |
-| `perf_metrics.prop_min_observations` | `3` |  |
-| `perf_metrics.prop_marginal_gain` | `0.25` |  |
-| `perf_metrics.prop_batch_dominance` | `2.0` |  |
-| `perf_metrics.prop_retire_payback` | `2.0` |  |
-| `perf_metrics.prop_split_share` | `0.5` |  |
-| `perf_metrics.prop_shard_skew` | `0.9` |  |
-| `perf_metrics.prop_select_miss_min` | `2` |  |
-| `perf_metrics.prop_select_min_runs` | `3` |  |
-| `perf_metrics.report_default_window` | `"28d"` |  |
-| `perf_metrics.report_max_rows` | `20` |  |
-| `perf_metrics.report_width` | `76` |  |
-| `pins.recipes_file` | `".ddflow/pins.toml"` |  |
-| `pins.timeout_s` | `900` |  |
-| `pins.after_merge_timeout_s` | `120` |  |
-| `pins.after_merge` | `"amend"` | `amend` \| `leave` \| `off` |
-| `pins.parallel` | `4` |  |
-| `pins.progress_s` | `30` |  |
-| `pins.merge_check` | `"fast"` | `fast` \| `all` \| `off` |
-| `pins.baseline_globs` | `[]` |  |
-| `pins.mergiraf` | `false` |  |
-| `pins.mergiraf_globs` | `["*.py"]` |  |
-| `pins.mergiraf_min_git` | `"2.44"` |  |
-| `pins.mergiraf_keep_pct` | `10` |  |
-| `plan.warn_missing_globs` | `true` |  |
-| `premerge.enabled` | `true` |  |
-| `premerge.stages` | `["pre-commit"]` |  |
-| `premerge.budget_s` | `120` |  |
-| `premerge.on_unavailable` | `"unavailable"` | `unavailable` \| `refuse` |
-| `premerge.fix` | `true` |  |
-| `premerge.commit_fixes` | `true` |  |
-| `premerge.max_fix_rounds` | `1` |  |
-| `premerge.precommit_command` | `"pre-commit"` |  |
-| `premerge.skip_hooks` | `[]` |  |
-| `premerge.generic_hooks` | `true` |  |
-| `premerge.large_file_kb` | `500` |  |
-| `premerge.test_command` | `"python -m pytest -q -x"` |  |
-| `prices.limit` | `{}` |  |
-| `prices.reset` | `{}` |  |
-| `prompts.review_system` | `""` |  |
-| `prompts.review_user` | `""` |  |
-| `prompts.gate_instruction` | `""` |  |
-| `prompts.session_brief_header` | `""` |  |
-| `prompts.mcp_instructions` | `""` |  |
-| `prompts.agent_brief` | `""` |  |
-| `prompts.agent_report` | `""` |  |
-| `quality.max_file_bytes` | `30000` |  |
-| `quota.stale_after_s` | `900` |  |
-| `quota.claude_state` | `""` |  |
-| `quota.claude_projects` | `""` |  |
-| `quota.kilo_db` | `""` |  |
-| `quota.snapshot_path` | `""` |  |
-| `quota.samples_path` | `""` |  |
-| `quota.samples_max_bytes` | `4194304` |  |
-| `quota.sample_interval_s` | `300` |  |
-| `quota.sample_tail_bytes` | `8192` |  |
-| `quota.token_windows` | `["5h", "day", "week"]` |  |
-| `quota.token_fields` | (long: see `ddflow config --explain`) |  |
-| `quota.transcript_max_bytes` | `1073741824` |  |
-| `quota.kilo_timeout_s` | `10.0` |  |
-| `rag.command` | `""` |  |
-| `rag.model_dir` | `""` |  |
-| `rag.timeout_s` | `60` |  |
-| `records.correct_digest_chars` | `12` |  |
-| `records.correct_min_digest_chars` | `8` |  |
-| `records.correct_digest_old` | `false` |  |
-| `records.correct_digest_new` | `false` |  |
-| `records.correct_reason_max_chars` | `500` |  |
-| `records.correct_max_fields` | `8` |  |
-| `reinstruct.enabled` | `true` |  |
-| `reinstruct.every_calls` | `12` |  |
-| `reinstruct.every_seconds` | `240` |  |
-| `reinstruct.max_items` | `3` |  |
-| `release.manifest_lint` | `"block"` | `block` \| `warn` \| `off` |
-| `resultcache.enabled` | `true` |  |
-| `resultcache.keep_days` | `14` |  |
-| `resultcache.max_mb` | `64` |  |
-| `resultcache.reuse_failed` | `false` |  |
-| `resultcache.probe_commands` | `["pytest --version", "uv --version"]` |  |
-| `resultcache.env_vars` | `[]` |  |
-| `review.max_rounds` | `2` |  |
-| `review.settle_all_refuted` | `true` |  |
-| `review.on_exceed` | `"refuse"` | `refuse` \| `warn` |
-| `review.converge_floor` | `"HIGH"` | `HIGH` \| `MEDIUM` \| `LOW` |
-| `review.delta_default` | `false` |  |
-| `review.fix_round_free` | `true` |  |
-| `review.require_new_work` | `true` |  |
-| `review.combined_under_lines` | `150` |  |
-| `review.triage_ignore_globs` | (long: see `ddflow config --explain`) |  |
-| `review.doc_globs` | `["docs/**", "README*", "CHANGELOG*"]` |  |
-| `review.exclude_globs` | (long: see `ddflow config --explain`) |  |
-| `review.manifest_max_files` | `40` |  |
-| `review.exclude_pin_files` | `true` |  |
-| `review.chunk_max_tokens` | `0` |  |
-| `review.split_rounds` | `2` |  |
-| `review.degraded_cooldown_s` | `3600` |  |
-| `roles.budget_tokens` | `600` |  |
-| `roles.phase_closer_rules` | `[]` |  |
-| `roles.fixer_rules` | `[]` |  |
-| `roles.researcher_rules` | `[]` |  |
-| `roles.reviewer_rules` | `[]` |  |
-| `rules.max_rules` | `200` |  |
-| `rules.max_size_bytes` | `50000` |  |
-| `rules.tags_allowed` | `[]` |  |
-| `rules.scopes_allowed` | `["project", "phase", "task"]` |  |
-| `schedule.parallel` | `"auto"` | `auto` \| `fixed` |
-| `schedule.max_parallel_tasks` | `4` |  |
-| `schedule.max_parallel_min` | `2` |  |
-| `schedule.max_parallel_max` | `8` |  |
-| `schedule.adapt_up_after_s` | `600` |  |
-| `schedule.adapt_cooldown_s` | `300` |  |
-| `schedule.signal_interval_s` | `60` |  |
-| `schedule.signals` | (long: see `ddflow config --explain`) |  |
-| `schedule.ready_policy` | `"deps_and_lease"` | `deps_and_lease` \| `deps_only` |
-| `schedule.docs_ignore_phase_needs` | `true` |  |
-| `schedule.cycle_policy` | `"error"` | `error` \| `warn` |
-| `schedule.unknown_dep_policy` | `"block"` | `block` \| `warn` |
-| `schedule.empty_phase` | `"note"` | `note` \| `problem` \| `off` |
-| `schedule.phase_full_suite` | `"require"` | `off` \| `require` \| `run` |
-| `schedule.auto_order` | `"propose"` | `off` \| `propose` \| `apply` |
-| `schedule.optimizer` | `"greedy-v1"` |  |
-| `schedule.order` | (long: see `ddflow config --explain`) |  |
-| `schedule.order_pin` | `[]` |  |
-| `schedule.bugs_first` | `true` |  |
-| `schedule.reserved_slots` | `0` |  |
-| `schedule.reserved_tags` | `["ddflow-gap"]` |  |
-| `schedule.dx_priority` | `8` |  |
-| `schedule.bug_priority` | `10` |  |
-| `schedule.dx_tags` | `["dx"]` |  |
-| `schedule.dx_id_prefix` | `"DX-"` |  |
-| `schedule.resources` | `[]` |  |
-| `schedule.repos` | `[]` |  |
-| `self_assessment.auto_file` | `true` |  |
-| `sensitivity.scan_at_write` | `true` |  |
-| `sensitivity.model_allowed` | `[]` |  |
-| `sensitivity.egress_doors` | `["search", "recall", "brief", "export"]` |  |
-| `session.log_prompts` | `true` |  |
-| `session.redact_patterns` | (long: see `ddflow config --explain`) |  |
-| `session.redact_extra` | `[]` |  |
-| `session.redact_lookup_network` | `true` |  |
-| `session.brief_max_tokens` | `1200` |  |
-| `session.rules_charter_tokens` | `300` |  |
-| `session.rules_charter_title_chars` | `100` |  |
-| `session.claim_rules_reserved` | `2` |  |
-| `session.brief_lesson_count` | `4` |  |
-| `session.context_budget_tokens` | `40000` |  |
-| `session.context_budget` | `{}` |  |
-| `session.start_notice_reserve_tokens` | `100` |  |
-| `session.start_bytes_per_token` | `4.0` |  |
-| `session.first_call` | `true` |  |
-| `session.first_call_max_tokens` | `600` |  |
-| `session.replay_verify_diffs` | `true` |  |
-| `session.progress_after_complete` | `"on"` | `on` \| `phase` \| `off` |
-| `session.compaction_digest_chars` | `2000` |  |
-| `session.inflight_note` | `true` |  |
-| `session.interrupted_close_max` | `20` |  |
-| `session.previous_session_chars` | `600` |  |
-| `session.agent_rotate_tokens` | `250000` |  |
-| `session.claude_autocompact_window` | `0` |  |
-| `session.claude_autocompact_pct_override` | `0` |  |
-| `session.agent_brief_max_chars` | `9000` |  |
-| `session.agent_brief_budget_share` | `0.1` |  |
-| `session.agent_brief_min_chars` | `4000` |  |
-| `session.agent_brief_lean_chars` | `6000` |  |
-| `session.agent_brief_off` | `[]` |  |
-| `session.agent_brief_decisions` | `6` |  |
-| `session.agent_brief_pin_decisions` | `[]` |  |
-| `session.report_commits` | `20` |  |
-| `session.report_note_chars` | `200` |  |
-| `session.report_title_chars` | `100` |  |
-| `session.report_summary_chars` | `120` |  |
-| `session.report_brief_chars` | `200` |  |
-| `session.report_test_files` | `12` |  |
-| `session.agent_brief_lessons` | `3` |  |
-| `session.agent_brief_extra` | `""` |  |
-| `slo.target_command_p95_s` | `2.0` |  |
-| `slo.target_gate_p90_s` | `300.0` |  |
-| `slo.target_queue_age_s` | `600.0` |  |
-| `slo.target_unavailable_rate` | `0.25` |  |
-| `slo.target_stuck_lanes` | `2` |  |
-| `slo.target_ci_false_red_rate` | `0.1` |  |
-| `slo.target_log_events_per_item` | `30.0` |  |
-| `slo.target_review_finding_rate` | `0.6` |  |
-| `slo.burn_rate_window_s` | `2592000` |  |
-| `slo.burn_rate_exhaust_s` | `3600.0` |  |
-| `store.stale_index_days` | `7.0` |  |
-| `store.index_touch_s` | `86400.0` |  |
-| `suites.max_concurrent` | `0` |  |
-| `suites.cores_per_suite` | `96` |  |
-| `suites.load_ceiling_per_core` | `0.35` |  |
-| `suites.load_poll_s` | `2.0` |  |
-| `suites.max_wait_factor` | `3.0` |  |
-| `suites.agent_share` | `0.5` |  |
-| `suites.default_cost_s` | `600.0` |  |
-| `suites.cost_runs` | `20` |  |
-| `suites.failed_first` | `true` |  |
-| `suites.failed_first_max_ids` | `50` |  |
-| `suites.class_patterns` | (long: see `ddflow config --explain`) |  |
-| `swarm.w_critical` | `3.0` |  |
-| `swarm.w_fit` | `2.0` |  |
-| `swarm.w_cost` | `1.0` |  |
-| `swarm.w_rework` | `1.5` |  |
-| `swarm.w_queue` | `0.5` |  |
-| `swarm.w_headroom` | `1.0` |  |
-| `swarm.headroom_floor_usd` | `0.0` |  |
-| `swarm.fit_margin` | `0.1` |  |
-| `swarm.cost_ref_usd` | `1.0` |  |
-| `swarm.rework_ref` | `1.0` |  |
-| `swarm.queue_ref_s` | `3600` |  |
-| `swarm.max_lanes` | `4` |  |
-| `swarm.family_cap` | `3` |  |
-| `swarm.hedge_max` | `1` |  |
-| `swarm.default_min_trust` | `0` |  |
-| `swarm.conformance_min_level` | `0` |  |
-| `swarm.explore_share` | `0.1` |  |
-| `swarm.explore_min_n` | `5` |  |
-| `swarm.bug_window_s` | `604800` |  |
-| `swarm.conformance_min_accuracy` | `0.9` |  |
-| `swarm.conformance_min_calls` | `5` |  |
-| `swarm.conformance_idle_s` | `120.0` |  |
-| `swarm.conformance_lease_wait_s` | `90.0` |  |
-| `swarm.conformance_tools` | (long: see `ddflow config --explain`) |  |
-| `swarm.conformance_max_age_s` | `2592000` |  |
-| `swarm.seed_max_tokens` | `1500` |  |
-| `swarm.seed_max_decisions` | `8` |  |
-| `swarm.seed_max_rules` | `7` |  |
-| `swarm.seed_max_lessons` | `6` |  |
-| `swarm.seed_entry_chars` | `600` |  |
-| `swarm.seed_item_chars` | `1500` |  |
-| `swarm.seed_handoff_chars` | `1200` |  |
-| `swarm.dispatch_note_chars` | `500` |  |
-| `swarm.dispatch_why_items` | `5` |  |
-| `swarm.launch_enabled` | `false` |  |
-| `swarm.launch_templates_file` | `".ddflow/local/lane-templates.toml"` |  |
-| `swarm.launch_max_budget_usd` | `5.0` |  |
-| `swarm.budget_stop_enabled` | `true` |  |
-| `swarm.budget_warn_fraction` | `0.5` |  |
-| `swarm.budget_stop_grace_s` | `10.0` |  |
-| `swarm.remote_exclude` | `[".ddflow", ".env", "**/.env"]` |  |
-| `swarm.remote_bundle_max_bytes` | `104857600` |  |
-| `swarm.remote_return_max_bytes` | `52428800` |  |
-| `swarm.remote_return_max_commits` | `200` |  |
-| `swarm.remote_git_timeout_s` | `120` |  |
-| `swarm.remote_scan_max_blob_bytes` | `1048576` |  |
-| `swarm.remote_scan_batch_files` | `64` |  |
-| `swarm.remote_branch_prefix` | `"swarm/remote/"` |  |
-| `swarm.remote_seed_name` | `"SEED.md"` |  |
-| `swarm.remote_proposals_max` | `5` |  |
-| `swarm.remote_proposal_chars` | `400` |  |
-| `swarm.remote_proposals_max_bytes` | `65536` |  |
-| `swarm.remote_ssh_argv` | `["ssh"]` |  |
-| `swarm.remote_ssh_timeout_s` | `60` |  |
-| `swarm.remote_ssh_connect_timeout_s` | `15` |  |
-| `swarm.remote_copy_timeout_s` | `600` |  |
-| `swarm.remote_lanes_root` | `"ddflow-lanes"` |  |
-| `swarm.remote_detail_chars` | `200` |  |
-| `triggers.max_fires_per_hour` | `10` |  |
-| `upgrade.skew` | `"refuse"` | `refuse` \| `warn` \| `off` |
-| `upgrade.skew_notice` | `"once"` | `once` \| `always` \| `off` |
-| `upgrade.backup` | `"local"` | `local` \| `snapshot` \| `none` |
-| `upgrade.backup_keep` | `10` |  |
-| `upgrade.config_changes` | `"agent"` | `agent` \| `ask` \| `operator` |
-| `upgrade.auto` | `"check"` | `off` \| `check` \| `safe` |
-| `upgrade.on_start` | `"safe"` | `off` \| `check` \| `safe` |
-| `upgrade.start_timeout_s` | `10.0` |  |
-| `upgrade.release_check` | `"on"` | `on` \| `off` |
-| `upgrade.check_interval_h` | `24.0` |  |
-| `upgrade.index_url` | `""` |  |
-| `upgrade.prereleases` | `false` |  |
-| `upgrade.self` | `"ask"` | `ask` \| `operator` \| `auto` |
-| `upstream_gh.error_max` | `400` |  |
-| `verify.stack` | `""` |  |
-| `verify.stacks_dir` | `".ddflow/stacks"` |  |
-| `verify.build_cmd` | `""` |  |
-| `verify.smoke_cmd` | `""` |  |
-| `verify.lock_check_cmd` | `""` |  |
-| `verify.test_cmd` | `""` |  |
-| `wait.max_call_seconds` | `240` |  |
-| `waves.auto_stamp` | `true` |  |
-| `worktree.enabled` | `true` |  |
-| `worktree.root` | `".ddflow/worktrees"` |  |
-| `worktree.branch_prefix` | `"ddflow/"` |  |
-| `worktree.base_ref` | `""` |  |
-| `worktree.merge_strategy` | `"no-ff"` | `no-ff` \| `ff-only` \| `squash` |
-| `worktree.remove_on_merge` | `true` |  |
-| `worktree.dispose_finished` | `true` |  |
-| `worktree.sweep_min_age_s` | `3600` |  |
-| `worktree.sweep_interval_s` | `900` |  |
-| `worktree.stash_retries` | `4` |  |
-| `worktree.stash_retry_pause_s` | `0.25` |  |
-| `worktree.max_parallel` | `0` |  |
-| `worktree.sync_before_start` | `true` |  |
-| `worktree.adopt_existing` | `true` |  |
-| `worktree.local_files` | `[]` |  |
-| `worktree.behind_ignore_globs` | `[".ddflow/"]` |  |
-
-</details>
-<!-- ddflow:end README/knobs -->
 
 ---
 

@@ -25,6 +25,13 @@ def _target(a) -> str:
     return a.get("lane") or ""
 
 
+def _owner(repo, a, agent):
+    """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
+    if a.get("view") == "owners":
+        return _api().lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
+    return _api().lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("lanes",),
@@ -33,20 +40,39 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped). view=brief + lane: that lane's whole first prompt. view=advise: "
-            "concrete moves. view=lead: states with each lane's honest ETA and your pending "
-            "asks. Never starts or stops an agent. Exit 2: nothing to show."
+            "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
+            "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
+            "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
+            "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
+            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
+            "Never starts or stops an agent. Exit 2: nothing to show."
         ),
-        call=lambda repo, a, agent: _api().lanes(
-            repo,
-            view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
-            lane=_target(a),
-            agent=agent,
+        call=lambda repo, a, agent: (
+            _owner(repo, a, agent)
+            if a.get("view") in ("owners", "adopt")
+            else _api().lanes(
+                repo,
+                view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
+                lane=_target(a),
+                agent=agent,
+                show_all=bool(a.get("all")),
+                directive={
+                    "text": a.get("text") or "",
+                    "text_file": a.get("text_file") or "",
+                    "item": a.get("item") or "",
+                    "agent_id": a.get("agent_id") or "",
+                    "brief": a.get("brief_path") or "",
+                }
+                if a.get("view") == "directive"
+                else None,
+            )
         ),
         payload=(
             "view",
             "now",
             "lanes",
+            "gone",
+            "more",
             "lane",
             "brief",
             "moves",
@@ -56,13 +82,16 @@ COMMANDS: tuple[Command, ...] = (
             "fleet_total",
             "resume",
             "coordinator",
+            "ended",
+            "owners",
+            "owner",
         ),
         render=_text,
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise (concrete moves), lead (states with ETA and your pending asks), fleet (every agent seen), resume (how to resume lane) or approve <template> (a person approves a lane template).",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane> or approve <template>",
+                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -74,6 +103,10 @@ COMMANDS: tuple[Command, ...] = (
                     "lead",
                     "approve",
                     "coordinator",
+                    "ended",
+                    "directive",
+                    "owners",
+                    "adopt",
                 ),
                 default=None,
             ),
@@ -88,14 +121,53 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "coordinator",
                 type="boolean",
-                help="The coordinator's screen: running suites, lease holders (idle ones flagged), pending approvals, ready work per phase and, with item, a blocked-by chain.",
+                help="Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain.",
                 cli_help="the coordinator's screen: suites, lease holders, pending approvals, ready work per phase",
+            ),
+            Param(
+                "all",
+                type="boolean",
+                help="List every lane, ghosts too, past the [output].max_rows cap.",
+                cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
+                default=False,
             ),
             Param(
                 "item",
                 help="With coordinator: an item whose blocked-by chain to show.",
-                cli_help="with --coordinator: an item whose blocked-by chain to show",
+                cli_help="with --coordinator: an item whose blocked-by chain to show; with directive: the lane's item",
                 default="",
+            ),
+            Param(
+                "text",
+                help="With directive: the lane's launch prompt.",
+                cli_help="with directive: the prompt the lane was given",
+                default="",
+            ),
+            Param(
+                "text_file",
+                help="",
+                cli_help="with directive: read the prompt from this file instead of --text",
+                cli_only=True,
+                default="",
+            ),
+            Param(
+                "agent_id",
+                help="With directive: harness agent id.",
+                cli_help="with directive: the harness agent id of the launched lane",
+                default="",
+            ),
+            Param(
+                "brief_path",
+                help="With directive: brief file path.",
+                cli_help="with directive: where the lane's brief file is kept",
+                default="",
+            ),
+            Param(
+                "epoch",
+                type="integer",
+                help="With adopt: epoch seen in owners (fails if moved).",
+                cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
+                default=None,
             ),
             Param(
                 "watch",
@@ -105,7 +177,10 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
             ),
         ),
-        flag_exempt={"--watch": "a blocking redraw loop: an MCP call answers once"},
+        flag_exempt={
+            "--watch": "a blocking redraw loop: an MCP call answers once",
+            "--text-file": "an MCP caller passes the prompt itself as `text`",
+        },
     ),
 )
 

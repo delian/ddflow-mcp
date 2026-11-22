@@ -72,8 +72,8 @@ class HealthConfig:
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
     mode_stalled: str = knob(
-        "inherit",
-        doc="The mode for a stalled lane (stop request): 'inherit' (default) takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
+        "apply",
+        doc="The mode for a stalled lane (stop request): 'apply' (default) acts as mode's 'apply' — it asks a stalled lane a waiter needs to stop and, once that request has gone unanswered for reply_s, parks the holder and breaks its lease (worktree, branch and commits kept), so the lease is auto-expired and the work becomes recoverable; 'inherit' takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
@@ -90,8 +90,8 @@ class HealthConfig:
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
     mode_crashed: str = knob(
-        "inherit",
-        doc="The mode for a crashed lane (record its lease expired): 'inherit' (default) takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
+        "apply",
+        doc="The mode for a crashed lane (record its lease expired): 'apply' (default) acts as mode's 'apply' — it records the dead holder's lease as expired (the worktree, branch and commits kept), so `ddflow recover` and any claim can pick the work up; 'inherit' takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
     )
@@ -106,4 +106,12 @@ class HealthConfig:
         doc="The mode for a lane waiting on nothing (a run that ended or died with no outcome): 'inherit' (default) takes [health].mode; otherwise 'off', 'propose' or 'apply' as for mode, for this finding kind alone.",
         choices=("inherit", "off", "propose", "apply"),
         strictest=("propose", "a finding is reported, never acted on, by a typo"),
+    )
+    host_checks: bool = knob(
+        True,
+        doc="Whether `ddflow doctor` reads the hosting arrangement and notes what would not survive a restart (RS-host-selfheal): lingering of the user, the systemd user manager's state, the restart policy, start limit and KillMode of the units named by host_units, a pending reboot (`/var/run/reboot-required`) and a boot id that changed since ddflow last looked. Each note carries an owner, the next call and a dedupe key. Read-only: ddflow never edits a unit, enables linger or reboots. Skipped silently where systemd is absent. False turns every host check off.",
+    )
+    host_units: list[str] = knob(
+        factory=lambda: ["claude-rc@*.service"],
+        doc="Glob patterns of the systemd USER units that host this project's agents (default the Claude Code remote-control template `claude-rc@*.service`). `ddflow doctor` checks linger, the user manager and these units' restart policy, start limit and KillMode only on a host where at least one such unit is loaded; an empty list leaves those checks off (a pending reboot and a changed boot id are still noted).",
     )

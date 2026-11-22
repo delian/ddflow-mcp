@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "worktree.auto_sync_strategy"
+new = '"merge"'
+why = "How auto-sync brings the base in: merge or rebase (rebase only when chosen)."
+impact = "additive"

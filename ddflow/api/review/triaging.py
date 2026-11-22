@@ -22,6 +22,13 @@ from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
 from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates
 from .records import _prior_evidence, _unrechecked_confirmed
+from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _confirmed_files,
+    _movement_is_confirmed_fix,
+    _revoke_refutation_pass,
+    _settle_after_cap,
+    _settle_mark,
+)
 
 _NODE = re.compile(r"[\w./-]+\.py::\S+")
 
@@ -329,41 +336,13 @@ def _filtered_moved(repo: Path, it, wt, ev: dict[str, Any], cfg) -> list[str] | 
     ignores (triage_ignore_globs); [] when none differ, None when they cannot be read (an
     older round without `reviewed_paths`, or a tree gone): the caller reads None as
     "cannot compare" and [] as "compare, none relevant differ"."""
-    moved = _moved_paths(repo, it, wt, ev.get(RP.REVIEWED_PATHS_FIELD))
+    seen = LB.value(ev, RP.REVIEWED_PATHS_FIELD)  # out of line: a stub's keys read as moved paths
+    moved = _moved_paths(repo, it, wt, seen)
     if not moved:  # a test the round did not review is not new work (triage_ignore_globs)
         return moved
-    seen, ignore = ev.get(RP.REVIEWED_PATHS_FIELD), cfg.review.triage_ignore_globs or []
+    ignore = cfg.review.triage_ignore_globs or []
     gone = {p for p in moved if not (wt / p).exists()} if wt is not None else set()
     return [p for p in moved if not RP.ignorable(p, seen, ignore, cfg.review.doc_globs or [], gone)]
-
-
-def _confirmed_files(it, gate: str) -> set[str]:
-    """The files a gate's CONFIRMED findings cite (their fix locations): a confirmed finding
-    was fixed, so a tree move confined to these files is the fix (B-review-round-budget-
-    no-fix-path), whereas a move outside them is unreviewed content (B835d22b138)."""
-    files: set[str] = set()
-    for verdict in (it.triage.get(gate, {}) if it is not None else {}).values():
-        if verdict.get("verdict") != "confirmed":
-            continue
-        loc = (verdict.get("location") or "").split(":", 1)[0].strip()
-        if loc:
-            files.add(str(loc))
-    return files
-
-
-def _movement_is_confirmed_fix(
-    counts: dict[str, int], moved: list[str] | None, it, gate: str
-) -> bool:
-    """Whether a stale tree is explained by the confirmed findings' fixes: at least one
-    confirmed finding, and every moved file is cited by a confirmed finding. A refuted
-    finding's file that also moved is NOT a confirmed fix's, so it keeps the stale block
-    (fail closed); an all-refuted round has no confirmed files and never counts. A `moved`
-    of None (no `reviewed_paths` on the round, so the moved set cannot be compared) is not
-    a verified fix either: cannot compare, so the stale block stays (fail closed)."""
-    if not counts.get("confirmed") or not moved:
-        return False
-    confirmed = _confirmed_files(it, gate)
-    return bool(confirmed) and not (set(moved) - confirmed)
 
 
 def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
@@ -379,26 +358,6 @@ def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
 
 def _name_paths(paths: list[str], cap: int = 5) -> str:
     return ", ".join(paths[:cap]) + (f" and {len(paths) - cap} more" if len(paths) > cap else "")
-
-
-def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
-    """The evidence of a pass recorded from settled triage (D-unify 5): passed ON
-    REFUTATION, flagged, when a finding was refuted; `findings_fixed` when every one was
-    confirmed -- never in `gate list --refuted` (B1396d7bd55). `rounds.settled_pass` keeps
-    either off the round count."""
-    rounds = {"rounds": used, "max_rounds": cap}
-    refuted = counts.get("refuted", 0)
-    return (
-        {
-            "passed_on_refutation": {
-                "refuted": refuted,
-                "confirmed": counts.get("confirmed", 0),
-                **rounds,
-            }
-        }
-        if refuted
-        else {"findings_fixed": {"confirmed": counts.get("confirmed", 0), **rounds}}
-    )
 
 
 def _settle_chain(log, cfg, st, repo, item, gate, counts, mirrored) -> tuple[str, bool]:
@@ -435,115 +394,6 @@ def _settle_chain(log, cfg, st, repo, item, gate, counts, mirrored) -> tuple[str
         if settled2:
             parts.append(settled2)
     return "\n".join(parts), "ON REFUTATION" in settled
-
-
-def _settle_after_cap(
-    log,
-    cfg,
-    it,
-    gate: str,
-    counts: dict[str, int],
-    *,
-    stale: str = "",
-    moved: list[str] | None = None,
-) -> str:
-    """What the triage means for a gate whose review budget is spent (decision
-    D-gate-economy 2, D-unify 5): "" while rounds remain (a re-review settles it).
-
-    Once `[review].max_rounds` rounds are used and EVERY finding on the gate's record
-    has a verdict with its probe, the gate is recorded passed ON REFUTATION: the
-    review's own evidence and reviewer, plus `passed_on_refutation` (the refuted and
-    confirmed counts and the rounds), which gate status shows so the operator can
-    spot-check it. A finding still without a verdict holds the gate where it is, and the
-    answer says how to finish: settle it, or ask the operator for one more round."""
-    cap = cfg.review.max_rounds
-    used = _rounds_used(it, gate)
-    rec = it.gates.get(gate)
-    if cap <= 0 or used < cap or rec is None or rec.outcome == "passed":
-        return ""
-    if stale and not _movement_is_confirmed_fix(counts, moved, it, gate):
-        # A stale round blocks a pass unless the moved tree is exactly the confirmed
-        # findings' fixes (B-review-round-budget-no-fix-path): a pure refutation says the
-        # reviewed tree is fine as it is, so it must be the tree the item holds now
-        # (B835d22b138), and a refuted finding's file that moved for its own reason is
-        # unreviewed content even with a sibling confirmed fix. When the relax applies, the
-        # settle below records it (`findings_fixed`, or `passed_on_refutation` for a mixed
-        # set) instead of leaving a gate with no path once its budget is spent. Confirmed
-        # findings still hold the gate until every finding has a verdict (the untriaged
-        # check just below).
-        return f"{gate} stays {rec.outcome}: {stale}"
-    if counts.get("untriaged", 1):
-        return (
-            f"the review budget is spent ({used} of {cap} rounds) and "
-            f"{counts.get('untriaged')} finding(s) have no verdict: settle each with `ddflow "
-            f"review triage`, and the gate is recorded passed on refutation; one you cannot "
-            f'settle goes to the operator (`ddflow review {it.id} --gate {gate} --force --reason "..."` '
-            "is theirs to grant)"
-        )
-    # D-unify 5 flags a pass on REFUTATION. A gate whose every finding was confirmed (and
-    # fixed) is a fix: passed, shown as fixed, never in `gate list --refuted` (B1396d7bd55).
-    refuted = counts["refuted"]
-    mark = _settle_mark(counts, used, cap)
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**(rec.evidence or {}), **mark},
-        by=rec.by,
-    )
-    verdicts = (
-        f"every one of the {counts['findings']} finding(s) has a verdict with its probe "
-        f"({refuted} refuted, {counts['confirmed']} confirmed) after {used} of {cap} review rounds"
-    )
-    if not refuted:
-        return f"recorded {it.id}.{gate} = passed (findings fixed): {verdicts}"
-    return f"recorded {it.id}.{gate} = passed ON REFUTATION (flagged): {verdicts}"
-
-
-def _revoke_refutation_pass(log, cfg, st, item: str, gate: str, mirrored, verdict: str) -> str:
-    """Re-triaging a finding to CONFIRMED after ``gate`` passed on refutation revives a
-    confirmed, unfixed defect the pass no longer covers, so the pass is revoked: the gate is
-    re-recorded failed with its `passed_on_refutation` flag dropped (bug B31e91454f8). One
-    line per revoked gate, or "".
-
-    ``st`` is the state as folded in `triage` BEFORE `_settle_chain` runs: it excludes any
-    pass that settle may record in this same call. That is the desired read — a pass recorded
-    by this very call already accounts for the just-confirmed finding — so do not re-load the
-    state after settling here."""
-    if verdict != "confirmed":
-        return ""
-    parts: list[str] = []
-    for g in (gate, *(mirrored or [])):
-        it = st.items.get(item)
-        rec = it.gates.get(g) if it is not None else None
-        if rec is None or rec.outcome != "passed":
-            continue
-        flag = (rec.evidence or {}).get("passed_on_refutation")
-        if not isinstance(flag, dict):
-            continue
-        live = GD.triage_counts(it, g) or {}
-        # Skip a gate whose confirmed count did NOT grow: the pass already accounted for
-        # it. triage_counts is per gate, and a mirrored finding counted only for the
-        # primary gate leaves the mirror's count below the snapshot, so the mirror keeps
-        # its pass while the primary (whose count grew) revokes below.
-        if live.get("confirmed", 0) <= int(flag.get("confirmed", 0)):
-            continue
-        ev = {k: v for k, v in (rec.evidence or {}).items() if k != "passed_on_refutation"}
-        GD.record(
-            log,
-            cfg,
-            item,
-            g,
-            "failed",
-            reason="a finding was re-triaged confirmed over the refutation pass",
-            evidence=ev,
-            by=rec.by,
-        )
-        parts.append(f"{item}.{g} reverted to failed: {live['confirmed']} confirmed finding(s)")
-    return "\n".join(parts)
 
 
 def _hold_shape(ev: dict[str, Any]) -> bool:

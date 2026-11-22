@@ -38,8 +38,16 @@ useDefault = true
     # Sequential-alphabet filler: the string itself is the proof it is not real.
     '''ghp_abcdefghijklmnopqrst''',
     '''sk-abcdefghijklmnop1234''',
+    # tests/test_wake_sinks.py's redaction fixture (a fake `sk-` secret the wake payload must
+    # not carry): sequential hex, so the string is its own proof it is not real. Named by
+    # value: it sits in two commits that cannot be rewritten, and a different key-shaped
+    # value in a test file still fires.
+    '''sk-abcdef0123456789abcdef0123456789''',
     '''abcdefghijklmnopqrstuvwxyz123456''',
     '''xoxb-1234567890-abcdef''',
+    # A groq shape (`gsk_`) the log redactor matches, in the final-report-note test:
+    # sequential digits then sequential hex, so the string is its own proof of filler.
+    '''gsk_0123456789ABCDEFabcdef''',
     # A joke from xkcd 936, used as the "password:" case.
     '''hunter2hunter2''',
     # ddflow's own split-slice item ids ("B-uni-record-surface.2-surface"): the event log

@@ -21,6 +21,8 @@ from ddflow.core import ids
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 ROOT = Path(__file__).resolve().parents[1]
 HEX = "[0-9a-f]{10}"
 
@@ -254,7 +256,8 @@ def test_a_key_taken_meanwhile_is_minted_afresh() -> None:
     assert (again.id, again.key) == (first.id, "BUG-2")
     plain = ids.make(Config(), "bug", hash_parts=("x",))
     calls = []
-    assert ids.confirm(Config(), "bug", plain, used=lambda: calls.append(1) or {}) == plain
+    confirmed = ids.confirm(Config(), "bug", plain, used=lambda: calls.append(1) or {})
+    assert confirmed == plain
     assert calls == []  # no key to check: the log is not even read
 
 

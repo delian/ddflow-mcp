@@ -216,15 +216,17 @@ def _h_state(new_state: str):
 
 def _h_reopened(st: State, ev: Event) -> None:
     """A DONE item returns to OPEN because its completion did not hold (`ddflow verify
-    --reopen`). Anything not done is left exactly as it is."""
+    --reopen`), or an ABANDONED one because the abandon is undone (`ddflow roadmap review
+    rollback` of an exact duplicate). Anything else is left exactly as it is."""
     it = st.items.get(ev.subject)
-    if it is None or it.state != DONE:
+    if it is None or not it.terminal:
         return
     it.state = OPEN
     it.completed_at = ""
     st.imported_done.discard(ev.subject)
     it.lease = None
     it.gates = {}
+    it.paused = {}
     it.reopened.append(
         {
             "at": ev.ts,
@@ -249,6 +251,7 @@ def _h_item_reworked(st: State, ev: Event) -> None:
         return
     it.reopened_merge = ev.data.get("sha") or ""
     it.merged_sha = ""
+    it.paused = {}
     it.merged_head = ""
     it.landed_before = ""
     it.landed_after = ""

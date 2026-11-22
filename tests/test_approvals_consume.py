@@ -8,6 +8,7 @@ unchanged; these tests only ever answer as a person at a terminal.
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -95,6 +96,25 @@ def test_auto_request_off_files_nothing(log):
     cfg.approvals.auto_request = False
     got = C.operator_gate(log, cfg, _canon(), now=T0)
     assert not got.ok and not got.ask_id and asks_of(_state(log)) == {}
+
+
+def test_the_route_names_the_repo_the_request_was_filed_under(log):
+    """Bce739b2ffe: `operator_gate` files the request in the log it was handed, and the refusal
+    route must name that log's repo in `ddflow approvals ask`, so the agent re-runs the ask
+    against the same log instead of its own checkout's (which answers `no ask Q`)."""
+    cfg = Config()
+    first = C.operator_gate(log, cfg, _canon(), reason="r", now=T0)
+    assert not first.ok and first.ask_id
+    assert (
+        f"ddflow approvals approve {first.ask_id} --repo {shlex.quote(str(log.root))}"
+        in first.message
+    )
+    assert (
+        f"ddflow approvals ask {first.ask_id} --repo {shlex.quote(str(log.root))}" in first.message
+    )
+    # a spend refusal (a real id already seen) names no route and no repo
+    again = C.operator_gate(log, cfg, _canon(), approval_id=first.ask_id, now=T0 + 1)
+    assert not again.ok and "not answered" in again.message
 
 
 def test_an_unanswered_denied_or_withdrawn_request_cannot_be_spent(log):
@@ -357,3 +377,28 @@ def test_operator_gate_owns_the_refusing_prefix_on_the_steering_refusal(log):
     assert not steer.ok
     assert steer.message.startswith("refusing: "), steer.message
     assert not steer.message.startswith("refusing: refusing: "), steer.message
+
+
+def test_spend_reads_the_answers_level_with_the_lock_held(log, monkeypatch):
+    """The fold that finds the ask runs outside the lock, but the level of its answer depends on a
+    file outside the log, which the log's mark cannot vouch for: it is read where the verdict is
+    made, under the lock (lock-fold-outside review)."""
+    from ddflow.infra import fsio
+
+    cfg = Config()
+    filed = _approved(log, cfg)
+    real = E.verified_level
+    free: list[bool] = []
+
+    def _watch(row, cfg=None):
+        try:
+            with fsio.file_lock(log.lock_path, 0, poll_s=0.01):
+                free.append(True)
+        except fsio.LockTimeout:
+            free.append(False)
+        return real(row, cfg)
+
+    monkeypatch.setattr(E, "verified_level", _watch)
+    d = C.spend(log, _canon(), filed.id, cfg=cfg)
+    assert d.ok, d.reason
+    assert free == [False], "the level was read with the lock free"

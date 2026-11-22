@@ -19,7 +19,12 @@ vacuous-review failure in template form.
 
 from __future__ import annotations
 
+import functools
+import importlib
 import re
+import types
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -29,6 +34,12 @@ from .ports import port
 class TemplateError(RuntimeError):
     """A template could not render: an undefined name, a syntax error, or a construct
     the fallback engine does not understand."""
+
+
+class SandboxViolation(TemplateError):
+    """A template reached for something outside the sandbox: a private or dunder attribute,
+    a call that is not on the allow-list, a mutation. Names the template and the line; a
+    template may come from a clone, an org layer or an imported pack (bug B7c5f77dd3e)."""
 
 
 @port
@@ -52,6 +63,111 @@ def _read(directory: Path | str, name: str) -> str:
         raise TemplateError(f"template file {path}: {exc}") from exc
 
 
+# -- the sandbox ---------------------------------------------------------------------
+# A template can come from a cloned repository (`.ddflow/prompts/`), an org layer or an
+# imported pack, so it never runs in a plain Jinja environment: `{{ cycler.__init__.
+# __globals__.os.getpid() }}` would run code with the user's rights. Immutable sandbox
+# (no list/dict mutation) plus an allow-list of what a template may CALL.
+
+#: Receivers whose C-implemented methods a template may call (`'a b'.split()`, `d.items()`):
+#: pure value types, none touches the file system, the network or the process.
+_VALUE_TYPES = (
+    str, bytes, int, float, complex, bool, list, tuple, dict, set, frozenset, range,
+    date, datetime, time, timedelta, Decimal,
+)  # fmt: skip
+
+_FORMAT_MARK = "_ddflow_safe_format"
+
+#: Rendered-text lines in a refusal are cut to this many characters.
+_EXPR_CUT = 120
+
+
+def _is_value_method(obj: object) -> bool:
+    """A builtin method bound to a plain value (`str.split`, `dict.items`). A method a
+    Python subclass defines is a `MethodType`, not a builtin, and is refused."""
+    return isinstance(obj, types.BuiltinMethodType) and isinstance(
+        getattr(obj, "__self__", None), _VALUE_TYPES
+    )
+
+
+@functools.cache
+def _sandbox_class() -> type:
+    """The sandbox environment class, built on first use (jinja2 is a heavy import and
+    optional). Reached through importlib: the deferred-import ratchet counts `import`
+    statements inside functions."""
+    sandbox = importlib.import_module("jinja2.sandbox")
+    runtime = importlib.import_module("jinja2.runtime")
+    utils = importlib.import_module("jinja2.utils")
+    allowed_types = (
+        runtime.Macro, runtime.LoopContext, runtime.BlockReference, runtime.Undefined,
+        utils.Cycler, utils.Joiner,
+    )  # fmt: skip
+
+    class _Sandbox(sandbox.ImmutableSandboxedEnvironment):  # type: ignore[misc,name-defined]
+        def wrap_str_format(self, value: Any) -> Any:
+            wrapped = super().wrap_str_format(value)
+            if isinstance(wrapped, types.FunctionType):
+                setattr(wrapped, _FORMAT_MARK, True)
+            return wrapped
+
+        def is_safe_callable(self, obj: Any) -> bool:
+            if not super().is_safe_callable(obj):
+                return False
+            if isinstance(obj, allowed_types) or _is_value_method(obj):
+                return True
+            if getattr(obj, _FORMAT_MARK, False):  # the sandbox's own `str.format` wrapper
+                return True
+            if isinstance(obj, types.MethodType) and isinstance(obj.__self__, allowed_types):
+                return True  # `cycler.next()`, `loop.cycle(...)`
+            # the environment's own globals (`range`, `dict`, `cycler`, `joiner`,
+            # `namespace`) and nothing a caller put in the render variables
+            return any(obj is g for g in self.globals.values())
+
+    return _Sandbox
+
+
+def _tidy(env: Any) -> None:
+    """Drop the one global backed by `random`: a prompt must render the same twice."""
+    env.globals.pop("lipsum", None)
+
+
+def _violation(
+    exc: Exception, name: str, source: str, directory: Path | str | None = None
+) -> SandboxViolation:
+    """The refusal: template, line, the line's text and Jinja's reason -- never a traceback
+    and never a variable's value (the reason names a type, not the value). The INNERMOST
+    template frame decides the file, so a refusal inside an `{% include %}` names the
+    included file and its line, not the includer."""
+    lineno, filename = 0, ""
+    tb = exc.__traceback__
+    while tb is not None:
+        if "__jinja_exception__" in tb.tb_frame.f_globals:  # a compiled template's frame
+            lineno, filename = tb.tb_lineno, tb.tb_frame.f_code.co_filename
+        tb = tb.tb_next
+    if filename and filename != "<template>":
+        path = Path(filename)
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError:
+            pass  # keep the top-level source: the line may then be the includer's
+        else:
+            name = path.name if directory is None else _relative(path, directory)
+    lines = source.splitlines()
+    where = f" line {lineno}" if lineno else ""
+    shown = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else ""
+    if len(shown) > _EXPR_CUT:
+        shown = shown[:_EXPR_CUT] + "..."
+    ctx = f" in `{shown}`" if shown else ""
+    return SandboxViolation(f"template {name}{where}: refused by the template sandbox{ctx}: {exc}")
+
+
+def _relative(path: Path, directory: Path | str) -> str:
+    try:
+        return path.relative_to(Path(directory)).as_posix()
+    except ValueError:
+        return path.name
+
+
 class JinjaRenderer:
     """The default adapter: Jinja2 when importable, the strict stdlib renderer otherwise."""
 
@@ -60,13 +176,23 @@ class JinjaRenderer:
             import jinja2
         except ImportError:
             return _render_stdlib(text, vars)
-        # bandit B701: these templates render markdown/plain-text prompts, never HTML;
-        # escaping would corrupt them.
-        env = jinja2.Environment(  # nosec B701
-            undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True, autoescape=False
+        # These templates are generally markdown/plain-text prompts, so keep string-template
+        # autoescaping disabled while still using Jinja's context-aware autoescape policy.
+        env = _sandbox_class()(  # nosec B701: markdown prompts; the sandbox is the point
+            undefined=jinja2.StrictUndefined,
+            trim_blocks=True,
+            lstrip_blocks=True,
+            autoescape=jinja2.select_autoescape(
+                enabled_extensions=("html", "htm", "xml"),
+                default_for_string=False,
+                default=False,
+            ),
         )
+        _tidy(env)
         try:
             return env.from_string(text).render(**vars)
+        except jinja2.exceptions.SecurityError as exc:
+            raise _violation(exc, "<string>", text) from None
         except jinja2.TemplateError as exc:
             raise TemplateError(str(exc)) from exc
 
@@ -77,13 +203,21 @@ class JinjaRenderer:
             import jinja2
         except ImportError:
             return _render_file_stdlib(_read(directory, template), vars)
-        env = jinja2.Environment(  # nosec B701
+        env = _sandbox_class()(  # nosec B701: markdown/json files; the sandbox is the point
             loader=jinja2.FileSystemLoader(str(directory)),
             undefined=jinja2.StrictUndefined,
             keep_trailing_newline=True,
+            autoescape=jinja2.select_autoescape(
+                enabled_extensions=("html", "htm", "xml"),
+                default_for_string=False,
+                default=False,
+            ),
         )
+        _tidy(env)
         try:
             return env.get_template(template).render(**vars)
+        except jinja2.exceptions.SecurityError as exc:
+            raise _violation(exc, template, _read(directory, template), directory) from None
         except jinja2.TemplateError as exc:
             raise TemplateError(str(exc)) from exc
 
@@ -113,6 +247,8 @@ _FOR_WORDS = 4
 def _lookup(vars: dict[str, Any], dotted: str) -> Any:
     cur: Any = vars
     for part in dotted.split("."):
+        if part.startswith("_"):  # the sandbox's rule, kept in the fallback: no dunder walk
+            raise SandboxViolation(f"template variable {dotted!r}: private names are refused")
         if isinstance(cur, dict) and part in cur:
             cur = cur[part]
         elif hasattr(cur, part):

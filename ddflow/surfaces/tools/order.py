@@ -68,6 +68,7 @@ TOOL_ORDER: tuple[str, ...] = (
     "ddflow_workflow_drop",
     "ddflow_workflow_state",
     "ddflow_verify",
+    "ddflow_verify_filed",
     "ddflow_ci",
     "ddflow_help",
     "ddflow_import_verify",

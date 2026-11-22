@@ -14,9 +14,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..infra import git as G
+from ..adapters import git as G
 from ..infra import worktree as W
 from . import drift as D
+from . import probe as PR
 from .enforce.driftchecks import rulebooks
 from .pins import pin_files
 
@@ -51,6 +52,10 @@ class SyncResult:
     #: `--keep-local`: the work is back but the stash bookkeeping is not finished (an entry
     #: left behind, or another session's entry that could not be stored back); "" when clean.
     stash_note: str = ""
+    #: The resume-vs-restart verdict of `branchsync.merge_back` -- ``up_to_date`` |
+    #: ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable`` -- filled for the
+    #: `--check` path, where no merge runs; "" elsewhere (the real merge names its outcome).
+    merge_back: str = ""
 
 
 def tree_item(st, repo: Path, tree: Path):
@@ -70,11 +75,28 @@ def _last_author(tree: Path, base: str, path: str) -> str:
     return r.out if r.ok and r.out else "unknown"
 
 
+def _rebasing(tree: Path) -> bool | None:
+    """Is a rebase in progress in ``tree`` (its rebase-merge / rebase-apply directory exists)?
+    None when git cannot say."""
+    for name in ("rebase-merge", "rebase-apply"):
+        r = W.git(tree, "rev-parse", "--git-path", name)
+        if not r.ok or not r.out:
+            return None
+        path = Path(r.out)
+        if (path if path.is_absolute() else tree / path).exists():
+            return True
+    return False
+
+
 def _unsafe(out: SyncResult, tree: Path, keep_local: bool = False) -> SyncResult | None:
     """The refusal that stops a merge before it starts, or None when the tree is safe."""
     if W.merging(tree) is not False:
         return _stop(
             out, "refused", detail="a merge is already in progress here (or git could not say)"
+        )
+    if _rebasing(tree) is not False:
+        return _stop(
+            out, "refused", detail="a rebase is already in progress here (or git could not say)"
         )
     st = G.status(tree, untracked="no")
     if st is None:
@@ -242,6 +264,24 @@ def _failed_merge(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
     return _stop(out, "conflict", detail=detail)
 
 
+def _failed_rebase(out: SyncResult, tree: Path, base: str, r) -> SyncResult:
+    """A rebase git stopped: the conflicting files are named and the rebase aborted, which
+    puts the branch back exactly as it was. Never resolved."""
+    if _rebasing(tree) is not True:  # git refused before it began (or cannot say): nothing to abort
+        return _stop(out, "refused", detail=r.err or r.out)
+    files = G.unmerged(tree) or []
+    aborted = W.git(tree, "rebase", "--abort")
+    out.conflicts = {f: _last_author(tree, base, f) for f in files}
+    out.aborted = aborted.ok
+    detail = r.err or r.out
+    if not aborted.ok:
+        detail += (
+            f"\n\nAborting the rebase ALSO failed ({aborted.err or aborted.out}): {tree} may be "
+            f"left mid-rebase; run `git -C {tree} rebase --abort` by hand."
+        )
+    return _stop(out, "conflict" if files else "refused", detail=detail)
+
+
 def sync(
     repo: Path,
     cfg,
@@ -251,18 +291,22 @@ def sync(
     *,
     check: bool,
     keep_local: bool = False,
+    strategy: str = "merge",
 ) -> SyncResult:
+    """Bring ``tree`` up to ``base``. ``strategy`` is "merge" (the default, and the only one
+    the manual command uses: leases and recorded gates name commits) or "rebase", which
+    rewrites the branch and is reached only when the user chose it (`worktree.auto_sync_strategy`)."""
     rep = D.measure(repo, tree, base, cfg=cfg, globs=globs, rulebooks=rulebooks())
     if rep.behind is None or rep.code_behind is None:
         return SyncResult(rep.base, "unknown", None, None, detail=rep.detail)
+    if check:
+        return _checked(rep, repo, tree, base, getattr(cfg.locks, "probe_timeout_s", 30))
     if rep.behind == 0:
         return SyncResult(rep.base, "current", 0, 0)
     if rep.code_behind == 0 and not rep.rules:
         # Only the ignored paths (the event log) moved: nothing to bring in (GM-code-behind).
         return SyncResult(rep.base, "current", rep.behind, 0, detail=NO_CODE)
     out = SyncResult(rep.base, "behind", rep.behind, rep.code_behind, len(rep.relevant))
-    if check:
-        return out
     if (refusal := _unsafe(out, tree, keep_local)) is not None:
         return refusal
     tag = ""
@@ -273,18 +317,48 @@ def sync(
             sha = _stash_away(tree, tag)
         except RuntimeError as e:
             return _stop(out, "refused", detail=f"could not set the uncommitted work aside: {e}")
-    r = W.git(tree, "merge", "--no-edit", rep.base)
-    if not r.ok:
-        out = _failed_merge(out, tree, rep.base, r)
-        return _restore(out, tree, tag, sha)
-    out.status = "merged"
+    rebase = strategy == "rebase"
+    out = _bring_base(out, tree, rep.base, rebase)
     out = _restore(out, tree, tag, sha)
+    if out.status not in ("merged", "rebased"):
+        return out
     out.commits = [c.sha for c in rep.commits]
     out.base_sha = rep.commits[0].sha if rep.commits else ""
     moved = {p for c in rep.commits for p in c.paths}
     out.merged_pins = sorted(
         f for f in set(pin_files(repo, cfg)) if f in moved or _inside_dir(f, moved)
     )
+    return out
+
+
+def _checked(rep, repo: Path, tree: Path, base: str, timeout_s: float) -> SyncResult:
+    """The `--check` answer: measured, no merge, with the ``merge_back`` verdict computed ONCE,
+    so the already-current branch reads ``up_to_date`` (nothing to fold) instead of the empty
+    sentinel that says "never computed" (a consumer keys resume-vs-restart off it). ``check``
+    broken out so `sync` stays under the complexity ratchet."""
+    current = rep.behind == 0 or (rep.code_behind == 0 and not rep.rules)
+    out = SyncResult(
+        rep.base, "current" if current else "behind", rep.behind, rep.code_behind, len(rep.relevant)
+    )
+    if current:
+        # "current" is "nothing in CODE to fold": the verdict is ``up_to_date``, never the
+        # empty sentinel, and never a probe conflict over the ignored paths `code_behind`
+        # already excluded (behind only in the event log: ``code_behind == 0``).
+        out.merge_back = "up_to_date"
+        out.detail = NO_CODE if rep.behind else ""
+    else:
+        out.merge_back = merge_back(repo, tree, base, timeout_s=timeout_s).verdict
+    return out
+
+
+def _bring_base(out: SyncResult, tree: Path, base: str, rebase: bool) -> SyncResult:
+    """Merge (or, only when chosen, rebase) ``base`` into ``tree``. A git failure is classified a
+    refusal or conflict and leaves the branch as it was; a success sets the status and returns
+    the merged tree. Broken out so `sync` stays under the complexity ratchet."""
+    r = W.git(tree, "rebase", base) if rebase else W.git(tree, "merge", "--no-edit", base)
+    if not r.ok:
+        return _failed_rebase(out, tree, base, r) if rebase else _failed_merge(out, tree, base, r)
+    out.status = "rebased" if rebase else "merged"
     return out
 
 
@@ -314,3 +388,75 @@ def _stop(out: SyncResult, status: str, **kw) -> SyncResult:
 def _inside_dir(pin: str, paths: set[str]) -> bool:
     """A pin that names a directory (`tests/golden/__snapshots__/`) is touched by any path under it."""
     return pin.endswith("/") and any(p.startswith(pin) for p in paths)
+
+
+@dataclass
+class MergeBack:
+    """The resume-vs-restart verdict for folding ``base`` back into a branch's ``head``.
+
+    Computed with the cheap dry-run primitives that already exist -- the two ancestry
+    questions, then the ``git merge-tree`` conflict probe -- so a parked/stalled branch is
+    resumed, restarted or abandoned on an ANSWER, not on judgement (B909a5afe72). ``verdict``
+    is ``up_to_date`` | ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable``;
+    "" only when it was never asked (the caller sets it). ``unavailable`` is never a wrong
+    "clean": a probe that could not run leaves the verdict unresolved so the caller decides.
+    """
+
+    verdict: str = ""
+    base: str = ""
+    #: merge-tree | scratch-merge | none (the probe's own `method`); none for the ancestry
+    #: answers, which need no merge at all.
+    method: str = ""
+    detail: str = ""
+
+
+def merge_back_note(verdict: str) -> str:
+    """The one human sentence for a verdict (no trailing period); "" when unknown/empty."""
+    if not verdict or verdict == "unavailable":
+        return ""
+    if verdict.startswith("conflicts:"):
+        return f"merge-back {verdict}: restart it, or resolve the conflicts deliberately"
+    return {
+        "up_to_date": "merge-back up_to_date: the base is already in its branch",
+        "superseded": "merge-back superseded: its work is already in the base — abandon",
+        "clean": "merge-back clean: resuming it is low-risk",
+    }.get(verdict, "")
+
+
+def merge_back(
+    repo: Path,
+    tree: Path,
+    base: str,
+    head: str = "HEAD",
+    timeout_s: float = 30.0,
+) -> MergeBack:
+    """Would the current ``base`` merge back into ``tree``'s ``head`` cleanly?
+
+    The resume path (a parked branch folded with the main that moved on) is only safe when
+    this is clean. Two `git merge-base --is-ancestor` answers settle it without a merge --
+    ``base`` already in ``head`` -> ``up_to_date``, ``head`` already in ``base`` ->
+    ``superseded`` (abandon) -- and the conflict probe's dry run then says ``clean`` (resume
+    is low-risk) vs ``conflicts:<n>`` (restart, or resolve deliberately). ``unavailable``
+    when git could not say; never a guessed ``clean``.
+
+    ``up_to_date``/``superseded``/``clean`` describe the COMMITTED ``head`` only: the two
+    ancestry answers and the conflict probe all read refs, not the working tree. A caller
+    that reads ``superseded`` as "abandon" must ALSO know the tree is measured clean -- a
+    worktree holding uncommitted edits is not in ``head``, so "already in the base" is not a
+    fact about it (the adopt/adoption resume paths refuse a dirty tree on that before they
+    act on the verdict).
+    """
+    up = G.is_ancestor(tree, base, head)
+    if up is True:
+        return MergeBack("up_to_date", base, "none")
+    sup = G.is_ancestor(tree, head, base)
+    if sup is True:
+        return MergeBack("superseded", base, "none")
+    if up is None or sup is None:
+        return MergeBack("unavailable", base, "none", "git could not ask merge-base --is-ancestor")
+    p = PR.run(tree, head, base, timeout_s=timeout_s)
+    if p.result == PR.CLEAN:
+        return MergeBack("clean", base, p.method)
+    if p.result == PR.CONFLICT:
+        return MergeBack(f"conflicts:{len(p.paths)}", base, p.method, p.reason)
+    return MergeBack("unavailable", base, p.method, p.reason)

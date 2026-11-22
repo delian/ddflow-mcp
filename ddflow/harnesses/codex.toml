@@ -50,3 +50,74 @@ sources = ["https://developers.openai.com/codex/hooks", "https://developers.open
 record = "R-hx-codex"
 unverified = ["session id env var", "CLI worktree"]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "spawn_agent"
+"native.blocking" = "unknown"
+"native.background" = "unknown"
+"native.steer" = "yes"
+"native.resume" = "unknown"
+"native.abort" = "yes"
+"native.result" = "consolidated into the parent's final response; a completed thread can be inspected"
+"native.depth" = "unknown"
+"native.isolation" = "inherits the parent's sandbox and approvals; worktree isolation not documented"
+
+[facts."spawn.native.tool"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the documentation page names no programmatic call"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page says Codex waits until all requested results are available, then returns a consolidated response; whether the spawn call returns at once is not stated"
+
+[facts."spawn.native.background"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.steer"]
+s = "documented"
+src = "https://learn.chatgpt.com/docs/agent-configuration/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "ask Codex to steer a running subagent; the /subagents command switches threads; no message API is documented"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.abort"]
+s = "documented"
+src = "https://learn.chatgpt.com/docs/agent-configuration/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "stop all active subagents from the IDE panel or ask Codex to stop one; no abort call is documented"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://learn.chatgpt.com/docs/agent-configuration/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "agents.max_depth appears only in an agent report; the page does not mention it"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://learn.chatgpt.com/docs/agent-configuration/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "agents.max_concurrent_threads_per_session caps open spawned threads"

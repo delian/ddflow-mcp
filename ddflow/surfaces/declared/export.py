@@ -9,6 +9,8 @@ purpose are `flag_exempt`, each with its reason.
 
 from __future__ import annotations
 
+import argparse
+
 from ...core.outcome import NOTHING
 from ..registry import Command, Param, by_tool
 from ..tools._common import _api, _bisect
@@ -102,6 +104,18 @@ def _tests_text(out, a) -> str:
         lines.append(f"  NOTE: that command {d['advice']}")
     return "\n".join(lines)
 
+
+_CI_EPILOG = (
+    "Taking the WHOLE suite instead of the tests a change reaches (the default,\n"
+    "[ci].tests_scope = selected), safest first:\n"
+    "  ddflow ci run --ref <item> --full   this run only; records the item's ci gate\n"
+    "  ddflow config ci.tests_scope full   every item's ci, until set back (add the local layer for this machine only)\n"
+    "  DDFLOW_CI_TESTS_SCOPE=full ddflow   the same knob for one process; the variable is\n"
+    "                                      inherited by the tests the suite runs and fails\n"
+    "                                      those that expect the default: never export it\n"
+    "`ddflow gate run <id> ci` has no per-run flag: use the first line.\n"
+    "See docs/guide/contributing.md, 'Running the whole suite in ci'."
+)
 
 COMMANDS: tuple[Command, ...] = (
     Command(
@@ -436,6 +450,8 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("ci",),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_CI_EPILOG,
         tool="ddflow_ci",
         summary="the CI parity gate: run the pre-push checks on the merge result",
         description="CI parity: the pre-push checks on the branch merged with the base (run) or what would run (status).",
@@ -445,15 +461,15 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="status",
-                choices=("run", "status", "record", "failed-first"),
+                choices=("run", "status", "record", "failed-first", "log"),
                 cli_only=True,
-                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first",
+                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first; log: the newest kept full-output logs of the item",
             ),
             Param(
                 "ref",
-                help="Commit to check (run).",
+                help="Commit to check (run); the item whose output logs to list (log).",
                 default="",
-                cli_help="run: the commit or item id (default: HEAD here)",
+                cli_help="run: the commit or item id (default: HEAD here); log: the item (default: the one you hold)",
             ),
             Param(
                 "base",
@@ -499,7 +515,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="run: seconds this run may take (at most [gates].max_run_timeout_s).",
                 cli_help="run: seconds this run may take instead of [ci].timeout_s (at most [gates].max_run_timeout_s)",
             ),
-            Param("action", help="run | status (default) | failed-first.", mcp_only=True),
+            Param("action", help="run | status (default) | failed-first | log.", mcp_only=True),
         ),
         tool_order=("action", "ref", "base", "command", "full", "timeout"),
         flag_exempt={

@@ -17,11 +17,20 @@ from ...services import inbox as IB
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import recall as RC
+from ...services import session_note_report as FNR
 from ...services import waits as WT
 from ...services.cleanup import stranded_text
+from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
-from .._base import _load
+from .._base import _load, events_of
+from ..report import item_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
+
+
+def _owner_fenced(log, cfg, st) -> str:
+    """A stale control session may not keep the lane alive: the fence's refusal ('' to go on);
+    a lane with no owner yet gets this session as its first (`services.lanes.owner`)."""
+    return OW.heartbeat_check(log, cfg, events_of(st) or log.read_all(), log.agent_id)
 
 
 def heartbeat(
@@ -36,6 +45,17 @@ def heartbeat(
     holder, never taking the lease over, and standing in some OTHER tree renews nothing.
     """
     log, cfg, st = _load(repo, agent)
+    if why := _owner_fenced(log, cfg, st):
+        return O.refused(
+            "lease.renewed",
+            why,
+            id=item,
+            renewed=False,
+            waiters=[],
+            globs_withheld="",
+            yield_requested="",
+            recall="",
+        )
     if not item:
         item, missing = _the_held_item(repo, st, log.agent_id, called_from)
         if missing is not None:
@@ -374,12 +394,21 @@ def release(
     waiting = _waiters(repo, item)
     released = L.release(log, item, note=note, forced=bool(forced))
     if released:
+        said = ""
+        try:  # best-effort: released, never blocking (AM-final-report-note)
+            rep = item_report(repo, item=item, agent=agent)
+            fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
+            if fr.exit and fr.kind == "final.report":
+                said = fr.reason
+        except FNR.SOFT_ERRORS as exc:  # informational only; say so, not silence
+            said = f"no final report recorded ({type(exc).__name__})"
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(
             "lease.released",
             id=item,
             released=True,
             woke=waiting,
+            **({"final_report": said} if said else {}),
             **_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False),
             **committed,
         )

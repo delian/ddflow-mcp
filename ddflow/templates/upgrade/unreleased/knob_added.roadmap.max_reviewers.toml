@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.max_reviewers"
+new = '40'
+why = "The pass budget of the agent review: the most reviewer agents one full review starts."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.sections"
+new = '["queue", "fleet", "resume", "asks", "schedules", "directives", "reports", "preferences", "machine", "risks"]'
+why = "The sections the handoff pack holds; drop one to leave it out."
+impact = "additive"

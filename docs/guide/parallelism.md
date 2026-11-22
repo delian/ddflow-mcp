@@ -61,6 +61,8 @@ narrower driver the project set for a file inside the glob: it is written before
 line, so the narrower one keeps winning. Only the committed config writes union lines; a
 `.ddflow/local` edit syncs nothing.
 
+**`claim` and `update --globs` judge an overlap the same way.** Another agent's live lease covers every file under its globs: a claim of such a file is refused, and so is a widening of your own claim by `ddflow update <id> --add-globs` or `--globs` (the files that do not clash are taken, the clashing ones are named and, with `--queue`, you wait for them). The holder's actually-changed files do not make a file free: an agent that has not touched `docs/guide/x.md` yet still holds it through `docs/**` until it narrows its globs or releases.
+
 **A contended file is served first come, first served.** An agent refused for an overlap
 used to have no place in line: it polled, and whoever polled first after the release took
 the file, so a hot file (the one every change touches) starved its longest waiter for
@@ -172,6 +174,31 @@ $ ddflow merge B-fix --branch agent-work
 merged B-fix (1c2d3e4f) into main
 ```
 
+**What `ddflow cleanup` reports and does.** `ddflow cleanup` classifies every ddflow worktree,
+branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_doctor` action `cleanup`,
+`apply=true`) carries out only the safe rows.
+
+| class | meaning | `--apply` |
+|---|---|---|
+| `merged` | fully on the base, or only a landed item's merge and pin commits | removes the tree and its branch |
+| `unmerged` | commits nobody landed | merges them for an item the queue calls done; otherwise leaves them and says so (an abandoned item: `ddflow claim <id>` restarts it) |
+| `dirty` | uncommitted edits, which exist nowhere else | never touched |
+| `unreadable` | git could not measure it | never touched |
+| `held` | a live lease holds it | never touched (re-checked under the log lock) |
+| `adopted` | an agent harness's own tree | never touched: the harness removes it |
+| `stranded` | a removed item whose holder still holds its lease and branch | never touched; the row names `ddflow release` |
+| `scratch` | a ci run's leftover tree | pruned once its owner process is gone |
+| `orphan` | a tree no item claims, fully merged | removes it |
+| `stale_branch` | a merged ddflow branch with no tree | deletes the branch |
+
+A **dirty tree of a finished item** (done, abandoned or removed, no lease) has no automatic
+disposal on purpose. Save what it holds first (`git -C <tree> diff HEAD > keep.patch`, and copy
+any untracked files), then a person removes the tree from a terminal where the agent hooks do
+not apply: the forbidden-commands hook refuses a forced `git worktree remove` for an agent, and
+the operator lifts it for their own shell with `DDFLOW_HOOKS_ALLOW` (or the `[hooks]` list in
+the config). A bounded, audited `cleanup --dispose <item> --reason ...` that saves the patch
+itself is filed as DG-cleanup-dispose-dirty.
+
 **What `merge` reports and what it leaves alone.** `sha` is the commit the base points at
 after the landing — the merge commit, or the branch head on a fast-forward; the forge's
 merge commit in PR mode — and `branch_head` is the merged branch's own head, which under a
@@ -263,7 +290,10 @@ $ ddflow lanes advise
 
 States: `working`; `stale` (it holds its lease but has not beaten for `lanes.stale_after_s`,
 default `lease.ttl_s`); `waiting-on-glob` (names the holder) and `waiting-on-dep`;
-`idle-with-ready-work`; `stopped (done)`, `stopped (session ended, item unfinished)` and
+`idle-with-ready-work` (heard from inside `lanes.idle_s`, else plain `idle`); `gone` (holds
+nothing and silent for `lanes.ghost_after_s`, default 7200 s: left out of the table, counted in a
+footer, listed by `ddflow lanes --all`; the table is cut at `[output].max_rows` with an `N more`
+footer, working lanes first); `stopped (done)`, `stopped (session ended, item unfinished)` and
 `stopped (reason unknown)`. The last is what a lapsed lease with no `session.ended` reads:
 the log does not say whether the context ran out or the process died, and `lanes` does not
 guess. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
@@ -281,8 +311,30 @@ and notes). Every text an agent wrote is fenced as recorded data. `ddflow lanes 
 lists the moves, most urgent first (at most `lanes.advise_max`): a stopped lane with
 unfinished work, an item blocked by a named lane, lanes idle beside ready work, more working
 lanes than the adaptive parallelism limit. Over MCP it is `ddflow_lanes` (`view` = `state`,
-`brief` or `advise`; `lane`), in the full tool tier. `[lanes]` knobs: `window_s`,
-`stale_after_s`, `watch_interval_s`, `advise_max`, `brief_notes`, `brief_text_chars`.
+`brief`, `advise` or `ended`; `lane`), in the full tool tier. `[lanes]` knobs: `window_s`,
+`stale_after_s`, `watch_interval_s`, `advise_max`, `brief_notes`, `brief_text_chars`,
+`end_record`, `end_model_patterns`.
+
+**How a lane ended.** A lane supervisor writes one `lane.ended` event when a launched lane's run ends
+(`Launched.end_record`, called by the `spawn --run` supervisor; off with `[lanes] end_record = false`): the class (`ok`, `launch_failed`,
+`refused`, `auth`, `quota_limit`, `model_unavailable`, `crash`, `idle_timeout`, `lease_lost`,
+`budget_stopped`, `permission_stall`, `operator_stopped`, `no_result`, `unchecked`), the exit
+code and its meaning, the limit and its reset text, the session id, token and cost totals
+(null when the lane reported none, never 0) and the event counters. `ddflow lanes` then reads
+`stopped (quota_limit)` instead of "reason unknown", `ddflow lanes advise` maps the class to the
+move (retry another model family on `model_unavailable`, wait for the reset on `quota_limit`),
+`ddflow lanes ended` lists the records and `ddflow metrics swarm` shows dollars per item from
+their `cost_usd`. Set it per project with `ddflow config set lanes.end_record false`, or in
+`.ddflow/config.toml`:
+
+```toml
+[lanes]
+end_record = true
+end_model_patterns = ['\b404\b', "unknown model"]
+```
+
+Prompt example for an agent: "Call `ddflow_lanes` with `view=ended`, tell me which lanes ran out
+of quota or lost their model and what to do for each, then call `view=advise`."
 
 `ddflow lanes lead` is the lead's channel to the lanes: the same ledger plus, for a lane
 whose item sits on the schedule's critical path, an honest **ETA** — a floor in open items

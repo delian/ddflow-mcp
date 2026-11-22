@@ -27,6 +27,11 @@ Six conditions, each with evidence and the command that corrects it:
 * LAPSED_ALIVE a lease that lapsed while its holder's process still lives (a long gate or
                 review outlived the TTL, or its heartbeat thread died): NEVER a crash, the
                 holder resumes with ``resume_own``, and nothing is recorded expired.
+* RESTARTED    the machine restarted (the boot id changed, `infra.worktree.restart_record`): ONE
+               finding naming the lanes that died with it, the recorded /tmp files that
+               vanished and the next call (`ddflow handoff`); the per-lane IDLE and
+               ORPHAN_WAIT noise of those lanes is suppressed for ``window_s`` (CRASHED is
+               not: recovery still needs it). Advice only.
 * READY_TO_LAND a finished item that never merged: its gates are done (only ``merge``
                 owed) and commits sit ahead of the base. Proposed, never landed.
 * MERGE_INTERRUPTED a merge left mid-flight (MERGE_HEAD / unmerged paths) or one that
@@ -44,6 +49,7 @@ from typing import Any
 
 from . import clock
 
+RESTARTED = "restarted"
 STALLED, LOCKED, CRASHED, RUNAWAY = "stalled", "locked", "crashed", "runaway"
 IDLE, UNRESPONSIVE = "idle", "unresponsive"
 ORPHAN_WAIT = "orphan_wait"
@@ -51,6 +57,7 @@ LAPSED_ALIVE = "lapsed_alive"
 READY_TO_LAND = "ready_to_land"
 MERGE_INTERRUPTED = "merge_interrupted"
 KINDS = (
+    RESTARTED,
     CRASHED,
     LOCKED,
     UNRESPONSIVE,
@@ -90,6 +97,8 @@ class Lane:
     #: the live pids proving ``lapsed_alive`` (a long gate/review outlived its TTL, or the
     #: heartbeat thread died while the foreground command lives on)
     live_pids: tuple[int, ...] = ()
+    #: when the lease runs out (renewed_at + ttl_s), 0 = unknown: what RESTARTED says it expires at
+    expires_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -176,6 +185,23 @@ class MergeHang:
     landed_unlogged: bool = False
     head: str = ""
     base: str = ""
+
+
+@dataclass(frozen=True)
+class Restart:
+    """A restart of the machine, from the kept record (`services.recovery_boot.fact`).
+
+    ``boot_time`` is when the machine booted (0 = unknown: ``detected_at`` stands in); a lease last
+    renewed before it belongs to a holder the restart killed. ``window_s`` is how long the finding
+    and its suppression last, ``lanes_max`` how many lanes and files the finding names."""
+
+    previous: str
+    boot_id: str
+    detected_at: float
+    boot_time: float = 0.0
+    window_s: float = 3600
+    lanes_max: int = 10
+    vanished: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -538,6 +564,83 @@ def _lapsed(ln: Lane, now: float, out: list[Finding]) -> None:
         out.append(_crashed(ln, now))
 
 
+def _more(n: int, shown: int) -> str:
+    return f" (+{n - shown} more)" if n > shown else ""
+
+
+def _restarted(r: Restart, dead: list[Lane], now: float) -> Finding:
+    """The one RESTARTED finding: who died with the machine, what vanished, what to run."""
+    cap = max(1, r.lanes_max)
+    shown = sorted(dead, key=lambda ln: (ln.item, ln.holder))[:cap]
+    rows = [
+        {
+            "item": ln.item,
+            "holder": ln.holder,
+            "live": ln.live,
+            "lease_left_s": max(0, int(ln.expires_at - now)) if ln.expires_at else 0,
+        }
+        for ln in shown
+    ]
+    lost = list(r.vanished)[:cap]
+    who = ", ".join(f"{ln.holder}/{ln.item}" for ln in shown) or "none held a lease"
+    text = (
+        f"the machine restarted (boot {r.previous[:8]} -> {r.boot_id[:8]}, seen {_age(now - r.detected_at)}"
+        f" ago): {len(dead)} lane(s) died with it: {who}{_more(len(dead), len(shown))}"
+    )
+    if r.vanished:
+        text += f"; {len(r.vanished)} recorded /tmp file(s) are gone: {', '.join(lost)}"
+        text += _more(len(r.vanished), len(lost))
+    return Finding(
+        RESTARTED,
+        "",
+        "",
+        now - r.detected_at,
+        text,
+        "ddflow handoff",
+        {
+            "owner": "the lead session (coordinator): it resumes the lanes",
+            "next": "ddflow handoff",
+            "dedupe": f"restarted:{r.boot_id}",
+            "previous": r.previous,
+            "boot_id": r.boot_id,
+            "detected_at": r.detected_at,
+            "boot_time": r.boot_time,
+            "lanes": rows,
+            "lanes_total": len(dead),
+            "vanished": lost,
+        },
+    )
+
+
+def _restart_noise(
+    found: list[Finding], restart: Restart, lanes: list[Lane], now: float, alive_s: float = 0
+) -> list[Finding]:
+    """``found`` with the IDLE/ORPHAN_WAIT of the lanes the restart killed folded into ONE RESTARTED
+    finding. The folding lasts ``window_s``; the finding itself lasts as long as a lane that died with
+    the restart still holds a lease (an owner has not resumed it yet) or the window runs."""
+    if restart.window_s <= 0:
+        return found
+    cut = restart.boot_time or restart.detected_at
+    # died WITH the restart: the lease was last renewed shortly before the boot (within ``alive_s``
+    # of the real boot time, when it is known: a holder that stopped renewing earlier was already dead) and was still
+    # running at it (a lease that had lapsed before the boot belongs to a holder that died earlier)
+    dead = [
+        ln
+        for ln in lanes
+        if ln.renewed_at < cut
+        and (alive_s <= 0 or not restart.boot_time or cut - ln.renewed_at <= alive_s)
+        and (not ln.expires_at or ln.expires_at >= cut)
+    ]
+    within = now - restart.detected_at <= restart.window_s
+    if not within and not dead:
+        return found
+    kept = found
+    if within:
+        items = {ln.item for ln in dead}
+        kept = [f for f in found if not (f.kind in (IDLE, ORPHAN_WAIT) and f.item in items)]
+    return [*kept, _restarted(restart, dead, now)]
+
+
 def inspect(
     lanes: list[Lane],
     procs: list[Proc],
@@ -548,6 +651,7 @@ def inspect(
     runs: list[Run] = (),
     ready: list[Ready] = (),
     merges: list[MergeHang] = (),
+    restart: Restart | None = None,
 ) -> list[Finding]:
     """Every finding for these facts, ordered by `KINDS`, then by item.
 
@@ -574,4 +678,6 @@ def inspect(
     out += _orphans(lanes, runs, now, limits)
     out += _readies(list(ready))
     out += _merge_hangs(list(merges))
+    if restart is not None:
+        out = _restart_noise(out, restart, lanes, now, limits.stall_s)
     return sorted(out, key=lambda f: (KINDS.index(f.kind), f.item, f.holder))

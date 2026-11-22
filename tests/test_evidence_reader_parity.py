@@ -1,0 +1,195 @@
+"""PS-evidence-readers-resolve (D-evidence-blobs-on): the readers that the first audit
+(`test_evidence_key_readers.py`) did not reach. With `reviewed_paths`, `ci_scope`, `note` and
+`baseline` out of line the shard holds `{"$blob": ..., "bytes": n}` where the value was, so a
+reader that does not read the blob back sees a stub: a dict with none of the keys it asks for.
+One test per reader, each asserting what the reader returns when the value is the real one."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config, LogConfig
+from ddflow.core import blobref as B
+from ddflow.core.model import fold
+from ddflow.infra import blobstore as BS
+from ddflow.infra.log import EventLog
+
+KEYS = ["reviewed_paths", "ci_scope", "note", "baseline"]
+ON = LogConfig(evidence_blobs=True, evidence_blob_keys=KEYS, evidence_blob_min_bytes=1)
+
+
+@pytest.fixture(autouse=True)
+def _only_this_tests_projects():
+    BS._KNOWN_ROOTS.clear()
+    yield
+    BS._KNOWN_ROOTS.clear()
+
+
+def _log(repo) -> EventLog:
+    log = EventLog(repo, "a", log_cfg=ON)
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    return log
+
+
+def _gate(log: EventLog, gate: str, outcome: str, **evidence):
+    ev = log.append(f"gate.{outcome}", "T1", {"gate": gate, "reason": "r", "evidence": evidence})
+    stubs = {k for k, _ in B.stubs(ev.data["evidence"])}
+    assert stubs == set(evidence) & set(KEYS), "the fixture must really move the keys out"
+    return ev
+
+
+def _item(repo, gate: str, outcome: str, **evidence):
+    log = _log(repo)
+    _gate(log, gate, outcome, **evidence)
+    return fold(log.read_all(), strict=False).items["T1"]
+
+
+def test_approval_request_shows_the_recorded_baseline_comparison(repo):
+    """The person reads the baseline line of an approval ask as ddflow's own words: a stub
+    printed 'baseline -: 0 new listed' for a comparison that was never made."""
+    from ddflow.services.approvals import evidence as AE
+    from ddflow.services.approvals.canon import Canon
+
+    log = _log(repo)
+    _gate(log, "ci", "partial", baseline={"compared": False, "why": "base not measurable"})
+    st = fold(log.read_all(), strict=False)
+    text = "\n".join(AE.lines(st, Canon(verb="complete.force", agent="a", item="T1"), 300))
+    assert "baseline not compared (base not measurable)" in text
+
+
+def test_ci_admission_reads_the_rate_of_a_run_whose_ci_scope_is_out_of_line(repo):
+    """`measured_rates` feeds the selected-run slot decision; a stub made every run unmeasured."""
+    from ddflow.services.ci import admission as AD
+
+    scope = {
+        "scope": "selected",
+        "selected": 10,
+        "always_s": 1.0,
+        "workers": {"selected": {"n": 2}},
+        "ran": {"selected": True},
+    }
+    log = _log(repo)
+    _gate(log, "ci", "passed", ci_scope=scope, elapsed_s=100.0, waited_s=0.0, exit=0)
+    assert AD.measured_rates(log.read_all(), Config.load(repo)) == [pytest.approx(19.8)]
+
+
+def test_metrics_outcome_carries_the_note_of_a_gate_whose_note_is_out_of_line(repo):
+    """The metrics paths print each step's note; a stub would be printed as a dict."""
+    from ddflow.services.metrics import facts as F
+
+    log = _log(repo)
+    ev = _gate(log, "docs", "passed", note="README section X")
+    out = F._outcome(1.0, ev)
+    assert out is not None and out.note == "README section X"
+
+
+def test_completion_report_row_shows_the_note_of_a_hand_recorded_gate(repo):
+    from ddflow.services import report_gates as RG
+
+    it = _item(repo, "docs", "passed", note="README section X")
+    row = RG._row("docs", it.gates["docs"], Config.load(repo))
+    assert row["by_hand"] is True and row["note"] == "README section X"
+
+
+def test_triage_compares_the_files_the_round_reviewed_not_the_stub(repo, monkeypatch, tmp_path):
+    """`_filtered_moved` (reviewed_other_tree, the triage/sync stale check) hands the round's
+    `reviewed_paths` to `snapshot_differing`: the stub's own keys would read as moved paths."""
+    from ddflow.api.review import triaging as T
+
+    it = _item(repo, "critic", "failed", reviewed_paths={"a.py": "h1"})
+    seen = []
+    monkeypatch.setattr(T, "changed_paths", lambda r, i: ["a.py"])
+    monkeypatch.setattr(T.RP, "snapshot_differing", lambda rec, wt, now: seen.append(rec) or [])
+    cfg = Config.load(repo)
+    moved = T._filtered_moved(repo, it, tmp_path, it.gates["critic"].evidence, cfg)
+    assert seen == [{"a.py": "h1"}] and moved == []
+
+
+# Structural guard (PS-evidence-readers-resolve). A line that reads one of these evidence keys off a
+# RECORDED gate must read the blob back (`LB.full` / `LB.value`). The sites below read something that
+# is not a recorded gate, or a value that is read through `LB` before it gets there.
+_READ = re.compile(
+    r"""\.get\((?:["'](?:ci_scope|baseline|reviewed_paths)["']|RP\.REVIEWED_PATHS_FIELD)\s*[,)]"""
+    r"""|\b(?:evidence|ev)\.get\(["']note["']\s*[,)]"""
+)
+_NOT_A_RECORD = {
+    "ddflow/api/gate_baseline.py": "the evidence of the run being recorded now, not yet written",
+    "ddflow/api/gates/_execute.py": "the evidence of the run being recorded now, not yet written",
+    # Leased by another lane when this landed; PS-evidence-approval-baseline reads `baseline.unmeasured`
+    # through LB there and removes this line (a stub hides `unmeasured`, so a gate whose comparison with
+    # the base never ran could be auto-answered; reachable only with evidence_blobs on and `baseline` listed).
+    "ddflow/api/lifecycle/complete/approval.py": "KNOWN GAP, fixed by PS-evidence-approval-baseline",
+    "ddflow/api/review/scope.py": "`last` is `_last_review`, which reads through LB.full",
+    "ddflow/services/perf/suitewaste.py": "truthiness only, and a stub is non-empty as the value was",
+    "ddflow/surfaces/declared/arch_deps.py": "an architecture-check argument, not gate evidence",
+}
+
+
+def test_every_read_of_a_blob_able_key_off_a_recorded_gate_reads_the_blob_back():
+    root = Path(__file__).resolve().parents[1] / "ddflow"
+    bare = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root.parent).as_posix()
+        if rel in _NOT_A_RECORD:
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if _READ.search(line) and "LB." not in line and "_blob_value" not in line:
+                bare.append(f"{rel}:{n}: {line.strip()}")
+    assert not bare, "reads a possible blob stub as the value:\n" + "\n".join(bare)
+
+
+def test_the_guard_pattern_sees_a_read_with_a_default_and_a_note_read():
+    for line in (
+        'x = ev.get("baseline", None)',
+        'x = rec.evidence.get("ci_scope", {})',
+        'x = ev.get("note")',
+        "x = last.get(RP.REVIEWED_PATHS_FIELD)",
+    ):
+        assert _READ.search(line), line
+    assert not _READ.search('x = d.get("note", "")')
+
+
+def test_triage_cannot_compare_when_the_reviewed_paths_blob_is_missing(repo, monkeypatch, tmp_path):
+    """A blob that cannot be read is `Unavailable` (a string), which `_moved_paths` reads as
+    "cannot compare" (None), never as an empty snapshot or a list of moved paths."""
+    from ddflow.api.review import triaging as T
+
+    log = _log(repo)
+    ev = _gate(log, "critic", "failed", reviewed_paths={"a.py": "h1"})
+    ((_key, ref),) = list(B.stubs(ev.data["evidence"]))
+    BS.BlobStore(Path(repo)).remove(ref)
+    it = fold(log.read_all(), strict=False).items["T1"]
+    monkeypatch.setattr(T, "changed_paths", lambda r, i: ["a.py"])
+    cfg = Config.load(repo)
+    assert T._filtered_moved(repo, it, tmp_path, it.gates["critic"].evidence, cfg) is None
+
+
+def test_metrics_note_of_a_missing_blob_says_it_is_unavailable(repo):
+    from ddflow.services.metrics import facts as F
+
+    log = _log(repo)
+    ev = _gate(log, "docs", "passed", note="README section X")
+    ((_key, ref),) = list(B.stubs(ev.data["evidence"]))
+    BS.BlobStore(Path(repo)).remove(ref)
+    out = F._outcome(1.0, ev)
+    assert out is not None and "evidence unavailable" in out.note
+
+
+def test_logblobs_value_reads_one_key_and_only_that_one(repo):
+    from ddflow.services import logblobs as LB
+
+    log = _log(repo)
+    ev = _gate(log, "ci", "partial", baseline={"red": True}, note="n")
+    evidence = ev.data["evidence"]
+    assert LB.value(evidence, "baseline") == {"red": True}
+    assert LB.value(evidence, "absent") is None
+    assert LB.value({"note": "inline"}, "note") == "inline"
+    assert LB.value(None, "note") is None
+    # only the asked key is read: remove the other blob, `baseline` still resolves
+    ((_k, ref),) = [(k, r) for k, r in B.stubs(evidence) if k == "note"]
+    BS.BlobStore(Path(repo)).remove(ref)
+    assert LB.value(evidence, "baseline") == {"red": True}
+    assert isinstance(LB.value(evidence, "note"), B.Unavailable)

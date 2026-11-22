@@ -180,6 +180,8 @@ class Subagents:
 @dataclass(frozen=True)
 class Env:
     session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
+    pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
+    sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
 
 
 @dataclass(frozen=True)
@@ -237,6 +239,11 @@ class Harness:
     reserved: dict[str, Reserved] = field(default_factory=dict)  #: RESERVED_SECTIONS present
     facts: dict[str, dict[str, Any]] = field(default_factory=dict)  #: provenance (harnessfacts)
     given: tuple[str, ...] = ()  #: `section.key` of every key the file wrote, even a zero
+
+    @property
+    def spawn(self) -> harnessv2.Spawn | None:
+        """The typed `[spawn]` section (P-spawn.descriptor); ``None`` = NOT VERIFIED."""
+        return harnessv2.spawn_of(self.reserved.get("spawn"))
 
 
 #: A ``dict[str, V]`` hint spells its value type as the second subscript arg (the key is always
@@ -355,6 +362,17 @@ def _validate_surfaces(h: Harness, where: str) -> None:
             raise DescriptorError(f"{where}: [{name}] is empty: omit it or say none = true")
 
 
+def _validate_spawn_launch(h: Harness, where: str) -> None:
+    """`[spawn] process.launch = "headless"` points at `[headless]`, which must give an argv."""
+    sp = h.spawn
+    if sp is None or sp.get("process.launch") != harnessv2.SPAWN_LAUNCH_REF:
+        return
+    if h.headless is None or h.headless.none or not h.headless.argv:
+        raise DescriptorError(
+            f"{where}: spawn.process.launch = 'headless' needs a [headless] section with an argv"
+        )
+
+
 def _validate(h: Harness, where: str) -> None:
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
@@ -373,6 +391,7 @@ def _validate(h: Harness, where: str) -> None:
     harnessv2.validate_reserved(h.reserved, where)
     harnessv2.validate({n: getattr(h, n) for n in V2_SECTIONS if getattr(h, n)}, where)
     _validate_surfaces(h, where)
+    _validate_spawn_launch(h, where)
     harnessfacts.validate(h, where)
 
 
@@ -505,6 +524,16 @@ def title_of(agent: str) -> str:
 #: Environment variables an older ddflow or another tool already set for a session id; kept
 #: after the descriptors' so nothing that worked stops working (D-compat-r2).
 LEGACY_SESSION_ENV = ("DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
+
+
+def session_pid_vars() -> tuple[str, ...]:
+    """Every environment variable that names the harness process id, in rank order."""
+    return tuple(var for h in load() for var in (h.env.pid if h.env else ()))
+
+
+def session_dirs() -> tuple[str, ...]:
+    """Every directory a harness keeps its live-session files in, in rank order."""
+    return tuple(h.env.sessions_dir for h in load() if h.env and h.env.sessions_dir)
 
 
 def session_env_vars() -> tuple[str, ...]:

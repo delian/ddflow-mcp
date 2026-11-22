@@ -304,6 +304,18 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+**Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
+separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
+abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
+The answer says so (`restarted_abandoned`: the item was abandoned, why, and that the abandon
+stays in the log) so a mistyped id is noticed, and the item's own branch and worktree are
+reused when `abandon` kept them because they held work. `ddflow block <id> --reopen --reason
+...` followed by `ddflow unblock <id>` puts it back in the queue unclaimed instead. Nothing is
+erased either way: `ddflow replay` shows the abandon and the restart. `ddflow cleanup` names
+`ddflow claim <id>` for an abandoned item whose branch holds commits that never reached the
+base (a claim that re-binds such a tree also reports `merge_back`, whether the base still
+merges into it cleanly); to keep that work without restarting the item, merge it deliberately.
+
 **Becoming an umbrella releases the lease**, however you get there — by `split`, or by
 adding the first sub-task to a task you are already working. An umbrella holding a live
 claim on globs that overlap every child's means a second agent cannot take one of those
@@ -334,9 +346,10 @@ ddflow job list        # running | exited N (from its log) | gone (killed) | els
 ddflow job end J3f2 --note "loss 0.12, ckpt in out/"         # refused while it runs
 ```
 
-A launched job runs in the item's worktree, in a session of its own (it outlives the
-agent, the MCP server and a restarted remote-control service), and appends its exit code
-to its log so a run nobody watched still says how it ended. Liveness is computed, not
+A launched job runs in the item's worktree, in a session of its own and, where systemd
+can run one, in a transient systemd user scope of its own (`[lanes].job_unit`; see "What a
+detached job survives" below), and appends its exit code to its log so a run nobody watched
+still says how it ended. Liveness is computed, not
 stored: a zombie is not alive, and a reused pid is caught by the process start time.
 `ddflow job add --pid` registers a process started some other way. Every `brief` lists
 jobs not yet recorded as ended — "WAIT, do not start it again" for a running one. Running
@@ -345,6 +358,66 @@ another host (they may be running) up to the newest five; their exited or killed
 collapse to one count line (a brief about an item -- named, held or suggested -- lists none
 of them; one about no item at all, the newest five). So a backlog of uncollected jobs never
 pushes the item's own section out of the token budget. `ddflow job list` shows them all.
+
+### What a detached job survives
+
+`setsid` and `nohup` leave a process's session and process group, **not its cgroup**. A job
+started that way stays inside the unit that started it (here `claude-rc@<project>.service`,
+`KillMode=control-group`), so stopping or restarting that unit kills it, and so does a stop of
+the user manager. Three kills on 2026-11-21 showed it. So a detached job (`job run`, a spawned
+lane's supervisor, `review --detach`, a task job) is started in a **transient systemd user
+scope of its own**, the way ci suites already run:
+
+```sh
+systemd-run --user --scope --quiet --collect --unit ddflow-job-<owner>-<item>-<token> -- /bin/sh -c ...
+```
+
+`systemd-run --scope` replaces itself with the command, so the pid `job run` reports stays the
+job's pid. The first line of the job log names the unit (`ddflow-job-unit: <name>`, or `none` and
+why); `ddflow job list` shows it for a running job with the stop command, which is yours to run
+(`systemctl --user stop <unit>.scope`): ddflow never stops a unit.
+
+| What happens | bare setsid (fallback, or `job_unit = "off"`) | own user scope (`job_unit = "auto"`) | system service with `User=` |
+|---|---|---|---|
+| terminal hang-up, process-group kill, the agent or MCP server exits | survives | survives | survives |
+| restart or stop of `claude-rc@<project>.service` | **killed** | survives | survives |
+| stop of the user manager (`systemctl stop user@UID`, `loginctl terminate-user`) | **killed** | **killed** | survives |
+| reboot or power cut | **killed** | **killed** | restarts only if enabled |
+| SIGKILL of the job | killed | killed | killed |
+
+The host-level view (the unit's restart policy, linger, what `ddflow doctor` says) is in
+[operations-restart.md](operations-restart.md).
+
+Nothing short of a system service survives a stop of the user manager or a reboot; installing
+one is the host administrator's call, and for those cases the answer is durable state: the event
+log, leases and worktrees, then `ddflow handoff` and a resume under the same identity.
+
+**Unit names.** A ci suite scope is `ddflow-ci-<owner>-<pid>-<token>` and a job scope
+`ddflow-job-<owner>-<item>-<token>`; both come from one cleaner (`services/ci/suite_scope.py`):
+every run of characters outside `A-Za-z0-9_.-` in the owner label (a ci owner reads
+`HEAD of /tmp/x (pid N)`) becomes one `-`, the part is cut to 80 characters, and the token is
+fresh for every name, so systemd accepts the name and two scopes never share one. A ci run has
+several stages (hooks, selected tests, always tests) and **each stage gets its own name**: a name
+a user manager still holds loaded is skipped (three tries; `auto` then runs that stage under the
+process-group watcher, `required` lets systemd refuse it), and every scope is started with
+`--collect`, so a scope that ended failed is not kept loaded either.
+
+**The park record.** A stop (SIGTERM from `systemctl stop`, or a user-manager shutdown) reaches
+the job's wrapper, which appends `ddflow-job-parked: <time> by SIGTERM; resume: <command>` to the
+job log and the usual `ddflow-job-exit: 143` line before it ends, so `ddflow job list` reads
+"exited 143; parked ..." instead of "killed". SIGKILL and a power cut leave no record
+(`[lanes].job_park = false` writes none at all).
+
+**Knobs.** `[lanes].job_unit`: `auto` (default) takes a scope where `systemd-run` and a user
+manager work and falls back to setsid otherwise, saying so in the log; `required` refuses the
+launch rather than run uncontained; `off` is setsid alone. `[lanes].job_park`: the park record.
+Prompt example: "never start a detached job outside its own systemd scope" is
+`ddflow config lanes.job_unit required` (MCP: `ddflow_configure`); "stop writing park lines" is
+`ddflow config lanes.job_park false`.
+
+A detached `ddflow gate run` that an agent starts from its own shell is not launched by ddflow,
+so ddflow cannot place it: start it the same way, e.g.
+`setsid systemd-run --user --scope --quiet --collect --unit ddflow-gate-<item>-<gate> -- ddflow gate run <item> <gate> ... &`.
 
 ## Usage meters
 
@@ -1233,7 +1306,11 @@ part that matters.
   under the item in `ddflow brief`. Record the reason with
   `ddflow gate skip <id> docs --reason "..."` (or `gate record <id> docs --outcome
   passed --evidence "<section>"`). `[enforce] readme_with_code` picks the severity:
-  `warn` (default), `block` (refuses `complete`) or `off`. Test files (`tests/`,
+  `warn` (default), `block` (refuses `complete`) or `off`.
+  The note names the item and why it fired (a changed path matches `readme_code_globs` and
+  no `readme_files` moved). Code that is no user-visible surface, such as an internal module,
+  is quieted by narrowing `readme_code_globs` (`ddflow config --set enforce.readme_code_globs
+  ...`), by `ddflow gate skip <id> docs --reason ...` for one task, or by `off`. Test files (`tests/`,
   `test_*`, `*_test.*`, `*.test.*`, `*_spec.*`), documentation (`docs/`,
   `.md`/`.rst`/`.adoc`/`.txt`) and ddflow's own event-log commits (`.ddflow/**`) are never
   reported; when git cannot say what the task changed, `complete` says the check could not
@@ -1259,6 +1336,18 @@ part that matters.
   in `.cursor/hooks.json`), Codex, Kilo and opencode have no wiring yet: known gaps.
   `ddflow hooks status` reports whether the prompt hook is installed, and
   `ddflow hooks uninstall --claude` (or `--gemini`) removes only ddflow's own hooks.
+* **A command guard** (the Claude `PreToolUse` hook that `ddflow hooks install --claude`
+  adds) refuses the Bash commands `[hooks].forbidden_commands` lists, a data-losing git
+  form, a `kill` of a live gate run, and a **pytest that would run the whole suite**
+  (D-agent-test-etiquette): `pytest`, `uv run pytest` or `python -m pytest` with no file,
+  directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
+  array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
+  what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
+  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
+  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
+  `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
+  session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
   `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's

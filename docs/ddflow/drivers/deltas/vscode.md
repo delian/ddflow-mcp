@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.10 fmt=1 sha=55f22ea89421 -->
+<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.12 fmt=1 sha=606f5506b2ab -->
 # Delta: VS Code (any agent)
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -40,4 +40,7 @@ not `mcpServers`, and the transport is named:
 VS Code also accepts a root `.mcp.json` using `mcpServers` as a portable format shared
 with Claude Code and Cursor. ddflow writes the native `.vscode/mcp.json`; if you would
 rather have the portable one, adopt `claude` as well — it writes exactly that file.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.
 <!-- ddflow:end drivers/deltas/vscode -->

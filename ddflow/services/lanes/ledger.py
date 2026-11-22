@@ -6,7 +6,7 @@ arguments, so the same log and the same `now` always give the same ledger.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
@@ -19,6 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
+from .ended import CLASSES, ended_by_lane, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -63,6 +64,12 @@ class Lane:
     #: unsatisfied gate of the held item, else the last event kind. The STEP column of
     #: ``ddflow lanes`` state.
     step: str = ""
+    #: How its run ended, from its newest ``lane.ended`` record (``ended.CLASSES``), else "": the
+    #: class replaces "reason unknown" and `advise` maps it to the move. ``end_limit`` and
+    #: ``end_reset`` are the limit that fired and its reset text.
+    end_class: str = ""
+    end_limit: str = ""
+    end_reset: str = ""
     #: The per-cause remedy for a stopped lane: what to do, and which step killed it.
     remedy: str = ""
     worktree: str = ""
@@ -72,6 +79,9 @@ class Lane:
     stalls: tuple[Stall, ...] = field(default=())
     #: Its standing `lease.waiting` records: "<item> waits for <held item> (<holder>)".
     waits: tuple[str, ...] = ()
+    #: "no claim made: ..." for a stopped lane whose last words say work is still running
+    #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
+    claim: str = ""
 
     def as_dict(self, now: float) -> dict[str, Any]:
         d = asdict(self)
@@ -195,6 +205,9 @@ def remedy_for(lane: Lane) -> str:
     advice no longer falls back to "reason unknown" when the log recorded a step.
     """
     item, name = safe(lane.item), safe(lane.name)
+    if lane.end_class and lane.state in S.UNFINISHED:
+        sentence, _ = move_for(lane.end_class, name, lane.end_reset)
+        return f"{lane.end_class}: {sentence}; resume with: ddflow claim {item}"
     if lane.state == S.STOPPED_ENDED:
         mid = f" (mid-{safe(lane.mid_gate)})" if lane.mid_gate else ""
         return f"its session ended with {item} unfinished{mid}; resume with: ddflow claim {item}"
@@ -235,7 +248,22 @@ def _stalls(st: State, plan: Plan) -> tuple[Stall, ...]:
     return tuple(out)
 
 
-def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float) -> Lane:
+def _is_ghost(cfg: Config, silent_s: float) -> bool:
+    """A free lane with no event or heartbeat for `[lanes].ghost_after_s` (0: never) is history."""
+    limit = int(cfg.lanes.ghost_after_s)
+    return limit > 0 and silent_s >= limit
+
+
+def _heard_from(cfg: Config, quiet_s: float) -> bool:
+    """ "Idle with ready work" is a claim about NOW: the lane must have written an event or a
+    heartbeat inside `[lanes].idle_s`, else it is only idle (idle_s 0: no age limit)."""
+    limit = int(cfg.lanes.idle_s)
+    return limit <= 0 or quiet_s < limit
+
+
+def _free(
+    name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
+) -> Lane:
     it = st.items.get(f.item)
     finished = it is None or it.terminal
     since = max(epoch(f.released_ts), last) if f.released_ts else last
@@ -246,11 +274,18 @@ def _free(name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float)
         "last_event": last,
         "heartbeat": epoch(f.beat_ts) if f.beat_ts else 0.0,
     }
+    quiet = now - max(last, base["heartbeat"])
+    ghost = _is_ghost(cfg, quiet)  # a heartbeat is an event too: the quiet span counts both
     if ended:
+        if ghost:
+            # A stop past the ghost TTL is history, done or unfinished: its resume signal is stale.
+            return Lane(state=S.GONE, detail="its last session ended", **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
         return Lane(state=state, detail="its last session ended", **base)
+    if ghost:
+        return Lane(state=S.GONE, **base)
     ready = tuple(i.id for i in plan.ready)
-    if ready:
+    if ready and _heard_from(cfg, quiet):
         return Lane(state=S.IDLE_READY, ready=ready, **base)
     stalls = _stalls(st, plan)
     if stalls:
@@ -272,7 +307,7 @@ def _lane(
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
     if held is None or held.lease is None:
-        lane = _free(name, f, st, plan, ended, last)
+        lane = _free(name, f, st, plan, ended, last, cfg, now)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
@@ -300,6 +335,27 @@ def _lane(
             detail=ls.note if state == S.WORKING else "",
         )
     return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
+
+
+def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]]) -> Lane:
+    """``lane`` with how its newest run ended, when a ``lane.ended`` record is newer than its
+    last heartbeat (an older one belongs to an earlier run of the same name)."""
+    got = ends.get(lane.name)
+    if got is None or lane.state not in S.STOPPED:
+        return lane
+    ts, data = got
+    if lane.heartbeat and epoch(ts) < lane.heartbeat:
+        return lane
+    klass = str(data.get("class") or "")
+    if klass not in CLASSES:
+        return lane
+    lane = replace(
+        lane,
+        end_class=klass,
+        end_limit=str(data.get("limit") or ""),
+        end_reset=str(data.get("reset") or ""),
+    )
+    return replace(lane, remedy=remedy_for(lane))
 
 
 def _with_session(
@@ -335,10 +391,56 @@ def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
     return replace(lane, waits=mine) if mine else lane
 
 
-def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Plan) -> list[Lane]:
-    """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name."""
+def _claims_background(st: State, lane: Lane, phrases: Sequence[str]) -> str:
+    """The phrase of a stopped lane's last summary or note that says work is still running."""
+    sess = st.sessions.get(lane.session)
+    if sess is None or not phrases:
+        return ""
+    # The lane's LAST words: its closing summary, else its newest note; an earlier note that
+    # said "background job started" is not a claim once a later one says it finished.
+    last = sess.summary or (str(sess.notes[-1].get("text", "")) if sess.notes else "")
+    blob = last.lower()
+    return next((p for p in phrases if p and p.lower() in blob), "")
+
+
+def with_no_claim(
+    lanes: Sequence[Lane], st: State, cfg: Config, probe: Callable[[str], bool] | None = None
+) -> list[Lane]:
+    """A stopped lane that ended its turn saying work is still running is shown as having
+    made NO CLAIM, unless ``probe(item)`` finds a live pid recorded for its item (the live-run
+    registry, `services/gates/running.live_runs`, the probe of DX-health-orphan-wait). A
+    growing output file is not recorded anywhere, so it is not probed: no pid, no claim."""
+    out = []
+    for lane in lanes:
+        lane = replace(lane, claim="")  # noqa: PLW2901 -- recomputed, never carried over
+        hit = (
+            _claims_background(st, lane, cfg.verify.no_claim_phrases)
+            if lane.state in S.STOPPED
+            else ""
+        )
+        if hit and (probe is None or not probe(lane.item)):
+            lane = replace(  # noqa: PLW2901 -- the lane, with its claim stated
+                lane,
+                claim=f"no claim made: it said {hit!r}, but no live process is recorded "
+                f"for {lane.item or 'its item'}; confirm the work exists before saying it runs",
+            )
+        out.append(lane)
+    return out
+
+
+def build(
+    events: Sequence[Event],
+    st: State,
+    cfg: Config,
+    now: float,
+    plan: Plan,
+    probe: Callable[[str], bool] | None = None,
+) -> list[Lane]:
+    """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name.
+    ``probe`` is the liveness probe `with_no_claim` asks (none: no process is known)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
+    ends = ended_by_lane(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():
@@ -349,8 +451,9 @@ def build(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Pla
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            lanes.append(_with_waits(_lane(name, f, st, cfg, now, plan, mid_gates), wait_rows))
-    return sorted(lanes, key=lambda ln: ln.name)
+            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates), ends)
+            lanes.append(_with_waits(lane, wait_rows))
+    return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
 
 def find(lanes: Sequence[Lane], name: str) -> Lane | None:

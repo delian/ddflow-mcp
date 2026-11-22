@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "handoff_pack.transcript_scan_max"
+new = '300'
+why = "Reads a stopped lane's prompt from the harness subagent transcript when no directive was recorded (RS-transcript-directive-reader); read-only, bounded and redacted."
+impact = "additive"

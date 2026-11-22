@@ -577,6 +577,7 @@
     '',
     '''
       no such item or bug 'NOPE'
+        (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)
   
     ''',
   )
@@ -1993,7 +1994,7 @@
     '''
       {
         "refusal": {
-          "reason": "no such item or bug 'NOPE'",
+          "reason": "no such item or bug 'NOPE'\n  (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)",
           "outcome": "failed",
           "exit": 1
         },
@@ -2003,6 +2004,7 @@
     ''',
     '''
       no such item or bug 'NOPE'
+        (looked in the repo at <ROOT>; a command works on the repo of the current directory unless `--repo <path>` names another)
   
     ''',
   )
@@ -2032,6 +2034,7 @@
         "worktree": "",
         "branch": "",
         "adopted": false,
+        "paused": {},
         "merged_sha": "",
         "merged_head": "",
         "changelog": {},
@@ -2059,6 +2062,7 @@
         "contested": [],
         "lease_contest": [],
         "displaced": [],
+        "blocker": null,
         "additions": [],
         "links": [],
         "dismissals": [],
@@ -2110,6 +2114,7 @@
         "worktree": "",
         "branch": "",
         "adopted": false,
+        "paused": {},
         "merged_sha": "",
         "merged_head": "",
         "changelog": {},
@@ -2137,6 +2142,7 @@
         "contested": [],
         "lease_contest": [],
         "displaced": [],
+        "blocker": null,
         "additions": [],
         "links": [],
         "dismissals": [],

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "verify.filed_max_records"
+new = '500'
+why = "VR-verify-filed: the most records one ddflow verify-filed call checks; a longer manifest is refused. 0 is no cap."
+impact = "additive"

@@ -1,5 +1,11 @@
 # Delta: ZCode (GLM / Zhipu)
 
+> **SUSPENDED while `glm` is in `[harness].suspended` (the default; operator, 2026-11-14).**
+> ZCode support is paused until the agent's code is of good quality: `ddflow adopt`, `setup`
+> and `onboard` do not offer or write it, and nothing below is installed or updated for it.
+> This note is kept so support can be restored with `ddflow harness resume glm`; once
+> resumed, the instructions below apply again and this banner no longer does.
+
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
 Only the items below differ.
 
@@ -24,3 +30,6 @@ which is ZCode's native shape:
 
 ZCode also accepts the industry-standard `.agents/mcp.json` with a top-level
 `mcpServers`. The native file is the one that binds, so that is the one written.
+
+**Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
+person's stop) run `ddflow stop`; the driver's section 4 says what it does.

@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "health.mode_stalled"
+old = '"inherit"'
+new = '"apply"'
+why = "A stalled lane (a current lease a waiter needs whose holder shows no progress) is one half of a crash the recovery path must auto-heal: its lease is auto-expired so the work becomes recoverable, never parked. The old default inherited [health].mode (propose: report only), which parked the lane until a person released it."
+effect = "With no per-kind override, a stalled lane a waiter needs is now asked to stop and (once that request goes unanswered for reply_s) its lease is broken, exactly as mode's 'apply' describes; branch, worktree and commits are kept and it re-enters the recoverable/ready set. Set health.mode_stalled = 'propose' (or 'off') to keep report-only on a project that must never act on a stalled lane by default; [health].mode = 'off' still disables the whole watchdog."

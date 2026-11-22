@@ -55,6 +55,12 @@ class Lease:
     #: second instead of waiting. Generated/pinned (shared) files and real conflicts are
     #: never here.
     optimistic: list[str] = field(default_factory=list)
+    #: How the lease was taken: "declared" (claim-time globs, the legacy default) or
+    #: "lazy" (globs advisory; exact files acquired at first write, DX-lease-lazy-acquire).
+    mode: str = "declared"
+    #: The EXACT files acquired at first write under a lazy lease; empty in declared mode.
+    #: Shared and new-file globs never enter this list (they are exempt from acquisition).
+    held: list[str] = field(default_factory=list)
 
     def expired(self, now: float, grace_s: int = 0) -> bool:
         """Past its TTL plus grace, by the clock alone. Ask `live` to decide anything: a
@@ -190,6 +196,10 @@ class Item:
     #: `created=False` flag on the in-memory `Worktree` never survived that gap, so the
     #: safety property the adoption commit claimed was never actually implemented.
     adopted: bool = False
+    #: The last `item.paused` (note, by, at, sha, branch, worktree, uncommitted, not_committed);
+    #: {} when none stands. What the next agent starts from, so a landing or a rework clears
+    #: it: the note describes work that is no longer where it was left.
+    paused: dict[str, Any] = field(default_factory=dict)
     merged_sha: str = ""
     #: The branch tip that `merge` landed: what proves a squash, which leaves no ancestry.
     merged_head: str = ""

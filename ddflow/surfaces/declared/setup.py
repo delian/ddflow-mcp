@@ -13,7 +13,7 @@ from __future__ import annotations
 from ...views.output_caps import from_args as _cap
 from ..registry import Command, Param, by_tool
 from ..startcost_texts import start_texts
-from ..tools._common import _AGENT_KEYS, _api, _configure_reported
+from ..tools._common import _AGENT_LIST, _api, _configure_reported
 from ..vocabulary import sources
 from .capflags import capped
 
@@ -66,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param("explain", type="boolean"),
             Param("filter", default=""),
+            Param("origin", type="boolean"),
             Param(
                 "set",
                 help="edit one key in place, e.g. --set gate.unit_tests.command 'pytest -q'",
@@ -109,6 +110,7 @@ COMMANDS: tuple[Command, ...] = (
         kind="config",
         prose=True,
         call=_configure_reported,
+        wants_called_from=True,
         # PROSE, and `explain=True`: the string path was `config --explain`, which is
         # every knob with its documentation AND its source. The source is the half an
         # operator debugging a setting cannot do without.
@@ -127,9 +129,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("filter", help="Only show knobs whose name contains this.", mcp_only=True),
             Param(
+                "origin",
+                type="boolean",
+                help="With `explain=true`, add each knob's origin (the file and line the winning layer read it from), not only its layer name.",
+                mcp_only=True,
+            ),
+            Param(
                 "local",
                 type="boolean",
                 help="Write `set`/`toml` to the git-ignored .ddflow/local/config.toml instead of the committed config: for this machine's endpoints, hosts, key variables and sizing.",
+                mcp_only=True,
+            ),
+            Param(
+                "defaults",
+                type="boolean",
+                help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",
                 mcp_only=True,
             ),
         ),
@@ -144,7 +158,7 @@ COMMANDS: tuple[Command, ...] = (
                 "agents",  # GENERATED from the registry, never typed. A hand-kept list here drifted the moment
                 # `cursor` was added, and `test_every_supported_agent_is_named_where_a_user_would_look`
                 # exists because of it: a capability nobody can find is one nobody uses.
-                help=f"comma-separated: {','.join(_AGENT_KEYS())} (default: all)",
+                help=f"comma-separated: {_AGENT_LIST()} (default: all)",
                 default="",
             ),
             Param("docs", help="where to write the drivers", default="docs/ddflow"),
@@ -201,7 +215,7 @@ COMMANDS: tuple[Command, ...] = (
                 "agents",  # GENERATED from the registry. Hand-kept copies of this list have drifted twice; an agent
                 # reads this spec to decide what it may pass.
                 help="Comma-separated agents to write driver deltas for: "
-                f"{','.join(_AGENT_KEYS())}. Default: all.",
+                f"{_AGENT_LIST()}. Default: all.",
                 mcp_only=True,
             ),
             Param(

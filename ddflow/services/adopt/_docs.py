@@ -23,17 +23,21 @@ from ._rules import (
     project_section,
     rules_status,
 )
-from ._targets import FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
+from ._targets import AGENT_TARGETS, FORM_BLOCK, FORM_WHOLE, NATIVE_RULES
 from ._upsert import _section_body, _upsert_block, local_edits_path
 
 
-def _driver_pairs(repo: Path, docs_dir: str, templates: Path) -> list[tuple[str, Path, Path]]:
+def _driver_pairs(
+    repo: Path, docs_dir: str, templates: Path, skip: Collection[str] = ()
+) -> list[tuple[str, Path, Path]]:
     """(repo-relative path, the project's copy, the template) for each driver doc that EXISTS.
 
     `implement-phase.md` plus every delta already present that this ddflow ships a template
     for: the deltas on disk are the record of which agents the project was adopted for, so
-    a refresh never adds one the operator did not adopt.
+    a refresh never adds one the operator did not adopt. `skip` names agents whose delta is
+    left as it is (a SUSPENDED harness: nothing is updated for it).
     """
+    skipped = {AGENT_TARGETS[k].delta for k in skip if k in AGENT_TARGETS}
     src = templates / "drivers"
     dst = Path(repo) / docs_dir / "drivers"
     pairs = [
@@ -46,7 +50,7 @@ def _driver_pairs(repo: Path, docs_dir: str, templates: Path) -> list[tuple[str,
     present = sorted((dst / "deltas").glob("*.md")) if (dst / "deltas").is_dir() else []
     for path in present:
         tmpl = src / "deltas" / path.name
-        if tmpl.is_file():
+        if tmpl.is_file() and path.name not in skipped:
             pairs.append((f"{docs_dir}/drivers/deltas/{path.name}", path, tmpl))
     return pairs
 
@@ -158,13 +162,17 @@ def _wants_claude_pointer(path, agents) -> bool:
 
 
 def _plan_actions(
-    repo: Path, docs_dir: str, templates: Path, only: Collection[str] | None
+    repo: Path,
+    docs_dir: str,
+    templates: Path,
+    only: Collection[str] | None,
+    skip: Collection[str] = (),
 ) -> list[str]:
     """What `refresh_docs` would write, reported as a plan — nothing is written, no backup is
     made and no `.local-edits` copy is taken."""
 
     out: list[str] = []
-    for rel, mine, tmpl in _driver_pairs(repo, docs_dir, templates):
+    for rel, mine, tmpl in _driver_pairs(repo, docs_dir, templates, skip):
         if only is not None and rel not in only:
             continue
         out.append(_plan_driver(mine, tmpl, rel))
@@ -179,6 +187,8 @@ def _plan_actions(
             continue
         out.append(_plan_block(path, section, name))
     for key in adopted_agents(repo, docs_dir=docs_dir):
+        if key in skip:
+            continue
         if key in NATIVE_RULES and (only is None or NATIVE_RULES[key].path in only):
             out.append(_plan_native(repo, key, docs_dir))
     return out
@@ -298,6 +308,7 @@ def refresh_docs(
     only: Collection[str] | None = None,
     backup: bool = True,
     plan: bool = False,
+    skip_agents: Collection[str] = (),
 ) -> list[str]:
     """Rewrite ONLY the agent-facing documents: the driver docs, the managed rules blocks
     and the adopted agents' native rules. Never the MCP launch, the hooks, the command
@@ -314,6 +325,9 @@ def refresh_docs(
     actions describe each driver doc, rules file and native rule, nothing is rewritten, no
     backup is made and no `.local-edits` copy is taken.
 
+    ``skip_agents`` names agents nothing is refreshed for (their delta and native rule stay
+    as they are): the SUSPENDED harnesses (`[harness].suspended`).
+
     Refuses (ValueError) a project that was never adopted: a refresh must not adopt.
     """
     repo = Path(repo)
@@ -329,14 +343,14 @@ def refresh_docs(
             f"not a configuration one: reinstall ddflow-mcp."
         )
     if plan:
-        return _plan_actions(repo, docs_dir, templates, only)
+        return _plan_actions(repo, docs_dir, templates, only, skip_agents)
     actions: list[str] = []
     agents = adopted_agents(repo, docs_dir=docs_dir)
     if backup:
         saved = _backup_docs(repo, docs_dir, package_dir, only)
         if saved:
             actions.append(f"saved the originals in {saved}")
-    for rel, mine, tmpl in _driver_pairs(repo, docs_dir, templates):
+    for rel, mine, tmpl in _driver_pairs(repo, docs_dir, templates, skip_agents):
         if only is not None and rel not in only:
             continue
         actions.append(_write_driver(mine, tmpl, rel))
@@ -349,6 +363,8 @@ def refresh_docs(
             continue
         actions.append(_upsert_block(path, section, name))
     for key in agents:
+        if key in skip_agents:
+            continue
         if key in NATIVE_RULES and (only is None or NATIVE_RULES[key].path in only):
             actions.append(_write_native_rule(repo, key, docs_dir))
     return actions

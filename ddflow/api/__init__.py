@@ -138,6 +138,7 @@ from .knowledge import (
     similar,
 )
 from .lane_views import lanes, lanes_watch
+from .lanes_owner import lanes_adopt, lanes_owners
 from .lifecycle import (
     DEFAULT_CHECK_RECOVERY,
     DEFAULT_NEXT_KIND,
@@ -159,6 +160,7 @@ from .mergequeue_add import queue_add, queue_remove, queue_status
 from .mergequeue_run import queue_run
 from .metrics import run_metrics
 from .model_cmds import model_show
+from .model_view import model_list, model_resolve
 from .onboard import onboard as onboard_run
 from .operations import (
     cadence,
@@ -206,6 +208,7 @@ from .rules import (
     rule_sync,
     rule_update,
 )
+from .safeguards import install as _install_safeguard
 
 # `run_review`, not `review`: a name re-exported here SHADOWS the submodule of the same
 # name, so `from ddflow.api import review` would bind the function and every
@@ -221,6 +224,7 @@ from .setup import (
     help_topic,
     hooks,
     prompts,
+    refuse_local_from_worktree,
     release_proposal,
     stale_server_facts,
     stale_server_note,
@@ -230,9 +234,11 @@ from .setup import (
 )
 from .setup import companions as companions_list
 from .setup import setup as adopt_project
+from .submodules import submodules_view
 from .threads import cap_blas_threads
 from .verify import refuse_sweep_args, verify_sweep, verify_tool
 from .verify import verify as verify_item
+from .verify_filed import verify_filed as verify_filed_check
 from .viewers import phase_progress, view_list, view_read
 from .watch import watch as watch_target
 from .watch import watch_summary
@@ -242,6 +248,10 @@ from .workflow import gate as workflow_gate
 from .workflow import pipeline as workflow_pipeline
 from .workflow import show as workflow_show
 from .workflow_state import workflow_state as workflow_overview
+
+#: The safeguard kind is declared once the record package is whole: `api.safeguards` builds on
+#: it, so `api.records` cannot import it back (a module-level cycle).
+_install_safeguard()
 
 __all__ = [
     "DEFAULT_CHECK_RECOVERY",
@@ -330,6 +340,8 @@ __all__ = [
     "job_list",
     "job_run",
     "lanes",
+    "lanes_adopt",
+    "lanes_owners",
     "lanes_watch",
     "lesson_add",
     "lesson_search",
@@ -341,6 +353,8 @@ __all__ = [
     "memory_forget",
     "memory_list",
     "merge_item",
+    "model_list",
+    "model_resolve",
     "model_show",
     "next_item",
     "next_lane",
@@ -374,6 +388,7 @@ __all__ = [
     "record_resource_listing",
     "record_resource_read",
     "recover",
+    "refuse_local_from_worktree",
     "refuse_sweep_args",
     "release_item",
     "release_proposal",
@@ -416,12 +431,14 @@ __all__ = [
     "stale_server_facts",
     "stale_server_note",
     "status",
+    "submodules_view",
     "task_add",
     "unblock",
     "update",
     "upgrade",
     "upgrade_notice",
     "upgrade_start",
+    "verify_filed_check",
     "verify_item",
     "verify_sweep",
     "verify_tool",

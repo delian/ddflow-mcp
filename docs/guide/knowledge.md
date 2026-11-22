@@ -449,6 +449,11 @@ and names it; `complete fix-Bx --regression-test tests/test_parser.py::test_last
 closes the bug through the same path as `bug fixed` (the test must be named and must
 exist; write it first and watch it FAIL on the unfixed code), then completes. Closing the
 bug first with `bug fixed` and completing afterwards is the same thing in two steps.
+`--regression-test` takes a **pytest node id**, `path/to/test_x.py::test_name` (several: repeat
+the flag, or separate with `,` or `;`); a bare file such as `tests/test_x.py` is refused, because
+nothing could be checked to fail without the fix. A bug filed with `bug found --test
+tests/test_x.py::test_name` keeps that id in its repro bundle (`show <bug>` prints it), and the
+filing message names it as the candidate to close the bug with.
 
 The named test is RUN, not just named: `bug fixed` (and `complete --regression-test`) runs
 it on the **pre-fix source** -- the fix task's base with the new test file -- and on the

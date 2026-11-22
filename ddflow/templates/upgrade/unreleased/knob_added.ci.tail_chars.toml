@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.tail_chars"
+new = "4000"
+why = "How many characters of a failed ci run's output are printed and recorded as its tail; it was a fixed 4000 (B70792e9e7e)."
+impact = "additive"

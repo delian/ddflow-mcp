@@ -161,3 +161,72 @@ unverified = [
   "the community grok-cli (superagent-ai) is a different tool and has no descriptor",
 ]
 
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "spawn_subagent"
+"native.blocking" = "no"
+"native.background" = "yes"
+"native.steer" = "unknown"
+"native.resume" = "yes"
+"native.abort" = "unknown"
+"native.result" = "a summary returned to the parent when finished"
+"native.depth" = "1"
+"native.isolation" = "worktree"
+
+[facts."spawn.native.tool"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the page lists built-in types general-purpose, explore and plan but not the call"
+
+[facts."spawn.native.blocking"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "run_in_background defaults true per the report; verify that ddflow-written config sets no foreground override"
+
+[facts."spawn.native.background"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.steer"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.resume"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "resume_from"
+
+[facts."spawn.native.abort"]
+s = "unverified"
+src = "none read"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://docs.x.ai/build/features/subagents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "subagents run as separate child sessions"
+
+[facts."spawn.native.depth"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.isolation"]
+s = "unverified"
+src = "agent report 2026-10-12, R-spawn"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"

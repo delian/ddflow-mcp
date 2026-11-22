@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "work.scan_max_files"
+new = '20000'
+why = "The durable work directory per lane or item (ddflow work path/list): briefs, rollbacks and salvage outputs that survive a restart that wipes /tmp; bounded by a size cap."
+impact = "additive"

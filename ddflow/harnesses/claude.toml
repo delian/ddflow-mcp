@@ -65,6 +65,8 @@ stop = "AskUserQuestion / operator approval"
 
 [env]
 session_id = ["CLAUDE_CODE_SESSION_ID"]
+pid = ["CLAUDE_PID"]
+sessions_dir = "~/.claude/sessions"
 
 [detect]
 process_names = ["claude"]
@@ -202,3 +204,97 @@ unverified = [
   "[headless] whether --output-format stream-json under -p still needs --verbose; probe: claude -p --output-format stream-json \"say ok\" (one model call)",
   "[autonomy] that --permission-mode dontAsk with --allowedTools mcp__ddflow lets an MCP call run and denies the rest in a -p run; probe: claude -p --permission-mode dontAsk --allowedTools mcp__ddflow \"list the ddflow tools\" (one model call)",
 ]
+
+# P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
+[spawn]
+"native.tool" = "Agent"
+"native.blocking" = "no"
+"native.background" = "yes"
+"native.steer" = "yes"
+"native.resume" = "yes"
+"native.abort" = "yes"
+"native.result" = "completion notification in a later turn (background); the summary only (foreground)"
+"native.depth" = "3"
+"native.isolation" = "worktree (frontmatter isolation: worktree)"
+"process.session" = "claude -p; claude --bg returns at once with an id for claude attach, logs, stop and rm; --resume <id> [--fork-session]"
+"process.abort" = "claude stop <id> (names the id that --bg prints)"
+
+[facts."spawn.native.tool"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "call name per the sub-agents page; not observed here (no real agent was run)"
+
+[facts."spawn.native.blocking"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "nothing configured: a subagent starts in the background in interactive sessions (fork mode); a foreground subagent blocks the main conversation (CLAUDE_CODE_FORK_SUBAGENT=0, or when Claude asks to wait). Default in -p mode not read"
+
+[facts."spawn.native.background"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "frontmatter background: true keeps it in the background; Ctrl+B moves a waiting one"
+
+[facts."spawn.native.steer"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the SendMessage tool with the agent id or name as `to`; a message cannot approve a permission prompt"
+
+[facts."spawn.native.resume"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "a message resumes it with its full history; a subagent the user stopped does not auto-resume"
+
+[facts."spawn.native.abort"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the TaskStop tool, or x in /tasks"
+
+[facts."spawn.native.result"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+
+[facts."spawn.native.depth"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "layers below the main conversation, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH changes it, 1 turns nesting off; 20 concurrent by default"
+
+[facts."spawn.native.isolation"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-16"
+by = "docs read, lane-spawn-facts"
+note = "the call-level isolation parameter is mentioned but not detailed"
+
+[facts."spawn.process.session"]
+s = "verified"
+src = "claude --help, Claude Code 2.1.323"
+d = "2026-11-16"
+ver = "2.1.323"
+probe = "claude --help"
+by = "docs read, lane-spawn-facts"
+note = "read from the help text only; no session was started"
+
+[facts."spawn.process.abort"]
+s = "verified"
+src = "claude --help, Claude Code 2.1.323"
+d = "2026-11-16"
+ver = "2.1.323"
+probe = "claude --help"
+by = "docs read, lane-spawn-facts"
+note = "the help names stop as taking the background id; stop was not run"

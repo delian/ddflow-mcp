@@ -21,6 +21,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from ..api._base import missing_item_hint, read_memo
 from ..core.outcome import EXIT_NAMES, FAIL, OK, REFUSED
 from ..core.plain import plain
 from .registry import Command
@@ -101,7 +102,10 @@ def run(cmd: Command, ns: argparse.Namespace, ctx: Any) -> int:
     check's answer says why on stderr too; otherwise the human reads ``render``. A command
     with a ``cli`` policy prints as that says instead (`_run_policy`)."""
     args = arguments(cmd, ns)
-    out = _call(cmd, args, ctx)
+    with read_memo():  # an unchanged log is read from disk once per command (B7d27cdbbcf)
+        out = _call(cmd, args, ctx)
+    if out.exit == FAIL and out.reason:
+        out.reason = missing_item_hint(out.reason, ctx.repo)
     if cmd.cli is not None:
         return _run_policy(cmd, args, out, ctx)
     if out.exit == FAIL:

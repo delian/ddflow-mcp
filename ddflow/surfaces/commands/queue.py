@@ -3,6 +3,8 @@ the executor: `declared/queue_cli.py`.)"""
 
 from __future__ import annotations
 
+import sys
+
 from ...api import items as A
 from .. import dedupe_flags as D
 from ..context import OK, Ctx
@@ -36,6 +38,8 @@ def cmd_phase_add(a, c: Ctx) -> int:
     done = D.finish(a, c, out)
     if done is not None:
         return done
+    if out.data.get("warning"):
+        print(out.data["warning"], file=sys.stderr)
     c.out(f"phase {a.id} added", out.body(("id",)))
     return out.exit
 

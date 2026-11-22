@@ -4,9 +4,35 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import calendar
+import re
 from dataclasses import dataclass
+from typing import Any
 
-from ._docs import declare, int_at_least, knob
+from ._docs import declare, int_at_least, int_between, knob
+
+_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def _calendar_date(v: Any) -> str:
+    """'' for a real `YYYY-MM-DD` calendar date, else why not -- an invalid date in the file
+    is refused at load instead of reaching `ddflow cadence` (AU-config-types). The month/day
+    ranges come from `calendar.monthrange`, not a datetime parse: the shared timestamp parser
+    lives in `core.clock`, which this layer may not import."""
+    if not isinstance(v, str):
+        return "must be a calendar date YYYY-MM-DD"
+    m = _DATE_RE.fullmatch(v)
+    if not m:
+        return "must be a calendar date YYYY-MM-DD"
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    day_ok = False
+    try:  # monthrange raises for a month outside 1..12
+        day_ok = 1 <= day <= calendar.monthrange(year, month)[1]
+    except ValueError:
+        pass
+    if not day_ok:
+        return "must be a calendar date YYYY-MM-DD"
+    return ""
 
 
 @declare("cadence")
@@ -52,4 +78,14 @@ class CadenceConfig:
         3,
         doc="How many mid-work lesson re-scorings one item may cause before it goes quiet. 0 is no cap. A small number keeps the reminder occasional rather than a nag; the interval `recall_recheck_s` still bounds how fast it can run.",
         check=int_at_least(0),
+    )
+    unproven_since: str = knob(
+        "2026-10-20",
+        doc="Phases created on or after this date (YYYY-MM-DD) that have had zero completions in `unproven_window_days` are listed by `ddflow cadence` as unproven with a review-by date. Report only.",
+        check=_calendar_date,
+    )
+    unproven_window_days: int = knob(
+        30,
+        doc="Days with zero completed tasks under a phase (created after `unproven_since`) that make `ddflow cadence` list it as unproven; review-by = created + this many days.",
+        check=int_between(1, 36500),
     )

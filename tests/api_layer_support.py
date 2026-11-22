@@ -109,8 +109,10 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_workflow": (["workflow"], {}),
     "ddflow_workflow_state": (["workflow", "state"], {}),
     "ddflow_verify": (["verify", "T1"], {"id": "T1"}),
+    "ddflow_verify_filed": (["verify-filed", "T1"], {"ids": "T1"}),
     "ddflow_ci": (["ci", "status"], {"action": "status"}),
     "ddflow_bug_file_tasks": (["bug", "file-tasks"], {}),
+    "ddflow_bug_search": (["bug", "search", "fixture"], {"text": "fixture"}),
     "ddflow_status": (["status"], {}),
     "ddflow_onboard": (["onboard"], {}),
     "ddflow_export": (["export"], {}),
@@ -226,6 +228,9 @@ TEXT_BODIED = {
 }
 
 WRITES_NOT_COMPARABLE = {
+    # Commits the shards: a second call finds nothing uncommitted and exits 2. Pinned by
+    # tests/test_checkpoint.py.
+    "ddflow_checkpoint",
     # Many edits / a fold in one transaction: a second call finds nothing to do. Pinned by
     # tests/test_batch_fold.py.
     "ddflow_batch",
@@ -273,6 +278,9 @@ WRITES_NOT_COMPARABLE = {
     "ddflow_claim",
     "ddflow_heartbeat",
     "ddflow_release",
+    # Commit, pause and release: a second call finds nothing held.
+    "ddflow_pause",
+    "ddflow_stop",
     "ddflow_complete",
     "ddflow_abandon",
     "ddflow_remove",
@@ -318,6 +326,10 @@ WRITES_NOT_COMPARABLE = {
     # tests/test_mcp_lifecycle.py instead. (B-mcp-server-lifecycle)
     "ddflow_restart",
     "ddflow_kill",
+    # Creates the durable work directory on first use (`created` is True once, then False), so
+    # the second surface's body differs by construction; the list form answers 'nothing' with a
+    # refusal block on MCP only. Pinned by tests/test_workdir_durable.py. (B733a792c10)
+    "ddflow_work_path",
 }
 
 

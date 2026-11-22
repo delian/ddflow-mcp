@@ -2,8 +2,8 @@
 
 The follow-up's scope is only to RE-RUN the gate on the item (`ddflow gate run <id>
 <gate>` and record the honest outcome) -- never to repair the gate-check code, never to
-redo the item's payload. It is dropped when the item is abandoned; completing the item
-or re-recording the gate non-skipped also settles it.
+redo the item's payload. It is dropped when the item is abandoned; re-recording the gate
+non-skipped also settles it, and so does completing the item unless the skipped gate is REQUIRED (then the follow-up stays as open skip debt, B909b7e2666).
 
 Configurable per ``[gates].skip_followup`` = auto | warn | off (default auto), respecting
 the company -> project -> local override order. These are the regression tests for that
@@ -164,3 +164,79 @@ def test_a_finished_followup_is_not_an_open_rerun(repo):
     fups = _followups(repo, "T1")
     assert len(fups) == 1, f"expected one fresh follow-up, got {[f.id for f in fups]}"
     assert fups[0].id != first[0].id
+
+
+# -- B909b7e2666: the follow-up of a REQUIRED skipped gate outlives the item's completion --
+
+
+def _skipped_required_item(repo):
+    """T1 completed over a SKIPPED required gate (unit_tests), by force."""
+    run_cli(repo, "init")
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write("\n[agent]\nreviewer_family_must_differ = false\n")
+    run_cli(repo, "workflow", "pipeline", "task", "implement,unit_tests,merge")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    run_cli(repo, "claim", "T1", "--no-worktree")
+    run_cli(repo, "gate", "record", "T1", "implement", "--outcome", "passed")
+    run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed")
+    code, out, err = run_cli(repo, "gate", "skip", "T1", "unit_tests", "--reason", "baseline red")
+    assert code == 0, f"{out}{err}"
+    assert len(_followups(repo, "T1")) == 1, "fixture: the skip filed its follow-up"
+    code, out, err = run_cli(repo, "complete", "T1", "--force")
+    assert code == 0, f"{out}{err}"
+    assert _fold(repo).items["T1"].terminal, "fixture: T1 completed"
+
+
+def test_the_followup_of_a_required_skip_survives_the_completion(repo):
+    """The completion used to remove the re-run reminder ('settled: its item settled'),
+    so a force-completed item owed a gate nobody was told about."""
+    _skipped_required_item(repo)
+    fups = _followups(repo, "T1")
+    assert len(fups) == 1, f"the completion dropped the re-run follow-up: {fups}"
+    assert fups[0].followup_gate == "unit_tests"
+
+
+def test_rerecording_the_required_gate_after_completion_settles_the_followup(repo):
+    _skipped_required_item(repo)
+    fups = _followups(repo, "T1")
+    assert len(fups) == 1
+    code, out, err = run_cli(
+        repo, "gate", "record", "T1", "unit_tests", "--outcome", "passed", "--evidence", "ran"
+    )
+    st = _fold(repo)
+    assert all(st.items[f.id].removed for f in fups), f"{code}: {out}{err}"
+
+
+def test_waiving_the_followup_ends_the_debt(repo):
+    """A person (or agent with the reason) waives the debt by abandoning the follow-up."""
+    _skipped_required_item(repo)
+    (fup,) = _followups(repo, "T1")
+    code, out, err = run_cli(repo, "abandon", fup.id, "--reason", "waived: re-run is moot")
+    assert code == 0, f"{out}{err}"
+    assert _followups(repo, "T1") == []
+
+
+def test_verify_names_the_owed_rerun_of_a_forced_completion(repo):
+    _skipped_required_item(repo)
+    (fup,) = _followups(repo, "T1")
+    code, out, err = run_cli(repo, "verify", "T1")
+    assert code != 0
+    assert fup.id in f"{out}{err}", f"verify did not name the owed follow-up: {out}{err}"
+
+
+def test_a_non_required_skip_still_settles_with_the_completion(repo):
+    """A skipped gate that is NOT required settled the item by being skipped: its
+    follow-up is not owed after completion."""
+    run_cli(repo, "init")
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write("\n[agent]\nreviewer_family_must_differ = false\n")
+    run_cli(repo, "workflow", "pipeline", "task", "implement,dedupe,merge")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    run_cli(repo, "claim", "T1", "--no-worktree")
+    run_cli(repo, "gate", "record", "T1", "implement", "--outcome", "passed")
+    run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed")
+    run_cli(repo, "gate", "skip", "T1", "dedupe", "--reason", "no shared code")
+    assert len(_followups(repo, "T1")) == 1
+    code, out, err = run_cli(repo, "complete", "T1")
+    assert code == 0, f"{out}{err}"
+    assert _followups(repo, "T1") == []

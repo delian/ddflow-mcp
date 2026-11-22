@@ -1,0 +1,51 @@
+# Security and hardening
+
+What ddflow refuses on its own, so that text from a clone, an org layer or an imported pack cannot act with your rights. Part of the ddflow [README](../../README.md).
+
+## Templates run in a sandbox
+
+Prompts (`.ddflow/prompts/*.md`, `prompts/commands/`, `[[macro]]` bodies), the lane provider templates and every other text template render through the `Templates` port. That port builds a Jinja **immutable sandbox** (`ImmutableSandboxedEnvironment`) with the same settings as before (`StrictUndefined`, no autoescape for markdown), so:
+
+- a private or dunder attribute is refused: `{{ ''.__class__.__mro__ }}`, `{{ cycler.__init__.__globals__ }}`, `{{ x['__class__'] }}`, `{{ x|attr('__class__') }}`;
+- a template may **call** only what is on a short allow-list: the Jinja globals (`range`, `dict`, `cycler`, `joiner`, `namespace`), macros the template defines, `loop(...)`, `loop.cycle(...)`, `cycler.next()`, `super()`, and the built-in methods of plain values (`str`, `bytes`, numbers, `list`, `tuple`, `dict`, `set`, `date`/`datetime`/`timedelta`, `Decimal`), such as `'a b'.split()` or `d.items()`. A function or a method of an object the caller put in the render variables is **not** callable from a template;
+- a list, dict or set cannot be changed from a template (`items.append(...)`, `d.update(...)`);
+- `lipsum` is removed (it is backed by `random`; a prompt must render the same twice).
+
+Filters and tests are ddflow's or Jinja's own and are not affected.
+
+A refusal is a `TemplateError` (class `SandboxViolation`), never a traceback. It names the template, the line and the expression, and Jinja's reason, which names a type and never a variable's value:
+
+```
+template review_user line 3: refused by the template sandbox in `{{ x.__class__ }}`: access to attribute '__class__' of 'int' object is unsafe.
+```
+
+Over `ddflow prompts get`, MCP `prompts/get` and `ddflow review` that text is what you see. To fix such a template, call a filter instead of an attribute (`{{ x|string }}`, `{{ items|length }}`), or pass the computed value in the render variables.
+
+### The fallback renderer
+
+When Jinja2 is not installed the strict stdlib renderer is used. It understands plain names, `if` and `for`, and refuses a name with a segment that starts with `_`.
+
+### Known limits
+
+- The sandbox stops access to Python internals and calls to anything off the allow-list. It does **not** bound CPU or memory: `{{ 'a' * 100000000 }}` or a very large `range` still allocate. The document export engine has size ceilings of its own (`ddflow export`); prompts do not.
+- A template file can still `{% include %}` or `{% import %}` another file from the loader's directory; the lane file templates load only from their own package directory, and string prompts have no loader.
+- The caller's render variables are data the shipped code chose; a template can read their public attributes.
+
+The earlier position that `.ddflow/prompts` is trusted code is superseded for rendering: a prompt file is now text with a bounded vocabulary, not a program. Hooks and scripts you commit remain code, and are as trusted as the repository.
+
+## The forbidden-command guard
+
+`[hooks].forbidden_commands` (the process killers, `git push`, the recursive delete of the event log, `--force`, ...) is checked by the agent's Bash hook before a command runs. The guard targets an **agent's mistakes**, not an adversary: it is not a shell parser, and a person who wants to run a forbidden command can. It reads the ordinary shapes an agent writes as the commands they hold, so a forbidden command inside one is still refused:
+
+- a brace group and the bodies of `if`/`elif`/`else`, `while`, `until`, `for`, a function (`f() { ...; }`, `function f { ...; }`), a `!` negation and a `time` keyword;
+- the string given to `sh -c`, `bash -lc`, `sh -ec` (any option cluster holding `c`), and the arguments of `eval`;
+- `find ... -exec CMD {} \;`, `-execdir`, `-ok`, `-okdir` (and the `+` form): `CMD` is a command, with `{}` standing for each start path;
+- a script fed to a shell on stdin: `echo 'CMD' | sh`, `printf '%s\n' 'CMD' | bash -s`, `sh <<< 'CMD'`, and a here-document whose line names a shell (`bash <<EOF`, `cat <<EOF | sh`); `echo PATH | xargs CMD` runs `CMD PATH`;
+- `$(...)`, backticks and backslash-newline continuations (as before);
+- the wrappers `sudo`, `env`, `nohup`, `time`, `timeout`, `nice`, `setsid`, `ionice` and `stdbuf`.
+
+The event log is guarded by its **path**, not by one spelling of `rm -rf`. `rm -r -f .ddflow`, `rm -fr`, `rm -Rf`, `rm --recursive --force .ddflow` and `rm -rf .ddflow/events` all read as the same recursive force delete. A data-aware guard also refuses `mv`, `unlink`, `shred` and `truncate` on a path under `.ddflow/`, a recursive `rm` of `.ddflow` or any `rm` of a shard in `.ddflow/events`, `find .ddflow ... -delete` or `-exec rm`, and `git clean` over it (`git clean -n` is allowed). Scratch under `.ddflow/local` is still removable with a plain `rm`. `DDFLOW_HOOKS_ALLOW=ddflow-dir` lifts this guard alone for a session; `all` lifts it with the rest.
+
+A refusal names the command that matched, not the whole line. Look-alike data is not refused: a commit message that quotes a command, `echo 'cmd' | cat`, `echo hi | sh`, a here-document given to `cat`, `git rm -r --cached x`.
+
+**Known limits** (by design, there is no full parser): a command or script built at run time (`eval "$x"`, `sh script.sh`, `cat f | sh`), an interpreter's own string (`python -c`, `perl -e`, `awk system()`), and a path held in a variable (`D=.ddflow; rm -rf $D`). The path guard reads literal words only: it does not see a `cd .ddflow` followed by `rm -rf .`, a glob (`.dd*`), a redirection that truncates a shard (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete` or a path an interpreter builds. Every here-document on a line that has a shell stage is scanned (which one the shell reads is not worth parsing), so a forbidden command written inside a here-document that another command on that line reads is refused too. To lift an entry for one session use `DDFLOW_HOOKS_ALLOW`, as before.

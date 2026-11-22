@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "agents.detect_max_rows"
+new = "200"
+why = "Most rows kept in .ddflow/local/agents_seen.jsonl. (P-agent-lifecycle.detect)"
+effect = "Additive: an MCP connection is now resolved to a descriptor id, version and confidence and recorded in a git-ignored local file; nothing is written to the project."
+impact = "additive"

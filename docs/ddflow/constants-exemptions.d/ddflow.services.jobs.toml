@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/jobs.py:_PARK_WINDOW" = "how much of a job log's end the park-record reader scans; it must exceed the bounded park line (unit.RESUME_MAX) plus output a surviving child writes after it, so it is derived from that bound, not a workload setting"

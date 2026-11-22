@@ -32,6 +32,7 @@ from ..services import plancheck as PC
 from ..services import planlint as PL
 from ..services import priority as PRI
 from ..services.approvals import relayed as RL
+from ..services.roadmap_review.snapshot import plain
 from ._base import _load
 from ._globwarn import missing_globs
 from .items import ItemEdit
@@ -412,21 +413,7 @@ def _snapshot(st: State, since: str = "", phase: str = "") -> tuple[dict[str, An
     date cannot be told to be since anything, so it stays out rather than silently claims).
     """
     live = st.live_by_id()
-    snap = {
-        iid: {
-            "id": iid,
-            "kind": it.kind,
-            "state": it.state,
-            "title": it.title,
-            "body": it.body,
-            "needs": [str(n) for n in it.needs],
-            "globs": [str(g) for g in it.globs],
-            "tags": [str(t) for t in it.tags],
-            "priority": int(it.priority),
-            "terminal": it.terminal,
-        }
-        for iid, it in live.items()
-    }
+    snap = {iid: plain(it) for iid, it in live.items()}
     by_parent = {iid: it.parent for iid, it in live.items()}
     scope = [
         iid

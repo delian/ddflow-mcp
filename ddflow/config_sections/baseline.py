@@ -1,4 +1,5 @@
-"""The `[baseline]` section: the per-sha baseline store (GM-baseline-store).
+"""The `[baseline]` section: the per-sha baseline store (GM-baseline-store) and how the ci and
+unit_tests gates read it (GM-baseline-wire).
 
 A new file here is a new section, nothing more registers. The store
 (:mod:`ddflow.services.baseline_store`) reads ``keep`` to prune what it remembers. Later
@@ -20,5 +21,33 @@ class BaselineConfig:
     keep: int = knob(
         14,
         doc="Days the baseline store keeps a measured base sha (`.ddflow/local/baseline-store/`, git-ignored, per project). An entry older than this is pruned the next time the store is written; a base sha not in the store is measured once under the suite lock and stored. 0 keeps nothing: every run measures the base again.",
+        check=int_at_least(0),
+    )
+
+    source: str = knob(
+        "recorded",
+        doc="Where the ci and unit_tests gates read the base's known failures from (GM-baseline-wire). 'recorded' (default): the set recorded for the commit the gated tree contains (the fork point of the branch and main for unit_tests, main's tip for ci, which merges it): a failing test in that set with the same failure text is baseline-red and needs no person, a test outside it is a new failure, and a branch behind main is told to merge main once (`ddflow sync`). A sha with no complete record is judged by running the failing tests on it, as before. 'off': always run them on main's current tip, as before this knob. Change it for the project (`ddflow config baseline.source off`), for this machine (add --local), per run (DDFLOW_BASELINE_SOURCE), or over MCP with `ddflow_configure`.",
+        choices=("recorded", "off"),
+        strictest=(
+            "off",
+            "no recorded set excuses a failure: the failing tests are run on the tip",
+        ),
+    )
+    measure: str = knob(
+        "auto",
+        doc="Whether a gate that judged a failure on a sha with no complete record starts ONE detached run that records it (GM-baseline-wire): the unit_tests command whole on a scratch checkout of the sha, then each failure alone, a failure that passes alone being recorded flaky, not baseline-red. 'auto' (default) starts it once per sha (a second gate or lane at the same sha sees it running); 'off' never starts one, so only an existing record is read. The run takes the host suite slot like any suite run. Change it for the project (`ddflow config baseline.measure off`), for this machine (add --local), per run (DDFLOW_BASELINE_MEASURE), or over MCP with `ddflow_configure`.",
+        choices=("auto", "off"),
+        strictest=("off", "no extra suite run is started by a gate"),
+    )
+
+    single_flight: str = knob(
+        "on",
+        doc="Whether at most ONE baseline measurement runs per project at a time (B2520186988). 'on' (default): a gate that would start a measurement while another one is alive (any sha; the claim is a pid-checked marker under `.ddflow/local/baseline-store/`, a marker whose run is gone is cleared) starts nothing and reports the running one. Main moves every few minutes and a whole-suite measurement takes hours under load, so one run per new sha piled up and slowed every other suite run. 'off': one run per sha, as before. Change it for the project (`ddflow config baseline.single_flight off`), for this machine (add --local), per run (DDFLOW_BASELINE_SINGLE_FLIGHT), or over MCP with `ddflow_configure`.",
+        choices=("on", "off"),
+        strictest=("on", "at most one baseline measurement is alive at a time"),
+    )
+    max_behind: int = knob(
+        150,
+        doc="How many commits behind a gated sha a recorded baseline may be and still answer for it (B2520186988). A gate whose sha has no record reads the NEWEST complete record of an ANCESTOR of that sha at most this many commits back and compares failing tests by name: a test red there and red now is baseline-red, a test red now and not red there is new and still fails; the gate evidence names the sha the record came from and how far behind it was. A record of a commit that is not an ancestor is never read. The same number caps a measurement: a sha more than this many commits behind its branch's tip is not measured (it is obsolete before it would finish). 0 reads exact-sha records only and measures every sha. Change it for the project (`ddflow config baseline.max_behind 0`), for this machine (add --local), per run (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.",
         check=int_at_least(0),
     )

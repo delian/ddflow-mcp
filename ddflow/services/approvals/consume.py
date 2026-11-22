@@ -10,13 +10,16 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ...core.model import fold
+from ...infra import worktree as W
 from ..ask import engine as E
 from . import harness as H  # registers the level verifier of the harness channel
 from . import hints, sites
@@ -34,7 +37,29 @@ class Decision:
     ask_id: str = ""
 
 
-def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
+def _route_repo(log) -> Path | None:
+    """The repo a refusal must name in its route, or None when the follow-up run from this
+    same location already reaches the log (Bce739b2ffe).
+
+    A request is filed in ``log.root``. The route's ``ddflow approvals ask/approve/attest``
+    commands re-resolve the repo from WHERE THE AGENT RUNS THEM. When that is this process's
+    own cwd (the normal agent harness, or a fixture that runs in its repo), naming ``--repo``
+    is noise; only when the log lives under a repo this cwd does not resolve to does the
+    follow-up need ``--repo <log.root>`` repeated (the ``cd /tmp; --repo WT`` repro)."""
+    root = getattr(log, "root", None)
+    if root is None:
+        return None
+    root = Path(root)
+    try:
+        here = W.repo_root(Path.cwd())
+    except W.GitError:
+        here = None  # run from outside any repo: the default reaches a different place
+    return root if here != root else None
+
+
+def route(
+    ask_id: str, canon: Canon, *, new: bool, chat: bool = False, repo: Path | str | None = None
+) -> str:
     s = canon.site
     state = "requested" if new else "is still waiting"
     head = f"approval {ask_id} {state} for '{canon.verb}'"
@@ -51,10 +76,11 @@ def route(ask_id: str, canon: Canon, *, new: bool, chat: bool = False) -> str:
             "approval is not available and typed chat answers are not enabled on this host, or a "
             "layer forbids them); the operator does this themselves at their own terminal."
         )
+    approve_repo = (" --repo " + shlex.quote(str(repo))) if repo else ""
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow approvals approve {ask_id}` (or answers it over a channel "
-        f"they use). " + hints.route(ask_id)
+        f"approves it with `ddflow approvals approve {ask_id}{approve_repo}` (or answers it over a "
+        f"channel they use). " + hints.route(ask_id, repo=repo)
     )
 
 
@@ -102,16 +128,34 @@ def _problem(
     return ""
 
 
-def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) -> Decision:
-    """Validate ``ask_id`` against ``canon`` with no side effect: the spendable proof, or the
-    refusal. `spend` records the use (under the lock); `check` returns this WITHOUT recording
-    one, so a caller can refuse before a side effect and `spend` only once it landed
-    (B527b0a518c)."""
-    row = asks_of(fold(log.read_all(), strict=False)).get(ask_id)
-    # once: the level of a harness answer depends on a file outside the lock
+def _identity_note(row: dict[str, Any] | None, canon: Canon) -> str:
+    """Name who requested the approval and who presents it when they differ (bug B52859d5e96):
+    the digest binds the command, not the identity (B86be969daf), so a refusal is never
+    about the identity, and a lane running under another one must not chase it."""
+    if row is None or not row.get("requested_by") or row["requested_by"] == canon.agent:
+        return ""
+    return (
+        f" (requested by {row['requested_by']}, presented as {canon.agent}: an approval binds "
+        "the command, not the identity, so the identity is not why this was refused)"
+    )
+
+
+def _looked_up(log, ask_id: str) -> dict | None:
+    """The ask's row: the part of a check that READS the log (a fold of every event). Run it
+    outside the lock (`spend`); the log is proved unchanged under it. The level of the answer
+    is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
+    for, so `_judged` reads it where the verdict is made."""
+    return asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+
+
+def _judged(
+    row: dict | None, canon: Canon, ask_id: str, *, now: float, cfg: Config | None
+) -> Decision:
+    """The verdict on a looked-up ask at ``now``. Under the lock in `spend`, so the level of a
+    harness answer (a file outside the log) is read once, with the lock held."""
     level = E.verified_level(row, cfg) if row is not None else 0
     if why := _problem(row, canon, now, level, cfg):
-        return Decision(False, f"refusing: {why}.", ask_id=ask_id)
+        return Decision(False, f"refusing: {why}.{_identity_note(row, canon)}", ask_id=ask_id)
     assert row is not None
     grade = H.GRADE_T3_CHAT if H.typed_t3(row, cfg or Config(), level) else ""
     return Decision(
@@ -129,6 +173,14 @@ def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) 
     )
 
 
+def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) -> Decision:
+    """Validate ``ask_id`` against ``canon`` with no side effect: the spendable proof, or the
+    refusal. `spend` records the use (under the lock); `check` returns this WITHOUT recording
+    one, so a caller can refuse before a side effect and `spend` only once it landed
+    (B527b0a518c)."""
+    return _judged(_looked_up(log, ask_id), canon, ask_id, now=now, cfg=cfg)
+
+
 def check(
     log, canon: Canon, ask_id: str, *, now: float | None = None, cfg: Config | None = None
 ) -> Decision:
@@ -143,10 +195,12 @@ def spend(
     log, canon: Canon, ask_id: str, *, now: float | None = None, cfg: Config | None = None
 ) -> Decision:
     """Check ``ask_id`` against ``canon`` and, if it holds, record one use. All under the lock."""
-    with log.transaction():
-        # read the clock INSIDE the lock: waiting for it must not make an expiry look earlier
+    # The fold that finds the ask runs OUTSIDE the lock (a 190k-event fold held it for 4 s);
+    # under it the log is only proved unchanged, and the verdict is judged there, with the
+    # clock read INSIDE the lock: waiting for it must not make an expiry look earlier.
+    with log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
         now = clock.now_utc().timestamp() if now is None else now
-        d = _checked(log, canon, ask_id, now=now, cfg=cfg)
+        d = _judged(row, canon, ask_id, now=now, cfg=cfg)
         if d.ok:
             log.append(
                 "ask.consumed",
@@ -173,16 +227,20 @@ def operator_gate(
     reason: str = "",
     now: float | None = None,
     auto: bool = True,
+    defer: bool = False,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
-    file no request unless the agent says `--approval request`."""
+    file no request unless the agent says `--approval request`. ``defer`` True records a standing
+    rule's answer without its spend (the pins rule: the recipe re-records later; Bebbcb8261c)."""
     if approval_id and approval_id != REQUEST:
         return spend(log, canon, approval_id, now=now, cfg=cfg)
     state = fold(log.read_all(), strict=False)
     # `--approval request` is the agent deciding to ask a person: a standing auto-approval
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
-    if approval_id != REQUEST and (stamp := PO.apply(log, cfg, state, canon, reason=reason)):
+    if approval_id != REQUEST and (
+        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer)
+    ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
         # `operator_gate` owns the 'refusing: ' prefix on EVERY refusal, this steering
@@ -213,6 +271,14 @@ def operator_gate(
         )
     return Decision(
         False,
-        "refusing: " + route(filed.id, canon, new=filed.new, chat=H.chat_t3(cfg)),
+        "refusing: "
+        + route(
+            filed.id,
+            canon,
+            new=filed.new,
+            chat=H.chat_t3(cfg),
+            repo=_route_repo(log),
+        )
+        + PO.pins_identity_note(state, cfg, canon),
         ask_id=filed.id,
     )

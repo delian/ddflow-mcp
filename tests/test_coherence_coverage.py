@@ -38,6 +38,8 @@ from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
 from ddflow.surfaces.tools import TOOLS
 
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
+
 PKG = Path(__file__).resolve().parents[1] / "ddflow"
 
 #: It reads the source of the API, the surfaces and the fold's handlers (an AST scan, not an
@@ -89,6 +91,9 @@ WRITERS_EXEMPT: dict[str, str] = {
     "for a writer that ran its own check first (rule add: rules and every other kind)",
     "services/gates/skip_followup.py:_file": "a generated gate-skip follow-up; its (item, gate) "
     "is its own dedupe key",
+    "api/metrics.py:_file_research": "generated contention research tasks: the id is deterministic "
+    "per (glob, refusing-kind) signature, so `items.add_task` refuses a repeat through its "
+    "`dedupe` reason (nothing is filed twice)",
 }
 
 #: CLI verbs (as argv words) that record text: -> "checked" | "own check: ..." | a reason.

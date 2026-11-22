@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/lanes/unit.py:RESUME_MAX" = "length cap of the resume hint written into a job log's one-line park record, so the line stays inside the reader's window; a bound on a hint's text, not a workload setting"

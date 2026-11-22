@@ -30,7 +30,7 @@ from ..flow import stack_base, unknown_line
 from ..globs import inside as path_in_glob
 from ..graph import find_cycles
 from ..graph_needs import binds_descendant
-from ..model import ABANDONED, BLOCKED, DONE, REVIEW, Item, State
+from ..model import ABANDONED, BLOCKED, DONE, OPEN, REVIEW, RUNNING, Item, Lease, State
 
 
 @dataclass
@@ -217,12 +217,25 @@ def is_external(dep: str) -> bool:
     return bool(sep and repo and item)
 
 
-def dep_status(state: State, dep: str, cfg: Config) -> tuple[bool, str]:
+def dep_status(
+    state: State,
+    dep: str,
+    cfg: Config,
+    *,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
+) -> tuple[bool, str]:
     """Is one dependency satisfied? Returns (satisfied, explanation).
 
     An UNKNOWN id is unmet by default (``schedule.unknown_dep_policy``), so a typo in
     ``needs`` surfaces as a blocked item rather than as an item that silently starts
     early. Treating unknown as satisfied is the vacuous-truth trap in its purest form.
+
+    The explanation a caller reads for an unmet dep must say WHO works it, not only its
+    state: a dep "running" is either held by a live lane (name it) or interrupted
+    (RUNNING with no live lease, nobody on it), and a dep "open" is unclaimed. Told only
+    "X is running", a dependent cannot tell "just wait" from "start X first" and waits
+    on a requirement no one is going to fulfil (Bc19d52bc58).
     """
     if is_external(dep) and dep not in state.items:
         seen = state.external.get(dep)
@@ -260,7 +273,41 @@ def dep_status(state: State, dep: str, cfg: Config) -> tuple[bool, str]:
         if not kids and it.state != DONE:
             return False, f"phase {dep} has no open tasks but is not marked done"
         return False, f"phase {dep} has {len(kids)} open task(s)"
-    return False, f"{dep} is {it.state}"
+    return False, _dep_who(state, dep, it.state, cfg, now, live)
+
+
+def _dep_who(
+    state: State,
+    dep: str,
+    dep_state: str,
+    cfg: Config,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
+) -> str:
+    """How to name an unmet work-item dependency: WHO works it, not only its state
+    (Bc19d52bc58).
+
+    "X is running" is ambiguous: a live lane holds it (name the holder) or nobody does
+    (interrupted -- the dependent must start it, not wait for it). Extracted from
+    :func:`dep_status` so the lease wording does not push its cyclomatic complexity past
+    the architecture guard's grade-D ceiling.
+
+    With neither ``now`` nor ``live`` the caller has no live-lease view and must not read
+    the wall clock (the roadmap's no-clock invariant reads a dep's SATISFIED flag only), so
+    the plain wording is returned unconsulted. Every caller that PRODUCES this wording
+    threads ``now``/``live`` in (``plan_blocker`` from ``item_blocker``, ``show``,
+    ``claim`` and ``contests``), so none of them is silently downgraded.
+    """
+    if live is None and now is None:
+        return f"{dep} is {dep_state}"
+    leases = live if live is not None else state.active_leases(now, cfg.lease.grace_s)
+    if dep in leases:
+        return f"{dep} is {dep_state} (leased by {leases[dep].holder})"
+    if dep_state == RUNNING:
+        return f"{dep} is running with no live lease (interrupted -- nobody is working it)"
+    if dep_state == OPEN:
+        return f"{dep} is open (unclaimed)"
+    return f"{dep} is {dep_state}"
 
 
 def _docs_only_exempt(it: Item, cfg: Config | None) -> bool:
@@ -384,6 +431,8 @@ def plan_blocker(
     *,
     in_cycle: set[str] | None = None,
     cycles: list[list[str]] | None = None,
+    now: float | None = None,
+    live: dict[str, Lease] | None = None,
 ) -> Blocked | None:
     """Why the PLAN forbids starting this item — umbrella, cycle or dependency.
 
@@ -441,7 +490,7 @@ def plan_blocker(
     unmet: list[str] = []
     details: list[str] = []
     for owner, dep in inherited_deps(state, it, cfg):
-        ok, why = dep_status(state, dep, cfg)
+        ok, why = dep_status(state, dep, cfg, now=now, live=live)
         if not ok:
             unmet.append(dep)
             details.append(why if owner == it.id else f"{why} (inherited from {owner})")

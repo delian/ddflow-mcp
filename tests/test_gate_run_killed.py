@@ -89,6 +89,23 @@ def test_a_sigterm_run_records_unavailable_before_it_exits(repo, tmp_path):
     assert not list(tmp_path.rglob("*.running.*.json"))
 
 
+def test_a_live_gate_run_pid_is_named_by_the_running_registry(tmp_path):
+    """A kill-guard asks the running registry whether a pid is a live gate run, so a kilo
+    lane's kill command can refuse it (Bdc36133113). The registry, not a process
+    environment, is the truth: `/proc/<pid>/environ` never shows a later `os.environ` edit."""
+    from ddflow.services.gates import running as R
+
+    m = R.mark_started(tmp_path, "T1", "unit_tests")
+    assert m is not None, "the marker write failed"
+    try:
+        found = R.gate_run_for_pid(tmp_path, os.getpid())
+        assert found is not None and (found.item, found.gate) == ("T1", "unit_tests")
+        assert R.gate_run_for_pid(tmp_path, os.getpid() + 1_000_000) is None
+    finally:
+        R.clear_started(m)
+    assert R.gate_run_for_pid(tmp_path, os.getpid()) is None, "a cleared marker still guards"
+
+
 def test_a_dead_marker_for_a_gate_that_is_gone_is_dropped_without_a_record(repo, tmp_path):
     tree, _began = _setup(repo, tmp_path)  # `repo` stays the primary
     d = repo / ".ddflow" / "runs" / "T1"

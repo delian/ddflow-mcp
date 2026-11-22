@@ -39,6 +39,11 @@ class LeaseConfig:
         30,
         doc="How long to block on the flock arbitrating lease acquisition before giving up. On NFS a contended acquire measured ~135 ms, so 30 s is ~200x headroom.",
     )
+    fold_retries: int = knob(
+        3,
+        doc="A write that decides from a read of the log (a heartbeat, a claim, an update) folds the log OUTSIDE the append lock, then takes the lock only to check that nothing was appended meanwhile. When something was, it lets go and folds again outside the lock, up to this many times; the last try folds inside the lock, so the write is always judged on the log it lands on. On a big log a fold takes seconds, and folding inside the lock stalled every other writer (a 197 MB log: holds of 4-13 s, lock busy 80% of the time). 0 folds inside the lock whenever the log moved (the old behaviour).",
+        check=int_at_least(0),
+    )
     record_lock_wait_s: int = knob(
         180,
         doc="How long the record step of a FINISHED gate outcome (a measured run, a review, a merge, a person clearing a human gate) keeps trying to acquire the events append lock when it is contended. The outcome is work already done: losing it to a transient timeout -- a lane heartbeat holding the lock under load, in `record_measured` after a command ran to completion (B0b0b67d5e7) -- wastes the whole run. Each attempt waits the time left in this budget (not `acquire_timeout_s`), so the TOTAL wait across attempts never exceeds it; a record that still cannot get the lock gives up once the budget is spent and reports 'could not run' rather than wedging forever. 0 appends once with `acquire_timeout_s`, as before.",
@@ -70,6 +75,20 @@ class LeaseConfig:
     release_at_merge: bool = knob(
         True,
         doc="The lease ends when `ddflow merge` has landed the branch and recorded it (also when the merge queue's integrator lands it), not when the item completes: 33.5% of all lease-hours fell after the merge, held while completion waited on approvals or an absent agent, and no one else could change the files. `merge` disposes of the tree as before, `complete` needs no lease, a waiter is woken ready, and a merge that fails keeps the lease. Off: the lease is held to `complete`, as before.",
+    )
+    pause_commit_message: str = knob(
+        "wip {item}",
+        doc="The message of the commit `ddflow pause` and `ddflow stop` make on the item's branch; `{item}` is the item id. The pause note stays out of it on purpose: the log redacts a note, a commit message would carry it verbatim.",
+    )
+    pause_brief_items: int = knob(
+        5,
+        doc="How many paused items `ddflow brief` lists, the focused item first and then the most recently paused; the rest are counted. 0 lists none. The block also never takes more than half of `[session].brief_max_tokens`.",
+        check=int_at_least(0),
+    )
+    pause_listed_files: int = knob(
+        50,
+        doc="How many paths the answer of `ddflow pause` names under `committed` and `uncommitted`, which keeps a pause of a huge tree a small result; the event records the counts whatever this says.",
+        check=int_at_least(0),
     )
     break_on_timeout: bool = knob(
         False,

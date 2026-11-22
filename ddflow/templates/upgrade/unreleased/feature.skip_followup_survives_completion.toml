@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "gates.skip_followup"
+why = "The follow-up that re-runs a skipped gate was removed by ddflow within seconds of its item completing ('settled: its item settled'), so a force-completed item over a skipped required gate (unit_tests) owed a re-run nothing remembered, and `ddflow verify` stayed 'required gate(s) not passed' for good (B909b7e2666)."
+effect = "The follow-up of a REQUIRED gate that is still skipped when its item completes now stays open until the gate is re-recorded non-skipped (no --force is needed to record it on the finished item) or someone waives it with `ddflow abandon <follow-up>`; `ddflow verify <item>` names it. A skipped gate that is not required is still settled by the completion, and abandoning the item still drops every follow-up. Follow-ups already removed are not re-created: `ddflow verify --all` lists completions whose required gate was never passed."
+impact = "additive"

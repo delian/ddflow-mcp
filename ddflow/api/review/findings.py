@@ -296,6 +296,16 @@ def _carry_delta_verdicts(log, it, gate: str, kept, mine, say) -> dict:
     return carried
 
 
+def _mark_reraised(ev: dict[str, Any], mine: list[dict], earlier: set) -> None:
+    """``delta_reraised``: the digests of this delta's findings an EARLIER round already
+    holds (the earlier copy stays, numbered in the earlier cut: `merge_rerun`). Each once:
+    two chunks of one delta raising it are one re-raise, and a finding NEW in this delta that
+    a second chunk raised again is no re-raise of an earlier one."""
+    again = list(dict.fromkeys(f.get("digest") for f in mine if f.get("digest") in earlier))
+    if again:
+        ev["delta_reraised"] = [*ev.get("delta_reraised", []), *again]
+
+
 def _merge_delta(log, it, gate: str, kind, status, ev: dict[str, Any], say) -> int:
     """Fold a delta's findings and coverage into the evidence of the review it follows.
 
@@ -322,12 +332,13 @@ def _merge_delta(log, it, gate: str, kind, status, ev: dict[str, Any], say) -> i
     ev["delta_findings"] = len(mine)
     # Which findings THIS round raised (digests): the merged list below cannot tell, and
     # `complete` needs it to know an earlier finding was not raised again (B85841c0846).
-    ev["delta_raised"] = _digests(mine)
+    ev["delta_raised"] = list(dict.fromkeys(_digests(mine)))  # a finding two chunks raised: once
     if prior.get("full_coverage") or prior.get("review_kind") in ("full", "full_unavailable"):
         ev["full_coverage"] = prior.get("full_coverage") or prior.get("coverage", "")
     if not kept:
         return 0
     have = {f.get("digest"): n for n, f in enumerate(kept, 1)}
+    earlier = set(have)
     carried = _carry_delta_verdicts(log, it, gate, kept, mine, say)
     new: set[str] = set()
     for f in mine:
@@ -336,8 +347,7 @@ def _merge_delta(log, it, gate: str, kind, status, ev: dict[str, Any], say) -> i
             have[f.get("digest")] = len(kept)
             if f.get("digest"):
                 new.add(f.get("digest"))
-        else:  # the earlier copy stays, numbered in the earlier cut (`merge_rerun`)
-            ev["delta_reraised"] = [*ev.get("delta_reraised", []), f.get("digest")]
+    _mark_reraised(ev, mine, earlier)
     gone = carry(ev, prior)
     ev["chunk_findings"] = kept
     ev["findings"] = len(kept)

@@ -20,6 +20,8 @@ from ddflow.surfaces.tools import family_schema as FS
 
 FAMILY_NAMES = [f.name for f in F.FAMILIES.values() if not f.single]
 
+ALWAYS = True  # a new tool needs its family placement; no import reaches this file (B733a792c10)
+
 
 def test_one_listing_per_family_and_none_for_singles():
     names = [e["name"] for e in FS.family_listing()]
@@ -51,7 +53,15 @@ def test_schema_has_the_action_enum_and_the_union_of_the_members_arguments(famil
     action = schema["properties"]["action"]
     assert action["type"] == "string"
     assert action["enum"] == list(F.FAMILIES[family].actions())
-    union = {n for t in members.values() for n in TOOLS[t]["properties"]}
+    # D-mtd-narrow-families-test-edit: an optional argument of a rarely used tool is not listed
+    # ... unless it is a joined per-action parameter, which keeps its clause (`unlisted_arg`).
+    joined = FS._joined_params(F.FAMILIES[family])
+    union = {
+        n
+        for t in members.values()
+        for n, (_kind, _text, req) in TOOLS[t]["properties"].items()
+        if not FS.unlisted_arg(t, n, req) or n in joined
+    }
     if "action" in union:
         union = (union - {"action"}) | {"op"}
     union |= {"as_agent"} if any(not TOOLS[t].get("identify") for t in members.values()) else set()
@@ -87,8 +97,9 @@ def test_a_members_own_action_argument_is_op_in_its_family():
     assert not {t for t in TOOLS if "op" in TOOLS[t]["properties"]}
     owners = {t: F.placement(t) for t in TOOLS if "action" in TOOLS[t]["properties"]}
     assert (
-        len(owners) == 6
-    )  # `ddflow_perf` (action=perf) joined the `view` family (fix-B92ab2d8f54)
+        len(owners) == 7
+    )  # `ddflow_perf` (action=perf) joined the `view` family (fix-B92ab2d8f54); so did
+    # `ddflow_roadmap_review` (action=roadmap, RR-lint), whose operations (lint, check, ...) are its `action`
     for tool, (family, action) in owners.items():
         props = FS.family_entry(family)["inputSchema"]["properties"]
         assert props["action"]["enum"] and "op" in props
@@ -172,7 +183,9 @@ def test_the_whole_families_surface_is_much_smaller_than_the_flat_one():
     # description clause and enum value; the list measures 56,774 with them.
     # 59_000 (raised, B92ab2d8f54): the view family grew again (ddflow_perf joined);
     # the list measures 58,178 on main.
-    assert fams + singles < 59_000
+    # 60_000 (raised, CO-phase-close): ddflow_phase_close gained --base and --dry-run args
+    # (the worked door); the list measures 59,232 with them.
+    assert fams + singles < 60_000
 
 
 def _flat(tool):

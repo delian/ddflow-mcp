@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "verify.no_claim_phrases"
+new = '["background", "still running", "waiting on", "in progress"]'
+why = "VR-verify-filed: words in a stopped lane's last summary or note that make ddflow lanes show it as no claim made unless a live pid is recorded for its item."
+impact = "additive"

@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "forbidden-compound"
+why = "The forbidden-command guard let ordinary shell shapes through: a brace group, if/then/fi, for/do/done, eval, find -exec and a script piped to sh were read as one command whose first word was a keyword (bug Bc69e4cea5c)."
+effect = "A forbidden command inside a brace group, an if/while/until/for body, a function, a negation, eval, find -exec/-ok, a script piped or here-doc'd to a shell, or behind setsid/ionice/stdbuf is refused like the bare command, and the refusal names the command that matched. Look-alike data (a commit message, echo, a here-document given to cat) is still allowed. docs/guide/security.md states the scope and the limits."
+impact = "additive"

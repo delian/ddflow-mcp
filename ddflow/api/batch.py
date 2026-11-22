@@ -17,8 +17,9 @@ from typing import Any
 from ..config import csv_list
 from ..core import outcome as O
 from ..core.graph import find_cycles
+from ..core.stuck import gone
 from ..services import leases as L
-from ._base import _load
+from ._base import _load, _load_fresh
 from .items import ItemEdit, plan_edit
 
 #: ItemEdit fields a batch entry may not set: they act on the checkout, not on the plan --
@@ -97,21 +98,37 @@ def _plan(cfg, st, entries, abandon, kind):
     return plans, unchanged
 
 
+def _cyclic_nodes(needs: dict[str, list[str]]) -> set[str]:
+    """Every node on at least one cycle -- a node that can reach itself."""
+    return {n for c in _cycles(needs) for n in c}
+
+
 def _cycle_refusal(st, plans, abandon, kind) -> O.Outcome | None:
-    """The refusal when the planned needs would create a dependency cycle that is not there now."""
+    """The refusal when the planned needs would create a dependency cycle that is not there now.
+
+    Compared PER NODE, not by the reported cycle tuples: `find_cycles` rotates each cycle to
+    its smallest id and re-names every item on a cycle none of its back edges passed through,
+    so an unrelated edge in an ALREADY cyclic graph can change which tuples it reports and
+    refuse a batch that creates none. A batch creates a cycle only when some node that could
+    not reach itself before can after (roborev).
+    """
     needs = {i: list(x.needs) for i, x in st.live_by_id().items()}
-    before = _cycles(needs)
+    before = _cyclic_nodes(needs)
     for it, fields in plans:
         if "needs" in fields and it.id in needs:
             needs[it.id] = list(fields["needs"])
     # An abandoned item stays in the live graph (the scheduler's cycle check sees it), so it
     # stays a node here with its edges (roborev).
-    new = sorted(c for c in _cycles(needs) if c not in before)
-    if not new:
+    after = _cycles(needs)
+    created = sorted(_cyclic_nodes(needs) - before)
+    if not created:
         return None
+    new = [c for c in after if any(n in created for n in c)]
     shown = "; ".join(" -> ".join(c) for c in new[:3])
     return O.refused(
-        kind, f"the batch would create a dependency cycle: {shown}", cycles=[list(c) for c in new]
+        kind,
+        f"the batch would create a dependency cycle: {shown}",
+        cycles=[list(c) for c in new],
     )
 
 
@@ -141,15 +158,56 @@ def _retargets(log, cfg, plans, kind):
     return retargets, None
 
 
-def _record(log, cfg, st, plans, abandon, kind, result, retargets) -> O.Outcome:
-    """Append the planned events (the caller holds the lock and planned ``retargets``)."""
+def _record(
+    log, cfg, st, plans, abandon, kind, result, retargets, alongside=(), first=False
+) -> O.Outcome:
+    """Append the planned events (the caller holds the lock and planned ``retargets``), then the
+    ``alongside`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision
+    (``first``: before the item events, so a log torn between the two holds the audit of a change
+    that was not made, which a rollback refuses, never a change with no audit)."""
+    if first:
+        for ev_kind, subject, data in alongside:
+            log.append(ev_kind, subject, data)
+        alongside = ()
     for it, fields in plans:
         log.append(f"{it.family}.updated", it.id, fields)
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
     for iid, why in abandon.items():
         log.append("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+    for ev_kind, subject, data in alongside:
+        log.append(ev_kind, subject, data)
     return O.ok(kind, **result)
+
+
+def _stranded_after(st, plans, abandon) -> tuple[list[str], list[str]]:
+    """``(stranded, drop_edges)`` the abandon leaves behind, the two facts
+    `lifecycle.abandon` records and a plain `apply(abandon=)` did not: the live dependents
+    whose needs -- AFTER the batch's own needs edits -- still name an abandoned id, and the
+    command that drops each such edge."""
+    if not abandon:
+        return [], []
+    needs = {
+        iid: list(it.needs) for iid, it in st.items.items() if not it.removed and not it.terminal
+    }
+    for it, fields in plans:
+        if "needs" in fields:
+            needs[it.id] = list(fields["needs"])
+    stranded: list[str] = []
+    drop_edges: list[str] = []
+    for dep, deps in needs.items():
+        if dep in abandon:
+            continue
+        lost = [aid for aid in sorted(abandon) if aid in deps]
+        if not lost:
+            continue
+        stranded.append(dep)
+        # One command per stranded dependent that drops every edge to an abandoned id
+        # (and to any already-removed dependency), so each is listed once with the fix.
+        keep = [n for n in deps if n not in abandon and not (n in st.items and gone(st.items[n]))]
+        rest = ",".join(keep)
+        drop_edges.append(f'ddflow update {dep} --needs "{rest}"')
+    return stranded, drop_edges
 
 
 def apply(
@@ -160,20 +218,47 @@ def apply(
     dry_run: bool = False,
     agent: str = "",
     kind: str = "item.batch",
+    alongside: Callable[[Any, dict[str, Any]], list[tuple[str, str, dict[str, Any]]]] | None = None,
+    alongside_first: bool = False,
 ) -> O.Outcome:
     """Apply ``entries`` (``{"id": ..., <ItemEdit field>: ...}``) and abandon the items in
-    ``abandon`` (id -> reason), all or nothing. ``dry_run`` plans and records nothing."""
+    ``abandon`` (id -> reason), all or nothing. ``dry_run`` plans and records nothing.
+
+    ``alongside(state, result)`` (the state the batch is planned against, under the lock when it
+    records; the result the batch reports) returns more events to append in the same decision
+    -- an audit record, a reopen -- and may raise to stop the batch before anything is written;
+    a dry run calls it too (and appends nothing), so it refuses what the real run would."""
     abandon = abandon or {}
     if dry_run:
-        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=True)
+        return _decide(
+            *_load(repo, agent),
+            entries,
+            abandon,
+            kind,
+            dry_run=True,
+            alongside=alongside,
+            first=alongside_first,
+        )
     log, _cfg, _st = _load(repo, agent)
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
-    with log.transaction():
-        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=False)
+    # The fold is made outside the lock and the log proved unchanged under it
+    # (`decide_then_append`), so a racing batch still re-plans from the state it lands on.
+    with log.decide_then_append(lambda: _load_fresh(repo, agent)) as loaded:
+        return _decide(
+            *loaded,
+            entries,
+            abandon,
+            kind,
+            dry_run=False,
+            alongside=alongside,
+            first=alongside_first,
+        )
 
 
-def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome:
+def _decide(
+    log, cfg, st, entries, abandon, kind, *, dry_run: bool, alongside=None, first: bool = False
+) -> O.Outcome:
     """Plan the batch from ``st``, check it, and record it unless ``dry_run``."""
     if callable(entries):
         entries = entries(st)  # derived from THIS state, so under the lock from the locked one
@@ -184,7 +269,7 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome
     refusal = _cycle_refusal(st, plans, abandon, kind)
     if refusal is not None:
         return refusal
-    if not plans and not abandon:
+    if not plans and not abandon and alongside is None:
         return O.nothing(kind, "nothing to change: no entry changes anything", unchanged=unchanged)
     result = {
         "dry_run": dry_run,
@@ -200,13 +285,17 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome
         "unchanged": unchanged,
         "abandoned": sorted(abandon),
     }
+    result["stranded"], result["drop_edges"] = _stranded_after(st, plans, abandon)
     # The lease check runs on a dry run too: it must not promise what the real run refuses.
     retargets, refusal = _retargets(log, cfg, plans, kind)
     if refusal is not None:
         return refusal
+    more = (
+        alongside(st, result) if alongside is not None else []
+    )  # a dry run must not promise what the real run refuses
     if dry_run:
         return O.ok(kind, **result)
-    return _record(log, cfg, st, plans, abandon, kind, result, retargets)
+    return _record(log, cfg, st, plans, abandon, kind, result, retargets, more, first)
 
 
 def _fold_entries(st, a, b, why: str) -> tuple[dict[str, dict[str, Any]], list[str]]:

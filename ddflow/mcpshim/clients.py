@@ -55,6 +55,7 @@ class Entry:
     reconnect: str = "unknown"
     http_404: str = "unknown"
     harness: str = ""  # the ddflow/harnesses/<id>.toml of the same agent
+    debounce: tuple[float, float] | None = None  # (quiet s, longest hold s) for list_changed
 
 
 def _e(key, lc, source, verified, minv, checked, evidence, **kw) -> Entry:
@@ -102,6 +103,7 @@ ENTRIES: tuple[Entry, ...] = (
         reconnect="manual",
         http_404="reinit+retry",
         harness="opencode",
+        debounce=(0.1, 1.0),
     ),
     _e(
         "gemini-cli-mcp-client",
@@ -140,6 +142,7 @@ ENTRIES: tuple[Entry, ...] = (
         reconnect="manual",
         http_404="none",
         harness="cline",
+        debounce=(0.3, 2.0),
     ),
     _e(
         "goose",

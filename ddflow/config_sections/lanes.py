@@ -8,6 +8,9 @@ from dataclasses import dataclass
 
 from ._docs import declare, knob
 
+#: `[lanes].job_unit`: how a detached job's cgroup is chosen (RS-lane-unit).
+JOB_UNIT_MODES = ("auto", "off", "required")
+
 
 def _whole(v: object) -> str:
     ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
@@ -22,6 +25,11 @@ class LanesConfig:
     window_s: int = knob(
         86400,
         doc="How far back a lane's last event may be for `ddflow lanes` to list it (a lane holding a live lease is always listed). Older agents are history, not lanes.",
+    )
+    ghost_after_s: int = knob(
+        7200,
+        doc="Seconds without any event after which a lane that holds nothing is `gone`: left out of the default `ddflow lanes` table (counted in its footer, `--all` lists it), never offered work and never called `idle-with-ready-work`. A lane holding a lease is never gone. 0 keeps every lane in the window a lane.",
+        check=_whole,
     )
     stale_after_s: int = knob(
         0,
@@ -61,6 +69,19 @@ class LanesConfig:
         doc="Characters of a stop reason `ddflow lanes fleet` keeps and prints (made safe to print first). 0 prints none. The cut is for display only: failure patterns match the whole recorded reason.",
         check=_whole,
     )
+    end_record: bool = knob(
+        True,
+        doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    end_model_patterns: list[str] = knob(
+        factory=lambda: [
+            r"\b404\b",
+            r"model.{0,40}(not found|unavailable|does not exist|no longer)",
+            r"unknown model",
+        ],
+        doc="Case-insensitive regular expressions: a lane's `error` event whose message matches one ends the run as class `model_unavailable` (the model or route is gone, so retry another family) when the exit code and limit say nothing more specific. A pattern that does not compile is skipped.",
+    )
     watch_interval_s: int = knob(
         5,
         doc="Seconds between redraws of `ddflow lanes --watch` when the log has not changed; a change in the log redraws at once. The watch only reads the log: it starts no daemon and spawns nothing.",
@@ -71,7 +92,7 @@ class LanesConfig:
     )
     idle_s: int = knob(
         1800,
-        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`. 0 flags none.",
+        doc="Seconds a lane holding a lease may go without writing an event or heartbeating before `ddflow lanes --coordinator` flags it `idle`; the same silence turns a free lane's `idle-with-ready-work` into plain `idle`. 0 flags none (and puts no age limit on `idle-with-ready-work`).",
         check=_whole,
     )
     coordinator_max_rows: int = knob(
@@ -103,6 +124,19 @@ class LanesConfig:
             "systemd",
             "the most containment; a start where systemd-run is missing then reports unavailable instead of running uncontained",
         ),
+    )
+    job_unit: str = knob(
+        "auto",
+        doc="Where a detached job (a spawned lane's supervisor, `job run`, `review --detach`, a task job) runs: auto | off | required. auto starts it in its own transient systemd user scope (`systemd-run --user --scope --unit ddflow-job-<owner>-<item>-<token>`, the same path ci suites take) when systemd-run and a user manager are usable, so a restart of the unit hosting the agents (claude-rc@<project>.service, KillMode=control-group) does not kill it, and otherwise starts the plain setsid launch instead, which stays inside the hosting cgroup; the job log's first line names the unit (or `none` and why). required refuses the launch rather than start the plain one. off is the setsid launch alone. A scope does NOT survive a reboot or a stop of the user manager (`systemctl stop user@UID`): docs/guide/workflow.md has the table. Stop a unit by hand with `systemctl --user stop <unit>.scope`; ddflow never stops one.",
+        choices=JOB_UNIT_MODES,
+        strictest=(
+            "required",
+            "no detached job runs uncontained: a host without a usable user manager refuses the launch",
+        ),
+    )
+    job_park: bool = knob(
+        True,
+        doc="Whether a detached job's wrapper writes a park record to the job log when it is stopped by SIGTERM or SIGHUP (a `systemctl stop` of its unit, a user-manager shutdown): `ddflow-job-parked: <time> by SIGTERM; resume: <command>`, so `ddflow job list` says the job was parked and how to continue instead of 'killed'. False writes none. SIGKILL and a power cut write nothing either way.",
     )
     pass_env: list[str] = knob(
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
@@ -151,4 +185,27 @@ class LanesConfig:
     release_machine_gates: list[str] = knob(
         factory=lambda: ["standards"],
         doc="Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that the integrator runs itself for a released item when they carry no passed outcome. Every other gate must carry an outcome before release.",
+    )
+    chain_max_items: int = knob(
+        6,
+        doc="Most items one lane chain holds (`ddflow next` / `ddflow dispatch` `chains`). Items that depend on each other, or write the same files, are placed one after another in the same lane; a longer run is cut here into consecutive chains, the later one carrying an `after` edge to the earlier. The operator's answer is 6 (D-autodrive-answers).",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1
+            else "a whole number of one or more"
+        ),
+    )
+    chain_max_est_tokens: int = knob(
+        0,
+        doc="Estimated tokens one lane chain may hold, the lane's budget; a chain is cut where the next item would pass it. 0 (the default) is unset: no token cut, because nothing estimates an item yet. With a budget set an item with no estimate counts as the whole budget and stands alone: unknown is not unlimited.",
+        check=_whole,
+    )
+    chain_exclude_globs: list[str] = knob(
+        factory=list,
+        doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
+    )
+    chain_max_rows: int = knob(
+        20,
+        doc="Most chains `ddflow next --json` and `ddflow dispatch --json` return under `chains`, the earliest first (a chain's `after` edges only name earlier chains, so the cut list stays consistent); `chains_total` says how many there are. 0 returns every chain.",
+        check=_whole,
     )

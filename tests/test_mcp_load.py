@@ -253,6 +253,7 @@ def _pool_map(fn, items, timeout_s: float):
                 f"flock, and a lock acquired twice in one process against its own "
                 f"open file description blocks forever."
             )
+            return None
 
 
 # -- 1. many agents writing at once ----------------------------------------------------
@@ -356,6 +357,8 @@ def test_readers_are_not_blocked_by_writers(repo):
     with ctx.Pool(processes=LOAD_AGENTS) as pool:
         writers = pool.map_async(_writer, [j for j in jobs if len(j) == 3])
         readers = pool.map_async(_reader, [j for j in jobs if len(j) == 2])
+        w = []
+        r = []
         try:
             w = writers.get(timeout=LOAD_TIMEOUT_S)
             r = readers.get(timeout=LOAD_TIMEOUT_S)

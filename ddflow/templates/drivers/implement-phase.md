@@ -99,6 +99,16 @@ ddflow next --phase <NAME>                       # [ddflow_next]
   lease, or on a file conflict. Do not invent work.
 - **exit 1** — failure: `--phase` names no phase or item. A typo, not an empty queue.
 
+When driving **a phase that depends on work outside it**, `next --phase <NAME>` also
+returns a `blocking_deps` list: the ready upstream work that blocks the phase. **Start
+those first** — they are outside the phase, so `next --phase` never offers them as
+in-phase work, and a lane that ignores them idles. For what is blocked and why, run
+`ddflow next --blocked` [`ddflow_next`]: each row names the unmet dependency AND whether
+that dep is `leased by <holder>`, `running with no live lease (interrupted)` (recover it
+first — nobody is working it) or `open (unclaimed)` (start it first). A dep that is only
+`running` with no holder is one **you** must start, not wait for; do not sit on it.
+
+
 Never take an item that `next` did not offer.
 
 **Model-tier hint (advisory).** An item tagged `tier:fast`, `tier:balanced` or `tier:deep`
@@ -261,11 +271,48 @@ makes `complete` refuse and `off` silences it.
 Never `git add -A` — a parallel agent's unrelated file staged into your commit is very
 hard to notice and very hard to undo.
 
+**Lead habits (the coordinator, not the subagent).** A lead that re-prints tables, re-lists
+items it already listed, or nudges a waiting subagent it will hear from anyway is paying to
+grow its own context. The habits: do not repeat a table you printed once; do not re-list the
+todo; bound each command to what it must return; and replace a nudge with a wait or a wake-up.
+`ddflow wait` and the report template above are how a lead stays bounded without losing the
+conversation.
+
 **Check a completion you doubt** (yours, or one you inherit): `ddflow verify <id>` re-derives
 what `complete` claimed from the log and git; `ddflow verify --all` ranks every completion by
 suspicion. A completion that FAILS goes back with `ddflow verify <id> --reopen`; a task that is
 still open but whose work landed is named by `ddflow verify <id>`. `ddflow help verify` has the
 rest.
+
+**Record every lane launch** (RS-lane-directive-record). A restart kills harness subagents and wipes
+scratch files: right after launching a lane, `ddflow lanes directive <lane> --item ID --text-file <prompt>`
+(`--agent-id` the harness agent id, `--brief-path` its brief) keeps the prompt in the log, and
+`ddflow handoff` RESUME prints it with the command that resumes the lane under the same identity.
+Keep briefs under `.ddflow/local/work/`, not `/tmp`.
+
+**Keep what matters in the work directory** (RS-durable-work-dir). `/tmp` and session scratchpads are
+wiped by a restart; `.ddflow/local/work/<lane-or-item>/` is not. `ddflow work path [name]` prints and
+creates it (default: your own lane), `ddflow work list` shows each with its size against `[work]
+max_bytes`. Put the lane brief, rollback files of bulk record changes, salvage patches and review or
+research outputs there (and the conclusions in ddflow records). `spawn --run` writes each lane's brief
+there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
+(WORK_ONLY_IN_TMP).
+
+**After a restart** (RS-restart-finding). When the machine's boot id changes, `ddflow health` (and the
+brief) shows ONE `restarted` finding in place of ten IDLE/ORPHAN_WAIT alarms: when it was seen, the
+lanes whose lease predates the boot (they died with it) with the time each lease has left, the
+recorded `/tmp` briefs that vanished, and the next call: `ddflow handoff`. CRASHED is not folded: recovery
+still needs it. It lasts `[restart] window_s` and names at most `[restart] lanes_max` rows;
+`.ddflow/local/restart.json` keeps the previous and the current boot id (the boot marker alone holds
+only the current one). Advice only: it starts and stops nothing.
+
+**Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
+filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
+back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks
+existence, kind, phase and tags; a record's `needs` is checked only through a manifest. File in the foreground,
+one command per call; an agent that stops "waiting on background work" made no claim and `ddflow
+lanes` says so unless a live pid is recorded. Quote the check output in the report. `ddflow help
+verify-filed` has the manifest format.
 
 ### 2e. Capture what you learned
 
@@ -342,7 +389,19 @@ and paste what it printed.
 
 ## 4. Close the session
 
+**Before ending for any reason** -- tokens running out, compaction, end of turn, a person's
+stop -- run `ddflow stop` [ddflow_stop]. For every item you hold it merges and completes what
+is finished (every gate settled, no blocker), and pauses the rest: work committed on the
+item's branch and never discarded (if a hook refuses the commit, or the tree is mid-conflict
+or off its branch, the files stay in the tree and the answer and the next brief say so), your
+`--note` shown first to the next agent, tree and branch kept, lease released. Nothing is
+forced and nothing is pushed, and only a contested item stays held, named until `ddflow
+resolve` settles it. To step away from one item and keep working, `ddflow pause <id> --note
+"<where I stopped, next step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it
+pauses what you hold and lands nothing, because nobody is there to look at the gates.
+
 ```sh
+ddflow stop --note "<where I stopped, next step>"
 ddflow session end "$SESSION" --summary "<what shipped>"
 ddflow render && ddflow doctor
 git add .ddflow/events docs/ddflow && git commit -m "ddflow: session log"

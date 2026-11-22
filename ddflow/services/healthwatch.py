@@ -37,12 +37,14 @@ from ..core import leasewait as LW
 from ..core.progress import loops as LPS
 from ..infra import harness_identity as HI
 from ..infra import worktree as W
+from ..infra.gitbatch import RepoFacts
 from ..infra.log import EventLog
 from . import autoorder as AOS
 from . import gates as G
 from . import jobs as JOBS
 from . import leasebreak as LB
 from . import leases as L
+from . import recovery_boot as RB
 from . import waiting as WT
 from .gates import running
 from .schedule import last_run_epoch
@@ -118,10 +120,21 @@ def modes(cfg, override: str = "") -> dict[str, str]:
     # `propose`: a global `--mode apply` still only REPORTS them; `recover` performs the
     # SAFE_AUTO half, never the health pass.
     out = {}
-    detectors = {H.LAPSED_ALIVE, H.READY_TO_LAND, H.MERGE_INTERRUPTED}
+    detectors = {H.LAPSED_ALIVE, H.READY_TO_LAND, H.MERGE_INTERRUPTED, H.RESTARTED}
     for k in H.KINDS:
         m = own.get(k, "inherit")
-        mode = override or (h.mode if m == "inherit" else m)
+        if m == "inherit":
+            mode = override or h.mode
+        elif (
+            m == "apply"
+            and h.mode == "off"
+            and cfg.sources.get(f"health.mode_{k}", "default") == "default"
+        ):
+            # A kind whose SHIPPED default is `apply` (mode_stalled/mode_crashed) still
+            # obeys the global off switch; an EXPLICIT `mode_<kind>` wins over `mode = off`.
+            mode = override or "off"
+        else:
+            mode = override or m
         if k in detectors and mode == "apply":
             mode = "propose"
         out[k] = mode
@@ -203,6 +216,7 @@ def _lane(it, st, cfg, repo, now, hint, rec, act, alive, clone) -> H.Lane:
             lz.renewed_at,
             lapsed_alive=ok is True,
             live_pids=tuple(found) if ok else (),
+            expires_at=lz.renewed_at + lz.ttl_s,
         )
     # a job in flight is progress (until it outlives its budget: that is a RUNAWAY)
     at = hint if hint >= now else max(lz.acquired_at, act(lz), hint)
@@ -214,8 +228,9 @@ def _lane(it, st, cfg, repo, now, hint, rec, act, alive, clone) -> H.Lane:
         work = _work(it, lz, repo, cfg)
     pids = tuple(found) if gone else ()
     return H.Lane(
-        i, lz.holder, True, at, work, recorded, lz.worktree, lz.renewed_at, gone, pids, asked
-    )
+        i, lz.holder, True, at, work, recorded, lz.worktree, lz.renewed_at, gone, pids, asked,
+        expires_at=lz.renewed_at + lz.ttl_s,
+    )  # fmt: skip
 
 
 def _expired(log, st, cfg, repo, now, recoveries) -> dict[str, Any]:
@@ -318,6 +333,7 @@ def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> lis
     nothing) is owed. PROPOSE only — never landed here. A holder whose process is provably
     alive (the lapsed_alive case) is NOT "finished, forgotten"; it is that finding's."""
     check = alive or (lambda who: HI.liveness(repo, who))
+    facts = RepoFacts(repo)  # the base and every branch's lead, asked of git ONCE
     out: list[H.Ready] = []
     for i, it in st.items.items():
         if it.removed or it.terminal or not it.branch:
@@ -326,7 +342,7 @@ def _readies(repo: Path, st, cfg, now: float, alive: Alive | None = None) -> lis
             continue  # still working it, or its holder is alive: not "finished, forgotten"
         if it.gate_outcome("merge") == "passed":
             continue  # already merged: the landed case, not the ready-to-land one
-        ahead = _ahead(repo, _base(cfg, repo), it.branch)
+        ahead = facts.branch_ahead(it.branch, facts.base(cfg.worktree.base_ref))
         if ahead <= 0:
             continue
         missing = _owed_gates(it, cfg)
@@ -449,6 +465,7 @@ def inspect(
         _runs(repo, st),
         _readies(repo, st, cfg, now, alive),
         _merges(repo, st, cfg, now, alive),
+        restart=RB.fact(repo, cfg, now, events, holders=[ln.holder for ln in lanes]),
     )
     found += _loop_runaways(events, st, cfg)
     return list({f.key: f for f in found}.values())

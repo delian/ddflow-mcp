@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 from ddflow.api import approvals_answer as AA
+from ddflow.api.harness import HR
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra import harness_identity
@@ -86,7 +88,9 @@ def person_approves(repo, ask_id, digest=None):
     # fix-B-ddflow-review-wrong-agent-name). This CLI call is a PERSON's act, not that
     # agent's shell: withdraw the harness name first, or `approvals approve` refuses the
     # call as "--agent <name>" instead of the person the `_a_person` fixture set up.
-    harness_identity.declare(repo, "")
+    # Withdrawn under the SAME session fingerprint the server declared with: a scoped record
+    # is withdrawn only by its own session (Bf80dab81b4), and a person's shell has none.
+    harness_identity.declare(repo, "", scope=HR.session_fingerprint(os.environ))
     return run_cli(repo, "approvals", "approve", ask_id, "--digest", (digest or row["digest"])[:12])
 
 

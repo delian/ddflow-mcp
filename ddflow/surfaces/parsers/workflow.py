@@ -7,7 +7,13 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 
-from ..commands.harness import cmd_harness, cmd_harness_record, cmd_model
+from ..commands.harness import (
+    cmd_harness,
+    cmd_harness_record,
+    cmd_model,
+    cmd_model_list,
+    cmd_model_resolve,
+)
 from ..commands.knowledge import cmd_history
 from ..commands.operations import cmd_import
 from ..commands.setup import cmd_companions, cmd_help, cmd_hooks, cmd_prompts, help_topics
@@ -73,6 +79,13 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
         "--run", action="store_true", help="the operator consents: run `<binary> --version`"
     )
     hxp.set_defaults(fn=cmd_harness)
+    for verb, what in (
+        ("suspend", "stop offering and writing"),
+        ("resume", "offer and write again"),
+    ):
+        hxv = hx_s.add_parser(verb, help=f"{what} an agent: [harness].suspended")
+        hxv.add_argument("id", help="the agent's descriptor id")
+        hxv.set_defaults(fn=cmd_harness)
     hxr = hx_s.add_parser(
         "record",
         help="live payload fixtures: what is recorded, --prepare a scratch project, or take --from",
@@ -106,6 +119,20 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
     )
     mos.add_argument("name", help="a model name or id")
     mos.set_defaults(fn=cmd_model)
+    mol = mo_s.add_parser(
+        "list", help="the catalog's models and routes (local ones marked), no addresses or keys"
+    )
+    mol.add_argument("--family", default="", help="only this model family")
+    mol.set_defaults(fn=cmd_model_list)
+    mor = mo_s.add_parser(
+        "resolve",
+        help="what a harness + route (+ model) mean: price, window, tool_call, key name, "
+        "provider block, each fact with its source and date",
+    )
+    mor.add_argument("--harness", required=True, help="a harness id (ddflow harness list)")
+    mor.add_argument("--route", required=True, help="a catalog route id (ddflow model list)")
+    mor.add_argument("--model", default="", help="the model (default: the route's served model)")
+    mor.set_defaults(fn=cmd_model_resolve)
 
 
 def register(s: argparse._SubParsersAction) -> None:

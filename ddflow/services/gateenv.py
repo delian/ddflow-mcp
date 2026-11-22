@@ -46,6 +46,31 @@ REPO_VARS = (
     "GIT_INTERNAL_SUPER_PREFIX",
 )
 
+#: The "active virtualenv" variables a shell exports point outside the tree to a venv the
+#: caller activated (the primary checkout's `.venv`, which every fleet agent's shell sets).
+#: `uv` reads them FIRST, ahead of the worktree's own `.venv`, so inside a worktree
+#: `uv run --active` / `uv pip install -e .` REPOINT the primary checkout's shared `.venv`
+#: editable install at that worktree, and the next `ddflow` imports another lane's code
+#: (B682472298e). Removed from every gate child so `uv` resolves the worktree's own `.venv`
+#: (`W.isolate_venv`) instead; a gate that must run against a pin sets it in `gate.<id>.env`
+#: deliberately (set after `child_env`). PATH is NOT touched: the activated venv's bin
+#: directory is often the only place a bare `python` resolves, and `uv` consults the
+#: worktree's `.venv` before PATH. Matched case-blind ONLY where the platform is: a Windows
+#: environment is case-insensitive and can hand the pin back with any casing, while on POSIX
+#: `virtual_env` is a different variable that nothing reads and is left alone.
+ACTIVE_VENV_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT")
+CASE_BLIND_ENV = os.name == "nt"
+
+
+def _without_active_venv(env: dict[str, str]) -> dict[str, str]:
+    """``env`` without the active-venv pin (`ACTIVE_VENV_VARS`; any casing on Windows,
+    `CASE_BLIND_ENV`, the exact name elsewhere). Applied to the
+    already-kept/scrubbed ``env`` and NOT subject to `keep_env`: `keep_env` subtracts a kept
+    name from the scrub set, never from this safety scrub (see `child_env`)."""
+    return {
+        k: v for k, v in env.items() if (k.upper() if CASE_BLIND_ENV else k) not in ACTIVE_VENV_VARS
+    }
+
 
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:
     """``base``, or the process environment: the one place this module reads it."""
@@ -116,8 +141,13 @@ def child_env(
     *,
     ci: bool = False,
 ) -> dict[str, str]:
-    """``base`` (default `os.environ`) without the scrubbed variables and `REPO_VARS`, minus the
-    kept ones; under `[gates].scrub_secret_names = on` also without the secret-shaped names."""
+    """``base`` (default `os.environ`) without the scrubbed variables, `REPO_VARS` and the
+    active-venv pin (`ACTIVE_VENV_VARS`), minus the kept ones; under
+    `[gates].scrub_secret_names = on` also without the secret-shaped names. The active-venv
+    pin is removed LAST, and `keep_env` does not preserve it: that scrub is what stops a
+    worktree's gate from repointing the shared editable install (B682472298e), so a kept
+    `VIRTUAL_ENV` is still dropped; PATH is left as it is. A gate that must run against a
+    pinned venv sets it in `gate.<id>.env` deliberately."""
     gates = cfg.gates if cfg is not None else GatesConfig()
     keep: set[str] = set(gates.keep_env)
     if ci and cfg is not None:
@@ -126,4 +156,4 @@ def child_env(
     scrub = (set(gates.scrub_env) | set(REPO_VARS)) - keep
     if gates.scrub_secret_names == "on":
         scrub |= set(secret_names(env, gates, keep))
-    return {k: v for k, v in env.items() if k not in scrub}
+    return _without_active_venv({k: v for k, v in env.items() if k not in scrub})

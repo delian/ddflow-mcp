@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "restart.window_s"
+new = '3600'
+why = "The RESTARTED health finding: one line for a machine restart (lanes that died, vanished /tmp files, the next call) in place of per-lane IDLE/ORPHAN_WAIT alarms; bounded by a window and a row cap."
+impact = "additive"
