@@ -719,6 +719,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_work_path": [
+  "ddflow_session action=work",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_workflow_drop": [
   "ddflow_workflow action=drop",
   "0.2.8",

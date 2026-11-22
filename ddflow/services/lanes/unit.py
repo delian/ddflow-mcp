@@ -25,54 +25,30 @@ setsid launch and the job log says so; `required` refuses instead (never runs un
 
 from __future__ import annotations
 
-import re
-import secrets
 from dataclasses import dataclass, field
 
-from ...adapters import proc as _proc
 from ...config_sections.lanes import JOB_UNIT_MODES
+from ..ci import suite_scope as _scope
 from ..ci.suite_scope import SYSTEMD_RUN, systemd_available
 
 #: Every job scope's name starts so; `systemctl --user list-units 'ddflow-job-*'` finds them.
 PREFIX = "ddflow-job-"
-#: A unit name is at most 255 characters with its `.scope`; the owner and item part is cut so the
-#: whole name stays well under that (a protocol limit, not a tunable).
-_STEM_MAX = 80
-_SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
-#: Distinct tokens tried before every candidate name proves taken (one random token is enough; a
-#: second try covers the collision, the third is the bound).
-_TRIES = 3
+#: The cleaner, the token, the loaded-name probe and the bounds are the ci suite scope's own
+#: (`services/ci/suite_scope.py`): one implementation, so a ci stage and a lane job name a unit
+#: the same safe way (Bc0133ca85e).
+_TRIES = _scope.TRIES
+_token = _scope.token
+_clean = _scope.clean
+_loaded = _scope.loaded
 #: The resume text a park record carries is cut here (a hint to run, not a document; the log's
 #: park line must stay small).
 RESUME_MAX = 300
 
 
-def _token() -> str:
-    return secrets.token_hex(3)
-
-
-def _clean(text: str) -> str:
-    return _SAFE.sub("-", text).strip("-.")
-
-
 def unit_name(owner: str, item: str, token: str | None = None) -> str:
     """`ddflow-job-<owner>-<item>-<token>`: systemd-safe, bounded, unique per launch."""
-    stem = "-".join(p for p in (_clean(owner), _clean(item)) if p)[:_STEM_MAX].rstrip("-.")
+    stem = "-".join(p for p in (_clean(owner), _clean(item)) if p)[: _scope.STEM_MAX].rstrip("-.")
     return f"{PREFIX}{stem + '-' if stem else ''}{token or _token()}"
-
-
-def _loaded(name: str) -> bool:
-    """Is a scope of this name already known to the user manager? `systemctl --user show` answers
-    `LoadState=not-found` for a free name; a host where it cannot run says nothing, and the name
-    is taken as free (`systemd-run` itself still refuses a duplicate)."""
-    try:
-        out = _proc.capture(
-            ["systemctl", "--user", "show", "-p", "LoadState", "--value", f"{name}.scope"],
-            timeout=_proc.TIMEOUTS["probe"],
-        )
-    except (OSError, _proc.SubprocessError):
-        return False
-    return out.ran and out.returncode == 0 and out.stdout.strip() not in ("", "not-found")
 
 
 @dataclass(frozen=True)
