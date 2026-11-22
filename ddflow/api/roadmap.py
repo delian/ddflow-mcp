@@ -30,19 +30,10 @@ from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = (
-    "lint",
-    "check",
-    "run",
-    "plan",
-    "apply",
-    "rollback",
-    "list",
-    "prepare",
-    "full",
-    "collect",
-    "stop",
-)
+READ_OPS = ("lint", "check", "list")
+ACT_OPS = ("run", "plan", "apply", "rollback")
+AGENT_OPS = ("prepare", "full", "collect", "stop")
+OPS = (*READ_OPS[:2], *ACT_OPS, READ_OPS[2], *AGENT_OPS)
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:

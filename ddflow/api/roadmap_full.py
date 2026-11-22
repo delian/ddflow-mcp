@@ -41,7 +41,7 @@ PASS = "roadmap_full_review"
 
 def _manifest(root: Path) -> dict[str, Any] | str:
     try:
-        return json.loads((root / "manifest.json").read_text("utf-8"))
+        return json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return f"{root} holds no readable manifest.json ({type(exc).__name__}): prepare a run first"
 
@@ -148,7 +148,7 @@ def stop(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         )
     fsio.atomic_write(root / RUN.STOP, f"stopped by {agent or 'a person'}\n")
     try:
-        running = json.loads((root / RUN.DISPATCH).read_text("utf-8")).get("launched", [])
+        running = json.loads((root / RUN.DISPATCH).read_text(encoding="utf-8")).get("launched", [])
     except (OSError, ValueError):
         running = []
     return O.Outcome(
@@ -191,6 +191,24 @@ def _read_slices(
     return findings, reports, sizes
 
 
+def _tail(data: dict[str, Any], missing: list[str], dry: bool) -> str:
+    if data["recorded"]:
+        return "the pass is recorded"
+    if missing:
+        return (
+            f"{len(missing)} slice(s) have not answered ({', '.join(missing[:6])}): the pass stays due; "
+            "collect again later, or `--yes` to record it anyway"
+        )
+    return "nothing recorded (dry run)" if dry else "nothing recorded"
+
+
+def _record(log, run: str, reports, missing, filed, problems, findings) -> None:
+    ev = {"run": run, "slices": len(reports), "missing": missing, "proposals_filed": filed,
+          "problems": len(problems), "findings": findings}  # fmt: skip
+    text = f"collected {run}: {len(filed)} proposal(s) filed"
+    log.append("cadence.ran", PASS, {"result": text, "evidence": ev})
+
+
 def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     log, cfg, st = _load(repo, agent)
     run = str(args.get("id") or "")
@@ -200,51 +218,31 @@ def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
             "collect needs a run id (`ddflow roadmap review full` prints it)",
             action="collect",
         )
-    root = RP._run_dir(repo, cfg, run)
-    man = _manifest(root)
+    man = _manifest(RP._run_dir(repo, cfg, run))
     if isinstance(man, str):
         return O.refused(KIND, man, action="collect")
     if any(r["run"] == run for r in RN.runs(st) if r["subject"] == RN.FULL):
         return O.nothing(KIND, f"run {run} was already collected", action="collect", run=run)
-    findings, reports, sizes = _read_slices(root, man, cfg)
-    snap = S.snapshot(st)
-    rep = RA.check_findings(cfg, st, snap, findings)
-    props = [f for f in rep.accepted if f["class"] == C.CLS_PROPOSAL]
-    new, known = RA._partition(st, props)
+    findings, reports, sizes = _read_slices(RP._run_dir(repo, cfg, run), man, cfg)
+    rep = RA.check_findings(cfg, st, S.snapshot(st), findings)
+    new, known = RA._partition(st, [f for f in rep.accepted if f["class"] == C.CLS_PROPOSAL])
     dry = bool(args.get("dry_run"))
     filed = [] if dry else RA._file_proposals(repo, new, agent)
     problems = [{**p.as_dict(), "slice": RUN.slice_of(p.index, sizes)} for p in rep.problems]
     missing = [r["slice"] for r in reports if r["state"] != "read"]
-    complete = not missing or bool(args.get("yes"))
     data = {
         "action": "collect", "run": run, "slices": reports, "missing": missing, "problems": problems,
-        "by_code": dict(sorted(rep.as_dict()["by_code"].items())), "proposals": [
-            {"key": f["key"], "kind": f["kind"], "ids": f["ids"], "detail": f["detail"]} for f in new],
-        "proposals_filed": filed, "proposals_known": len(known) + len(rep.dropped), "dry_run": dry,
-        "recorded": False,
+        "by_code": dict(sorted(rep.as_dict()["by_code"].items())), "dry_run": dry, "recorded": False,
+        "proposals": [{"key": f["key"], "kind": f["kind"], "ids": f["ids"], "detail": f["detail"]} for f in new],
+        "proposals_filed": filed, "proposals_known": len(known) + len(rep.dropped),
     }  # fmt: skip
-    if complete and not dry:
-        ev = {"run": run, "slices": len(reports), "missing": missing, "proposals_filed": filed,
-              "problems": len(problems), "findings": len(findings)}  # fmt: skip
-        log.append(
-            "cadence.ran",
-            PASS,
-            {"result": f"collected {run}: {len(filed)} proposal(s) filed", "evidence": ev},
-        )
+    if (not missing or bool(args.get("yes"))) and not dry:
+        _record(log, run, reports, missing, filed, problems, len(findings))
         data["recorded"] = True
-    tail = (
-        "the pass is recorded"
-        if data["recorded"]
-        else (
-            f"{len(missing)} slice(s) have not answered ({', '.join(missing[:6])}): the pass stays due; "
-            "collect again later, or `--yes` to record it anyway"
-            if missing
-            else "nothing recorded (dry run)"
-        )
-    )
+    shown = len(new) if dry else len(filed)
     return O.Outcome(
         kind=KIND, data=data, exit=O.OK,
         reason=f"run {run}: {sum(r['findings'] for r in reports)} finding(s) read, {len(rep.accepted)} accepted, "
-        f"{len(problems)} refused by the check, {len(filed) if not dry else len(new)} "
-        f"proposal(s) {'would be ' if dry else ''}filed ({len(known) + len(rep.dropped)} already known); {tail}",
+        f"{len(problems)} refused by the check, {shown} proposal(s) {'would be ' if dry else ''}filed "
+        f"({data['proposals_known']} already known); {_tail(data, missing, dry)}",
     )  # fmt: skip
