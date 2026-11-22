@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/lanes_log.py:MIN_TOKENS" = 'the floor of the [lane_io] max_tokens knob itself (its check refuses less): a per-call size cap below it cannot hold the header and the fence, so it is refused; not a separate workload setting'

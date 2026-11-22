@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "sync.notify"
+new = '"relevant"'
+why = "Whether an agent is told that its base branch moved (off, relevant: when its own files are touched, all: any code change); shown once per change of the base tip."
+impact = "additive"
