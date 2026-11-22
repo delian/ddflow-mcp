@@ -28,10 +28,9 @@ from .claim import _in_leased_tree, _new_report_count, _tree_of
 
 
 def _owner_fenced(log, cfg, st) -> str:
-    """A stale control session may not keep the lane alive: the fence's refusal ('' to go on)."""
-    events = events_of(st) or log.read_all()
-    why = OW.fenced(events, cfg, log.agent_id, OW.current_instance(cfg))
-    return why if OW.fence_refuses(cfg) else ""
+    """A stale control session may not keep the lane alive: the fence's refusal ('' to go on);
+    a lane with no owner yet gets this session as its first (`services.lanes.owner`)."""
+    return OW.heartbeat_check(log, cfg, events_of(st) or log.read_all(), log.agent_id)
 
 
 def heartbeat(

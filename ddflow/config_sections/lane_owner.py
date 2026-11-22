@@ -30,8 +30,8 @@ class LaneOwnerConfig:
     )
     fence: str = knob(
         "refuse",
-        doc="What a write by a stale owner does after its lane was adopted (`ddflow lanes adopt`): 'refuse' (default) refuses the lane's heartbeat and claim with the new owner and epoch named; 'warn' lets it through and says so; 'off' does not check. Only a control session that owned the lane at an older epoch is ever fenced, never a stranger.",
-        choices=("refuse", "warn", "off"),
+        doc="What a write by a stale owner does after its lane was adopted (`ddflow lanes adopt`): 'refuse' (default) refuses the lane's heartbeat and claim with the new owner and epoch named; 'off' does not check. Only a control session that owned the lane at an older epoch is ever fenced, never a stranger.",
+        choices=("refuse", "off"),
         strictest=("refuse", "a paused old owner cannot act after a takeover"),
     )
     sessions_dir: str = knob(

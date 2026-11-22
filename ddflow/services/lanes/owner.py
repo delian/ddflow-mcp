@@ -160,12 +160,18 @@ def _write(log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None) 
     return _owned(ev)
 
 
-def record_claim(log: Any, cfg: Config, lane: str, here: PO.Instance | None) -> Owned | None:
+def record_claim(
+    log: Any, cfg: Config, lane: str, here: PO.Instance | None, *, first_only: bool = False
+) -> Owned | None:
     """The owner record a claim by ``lane`` under ``here`` writes, or None (no known session,
-    the knob is off, or this instance already owns the lane)."""
+    the knob is off, or this instance already owns the lane). ``first_only`` (a heartbeat) writes
+    only for a lane that has no owner yet, so a lane claimed before owners were recorded gets
+    one at its next heartbeat and a heartbeat never takes an owned lane over."""
     if here is None or not lane or not cfg.lane_owner.record_on_claim:
         return None
     with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
+        if first_only and cur is not None:
+            return None
         return _write(log, lane, here, "claim", cur)
 
 
@@ -279,7 +285,7 @@ def _unowned(lane: str, items: list[str]) -> dict[str, Any]:
         "lane": PV.clean(lane),
         "class": "unowned",
         "decided": False,
-        "why": "no owner recorded (claimed before owners were recorded, or by a command under no known session)",
+        "why": "no owner on record",
         "epoch": 0,
         "session": "",
         "pid": 0,
@@ -425,7 +431,10 @@ def fenced(events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | 
     nothing."""
     if here is None or cfg.lane_owner.fence == "off":
         return ""
-    recs = history(events).get(lane)
+    return _stale(history(events).get(lane), lane, here)
+
+
+def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     if not recs:
         return ""
     cur = _last_of_top(recs)
@@ -439,6 +448,20 @@ def fenced(events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | 
         f"owned it at epoch {old[-1].epoch}; session {PV.clean(cur.session) or '?'} owns it now at "
         f"epoch {cur.epoch}. Stop writing as {PV.clean(lane)}: the lane is no longer yours"
     )
+
+
+def heartbeat_check(log: Any, cfg: Config, events: Sequence[Event], lane: str) -> str:
+    """What a lane's heartbeat does about owners: the fence's refusal text ('' to go on), and for
+    a lane that has no owner yet, record this session as its first (epoch 1). One pass over the
+    log's owner records."""
+    here = current_instance(cfg)
+    if here is None:
+        return ""
+    recs = history(events).get(lane)
+    if not recs:
+        record_claim(log, cfg, lane, here, first_only=True)
+        return ""
+    return _stale(recs, lane, here) if fence_refuses(cfg) else ""
 
 
 def fence_refuses(cfg: Config) -> bool:

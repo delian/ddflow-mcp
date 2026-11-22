@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "lane_owner.fence"
 new = '"refuse"'
-why = "What a stale owner's heartbeat or claim does after its lane was adopted: refuse (default), warn or off."
+why = "What a stale owner's heartbeat or claim does after its lane was adopted: refuse (default) or off."
 impact = "additive"

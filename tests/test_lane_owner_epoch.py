@@ -199,6 +199,20 @@ def test_the_same_session_resumed_is_not_fenced_by_its_own_older_record(log, cfg
     assert OW.fenced(log.read_all(), cfg, LANE, old) == ""
 
 
+def test_a_heartbeat_gives_an_unowned_lane_its_first_owner_and_never_takes_an_owned_one(
+    log, cfg, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("CLAUDE_PID", str(os.getpid()))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-hb")
+    cfg.lane_owner.sessions_dir = str(tmp_path / "none")
+    assert OW.heartbeat_check(log, cfg, log.read_all(), LANE) == ""
+    owned = OW.latest(log.read_all())[LANE]
+    assert (owned.epoch, owned.session) == (1, "s-hb")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-other")
+    assert OW.heartbeat_check(log, cfg, log.read_all(), LANE) == ""  # not stale: never an owner
+    assert OW.latest(log.read_all())[LANE].session == "s-hb"  # and not taken over
+
+
 def test_fencing_can_be_turned_off(log, cfg):
     old = replace(_me(), session="s-old", boot_id="boot-before-the-restart")
     OW.record_claim(log, cfg, LANE, old)

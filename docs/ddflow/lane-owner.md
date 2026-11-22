@@ -53,7 +53,7 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
 ## Fencing
 
 A write by a control session that owned the lane at an older epoch is refused once another
-session owns it (`[lane_owner] fence`: `refuse`, the default, `warn` or `off`): the lane's
+session owns it (`[lane_owner] fence`: `refuse`, the default, or `off`): the lane's
 `heartbeat` and `claim` say which session and epoch own it now. The old owner may come back from
 a pause (the Kleppmann case) and must not keep acting as the lane. A stranger that never owned the
 lane is not fenced, and a session that owns it by id is not fenced by its own older record.
@@ -61,6 +61,6 @@ lane is not fenced, and a session that owns it by id is not fenced by its own ol
 ## Configure it
 
 Four ways, one declaration: the `[lane_owner]` keys in a config file (`record_on_claim`, `ttl_s`,
-`fence`, `sessions_dir`), `ddflow config lane_owner.fence warn`, the MCP view above, and a prompt
+`fence`, `sessions_dir`), `ddflow config lane_owner.fence off`, the MCP view above, and a prompt
 such as "show me which lanes lost their control session and take over the orphans". See
 `ddflow config --explain lane_owner`.
