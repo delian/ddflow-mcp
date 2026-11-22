@@ -512,8 +512,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=6def8fd7cf45 -->
-<details><summary>All 118 commands</summary>
+<!-- ddflow:begin README/commands sha=5d85f46dea26 -->
+<details><summary>All 119 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -635,6 +635,7 @@ needs a line written by hand here.
 | `ddflow verify-filed` | check what a report says was filed: ids or a manifest (kind, phase, needs, tags) against the state; OK… |
 | `ddflow watch` | wait for a job, a file line, a process or a gate, renewing your leases; exit 2 = not yet (resume with the… |
 | `ddflow waves` | print the dependency waves; --stamp writes the derived wave:N tags, --check exits 1 when they are stale |
+| `ddflow work` | see `ddflow work --help` |
 
 </details>
 <!-- ddflow:end README/commands -->
