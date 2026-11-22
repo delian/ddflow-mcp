@@ -58,11 +58,15 @@ def _list_text(out, d) -> str:
     return "\n".join(lines)
 
 
+def _prepare_text(out, d) -> str:
+    rows = [f"  {x['domain']}  {x['kind']}: {x['records']} record(s)" for x in d["domains"]]
+    return "\n".join([out.reason, *rows])
+
+
 def _text(out, a) -> str:
     d = out.data
     if d.get("action") == "prepare" and "domains" in d:
-        rows = [f"  {x['domain']}  {x['kind']}: {x['records']} record(s)" for x in d["domains"]]
-        return "\n".join([out.reason, *rows])
+        return _prepare_text(out, d)
     if d.get("action") in ("run", "apply", "rollback"):
         return _run_text(out, d)
     if d.get("action") == "list":
