@@ -284,6 +284,12 @@ suspicion. A completion that FAILS goes back with `ddflow verify <id> --reopen`;
 still open but whose work landed is named by `ddflow verify <id>`. `ddflow help verify` has the
 rest.
 
+**Record every lane launch** (RS-lane-directive-record). A restart kills harness subagents and wipes
+scratch files: right after launching a lane, `ddflow lanes directive <lane> --item ID --text-file <prompt>`
+(`--agent-id` the harness agent id, `--brief-path` its brief) keeps the prompt in the log, and
+`ddflow handoff` RESUME prints it with the command that resumes the lane under the same identity.
+Keep briefs under `.ddflow/local/work/`, not `/tmp`.
+
 **Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
 filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
 back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks
