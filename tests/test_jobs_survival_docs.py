@@ -13,10 +13,13 @@ from ddflow.services import jobs as J
 
 ROOT = Path(__file__).resolve().parents[1]
 WRONG = "restarted remote-control service"
-#: Any wording of the claim: survive/outlive ... restart(ed) ... remote-control (or the hosting service).
+#: Any wording of the claim, in either word order ("survives a service restart", "survives a restart
+#: of the remote-control service"): survive/outlive and restart within one sentence.
 CLAIM = re.compile(
-    r"(surviv|outliv)\w*[^.\n]{0,80}restart\w*[^.\n]{0,40}(remote-control|service)", re.I
+    r"(surviv|outliv)\w*[^.\n]{0,100}restart|restart\w*[^.\n]{0,100}(surviv|outliv)", re.I
 )
+#: A sentence that states the limit (the scope, or what does NOT survive) is not the claim.
+LIMIT = re.compile(r"scope|\bNOT\b|\bnot\b|\bnor\b|\bdies\b|\bkilled\b")
 
 
 def _text(rel: str) -> str:
@@ -26,13 +29,8 @@ def _text(rel: str) -> str:
 def test_the_jobs_module_does_not_claim_a_setsid_job_survives_a_service_restart():
     doc = " ".join((J.__doc__ or "").split())
     assert "exactly the event (a restarted remote-control service)" not in doc
-    # the fixed docstring states the limit: any "survive ... restart ... service" sentence is
-    # about the scope, and is paired with the cgroup statement checked below
-    assert not [
-        m.group(0)
-        for m in CLAIM.finditer(doc.replace("NOT the cgroup", ""))
-        if "scope" not in doc[max(0, m.start() - 200) : m.end() + 200]
-    ], doc
+    for m in CLAIM.finditer(doc):
+        assert LIMIT.search(doc[max(0, m.start() - 200) : m.end() + 200]), m.group(0)
     assert "cgroup" in doc and "NOT the cgroup" in doc
     assert "user manager" in doc
 
@@ -52,7 +50,7 @@ def test_no_user_facing_text_says_a_job_outlives_a_restarted_service():
         assert WRONG not in text, rel
         for m in CLAIM.finditer(text):
             window = text[max(0, m.start() - 200) : m.end() + 200]
-            assert "scope" in window or "NOT" in window, (rel, m.group(0))
+            assert LIMIT.search(window), (rel, m.group(0))
 
 
 def test_the_guide_says_what_survives_what():
