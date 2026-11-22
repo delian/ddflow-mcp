@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import clock as CK
 from ...core import provenance as PV
@@ -126,7 +127,10 @@ def current_instance(cfg: Config) -> PO.Instance | None:
     """The control session this command runs under; None when it runs under none."""
     own = cfg.lane_owner.sessions_dir
     return PO.current(
-        (own,) if own else HR.session_dirs(), HR.session_pid_vars(), HR.session_env_vars()
+        (own,) if own else HR.session_dirs(),
+        HR.session_pid_vars(),
+        HR.session_env_vars(),
+        ENV.snapshot(),
     )
 
 

@@ -13,11 +13,12 @@ Everything here is read-only and never raises.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..adapters import proc as P
+from . import hostinfo
 from .harness_identity import _stat
 
 _BOOT_ID = "/proc/sys/kernel/random/boot_id"
@@ -56,7 +57,7 @@ def pid_namespace() -> str:
 
 
 def hostname() -> str:
-    return os.uname().nodename
+    return hostinfo.hostname()
 
 
 def proc_start(pid: int) -> str:
@@ -106,7 +107,7 @@ def current(
     sessions_dirs: Sequence[str],
     pid_vars: Sequence[str],
     session_vars: Sequence[str],
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str],
 ) -> Instance | None:
     """The control session this process runs under, or None when there is none to name.
 
@@ -116,10 +117,10 @@ def current(
     believed only when that pid is one of our ancestors or its session file confirms the
     session id and start time (an inherited variable outlives its process, and a re-used pid is
     somebody else). Never raises."""
-    env = os.environ if environ is None else environ
+    env = environ
     roots = [Path(d).expanduser() for d in sessions_dirs if d]
     ancestors: set[int] = set()
-    pid = os.getpid()
+    pid = P.current_pid()
     for _ in range(64):  # a process tree is never deeper in practice
         if pid <= 1:
             break

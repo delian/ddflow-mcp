@@ -6,9 +6,9 @@ owner is decidably gone; it starts and stops no process. The rules are `services
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..services.lanes import owner as OW
 from ..services.lanes.safe import safe
@@ -39,7 +39,7 @@ def _live_lease(st, cfg, lane: str, now: float) -> bool:
 def lanes_owners(repo: Path, *, agent: str = "", show_all: bool = False) -> O.Outcome:
     """`view=owners`: mine, peers, orphans and unowned lanes."""
     log, cfg, st = _load(repo, agent)
-    now = time.time()
+    now = CLOCK.wall()
     data = OW.view(log.read_all(), st, cfg, now, OW.current_instance(cfg), show_all=show_all)
     base = _shape(view="owners", now=now, owners=data)
     base["text"] = OW.render(data)
@@ -54,7 +54,7 @@ def lanes_adopt(repo: Path, lane: str, *, epoch: int | None = None, agent: str =
     if not lane.strip():
         return O.failed(kind, "a lane name is required: `ddflow lanes adopt <lane> [--epoch N]`")
     log, cfg, st = _load(repo, agent)
-    now = time.time()
+    now = CLOCK.wall()
     got = OW.adopt(
         log,
         cfg,
