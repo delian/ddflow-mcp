@@ -15,12 +15,12 @@ from ..services.lanes.safe import safe
 from ._base import _load
 
 
-def _shape(**fields):
+def wire_shape(**fields):
     """Every field of the `lanes` wire shape, so these answers have the body the others do."""
     base = {
         "now": 0.0, "lanes": [], "gone": 0, "more": 0, "lane": "", "brief": "", "moves": [],
         "limit": {}, "text": "", "fleet": [], "fleet_total": 0, "resume": {}, "coordinator": {},
-        "ended": [], "owners": {}, "owner": {},
+        "ended": [], "owners": {}, "owner": {}, "log": {},
     }  # fmt: skip
     return {**base, **fields}
 
@@ -41,7 +41,7 @@ def lanes_owners(repo: Path, *, agent: str = "", show_all: bool = False) -> O.Ou
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     data = OW.view(log.read_all(), st, cfg, now, OW.current_instance(cfg), show_all=show_all)
-    base = _shape(view="owners", now=now, owners=data)
+    base = wire_shape(view="owners", now=now, owners=data)
     base["text"] = OW.render(data)
     if not data["rows"]:
         return O.nothing("lanes", "no lane has an owner on record or holds a lease", **base)
@@ -65,7 +65,7 @@ def lanes_adopt(repo: Path, lane: str, *, epoch: int | None = None, agent: str =
         holds_live_lease=_live_lease(st, cfg, lane, now),
         now=now,
     )
-    base = _shape(view="adopt", now=now, lane=lane)
+    base = wire_shape(view="adopt", now=now, lane=lane)
     if not got.ok:
         return O.refused(kind, got.why, **{**base, "text": got.why})
     o = got.owned

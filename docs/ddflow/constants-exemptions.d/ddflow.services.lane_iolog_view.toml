@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/lane_iolog_view.py:_HEAD_CHARS" = 'the display cut of the assignment inside the render, itself bounded by the [lane_io] max_tokens knob (a sixth of it at most); not a separate workload setting'
+"ddflow/services/lane_iolog_view.py:_FRAME_CHARS" = 'the display cut of one frame line inside the render, itself bounded by the [lane_io] max_tokens knob; the stored frame is cut by [lane_io] max_frame_chars'

@@ -2837,6 +2837,46 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      lane_io.enabled = True   [default]
+          Whether a lane that ddflow launches itself (the headless driver) keeps an
+          append-only, redacted log of the prompt it was given, each line of its
+          output and error stream, and its exit, under its durable work directory
+          (`.ddflow/local/work/<lane>/io.jsonl`). A restored or taking-over agent
+          reads it with `ddflow lanes log <lane>`. Off writes nothing. Harness
+          subagents that ddflow does not launch are not covered: their transcripts are
+          the transcript reader's.
+      lane_io.max_bytes = 4194304   [default]
+          Bytes at which a lane's active log file is closed and a new one started
+          (rotation). With `max_segments` it bounds one lane's log to about `max_bytes
+          * max_segments`. 0 refuses to keep a log.
+      lane_io.max_segments = 4   [default]
+          Files one lane's log keeps (the active one and the rotated ones). Past it
+          the oldest is deleted and a visible `truncated` marker frame records how
+          many frames went; the hash chain goes on across the cut.
+      lane_io.max_frame_chars = 8192   [default]
+          Longest text one frame holds. A longer line is cut and the frame says so
+          (`cut`).
+      lane_io.retention_days = 30   [default]
+          Days a lane's log is kept after its last frame: when a lane starts, the log
+          files of other lanes older than this are deleted. 0 keeps them until the
+          work directory is removed.
+      lane_io.read_max_bytes = 8388608   [default]
+          Most bytes of one log file a read looks at: `ddflow lanes log` reads a
+          file's tail up to it, and `--verify` stops at a file bigger than it and says
+          so.
+      lane_io.anchor_interval_s = 900   [default]
+          Seconds between the notes (`session.note`, source `lane-io-anchor`) that
+          record the head of a running lane's log (its last sequence number and hash)
+          in the committed event log, written while frames arrive, so a log whose tail
+          was cut off after a crash or restart is caught by `ddflow lanes log
+          --check`. One more is written when the lane ends. 0 writes only the one at
+          the end. Each note is an event in the committed log: a long interval writes
+          fewer.
+      lane_io.tail = 40   [default]
+          Frames `ddflow lanes log <lane>` shows when no `--tail` is given.
+      lane_io.max_tokens = 1500   [default]
+          Most tokens (an estimate) `ddflow lanes log` renders for one answer; older
+          frames are left out and counted. The raw file stays on disk for a grep.
       lane_owner.record_on_claim = True   [default]
           Whether `ddflow claim` records the control session that makes the claim as
           the lane's owner (a `lane.owned` event: session id, boot id, pid and process
@@ -6067,6 +6107,26 @@
       swarm.remote_detail_chars = 200   [default]
           Longest one line of remote stderr a report keeps before the cut: enough to
           ask nicely.
+      sync.notify = 'relevant'   [default]
+          Whether an agent is told that its base branch moved (default `relevant`):
+          `off` says nothing; `relevant` says so when at least `relevant_commits` of
+          the new commits touch the item's files, its pin files or the files its own
+          diff changed, or when a rulebook changed on the base; `all` says so whenever
+          the base gained a commit that touches code (not only
+          `[worktree].behind_ignore_globs` paths). The line is `main moved: 14
+          commits, 3 touch your files (a.py, b.py +1); run ddflow sync`, shown on the
+          heartbeat reply, `ddflow brief`, `gate status` and, through the prompt hook,
+          in the agent's context, ONCE per change of the base's tip (never on every
+          call). It informs; it never refuses (blocking is the claim and merge side).
+          An unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (says nothing and writes nothing);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      sync.relevant_commits = 1   [default]
+          How many of the new base commits must touch the item's files before `notify
+          = relevant` speaks (default 1). A higher number keeps a busy base from
+          interrupting for a single touch; 0 speaks for any code change, like `all`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as

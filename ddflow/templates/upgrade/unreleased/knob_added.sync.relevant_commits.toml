@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "sync.relevant_commits"
+new = '1'
+why = "How many new base commits must touch the item files before the relevant notice speaks."
+impact = "additive"
