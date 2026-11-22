@@ -48,6 +48,9 @@ class Evidence:
     model_is_reviewer: bool = False
     #: Which tests a `ci run` took (`ci_scope.Plan.evidence`): recorded as `ci_scope`.
     ci_scope: dict[str, Any] | None = None
+    #: What a `ci run` tested and where it started (CL-run-events): base_sha, tested_sha, tree,
+    #: scope. Recorded as `ci_run`; set only by the tool that ran, never by a flag.
+    ci_run: dict[str, Any] | None = None
     #: Seconds the run queued for the host suite lock (B1d51fb9da1): recorded as `waited_s`.
     waited_s: float | None = None
     #: Seconds the run's own command took (set by `ci run`; absent when the caller did not run
@@ -362,6 +365,8 @@ def _evidence_fields(
         ev["model"] = evidence.model
     if evidence.ci_scope:
         ev["ci_scope"] = evidence.ci_scope
+    if evidence.ci_run:
+        ev["ci_run"] = evidence.ci_run
     if evidence.waited_s is not None:
         ev["waited_s"] = evidence.waited_s
     if evidence.elapsed_s is not None:

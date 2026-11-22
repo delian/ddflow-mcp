@@ -59,6 +59,11 @@ class Result:
     #: seconds the check command itself ran (the processes that decided the verdict, summed
     #: across its stages); None when the run never reached a command (B28537b615d)
     elapsed_s: float | None = None
+    #: What the run tested and where it started (CL-run-events): ``base_sha`` (the commit the
+    #: base pointed at when the run began), ``tested_sha`` and ``tree`` (the commit and tree
+    #: of the scratch merge the checks ran in) and ``scope`` (full | selected | command). Empty
+    #: for a run that never reached a tree; absent keys are not guessed.
+    run: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -84,6 +89,7 @@ class Result:
             "output_tail": self.output_tail,
             **self._wait_data(),
             **({"scope": self.scope} if self.scope else {}),
+            **({"run": self.run} if self.run else {}),
             **self.failures,
             **({"failure_text": failure_text(self.failures)} if self.failures else {}),
         }
