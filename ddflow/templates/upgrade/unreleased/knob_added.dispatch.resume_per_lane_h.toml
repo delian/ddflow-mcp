@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.resume_per_lane_h"
+new = '2'
+why = "Most times one lane is resumed unattended per hour."
+impact = "additive"

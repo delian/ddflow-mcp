@@ -77,3 +77,13 @@ control session became a lane's owner at an epoch. Payload: `lane`, `epoch`, `vi
 `heartbeat` or `adopt`), `session`, `boot_id`, `pidns`, `host`, `pid`, `start` (the owner's process life),
 `prev_epoch` and `prev_session`. Written by `ddflow claim` and `ddflow lanes adopt`; read by
 `ddflow lanes owners` and the stale-owner fence. See `lane-owner.md`.
+
+## Lane resume decisions
+
+`lane.resume` (same file, fold in `core/handlers/lane.py`, writers `services/resume_plan_act.py`): a
+control session's decision about resuming a lane at session start. Payload: `lane`, `item`,
+`class` (`RESTARTED_BOOT`, `DEAD_OWNER_ORPHAN`, `LEASE_EXPIRING`, `FINISHED_UNMERGED`,
+`DIRTY_TREE`), `epoch` (the owner epoch it saw), `mode` (`[recovery] session_start`), `outcome`
+(`proposed`, `started` or `skipped`), `reason` and `session`. `started` means `auto` adopted the lane
+(`lane.owned` via `adopt` follows); an identical decision of the last hour is not written again.
+Read by the per-lane hourly cap (`[dispatch] resume_per_lane_h`) and the plan. See `resume-lanes.md`.
