@@ -203,3 +203,20 @@ def test_the_knobs_are_declared_with_their_defaults_and_refuse_a_negative_count(
     assert DECLARED["sync.relevant_commits"].check(-1) and not DECLARED[
         "sync.relevant_commits"
     ].check(3)
+
+
+def test_two_processes_each_keep_their_own_entry_in_the_shared_state(tree, tmp_path):
+    """Review finding: a read-modify-write of the shared file lost a concurrent entry, which told
+    the same news twice. Entries are merged UNDER a lock, only the caller's key changes."""
+    import threading
+
+    keys = [f"hook:/tree/{i}" for i in range(12)]
+    threads = [
+        threading.Thread(target=N._remember, args=(tree, k, f"tip{i}")) for i, k in enumerate(keys)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    saved = N._load(tree)
+    assert saved == {k: f"tip{i}" for i, k in enumerate(keys)}

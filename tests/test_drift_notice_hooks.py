@@ -112,3 +112,20 @@ def test_gate_status_carries_the_line_once_as_a_note(repo):
     assert code == 0 and "NOTE: main moved:" in text, (text, err)
     code, again, _ = run_cli(repo, "gate", "status", "T")
     assert code == 0 and "main moved" not in again
+
+
+def test_the_real_prompt_hook_path_says_the_base_moved_for_the_tree_the_agent_works_in(
+    repo, monkeypatch
+):
+    """Review finding (refuted by this): `for_tree` is called the way the handler calls it, with no
+    stub: the line reaches the hook's context."""
+    _claimed(repo)
+    _base_moves(repo, "mine/a.py")
+    wt = next((repo / ".ddflow" / "worktrees").iterdir())
+    monkeypatch.setattr(H.N, "for_hook", lambda *a, **k: "")
+    monkeypatch.setattr(H, "_prompt_core", lambda *a: SimpleNamespace(data={"result": "recorded"}))
+    plan = SimpleNamespace(inject=("prompt",))
+    p = SimpleNamespace(prompt="hi", session_id="", model="", raw={}, source="", cwd=str(wt))
+    first = H._on_prompt(repo, "me", p, plan).context
+    assert first.startswith("main moved:") and "run ddflow sync" in first
+    assert H._on_prompt(repo, "me", p, plan).context == ""  # once

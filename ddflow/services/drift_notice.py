@@ -17,9 +17,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
 
-from ..adapters.fsio import atomic_write
+from ..adapters.fsio import LockTimeout, atomic_write, file_lock
 from ..config import Config
 from ..core.globs import inside
 from . import changes as CH
@@ -31,6 +30,8 @@ from .pins import pin_files
 SURFACES = ("heartbeat", "brief", "gate_status", "hook")
 #: How many of the relevant files the line names before "+N".
 NAMED = 3
+#: Seconds to wait for the state lock before saying nothing (a notice is optional).
+LOCK_WAIT_S = 2.0
 _SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
 
 
@@ -129,10 +130,9 @@ def line(
         )
         said, remember = decide(text, tip, told) if once else (text, False)
         if remember:
-            state[_key(surface, tree)] = tip
             try:
-                _save(repo, state)
-            except OSError:
+                _remember(repo, _key(surface, tree), tip)
+            except (OSError, LockTimeout):
                 return ""  # a notice that cannot be remembered would repeat on every call
         return said
     except _SOFT:
@@ -159,7 +159,13 @@ def _measure(
     )  # fmt: skip
 
 
-def _save(repo: Path, state: dict[str, Any]) -> None:
+def _remember(repo: Path, key: str, tip: str) -> None:
+    """Record ``tip`` as told for ``key``. The state file is shared by every hook and command of
+    the repository: it is re-read UNDER a lock and only ``key`` is changed, so two processes
+    cannot lose each other's entry (a lost entry would tell the same news twice)."""
     p = state_path(repo)
     p.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(p, json.dumps(state, sort_keys=True), fsync=False)
+    with file_lock(p.with_suffix(".lock"), LOCK_WAIT_S):
+        state = _load(repo)
+        state[key] = tip
+        atomic_write(p, json.dumps(state, sort_keys=True), fsync=False)
