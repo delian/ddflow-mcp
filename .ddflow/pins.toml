@@ -37,9 +37,9 @@ env = { U1_PIN_RECORD = "1", DDFLOW_UPDATE_GOLDEN = "1" }
 
 [[pin]]
 name = "readme-knobs"
-files = ["README.md"]
+files = ["docs/guide/configuration.md"]
 check = ["{python}", "-m", "pytest", "tests/test_readme_knob_table.py", "-q", "-p", "no:xdist", "-p", "no:cacheprovider"]
-regen = ["{python}", "-m", "ddflow.views.knob_table", "README.md", "--force"]
+regen = ["{python}", "-m", "ddflow.views.knob_table", "docs/guide/configuration.md", "--force"]
 
 [[pin]]
 name = "readme-toc"

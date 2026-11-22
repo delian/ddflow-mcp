@@ -24,11 +24,12 @@ from ..services.roadmap_review import check as K
 from ..services.roadmap_review import lint as L
 from ..services.roadmap_review import snapshot as S
 from . import roadmap_apply as RA
+from . import roadmap_prepare as RP
 from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = ("lint", "check", "run", "plan", "apply", "rollback", "list")
+OPS = ("lint", "check", "run", "plan", "apply", "rollback", "list", "prepare")
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -48,6 +49,8 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         return O.refused(KIND, f"limit must be 0 (all rows) or more, got {limit}")
     if op == "plan":  # what `run` would do, changing nothing: the dry run an agent can ask for
         op, args = "run", {**args, "dry_run": True}
+    if op == "prepare":
+        return RP.prepare(repo, args, agent)
     if op in ("run", "apply", "rollback", "list"):
         return {
             "run": RA.run,

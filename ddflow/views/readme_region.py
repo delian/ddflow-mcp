@@ -1,4 +1,4 @@
-"""A generated region of README.md: the marker grammar of D-doc-regions, once.
+"""A generated region of README.md or a guide: the marker grammar of D-doc-regions, once.
 
 `<!-- ddflow:begin <name> sha=<12 hex> -->` ... `<!-- ddflow:end <name> -->`, `sha` being the
 digest of the body between them as rendered. `knob_table` (README/knobs) and `readme_toc`

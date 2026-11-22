@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.domain_by"
+new = '"phase"'
+why = "How a roadmap review run splits the open work among its read-only reviewer agents (by phase, packed oldest first, or all tasks in chunks)."
+impact = "additive"

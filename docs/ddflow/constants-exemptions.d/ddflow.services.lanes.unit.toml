@@ -1,3 +1,2 @@
 [exempt]
-"ddflow/services/lanes/unit.py:_STEM_MAX" = "systemd caps a unit name at 255 characters including the .scope suffix; the owner/item part is cut so the whole name stays far under it (a protocol limit, not a tunable)"
 "ddflow/services/lanes/unit.py:RESUME_MAX" = "length cap of the resume hint written into a job log's one-line park record, so the line stays inside the reader's window; a bound on a hint's text, not a workload setting"
