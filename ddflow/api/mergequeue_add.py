@@ -16,6 +16,7 @@ from ..infra import worktree as W
 from ..services import lanerelease as LR
 from ..services import leases as L
 from ..services import mergequeue as MQ
+from ..services import mergequeue_events as QE
 from ._base import _load
 from .lifecycle.author import _author_model, _recorded_identity
 from .mergequeue_start import start_integrator
@@ -141,6 +142,8 @@ def queue_add(
     if isinstance(got, O.Outcome):
         return got
     entry, added, plan = got
+    if added:  # an item already in line entered nothing: no second event (CL-run-events)
+        QE.emit(log, "queue.enqueued", entry, released=entry.released)
     freed = {}
     if plan and entry.released:
         try:

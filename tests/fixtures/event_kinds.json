@@ -244,12 +244,16 @@
   },
   "ci.result": {
    "fields": {
+    "base_sha": ["str"],
     "checks": ["list"],
     "ok": ["bool"],
     "output_log": ["str"],
+    "scope": ["str"],
     "sha": ["str"],
     "stage": ["str"],
-    "status": ["str"]
+    "status": ["str"],
+    "tested_sha": ["str"],
+    "tree": ["str"]
    },
    "v": 1
   },
@@ -907,6 +911,47 @@
     "paths": ["list"],
     "result": ["str"],
     "why": ["str"]
+   },
+   "v": 1
+  },
+  "queue.enqueued": {
+   "fields": {
+    "agent": ["str"],
+    "item": ["str"],
+    "released": ["bool"],
+    "seq": ["int"]
+   },
+   "v": 1
+  },
+  "queue.finished": {
+   "fields": {
+    "agent": ["str"],
+    "item": ["str"],
+    "reason": ["str"],
+    "seq": ["int"],
+    "sha": ["str"],
+    "took_s": ["float", "int"]
+   },
+   "v": 1
+  },
+  "queue.parked": {
+   "fields": {
+    "agent": ["str"],
+    "item": ["str"],
+    "reason": ["str"],
+    "seq": ["int"],
+    "sha": ["str"],
+    "took_s": ["float", "int"]
+   },
+   "v": 1
+  },
+  "queue.started": {
+   "fields": {
+    "agent": ["str"],
+    "attempt": ["int"],
+    "item": ["str"],
+    "seq": ["int"],
+    "waited_s": ["float", "int"]
    },
    "v": 1
   },

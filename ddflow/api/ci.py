@@ -9,9 +9,13 @@ from ..core import outcome as O
 from ..services import ci as CI
 from ..services import leasekeep as LK
 from ..services.ci import outlog as OL
+from ..services.ci import owner as OW
 from ._base import _load
 from ._dedupe import Answer
 from .knowledge import bug_found
+
+#: The run record's keys `ci.result` carries (additive fields; old events have none).
+RUN_FIELDS = ("base_sha", "tested_sha", "tree", "scope")
 
 
 def _record(log, stage: str, res: CI.Result, subject: str = "ci", output_log: str = "") -> None:
@@ -25,6 +29,9 @@ def _record(log, stage: str, res: CI.Result, subject: str = "ci", output_log: st
             "sha": res.sha,
             "checks": [{"id": c.id, "ok": c.ok, "detail": c.detail[:300]} for c in res.checks],
             **({"output_log": output_log} if output_log else {}),
+            # What the run tested and where it started (CL-run-events); absent for a result
+            # that recorded no run (a hook's `ci record`), and for events older than the field.
+            **{k: v for k, v in res.run.items() if k in RUN_FIELDS},
         },
     )
 
@@ -38,10 +45,12 @@ def lease_tick(log, cfg, st, item: str) -> tuple[Callable[[], None], float] | No
 
 
 def file_failures(
-    repo: Path, res: CI.Result, *, stage: str, agent: str = ""
+    repo: Path, res: CI.Result, *, stage: str, agent: str = "", owner: tuple[str, str] = ("", "")
 ) -> tuple[list[str], dict[str, str]]:
     """A bug and its fix task per failing check, once while the bug is open (the dedupe key
-    is the check id: Bci-<check>). Returns the bug ids this call filed, and the fix task of each that got one."""
+    is the check id: Bci-<check>). Returns the bug ids this call filed, and the fix task of each that got one.
+    ``owner`` is ``(item, landed sha)``: the item whose landing broke the base, carried by each bug
+    with a bounded tail of the failing check (CL-run-events)."""
     _log, cfg, st = _load(repo, agent)
     filed: list[str] = []
     fixes: dict[str, str] = {}
@@ -64,12 +73,20 @@ def file_failures(
             severity="high",
             answer=Answer(relation="new"),
             agent=agent,
+            item=owner[0],
+            evidence=_owner_evidence(owner, c),
         )
         if out.ok:
             filed.append(bid)
             if out.data.get("fix_task"):
                 fixes[bid] = out.data["fix_task"]
     return filed, fixes
+
+
+def _owner_evidence(owner: tuple[str, str], check: CI.Check) -> str:
+    """What the filed bug keeps of who broke main and how: the landing and a bounded tail."""
+    who = f"landed as {owner[1][:12]} by {owner[0]}; " if owner[0] else ""
+    return f"{who}failing check {check.id!r}: {OW.tail(check.detail)}"
 
 
 def check_after_merge(
@@ -102,8 +119,13 @@ def check_after_merge(
         else ""
     )
     _record(log, "merge", res, item or "ci", kept)
+    owner = OW.owner_of(repo, log.read_all(), sha) if res.status == "failed" else ("", "")
+    if not owner[0] and item in st.items:  # the caller says whose merge this is
+        owner = (item, sha)
     filed, fixes = (
-        ([], {}) if res.status != "failed" else file_failures(repo, res, stage="merge", agent=agent)
+        ([], {})
+        if res.status != "failed"
+        else file_failures(repo, res, stage="merge", agent=agent, owner=owner)
     )
     return {
         "status": res.status,

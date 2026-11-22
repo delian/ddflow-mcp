@@ -12,8 +12,8 @@ from ..render import emit_json
 
 
 def _print_markers(d: dict) -> None:
-    """The wait and the scope lines, for the ci gate that records them from the output."""
-    for line in (d.get("wait_line"), d.get("scope_line")):
+    """The wait, scope and run lines, for the ci gate that records them from the output."""
+    for line in (d.get("wait_line"), d.get("scope_line"), d.get("run_line")):
         if line:
             print(line)
 
