@@ -900,8 +900,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=034a03fd75a7 -->
-<details><summary>All 908 knobs across 86 sections</summary>
+<!-- ddflow:begin README/knobs sha=7fa4a55f9aef -->
+<details><summary>All 912 knobs across 86 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1175,6 +1175,10 @@ long default is left to `ddflow config --explain`.
 | `handoff_pack.preference_tag` | `"preference"` |  |
 | `handoff_pack.record_directives` | `true` |  |
 | `handoff_pack.max_directive_bytes` | `4000` |  |
+| `handoff_pack.transcript_fallback` | `true` |  |
+| `handoff_pack.transcript_dir` | `""` |  |
+| `handoff_pack.transcript_scan_max` | `300` |  |
+| `handoff_pack.transcript_first_bytes` | `65536` |  |
 | `harness.suspended` | `["glm"]` |  |
 | `health.mode` | `"propose"` | `off` \| `propose` \| `apply` |
 | `health.stall_s` | `3600` |  |
