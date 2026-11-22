@@ -21,6 +21,8 @@ GUARDS = (
     "tests/test_ci_always_guards.py",  # this file: deleting a flag must be caught too
     "tests/test_driver_copies_agree.py",  # B3acfabb8d4: a driver copy edited alone broke main
     "tests/test_wire_shape_rows_always.py",  # B733a792c10: a tool without its wire-shape row broke main
+    "tests/test_mcp_aliases.py",  # B733a792c10: a new tool without its golden alias row broke main
+    "tests/test_mcp_families.py",  # B733a792c10: same family table
     "tests/test_readme_split.py",  # B733a792c10: the front door's line limit (default always_tests glob)
 )
 
