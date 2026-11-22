@@ -1277,7 +1277,7 @@
          },
          "full": {
           "type": "boolean",
-          "description": "List every failing id."
+          "description": "Lift the output caps."
          },
          "limit": {
           "type": "integer",

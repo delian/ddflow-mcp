@@ -700,7 +700,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=46371b41ebea -->
+<!-- ddflow:begin README/tools sha=ddb6178129da -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -885,7 +885,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
 | Reading the queue | `ddflow_changes` | all | Records changed since you last looked. |
 | Reading the queue | `ddflow_handoff` | all | One screen a fresh lead session restarts the fleet from, derived from the log when asked (nothing is… |
-| Reading the queue | `ddflow_main` | all | State of the primary branch: green, red or unknown (exit 0, 1, 2), from the whole-suite records and the… |
+| Reading the queue | `ddflow_main` | all | Main: green, red or unknown. |
 | Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
 | Help | `ddflow_help` | core | What ddflow IS, what it can do, and what the workflow is. |

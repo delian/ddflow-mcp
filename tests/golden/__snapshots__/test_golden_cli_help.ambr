@@ -2130,7 +2130,7 @@
   options:
     -h, --help  show this help message and exit
     --file      File the bug of a red whole-suite record (once while it is open).
-    --full      List every failing id.
+    --full      All.
   
   '''
 # ---
