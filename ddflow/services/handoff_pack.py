@@ -23,6 +23,7 @@ import platform
 import re
 import shlex
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from ..adapters.proc import cpu_count
@@ -323,6 +324,7 @@ def build(
     schedules: Sequence[dict[str, Any]] = (),
     suites: Sequence[dict[str, Any]] = (),
     transcript_reader: Any = None,
+    repo: Path | None = None,
 ) -> dict[str, Any]:
     """The pack as a dict: only the sections ``[handoff_pack] sections`` names, each cut at
     ``max_rows``, free text fenced. ``partial`` names the rows each section left out."""
@@ -378,6 +380,7 @@ def build(
                 (h["lane"], directives.get(PV.clean(h["lane"]), {}).get("brief", ""))
                 for h in cv["holders"]
             ],
+            repo,
         )
         pack["risks"] = _risks(entries, cv, resume, want, tmp_only)
     return pack

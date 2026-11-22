@@ -5,6 +5,7 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PureWindowsPath
 
 from ._docs import declare, int_at_least, knob
 
@@ -13,7 +14,8 @@ def _inside_repository(v: object) -> str:
     if not isinstance(v, str) or not v.strip():
         return "a folder path relative to the repository"
     parts = v.replace("\\", "/").split("/")
-    if v.startswith(("/", "~")) or ".." in parts:
+    win = PureWindowsPath(v)
+    if v.startswith(("/", "~")) or ".." in parts or win.drive or win.root:
         return "a path inside the repository (no leading / or ~, no ..)"
     return ""
 

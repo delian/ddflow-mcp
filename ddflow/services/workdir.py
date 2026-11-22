@@ -14,8 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import islice
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..adapters import fsio
@@ -51,24 +50,27 @@ def root(repo: Path, cfg: Config) -> tuple[Path | None, str]:
     """(the work folder, reason): the folder ``[work] dir`` names under ``repo``, or why not."""
     raw = str(cfg.work.dir)
     parts = raw.replace("\\", "/").split("/")
-    if not raw.strip() or raw.startswith(("/", "~")) or ".." in parts:
+    win = PureWindowsPath(raw)
+    if not raw.strip() or raw.startswith(("/", "~")) or ".." in parts or win.drive or win.root:
         return None, f"[work] dir {raw!r} must be a path inside the repository"
     return Path(repo) / raw, ""
 
 
 def measure(path: Path, scan_max: int) -> Size:
-    """Bytes and files under ``path`` (symlinks not followed), counting at most ``scan_max`` files."""
-    total = files = 0
+    """Bytes and files under ``path`` (symlinks not followed). At most ``scan_max`` ENTRIES of any
+    kind (a file, a folder) are looked at, so a tree of folders cannot make the scan unbounded; when
+    more exist the answer says so (``truncated``) and counts what was seen."""
+    total = files = seen = 0
     cut = False
     try:
-        entries = path.rglob("*")
-        for p in islice(entries, scan_max + 1):
+        for p in path.rglob("*"):
+            if seen >= scan_max:
+                cut = True
+                break
+            seen += 1
             try:
                 if p.is_symlink() or not p.is_file():
                     continue
-                if files >= scan_max:
-                    cut = True
-                    break
                 files += 1
                 total += p.stat().st_size
             except OSError:
@@ -89,6 +91,8 @@ def ensure(repo: Path, cfg: Config, name: str) -> Result:
     if base is None:
         return _refuse(why)
     path = base / name
+    if path.is_symlink():
+        return _refuse(f"{path} is a symlink: a work directory is never followed out of {base}")
     existed = path.is_dir()
     cap = int(cfg.work.max_bytes)
     if existed:
@@ -165,9 +169,13 @@ def write_brief(repo: Path, cfg: Config, lane: str, text: str) -> Path | None:
     if not got.ok or got.path is None:
         return None
     data = text.encode("utf-8")
-    if got.bytes + len(data) > got.cap:
-        return None
     target = got.path / "brief.md"
+    try:
+        replaced = target.stat().st_size if target.is_file() and not target.is_symlink() else 0
+    except OSError:
+        replaced = 0
+    if got.bytes - replaced + len(data) > got.cap:  # a rewrite replaces the old brief
+        return None
     try:
         target.write_bytes(data)
         target.chmod(0o600)
@@ -183,24 +191,19 @@ def _under(path: Path, parent: Path) -> bool:
         return False
 
 
-def _in_work_dir(cfg: Config, path: Path) -> bool:
-    want = tuple(p for p in str(cfg.work.dir).replace("\\", "/").split("/") if p)
-    parts = path.parts
-    return bool(want) and any(
-        parts[i : i + len(want)] == want for i in range(len(parts) - len(want) + 1)
-    )
-
-
-def tmp_notes(cfg: Config, lanes: Iterable[tuple[str, str]]) -> list[str]:
+def tmp_notes(cfg: Config, lanes: Iterable[tuple[str, str]], repo: Path | None = None) -> list[str]:
     """One ``WORK_ONLY_IN_TMP`` line per running lane whose recorded brief path is under the
-    temporary directory (a restart wipes it) and not in the work folder, with the command that
-    makes the durable copy. ``lanes`` is (lane, recorded brief path)."""
+    temporary directory (a restart wipes it) and not in THIS repository's work folder (``repo``
+    given), with the command that makes the durable copy. ``lanes`` is (lane, recorded brief path)."""
     tmp = fsio.temp_root()
     roots = {tmp, tmp.resolve()}
+    work, _why = root(repo, cfg) if repo is not None else (None, "")
     out = []
     for lane, brief in lanes:
         p = Path(brief) if brief else None
-        if p is None or _in_work_dir(cfg, p) or not any(_under(p, r) for r in roots):
+        if p is None or not any(_under(p, r) for r in roots):
+            continue
+        if work is not None and (_under(p, work) or _under(p, work.resolve())):
             continue
         out.append(
             f"WORK_ONLY_IN_TMP: lane {lane}'s brief {brief} is under {tmp}, which a restart "

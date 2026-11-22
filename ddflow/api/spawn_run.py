@@ -116,11 +116,14 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
     """The lane's brief written to its durable work directory at launch (RS-durable-work-dir), so it
     survives a restart that wipes /tmp. Best effort: "" when the brief cannot be rendered or the
     directory is over its cap; the launch never fails on it."""
-    got = agent_brief(repo, item=item, for_agent=lane, note="", agent=caller)
-    if got.exit or not got.data.get("brief"):
+    try:
+        got = agent_brief(repo, item=item, for_agent=lane, note="", agent=caller)
+        if got.exit or not got.data.get("brief"):
+            return ""
+        _log, cfg, _st = _load(repo, caller)
+        written = WD.write_brief(repo, cfg, lane, got.data["brief"])
+    except OSError:  # a full or read-only disk must not leave a half-started launch
         return ""
-    _log, cfg, _st = _load(repo, caller)
-    written = WD.write_brief(repo, cfg, lane, got.data["brief"])
     return str(written) if written else ""
 
 

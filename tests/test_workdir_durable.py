@@ -120,7 +120,7 @@ def test_a_brief_under_tmp_of_a_running_lane_is_named(tmp_path):
 
 def test_a_brief_already_in_the_work_dir_is_not_flagged(tmp_path):
     inside = str(tmp_path / ".ddflow/local/work/lane-a/brief.md")
-    assert WD.tmp_notes(_cfg(), [("lane-a", inside)]) == []
+    assert WD.tmp_notes(_cfg(), [("lane-a", inside)], tmp_path) == []
 
 
 def _pack_with_directive(brief: str):
@@ -198,3 +198,55 @@ def test_the_lane_brief_says_where_outputs_go():
     lane = next(x for x in LN.build(g.events, st, cfg, T0 + 1901, plan) if x.name == "lane-gone")
     text = LN.lane_brief(lane, st, cfg)
     assert ".ddflow/local/work/lane-gone/" in text and "ddflow work path" in text
+
+
+def test_a_tmp_path_that_only_looks_like_the_work_dir_is_still_flagged(tmp_path):
+    cfg = _cfg(dir="work")
+    fake = str(fsio.temp_root()) + "/work/brief.md"  # under /tmp, with a 'work' component
+    got = WD.tmp_notes(cfg, [("lane-a", fake)], tmp_path / "repo")
+    assert len(got) == 1 and "lane-a" in got[0]
+
+
+def test_measuring_is_bounded_by_entries_so_folders_cannot_hide_a_big_file(tmp_path):
+    d = WD.ensure(tmp_path, _cfg(), "tree").path
+    for i in range(12):
+        (d / f"dir{i}").mkdir()
+    (d / "zzz.bin").write_bytes(b"x" * 4000)
+    size = WD.measure(d, scan_max=5)
+    assert size.truncated  # it stopped early and says so, rather than reporting a clean 0 bytes
+
+
+def test_a_symlinked_work_directory_is_refused(tmp_path):
+    base = tmp_path / ".ddflow" / "local" / "work"
+    base.mkdir(parents=True)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (base / "ln").symlink_to(outside)
+    got = WD.ensure(tmp_path, _cfg(), "ln")
+    assert not got.ok and "symlink" in got.reason
+
+
+def test_rewriting_a_brief_replaces_the_old_one_in_the_cap(tmp_path):
+    cfg = _cfg(max_bytes=100)
+    assert WD.write_brief(tmp_path, cfg, "lane-a", "a" * 90) is not None
+    assert WD.write_brief(tmp_path, cfg, "lane-a", "b" * 20) is not None  # 20 replaces 90
+
+
+def test_a_drive_or_rooted_work_dir_is_refused(tmp_path):
+    for bad in ("C:/temp", "C:\\temp", "\\work"):
+        assert not WD.ensure(tmp_path, _cfg(dir=bad), "x").ok, bad
+
+
+def test_a_launch_survives_a_failing_work_directory(repo, monkeypatch):
+    from conftest import run_cli
+
+    from ddflow.api import spawn_run as SR
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X", "--title", "X fixture", "--globs", "f.py")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(SR.WD, "write_brief", boom)
+    assert SR.launch_brief(repo, "X", "lane-z", "lead") == ""
