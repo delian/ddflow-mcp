@@ -22,6 +22,7 @@ from ...services import branchsync as BS
 from ...services import choices as CHO
 from ...services import claimguards as GD
 from ...services import leases as L
+from ...services.lanes import owner as OW
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
@@ -267,6 +268,13 @@ def _claim_by_approval(repo: Path, item: str, refused: O.Outcome, approval: str,
     return _claim_once(repo, item, note=why.strip(), force=True, **kw)
 
 
+def _owner_fenced(log, cfg, events) -> str:
+    """The refusal when this control session owned the claiming lane at an older epoch and has
+    been replaced (`services.lanes.owner.fenced`), else ''."""
+    why = OW.fenced(events, cfg, log.agent_id, OW.current_instance(cfg))
+    return why if OW.fence_refuses(cfg) else ""
+
+
 def _claim_once(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
@@ -314,6 +322,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     )
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
+    if why := _owner_fenced(log, cfg, events):  # a stale owner may not claim as the lane
+        return O.refused("item.claimed", why, id=item)
     broke: list = []
     lz = _acquire(
         repo,
@@ -334,6 +344,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return lz
 
     _leave_line(repo, log.agent_id, item)
+    OW.record_claim(log, cfg, log.agent_id, OW.current_instance(cfg))  # RS-owner-epoch
     bound = _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
     if isinstance(bound, O.Outcome):
         return bound

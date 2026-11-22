@@ -29,3 +29,10 @@ fields = { "cap" = ["float"], "lane" = ["str"], "reason" = ["str"], "source" = [
 text = ["reason"]
 lookup = { "lane" = "a lane (agent) id", "source" = "the enforcing component's name" }
 exempt = "a machine record of an unenforced cap: numbers, ids and the enforcer's own reason line"
+
+[[kind]]
+name = "lane.owned"
+doc = "A control session became a lane's owner, at an epoch: by claiming a lane it had no record for, or by adopting an orphan (compare-and-swap on the epoch)."
+fields = { "boot_id" = ["str"], "epoch" = ["int"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "prev_epoch" = ["int"], "prev_session" = ["str"], "session" = ["str"], "start" = ["str"], "via" = ["str"] }
+lookup = { "boot_id" = "the kernel boot id of the owner's machine", "host" = "a host name", "lane" = "a lane (agent) id compared with the ledger's", "pidns" = "a pid namespace id", "prev_session" = "the previous owner's harness session id", "session" = "the owner's harness session id", "start" = "the owner process's start time in clock ticks", "via" = "claim or adopt" }
+exempt = "a machine record of an owner: ids, a pid and an epoch, no authored text"

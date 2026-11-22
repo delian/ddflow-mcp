@@ -25,6 +25,15 @@ def _target(a) -> str:
     return a.get("lane") or ""
 
 
+def _owner(repo, a, agent):
+    """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
+    from ...api import lanes_owner as LO
+
+    if a.get("view") == "owners":
+        return LO.lanes_owners(repo, agent=agent, show_all=bool(a.get("all")))
+    return LO.lanes_adopt(repo, a.get("lane") or "", epoch=a.get("epoch"), agent=agent)
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("lanes",),
@@ -37,23 +46,28 @@ COMMANDS: tuple[Command, ...] = (
             "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
+            "view=owners: lanes by owning control session (mine, peers, orphans). view=adopt + lane + epoch: take an orphan (compare-and-swap; the old owner is fenced). "
             "Never starts or stops an agent. Exit 2: nothing to show."
         ),
-        call=lambda repo, a, agent: _api().lanes(
-            repo,
-            view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
-            lane=_target(a),
-            agent=agent,
-            show_all=bool(a.get("all")),
-            directive={
-                "text": a.get("text") or "",
-                "text_file": a.get("text_file") or "",
-                "item": a.get("item") or "",
-                "agent_id": a.get("agent_id") or "",
-                "brief": a.get("brief_path") or "",
-            }
-            if a.get("view") == "directive"
-            else None,
+        call=lambda repo, a, agent: (
+            _owner(repo, a, agent)
+            if a.get("view") in ("owners", "adopt")
+            else _api().lanes(
+                repo,
+                view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
+                lane=_target(a),
+                agent=agent,
+                show_all=bool(a.get("all")),
+                directive={
+                    "text": a.get("text") or "",
+                    "text_file": a.get("text_file") or "",
+                    "item": a.get("item") or "",
+                    "agent_id": a.get("agent_id") or "",
+                    "brief": a.get("brief_path") or "",
+                }
+                if a.get("view") == "directive"
+                else None,
+            )
         ),
         payload=(
             "view",
@@ -71,13 +85,15 @@ COMMANDS: tuple[Command, ...] = (
             "resume",
             "coordinator",
             "ended",
+            "owners",
+            "owner",
         ),
         render=_text,
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended) or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended or approve <template>",
+                help="state (default), brief, advise, lead (ETA, your pending asks), fleet (every agent seen), resume (resume lane), ended (how launched lanes ended), owners (mine, peers, orphans), adopt <lane> or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -91,6 +107,8 @@ COMMANDS: tuple[Command, ...] = (
                     "coordinator",
                     "ended",
                     "directive",
+                    "owners",
+                    "adopt",
                 ),
                 default=None,
             ),
@@ -145,6 +163,13 @@ COMMANDS: tuple[Command, ...] = (
                 help="With directive: brief file path.",
                 cli_help="with directive: where the lane's brief file is kept",
                 default="",
+            ),
+            Param(
+                "epoch",
+                type="integer",
+                help="With adopt: the epoch seen in owners; the swap fails if it moved.",
+                cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
+                default=None,
             ),
             Param(
                 "watch",
