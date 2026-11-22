@@ -110,6 +110,7 @@ class TestBootId:
         boot = W.boot_id()
         if not boot:
             return  # no /proc: nothing is provable here
+        (tmp_path / ".ddflow").mkdir()  # an adopted repository
         out = W.observe_boot(tmp_path)
         assert out["changed"] is False
         assert W.stored_boot(tmp_path) == boot
@@ -118,6 +119,7 @@ class TestBootId:
         boot = W.boot_id()
         if not boot:
             return
+        (tmp_path / ".ddflow").mkdir()  # an adopted repository
         first = W.observe_boot(tmp_path)
         second = W.observe_boot(tmp_path)
         assert first["changed"] is False  # baseline

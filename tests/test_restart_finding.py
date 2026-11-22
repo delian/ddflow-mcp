@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ddflow.core import health as H
 from ddflow.infra import worktree as W
 from ddflow.infra.worktree import _boot as B
@@ -142,6 +144,10 @@ def test_restarted_is_first_in_the_kind_order_and_is_advice_only():
 
 
 class TestBootMarker:
+    @pytest.fixture(autouse=True)
+    def _adopted(self, tmp_path: Path):
+        (tmp_path / ".ddflow").mkdir()  # an adopted repository: the boot record is written there
+
     def test_a_changed_boot_keeps_previous_and_current_and_the_time(
         self, tmp_path: Path, monkeypatch
     ):
@@ -194,11 +200,22 @@ class TestBootMarker:
         assert B.observe_boot(tmp_path, now=T)["changed"] is False
         assert B.restart_record(tmp_path) == {}
 
+    def test_an_unadopted_repository_gets_nothing_written(self, tmp_path: Path, monkeypatch):
+        """No `.ddflow/` (never `ddflow init`ed): a health read must not create it."""
+        (tmp_path / ".ddflow").rmdir()
+        proc = tmp_path / "boot_id"
+        monkeypatch.setattr(B, "BOOT_ID_PROC", str(proc))
+        proc.write_text("boot-a\n")
+        out = B.observe_boot(tmp_path, now=T)
+        assert out == {"boot_id": "boot-a", "previous": "", "changed": False}
+        assert not (tmp_path / ".ddflow").exists()
+
     def test_the_record_is_exported_from_the_worktree_layer(self):
         assert W.restart_record is B.restart_record
 
 
 def test_the_fact_is_built_from_the_record_only_while_it_is_the_current_boot(tmp_path, monkeypatch):
+    (tmp_path / ".ddflow").mkdir()  # an adopted repository
     from ddflow.config import Config
     from ddflow.services import recovery_boot as RB
 
@@ -220,6 +237,7 @@ def test_the_fact_is_built_from_the_record_only_while_it_is_the_current_boot(tmp
 
 
 def test_a_recorded_tmp_brief_that_is_gone_is_listed_as_vanished(tmp_path, monkeypatch):
+    (tmp_path / ".ddflow").mkdir()  # an adopted repository
     from lanes_fixture import Log
 
     from ddflow.config import Config
