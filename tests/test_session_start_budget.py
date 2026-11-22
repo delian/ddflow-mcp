@@ -18,9 +18,10 @@ from ddflow.surfaces.startcost_texts import start_texts
 
 #: Tokens ddflow itself spends on a fresh adopted project at the default `[mcp].tools = all`
 #: (chars / 4). Raise only with a reason in the commit; lowering is welcome. Raised 33000 -> 33200 on
-#: 2026-11-21 by the operator (D-start-cost-ceiling-33200-2026-11-21). Measured 2026-10-22:
+#: 2026-11-21 by the operator (D-start-cost-ceiling-33200-2026-11-21); 33200 -> 33600 on 2026-11-22
+#: by the operator (D-start-cost-ceiling-33600-2026-11-22). Measured 2026-10-22:
 #: instructions ~3.1K, tools/list ~26K, brief ~1.4K.
-START_COST_CEILING = 33_200
+START_COST_CEILING = 33_600
 
 
 def _adopted(repo):
