@@ -361,3 +361,157 @@ def test_a_text_that_cannot_be_redacted_is_never_written_raw(tmp_path):
     log.close()
     raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
     assert KEY not in raw and "could not be redacted" in raw
+
+
+# regressions found by review of the first round --------------------------------------------------
+
+
+def test_a_secret_the_frame_cut_would_split_is_not_written_in_pieces(tmp_path):
+    secret = "Zq9" * 24  # 72 characters, longer than half a 100-character frame
+    log = opened(tmp_path, max_frame_chars=100, secrets=(secret,))
+    log.feed("out", "stdout", "x" * 50 + secret + "x" * 30)
+    log.flush()
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert secret[:12] not in raw and secret[-12:] not in raw
+    assert "REDACTED" in raw
+
+
+def test_an_unfinished_long_line_is_cut_at_a_space_when_one_is_near(tmp_path):
+    log = opened(tmp_path, max_frame_chars=100)
+    log.feed("out", "stdout", ("word " * 60).rstrip())  # 299 characters, no line end
+    log.close()
+    got = lines(tmp_path / "work" / "lane-a" / "io.jsonl")
+    assert len(got) >= 2 and all(len(f["data"]) <= 100 for f in got)
+    assert "".join(f["data"] for f in got).replace(" ", "") == "word" * 60
+
+
+def test_a_failing_write_stops_the_log_and_never_raises(tmp_path, monkeypatch):
+    from ddflow.adapters import fsio
+
+    log = opened(tmp_path)
+    log.frame("out", "stdout", "before")
+
+    def boom(fd, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(fsio, "write_all", boom)
+    assert log.frame("out", "stdout", "after") == 0
+    assert "No space left" in log.failed
+    log.feed("out", "stdout", "more\n")  # no exception, nothing written
+    monkeypatch.undo()
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "before" in raw and "after" not in raw
+
+
+def test_the_last_frame_is_found_when_the_window_starts_on_a_line(tmp_path):
+    path = tmp_path / "f.jsonl"
+    one, two = b'{"seq":1,"h":"a"}\n', b'{"seq":2,"h":"b"}\n'
+    path.write_bytes(one + two)
+    rows, left = IO._tail_rows(path, len(two))
+    assert rows == [two.strip()] and left
+    rows, left = IO._tail_rows(path, len(two) + 3)
+    assert rows == [two.strip()] and left  # a part of the first line is dropped
+    rows, left = IO._tail_rows(path, 10_000)
+    assert rows == [one.strip(), two.strip()] and not left
+
+
+def test_a_log_written_under_a_larger_frame_size_still_opens(tmp_path):
+    big = opened(tmp_path, max_frame_chars=8192)
+    big.frame("out", "stdout", "q" * 6000)
+    big.close()
+    small = opened(tmp_path, max_frame_chars=64)  # its window is smaller than the last frame
+    small.frame("out", "stdout", "next")
+    small.close()
+    assert IO.verify(tmp_path / "work" / "lane-a").ok
+    assert [f["seq"] for f in lines(tmp_path / "work" / "lane-a" / "io.jsonl")] == [1, 2]
+
+
+def test_an_unopenable_log_keeps_its_torn_tail(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    path = folder / "io.jsonl"
+    path.write_text('not a frame\n{"seq":1,"da')
+    got = IO.open_log(spec(tmp_path))
+    assert isinstance(got, IO.Refused) and "unreadable" in got.reason
+    assert path.read_text().endswith('{"seq":1,"da')  # nothing was cut before the refusal
+
+
+def test_a_folder_made_under_a_loose_umask_is_made_private(tmp_path):
+    folder = tmp_path / "work" / "lane-a"
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+    opened(tmp_path).close()
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_an_anchor_inside_the_kept_range_whose_frame_is_gone_is_reported(tmp_path):
+    log = opened(tmp_path)
+    for i in range(6):
+        log.frame("out", "stdout", f"l{i}")
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    good = {f["seq"]: f["h"] for f in lines(folder / "io.jsonl")}
+    assert IO.verify(folder, anchors={3: good[3], 6: good[6]}).ok
+    assert [p.kind for p in IO.verify(folder, anchors={3: "0" * 32}).problems] == ["anchor_mismatch"]
+    assert [p.kind for p in IO.verify(folder, anchors={9: "0" * 32}).problems] == ["anchor_ahead"]
+    rows = (folder / "io.jsonl").read_text().splitlines()
+    (folder / "io.jsonl").write_text("\n".join(rows[:2] + rows[3:]) + "\n")  # frame 3 removed
+    kinds = [p.kind for p in IO.verify(folder, anchors={3: good[3]}).problems]
+    assert "anchor_missing" in kinds
+
+
+def test_a_walk_that_stopped_early_makes_no_claim_about_the_anchors(tmp_path):
+    log = opened(tmp_path)
+    for i in range(20):
+        log.frame("out", "stdout", f"l{i}")
+    log.close()
+    got = IO.verify(tmp_path / "work" / "lane-a", read_bytes=200, anchors={20: "0" * 32})
+    assert not got.ok and got.stopped
+    assert [p.kind for p in got.problems] == ["oversized"]  # not a false anchor_ahead
+
+
+def test_the_running_lane_anchors_its_head_every_interval(tmp_path, monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(IO, "CLOCK", type("C", (), {"wall": staticmethod(lambda: clock["t"])}))
+    log = opened(tmp_path)
+    seen = []
+    log.set_anchor(lambda seq, h: seen.append(seq), 60)
+    log.frame("out", "stdout", "a")
+    assert seen == []  # not yet one interval
+    clock["t"] += 61
+    log.frame("out", "stdout", "b")
+    assert seen == [2]
+    log.frame("out", "stdout", "c")
+    assert seen == [2]
+    log.set_anchor(lambda seq, h: seen.append(-1), 0)
+    clock["t"] += 1000
+    log.frame("out", "stdout", "d")
+    assert seen == [2]  # 0 = only at the end
+    log.close()
+
+
+def test_a_broken_anchor_hook_does_not_stop_the_log(tmp_path, monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(IO, "CLOCK", type("C", (), {"wall": staticmethod(lambda: clock["t"])}))
+    log = opened(tmp_path)
+
+    def hook(seq, h):
+        raise OSError("the committed log is read-only")
+
+    log.set_anchor(hook, 1)
+    clock["t"] += 5
+    assert log.frame("out", "stdout", "still written") > 0
+    log.close()
+
+
+def test_the_exit_frame_follows_the_last_line_the_lane_printed(tmp_path):
+    io_spec = spec(tmp_path)
+    script = tmp_path / "burst.py"
+    script.write_text("for i in range(400):\n    print('line', i)\nprint('the very last line')\n")
+    run_lane([sys.executable, str(script)], io_spec)
+    got = lines(io_spec.dir / "io.jsonl")
+    assert got[-1]["kind"] == "exit"
+    assert got[-2]["data"] == "the very last line"
+    assert IO.verify(io_spec.dir).ok

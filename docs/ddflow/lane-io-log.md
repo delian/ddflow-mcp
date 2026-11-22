@@ -36,7 +36,9 @@ duplicate them.
   escaped form), then the session's secret patterns (`[session] redact_patterns`, `redact_extra`, the
   built-in provider shapes). An unfinished line is held until its end, and a line longer than a frame is
   cut with the last 256 characters held back, so a secret split across two reads is whole when redacted.
-  A text that cannot be redacted is replaced by a placeholder, never written raw.
+  A text that cannot be redacted is replaced by a placeholder, never written raw. A split never lands inside
+  an injected secret, and a value shorter than six characters is not redacted by value (it would mangle
+  ordinary words); the patterns still apply to it.
 - Files are 0600, the directory 0700, a symlink is never followed (opening uses O_NOFOLLOW), and the
   log lives under `[work] dir`, never under `/tmp`.
 - Everything is bounded: a frame holds at most `max_frame_chars`; a file rotates at `max_bytes`; past
@@ -46,15 +48,23 @@ duplicate them.
   the render stays within `max_tokens` and counts what it left out. A log that cannot be kept (a symlink,
   a work directory past `[work] max_bytes`) leaves the lane running; the reason is in the lane's status.
 - One writer per lane. A writer that died mid-frame leaves a torn tail: `--check` reports it, and the
-  next writer cuts it off and records a `marker` frame.
+  next writer cuts it off and records a `marker` frame (nothing is cut before the log is known to be
+  readable). A write error (a full disk) stops the log, not the lane: the reason shows in the lane's status.
 
 ## Tamper evidence
 
 The chain detects an edit, a removed frame or a torn tail inside the log. A chain alone cannot see its
-own tail cut off, so when a lane ends its head (`seq` and `h`) is recorded in the committed event log as
-a `session.note` with source `lane-io-anchor`; `--check` compares the log with every anchor and reports
-`anchor_ahead` (the log is shorter than anchored) or `anchor_mismatch`. The anchor is written once, at the
-lane's end (`Launched.end_record`), not periodically.
+own tail cut off, or a stretch spliced out with the hashes recomputed (it is unkeyed), so the head of the
+chain (`seq` and `h`) is also recorded in the committed event log, as a `session.note` with source
+`lane-io-anchor` (no new event kind): every `[lane_io] anchor_interval_s` seconds while frames arrive
+(default 900; 0 = only at the end) and once when the lane ends. `ddflow lanes log --check` compares the log
+with every anchor and reports `anchor_ahead` (the log is shorter than anchored: the tail was cut),
+`anchor_missing` (a frame inside the kept range that was anchored is gone) and `anchor_mismatch` (its hash
+differs). An anchor older than the first kept frame was rotated away, and one made before the oldest frame
+on disk belongs to an older log of the same lane name: neither is a problem. A walk that stopped at the read
+bound compares no anchors. A lane that crashes between two anchors loses at most the frames since the last
+one from this evidence. The note carries the lane, seq, hash and the note's time; it is a pointer, not the
+log.
 
 ## Use
 
@@ -62,7 +72,7 @@ lane's end (`Launched.end_record`), not periodically.
 
 MCP: `ddflow_lanes view=log lane=...` (an action on the existing tool; no new tool is listed). Exit 2:
 the lane has no log. Knobs: `[lane_io] enabled, max_bytes, max_segments, max_frame_chars,
-retention_days, read_max_bytes, tail, max_tokens` ([configuration guide](../guide/configuration.md)).
+retention_days, read_max_bytes, anchor_interval_s, tail, max_tokens` ([configuration guide](../guide/configuration.md)).
 
 Not done here: copying a harness transcript into the work directory before its 30-day delete (the
 transcript reader owns that source; B-am-capture and B-am-ingest are the long-term home), and an own pty

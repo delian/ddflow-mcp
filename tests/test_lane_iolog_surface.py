@@ -184,7 +184,24 @@ def test_ending_a_launched_lane_anchors_the_head_of_its_log_in_the_committed_log
     notes = [a for a in seen if a[0] == "session.note"]
     assert len(notes) == 1 and notes[0][2]["source"] == V.ANCHOR_SOURCE
     seq, h = log.head()
-    assert notes[0][2]["text"] == V.anchor_text(LANE, seq, h)
+    assert notes[0][2]["text"].startswith(V.anchor_text(LANE, seq, h) + " ts=")
     assert V.anchors_of([], LANE) == {}
     log.close()
     assert folder.exists()
+
+
+def test_a_max_tokens_below_the_floor_is_refused_not_raised(repo):
+    plant(repo, 3)
+    code, out, err = run_cli(repo, "lanes", "log", LANE, "--max-tokens", "50")
+    assert code != 0 and "at least 100" in out + err
+
+
+def test_anchors_of_leaves_out_notes_of_an_older_log_of_the_same_name():
+    from types import SimpleNamespace as NS
+
+    def note(seq, ts):
+        return NS(kind="session.note", data={"source": V.ANCHOR_SOURCE, "text": V.anchor_text(LANE, seq, "ab", ts)})
+
+    events = [note(5, 100.0), note(9, 500.0), NS(kind="session.note", data={"source": "x", "text": "lane=lane-a seq=1 h=ab"})]
+    assert V.anchors_of(events, LANE) == {5: "ab", 9: "ab"}
+    assert V.anchors_of(events, LANE, not_before=300.0) == {9: "ab"}

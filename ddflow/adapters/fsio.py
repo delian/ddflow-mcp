@@ -347,6 +347,24 @@ def read_tail_nofollow(path: Path | str, n: int) -> tuple[bytes, int]:
         os.close(fd)
 
 
+def read_head_nofollow(path: Path | str, n: int) -> bytes:
+    """The first ``n`` bytes of ``path`` without following a symlink or blocking on a FIFO;
+    ``OSError`` when it cannot be opened that way."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        chunks: list[bytes] = []
+        left = max(0, n)
+        while left > 0:
+            got = os.read(fd, min(left, 1 << 16))
+            if not got:
+                break
+            chunks.append(got)
+            left -= len(got)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def truncate_nofollow(path: Path | str, size: int) -> None:
     """Cut ``path`` to ``size`` bytes through a descriptor opened without following a symlink."""
     fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)

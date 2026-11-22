@@ -48,6 +48,11 @@ class LaneIoConfig:
         doc="Most bytes of one log file a read looks at: `ddflow lanes log` reads a file's tail up to it, and `--verify` stops at a file bigger than it and says so.",
         check=int_at_least(1024),
     )
+    anchor_interval_s: int = knob(
+        900,
+        doc="Seconds between the notes (`session.note`, source `lane-io-anchor`) that record the head of a running lane's log (its last sequence number and hash) in the committed event log, written while frames arrive, so a log whose tail was cut off after a crash or restart is caught by `ddflow lanes log --check`. One more is written when the lane ends. 0 writes only the one at the end. Each note is an event in the committed log: a long interval writes fewer.",
+        check=int_at_least(0),
+    )
     tail: int = knob(
         40,
         doc="Frames `ddflow lanes log <lane>` shows when no `--tail` is given.",

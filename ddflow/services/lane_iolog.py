@@ -35,7 +35,7 @@ import contextlib
 import json
 import re
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -165,7 +165,19 @@ class IoLog:
             v for s in spec.secrets if len(s) >= _MIN_SECRET for v in _variants(s)
         )
         self.closed = False
+        self.failed = ""  #: why the log stopped (a write error): later frames are dropped, the lane goes on
         self._staged: tuple[int, str] = (seq, prev)
+        self._anchor: Callable[[int, str], None] | None = None
+        self._anchor_every = 0.0
+        self._anchored_at = CLOCK.wall()
+        self._longest = max((len(v) for v in self._secrets), default=0)
+
+    def set_anchor(self, hook: Callable[[int, str], None], every_s: float) -> None:
+        """Call ``hook(seq, hash)`` at most every ``every_s`` seconds while frames are written (the
+        committed log's pointer to the head, so a tail cut off after a crash is detectable); 0 = never."""
+        with self._lock:
+            self._anchor, self._anchor_every = hook, float(every_s)
+            self._anchored_at = CLOCK.wall()
 
     # -- redaction ----------------------------------------------------------------------------
 
@@ -199,30 +211,45 @@ class IoLog:
 
     def feed(self, direction: str, kind: str, chunk: str) -> None:
         """Text that arrives in pieces: a frame per finished line. An unfinished line waits for its
-        end; one longer than a frame goes out in frame-sized pieces, keeping the last few
-        characters back so a secret across the join is redacted whole."""
+        end; one longer than a frame goes out in frame-sized pieces that never end inside an injected
+        secret or a word, keeping the last characters back so a secret across the join is whole when
+        it is redacted."""
         if not chunk:
             return
         with self._lock:
+            if self.closed or self.failed:
+                return
             key = (direction, kind)
             buf = self._pending.get(key, "") + chunk
             cap = self.spec.max_frame_chars
             while True:
                 nl = buf.find("\n")
-                if nl >= 0 and nl <= cap:
+                if nl >= 0:  # a finished line (cut to a frame by `frame` after it is redacted whole)
                     self.frame(direction, kind, buf[:nl])
                     buf = buf[nl + 1 :]
                     continue
-                if len(buf) > cap:
-                    hold = min(_HOLD, cap // 2)
-                    if nl >= 0:  # a finished line longer than a frame: cut it, drop its rest
-                        self.frame(direction, kind, buf[:nl])
-                        buf = buf[nl + 1 :]
-                        continue
-                    self.frame(direction, kind, buf[: len(buf) - hold])
-                    buf = buf[len(buf) - hold :]
-                break
+                if len(buf) <= cap:
+                    break
+                cut = self._cut_point(buf, cap)
+                self.frame(direction, kind, buf[:cut])
+                buf = buf[cut:]
             self._pending[key] = buf
+
+    def _cut_point(self, buf: str, cap: int) -> int:
+        """Where an unfinished line longer than a frame is split: at most ``cap`` characters go out,
+        at least ``hold`` stay back (more than the longest injected secret), the split is moved to a
+        space when one is in reach, and never lands inside an occurrence of an injected secret (the
+        piece then ends before it, or holds all of it when it starts the line: it is redacted whole)."""
+        hold = min(cap - 1, max(_HOLD, self._longest + 1))
+        cut = min(len(buf) - hold, cap)
+        gap = max(buf.rfind(" ", 0, cut), buf.rfind("\t", 0, cut))
+        if gap > cut // 2:
+            cut = gap + 1
+        for secret in self._secrets:
+            pos = buf.find(secret, max(0, cut - len(secret) + 1), cut + len(secret) - 1)
+            if 0 <= pos < cut < pos + len(secret):
+                cut = pos if pos > 0 else pos + len(secret)
+        return max(1, cut)
 
     def flush(self) -> None:
         """Write what is waiting for a line end (a last line without one)."""
@@ -242,14 +269,29 @@ class IoLog:
 
     def _append(self, direction: str, kind: str, data: str, red: int, cut: int) -> int:
         with self._lock:
-            if self.closed:
+            if self.closed or self.failed:
                 return 0
-            line, body_seq = self._line(direction, kind, data, red, cut)
-            if self._size and self._size + len(line) > self.spec.max_bytes:
-                self._rotate()
+            try:
                 line, body_seq = self._line(direction, kind, data, red, cut)
-            self._write(line)
+                if self._size and self._size + len(line) > self.spec.max_bytes:
+                    self._rotate()
+                    line, body_seq = self._line(direction, kind, data, red, cut)
+                self._write(line)
+            except OSError as exc:  # a full disk must not stop the lane: the log stops, with a reason
+                self.failed = f"io log stopped: {exc.strerror or exc}"
+                return 0
+            self._maybe_anchor()
             return body_seq
+
+    def _maybe_anchor(self) -> None:
+        if self._anchor is None or self._anchor_every <= 0:
+            return
+        now = CLOCK.wall()
+        if now - self._anchored_at < self._anchor_every:
+            return
+        self._anchored_at = now
+        with contextlib.suppress(OSError, ValueError):  # the committed log is not this log's to break
+            self._anchor(self._seq, self._prev)
 
     def _line(self, direction: str, kind: str, data: str, red: int, cut: int) -> tuple[bytes, int]:
         """The next frame as a line, computed from the current chain head (committed by `_write`)."""
@@ -330,27 +372,56 @@ def _open_active(path: Path) -> int:
     return fsio.open_append_nofollow(path, 0o600)
 
 
-def _last_frame(folder: Path, window: int) -> tuple[int, str] | str:
+def _tail_rows(path: Path, window: int) -> tuple[list[bytes], bool]:
+    """(the whole lines in the last ``window`` bytes of ``path``, whether older bytes were left):
+    a part-line at the start of the window is dropped (a line that starts exactly at the window
+    is whole: the byte before it is a line end), and so is the piece after the last line end (a
+    torn tail, or nothing)."""
+    want = window + 1
+    data, size = tail_bytes(path, want)
+    left = size > window
+    if left:
+        whole = data[:1] == b"\n"
+        data = data[1:]
+        rows = data.split(b"\n")
+        if not whole and len(rows) > 1:
+            rows = rows[1:]
+        elif not whole:
+            rows = []
+    else:
+        rows = data.split(b"\n")
+    if rows:
+        rows.pop()
+    return [r for r in rows if r.strip()], left
+
+
+def _last_frame(folder: Path, window: int, limit: int) -> tuple[int, str] | str:
     """(seq, hash) of the newest complete frame in the log, (0, "") for an empty one, or why it
-    cannot be read. Looks at the newest non-empty file only, through its last ``window`` bytes."""
+    cannot be read. Looks at the newest non-empty file only, through its last ``window`` bytes,
+    doubling the window up to ``limit`` while no whole frame is in it (frames written under a larger
+    ``max_frame_chars`` are longer than this writer's window). A torn tail is not a frame."""
     for path in reversed(segment_paths(folder)):
         try:
             if path.is_symlink():
                 return f"{path} is a symlink"
             if not path.exists() or path.stat().st_size == 0:
                 continue
-            data, size = tail_bytes(path, window)
+            span = window
+            while True:
+                rows, left = _tail_rows(path, span)
+                if rows or not left or span >= limit:
+                    break
+                span = min(limit, span * 2)
         except OSError as exc:
             return f"cannot read {path}: {exc.strerror or exc}"
-        rows = [r for r in data.split(b"\n") if r.strip()]
-        if size > window:
-            rows = rows[1:]  # the first row of a window may be a part
-        for raw in reversed(rows):
-            got = parse_frame(raw)
-            if got and isinstance(got.get("seq"), int) and isinstance(got.get("h"), str):
-                return got["seq"], got["h"]
-            return f"the last frame of {path} is unreadable: move the log aside"
-        return f"{path} holds no complete frame in its last {window} bytes"
+        if not rows:
+            if left:
+                return f"{path} holds no complete frame in its last {span} bytes"
+            continue  # only a torn tail: the file holds no frame
+        got = parse_frame(rows[-1])
+        if got and isinstance(got.get("seq"), int) and isinstance(got.get("h"), str):
+            return got["seq"], got["h"]
+        return f"the last frame of {path} is unreadable: move the log aside"
     return 0, ""
 
 
@@ -362,6 +433,7 @@ def _plain_folder(folder: Path) -> Refused | None:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         if folder.is_symlink() or not folder.is_dir():
             return Refused(f"{folder} is not a plain directory")
+        folder.chmod(0o700)  # a directory made earlier under a looser umask is made private too
     except OSError as exc:
         return Refused(f"cannot create {folder}: {exc.strerror or exc}")
     return None
@@ -395,12 +467,12 @@ def open_log(spec: Spec) -> IoLog | Refused:
         return Refused(f"{active} is a symlink: not followed")
     window = 8 * spec.max_frame_chars + 4096
     try:
+        last = _last_frame(spec.dir, window, LaneIoConfig().read_max_bytes)
+        if isinstance(last, str):  # nothing is cut before the log is known to be openable
+            return Refused(last)
         torn = _cut_torn(active, window)
         if isinstance(torn, Refused):
             return torn
-        last = _last_frame(spec.dir, window)
-        if isinstance(last, str):
-            return Refused(last)
         fd = _open_active(active)
     except OSError as exc:
         return Refused(f"cannot open {active}: {exc.strerror or exc}")
@@ -486,10 +558,19 @@ class _Walk:
             self.frame(got)
 
     def anchors(self) -> None:
+        """Compare the committed log's anchors with the walk. Not when the walk stopped early (the
+        log's end was not reached, so "ahead" or "missing" would be a guess). An anchor older than the
+        first kept frame was rotated away; one inside the kept range whose frame is absent is a splice."""
+        if self.stopped or not self.started:
+            return
         for seq, want in sorted(self.want.items()):
             if seq > self.last_seq:
                 self.bad("anchor_ahead", seq, f"the log ends at seq {self.last_seq}")
-            elif seq in self.seen and self.seen[seq] != want:
+            elif seq < self.first:
+                continue
+            elif seq not in self.seen:
+                self.bad("anchor_missing", seq, "the anchored frame is not in the log")
+            elif self.seen[seq] != want:
                 self.bad("anchor_mismatch", seq, "the hash recorded in the event log differs")
 
 
@@ -502,7 +583,8 @@ def verify(
     ``[lane_io] read_max_bytes``); a file past it stops the walk and says so. ``anchors`` are
     (seq -> hash) pairs the committed log recorded when the lane ended: a hash that differs is
     ``anchor_mismatch``, a seq past the end of the log ``anchor_ahead`` (the tail was cut off), a
-    seq older than the kept frames is only noted as rotated away. A folder with no log is ``ok``
+    seq inside the kept range with no such frame ``anchor_missing``; one older than the kept frames
+    was rotated away and is not a problem. A folder with no log is ``ok``
     with zero frames."""
     limit = LaneIoConfig().read_max_bytes if read_bytes is None else read_bytes
     walk = _Walk(anchors or {})
@@ -521,6 +603,24 @@ def verify(
         files=walk.files,
         stopped=walk.stopped,
     )
+
+
+def first_ts(folder: Path) -> float:
+    """The time of the oldest frame still on disk (0.0 when there is none): an anchor recorded
+    before it belongs to an older log of the same lane name and is not compared."""
+    for path in segment_paths(folder):
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            line = fsio.read_head_nofollow(path, 1 << 20).split(b"\n", 1)[0]
+        except OSError:
+            continue
+        got = parse_frame(line)
+        if got is not None:
+            ts = got.get("ts")
+            return float(ts) if isinstance(ts, (int, float)) else 0.0
+        return 0.0
+    return 0.0
 
 
 # -- retention --------------------------------------------------------------------------------

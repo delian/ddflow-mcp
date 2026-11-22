@@ -21,6 +21,8 @@ from ..services.lanes import owner as OW
 from ..services.lanes.safe import safe
 from .lanes_owner import wire_shape
 
+#: Smallest `max_tokens` a read honours: the header and the fence cost about this much.
+MIN_TOKENS = 100
 #: The `lanes log` arguments, as the surface passes them.
 NO_ARGS: Mapping[str, Any] = {}
 
@@ -38,6 +40,16 @@ def _kinds(text: str) -> tuple[str, ...]:
     return tuple(k.strip() for k in str(text or "").split(",") if k.strip())
 
 
+def _bad_args(args: Mapping[str, Any]) -> str:
+    """Why an argument cannot be honoured ("" when all can): a size cap too small to hold even the
+    header is refused, not raised to a floor the caller did not ask for."""
+    for name, floor in (("tail", 0), ("since", 0), ("max_tokens", MIN_TOKENS)):
+        got = args.get(name)
+        if got is not None and int(got) < floor:
+            return f"{name} must be at least {floor}"
+    return ""
+
+
 def lanes_log(
     repo: Path, lane: str, cfg: Config, events: list, args: Mapping[str, Any] = NO_ARGS
 ) -> O.Outcome:
@@ -52,27 +64,29 @@ def lanes_log(
     base = wire_shape(view="log", lane=lane)
     if folder is None:
         return O.failed("lanes", why, **{**base, "text": why})
+    if bad := _bad_args(args):
+        return O.failed("lanes", bad, **{**base, "text": bad})
+    held = any(p.exists() for p in IO.segment_paths(folder))
+    verdict = None
+    if check and held:
+        anchors = V.anchors_of(events, lane, IO.first_ts(folder))
+        verdict = IO.verify(folder, read_bytes=int(io.read_max_bytes), anchors=anchors)
     rec = OW.latest(events).get(lane)
     epoch = rec.epoch if rec is not None else 0
     text = V.render(
         folder,
         lane,
-        tail=max(1, tail),
-        max_tokens=max(100, cap),
+        tail=tail,
+        max_tokens=cap,
         current_epoch=epoch,
         since=since,
         kinds=kinds,
         grep=grep,
         read_bytes=int(io.read_max_bytes),
-        check=check,
-        anchors=V.anchors_of(events, lane) if check else None,
+        verdict=verdict,
     )
-    held = any(p.exists() for p in IO.segment_paths(folder))
     summary: dict[str, Any] = {"lane": lane, "path": str(folder / IO.FILE), "epoch": epoch, "held": held}
-    if check and held:
-        verdict = IO.verify(
-            folder, read_bytes=int(io.read_max_bytes), anchors=V.anchors_of(events, lane)
-        )
+    if verdict is not None:
         summary.update(
             checked=True,
             ok=verdict.ok,

@@ -114,7 +114,11 @@ class Launched:
                 append(
                     "session.note",
                     item,
-                    {"text": IV.anchor_text(lane, seq, h), "item": item, "source": IV.ANCHOR_SOURCE},
+                    {
+                        "text": IV.anchor_text(lane, seq, h, CLOCK.wall()),
+                        "item": item,
+                        "source": IV.ANCHOR_SOURCE,
+                    },
                 )
 
     def release(self) -> None:
@@ -249,6 +253,28 @@ def _start(req: Request, t: T.Template, drv: Any, spec: Any) -> tuple[Any, conte
         raise
 
 
+def _watch_head(req: Request, handle: Any) -> None:
+    """While the lane runs, record the head of its io log in the committed log every
+    ``[lane_io] anchor_interval_s`` seconds (the end of the lane records the last one): a crash or a
+    restart leaves a recent pointer, so a tail cut off afterwards is detectable."""
+    io = getattr(handle, "iolog", None)
+    if io is None or req.log is None:
+        return
+
+    def note(seq: int, digest: str) -> None:
+        req.log.append(
+            "session.note",
+            req.item,
+            {
+                "text": IV.anchor_text(req.agent, seq, digest, CLOCK.wall()),
+                "item": req.item,
+                "source": IV.ANCHOR_SOURCE,
+            },
+        )
+
+    io.set_anchor(note, float(req.cfg.lane_io.anchor_interval_s))
+
+
 def _audit(req: Request, text: str) -> None:
     if req.log is not None:
         req.log.append(
@@ -346,6 +372,7 @@ def launch(req: Request) -> Launched | Refused:
         slots.close()
         ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
+    _watch_head(req, h)
     note = json.dumps(
         {
             "template": t.name,

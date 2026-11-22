@@ -157,14 +157,24 @@ def _open_iolog(run: _Run, secret_values: tuple[str, ...]) -> None:
 
 
 def _close_iolog(run: _Run, code: int | None, state: str) -> None:
-    """The exit frame (once) and the end of the log; what the readers still held is written first."""
+    """The exit frame (once) and the end of the log; what the readers still held is written first.
+    A reader still open (a grandchild holds the pipe) is said in the frame: what it reads after is
+    not kept."""
     log = run.iolog
     if log is None or run.io_exit:
         return
     run.io_exit = True
     log.flush()
-    log.frame("meta", "exit", f"exit {code} ({state})")
+    late = "; an output reader is still open, later output is not kept" if any(
+        t.is_alive() for t in run.threads
+    ) else ""
+    log.frame("meta", "exit", f"exit {code} ({state}){late}")
     log.close()
+
+
+def _io_failure(run: _Run) -> str:
+    """Why the io log stopped (a full disk, say), "" while it is fine or none is kept."""
+    return run.iolog.failed if run.iolog is not None else ""
 
 
 def _write_stdin(popen, text: str) -> None:
@@ -395,7 +405,7 @@ class ProcessHeadless:
                 skipped=h.skipped,
                 dropped=h.dropped,
                 capabilities=h.capabilities,
-                detail=NO_RESULT_DETAIL if no_result else h.io_note,
+                detail=NO_RESULT_DETAIL if no_result else (h.io_note or _io_failure(h)),
             )
 
     @staticmethod
@@ -409,9 +419,11 @@ class ProcessHeadless:
     def _cleanup(self, h: _Run) -> None:
         if not h.cleaned:
             h.cleaned = True
-            if h.iolog is not None:
-                h.iolog.close()
-            self._rm(h.private)
+            try:
+                if h.iolog is not None:
+                    h.iolog.close()
+            finally:
+                self._rm(h.private)
 
 
 _: Lane = ProcessHeadless()  # the class satisfies the contract (checked at import)

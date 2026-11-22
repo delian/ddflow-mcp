@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fsio
 from ..config import Config
 from ..config_sections.lane_io import LaneIoConfig
 from ..core import clock as CK
@@ -27,7 +28,7 @@ from . import lane_iolog as IO
 from .lanes import owner as OW
 
 ANCHOR_SOURCE = "lane-io-anchor"
-_ANCHOR = re.compile(r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)")
+_ANCHOR = re.compile(r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)(?: ts=(?P<ts>[0-9.]+))?")
 _HEAD_CHARS = 600
 _FRAME_CHARS = 300
 
@@ -116,8 +117,7 @@ def first_prompt(folder: Path, window: int = 131_072) -> dict[str, Any] | None:
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            with path.open("rb") as fh:
-                chunk = fh.read(window)
+            chunk = fsio.read_head_nofollow(path, window)
         except OSError:
             continue
         for raw in chunk.split(b"\n")[:-1]:
@@ -142,20 +142,26 @@ def _line(f: dict[str, Any]) -> str:
     return f"{f['seq']} {ts} {f.get('dir')}/{f.get('kind')}{flags}{mark}: {text}"
 
 
-def anchors_of(events: Iterable[Event], lane: str) -> dict[int, str]:
-    """(seq -> hash) the committed log holds for ``lane``'s io log: one note per lane end."""
+def anchors_of(events: Iterable[Event], lane: str, not_before: float = 0.0) -> dict[int, str]:
+    """(seq -> hash) the committed log holds for ``lane``'s io log: a note while the lane runs and
+    one when it ends. A note made before ``not_before`` (the time of the oldest frame on disk)
+    belongs to an older log of the same lane name and is left out. The newest note of a seq wins."""
     out: dict[int, str] = {}
     for e in events:
         if e.kind != "session.note" or e.data.get("source") != ANCHOR_SOURCE:
             continue
         m = _ANCHOR.search(str(e.data.get("text") or ""))
-        if m and m["lane"] == lane:
-            out[int(m["seq"])] = m["h"]
+        if not m or m["lane"] != lane:
+            continue
+        if m["ts"] and float(m["ts"]) < not_before:
+            continue
+        out[int(m["seq"])] = m["h"]
     return out
 
 
-def anchor_text(lane: str, seq: int, h: str) -> str:
-    return f"lane={lane} seq={seq} h={h}"
+def anchor_text(lane: str, seq: int, h: str, ts: float = 0.0) -> str:
+    """The note text that records the head of a lane's log: lane, seq, hash and the time of the note."""
+    return f"lane={lane} seq={seq} h={h}" + (f" ts={ts:.3f}" if ts else "")
 
 
 def owner_of(repo: Path, cfg: Config, lane: str) -> tuple[str, int, list[Event]]:
@@ -193,7 +199,7 @@ def _head_block(lane: str, head: dict[str, Any] | None, cap: int) -> list[str]:
 def _header(lane: str, path: Path, verdict: IO.Verdict | None) -> str:
     head = f"lane {PV.clean(lane)}: io log {path}"
     if verdict is None:
-        return head + " -- chain not checked (add the check flag)"
+        return head + " -- chain not checked (--check walks it)"
     if not verdict.ok:
         probs = "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5])
         return head + f" -- CHAIN PROBLEM: {probs or verdict.stopped}"
@@ -225,12 +231,11 @@ def render(
     kinds: Sequence[str] = (),
     grep: str = "",
     read_bytes: int | None = None,
-    check: bool = False,
-    anchors: Mapping[int, str] | None = None,
+    verdict: IO.Verdict | None = None,
 ) -> str:
     """The lane's log as text of about ``max_tokens`` tokens: a header, the assignment, the newest
     frames that fit (``tail`` at most), what was left out counted, and the raw file's path.
-    ``check`` also walks the whole chain (and the ``anchors``) and says what it found."""
+    ``verdict`` (``lane_iolog.verify``, when the chain was checked) is shown in the header."""
     path = folder / IO.FILE
     if not any(p.exists() for p in IO.segment_paths(folder)):
         return (
@@ -242,7 +247,6 @@ def render(
         folder, tail=tail, since=since, kinds=kinds, grep=grep, read_bytes=read_bytes,
         current_epoch=current_epoch,
     )  # fmt: skip
-    verdict = IO.verify(folder, read_bytes=read_bytes, anchors=anchors) if check else None
     fixed = PV.DATA_RULE + "\n" + _header(lane, path, verdict)
     foot = f"raw file (grep it, never replay it): {path}"
     total = chars_for(max_tokens)
