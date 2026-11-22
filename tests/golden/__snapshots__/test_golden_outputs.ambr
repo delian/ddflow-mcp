@@ -6052,6 +6052,26 @@
       swarm.remote_detail_chars = 200   [default]
           Longest one line of remote stderr a report keeps before the cut: enough to
           ask nicely.
+      sync.notify = 'relevant'   [default]
+          Whether an agent is told that its base branch moved (default `relevant`):
+          `off` says nothing; `relevant` says so when at least `relevant_commits` of
+          the new commits touch the item's files, its pin files or the files its own
+          diff changed, or when a rulebook changed on the base; `all` says so whenever
+          the base gained a commit that touches code (not only
+          `[worktree].behind_ignore_globs` paths). The line is `main moved: 14
+          commits, 3 touch your files (a.py, b.py +1); run ddflow sync`, shown on the
+          heartbeat reply, `ddflow brief`, `gate status` and, through the prompt hook,
+          in the agent's context, ONCE per change of the base's tip (never on every
+          call). It informs; it never refuses (blocking is the claim and merge side).
+          An unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (says nothing and writes nothing);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      sync.relevant_commits = 1   [default]
+          How many of the new base commits must touch the item's files before `notify
+          = relevant` speaks (default 1). A higher number keeps a busy base from
+          interrupting for a single touch; 0 speaks for any code change, like `all`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as

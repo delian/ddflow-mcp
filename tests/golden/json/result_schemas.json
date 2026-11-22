@@ -80,7 +80,8 @@
    "globs_withheld",
    "yield_requested",
    "recall",
-   "wake"
+   "wake",
+   "drift"
   ],
   "output_schema": {
    "type": "object",
@@ -94,6 +95,7 @@
     "yield_requested": {},
     "recall": {},
     "wake": {},
+    "drift": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
