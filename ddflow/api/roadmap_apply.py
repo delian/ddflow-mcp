@@ -287,23 +287,37 @@ def _consent(log, cfg, agent, approval, yes, reason, pid, state) -> tuple[bool, 
     return True, "", f"approval {s['ask']} by {s['approved_by']} via {s['via']} (L{s['level']})"
 
 
+def _proposal(st, pid: str) -> tuple[dict[str, Any], str, str] | str:
+    """``(finding, key, body)`` of the open proposal ``pid``, or why it cannot be applied."""
+    rec = st.defs.get(D.key(PR.KIND, pid))
+    key = PR.key_of_tags(rec.fields.get("tags")) if rec is not None and rec.live else ""
+    if not key:
+        return f"{pid} is not an open roadmap review proposal"
+    if rec.fields.get("state", "open") != "open":
+        return f"{pid} is {rec.fields.get('state')}: only an open proposal applies"
+    body = str(rec.fields.get("body", ""))
+    m, ids, cls = _CHANGE.search(body), _IDS.search(body), _CLASS.search(body)
+    if m is None or ids is None or cls is None:
+        return f"{pid} carries no change to apply: do it by hand, then reject it"
+    finding = {
+        "kind": cls.group(1),
+        "ids": ids.group(1).split(),
+        "class": "proposal",
+        "op": json.loads(m.group(1)),
+    }
+    return finding, key, body
+
+
 def apply_proposal(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     pid = str(args.get("id") or "")
     if not pid:
         return O.failed(KIND, "apply needs a proposal id (`ddflow roadmap review list`)")
     log, cfg, st = _load(repo, agent)
-    rec = st.defs.get(D.key(PR.KIND, pid))
-    key = PR.key_of_tags(rec.fields.get("tags")) if rec is not None and rec.live else ""
-    if not key:
-        return O.refused(KIND, f"{pid} is not an open roadmap review proposal", id=pid)
-    if rec.fields.get("state", "open") != "open":
-        return O.refused(KIND, f"{pid} is {rec.fields.get('state')}: only an open proposal applies")
-    body = str(rec.fields.get("body", ""))
-    m, ids, cls = _CHANGE.search(body), _IDS.search(body), _CLASS.search(body)
-    if m is None or ids is None or cls is None:
-        return O.refused(KIND, f"{pid} carries no change to apply: do it by hand, then reject it")
-    op = json.loads(m.group(1))
-    finding = {"kind": cls.group(1), "ids": ids.group(1).split(), "class": "proposal", "op": op}
+    found = _proposal(st, pid)
+    if isinstance(found, str):
+        return O.refused(KIND, found, id=pid)
+    finding, key, body = found
+    op = finding["op"]
     snap = S.snapshot(st)
     chk = K.check([finding], snap, allowed=(), band=lambda i, t: PRI.kind_of(cfg, i, t))
     if not chk.clean:

@@ -107,16 +107,22 @@ def _op_problem(snap: Snap, work: dict[str, dict[str, Any]], op: Mapping[str, An
     return ""
 
 
-def _abandon_problem(snap: Snap, work: dict[str, dict[str, Any]], op: Mapping[str, Any]) -> str:
-    """Re-point the dependents of the abandoned item (``repoint_to``) on ``work``, or say why that
-    is not possible: a dependent that is someone's work is never edited here, and a re-point that
-    would close a cycle is refused."""
-    dup, keep = op["id"], op.get("repoint_to") or ""
+def _abandon_blocker(snap: Snap, dup: str) -> str:
     if snap[dup].get("claimed"):
         return f"{dup} is claimed or has a branch: never abandoned here"
     kids = sorted(i for i, d in snap.items() if d.get("parent") == dup and not d["terminal"])
     if kids:  # an umbrella's wave comes from its children: re-pointing would move waves
         return f"{dup} has open children ({', '.join(kids)}): not abandoned here"
+    return ""
+
+
+def _abandon_problem(snap: Snap, work: dict[str, dict[str, Any]], op: Mapping[str, Any]) -> str:
+    """Re-point the dependents of the abandoned item (``repoint_to``) on ``work``, or say why that
+    is not possible: a dependent that is someone's work is never edited here, and a re-point that
+    would close a cycle is refused."""
+    dup, keep = op["id"], op.get("repoint_to") or ""
+    if why := _abandon_blocker(snap, dup):
+        return why
     deps = _dependents(snap, work, dup)
     if not keep:
         return ""
