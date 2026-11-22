@@ -17,9 +17,10 @@ import sys
 
 import pytest
 
-from ddflow.adapters.proc_server import _spawn
+from ddflow.adapters.proc_server import _spawn, run_shell
 from ddflow.config import Config
 from ddflow.services.ci import suite_scope as S
+from tests import fake_systemd_support as FS
 
 
 def _cfg(mode: str) -> Config:
@@ -107,3 +108,41 @@ def test_a_scoped_true_runs_through_systemd_run_real():
     )
     assert "scoped-ok" in out.stdout
     assert out.returncode == 0
+
+
+# Bc0133ca85e: the owner label of a ci run is `HEAD of /tmp/ddflow-ci.<x> (pid N)`; it went into
+# the unit name unsanitised and systemd refused it ("already loaded or has a fragment file").
+
+UGLY = "HEAD of /tmp/ddflow-ci.g3ll7jbo (pid 1786618)"
+SAFE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+
+
+@pytest.fixture
+def fake_systemd(tmp_path, monkeypatch):
+    """The fake `systemd-run` / `systemctl` first on PATH: no real unit is ever touched."""
+    return FS.install(tmp_path, monkeypatch)
+
+
+def test_a_label_with_spaces_parens_and_slashes_makes_a_valid_unit_name():
+    name = S.unit(UGLY, 1786618)
+    assert name.startswith("ddflow-ci-") and set(name) <= SAFE_CHARS, name
+    assert len(name) <= 120
+    assert "ddflow-ci.g3ll7jbo" in name, "the readable part of the label is kept"
+
+
+def test_an_empty_or_hostile_label_still_makes_a_valid_unit_name():
+    for owner in ("", "///", " (pid 1) ", "x" * 400, "a;b$(c)`d`"):
+        name = S.unit(owner, 7)
+        assert name.startswith("ddflow-ci-") and set(name) <= SAFE_CHARS, (owner, name)
+        assert len(name) <= 120, owner
+
+
+def test_a_ci_run_owned_by_an_ugly_label_starts_in_its_scope(fake_systemd):
+    """End to end against the fake `systemd-run`, which refuses a unit name systemd would not
+    accept: the run with the real label shape must start and its command run."""
+    log, _taken = fake_systemd
+    plan = S.plan(_cfg("auto"), owner=UGLY)
+    assert plan.unit and set(plan.unit) <= SAFE_CHARS, plan.unit
+    res = run_shell("echo started-ok", timeout_s=30, scope=plan.unit)
+    assert res.code == 0 and "started-ok" in res.out, (res.code, res.err)
+    assert f"--unit={plan.unit}" in log.read_text(encoding="utf-8")
