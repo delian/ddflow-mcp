@@ -31,6 +31,7 @@ ANCHOR_SOURCE = "lane-io-anchor"
 _ANCHOR = re.compile(r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)(?: ts=(?P<ts>[0-9.]+))?")
 _HEAD_CHARS = 600
 _FRAME_CHARS = 300
+_CUT = "\n[cut to the token budget]"
 
 
 @dataclass
@@ -47,20 +48,15 @@ def _rows(path: Path, budget: int) -> tuple[list[dict[str, Any]], int, bool]:
     try:
         if path.is_symlink() or not path.is_file():
             return [], 0, False
-        data, size = IO.tail_bytes(path, budget)
+        rows, left = IO.tail_rows(path, budget)
     except OSError:
         return [], 0, False
-    rows = data.split(b"\n")
-    rows.pop()  # the piece after the last line end: "" or a torn frame
-    left = size > len(data)
-    if left and rows:
-        rows = rows[1:]  # the first row of a window may be a part
     out = []
     for raw in rows:
         got = IO.parse_frame(raw)
         if got is not None and isinstance(got.get("seq"), int):
             out.append(got)
-    return out, len(data), left
+    return out, (budget if left else sum(len(r) + 1 for r in rows)), left
 
 
 def _match(f: dict[str, Any], since: int, kinds: Sequence[str], needle: str) -> bool:
@@ -159,9 +155,10 @@ def anchors_of(events: Iterable[Event], lane: str, not_before: float = 0.0) -> d
     return out
 
 
-def anchor_text(lane: str, seq: int, h: str, ts: float = 0.0) -> str:
-    """The note text that records the head of a lane's log: lane, seq, hash and the time of the note."""
-    return f"lane={lane} seq={seq} h={h}" + (f" ts={ts:.3f}" if ts else "")
+def anchor_text(lane: str, seq: int, h: str, ts: float) -> str:
+    """The note text that records the head of a lane's log: lane, seq, hash and the time of the note
+    (a reader leaves out notes older than the oldest frame on disk: another log of the same name)."""
+    return f"lane={lane} seq={seq} h={h} ts={ts:.3f}"
 
 
 def owner_of(repo: Path, cfg: Config, lane: str) -> tuple[str, int, list[Event]] | None:
@@ -277,6 +274,8 @@ def render(
     while len(text) > total and shown:  # fences and notes cost more than the estimate: drop the oldest
         shown.pop(0)
         text = assemble()
+    if len(text) > total:  # a budget smaller than the header itself: cut, and say so
+        text = text[: max(0, total - len(_CUT))] + _CUT
     return text
 
 

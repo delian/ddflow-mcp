@@ -98,4 +98,7 @@ def lanes_log(
     base = wire_shape(view="log", lane=lane, text=text, log=summary)
     if not held:
         return O.nothing("lanes", text, **base)
+    if verdict is not None and not verdict.ok:  # a broken chain is a failure for a script too
+        probs = "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5]) or verdict.stopped
+        return O.failed("lanes", f"io log of {safe(lane)} is not intact: {probs}", **base)
     return O.ok("lanes", **base)

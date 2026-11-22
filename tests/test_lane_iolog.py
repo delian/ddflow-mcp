@@ -409,11 +409,11 @@ def test_the_last_frame_is_found_when_the_window_starts_on_a_line(tmp_path):
     path = tmp_path / "f.jsonl"
     one, two = b'{"seq":1,"h":"a"}\n', b'{"seq":2,"h":"b"}\n'
     path.write_bytes(one + two)
-    rows, left = IO._tail_rows(path, len(two))
+    rows, left = IO.tail_rows(path, len(two))
     assert rows == [two.strip()] and left
-    rows, left = IO._tail_rows(path, len(two) + 3)
+    rows, left = IO.tail_rows(path, len(two) + 3)
     assert rows == [two.strip()] and left  # a part of the first line is dropped
-    rows, left = IO._tail_rows(path, 10_000)
+    rows, left = IO.tail_rows(path, 10_000)
     assert rows == [one.strip(), two.strip()] and not left
 
 
@@ -560,3 +560,31 @@ def test_the_exit_frame_waits_for_the_readers_it_can_wait_for(tmp_path):
     H._close_iolog(run, 0, "exited")
     assert joined == [2]
     assert [f["kind"] for f in lines(tmp_path / "work" / "lane-a" / "io.jsonl")] == ["exit"]
+
+
+def test_each_line_of_a_multi_line_secret_is_redacted(tmp_path):
+    key = "-----BEGIN KEY-----\nMIIBSgIBAQabcdef\n-----END KEY-----"
+    log = opened(tmp_path, secrets=(key,))
+    log.feed("out", "stdout", key + "\n")
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert "MIIBSgIBAQabcdef" not in raw
+
+
+def test_a_budget_smaller_than_the_header_is_cut_not_exceeded(tmp_path):
+    log = opened(tmp_path)
+    log.frame("out", "stdout", "x")
+    log.close()
+    text = V.render(tmp_path / "work" / "lane-a", "lane-a", tail=5, max_tokens=10, current_epoch=0)
+    assert len(text) <= 40 and text.endswith("[cut to the token budget]")
+
+
+def test_a_read_window_that_starts_on_a_frame_keeps_that_frame(tmp_path):
+    log = opened(tmp_path)
+    for i in range(3):
+        log.frame("out", "stdout", f"n{i}")
+    log.close()
+    folder = tmp_path / "work" / "lane-a"
+    last = (folder / "io.jsonl").read_bytes().splitlines(keepends=True)[-1]
+    got = V.read(folder, tail=5, read_bytes=len(last))
+    assert [f["data"] for f in got.frames] == ["n2"] and got.truncated

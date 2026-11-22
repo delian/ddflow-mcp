@@ -72,10 +72,10 @@ def test_check_walks_the_chain_and_reports_a_break(repo):
     rows[3]["data"] = "EDITED"
     path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
     code, out, _ = run_cli(repo, "--json", "lanes", "log", LANE, "--check")
-    body = json.loads(out)
-    assert body["log"]["checked"] is True and body["log"]["ok"] is False
-    assert body["log"]["problems"][0] == {"kind": "bad_hash", "seq": 4}
-    assert "CHAIN PROBLEM" in body["text"]
+    assert code == 1  # a broken chain is a failure for a script too
+    assert "bad_hash at seq 4" in json.loads(out)["refusal"]["reason"]
+    code, out, err = run_cli(repo, "lanes", "log", LANE, "--check")
+    assert code == 1 and "bad_hash at seq 4" in out + err
 
 
 def test_the_mcp_action_is_the_same_view_on_the_existing_tool(repo):
@@ -129,16 +129,14 @@ def test_an_anchor_in_the_committed_log_catches_a_cut_tail(repo):
     spec = IO.spec_for(repo, Config(), LANE)
     seq, h = IO.verify(folder).last_seq, IO.verify(folder).head
     log = EventLog(repo, "ctl")
-    log.append("session.note", LANE, {"text": V.anchor_text(LANE, seq, h), "source": V.ANCHOR_SOURCE})
+    log.append("session.note", LANE, {"text": V.anchor_text(LANE, seq, h, 2e9), "source": V.ANCHOR_SOURCE})
     code, out, _ = run_cli(repo, "lanes", "log", LANE, "--check")
     assert code == 0 and "chain ok" in out
     path = folder / "io.jsonl"
     rows = path.read_text().splitlines()
     path.write_text("\n".join(rows[:-2]) + "\n")  # the last two frames were cut off
     code, out, _ = run_cli(repo, "--json", "lanes", "log", LANE, "--check")
-    body = json.loads(out)
-    assert body["log"]["ok"] is False
-    assert body["log"]["problems"][0]["kind"] == "anchor_ahead"
+    assert code == 1 and "anchor_ahead" in json.loads(out)["refusal"]["reason"]
     assert spec is not None
 
 
@@ -184,7 +182,7 @@ def test_ending_a_launched_lane_anchors_the_head_of_its_log_in_the_committed_log
     notes = [a for a in seen if a[0] == "session.note"]
     assert len(notes) == 1 and notes[0][2]["source"] == V.ANCHOR_SOURCE
     seq, h = log.head()
-    assert notes[0][2]["text"].startswith(V.anchor_text(LANE, seq, h) + " ts=")
+    assert notes[0][2]["text"].startswith(f"lane={LANE} seq={seq} h={h} ts=")
     assert V.anchors_of([], LANE) == {}
     log.close()
     assert folder.exists()

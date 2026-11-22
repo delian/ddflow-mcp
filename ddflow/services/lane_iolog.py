@@ -129,11 +129,15 @@ def chain_hash(prev: str, body: dict) -> str:
 
 
 def _variants(value: str) -> list[str]:
-    """The forms a secret value can take in a text: itself and its JSON-escaped form."""
+    """The forms a secret value can take in a text: itself and its JSON-escaped form, and for a
+    value of several lines (a key file) each of its lines too: text reaches the log a line at a
+    time, so the whole value never appears in one frame."""
     out = [value]
     esc = json.dumps(value)[1:-1]
     if esc != value:
         out.append(esc)
+    if "\n" in value:
+        out.extend(ln.strip() for ln in value.splitlines() if len(ln.strip()) >= _MIN_SECRET)
     return out
 
 
@@ -381,7 +385,7 @@ def _open_active(path: Path) -> int:
     return fsio.open_append_nofollow(path, 0o600)
 
 
-def _tail_rows(path: Path, window: int) -> tuple[list[bytes], bool]:
+def tail_rows(path: Path, window: int) -> tuple[list[bytes], bool]:
     """(the whole lines in the last ``window`` bytes of ``path``, whether older bytes were left):
     a part-line at the start of the window is dropped (a line that starts exactly at the window
     is whole: the byte before it is a line end), and so is the piece after the last line end (a
@@ -417,7 +421,7 @@ def _last_frame(folder: Path, window: int, limit: int) -> tuple[int, str] | str:
                 continue
             span = window
             while True:
-                rows, left = _tail_rows(path, span)
+                rows, left = tail_rows(path, span)
                 if rows or not left or span >= limit:
                     break
                 span = min(limit, span * 2)
