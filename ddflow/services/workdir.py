@@ -170,8 +170,10 @@ def write_brief(repo: Path, cfg: Config, lane: str, text: str) -> Path | None:
         return None
     data = text.encode("utf-8")
     target = got.path / "brief.md"
+    if target.is_symlink():  # never write through a link out of the work directory
+        return None
     try:
-        replaced = target.stat().st_size if target.is_file() and not target.is_symlink() else 0
+        replaced = target.stat().st_size if target.is_file() else 0
     except OSError:
         replaced = 0
     if got.bytes - replaced + len(data) > got.cap:  # a rewrite replaces the old brief

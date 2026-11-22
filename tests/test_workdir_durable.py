@@ -263,3 +263,12 @@ def test_a_launch_survives_a_failing_work_directory(repo, monkeypatch):
 
     monkeypatch.setattr(SR.WD, "write_brief", boom)
     assert SR.launch_brief(repo, "X", "lane-z", "lead") == ""
+
+
+def test_a_brief_is_never_written_through_a_symlink(tmp_path):
+    d = WD.ensure(tmp_path, _cfg(), "lane-s").path
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (d / "brief.md").symlink_to(victim)
+    assert WD.write_brief(tmp_path, _cfg(), "lane-s", "overwrite") is None
+    assert victim.read_text(encoding="utf-8") == "keep"
