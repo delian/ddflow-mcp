@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import fnmatch
 import getpass
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -116,10 +115,10 @@ def _systemctl(*args: str) -> str | None:
     return r.stdout if r.ran and r.returncode == 0 else None
 
 
-def _linger(user: str, uid: int, root: Path) -> bool | None:
-    if _which("loginctl") is not None:
+def _linger(user: str, root: Path) -> bool | None:
+    if _which("loginctl") is not None and user:
         r = _proc.capture(
-            ["loginctl", "show-user", str(uid), "-p", "Linger", "--value"],
+            ["loginctl", "show-user", user, "-p", "Linger", "--value"],
             timeout=_proc.TIMEOUTS["probe"],
         )
         if r.ran and r.returncode == 0 and r.stdout.strip() in ("yes", "no"):
@@ -176,7 +175,7 @@ def collect(repo: Path, patterns: list[str], root: Path = Path("/")) -> HostFact
     names = _unit_names(patterns)
     if names:  # a lane host: the user-manager questions matter only where units live in it
         facts.units = [_unit(n) for n in names]
-        facts.linger = _linger(facts.user, os.getuid(), root)
+        facts.linger = _linger(facts.user, root)
         state = _systemctl("is-system-running")
         facts.manager = (state or "").strip()
     return facts
