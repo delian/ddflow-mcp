@@ -2327,6 +2327,24 @@
           recorded by `ddflow lanes directive`) kept in the log and printed by `ddflow
           handoff` RESUME. The text is redacted first; a longer one is cut on a
           character boundary with a visible marker. 0 keeps none of the text.
+      handoff_pack.transcript_fallback = True   [default]
+          Whether `ddflow handoff` RESUME reads the harness subagent transcripts for a
+          stopped lane that has no recorded directive (the first user record: the
+          prompt the lane was launched with). Read-only, bounded and redacted; off
+          reads nothing.
+      handoff_pack.transcript_dir = ''   [default]
+          The folder holding the harness sessions to read lane prompts from (each
+          session has a subagents folder with agent-<id>.jsonl files). Empty derives
+          it from the harness descriptors' transcript root plus this repository's path
+          with every non-alphanumeric character as a dash.
+      handoff_pack.transcript_scan_max = 300   [default]
+          Most subagent transcripts (the newest by modification time) the fallback
+          looks at. The harness deletes old ones; a lane older than the newest N is
+          reported as not found.
+      handoff_pack.transcript_first_bytes = 65536   [default]
+          Bytes read from the start of each subagent transcript: only its first record
+          (the lane's prompt) is used; a longer record is cut at this bound with a
+          visible marker.
       harness.suspended = ['glm']   [default]
           Harness ids whose support is SUSPENDED (default ["glm"]: ZCode, until the
           agent's code is of good quality; operator decision D-zcode-support-

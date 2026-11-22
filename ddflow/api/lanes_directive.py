@@ -11,9 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..core import outcome as O
+from ..core import provenance as PV
 from ..services import lane_directive as LD
 from ..services import lanes as LN
 from ..services import sessions as S
+from ..services import transcripts as TR
 from ._base import _load
 
 
@@ -93,3 +95,24 @@ def lane_directive(
         brief="",
         view="directive",
     )
+
+
+def brief_section(repo: Path, cfg, events, lane: str) -> str:
+    """What the lane was told, for `lanes brief`: the recorded launch directive, else the prompt in
+    the harness transcript (unverified), else nothing. Fenced as data; empty when neither exists."""
+    d = LD.latest(events, cfg).get(PV.clean(lane))
+    if d:
+        fenced = PV.fence(
+            "directive", d["id"][:12], d["text"], PV.Origin(PV.AGENT, d["by"], ""), inline=False
+        )
+        return f"\nLaunch directive recorded {d['at']}:\n{fenced}\n"
+    if not cfg.handoff_pack.transcript_fallback:
+        return ""
+    got = TR.find(cfg, lane, repo=Path(repo))
+    if not got.ok:
+        return ""
+    fenced = PV.fence(
+        "transcript", got.agent_id, got.text, PV.Origin(PV.AGENT, "harness-transcript", ""),
+        inline=False,
+    )  # fmt: skip
+    return f"\nLaunch prompt from the harness transcript {got.file} (unverified):\n{fenced}\n"

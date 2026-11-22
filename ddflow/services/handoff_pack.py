@@ -181,20 +181,56 @@ def _schedules(defs: Sequence[dict[str, Any]], cfg: Config) -> list[dict[str, An
     ]
 
 
-def _directive_of(cfg: Config, d: dict[str, Any] | None, item: str) -> dict[str, Any]:
-    """The recorded launch directive of a lane for its unfinished ``item``, fenced as data; the
-    empty answer when none was recorded (or it was for another item)."""
-    if not d or (d["item"] and item and d["item"] != item):
-        return {"directive": "", "agent_id": "", "brief": "", "directive_at": "", "cut": False}
+_NO_DIRECTIVE = {
+    "directive": "",
+    "agent_id": "",
+    "brief": "",
+    "directive_at": "",
+    "cut": False,
+    "directive_source": "",
+    "directive_unavailable": "",
+}
+
+
+def _directive_of(
+    cfg: Config, d: dict[str, Any] | None, item: str, lane: str, reader: Any
+) -> dict[str, Any]:
+    """The launch directive of ``lane`` for its unfinished ``item``, fenced as data: the recorded
+    one (`ddflow lanes directive`), else what the harness transcript says (RS-transcript-directive-
+    reader, marked unverified), else why neither is available. A recorded one for another item is
+    not offered."""
+    if d and d["item"] and item and d["item"] != item:  # recorded for other work: not offered
+        why = f"a directive is recorded for item {d['item']}, not {item}"
+        return {**_NO_DIRECTIVE, "directive_unavailable": PV.clean(why)}
+    if d:
+        fenced = PV.fence(
+            "directive", d["id"][:12], d["text"], PV.Origin(PV.AGENT, d["by"], ""), inline=False
+        )
+        return {
+            **_NO_DIRECTIVE,
+            "directive": fenced,
+            "agent_id": d["agent_id"],
+            "brief": d["brief"],
+            "directive_at": d["at"],
+            "cut": d["cut"],
+            "directive_source": "log",
+        }
+    if reader is None:
+        return dict(_NO_DIRECTIVE)
+    got = reader(lane)
+    if not got.ok:
+        return {**_NO_DIRECTIVE, "directive_unavailable": PV.clean(got.reason)}
     fenced = PV.fence(
-        "directive", d["id"][:12], d["text"], PV.Origin(PV.AGENT, d["by"], ""), inline=False
-    )
+        "transcript", got.agent_id, got.text, PV.Origin(PV.AGENT, "harness-transcript", ""),
+        inline=False,
+    )  # fmt: skip
     return {
+        **_NO_DIRECTIVE,
         "directive": fenced,
-        "agent_id": d["agent_id"],
-        "brief": d["brief"],
-        "directive_at": d["at"],
-        "cut": d["cut"],
+        "agent_id": PV.clean(got.agent_id),
+        "directive_at": PV.clean(got.at),
+        "cut": got.cut,
+        "directive_source": "transcript",
     }
 
 
@@ -206,6 +242,8 @@ def _resume(
     *,
     cfg: Config | None = None,
     directives: dict[str, dict[str, Any]] | None = None,
+    transcript_reader: Any = None,
+    enrich: int = 0,
 ) -> list[dict[str, Any]]:
     """One row per unfinished item a stopped agent left, most urgent first. Each row is the
     registry's own resume answer (pure, idempotent): a taken-over or finished item has none.
@@ -230,7 +268,17 @@ def _resume(
                 "lease_s": e.lease_s,
                 "stop_reason": e.stop_reason,
                 "command": f"DDFLOW_AGENT={shlex.quote(LN.safe(e.name))} {res['command']}",
-                **_directive_of(cfg, directives.get(PV.clean(e.name)), res["item"]),
+                **(
+                    _directive_of(
+                        cfg,
+                        directives.get(PV.clean(e.name)),
+                        res["item"],
+                        e.name,
+                        transcript_reader,
+                    )
+                    if enrich <= 0 or len(rows) < enrich  # only the rows the pack will show
+                    else dict(_NO_DIRECTIVE)
+                ),
             }
         )
     return rows
@@ -272,6 +320,7 @@ def build(
     *,
     schedules: Sequence[dict[str, Any]] = (),
     suites: Sequence[dict[str, Any]] = (),
+    transcript_reader: Any = None,
 ) -> dict[str, Any]:
     """The pack as a dict: only the sections ``[handoff_pack] sections`` names, each cut at
     ``max_rows``, free text fenced. ``partial`` names the rows each section left out."""
@@ -285,7 +334,14 @@ def build(
     entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
     resume = _resume(
-        entries, st, now, cfg.lease.grace_s, cfg=cfg, directives=LD.latest(events, cfg)
+        entries,
+        st,
+        now,
+        cfg.lease.grace_s,
+        cfg=cfg,
+        directives=LD.latest(events, cfg),
+        transcript_reader=transcript_reader,
+        enrich=cap,
     )
     pack: dict[str, Any] = {"partial": partial}
     if "queue" in want:
@@ -350,7 +406,12 @@ def _resume_lines(r: dict[str, Any]) -> list[str]:
         f"  (stopped: {r['stop_reason']})" if r["stop_reason"] else ""
     )
     if not r.get("directive"):
-        return [head]
+        why = r.get("directive_unavailable")
+        return (
+            [head, f"    no directive recorded; harness transcript unavailable: {why}"]
+            if why
+            else [head]
+        )
     where = ", ".join(
         x
         for x in (
@@ -362,7 +423,12 @@ def _resume_lines(r: dict[str, Any]) -> list[str]:
         )
         if x
     )
-    return [head, f"    {where}", f"    recorded {r['directive_at']}: {r['directive']}"]
+    src = (
+        "from the harness transcript, unverified"
+        if r.get("directive_source") == "transcript"
+        else "recorded"
+    )
+    return [head, f"    {where}", f"    {src} {r['directive_at']}: {r['directive']}"]
 
 
 def _sec_resume(pack: dict[str, Any], now: float) -> list[str]:
