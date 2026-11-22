@@ -172,7 +172,7 @@ def record_claim(
     with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
         if first_only and cur is not None:
             return None
-        return _write(log, lane, here, "claim", cur)
+        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur)
 
 
 def beat(st: Any, owner: Owned, lane: str) -> float:
@@ -344,6 +344,11 @@ def _refusal(
 ) -> str:
     """Why ``here`` may not take ``lane`` as it stands ('' when it may)."""
     if cur is None:
+        if epoch not in (None, 0):
+            return (
+                f"lost the compare-and-swap: lane {lane} has no owner yet (epoch 0), not {epoch}; "
+                "run `ddflow lanes owners` again"
+            )
         if live_lease and epoch != 0:
             return (
                 f"lane {lane} has no owner on record but holds a live lease: it may be running "

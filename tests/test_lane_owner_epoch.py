@@ -64,11 +64,28 @@ def sleeper():
         p.wait()
 
 
+_EXITED: list[subprocess.Popen] = []
+
+
+@pytest.fixture(autouse=True)
+def _reap_the_exited():
+    yield
+    for p in _EXITED:
+        p.wait()
+    _EXITED.clear()
+
+
 def _dead(session: str = "s-dead") -> PO.Instance:
-    """A control session whose process no longer exists (it ran and exited)."""
+    """A control session whose process has exited. Left unreaped (a zombie) until the test
+    ends, so its pid cannot be handed to another process meanwhile."""
     p = subprocess.Popen([sys.executable, "-c", "pass"])
-    start = PO.proc_start(p.pid)
-    p.wait()
+    _EXITED.append(p)
+    start = ""
+    for _ in range(200):  # until it has exited: a zombie still has a start time
+        start = PO.proc_start(p.pid)
+        if start and PO._zombie(p.pid):
+            break
+        time.sleep(0.01)
     return replace(_me(), session=session, pid=p.pid, start=start or "1")
 
 
@@ -136,6 +153,17 @@ def test_adopt_takes_an_orphan_and_bumps_the_epoch(log, cfg):
     assert row["class"] == "mine" and row["epoch"] == 2
     notes = [e for e in log.read_all() if e.kind == "session.note"]
     assert notes and LANE in notes[-1].data["text"] and "epoch 1 -> 2" in notes[-1].data["text"]
+
+
+def test_adopt_of_an_unowned_lane_with_a_stale_epoch_loses_the_swap(log, cfg):
+    got = OW.adopt(log, cfg, "never-owned", _me(), epoch=7)
+    assert not got.ok and "no owner yet" in got.why
+    assert OW.adopt(log, cfg, "never-owned", _me(), epoch=0).ok
+
+
+def test_a_heartbeat_backfill_is_not_recorded_as_a_claim(log, cfg):
+    got = OW.record_claim(log, cfg, LANE, _me(), first_only=True)
+    assert got is not None and got.via == "heartbeat"
 
 
 def test_adopt_refuses_a_live_owner(log, cfg, sleeper):
