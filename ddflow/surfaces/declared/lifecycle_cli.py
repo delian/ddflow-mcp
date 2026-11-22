@@ -74,6 +74,7 @@ def heartbeat_text(out, a) -> str:
             if out.data.get("new_reports")
             else ""
         )
+        + ("\n" + out.data["drift"] if out.data.get("drift") else "")
         + wake_text(out.data.get("wake"))
     )
 
