@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-936 knobs across 89 sections, every one documented in place and listed, with its default
+938 knobs across 90 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=2970bf31ff07 -->
-<details><summary>All 936 knobs across 89 sections</summary>
+<!-- ddflow:begin README/knobs sha=873d4fbe20f7 -->
+<details><summary>All 938 knobs across 90 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -723,6 +723,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `perf_metrics.report_default_window` | `"28d"` |  |
 | `perf_metrics.report_max_rows` | `20` |  |
 | `perf_metrics.report_width` | `76` |  |
+| `phases.needs_apply_default` | `"phase"` | `phase` \| `tasks` |
+| `phases.locked_needs` | `[]` |  |
 | `pins.recipes_file` | `".ddflow/pins.toml"` |  |
 | `pins.timeout_s` | `900` |  |
 | `pins.after_merge_timeout_s` | `120` |  |
