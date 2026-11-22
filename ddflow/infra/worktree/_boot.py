@@ -134,6 +134,8 @@ def observe_boot(repo: Path | str, now: float | None = None) -> dict[str, object
         return {"boot_id": cur, "previous": "", "changed": False}
     if prev == cur:
         return {"boot_id": cur, "previous": prev, "changed": False}
-    _record(m, cur)
+    # the pair of ids first: the marker write below destroys the previous id, and a failed second
+    # write must leave the restart seen (a changed boot is proven by the two ids read here)
     _record_restart(repo, prev, cur, now)
+    _record(m, cur)
     return {"boot_id": cur, "previous": prev, "changed": True}

@@ -158,6 +158,18 @@ class TestBootMarker:
         assert again["changed"] is False
         assert B.restart_record(tmp_path)["previous"] == "boot-a"  # not lost by the second look
 
+    def test_the_restart_is_kept_even_when_the_marker_write_fails(
+        self, tmp_path: Path, monkeypatch
+    ):
+        proc = tmp_path / "boot_id"
+        monkeypatch.setattr(B, "BOOT_ID_PROC", str(proc))
+        proc.write_text("boot-a\n")
+        B.observe_boot(tmp_path, now=T - 5000)
+        proc.write_text("boot-b\n")
+        monkeypatch.setattr(B, "_record", lambda m, cur: None)  # the marker is never overwritten
+        B.observe_boot(tmp_path, now=T)
+        assert B.restart_record(tmp_path)["previous"] == "boot-a"  # the pair was kept first
+
     def test_a_second_reboot_replaces_the_record(self, tmp_path: Path, monkeypatch):
         proc = tmp_path / "boot_id"
         monkeypatch.setattr(B, "BOOT_ID_PROC", str(proc))
@@ -237,7 +249,9 @@ def test_the_cli_health_shows_one_restarted_finding(repo, monkeypatch):
     rec.parent.mkdir(parents=True, exist_ok=True)
     cur = B.boot_id()
     if not cur:
-        return  # no /proc: the detector cannot run here
+        import pytest
+
+        pytest.skip("no /proc/sys/kernel/random/boot_id: the detector cannot run on this host")
     import time
 
     now = time.time()
