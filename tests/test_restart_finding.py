@@ -296,10 +296,9 @@ def test_a_record_without_the_previous_id_is_rejected_not_a_crash(tmp_path, monk
 def test_the_same_vanished_path_is_listed_once(tmp_path, monkeypatch):
     from lanes_fixture import Log
 
+    from ddflow.adapters import fsio
     from ddflow.config import Config
     from ddflow.services import recovery_boot as RB
-
-    from ddflow.adapters import fsio
 
     tmp = fsio.temp_root()
     shared = str(tmp / "ddflow-restart-dup" / "rules.md")
