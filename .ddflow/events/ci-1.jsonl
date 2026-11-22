@@ -106,3 +106,4 @@
 {"agent":"ci-1","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"eb3bfbc8d84d7f520217f13f5","kind":"cadence.ran","lamport":222166,"schema":1,"subject":"recall_recheck:fix-Bdf64d92e87","ts":"2026-11-22T15:09:47.347400Z"}
 {"agent":"ci-1","data":{"at":1795360202.923741,"holder":"ci-1"},"id":"ee70c7901c69324183d34828e","kind":"lease.renewed","lamport":222167,"schema":1,"subject":"CL-run-events","ts":"2026-11-22T15:10:04.022783Z"}
 {"agent":"ci-1","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e0fbc810bfbb2e2b78cd9c84d","kind":"cadence.ran","lamport":222168,"schema":1,"subject":"recall_recheck:CL-run-events","ts":"2026-11-22T15:10:07.221081Z"}
+{"agent":"ci-1","data":{"at":1795360702.4602432,"holder":"ci-1"},"id":"e320412fd8af46655bb65fd85","kind":"lease.renewed","lamport":222182,"schema":1,"subject":"fix-Bdf64d92e87","ts":"2026-11-22T15:18:22.720894Z"}
