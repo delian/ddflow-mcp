@@ -328,8 +328,12 @@ def test_a_findings_file_is_read_only_up_to_the_cap(repo, monkeypatch):
     big = repo / ".ddflow/local/reviews/r10/findings/d01.json"
     big.write_text("[" + " " * 10_000 + "]")
 
+    real = Path.read_bytes
+
     def whole(self):
-        raise AssertionError("the whole findings file was read")
+        if self == big:
+            raise AssertionError("the whole findings file was read")
+        return real(self)
 
     monkeypatch.setattr(Path, "read_bytes", whole)
     got = _api(repo, "collect", id="r10", dry_run=True)
