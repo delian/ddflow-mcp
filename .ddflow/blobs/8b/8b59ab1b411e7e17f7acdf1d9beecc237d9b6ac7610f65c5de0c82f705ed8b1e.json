@@ -1,0 +1,1 @@
+{"ids":["tests/test_scenarios.py::test_scenario[parallel-phase]","tests/test_scenarios.py::test_scenario[full-lifecycle]","tests/test_agent_literals_substring.py::test_the_substring_total_is_reported_and_bounded","tests/test_roborev_findings.py::test_a_read_only_command_does_not_create_ddflow_in_an_unadopted_repo"],"sha":"8f85dd5eec5f976f5d941fcfc481ce2356c822f8"}
