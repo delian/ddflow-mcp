@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.phase_review_on_start"
+new = 'true'
+why = "Whether a phase falls due for an agent review when its first task becomes claimable."
+impact = "additive"

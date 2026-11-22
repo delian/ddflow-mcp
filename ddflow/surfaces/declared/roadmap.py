@@ -201,6 +201,11 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="check: the findings file (JSON; `lint --json` output qualifies); apply: the proposal id; rollback: the run id",
             ),
             Param(
+                "phase",
+                cli_only=True,
+                cli_help="full, prepare: review only this phase's tasks (a phase review; collect records phase_review:<phase>)",
+            ),
+            Param(
                 "dry_run",
                 type="boolean",
                 cli_only=True,

@@ -79,13 +79,16 @@ def _run_dir(repo: Path, cfg, run_id: str) -> Path:
     return Path(repo) / cfg.roadmap.reviews_dir / run_id
 
 
-def _bundle(snap, st, cfg, run_id: str, template) -> tuple[dict[str, str], list[PP.Domain], dict]:
-    """``(files, domains, limits)``: every file of the run as text, by path relative to the run."""
+def _bundle(
+    snap, st, cfg, run_id: str, template, phase: str = ""
+) -> tuple[dict[str, str], list[PP.Domain], dict]:
+    """``(files, domains, limits)``: every file of the run as text, by path relative to the run.
+    ``phase`` scopes it to one phase's tasks: no decisions or bugs slices."""
     r = cfg.roadmap
-    domains = PP.split_tasks(snap, by=r.domain_by, per_domain=r.domain_tasks)
-    bugs = _open_bugs(st)
+    domains = PP.split_tasks(snap, by=r.domain_by, per_domain=r.domain_tasks, phase=phase)
+    bugs = [] if phase else _open_bugs(st)
     bug_slices = _chunked_bugs(bugs, r.domain_tasks)
-    decisions, rules = _decisions(st), _rules(st)
+    decisions, rules = ([], []) if phase else (_decisions(st), _rules(st))
     extra: list[PP.Domain] = []
     if decisions or rules:
         extra.append(PP.Domain("", "decisions", [], [x["id"] for x in [*decisions, *rules]]))
@@ -121,6 +124,13 @@ def prepare(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     snap = S.snapshot(st)
     if not S.scope(snap):
         return O.nothing(KIND, "no live work to review", action="prepare")
+    phase = str(args.get("phase") or "")
+    if phase and (
+        snap.get(phase) is None or snap[phase]["kind"] != "phase" or snap[phase]["terminal"]
+    ):
+        return O.refused(KIND, f"{phase!r} is not an open phase", action="prepare")
+    if phase and not PP.split_tasks(snap, by="phase", per_domain=1, phase=phase):
+        return O.nothing(KIND, f"phase {phase} has no open task to review", action="prepare")
     digest = S.graph_digest(snap)
     run_id = str(args.get("id") or "") or (
         f"rp-{CLOCK.now_utc():%Y%m%d%H%M%S}-{content_digest(f'{digest}{agent}{CLOCK.wall_ns()}', length=6)}"
@@ -136,14 +146,19 @@ def prepare(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         )
     try:
         template = P.resolve("roadmap_review", repo, P.overrides_from(cfg))
-        files, domains, limits = _bundle(snap, st, cfg, run_id, template)
+        files, domains, limits = _bundle(snap, st, cfg, run_id, template, phase)
     except P.TemplateError as exc:
         return O.failed(
             KIND, f"the reviewer instructions cannot be rendered: {exc}", action="prepare"
         )
     files["manifest.json"] = PP.dumps(
         PP.manifest_doc(
-            run_id, by=cfg.roadmap.domain_by, digest=digest, domains=domains, limits=limits
+            run_id,
+            by=cfg.roadmap.domain_by,
+            digest=digest,
+            domains=domains,
+            limits=limits,
+            phase=phase,
         )
     )
     try:

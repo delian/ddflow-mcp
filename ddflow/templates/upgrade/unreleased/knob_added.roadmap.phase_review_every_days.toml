@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.phase_review_every_days"
+new = '7.0'
+why = "How often a phase that changed is re-reviewed by agents (cadence phase_review:<phase>); 0 turns the weekly part off."
+impact = "additive"
