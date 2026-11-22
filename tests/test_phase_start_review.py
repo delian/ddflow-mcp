@@ -112,6 +112,11 @@ def test_the_switches_turn_each_reason_off_and_the_cap_bounds_the_list(repo):
     run_cli(repo, "task", "add", "D", "--phase", "R", "--title", "task D", "--globs", "d.py")
     _config(repo, "[roadmap]\nphase_review_max_due = 1\n")
     assert list(_due(repo)) == ["phase_review:P"]  # the oldest first, the cap of one
+    # the cap is a window, not a starvation bound: recording P's review lets the next one in
+    EventLog(repo, "x").append(
+        "cadence.ran", PS.cadence_name("P"), {"result": "r", "evidence": {"run": "r1"}}
+    )
+    assert list(_due(repo)) == ["phase_review:R"]
     _config(repo, "[roadmap]\nphase_review_max_due = 0\n")
     assert _due(repo) == {}
     _config(repo, '[roadmap]\nmode = "off"\n')
@@ -205,3 +210,16 @@ def test_the_knobs_are_declared_with_their_defaults(tmp_path):
         True,
         10,
     )
+
+
+def test_a_task_with_an_unreadable_or_missing_time_does_not_break_the_listing(repo):
+    """Review findings: a missing completed_at or a leased task must not make the cadence raise."""
+    from types import SimpleNamespace
+
+    t = SimpleNamespace(created_at=None, completed_at=None, lease=SimpleNamespace(acquired_at=None))
+    st = SimpleNamespace(tasks=lambda phase: [t])
+    assert PS.activity(st, "P") == 0.0
+    t2 = SimpleNamespace(
+        created_at="not a time", completed_at="", lease=SimpleNamespace(acquired_at=12.5)
+    )
+    assert PS.activity(SimpleNamespace(tasks=lambda phase: [t2]), "P") == 12.5
