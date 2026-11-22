@@ -191,6 +191,30 @@ def _head_block(lane: str, head: dict[str, Any] | None, cap: int) -> list[str]:
     ]
 
 
+def _header(lane: str, path: Path, verdict: IO.Verdict | None) -> str:
+    head = f"lane {PV.clean(lane)}: io log {path}"
+    if verdict is None:
+        return head + " -- chain not checked (add the check flag)"
+    if not verdict.ok:
+        probs = "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5])
+        return head + f" -- CHAIN PROBLEM: {probs or verdict.stopped}"
+    head += f" -- chain ok, {verdict.frames} frames (seq {verdict.first_seq}-{verdict.last_seq})"
+    return head + ("; older frames were rotated away" if verdict.cut_at_start else "")
+
+
+def _fit(got: Read, budget: int) -> list[str]:
+    """The newest frames that fit ``budget`` characters, oldest first."""
+    shown: list[str] = []
+    for f in reversed(got.frames):
+        ln = _line(f)
+        if budget - len(ln) - 1 < 0:
+            break
+        budget -= len(ln) + 1
+        shown.append(ln)
+    shown.reverse()
+    return shown
+
+
 def render(
     folder: Path,
     lane: str,
@@ -216,47 +240,23 @@ def render(
             "subagent's own transcript is read with the transcript reader, not here."
         )
     got = read(
-        folder,
-        tail=tail,
-        since=since,
-        kinds=kinds,
-        grep=grep,
-        read_bytes=read_bytes,
+        folder, tail=tail, since=since, kinds=kinds, grep=grep, read_bytes=read_bytes,
         current_epoch=current_epoch,
-    )
+    )  # fmt: skip
     verdict = IO.verify(folder, read_bytes=read_bytes, anchors=anchors) if check else None
-    lines = [PV.DATA_RULE]
-    head = f"lane {PV.clean(lane)}: io log {path}"
-    if verdict is not None:
-        if verdict.ok:
-            head += f" -- chain ok, {verdict.frames} frames (seq {verdict.first_seq}-{verdict.last_seq})"
-            if verdict.cut_at_start:
-                head += "; older frames were rotated away"
-        else:
-            probs = "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5])
-            head += f" -- CHAIN PROBLEM: {probs or verdict.stopped}"
-    else:
-        head += " -- chain not checked (add the check flag)"
-    lines.append(head)
-    fixed = "\n".join(lines)
+    fixed = PV.DATA_RULE + "\n" + _header(lane, path, verdict)
     foot = f"raw file (grep it, never replay it): {path}"
     total = chars_for(max_tokens)
     budget = total - len(fixed) - len(foot) - 120
     block: list[str] = []
-    asg = first_prompt(folder)
-    if asg is not None and not (grep or kinds) and asg["seq"] > since:
-        block = _head_block(lane, asg, min(_HEAD_CHARS, max(80, total // 6)))
+    if not (grep or kinds):
+        asg = first_prompt(folder)
+        if asg is not None and asg["seq"] > since:
+            block = _head_block(lane, asg, min(_HEAD_CHARS, max(80, total // 6)))
+        elif asg is None:
+            block = _head_block(lane, None, 0)
         budget -= sum(len(x) for x in block)
-    shown: list[str] = []
-    for f in reversed(got.frames):
-        ln = _line(f)
-        if budget - len(ln) - 1 < 0:
-            break
-        budget -= len(ln) + 1
-        shown.append(ln)
-    shown.reverse()
-    if not block and asg is None and not (grep or kinds):
-        block = _head_block(lane, None, 0)
+    shown = _fit(got, budget)
 
     def assemble() -> str:
         left = len(got.frames) - len(shown) + got.more
@@ -269,7 +269,7 @@ def render(
         return "\n".join([fixed, *block, note + ":", body, foot])
 
     text = assemble()
-    while len(text) > total and shown:  # the fences and notes cost more than the estimate: drop the oldest
+    while len(text) > total and shown:  # fences and notes cost more than the estimate: drop the oldest
         shown.pop(0)
         text = assemble()
     return text

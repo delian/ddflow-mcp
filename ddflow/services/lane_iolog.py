@@ -352,13 +352,8 @@ def _last_frame(folder: Path, window: int) -> tuple[int, str] | str:
     return 0, ""
 
 
-def open_log(spec: Spec) -> IoLog | Refused:
-    """Open (creating it, 0700/0600) the log of ``spec.lane``; ``Refused`` when it cannot be kept
-    safely (a symlink, an unreadable tail, no permission). A torn tail left by a writer that died
-    is cut off and recorded in a marker frame; the chain and the sequence go on."""
-    folder = spec.dir
-    if spec.max_bytes <= 0:
-        return Refused("[lane_io] max_bytes is 0: no log is kept")
+def _plain_folder(folder: Path) -> Refused | None:
+    """Make ``folder`` (0700) and check it is a plain directory, never a link; None when it is."""
     if folder.is_symlink():
         return Refused(f"{folder} is a symlink: a lane log is never followed out of its folder")
     try:
@@ -367,22 +362,41 @@ def open_log(spec: Spec) -> IoLog | Refused:
             return Refused(f"{folder} is not a plain directory")
     except OSError as exc:
         return Refused(f"cannot create {folder}: {exc.strerror or exc}")
-    active = folder / FILE
+    return None
+
+
+def _cut_torn(active: Path, window: int) -> int | Refused:
+    """Cut a half-written last line off ``active``; the bytes cut (0 when the file ends whole)."""
+    if not active.exists():
+        return 0
+    data, size = tail_bytes(active, window)
+    if not data or data.endswith(b"\n"):
+        return 0
+    idx = data.rfind(b"\n")
+    if idx < 0 and size > len(data):
+        return Refused(f"{active} ends in more than {window} bytes without a line end")
+    cut_at = size - len(data) + idx + 1 if idx >= 0 else 0
+    fsio.truncate_nofollow(active, cut_at)
+    return size - cut_at
+
+
+def open_log(spec: Spec) -> IoLog | Refused:
+    """Open (creating it, 0700/0600) the log of ``spec.lane``; ``Refused`` when it cannot be kept
+    safely (a symlink, an unreadable tail, no permission). A torn tail left by a writer that died
+    is cut off and recorded in a marker frame; the chain and the sequence go on."""
+    if spec.max_bytes <= 0:
+        return Refused("[lane_io] max_bytes is 0: no log is kept")
+    if (bad := _plain_folder(spec.dir)) is not None:
+        return bad
+    active = spec.dir / FILE
     if active.is_symlink():
         return Refused(f"{active} is a symlink: not followed")
     window = 8 * spec.max_frame_chars + 4096
-    torn = 0
     try:
-        if active.exists():
-            data, size = tail_bytes(active, window)
-            if data and not data.endswith(b"\n"):
-                idx = data.rfind(b"\n")
-                if idx < 0 and size > len(data):
-                    return Refused(f"{active} ends in more than {window} bytes without a line end")
-                cut_at = size - len(data) + idx + 1 if idx >= 0 else 0
-                torn = size - cut_at
-                fsio.truncate_nofollow(active, cut_at)
-        last = _last_frame(folder, window)
+        torn = _cut_torn(active, window)
+        if isinstance(torn, Refused):
+            return torn
+        last = _last_frame(spec.dir, window)
         if isinstance(last, str):
             return Refused(last)
         fd = _open_active(active)
@@ -401,6 +415,82 @@ def open_log(spec: Spec) -> IoLog | Refused:
 # -- verification -----------------------------------------------------------------------------
 
 
+class _Walk:
+    """The state of one pass over a log: the last seq and hash, the problems so far."""
+
+    def __init__(self, want: Mapping[int, str]) -> None:
+        self.want = want
+        self.problems: list[Problem] = []
+        self.frames = self.first = self.last_seq = self.files = 0
+        self.prev_h = ""
+        self.started = False
+        self.cut_at_start = False
+        self.stopped = ""
+        self.seen: dict[int, str] = {}
+
+    def bad(self, kind: str, seq: int, detail: str) -> None:
+        self.problems.append(Problem(kind, seq, detail))
+
+    def frame(self, got: dict) -> None:
+        seq = got["seq"]
+        body = {k: v for k, v in got.items() if k != "h"}
+        if not self.started:
+            self.started, self.first, self.cut_at_start = True, seq, seq > 1
+        else:
+            if seq != self.last_seq + 1:
+                self.bad("gap", seq, f"seq {seq} follows {self.last_seq}")
+            if got.get("prev") != self.prev_h:
+                self.bad("bad_chain", seq, "prev is not the hash of the frame before")
+        if chain_hash(str(got.get("prev", "")), body) != got["h"]:
+            self.bad("bad_hash", seq, "the frame's hash does not match its content")
+        self.frames += 1
+        self.last_seq, self.prev_h = seq, got["h"]
+        if seq in self.want:
+            self.seen[seq] = got["h"]
+
+    def file(self, path: Path, limit: int) -> bool:
+        """Walk one file; False when the walk must stop (a file past the read bound)."""
+        try:
+            if path.is_symlink():
+                self.bad("symlink", self.last_seq + 1, f"{path.name} is a symlink")
+                return True
+            if not path.exists():
+                return True
+            data, size = tail_bytes(path, limit)
+        except OSError as exc:
+            self.bad("bad_line", self.last_seq + 1, f"cannot read {path.name}: {exc}")
+            return True
+        self.files += 1
+        if size > limit:
+            self.bad("oversized", self.last_seq + 1, f"{path.name} is {size} bytes")
+            self.stopped = f"{path.name} is past the read bound of {limit} bytes"
+            return False
+        rows = data.split(b"\n")
+        tail = rows.pop()  # "" when the file ends with a line end
+        if tail.strip():
+            self.bad(
+                "torn_tail", self.last_seq + 1, f"{path.name} ends in {len(tail)} bytes without a line end"
+            )
+        for raw in rows:
+            if raw.strip():
+                self._row(raw, path.name)
+        return True
+
+    def _row(self, raw: bytes, name: str) -> None:
+        got = parse_frame(raw)
+        if got is None or not isinstance(got.get("seq"), int) or not isinstance(got.get("h"), str):
+            self.bad("bad_line", self.last_seq + 1, f"{name}: a line that is not a frame")
+        else:
+            self.frame(got)
+
+    def anchors(self) -> None:
+        for seq, want in sorted(self.want.items()):
+            if seq > self.last_seq:
+                self.bad("anchor_ahead", seq, f"the log ends at seq {self.last_seq}")
+            elif seq in self.seen and self.seen[seq] != want:
+                self.bad("anchor_mismatch", seq, "the hash recorded in the event log differs")
+
+
 def verify(
     folder: Path, *, read_bytes: int | None = None, anchors: Mapping[int, str] | None = None
 ) -> Verdict:
@@ -413,75 +503,21 @@ def verify(
     seq older than the kept frames is only noted as rotated away. A folder with no log is ``ok``
     with zero frames."""
     limit = LaneIoConfig().read_max_bytes if read_bytes is None else read_bytes
-    problems: list[Problem] = []
-    frames = first = last_seq = 0
-    prev_h = ""
-    started = False
-    cut_at_start = False
-    stopped = ""
-    files = 0
-    seen: dict[int, str] = {}
+    walk = _Walk(anchors or {})
     for path in segment_paths(folder):
-        try:
-            if path.is_symlink():
-                problems.append(Problem("symlink", last_seq + 1, f"{path.name} is a symlink"))
-                continue
-            if not path.exists():
-                continue
-            data, size = tail_bytes(path, limit)
-        except OSError as exc:
-            problems.append(Problem("bad_line", last_seq + 1, f"cannot read {path.name}: {exc}"))
-            continue
-        files += 1
-        if size > limit:
-            problems.append(Problem("oversized", last_seq + 1, f"{path.name} is {size} bytes"))
-            stopped = f"{path.name} is past the read bound of {limit} bytes"
+        if not walk.file(path, limit):
             break
-        rows = data.split(b"\n")
-        tail = rows.pop()  # "" when the file ends with a line end
-        if tail.strip():
-            problems.append(
-                Problem("torn_tail", last_seq + 1, f"{path.name} ends in {len(tail)} bytes without a line end")
-            )
-        for raw in rows:
-            if not raw.strip():
-                continue
-            got = parse_frame(raw)
-            if got is None or not isinstance(got.get("seq"), int) or not isinstance(got.get("h"), str):
-                problems.append(Problem("bad_line", last_seq + 1, f"{path.name}: a line that is not a frame"))
-                continue
-            seq = got["seq"]
-            body = {k: v for k, v in got.items() if k != "h"}
-            if not started:
-                started = True
-                first = seq
-                cut_at_start = seq > 1
-            else:
-                if seq != last_seq + 1:
-                    problems.append(Problem("gap", seq, f"seq {seq} follows {last_seq}"))
-                if got.get("prev") != prev_h:
-                    problems.append(Problem("bad_chain", seq, "prev is not the hash of the frame before"))
-            if chain_hash(str(got.get("prev", "")), body) != got["h"]:
-                problems.append(Problem("bad_hash", seq, "the frame's hash does not match its content"))
-            frames += 1
-            last_seq, prev_h = seq, got["h"]
-            if anchors and seq in anchors:
-                seen[seq] = got["h"]
-    for seq, want in sorted((anchors or {}).items()):
-        if seq > last_seq:
-            problems.append(Problem("anchor_ahead", seq, f"the log ends at seq {last_seq}"))
-        elif seq in seen and seen[seq] != want:
-            problems.append(Problem("anchor_mismatch", seq, "the hash recorded in the event log differs"))
+    walk.anchors()
     return Verdict(
-        ok=not problems and not stopped,
-        frames=frames,
-        first_seq=first,
-        last_seq=last_seq,
-        head=prev_h,
-        problems=tuple(problems),
-        cut_at_start=cut_at_start,
-        files=files,
-        stopped=stopped,
+        ok=not walk.problems and not walk.stopped,
+        frames=walk.frames,
+        first_seq=walk.first,
+        last_seq=walk.last_seq,
+        head=walk.prev_h,
+        problems=tuple(walk.problems),
+        cut_at_start=walk.cut_at_start,
+        files=walk.files,
+        stopped=walk.stopped,
     )
 
 
