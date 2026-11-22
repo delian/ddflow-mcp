@@ -389,6 +389,11 @@ def _restart_note(d: dict) -> str:
     return f"\n  NOTE: {d['restarted_abandoned']}" if d.get("restarted_abandoned") else ""
 
 
+def _guard_notes(d: dict) -> str:
+    """What the claim guards want said about a claim that went ahead (a drifted task, ...)."""
+    return "".join(f"\n  NOTE: {n['text']}" for n in d.get("claim_notes") or [])
+
+
 def claim_text(out, a, ctx) -> str:
     # A claim of a bug's fix task already leads with its repro bundle in `out.data["guidance"]`
     # (wired in `api/lifecycle/claim.py`, so MCP and --json claims carry it too: DX-bug-repro-gate-and-mcp).
@@ -436,7 +441,7 @@ def claim_text(out, a, ctx) -> str:
             f"\n  a tree of its own, because {d['tree']['why']}."
             f"\n  cd there and work."
         )
-    msg += _sync_warn(d)
+    msg += _sync_warn(d) + _guard_notes(d)
     # Every claim says what it now covers: an agent that passed ten paths and was
     # recorded holding one had no way to tell (Bb3cb64444e).
     msg += f"\n  globs:    {', '.join(d['globs']) or '(none -- nothing is protected)'}"
