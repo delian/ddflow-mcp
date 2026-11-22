@@ -282,3 +282,15 @@ def test_lanes_brief_shows_the_recorded_directive_then_the_transcript(repo, tmp_
     run_cli(repo, "lanes", "directive", "lane-b", "--text", "Recorded one.")
     code, out, _ = run_cli(repo, "lanes", "brief", "lane-b")
     assert "Recorded one." in out and "From the transcript." not in out
+
+
+def test_a_first_record_that_is_not_a_user_record_is_never_the_assignment(tmp_path):
+    d = tmp_path / "s" / "subagents"
+    d.mkdir(parents=True)
+    rec = {
+        "type": "assistant",
+        "message": {"role": "assistant", "content": "You are lane lane-gone. x"},
+    }
+    (d / "agent-as.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    got = TR.find(_cfg(tmp_path), "lane-gone")
+    assert not got.ok and got.text == ""
