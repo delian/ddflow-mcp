@@ -875,7 +875,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox.",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -946,7 +946,8 @@
            "asks",
            "withdraw",
            "message",
-           "inbox"
+           "inbox",
+           "work"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -1235,7 +1236,7 @@
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)|check."
+          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)|check|run|plan|apply|rollback|list"
          },
          "id": {
           "type": "string",

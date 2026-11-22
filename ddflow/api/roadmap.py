@@ -1,13 +1,14 @@
 """`ddflow roadmap review`: the periodic review of the work queue (RR-lint, RR-check, RR-apply).
 
-One entry, `review`, with an operation (`action`). Both operations so far are READ-ONLY:
+One entry, `review`, with an operation (`action`). `lint` and `check` are READ-ONLY; `run`, `apply`,
+`rollback` and `list` are in `api.roadmap_apply`:
 
 * `lint`  folds the queue, runs the findings engine (`services.roadmap_review.lint`) and returns the
           classified report;
 * `check` validates a findings document (a file, `id`; by default the lint's own findings) with
           `services.roadmap_review.check`: exit 0 only when every finding is clean.
 
-Neither writes. The MECHANICAL classes are applied by a later operation under a snapshot, and every
+Neither of those writes. The MECHANICAL classes are applied by `run` under a snapshot, and every
 other finding is a proposal for the operator (decision D-roadmap-review-modes).
 """
 
@@ -19,17 +20,15 @@ from pathlib import Path
 from typing import Any
 
 from ..core import outcome as O
-from ..services import priority as PRI
 from ..services.roadmap_review import check as K
-from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import lint as L
-from ..services.roadmap_review import proposals as PR
 from ..services.roadmap_review import snapshot as S
+from . import roadmap_apply as RA
 from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = ("lint", "check")
+OPS = ("lint", "check", "run", "plan", "apply", "rollback", "list")
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -47,6 +46,15 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
             return O.refused(KIND, f"limit must be a whole number of rows, got {raw!r}")
     if limit is not None and limit < 0:
         return O.refused(KIND, f"limit must be 0 (all rows) or more, got {limit}")
+    if op == "plan":  # what `run` would do, changing nothing: the dry run an agent can ask for
+        op, args = "run", {**args, "dry_run": True}
+    if op in ("run", "apply", "rollback", "list"):
+        return {
+            "run": RA.run,
+            "apply": RA.apply_proposal,
+            "rollback": RA.rollback,
+            "list": RA.list_runs,
+        }[op](repo, args, agent)
     _log, cfg, st = _load(repo, agent)
     if op == "check":
         return _check(repo, cfg, st, args.get("id") or "")
@@ -94,14 +102,7 @@ def _check(repo: Path, cfg, st, name: str) -> O.Outcome:
         findings = found
     else:
         findings = [f.as_dict() for f in L.lint_state(st, cfg).findings]
-    rep = K.check(
-        findings,
-        snap,
-        allowed=C.effective(cfg.roadmap.mechanical_classes),
-        band=lambda iid, tags: PRI.kind_of(cfg, iid, tags),
-        open_keys=PR.open_keys(st),
-        max_per_kind=cfg.roadmap.max_proposals,
-    )
+    rep = RA.check_findings(cfg, st, snap, findings)
     data = {**rep.as_dict(), "action": "check"}
     n = len(rep.problems)
     if rep.clean:

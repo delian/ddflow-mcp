@@ -800,6 +800,8 @@ failover_cooldown_s = 300
 failover_retries = 1
 
 [roadmap]
+mode = "apply-safe"
+max_mechanical = 200
 review_every_days = 7.0
 full_review_every_days = 21.0
 mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
@@ -1068,6 +1070,12 @@ subscriptions = {}
 
 [waves]
 auto_stamp = true
+
+[work]
+dir = ".ddflow/local/work"
+max_bytes = 104857600
+scan_max_files = 20000
+list_max = 50
 
 [worktree]
 enabled = true

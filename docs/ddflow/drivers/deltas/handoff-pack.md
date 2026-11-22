@@ -41,6 +41,9 @@ corrupt prints "harness transcript unavailable: <reason>", never a guess. The ha
 transcripts after about 30 days, so `ddflow lanes directive` stays the primary path. Off: `[handoff_pack]
 transcript_fallback = false`.
 
+RISKS also names (WORK_ONLY_IN_TMP, RS-durable-work-dir) a running lane whose recorded brief path is under
+the temporary directory and not in `[work] dir`, with the command that makes the durable copy (only the brief path is recorded today; no rollback path is, so none is checked; the doctor/health wiring waits on the health module's lease).
+
 Trust: every free text (directive, report, preference, prompt) is redacted again, cut at
 `[handoff_pack] note_chars`, and fenced as recorded DATA (`<ddflow-record ... trust="agent">`) with
 any fence-like text defanged; the wire form carries only the fenced text. Rows per section are
