@@ -3175,16 +3175,25 @@
 # ---
 # name: test_help[ddflow roadmap review]
   '''
-  usage: ddflow roadmap review [-h] [--limit LIMIT] [{lint,check}] [id]
+  usage: ddflow roadmap review [-h] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list}] [id]
   
   positional arguments:
-    {lint,check}   lint (default): report what the review finds; check [FILE]: validate a findings
-                   file (default: the lint's own)
-    id             check: the findings file (JSON; `lint --json` output qualifies)
+    {lint,check,run,plan,apply,rollback,list}
+                          lint (default): report what the review finds; check [FILE]: validate a
+                          findings file (default: the lint's own); run: apply the mechanical
+                          findings and file proposals; plan: what run would do, changing nothing;
+                          apply PROPOSAL: with the operator's approval; rollback RUN: undo a run;
+                          list: the runs
+    id                    check: the findings file (JSON; `lint --json` output qualifies); apply:
+                          the proposal id; rollback: the run id
   
   options:
-    -h, --help     show this help message and exit
-    --limit LIMIT  rows shown per class in the text view (default 15; 0 = all)
+    -h, --help            show this help message and exit
+    --dry-run             run, apply, rollback: show what would change and change nothing
+    --approval APPROVAL   apply: the operator's approval id (`--approval request` files one)
+    --yes                 apply: a person's consent (with --reason)
+    --reason REASON       apply: why (with --yes)
+    --limit LIMIT         rows shown per class in the text view (default 15; 0 = all)
   
   '''
 # ---

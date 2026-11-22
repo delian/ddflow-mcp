@@ -34,7 +34,7 @@ exempt = "a state change of a record that already exists; it adds no text to com
 
 [[kind]]
 name = "item.reopened"
-doc = "A completed item was reopened."
+doc = "A completed item was reopened, or an abandoned one (the undo of a roadmap review run)."
 fields = { "claims" = ["list"], "forced" = ["bool"], "reason" = ["str"] }
 text = ["reason", "claims"]
 exempt = "a state change of a record that already exists; it adds no text to compare"
