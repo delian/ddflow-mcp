@@ -24,7 +24,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="launch a command detached for an item and record it",
         tool="ddflow_job_run",
         description=(
-            "Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached into its own session, so it outlives you, this server and a restarted remote-control service, and record it. Runs in the item's worktree; returns the job id, pid and log path. Then WAIT with ddflow_job_list rather than polling; `ddflow_brief` shows running jobs to the next session. Declare the item's `resources` (ddflow_update) so nobody else starts a run on the same GPUs."
+            "Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached in its own session and systemd scope (`[lanes].job_unit`), so it outlives you and this server, and a restart of the unit hosting them, and record it. Runs in the item's worktree; returns the job id, pid and log path. Then WAIT with ddflow_job_list rather than polling; `ddflow_brief` shows running jobs to the next session. Declare the item's `resources` (ddflow_update) so nobody else starts a run on the same GPUs."
         ),
         call=lambda repo, a, agent: _api().job_run(
             repo,

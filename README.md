@@ -698,7 +698,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=d35728b6b890 -->
+<!-- ddflow:begin README/tools sha=3400802f76a9 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -777,7 +777,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_job_add` | all | Register a long-running process you started some other way (torchrun, a launcher script), by pid, while it… |
 | Doing the work | `ddflow_job_end` | all | Record that a job ended and how. |
 | Doing the work | `ddflow_job_list` | all | Long-running jobs and their LIVE status: running, exited (with the exit code its log recorded), gone… |
-| Doing the work | `ddflow_job_run` | all | Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached into… |
+| Doing the work | `ddflow_job_run` | all | Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached in… |
 | Doing the work | `ddflow_next` | core | What may be started RIGHT NOW, and why the rest may not. |
 | Doing the work | `ddflow_pause` | standard | Step away from an item you hold without finishing it: uncommitted work is committed on its branch (never… |
 | Doing the work | `ddflow_release` | standard | Give up a lease without completing the item — when you are handing off, stopping, or recovering someone… |
@@ -900,8 +900,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=034a03fd75a7 -->
-<details><summary>All 908 knobs across 86 sections</summary>
+<!-- ddflow:begin README/knobs sha=f45705d0fe4f -->
+<details><summary>All 910 knobs across 86 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1250,6 +1250,8 @@ long default is left to `ddflow config --explain`.
 | `lanes.stop_grace_s` | `10` |  |
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
+| `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
+| `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.endpoint_slots` | `1` |  |

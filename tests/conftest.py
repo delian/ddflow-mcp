@@ -85,6 +85,15 @@ def _in_process_cli_runs_the_tree_under_test(
 
 
 @pytest.fixture(autouse=True)
+def _no_real_job_units(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[lanes].job_unit`` (default auto) starts every detached job in a transient systemd user
+    scope; the suite must never create, stop or inspect a unit of the host it runs on, and
+    `run_cli` subprocesses inherit this. tests/test_lane_unit.py turns it back on with a fake
+    `systemd-run` first on PATH."""
+    monkeypatch.setenv("DDFLOW_LANES_JOB_UNIT", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_wave_stamp(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[waves].auto_stamp`` (default on) tags every open task with ``wave:N`` after a command
     that changed the graph; the many tests that read an item's ``tags`` back would each see

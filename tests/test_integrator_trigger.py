@@ -29,7 +29,7 @@ def procs(monkeypatch):
     """The job launcher replaced: a 'launch' is a sleeping process of ours."""
     started: list[subprocess.Popen] = []
 
-    def fake_launch(command, cwd, log):
+    def fake_launch(command, cwd, log, plan=None):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         started.append(p)
         return p.pid
