@@ -32,8 +32,19 @@ from ..infra.worktree import _boot
 
 #: The properties read from each unit, in one `systemctl show`.
 _PROPS = ("Restart", "RestartUSec", "StartLimitIntervalUSec", "StartLimitBurst", "KillMode")
-_SPAN_UNITS = {"us": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0, "h": 3600.0, "d": 86400.0}
-_SPAN_PART = re.compile(r"(\d+(?:\.\d+)?)\s*(us|ms|min|s|h|d|w|m)\b")
+#: systemd.time units, long and short spellings, seconds each (`10s`, `10sec`, `1min`, `2hr`, `3days`).
+_SPAN_UNITS = {
+    **dict.fromkeys(("us", "usec"), 1e-6),
+    **dict.fromkeys(("ms", "msec"), 1e-3),
+    **dict.fromkeys(("s", "sec", "second", "seconds"), 1.0),
+    **dict.fromkeys(("m", "min", "minute", "minutes"), 60.0),
+    **dict.fromkeys(("h", "hr", "hour", "hours"), 3600.0),
+    **dict.fromkeys(("d", "day", "days"), 86400.0),
+    **dict.fromkeys(("w", "week", "weeks"), 604800.0),
+}
+_SPAN_PART = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(" + "|".join(sorted(_SPAN_UNITS, key=len, reverse=True)) + r")\b"
+)
 #: Restart policies that bring a unit back after a crash.
 _RESTARTING = frozenset({"always", "on-failure", "on-abnormal", "on-abort", "on-watchdog"})
 #: Names shown per finding (bounded: a host with many units stays one readable line each).
@@ -55,7 +66,7 @@ def parse_span(text: str) -> float | None:
         return None
     total = 0.0
     for num, unit in parts:
-        total += float(num) * ({"w": 604800.0, "m": 60.0} | _SPAN_UNITS)[unit]
+        total += float(num) * _SPAN_UNITS[unit]
     return total
 
 
@@ -113,8 +124,8 @@ def _linger(user: str, uid: int, root: Path) -> bool | None:
         )
         if r.ran and r.returncode == 0 and r.stdout.strip() in ("yes", "no"):
             return r.stdout.strip() == "yes"
-    if user:
-        return (root / "var/lib/systemd/linger" / user).exists() or None
+    if user:  # logind keeps one file per lingering user: absent means Linger=no
+        return (root / "var/lib/systemd/linger" / user).exists()
     return None
 
 

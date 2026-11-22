@@ -90,6 +90,11 @@ def test_parse_span_reads_what_systemctl_prints():
     assert DH.parse_span("infinity") == float("inf")
     assert DH.parse_span("0") == 0.0
     assert DH.parse_span("250ms") == 0.25
+    assert DH.parse_span("10sec") == 10.0 and DH.parse_span("2hr") == 7200.0
+    assert DH.parse_span("3days") == 259200.0 and DH.parse_span("5minutes") == 300.0
+    assert (
+        DH.parse_span("1week 2h") == 604800.0 + 7200.0 and DH.parse_span("10ms 5usec") == 0.010005
+    )
     assert DH.parse_span("") is None and DH.parse_span("soon") is None
 
 
@@ -116,8 +121,9 @@ def test_linger_off_is_named_with_the_command_that_fixes_it(host):
 
 
 def test_linger_falls_back_to_the_linger_file_when_loginctl_is_silent(host):
+    """logind keeps one file per lingering user: no file is Linger=no, a file is Linger=yes."""
     host.setup(linger="")  # the fake loginctl prints nothing
-    assert "host-linger-off" not in _keys(host)  # file absent -> unknown, never a guess
+    assert "host-linger-off" in _keys(host)
     (host.root / "var/lib/systemd/linger/lanes").write_text("", encoding="utf-8")
     assert "host-linger-off" not in _keys(host)
 
@@ -213,7 +219,7 @@ def test_doctor_notes_honours_the_knob_and_never_calls_a_host_when_off(host):
     assert not any("linger" in n for n in DH.doctor_notes(host.repo, cfg, host.root))
 
 
-def test_the_suite_default_keeps_the_host_checks_off():
+def test_the_suite_turns_the_host_checks_off_but_the_shipped_default_is_on():
     assert os.environ.get("DDFLOW_HEALTH_HOST_CHECKS") == "false"
     assert Config().health.host_checks is True and Config().health.host_units == [
         "claude-rc@*.service"
