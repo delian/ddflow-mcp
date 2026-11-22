@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "health.host_units"
+new = "[\"claude-rc@*.service\"]"
+why = "The systemd user units doctor treats as the agent host: linger, user manager state and each unit's restart policy are checked only where one is loaded (RS-host-selfheal)."
+impact = "additive"
