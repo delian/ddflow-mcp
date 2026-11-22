@@ -62,6 +62,10 @@ NO_RULE = (
     "no --rule: put the action a future agent must take in --rule; the brief shows its "
     "why/how snippet instead"
 )
+NO_TEXT = (
+    "no --rule, --why or --how: the brief will show only this lesson's title; put the "
+    "action a future agent must take in --rule"
+)
 
 
 def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
@@ -127,7 +131,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         DD.after_add(log, cfg, lid, chk)
     # A lesson with no `rule` is recorded, not refused (what is already filed stays valid), but
     # it is said: the brief then shows its why/how, which reads as background, not as the rule.
-    warnings = [] if draft.rule.strip() else [NO_RULE]
+    warnings = [] if draft.rule.strip() else [NO_RULE if draft.why or draft.how else NO_TEXT]
     return O.ok(
         "lesson.recorded", id=lid, sites=len(sites), inventory=sites, warnings=warnings,
         **chk.data(),

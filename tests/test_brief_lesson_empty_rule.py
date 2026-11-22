@@ -88,3 +88,11 @@ def test_lesson_add_without_a_rule_warns_and_still_records(repo):
         repo, "lesson", "add", "--id", "L-rule", "--title", "flush then rotate", "--rule", "flush"
     )
     assert code == 0 and "no --rule" not in out + err
+
+
+def test_lesson_add_with_no_text_at_all_says_the_brief_shows_only_the_title(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(repo, "lesson", "add", "--id", "L-bare", "--title", "flush first")
+    assert code == 0, err
+    assert "only this lesson's title" in out + err, out + err
+    assert "why/how snippet instead" not in out + err
