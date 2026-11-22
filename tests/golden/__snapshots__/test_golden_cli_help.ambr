@@ -982,7 +982,7 @@
     --sources SOURCES     where this came from: an ADR path, a URL, a commit sha (comma-separated)
     --item ITEM
     --by BY               agent | a name | operator (needs --ask)
-    --ask ASK             the answered ask (Q...) that makes --by operator true
+    --ask ASK             the answered ask (Q...) behind --by operator
     --status {proposed,accepted,superseded}
     --supersedes SUPERSEDES
     --new                 answer a possible-duplicate refusal: this is a different record, file it
