@@ -74,13 +74,22 @@ class Draft:
     ask: str = ""
 
 
-def _trust_fields(st, draft: Draft) -> dict[str, Any]:
+def _trust_fields(st, cfg: Config, events, did: str, draft: Draft) -> dict[str, Any]:
     """Who decided, as far as the log can show. `by="operator"` is only the recorder's
     claim: it holds when ``draft.ask`` is an ask a person answered, and is otherwise stored
-    as ``decided_by="agent"`` with the claim kept as ``claimed_by`` for `doctor`."""
+    as ``decided_by="agent"`` with the claim kept as ``claimed_by`` for `doctor`. An answer
+    vouches for ONE decision and only within `[approvals].use_ttl_s` of being given, so an
+    old answer to another question is not borrowed for new words."""
     if (draft.by or "").strip().lower() != PV.OPERATOR:
         return {"decided_by": draft.by}
-    if draft.ask and AV.answered_by_person(st, draft.ask):
+    spent = frozenset(
+        str(ev.data["attested_by"])
+        for ev in events
+        if ev.kind == "decision.recorded" and ev.subject != did and ev.data.get("attested_by")
+    )
+    if draft.ask and AV.answered_by_person(
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=spent
+    ):
         return {"decided_by": draft.by, "attested_by": draft.ask}
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}
 
@@ -136,7 +145,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "tags": csv_list(draft.tags),
         "sources": csv_list(draft.sources),
         "status": draft.status,
-        **_trust_fields(st, draft),
+        **_trust_fields(st, cfg, log.read_all(), did, draft),
         "item": draft.item,
         "supersedes": csv_list(draft.supersedes),
         # What this author could see (B0dcccd8594): see `Decision.saw`.

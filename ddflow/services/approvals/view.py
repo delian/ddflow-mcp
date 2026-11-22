@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from ...core import clock
 from ...core.handlers.asks import asks_of
 from ..actors import Actor
 from ..ask import engine as E
@@ -23,20 +24,31 @@ def verified_level(row: dict[str, Any], cfg=None) -> int:
     return E.verified_level(row, cfg)
 
 
-def answered_by_person(state, ask_id: str) -> bool:
+def answered_by_person(
+    state, ask_id: str, *, max_age_s: float = 0.0, spent_on: frozenset[str] = frozenset(), now=None
+) -> bool:
     """Is ``ask_id`` an ask a PERSON answered (terminal, credential or attested chat), and did
     not deny? The operator's word on a record rests on this and on nothing the recorder says
     about itself (B77e80b2991): a pending, withdrawn or expired ask, an answer a standing policy
-    gave, and a line appended without a recorded source all fail."""
+    gave, a line appended without a recorded source, an approval already spent on a command, an
+    ask in ``spent_on`` (already vouching for another record) and, when ``max_age_s`` is set,
+    an answer older than that all fail: an old answer is not borrowed for new words."""
     row = asks_of(state).get(ask_id)
-    return bool(
+    if not (
         row
         and row["state"] == E.ANSWERED
         and row["outcome"] != E.DENIED
         and row["human"]
         and not row["policy"]
         and row["source"] in E.ANSWER_SOURCES
-    )
+        and not row["used"]
+        and ask_id not in spent_on
+    ):
+        return False
+    if max_age_s > 0:
+        at = clock.now_utc().timestamp() if now is None else now
+        return at - clock.epoch(row["answered_at"], default=0.0) <= max_age_s
+    return True
 
 
 def withdraw(log, ask_id: str, *, actor: Actor, now: float | None = None) -> None:

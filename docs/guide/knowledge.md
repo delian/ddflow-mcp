@@ -18,8 +18,10 @@ ddflow decision add --title "Storage is SQLite with WAL" \
 `--by operator` is believed only with `--ask <id>`, the id of an ask a person answered (at
 the terminal, or in chat and attested: `ddflow approvals ask <Q>`, then `attest`). Without
 one the decision is stored as an agent's (`trust="agent"`), the claim is kept as `claimed_by`
-and `ddflow doctor` notes it as forged trust. An answered ask is not tied to one decision:
-it shows that a person answered, not that they said this.
+and `ddflow doctor` notes it as forged trust. An answer vouches for ONE decision and only
+within `[approvals].use_ttl_s` (default one hour) of being given, so an old answer is not
+borrowed for new words. It still shows that a person answered, not what the question said:
+put the decision's words to them with the ask.
 
 **`--globs` is what makes a decision consulted rather than merely filed.** `ddflow
 brief` and `ddflow decision applicable <item>` surface the decisions governing an

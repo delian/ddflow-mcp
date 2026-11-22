@@ -88,6 +88,30 @@ def test_an_ask_that_is_not_a_persons_answer_does_not_count(repo, how):
     assert out.data["forged_trust"] == "operator"
 
 
+def test_one_answered_ask_vouches_for_one_decision(repo):
+    """kimi-k3's finding: borrowing an answered ask id for other words was the forgery again."""
+    ask = _answered_ask(repo)
+    _add(repo, "D-first", ask=ask)
+    out = _add(repo, "D-second", ask=ask)
+    assert _origin(repo, "D-first").trust == PV.OPERATOR
+    assert _origin(repo, "D-second").trust == PV.AGENT
+    assert out.data["forged_trust"] == "operator"
+    _add(repo, "D-first", ask=ask)  # re-recording the same decision keeps its own answer
+
+
+def test_an_old_answer_is_not_borrowed_for_new_words(repo, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from ddflow.services.approvals import view as AV
+
+    ask = _answered_ask(repo)
+    later = datetime.now(UTC) + timedelta(seconds=Config().approvals.use_ttl_s + 60)
+    monkeypatch.setattr(AV.clock, "now_utc", lambda: later)
+    out = _add(repo, "D-late", ask=ask)
+    assert _origin(repo, "D-late").trust == PV.AGENT
+    assert out.data["forged_trust"] == "operator"
+
+
 def test_other_values_of_by_are_untouched(repo):
     _add(repo, "D-named", by="alice")
     _add(repo, "D-agent", by="agent")
