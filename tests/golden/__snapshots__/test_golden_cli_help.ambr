@@ -3178,15 +3178,15 @@
 # ---
 # name: test_help[ddflow roadmap review]
   '''
-  usage: ddflow roadmap review [-h] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list}] [id]
+  usage: ddflow roadmap review [-h] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list,prepare}] [id]
   
   positional arguments:
-    {lint,check,run,plan,apply,rollback,list}
+    {lint,check,run,plan,apply,rollback,list,prepare}
                           lint (default): report what the review finds; check [FILE]: validate a
                           findings file (default: the lint's own); run: apply the mechanical
                           findings and file proposals; plan: what run would do, changing nothing;
                           apply PROPOSAL: with the operator's approval; rollback RUN: undo a run;
-                          list: the runs
+                          list: the runs; prepare [RUN]: write the files of a reviewer run
     id                    check: the findings file (JSON; `lint --json` output qualifies); apply:
                           the proposal id; rollback: the run id
   

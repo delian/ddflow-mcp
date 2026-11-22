@@ -1236,7 +1236,7 @@
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)|check|run|plan|apply|rollback|list"
+          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)|check|run|plan|apply|rollback|list|prepare"
          },
          "id": {
           "type": "string",

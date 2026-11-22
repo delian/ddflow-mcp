@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.max_findings"
+new = '80'
+why = "The most findings one reviewer files for its slice (bounded)."
+impact = "additive"
