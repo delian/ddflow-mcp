@@ -426,6 +426,7 @@ COMMANDS: tuple[Command, ...] = (
             "port_advice",
             "broke",
             "bug",
+            "claim_notes",
         ),
         # `claim` is the one operation that needs to know WHERE THE CALLER IS, not just
         # which repo: adoption turns on whether the caller was already standing in a

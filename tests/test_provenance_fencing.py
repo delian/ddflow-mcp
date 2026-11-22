@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_quiet as _git
+from helpers_answered_ask import answered_ask
 
 from ddflow.core import provenance as PV
 from ddflow.infra.log import EventLog
@@ -120,10 +121,12 @@ def test_a_lesson_is_fenced_with_its_author_and_cannot_escape(proj):
     assert "recorded DATA" in out  # the one-line rule travels with the brief
 
 
-def test_decision_trust_operator_agent_and_imported(proj):
+def test_decision_trust_operator_agent_and_imported(proj, monkeypatch):
+    ask = answered_ask(proj, monkeypatch)
     for ident, by in (("D-op", "operator"), ("D-ag", "")):
         args = ["decision", "add", "--id", ident, "--title", f"title {ident}", "--decision", "x"]
-        assert run_cli(proj, *args, *(["--by", by] if by else []), agent="writer")[0] == 0
+        extra = ["--by", by, "--ask", ask] if by else []
+        assert run_cli(proj, *args, *extra, agent="writer")[0] == 0
     EventLog(proj, "importer").append(
         "decision.recorded", "D-imp",
         {"title": "title D-imp", "decision": "from an ADR", "status": "accepted",

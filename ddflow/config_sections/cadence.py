@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from ._docs import declare, int_at_least, int_between, knob
+from ._docs import declare, float_between, int_at_least, int_between, knob
 
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
@@ -78,6 +78,11 @@ class CadenceConfig:
         3,
         doc="How many mid-work lesson re-scorings one item may cause before it goes quiet. 0 is no cap. A small number keeps the reminder occasional rather than a nag; the interval `recall_recheck_s` still bounds how fast it can run.",
         check=int_at_least(0),
+    )
+    recall_recheck_floor: float = knob(
+        0.20,
+        doc="Cosine similarity (0-1) a lesson must reach against the held item to be re-surfaced mid-work (`recall_recheck_s`). Its own floor, not `[dedupe].show_floor`: that is the score of a likely DUPLICATE (0.35), and related text scores far lower. Tuned on 40 recent tasks against the 139 live lessons: the best match per task had median 0.16 and maximum 0.44; at 0.20 sixteen tasks got a lesson and the ones read were on topic, at 0.15 the matches were already noise. Lower it to hear more, raise it to hear less.",
+        check=float_between(0, 1),
     )
     unproven_since: str = knob(
         "2026-10-20",

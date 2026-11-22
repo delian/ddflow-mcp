@@ -43,6 +43,7 @@ def _decision_add(a, c: Ctx, st) -> int:
                 by=a.by or "",
                 item=a.item or "",
                 supersedes=a.supersedes or "",
+                ask=a.ask or "",
                 answer=answer,
             ),
             agent=c.requested_agent,

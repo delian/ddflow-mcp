@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "decision-operator-trust"
+why = "An agent could record a decision with `--by operator` and have it shown, and treated, as the operator's (bug B77e80b2991)."
+effect = "`ddflow decision add --by operator` now needs `--ask <id>` of an ask a person answered (answered within [approvals].use_ttl_s, not spent on a command, vouching for one decision); without it the decision is stored with decided_by=agent, the claim is kept as `claimed_by` and `ddflow doctor` notes the forged trust. Decisions already in the log keep the trust they were recorded with."
+impact = "breaking"
