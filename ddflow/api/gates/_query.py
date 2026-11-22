@@ -13,6 +13,7 @@ from ...core import clock
 from ...core import outcome as O
 from ...core.plain import plain
 from ...infra import worktree as W
+from ...services import drift_notice as DN
 from ...services import gates as G
 from ...services import grants as GNT
 from ...services import observed_globs as OG
@@ -208,6 +209,13 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     readme = readme_report(st, cfg, item, repo=repo)
     if readme:
         lines.append(f"\n  NOTE: {readme}")
+
+    if it.worktree and (
+        moved := DN.line(
+            repo, W.load_path(repo, it.worktree), "gate_status", cfg=cfg, item_globs=list(it.globs)
+        )
+    ):
+        lines.append(f"\n  NOTE: {moved}")  # the base moved: once per change of its tip
 
     for note in _glob_notes(cfg, st, item, repo, s):
         lines.append(f"\n  NOTE: {note}")

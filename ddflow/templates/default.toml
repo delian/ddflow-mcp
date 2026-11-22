@@ -1042,6 +1042,10 @@ remote_copy_timeout_s = 600
 remote_lanes_root = "ddflow-lanes"
 remote_detail_chars = 200
 
+[sync]
+notify = "relevant"
+relevant_commits = 1
+
 [triggers]
 max_fires_per_hour = 10
 
