@@ -88,10 +88,26 @@ def test_crashed_is_never_suppressed_recovery_still_needs_it():
     assert any(f.kind == H.CRASHED for f in got) and any(f.kind == H.RESTARTED for f in got)
 
 
-def test_outside_the_window_there_is_no_finding_and_no_suppression():
+def test_after_the_window_the_noise_returns_but_the_finding_stays_while_a_dead_lane_holds_a_lease():
     old = _restart(detected_at=T - 7200, window_s=3600)
-    found = _found(_dead_and_alive(), old)
+    dead = _lane("A", "lane-a", renewed=BOOT - 60, progress=BOOT - 1000)  # idle, died with the boot
+    found = _found([dead], old)
+    kinds = {(f.kind, f.item) for f in found}
+    assert (H.IDLE, "A") in kinds  # the suppression is bounded: the alarm is back
+    assert (H.RESTARTED, "") in kinds  # a dead lane still holds its lease: nobody resumed it
+
+
+def test_after_the_window_with_no_dead_lane_left_there_is_no_finding():
+    old = _restart(detected_at=T - 7200, window_s=3600)
+    fresh = _lane("C", "lane-c", renewed=T - 30, progress=T - 20)  # beat after the boot
+    assert not any(f.kind == H.RESTARTED for f in _found([fresh], old))
+
+
+def test_a_window_of_zero_turns_the_finding_and_the_folding_off():
+    dead = _lane("A", "lane-a", renewed=BOOT - 60, progress=BOOT - 1000)
+    found = _found([dead], _restart(window_s=0))
     assert not any(f.kind == H.RESTARTED for f in found)
+    assert any(f.kind == H.IDLE for f in found)
 
 
 def test_no_restart_fact_changes_nothing():
@@ -247,3 +263,37 @@ def test_the_knobs_are_declared_with_defaults_and_fragments():
     root = Path(__file__).resolve().parent.parent
     for k in ("window_s", "lanes_max"):
         assert (root / f"ddflow/templates/upgrade/unreleased/knob_added.restart.{k}.toml").is_file()
+
+
+def test_a_record_without_the_previous_id_is_rejected_not_a_crash(tmp_path, monkeypatch):
+    from ddflow.config import Config
+    from ddflow.services import recovery_boot as RB
+
+    proc = tmp_path / "boot_id"
+    monkeypatch.setattr(B, "BOOT_ID_PROC", str(proc))
+    proc.write_text("boot-b\n")
+    rec = tmp_path / ".ddflow" / "local" / "restart.json"
+    rec.parent.mkdir(parents=True)
+    rec.write_text(json.dumps({"boot_id": "boot-b", "detected_at": 1, "boot_time": 1}))
+    (tmp_path / ".ddflow" / "local" / "boot").write_text("boot-b\n")
+    assert RB.fact(tmp_path, Config(), T, []) is None
+
+
+def test_the_same_vanished_path_is_listed_once(tmp_path, monkeypatch):
+    from lanes_fixture import Log
+
+    from ddflow.config import Config
+    from ddflow.services import recovery_boot as RB
+
+    from ddflow.adapters import fsio
+
+    tmp = fsio.temp_root()
+    shared = str(tmp / "ddflow-restart-dup" / "rules.md")
+    g = Log()
+    for lane in ("lane-a", "lane-b"):
+        g.add(
+            "session.note", "s", "lead", T - 8000, text=f"[to {lane}] go", source="directive",
+            launch=True, item="A", brief=shared,
+        )  # fmt: skip
+    got = RB._vanished(Config(), g.events, ["lane-a", "lane-b"])
+    assert got.count(shared) == 1

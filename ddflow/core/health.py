@@ -615,14 +615,20 @@ def _restarted(r: Restart, dead: list[Lane], now: float) -> Finding:
 def _restart_noise(
     found: list[Finding], restart: Restart, lanes: list[Lane], now: float
 ) -> list[Finding]:
-    """``found`` with the IDLE/ORPHAN_WAIT of the lanes the restart killed replaced by ONE
-    RESTARTED finding, while the restart is inside its window."""
-    if restart.window_s <= 0 or now - restart.detected_at > restart.window_s:
+    """``found`` with the IDLE/ORPHAN_WAIT of the lanes the restart killed folded into ONE RESTARTED
+    finding. The folding lasts ``window_s``; the finding itself lasts as long as a lane that died with
+    the restart still holds a lease (an owner has not resumed it yet) or the window runs."""
+    if restart.window_s <= 0:
         return found
     cut = restart.boot_time or restart.detected_at
     dead = [ln for ln in lanes if ln.renewed_at < cut]
-    dead_items = {ln.item for ln in dead}
-    kept = [f for f in found if not (f.kind in (IDLE, ORPHAN_WAIT) and f.item in dead_items)]
+    within = now - restart.detected_at <= restart.window_s
+    if not within and not dead:
+        return found
+    kept = found
+    if within:
+        items = {ln.item for ln in dead}
+        kept = [f for f in found if not (f.kind in (IDLE, ORPHAN_WAIT) and f.item in items)]
     return [*kept, _restarted(restart, dead, now)]
 
 

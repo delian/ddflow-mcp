@@ -27,10 +27,15 @@ def _vanished(cfg: Config, events: Sequence[Event], holders: Iterable[str]) -> t
     (where a restart wipes them) and no longer exist."""
     briefs = LD.latest(events, cfg)
     pairs = [(h, str(briefs.get(PV.clean(h), {}).get("brief", ""))) for h in set(holders)]
-    gone = []
+    gone: list[str] = []
     for _lane, path in sorted(pairs, key=lambda p: p[1]):
-        if path and WD.tmp_notes(cfg, [("x", path)]) and not Path(path).exists():
-            gone.append(path)
+        if (
+            path
+            and path not in gone
+            and WD.tmp_notes(cfg, [("x", path)])
+            and not Path(path).exists()
+        ):
+            gone.append(path)  # once per path, however many lanes name it
     return tuple(gone)
 
 
