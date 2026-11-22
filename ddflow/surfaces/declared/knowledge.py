@@ -1,10 +1,9 @@
 """The knowledge commands, declared once: lessons, recall, similar, dupes, link and decisions.
 
-`surfaces/parsers/knowledge.py` registers their command-line half and
-`surfaces/tools/` takes their MCP entries (D-unify 4, B-uni-cmd-migrate.4-adapters). `link`
-names the relation with one flag each (a required, mutually exclusive group of CLI-only
-parameters); its tool takes `relation` and `target`. A command with a `render` runs on the CLI
-executor (`surfaces/cliexec.py`); the others keep a `cmd_*` function in `surfaces/commands/`.
+`surfaces/parsers/knowledge.py` registers their CLI half and `surfaces/tools/` their MCP entries
+(D-unify 4). `link` names the relation with one flag each on the CLI and takes `relation` +
+`target` as a tool. A command with a `render` runs on `surfaces/cliexec.py`; the others keep a
+`cmd_*` function in `surfaces/commands/`.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from ..registry import Command, Param, by_tool
 from ..tools._common import _answer, _api
 from .answer import ANSWER_FLAG_EXEMPT, ANSWER_PARAMS, candidate_lines
 
-#: `ddflow link` names the relation with a flag each; the tool takes `relation` and `target`.
 _RELATION_FLAG_REASON = "the relation is MCP `relation` + `target`, not one flag per relation"
 LINK_FLAG_EXEMPT = dict.fromkeys(
     ("--extends", "--duplicate-of", "--related", "--distinct"), _RELATION_FLAG_REASON
@@ -168,8 +166,7 @@ _LINK_HELP = {
 
 
 def _link_call(repo, a, agent):
-    """`link_record` from MCP's ``relation`` + ``target`` or the CLI's one flag per relation
-    (the first of LINK_RELATIONS given)."""
+    """`link_record` from ``relation`` + ``target`` or the first CLI relation flag given."""
     relation, target = a.get("relation", "") or "", a.get("target", "") or ""
     if not relation:
         for rel in LINK_RELATIONS:
@@ -526,7 +523,6 @@ COMMANDS: tuple[Command, ...] = (
             ),
             agent=agent,
         ),
-        # `{"id": "..."}` — what `ddflow decision add --json` has always printed.
         payload=("id",),
         params=(
             Param(
@@ -578,14 +574,14 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="The task it arose from.", cli_help="", default=""),
             Param(
                 "by",
-                help="'agent' or a name; 'operator' counts only with `ask`.",
+                help="'agent', a name, or 'operator' (needs `ask`).",
                 cli_help="agent | a name | operator (needs --ask)",
                 default="",
             ),
             Param(
                 "ask",
-                help="Id of the ask a person answered: the operator's word, needed for by=operator.",
-                cli_help="the answered ask (Q...) that makes --by operator true",
+                help="Id of the ask a person answered; by=operator needs it.",
+                cli_help="the answered ask (Q...) behind --by operator",
                 default="",
             ),
             Param(
