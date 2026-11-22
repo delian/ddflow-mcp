@@ -20,6 +20,8 @@ from ddflow.surfaces.tools import families as F
 
 GOLDEN = Path(__file__).parent / "data" / "mcp_tool_aliases.json"
 
+ALWAYS = True  # a new tool adds an alias row no import of this file reaches (B733a792c10)
+
 
 def test_one_alias_per_old_name_that_is_not_a_hot_single():
     own = {"ddflow_doctor", "ddflow_workflow"}

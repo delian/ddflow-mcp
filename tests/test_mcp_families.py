@@ -20,6 +20,8 @@ from ddflow.surfaces.tools import family_schema as FS
 
 FAMILY_NAMES = [f.name for f in F.FAMILIES.values() if not f.single]
 
+ALWAYS = True  # a new tool needs its family placement; no import reaches this file (B733a792c10)
+
 
 def test_one_listing_per_family_and_none_for_singles():
     names = [e["name"] for e in FS.family_listing()]
