@@ -902,8 +902,8 @@ ddflow.views.knob_table README.md` rewrites it, and refuses a table edited by ha
 given `--force`) and a test fails when it differs, so its count and defaults cannot drift. A
 long default is left to `ddflow config --explain`.
 
-<!-- ddflow:begin README/knobs sha=a4aa1c5b848a -->
-<details><summary>All 916 knobs across 86 sections</summary>
+<!-- ddflow:begin README/knobs sha=306f79e4c5e7 -->
+<details><summary>All 922 knobs across 87 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1577,6 +1577,8 @@ long default is left to `ddflow config --explain`.
 | `review.gate_order` | `[]` |  |
 | `review.failover_cooldown_s` | `300` |  |
 | `review.failover_retries` | `1` |  |
+| `roadmap.mode` | `"apply-safe"` | `apply-safe` \| `propose` \| `off` |
+| `roadmap.max_mechanical` | `200` |  |
 | `roadmap.review_every_days` | `7.0` |  |
 | `roadmap.full_review_every_days` | `21.0` |  |
 | `roadmap.mechanical_classes` | (long: see `ddflow config --explain`) |  |
@@ -1803,6 +1805,10 @@ long default is left to `ddflow config --explain`.
 | `wake.max_payload_chars` | `2000` |  |
 | `wake.subscriptions` | `{}` |  |
 | `waves.auto_stamp` | `true` |  |
+| `work.dir` | `".ddflow/local/work"` |  |
+| `work.max_bytes` | `104857600` |  |
+| `work.scan_max_files` | `20000` |  |
+| `work.list_max` | `50` |  |
 | `worktree.enabled` | `true` |  |
 | `worktree.root` | `".ddflow/worktrees"` |  |
 | `worktree.branch_prefix` | `"ddflow/"` |  |
