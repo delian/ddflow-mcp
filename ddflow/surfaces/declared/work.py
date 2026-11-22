@@ -47,6 +47,7 @@ COMMANDS: tuple[Command, ...] = (
         family="ddflow_session",
         action="work",
         tier="all",
+        help_group="What the project remembers",
         description="Path of a lane's or item's durable work dir (default yours), created if "
         "missing; all=true lists them.",
         call=_call,
