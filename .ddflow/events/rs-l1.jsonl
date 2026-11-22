@@ -112,3 +112,5 @@
 {"agent":"rs-l1","data":{"at":1795342504.2351608,"holder":"rs-l1"},"id":"e05e829904368c9b3f6daa0c2","kind":"lease.renewed","lamport":221166,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:15:04.424174Z"}
 {"agent":"rs-l1","data":{"at":1795342639.494717,"holder":"rs-l1"},"id":"e25d8e5c187eac6fc17970cb2","kind":"lease.renewed","lamport":221186,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:17:19.708544Z"}
 {"agent":"rs-l1","data":{"at":1795342777.3909452,"holder":"rs-l1"},"id":"eeb709cb581ef0aaa72685abe","kind":"lease.renewed","lamport":221204,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:19:38.180453Z"}
+{"agent":"rs-l1","data":{"at":1795342903.8501418,"holder":"rs-l1"},"id":"e465c4fee640e6013d2dc18d7","kind":"lease.renewed","lamport":221222,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:21:44.775682Z"}
+{"agent":"rs-l1","data":{"at":1795343034.4654703,"holder":"rs-l1"},"id":"eaebd22484dd94b32ef504ac0","kind":"lease.renewed","lamport":221224,"schema":1,"subject":"RS-owner-epoch","ts":"2026-11-22T10:23:55.797183Z"}
