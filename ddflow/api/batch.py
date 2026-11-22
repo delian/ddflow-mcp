@@ -158,14 +158,17 @@ def _retargets(log, cfg, plans, kind):
     return retargets, None
 
 
-def _record(log, cfg, st, plans, abandon, kind, result, retargets) -> O.Outcome:
-    """Append the planned events (the caller holds the lock and planned ``retargets``)."""
+def _record(log, cfg, st, plans, abandon, kind, result, retargets, extra=()) -> O.Outcome:
+    """Append the planned events (the caller holds the lock and planned ``retargets``), then the
+    ``extra`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision."""
     for it, fields in plans:
         log.append(f"{it.family}.updated", it.id, fields)
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
     for iid, why in abandon.items():
         log.append("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+    for ev_kind, subject, data in extra:
+        log.append(ev_kind, subject, data)
     return O.ok(kind, **result)
 
 
@@ -207,22 +210,27 @@ def apply(
     dry_run: bool = False,
     agent: str = "",
     kind: str = "item.batch",
+    extra: Callable[[Any, dict[str, Any]], list[tuple[str, str, dict[str, Any]]]] | None = None,
 ) -> O.Outcome:
     """Apply ``entries`` (``{"id": ..., <ItemEdit field>: ...}``) and abandon the items in
-    ``abandon`` (id -> reason), all or nothing. ``dry_run`` plans and records nothing."""
+    ``abandon`` (id -> reason), all or nothing. ``dry_run`` plans and records nothing.
+
+    ``extra(state, result)`` (the state the batch is planned against, under the lock when it
+    records; the result the batch reports) returns more events to append in the same decision
+    -- an audit record, a reopen -- and may raise to stop the batch before anything is written."""
     abandon = abandon or {}
     if dry_run:
-        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=True)
+        return _decide(*_load(repo, agent), entries, abandon, kind, dry_run=True, extra=extra)
     log, _cfg, _st = _load(repo, agent)
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
     # The fold is made outside the lock and the log proved unchanged under it
     # (`decide_then_append`), so a racing batch still re-plans from the state it lands on.
     with log.decide_then_append(lambda: _load_fresh(repo, agent)) as loaded:
-        return _decide(*loaded, entries, abandon, kind, dry_run=False)
+        return _decide(*loaded, entries, abandon, kind, dry_run=False, extra=extra)
 
 
-def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome:
+def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool, extra=None) -> O.Outcome:
     """Plan the batch from ``st``, check it, and record it unless ``dry_run``."""
     if callable(entries):
         entries = entries(st)  # derived from THIS state, so under the lock from the locked one
@@ -233,7 +241,7 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome
     refusal = _cycle_refusal(st, plans, abandon, kind)
     if refusal is not None:
         return refusal
-    if not plans and not abandon:
+    if not plans and not abandon and extra is None:
         return O.nothing(kind, "nothing to change: no entry changes anything", unchanged=unchanged)
     result = {
         "dry_run": dry_run,
@@ -256,7 +264,8 @@ def _decide(log, cfg, st, entries, abandon, kind, *, dry_run: bool) -> O.Outcome
         return refusal
     if dry_run:
         return O.ok(kind, **result)
-    return _record(log, cfg, st, plans, abandon, kind, result, retargets)
+    more = extra(st, result) if extra is not None else []
+    return _record(log, cfg, st, plans, abandon, kind, result, retargets, more)
 
 
 def _fold_entries(st, a, b, why: str) -> tuple[dict[str, dict[str, Any]], list[str]]:

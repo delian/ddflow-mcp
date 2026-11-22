@@ -42,6 +42,17 @@ class RoadmapConfig:
     """The periodic review of the work queue: phases, tasks and open bugs checked for relevance,
     dependencies, waves, duplicates, obsolescence and descriptions."""
 
+    mode: str = knob(
+        "apply-safe",
+        doc="What `ddflow roadmap review run` does with its findings (default `apply-safe`). `apply-safe` APPLIES the mechanical classes of `mechanical_classes` in one atomic batch under a before-state snapshot (every changed item's digest is recorded, so `ddflow roadmap review rollback <run>` restores them exactly) and files everything else as a PROPOSAL for the operator; `propose` applies nothing and files the mechanical findings as proposals too; `off` does nothing, and the cadence pass stays due. A proposal changes the queue only through `ddflow roadmap review apply <proposal> --approval <id>`, never by this knob.",
+        choices=("apply-safe", "propose", "off"),
+        strictest=("off", "the review changes nothing and files nothing"),
+    )
+    max_mechanical: int = knob(
+        200,
+        doc="The most mechanical findings one `roadmap review run` applies (default 200; they go in the class order stale needs, moved globs, exact duplicates, wave tags). The rest are counted in the report and taken by the next run, so a first run over a queue with thousands of stale needs stays one reviewable batch with a bounded audit record. 0 applies none.",
+        check=_count,
+    )
     review_every_days: float = knob(
         7.0,
         doc="How often the DETERMINISTIC roadmap review falls due, in days (default 7, once a week; the cadence pass `roadmap_review`): `ddflow cadence`, `doctor` and the session-start text list it as due when it has not been recorded within that many days, or ever. It needs no agent: it checks the open queue for stale dependencies, out-of-date wave tags, duplicates, tasks that edit the same files with no ordering edge and the other mechanical findings. Record a run with `ddflow cadence --ran roadmap_review`. 0 turns the pass off. A `[cadence] every_days` entry named `roadmap_review` replaces this default.",

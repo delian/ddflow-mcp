@@ -194,9 +194,10 @@ def _h_state(new_state: str):
 
 def _h_reopened(st: State, ev: Event) -> None:
     """A DONE item returns to OPEN because its completion did not hold (`ddflow verify
-    --reopen`). Anything not done is left exactly as it is."""
+    --reopen`), or an ABANDONED one because the abandon is undone (`ddflow roadmap review
+    rollback` of an exact duplicate). Anything else is left exactly as it is."""
     it = st.items.get(ev.subject)
-    if it is None or it.state != DONE:
+    if it is None or it.state not in (DONE, ABANDONED):
         return
     it.state = OPEN
     it.completed_at = ""

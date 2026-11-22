@@ -3,7 +3,9 @@
 One action of the existing `ddflow_view` family on MCP (no new always-listed tool), one command on
 the CLI. `lint` reads the queue and reports what the review finds, classified: MECHANICAL findings
 (a closed allow-list the review may apply under a snapshot) and PROPOSALS (everything that changes
-intent). The engine is `services/roadmap_review`; D-roadmap-review-modes is the decision.
+intent). `run` applies the mechanical ones and files the proposals, `apply` applies one proposal
+with the operator's approval, `rollback` undoes a run, `list` shows the runs. The engine is
+`services/roadmap_review`; D-roadmap-review-modes is the decision.
 """
 
 from __future__ import annotations
@@ -30,8 +32,38 @@ def _check_text(out, d) -> str:
     return "\n".join(lines)
 
 
+def _run_text(out, d) -> str:
+    lines = [out.reason]
+    for c in d.get("applied", [])[:SHOWN]:
+        lines.append(f"  changed  {c['id']}: {', '.join(sorted(c['after']))}")
+    for a in d.get("abandoned", [])[:SHOWN]:
+        lines.append(f"  abandoned  {a['id']} (duplicate of {a['into']})")
+    for p in d.get("proposals", [])[:SHOWN]:
+        lines.append(f"  proposal  {p['kind']}  {' '.join(p['ids'])}")
+    lines += [
+        f"  skipped  {s.get('why') or s.get('skipped', '')}" for s in d.get("skipped", [])[:SHOWN]
+    ]
+    lines += [f"note  {n}" for n in d.get("notes", [])]
+    if d.get("applied") or d.get("abandoned"):
+        lines.append(f"undo with: ddflow roadmap review rollback {d['run']}")
+    return "\n".join(lines)
+
+
+def _list_text(out, d) -> str:
+    lines = [out.reason]
+    for r in d["runs"]:
+        done = "  [rolled back]" if r["rolled_back"] else ""
+        lines.append(f"  {r['at'][:19]}  {r['run'] or '-'}  {r['subject']}: {r['result']}{done}")
+    lines += [f"  open  {p['id']}  {p['title']}" for p in d["open_proposals"][:SHOWN]]
+    return "\n".join(lines)
+
+
 def _text(out, a) -> str:
     d = out.data
+    if d.get("action") in ("run", "apply", "rollback"):
+        return _run_text(out, d)
+    if d.get("action") == "list":
+        return _list_text(out, d)
     if "problems" in d:
         return _check_text(out, d)
     if "findings" not in d:
@@ -64,7 +96,7 @@ COMMANDS: tuple[Command, ...] = (
         action="roadmap",
         tier="all",
         help_group="Reading the queue",
-        description="Roadmap review. lint: read-only report. check: validate a findings file (id).",
+        description="Roadmap review. lint: read-only report. check: validate a findings file (id). run: apply the mechanical findings and file proposals per [roadmap].mode. apply: one proposal (id) with the operator's approval. rollback: undo a run (id). list: the runs.",
         wire_shape=((["roadmap", "review"], {})),
         call=_call,
         payload=(
@@ -82,6 +114,21 @@ COMMANDS: tuple[Command, ...] = (
             "downgraded",
             "dropped",
             "skipped",
+            "run",
+            "mode",
+            "mechanical",
+            "applied",
+            "abandoned",
+            "applied_findings",
+            "deferred",
+            "proposals",
+            "proposals_filed",
+            "proposals_known",
+            "dry_run",
+            "restored",
+            "reopened",
+            "runs",
+            "open_proposals",
         ),
         render=_text,
         cli=CliPolicy(shown=(O.OK, O.NOTHING, O.FAIL)),
@@ -91,9 +138,9 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="lint",
-                choices=("lint", "check"),
-                help="lint (default)|check.",
-                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own)",
+                choices=("lint", "check", "run", "apply", "rollback", "list"),
+                help="lint (default)|check|run|apply|rollback|list.",
+                cli_help="lint (default): report what the review finds; check [FILE]: validate a findings file (default: the lint's own); run: apply the mechanical findings and file proposals; apply PROPOSAL: with the operator's approval; rollback RUN: undo a run; list: the runs",
             ),
             Param(
                 "id",
@@ -101,8 +148,26 @@ COMMANDS: tuple[Command, ...] = (
                 nargs="?",
                 default="",
                 help="Item (add, remove).",
-                cli_help="check: the findings file (JSON; `lint --json` output qualifies)",
+                cli_help="check: the findings file (JSON; `lint --json` output qualifies); apply: the proposal id; rollback: the run id",
             ),
+            Param(
+                "dry_run",
+                type="boolean",
+                cli_only=True,
+                flag="--dry-run",
+                cli_help="run, apply, rollback: show what would change and change nothing",
+            ),
+            Param(
+                "approval",
+                help="apply: the operator's approval id (`--approval request` files one).",
+            ),
+            Param(
+                "yes",
+                type="boolean",
+                cli_only=True,
+                cli_help="apply: a person's consent (with --reason)",
+            ),
+            Param("reason", cli_only=True, cli_help="apply: why (with --yes)"),
             Param(
                 "limit",
                 type="integer",
@@ -111,6 +176,6 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="rows shown per class in the text view (default 15; 0 = all)",
             ),
         ),
-        tool_order=("action", "id", "limit"),
+        tool_order=("action", "id", "limit", "approval"),
     ),
 )
