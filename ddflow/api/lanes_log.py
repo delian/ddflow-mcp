@@ -50,6 +50,21 @@ def _bad_args(args: Mapping[str, Any]) -> str:
     return ""
 
 
+def _summary(lane: str, folder: Path, epoch: int, held: bool, verdict: IO.Verdict | None) -> dict[str, Any]:
+    """The machine-readable half of the answer: where the log is and, when the chain was walked, what it found."""
+    out: dict[str, Any] = {"lane": lane, "path": str(folder / IO.FILE), "epoch": epoch, "held": held}
+    if verdict is not None:
+        out.update(
+            checked=True,
+            ok=verdict.ok,
+            frames=verdict.frames,
+            first_seq=verdict.first_seq,
+            last_seq=verdict.last_seq,
+            problems=[{"kind": p.kind, "seq": p.seq} for p in verdict.problems[:5]],
+        )
+    return out
+
+
 def lanes_log(
     repo: Path, lane: str, cfg: Config, events: list, args: Mapping[str, Any] = NO_ARGS
 ) -> O.Outcome:
@@ -85,16 +100,7 @@ def lanes_log(
         read_bytes=int(io.read_max_bytes),
         verdict=verdict,
     )
-    summary: dict[str, Any] = {"lane": lane, "path": str(folder / IO.FILE), "epoch": epoch, "held": held}
-    if verdict is not None:
-        summary.update(
-            checked=True,
-            ok=verdict.ok,
-            frames=verdict.frames,
-            first_seq=verdict.first_seq,
-            last_seq=verdict.last_seq,
-            problems=[{"kind": p.kind, "seq": p.seq} for p in verdict.problems[:5]],
-        )
+    summary = _summary(lane, folder, epoch, held, verdict)
     base = wire_shape(view="log", lane=lane, text=text, log=summary)
     if not held:
         return O.nothing("lanes", text, **base)
