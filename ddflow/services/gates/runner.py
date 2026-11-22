@@ -23,7 +23,7 @@ from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
 from .. import workers as WK
-from ..ci_marker import failed_checks, parse_marker, parse_wait
+from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..perf import testtimes
@@ -225,6 +225,8 @@ def _run_evidence(
         **output_evidence(out),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
+        # What that run tested and where it started (CL-run-events): its last run line.
+        **({"ci_run": cr} if gdef.id == "ci" and (cr := parse_run(out)) else {}),
         # Which non-test checks the run's hook report says Failed (B2efda94671): a lint
         # failure beside red tests is a blocker, not a baseline.
         **({"checks_failed": ck} if gdef.id == "ci" and (ck := failed_checks(out)) else {}),
