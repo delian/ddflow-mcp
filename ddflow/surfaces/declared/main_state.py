@@ -29,11 +29,7 @@ COMMANDS: tuple[Command, ...] = (
         action="main",
         tier="all",
         help_group="Reading the queue",
-        description=(
-            "State of the primary branch: green, red or unknown (exit 0, 1, 2), from the "
-            "whole-suite records and the post-merge checks. run=true (CLI --file) files the bug of a red "
-            "record."
-        ),
+        description="Main: green, red or unknown. run=true files a red record's bug.",
         wire_shape=((["main"], {})),
         call=_call,
         payload=(
@@ -67,7 +63,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="Correct per mode.",
                 cli_help="File the bug of a red whole-suite record (once while it is open).",
             ),
-            Param("full", type="boolean", help="List every failing id."),
+            Param("full", type="boolean", help="All."),
         ),
     ),
 )
