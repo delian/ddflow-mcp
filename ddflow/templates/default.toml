@@ -816,6 +816,9 @@ domain_tasks = 80
 body_max_chars = 4000
 max_findings = 80
 reviews_dir = ".ddflow/local/reviews"
+reviewer_launch = ""
+max_reviewers = 40
+reviewer_timeout_s = 3600
 
 [roles]
 budget_tokens = 600

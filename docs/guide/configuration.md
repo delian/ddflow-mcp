@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-929 knobs across 88 sections, every one documented in place and listed, with its default
+932 knobs across 88 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f4aa1b8a2ae9 -->
-<details><summary>All 929 knobs across 88 sections</summary>
+<!-- ddflow:begin README/knobs sha=d5f7d307cfa3 -->
+<details><summary>All 932 knobs across 88 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -832,6 +832,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `roadmap.body_max_chars` | `4000` |  |
 | `roadmap.max_findings` | `80` |  |
 | `roadmap.reviews_dir` | `".ddflow/local/reviews"` |  |
+| `roadmap.reviewer_launch` | `""` |  |
+| `roadmap.max_reviewers` | `40` |  |
+| `roadmap.reviewer_timeout_s` | `3600` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |

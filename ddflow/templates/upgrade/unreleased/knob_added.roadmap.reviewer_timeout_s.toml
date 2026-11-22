@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.reviewer_timeout_s"
+new = '3600'
+why = "Seconds one reviewer may run before it is ended (the launched command runs under timeout)."
+impact = "additive"

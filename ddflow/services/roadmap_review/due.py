@@ -27,13 +27,14 @@ from ..schedule import calendar_due
 PASSES: tuple[tuple[str, str], ...] = (
     (
         "roadmap_review",
-        "the deterministic queue review: `ddflow plan lint` and `ddflow waves --check`, "
-        "then fix or file what they report (`ddflow roadmap review run` once it lands)",
+        "the deterministic queue review: `ddflow roadmap review run` (applies the mechanical "
+        "classes under a snapshot, files the rest as proposals; `rollback <run>` undoes it)",
     ),
     (
         "roadmap_full_review",
-        "the full agent review of every phase, task and open bug: read-only reviewers "
-        "file PROPOSALS, never queue edits (decision D-roadmap-review-modes)",
+        "the full agent review: `ddflow roadmap review full` starts read-only reviewers (or "
+        "prints their briefs), then `ddflow roadmap review collect <run>` files their findings "
+        "as PROPOSALS, never queue edits (decision D-roadmap-review-modes)",
     ),
 )
 PASS_NAMES = tuple(name for name, _runs in PASSES)

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.reviewer_launch"
+new = '""'
+why = "The command that starts one read-only reviewer agent for the full roadmap review (machine-local only; empty means the pass only prepares and prints the briefs)."
+impact = "additive"

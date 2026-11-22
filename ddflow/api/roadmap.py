@@ -24,12 +24,16 @@ from ..services.roadmap_review import check as K
 from ..services.roadmap_review import lint as L
 from ..services.roadmap_review import snapshot as S
 from . import roadmap_apply as RA
+from . import roadmap_full as RF
 from . import roadmap_prepare as RP
 from ._base import _load
 
 KIND = "roadmap.review"
 #: The operations, in help order. Extended by the RR tasks that add them.
-OPS = ("lint", "check", "run", "plan", "apply", "rollback", "list", "prepare")
+READ_OPS = ("lint", "check", "list")
+ACT_OPS = ("run", "plan", "apply", "rollback")
+AGENT_OPS = ("prepare", "full", "collect", "stop")
+OPS = (*READ_OPS[:2], *ACT_OPS, READ_OPS[2], *AGENT_OPS)
 
 
 def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
@@ -51,6 +55,8 @@ def review(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         op, args = "run", {**args, "dry_run": True}
     if op == "prepare":
         return RP.prepare(repo, args, agent)
+    if op in ("full", "collect", "stop"):
+        return {"full": RF.full, "collect": RF.collect, "stop": RF.stop}[op](repo, args, agent)
     if op in ("run", "apply", "rollback", "list"):
         return {
             "run": RA.run,

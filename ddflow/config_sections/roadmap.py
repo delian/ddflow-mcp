@@ -115,3 +115,17 @@ class RoadmapConfig:
             else "must be a relative path inside the repository"
         ),
     )
+    reviewer_launch: str = knob(
+        "",
+        doc="The command that starts ONE read-only reviewer agent for `ddflow roadmap review full` (default empty: the pass only prepares the run and prints each slice's brief for the lead to hand to a reviewer). A template with a CLOSED set of placeholders, each replaced by its shell-quoted value: `{brief}` (the slice's instructions), `{findings}` (the one file the reviewer writes), `{slice}`, `{run}`, `{dir}` (the run directory) and `{stop}` (the STOP file a launcher may poll). Example: `claude -p \"$(cat {brief})\" --allowedTools Read,Grep,Bash(git log:*)`. It runs detached, from the repository, recorded as a job. It starts a program, so ddflow reads it ONLY from the machine-local layer (`ddflow config --local roadmap.reviewer_launch ...` or the environment): a value from the committed config file is refused, because an agent that can edit that file must not be able to run a command by editing it.",
+    )
+    max_reviewers: int = knob(
+        40,
+        doc="The pass budget of the agent review: the most reviewer agents one `roadmap review full` starts (default 40; the first slices, oldest phases first). The rest are listed as not started, for the lead or the next pass. 0 starts none. Each reviewer's own spend is its launcher's (`reviewer_launch`); this caps how many there are.",
+        check=_count,
+    )
+    reviewer_timeout_s: int = knob(
+        3600,
+        doc="Seconds one reviewer may run before `timeout` ends it (default 3600; 0 = no limit): the launched command is run under `timeout`, so a stuck reviewer cannot hold the pass open for ever.",
+        check=_count,
+    )
