@@ -18,7 +18,8 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
     ddflow lanes directive <lane> --item ID --text-file F
                                  record the prompt a lane was launched with (redacted, cut at
                                  [handoff_pack].max_directive_bytes), so `ddflow handoff` RESUME can
-                                 print it, with the item, worktree and branch, after a restart
+                                 print it, with the item, worktree and branch, after a restart; with none recorded, `handoff` RESUME
+                                 and `lanes brief` read the harness subagent transcript (see [handoff_pack] transcript_*)
     ddflow handoff               the handoff pack for a fresh lead session: queue, fleet, what to resume
                                  (with the command), pending asks, schedules, directives, reports,
                                  preferences, machine profile, risks; fenced as data; see [handoff_pack]
