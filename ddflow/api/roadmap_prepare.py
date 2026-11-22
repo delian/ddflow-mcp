@@ -119,18 +119,25 @@ def _bundle(
     return files, domains, limits
 
 
+def _phase_problem(snap, phase: str) -> O.Outcome | None:
+    """The refusal (or nothing) for a phase review of ``phase``, or None when it can be prepared."""
+    if not phase:
+        return None
+    if snap.get(phase) is None or snap[phase]["kind"] != "phase" or snap[phase]["terminal"]:
+        return O.refused(KIND, f"{phase!r} is not an open phase", action="prepare")
+    if not PP.split_tasks(snap, by="phase", per_domain=1, phase=phase):
+        return O.nothing(KIND, f"phase {phase} has no open task to review", action="prepare")
+    return None
+
+
 def prepare(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     _log, cfg, st = _load(repo, agent)
     snap = S.snapshot(st)
     if not S.scope(snap):
         return O.nothing(KIND, "no live work to review", action="prepare")
     phase = str(args.get("phase") or "")
-    if phase and (
-        snap.get(phase) is None or snap[phase]["kind"] != "phase" or snap[phase]["terminal"]
-    ):
-        return O.refused(KIND, f"{phase!r} is not an open phase", action="prepare")
-    if phase and not PP.split_tasks(snap, by="phase", per_domain=1, phase=phase):
-        return O.nothing(KIND, f"phase {phase} has no open task to review", action="prepare")
+    if bad := _phase_problem(snap, phase):
+        return bad
     digest = S.graph_digest(snap)
     run_id = str(args.get("id") or "") or (
         f"rp-{CLOCK.now_utc():%Y%m%d%H%M%S}-{content_digest(f'{digest}{agent}{CLOCK.wall_ns()}', length=6)}"
