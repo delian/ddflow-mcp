@@ -1,14 +1,15 @@
-"""The README's knob reference, generated from the knobs themselves (B-uni-knobs-readme).
+"""The knob reference, generated from the knobs themselves (B-uni-knobs-readme).
 
 Every knob is a field of one of `Config`'s section dataclasses; its default is the field's
-default and an enum knob's values are `KNOB_CHOICES`. The table in README.md's
-`README/knobs` region is rendered from exactly that, with the count, so neither can drift
+default and an enum knob's values are `KNOB_CHOICES`. The table in the `README/knobs` region
+of docs/guide/configuration.md (it left the README so that a new knob never grows the front
+door past its line limit) is rendered from exactly that, with the count, so neither can drift
 from the code. The region's markers follow D-doc-regions:
 `<!-- ddflow:begin README/knobs sha=<12 hex> -->` ... `<!-- ddflow:end README/knobs -->`,
-`sha` being the digest of the body between them as rendered. tests/test_readme_knob_table.py fails when the README's block is not what this
-renders; rewrite it with
+`sha` being the digest of the body between them as rendered. tests/test_readme_knob_table.py
+fails when the guide's block is not what this renders; rewrite it with
 
-    uv run python -m ddflow.views.knob_table README.md
+    uv run python -m ddflow.views.knob_table docs/guide/configuration.md
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ from .readme_region import Region
 REGION = "README/knobs"
 #: A default longer than this is not shown in a cell: `config --explain` prints it whole.
 SHOWN = 40
+#: Where the region lives (D-readme-split-r2 option b for this one table): the front door
+#: stays under its line limit however many knobs are declared.
+HOME = "docs/guide/configuration.md"
 
 
 def _default(v: object) -> str:
@@ -92,12 +96,13 @@ def fix_counts(text: str, knobs: int, sections: int) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """Rewrite the knob table of the README named in `argv` (default README.md), then the
-    knob counts its prose states by hand."""
-    code = _REGION.main(argv)
+    """Rewrite the knob table of the file named in `argv` (default: the configuration guide),
+    then the knob counts its prose states by hand."""
+    paths = [a for a in argv if a != "--force"] or [HOME]
+    code = _REGION.main([*(a for a in argv if a == "--force"), *paths])
     if code:
         return code
-    path = Path(([a for a in argv if a != "--force"] or ["README.md"])[0])
+    path = Path(paths[0])
     cfg = Config()
     sections = list(cfg._sections())
     knobs = sum(len(fields(getattr(cfg, s))) for s in sections)
