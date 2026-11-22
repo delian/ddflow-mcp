@@ -22,8 +22,8 @@ from pathlib import Path
 from ..adapters.lanes import NO_RESULT_DETAIL
 from ..infra import fsio, proc
 from ..infra import git as G
-from .engines import limit_detect, render_argv, stream_map
 from . import lane_iolog as IO
+from .engines import limit_detect, render_argv, stream_map
 from .engines.safety import DEFAULT, EngineError
 from .lane_driver import (
     Lane,
