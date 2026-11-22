@@ -12,9 +12,9 @@ from _cli_helpers import run_cli
 
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
+from ddflow.services import help as H
 from ddflow.services import lane_iolog as IO
 from ddflow.services import lane_iolog_view as V
-from ddflow.services import help as H
 from ddflow.services.lanes import owner as OW
 from ddflow.surfaces import mcp
 
@@ -85,7 +85,10 @@ def test_the_mcp_action_is_the_same_view_on_the_existing_tool(repo):
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": "ddflow_lanes", "arguments": {"view": "log", "lane": LANE, "tail": 2}},
+            "params": {
+                "name": "ddflow_lanes",
+                "arguments": {"view": "log", "lane": LANE, "tail": 2},
+            },
         }
     )
     text = reply["result"]["content"][0]["text"]
@@ -93,9 +96,12 @@ def test_the_mcp_action_is_the_same_view_on_the_existing_tool(repo):
 
 
 def test_no_new_tool_is_listed_for_it(repo):
-    names = {t["name"] for t in mcp.Server(repo, called_from=repo).handle(
-        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    )["result"]["tools"]}
+    names = {
+        t["name"]
+        for t in mcp.Server(repo, called_from=repo).handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )["result"]["tools"]
+    }
     assert not any("iolog" in n or "lane_log" in n for n in names)
     assert "ddflow_lanes" in names
 
@@ -117,11 +123,14 @@ def test_frames_of_a_fenced_owner_are_marked_in_the_answer(repo):
 
 
 def _me():
-    from ddflow.infra import procowner as PO
     import os
 
+    from ddflow.infra import procowner as PO
+
     pid = os.getpid()
-    return PO.Instance("s-me", PO.boot_id(), PO.pid_namespace(), PO.hostname(), pid, PO.proc_start(pid))
+    return PO.Instance(
+        "s-me", PO.boot_id(), PO.pid_namespace(), PO.hostname(), pid, PO.proc_start(pid)
+    )
 
 
 def test_an_anchor_in_the_committed_log_catches_a_cut_tail(repo):
@@ -129,7 +138,9 @@ def test_an_anchor_in_the_committed_log_catches_a_cut_tail(repo):
     spec = IO.spec_for(repo, Config(), LANE)
     seq, h = IO.verify(folder).last_seq, IO.verify(folder).head
     log = EventLog(repo, "ctl")
-    log.append("session.note", LANE, {"text": V.anchor_text(LANE, seq, h, 2e9), "source": V.ANCHOR_SOURCE})
+    log.append(
+        "session.note", LANE, {"text": V.anchor_text(LANE, seq, h, 2e9), "source": V.ANCHOR_SOURCE}
+    )
     code, out, _ = run_cli(repo, "lanes", "log", LANE, "--check")
     assert code == 0 and "chain ok" in out
     path = folder / "io.jsonl"
@@ -198,9 +209,16 @@ def test_anchors_of_leaves_out_notes_of_an_older_log_of_the_same_name():
     from types import SimpleNamespace as NS
 
     def note(seq, ts):
-        return NS(kind="session.note", data={"source": V.ANCHOR_SOURCE, "text": V.anchor_text(LANE, seq, "ab", ts)})
+        return NS(
+            kind="session.note",
+            data={"source": V.ANCHOR_SOURCE, "text": V.anchor_text(LANE, seq, "ab", ts)},
+        )
 
-    events = [note(5, 100.0), note(9, 500.0), NS(kind="session.note", data={"source": "x", "text": "lane=lane-a seq=1 h=ab"})]
+    events = [
+        note(5, 100.0),
+        note(9, 500.0),
+        NS(kind="session.note", data={"source": "x", "text": "lane=lane-a seq=1 h=ab"}),
+    ]
     assert V.anchors_of(events, LANE) == {5: "ab", 9: "ab"}
     assert V.anchors_of(events, LANE, not_before=300.0) == {9: "ab"}
 

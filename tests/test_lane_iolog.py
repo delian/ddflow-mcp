@@ -210,7 +210,7 @@ def test_a_reader_returns_a_bounded_tail_and_filters(tmp_path):
     only = V.read(folder, tail=500, kinds=("stderr",))
     assert only.frames and all(f["kind"] == "stderr" for f in only.frames)
     since = V.read(folder, tail=500, since=295)
-    assert [f["seq"] for f in since.frames][0] == 296
+    assert next(f["seq"] for f in since.frames) == 296
     hit = V.read(folder, tail=500, grep="needle")
     assert [f["kind"] for f in hit.frames] == ["prompt"]
 
@@ -231,7 +231,9 @@ def test_the_render_stays_inside_its_token_budget(tmp_path):
 
 
 def test_a_lane_without_a_log_says_so(tmp_path):
-    text = V.render(tmp_path / "work" / "nobody", "nobody", tail=10, max_tokens=300, current_epoch=0)
+    text = V.render(
+        tmp_path / "work" / "nobody", "nobody", tail=10, max_tokens=300, current_epoch=0
+    )
     assert "no io log" in text.lower() and "nobody" in text
 
 
@@ -454,7 +456,9 @@ def test_an_anchor_inside_the_kept_range_whose_frame_is_gone_is_reported(tmp_pat
     folder = tmp_path / "work" / "lane-a"
     good = {f["seq"]: f["h"] for f in lines(folder / "io.jsonl")}
     assert IO.verify(folder, anchors={3: good[3], 6: good[6]}).ok
-    assert [p.kind for p in IO.verify(folder, anchors={3: "0" * 32}).problems] == ["anchor_mismatch"]
+    assert [p.kind for p in IO.verify(folder, anchors={3: "0" * 32}).problems] == [
+        "anchor_mismatch"
+    ]
     assert [p.kind for p in IO.verify(folder, anchors={9: "0" * 32}).problems] == ["anchor_ahead"]
     rows = (folder / "io.jsonl").read_text().splitlines()
     (folder / "io.jsonl").write_text("\n".join(rows[:2] + rows[3:]) + "\n")  # frame 3 removed
@@ -555,7 +559,11 @@ def test_the_exit_frame_waits_for_the_readers_it_can_wait_for(tmp_path):
     run = SimpleNamespace(
         iolog=log,
         io_exit=False,
-        threads=[SimpleNamespace(join=lambda timeout=None: joined.append(timeout), is_alive=lambda: False)],
+        threads=[
+            SimpleNamespace(
+                join=lambda timeout=None: joined.append(timeout), is_alive=lambda: False
+            )
+        ],
     )
     H._close_iolog(run, 0, "exited")
     assert joined == [2]
@@ -607,7 +615,12 @@ def test_more_rotated_files_than_the_walk_limit_keeps_the_newest(tmp_path):
         (folder / f"io.{n}.jsonl").write_text("")
     (folder / "io.jsonl").write_text("")
     got = [p.name for p in IO.segment_paths(folder, limit=3)]
-    assert got == ["io.3.jsonl", "io.2.jsonl", "io.1.jsonl", "io.jsonl"]  # oldest first, the newest three
+    assert got == [
+        "io.3.jsonl",
+        "io.2.jsonl",
+        "io.1.jsonl",
+        "io.jsonl",
+    ]  # oldest first, the newest three
 
 
 def test_a_torn_tail_after_a_frame_longer_than_the_window_is_still_cut(tmp_path):
@@ -617,7 +630,9 @@ def test_a_torn_tail_after_a_frame_longer_than_the_window_is_still_cut(tmp_path)
     path = tmp_path / "work" / "lane-a" / "io.jsonl"
     with path.open("a") as fh:
         fh.write('{"seq":2,"da')
-    small = opened(tmp_path, max_frame_chars=64)  # its window is smaller than the frame before the tear
+    small = opened(
+        tmp_path, max_frame_chars=64
+    )  # its window is smaller than the frame before the tear
     small.close()
     assert [f["kind"] for f in lines(path)] == ["stdout", "marker"]
     assert IO.verify(path.parent).ok

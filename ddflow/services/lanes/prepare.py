@@ -36,11 +36,11 @@ from ...adapters.registry import Registry
 from ...config import Config
 from ...infra import fsio
 from .. import harnessreg as HR
+from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
 from ..engines import stream_map
 from ..engines.safety import EngineError
 from ..harnessv2 import DescriptorError
-from .. import lane_iolog_view as IV
 from ..lane_driver import LaunchSpec, Result, lane_options, spec_from_headless, unavailable
 from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless

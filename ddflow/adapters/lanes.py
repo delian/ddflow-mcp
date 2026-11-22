@@ -90,7 +90,9 @@ class LaunchSpec:
     scope: str = "none"  #: none | systemd ([lanes].scope)
     stop_grace_s: float = 10.0
     event_buffer: int = 1000
-    io_log: Any = None  #: `lane_iolog.Spec`: keep a redacted, bounded io log of this lane; None = none
+    io_log: Any = (
+        None  #: `lane_iolog.Spec`: keep a redacted, bounded io log of this lane; None = none
+    )
 
 
 @dataclass(frozen=True)

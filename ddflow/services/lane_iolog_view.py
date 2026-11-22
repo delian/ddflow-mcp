@@ -11,7 +11,7 @@ lane's current one is marked ``fenced``: its owner was taken over.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,7 +28,9 @@ from . import lane_iolog as IO
 from .lanes import owner as OW
 
 ANCHOR_SOURCE = "lane-io-anchor"
-_ANCHOR = re.compile(r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)(?: ts=(?P<ts>[0-9.]+))?")
+_ANCHOR = re.compile(
+    r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)(?: ts=(?P<ts>[0-9.]+))?"
+)
 _HEAD_CHARS = 600
 _FRAME_CHARS = 300
 _CUT = "\n[cut to the token budget]"
@@ -180,7 +182,9 @@ def for_launch(repo: Path, cfg: Config, lane: str) -> IO.Spec | IO.Refused | Non
         return None
     owner = owner_of(repo, cfg, lane)
     if owner is None:  # not stamped with a guess: the fence needs the real owner and epoch
-        return IO.Refused("the event log could not be read, so the lane's owner and epoch are unknown")
+        return IO.Refused(
+            "the event log could not be read, so the lane's owner and epoch are unknown"
+        )
     return IO.spec_for(repo, cfg, lane, owner=owner[0], epoch=owner[1])
 
 
@@ -271,7 +275,9 @@ def render(
         return "\n".join([fixed, *block, note + ":", body, foot])
 
     text = assemble()
-    while len(text) > total and shown:  # fences and notes cost more than the estimate: drop the oldest
+    while (
+        len(text) > total and shown
+    ):  # fences and notes cost more than the estimate: drop the oldest
         shown.pop(0)
         text = assemble()
     if len(text) > total:  # a budget smaller than the header itself: cut, and say so
@@ -279,4 +285,14 @@ def render(
     return text
 
 
-__all__ = ["ANCHOR_SOURCE", "Read", "anchor_text", "anchors_of", "approx_tokens", "first_prompt", "owner_of", "read", "render"]
+__all__ = [
+    "ANCHOR_SOURCE",
+    "Read",
+    "anchor_text",
+    "anchors_of",
+    "approx_tokens",
+    "first_prompt",
+    "owner_of",
+    "read",
+    "render",
+]

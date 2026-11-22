@@ -95,7 +95,9 @@ def _read_stdout(run: _Run) -> None:
                     pass  # drop the overlong line to its end, never buffer it
                 if run.iolog is not None:
                     run.iolog.flush()
-                    run.iolog.frame("meta", "marker", f"a stdout line over {cap} chars: its rest is not kept")
+                    run.iolog.frame(
+                        "meta", "marker", f"a stdout line over {cap} chars: its rest is not kept"
+                    )
                 with run.cond:
                     run.skipped += 1
                 continue
@@ -167,9 +169,11 @@ def _close_iolog(run: _Run, code: int | None, state: str) -> None:
     for t in run.threads:  # the readers drain what is left in the pipes before the exit is written
         t.join(timeout=2)
     log.flush()
-    late = "; an output reader is still open, later output is not kept" if any(
-        t.is_alive() for t in run.threads
-    ) else ""
+    late = (
+        "; an output reader is still open, later output is not kept"
+        if any(t.is_alive() for t in run.threads)
+        else ""
+    )
     log.frame("meta", "exit", f"exit {code} ({state}){late}")
     log.close()
 

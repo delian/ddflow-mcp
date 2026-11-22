@@ -55,9 +55,16 @@ def _bad_args(args: Mapping[str, Any]) -> str:
     return ""
 
 
-def _summary(lane: str, folder: Path, epoch: int, held: bool, verdict: IO.Verdict | None) -> dict[str, Any]:
+def _summary(
+    lane: str, folder: Path, epoch: int, held: bool, verdict: IO.Verdict | None
+) -> dict[str, Any]:
     """The machine-readable half of the answer: where the log is and, when the chain was walked, what it found."""
-    out: dict[str, Any] = {"lane": lane, "path": str(folder / IO.FILE), "epoch": epoch, "held": held}
+    out: dict[str, Any] = {
+        "lane": lane,
+        "path": str(folder / IO.FILE),
+        "epoch": epoch,
+        "held": held,
+    }
     if verdict is not None:
         out.update(
             checked=True,
@@ -110,6 +117,8 @@ def lanes_log(
     if not held:
         return O.nothing("lanes", text, **base)
     if verdict is not None and not verdict.ok:  # a broken chain is a failure for a script too
-        probs = "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5]) or verdict.stopped
+        probs = (
+            "; ".join(f"{p.kind} at seq {p.seq}" for p in verdict.problems[:5]) or verdict.stopped
+        )
         return O.failed("lanes", f"io log of {safe(lane)} is not intact: {probs}", **base)
     return O.ok("lanes", **base)

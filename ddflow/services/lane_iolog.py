@@ -70,7 +70,9 @@ class Spec:
     max_frame_chars: int
     retention_days: int
     patterns: tuple[str, ...] = field(default=(), repr=False)
-    secrets: tuple[str, ...] = field(default=(), repr=False)  #: exact values to remove (never shown)
+    secrets: tuple[str, ...] = field(
+        default=(), repr=False
+    )  #: exact values to remove (never shown)
     owner: str = ""
     epoch: int = 0
 
@@ -173,7 +175,9 @@ class IoLog:
             )
         )
         self.closed = False
-        self.failed = ""  #: why the log stopped (a write error): later frames are dropped, the lane goes on
+        self.failed = (
+            ""  #: why the log stopped (a write error): later frames are dropped, the lane goes on
+        )
         self._staged: tuple[int, str] = (seq, prev)
         self._anchor: Callable[[int, str], None] | None = None
         self._anchor_every = 0.0
@@ -236,7 +240,9 @@ class IoLog:
             cap = self.spec.max_frame_chars
             while True:
                 nl = buf.find("\n")
-                if nl >= 0:  # a finished line (cut to a frame by `frame` after it is redacted whole)
+                if (
+                    nl >= 0
+                ):  # a finished line (cut to a frame by `frame` after it is redacted whole)
                     self.frame(direction, kind, buf[:nl])
                     buf = buf[nl + 1 :]
                     continue
@@ -308,7 +314,9 @@ class IoLog:
                     self._rotate()
                     line, body_seq = self._line(direction, kind, data, red, cut)
                 self._write(line)
-            except OSError as exc:  # a full disk must not stop the lane: the log stops, with a reason
+            except (
+                OSError
+            ) as exc:  # a full disk must not stop the lane: the log stops, with a reason
                 self.failed = f"io log stopped: {exc.strerror or exc}"
                 return 0
             self._maybe_anchor()
@@ -581,7 +589,9 @@ class _Walk:
         tail = rows.pop()  # "" when the file ends with a line end
         if tail.strip():
             self.bad(
-                "torn_tail", self.last_seq + 1, f"{path.name} ends in {len(tail)} bytes without a line end"
+                "torn_tail",
+                self.last_seq + 1,
+                f"{path.name} ends in {len(tail)} bytes without a line end",
             )
         for raw in rows:
             if raw.strip():
@@ -601,7 +611,9 @@ class _Walk:
         first kept frame was rotated away; one inside the kept range whose frame is absent is a splice."""
         if self.stopped:
             return
-        if not self.started:  # no frame at all: every anchor points at frames the log no longer holds
+        if (
+            not self.started
+        ):  # no frame at all: every anchor points at frames the log no longer holds
             for seq in sorted(self.want):
                 self.bad("anchor_ahead", seq, "the log holds no frame")
             return

@@ -262,7 +262,9 @@ def _watch_head(req: Request, handle: Any) -> None:
         return
 
     def note(seq: int, digest: str) -> None:
-        with contextlib.suppress(Exception):  # as the end record's: a note that fails loses nothing else
+        with contextlib.suppress(
+            Exception
+        ):  # as the end record's: a note that fails loses nothing else
             req.log.append(
                 "session.note",
                 req.item,
