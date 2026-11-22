@@ -210,11 +210,10 @@ def _decision_ids(out):
 
 
 def test_decisions_rank_glob_matches_before_unscoped_and_operator_before_agent(proj, monkeypatch):
-    ask = answered_ask(proj, monkeypatch)
-    _decide(proj, "D-unscoped", "", ask=ask)
-    _decide(proj, "D-broad", "**", ask=ask)
+    _decide(proj, "D-unscoped", "", ask=answered_ask(proj, monkeypatch))
+    _decide(proj, "D-broad", "**", ask=answered_ask(proj, monkeypatch))
     _decide(proj, "D-a-agent", "src/widget.py", by="agent")
-    _decide(proj, "D-z-operator", "src/widget.py", ask=ask)
+    _decide(proj, "D-z-operator", "src/widget.py", ask=answered_ask(proj, monkeypatch))
     ids = _decision_ids(brief(proj)[1])
     order = ["D-z-operator", "D-a-agent", "D-broad", "D-unscoped"]
     assert [i for i in ids if i in order] == order
