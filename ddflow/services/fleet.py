@@ -210,11 +210,13 @@ def resume(
     Pure and idempotent: nothing is spawned or recorded, so asking again is the same answer;
     once another agent holds the item the answer turns to "already taken over".
     """
-    found = LN.find([_as_lane(e) for e in entries], name)
     base: dict[str, Any] = {"lane": name, "eligible": False, "item": "", "command": ""}
-    if found is None:
-        return {**base, "reason": f"no agent {LN.safe(name)!r} in the registry"}
-    e = next(x for x in entries if x.name == found.name)
+    e = next((x for x in entries if x.name == name), None)  # an exact name needs no search
+    if e is None:
+        found = LN.find([_as_lane(x) for x in entries], name)
+        if found is None:
+            return {**base, "reason": f"no agent {LN.safe(name)!r} in the registry"}
+        e = next(x for x in entries if x.name == found.name)
     base.update(lane=e.name, item=e.item, worktree=e.worktree, stop_reason=e.stop_reason)
     who, what = LN.safe(e.name), LN.safe(e.item)  # the log's words: never printed raw
     it = st.items.get(e.item)
