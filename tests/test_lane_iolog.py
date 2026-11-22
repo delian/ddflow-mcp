@@ -353,3 +353,11 @@ def test_a_spec_for_a_lane_follows_the_knobs(tmp_path):
 def test_a_lane_name_that_is_a_path_gets_no_log(tmp_path, name):
     got = IO.spec_for(tmp_path, Config(), name)
     assert got is None or isinstance(got, IO.Refused)
+
+
+def test_a_text_that_cannot_be_redacted_is_never_written_raw(tmp_path):
+    log = opened(tmp_path, patterns=("(unclosed",))
+    log.frame("out", "stdout", f"secret {KEY}")
+    log.close()
+    raw = (tmp_path / "work" / "lane-a" / "io.jsonl").read_text()
+    assert KEY not in raw and "could not be redacted" in raw

@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/lane_iolog.py:_MIN_SECRET" = 'a safety floor, not a workload setting: an injected value shorter than this is not a secret worth redacting and would mangle ordinary text in every frame'

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.max_frame_chars"
+new = '8192'
+why = "Longest text one io log frame holds; a longer line is cut and says so."
+impact = "additive"

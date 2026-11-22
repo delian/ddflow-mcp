@@ -24,6 +24,7 @@ from ..core.budget import approx_tokens, chars_for
 from ..core.events import Event
 from ..infra.log import EventLog
 from . import lane_iolog as IO
+from .lanes import owner as OW
 
 ANCHOR_SOURCE = "lane-io-anchor"
 _ANCHOR = re.compile(r"lane=(?P<lane>\S+) seq=(?P<seq>\d+) h=(?P<h>[0-9a-f]+)")
@@ -160,12 +161,10 @@ def anchor_text(lane: str, seq: int, h: str) -> str:
 def owner_of(repo: Path, cfg: Config, lane: str) -> tuple[str, int, list[Event]]:
     """(session, epoch, events): the lane's current owner record and the log it came from,
     ("", 0, []) when the log cannot be read."""
-    from .lanes import owner as OW
-
     try:
         events = EventLog(repo, "lane-io", log_cfg=cfg.log).read_all()
         rec = OW.latest(events).get(lane)
-    except Exception:
+    except (OSError, ValueError):
         return "", 0, []
     return (rec.session, rec.epoch, events) if rec is not None else ("", 0, events)
 

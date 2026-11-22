@@ -236,6 +236,7 @@ def lanes(
         "ended": [],
         "owners": {},
         "owner": {},
+        "log": {},
     }
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)

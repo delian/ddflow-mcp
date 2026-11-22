@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from ..adapters.digest import hasher
 from ..config import Config
 from ..config_sections.lane_io import LaneIoConfig
 from ..core.redact.engine import mask_secrets
+from ..core.redact_errors import PatternError
 from ..core.secret_shapes import session_secret_patterns
 from . import workdir as WD
 
@@ -177,7 +179,7 @@ class IoLog:
                     n += text.count(s)
                     text = text.replace(s, "[REDACTED]")
             text, m = mask_secrets(text, self.spec.patterns)
-        except Exception:
+        except (PatternError, re.error):
             return _UNREDACTABLE, 1
         return text, n + m
 
@@ -574,7 +576,7 @@ def spec_for(
     if not got.ok or got.path is None:
         return Refused(got.reason)
     root = got.path.parent
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(OSError):
         prune(root, retention_days=int(io.retention_days), now=CLOCK.wall())
     return Spec(
         lane=lane,
