@@ -16,6 +16,7 @@ from ...services import flow as FS
 from ...services import gates as G
 from ...services import identity as ID
 from ...services import leases as LS
+from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
 from ...services.cleanup import (  # noqa: F401  (re-exported)
@@ -25,6 +26,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
 from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
+from ..main_state import file_red
 from ._common import _require
 from .merge_landing import (
     _ci_fields,
@@ -86,6 +88,36 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
         "",
         O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.unmet)),
     )
+
+
+def _main_red_gate(
+    repo: Path, cfg, st, item: str, force: bool, agent: str, say
+) -> O.Outcome | None:
+    """The refusal `[merge].when_main_red = hold` makes of a merge that does not fix a red main,
+    else None (a warning goes to ``say``). A person's force passes; an agent's never does (it has
+    `[merge].when_main_red = warn`, a config change a person approves)."""
+    if cfg.merge.when_main_red not in MW.WHEN_MAIN_RED or (force and not ID.is_agent(agent)):
+        return None
+    refuse, warn = MW.merge_verdict(cfg, MW.current(repo, cfg, st), item)
+    if warn and say:
+        say(warn)
+    return O.refused("worktree.merged", refuse, id=item, sha="", dirty=[]) if refuse else None
+
+
+def _with_main_bug(ci_after: dict, repo: Path, cfg, agent: str) -> dict:
+    """The post-merge check's answer plus the bug a red whole-suite record of main is owed
+    (DX-main-red-state): once while it is open, none when main is not red from a new failing id.
+    Not asked when `[ci].on_merge` is off (the operator turned the post-merge watch off)."""
+    if cfg.ci.on_merge == "off":
+        return ci_after
+    red = file_red(repo, agent=agent)
+    if not red["bugs"]:
+        return ci_after
+    return {
+        **ci_after,
+        "bugs": [*ci_after.get("bugs", []), *red["bugs"]],
+        "fix_tasks": {**ci_after.get("fix_tasks", {}), **red["fix_tasks"]},
+    }
 
 
 def _landed_note(repo: Path, wt, landed_before: str, branch_head: str, r) -> str:
@@ -192,6 +224,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         return O.refused(
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
+    if (held_back := _main_red_gate(repo, cfg, st, item, force, agent, on_progress)) is not None:
+        return held_back  # DX-main-red-state: main is red and this item does not fix it
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
     source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
@@ -364,7 +398,12 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     say(f"merged {item} into {wt.base} ({sha[:12]}); the merge is done and recorded")
     _say_awaiting(say, item, gates)
     say(_ci_notice(repo, cfg))
-    ci_after = check_after_merge(repo, sha=sha, item=item, agent=agent, since=merge_since)
+    ci_after = _with_main_bug(
+        check_after_merge(repo, sha=sha, item=item, agent=agent, since=merge_since),
+        repo,
+        cfg,
+        agent,
+    )
     say(
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )

@@ -27,6 +27,7 @@ from ...services import lanerelease as LR
 from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
 from ...services import leases as L
+from ...services import mainwatch as MW
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
@@ -80,6 +81,18 @@ def _waiting_on_you(repo: Path, st, cfg, held_ids: list[str]) -> str:
         "Claim when you are ready to edit; do not hold file globs while only gates, "
         "reviews or roborev are pending -- finish and merge, or `ddflow release` it."
     )
+
+
+def _main_red_block(repo: Path, st, cfg) -> str:
+    """The first thing an agent reads while main is RED (DX-main-red-state), "" otherwise:
+    green and unknown say nothing here (`ddflow main`, `ddflow status`)."""
+    state = MW.current(repo, cfg, st)
+    if not state.red:
+        return ""
+    held = (
+        f" Merges that do not fix it are held ([merge].when_main_red = {cfg.merge.when_main_red})."
+    )
+    return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"
 
 
 def _queue_block(repo: Path, st, cfg) -> str:
@@ -571,6 +584,7 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    text = _main_red_block(repo, st, cfg) + text
     text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
         "brief",

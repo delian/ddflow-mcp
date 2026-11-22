@@ -29,6 +29,8 @@ class Facts:
     """What a pure collector cannot read from State. ``health`` is None when nobody checked."""
 
     health: tuple[Any, ...] | None = None
+    #: Main's derived state (`services.mainwatch.MainState`); None when the caller did not read it.
+    main: Any = None
 
 
 @dataclass(frozen=True)

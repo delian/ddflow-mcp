@@ -255,6 +255,12 @@ ddflow complete <ID> --model "<your model>" --sha "<sha>"
 ddflow release <ID>
 ```
 
+**Main red.** `ddflow main` (a `ddflow_view` action) says whether main is green, red or
+unknown, the last verified sha, the failing tests split into known-red and new, the owner item
+and the fix task; `ddflow status` and the brief show it. While main is red, `ddflow merge` of an
+item that does not fix it is refused (`[merge].when_main_red = hold`, default; `warn` lands it with
+a line): land the red's fix task first, or ask the operator (`docs/guide/main-state.md`). Known-red ids never make main red.
+
 **Update the README in the same task.** A task that changes what a user or agent sees
 (a command, flag, MCP tool, config knob, event kind, gate behaviour, default, refusal
 message or documented workflow) edits the README section that describes it, before the
