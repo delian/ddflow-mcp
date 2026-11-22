@@ -337,3 +337,8 @@ def test_a_u_escape_cut_at_any_digit_drops_the_whole_escape_not_just_the_backsla
     # an escaped backslash followed by a literal u12 is text, and stays
     assert TR._string_at('"a\\\\u12') == ("a\\u12", False)
     assert TR._string_at('"a\\\\\\u12') == ("a\\", False)  # escaped backslash, then a cut \u12
+
+
+def test_a_longer_name_that_continues_with_a_symbol_is_not_the_lane(tmp_path):
+    _agent(tmp_path, "a1", "You are lane lane-gone+x. other")
+    assert not TR.find(_cfg(tmp_path), "lane-gone").ok

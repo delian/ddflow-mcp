@@ -71,7 +71,7 @@ def root(cfg: Config, repo: Path | None = None, *, home: Path | None = None) -> 
 
 def _identity(lane: str) -> list[re.Pattern[str]]:
     name = re.escape(lane)
-    end = r"(?![\w\-]|\.\w)"  # a sentence-ending dot is not part of a name
+    end = r"(?![\w\-+@/]|\.\w)"  # a sentence-ending dot is not part of a name
     return [
         re.compile(rf"\byou are (?:the )?lane\s+{name}{end}", re.IGNORECASE),
         re.compile(rf"(?<![\w])DDFLOW_AGENT={name}{end}"),
