@@ -807,6 +807,11 @@ full_review_every_days = 21.0
 mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
 max_proposals = 50
 check_max_bytes = 4000000
+domain_by = "phase"
+domain_tasks = 80
+body_max_chars = 4000
+max_findings = 80
+reviews_dir = ".ddflow/local/reviews"
 
 [roles]
 budget_tokens = 600

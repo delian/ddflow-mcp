@@ -78,3 +78,40 @@ class RoadmapConfig:
         doc="The largest findings file `ddflow roadmap review check` reads, in bytes (default 4 MB). A larger file is refused by name instead of read, so a reviewer cannot make the check load an unbounded document. 0 means no cap.",
         check=_count,
     )
+    domain_by: str = knob(
+        "phase",
+        doc="How `ddflow roadmap review prepare` splits the open work among the read-only reviewer agents (default `phase`): `phase` packs consecutive phases, oldest first, into one slice until it would pass `domain_tasks` open tasks (a phase larger than that is cut into chunks of that size); `all` ignores phases and cuts every open task, in id order, into chunks of `domain_tasks`. The decisions and rules always get one slice and the open bugs their own.",
+        choices=("phase", "all"),
+        strictest=(
+            "phase",
+            "slices follow the phases, so a reviewer reads one phase's intent whole",
+        ),
+    )
+    domain_tasks: int = knob(
+        80,
+        doc="The most open tasks one reviewer slice holds (default 80): a reviewer reads every body in its slice, so this bounds one agent's context. A smaller number means more slices and more agents. 0 is refused.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1
+            else "must be a whole number of tasks, 1 or more"
+        ),
+    )
+    body_max_chars: int = knob(
+        4000,
+        doc="A task, phase, decision, rule or bug text longer than this many characters is cut in a reviewer's data file (default 4000), and the record says it was cut, so a reviewer's context holds the whole slice. 0 cuts nothing.",
+        check=_count,
+    )
+    max_findings: int = knob(
+        80,
+        doc="The most findings one reviewer files for its slice (default 80, the most important first): the instructions say so and the check drops what passes it, so one chatty reviewer cannot flood the proposals. 0 means no limit.",
+        check=_count,
+    )
+    reviews_dir: str = knob(
+        ".ddflow/local/reviews",
+        doc="Where `ddflow roadmap review prepare` writes a run (default `.ddflow/local/reviews`, relative to the repository, git-ignored): `<dir>/<run-id>/` holds the data files, the per-slice reviewer instructions and the `findings/` directory the reviewers write into. An absolute path is refused: a run stays inside the repository.",
+        check=lambda v: (
+            ""
+            if isinstance(v, str) and v and not v.startswith("/") and ".." not in v.split("/")
+            else "must be a relative path inside the repository"
+        ),
+    )
