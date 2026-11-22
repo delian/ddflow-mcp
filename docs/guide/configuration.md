@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-926 knobs across 88 sections, every one documented in place and listed, with its default
+933 knobs across 89 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=caf294f3c1f8 -->
-<details><summary>All 926 knobs across 88 sections</summary>
+<!-- ddflow:begin README/knobs sha=18f3928aebf1 -->
+<details><summary>All 933 knobs across 89 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -796,6 +796,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `reinstruct.every_seconds` | `240` |  |
 | `reinstruct.max_items` | `3` |  |
 | `release.manifest_lint` | `"block"` | `block` \| `warn` \| `off` |
+| `restart.window_s` | `3600` |  |
+| `restart.lanes_max` | `10` |  |
 | `resultcache.enabled` | `true` |  |
 | `resultcache.keep_days` | `14` |  |
 | `resultcache.max_mb` | `64` |  |
@@ -829,6 +831,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `roadmap.mechanical_classes` | (long: see `ddflow config --explain`) |  |
 | `roadmap.max_proposals` | `50` |  |
 | `roadmap.check_max_bytes` | `4000000` |  |
+| `roadmap.domain_by` | `"phase"` | `phase` \| `all` |
+| `roadmap.domain_tasks` | `80` |  |
+| `roadmap.body_max_chars` | `4000` |  |
+| `roadmap.max_findings` | `80` |  |
+| `roadmap.reviews_dir` | `".ddflow/local/reviews"` |  |
 | `roles.budget_tokens` | `600` |  |
 | `roles.phase_closer_rules` | `[]` |  |
 | `roles.fixer_rules` | `[]` |  |
