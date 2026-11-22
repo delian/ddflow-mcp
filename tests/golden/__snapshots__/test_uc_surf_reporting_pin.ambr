@@ -643,6 +643,8 @@
       Phases: 0 done + 1 open + 0 abandoned = 1
       Bugs: 1 open + 0 fixed + 0 invalid = 1
       
+      main is unknown: no whole-suite record within 150 commit(s) of head
+      
       Completed:
         [x] T1           Tokenizer
       
@@ -2211,7 +2213,18 @@
         "lessons": 1,
         "open_bugs": 1,
         "loops": [],
-        "recoverable": []
+        "recoverable": [],
+        "main": {
+          "state": "unknown",
+          "head": "f577cf37fccaaed62d9daeddc04829466ce15e82",
+          "verified": "",
+          "evidence": "none",
+          "new_count": 0,
+          "owner": "",
+          "bugs": [],
+          "fix_tasks": [],
+          "line": "main is unknown: no whole-suite record within 150 commit(s) of head"
+        }
       }
   
     ''',

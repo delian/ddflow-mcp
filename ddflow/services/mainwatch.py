@@ -131,9 +131,10 @@ class MainState:
         return out
 
     def compact(self) -> dict[str, Any]:
-        """The few fields status carries: the state and what names the red (ids are `ddflow main`)."""
+        """The few fields status carries: the state and what names the red (the shas and the ids
+        are `ddflow main`: a sha in status would change with every commit of a pinned fixture)."""
         return {
-            "state": self.state, "head": self.head, "verified": self.verified,
+            "state": self.state,
             "evidence": self.evidence, "new_count": len(self.new), "owner": self.owner,
             "bugs": list(self.bugs), "fix_tasks": list(self.fix_tasks), "line": self.line(),
         }  # fmt: skip
