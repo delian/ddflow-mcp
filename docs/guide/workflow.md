@@ -1006,6 +1006,10 @@ Record one with: ddflow cadence --ran <name>
 Configurable: integration tests, architecture review, mutation testing, duplication
 sweep, lessons compression.
 
+The work queue reviews itself on the same cadence (a weekly deterministic review, a review of
+each phase when its first task becomes claimable, a full agent review every three weeks): see
+[The periodic roadmap review](roadmap-review.md).
+
 **A phase will not close over an overdue pass.** `ddflow complete <phase>` lists every due
 pass counted in phases (architecture review, mutation tests, lessons) as an unmet condition
 and refuses (exit 3). Run the pass and record it with `ddflow cadence --ran <name>`, or skip

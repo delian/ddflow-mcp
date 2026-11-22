@@ -58,6 +58,7 @@ TOPICS: dict[str, str] = {
     "upgrade": "newer releases, upgrading it and the project, watching and resuming an upgrade",
     "hooks": "what the commit and harness hooks enforce, and who refreshes them on upgrade",
     "tokens": "keeping a session's prompt cache warm: stable input, idleCompaction, the cache line",
+    "roadmap_review": "the queue reviewing itself: weekly mechanical fixes under a snapshot, proposals, agent reviews",
 }
 
 #: Tool-name prefix -> the group it is printed under. Ordered: the first match wins, so
