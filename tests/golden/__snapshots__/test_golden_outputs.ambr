@@ -2341,8 +2341,8 @@
       handoff_pack.transcript_dir = ''   [default]
           The folder holding the harness sessions to read lane prompts from (each
           session has a subagents folder with agent-<id>.jsonl files). Empty derives
-          ~/.claude/projects/<this repository path with every non-alphanumeric
-          character as a dash>.
+          it from the harness descriptors' transcript root plus this repository's path
+          with every non-alphanumeric character as a dash.
       handoff_pack.transcript_scan_max = 300   [default]
           Most subagent transcripts (the newest by modification time) the fallback
           looks at. The harness deletes old ones; a lane older than the newest N is
