@@ -121,6 +121,10 @@ documented under `ddflow config --explain`.
 
 Related, in their own sections: `[sync].notify` and `relevant_commits` tell an agent its base moved, and
 `[freshness].warn_commits` and `block_commits` tell it at claim that a task has drifted from the code.
+`ddflow brief` carries both lines too, for the item it is about: the one-line "main moved" notice (once
+per change of the base's tip, under `[sync].notify`) and the drifted-task paragraph (under
+`[freshness].warn_commits`; each list in it names four and counts the rest). They are only there when
+there is something to say, so the brief costs no more on a quiet tree.
 
 ## From an agent, over MCP
 
