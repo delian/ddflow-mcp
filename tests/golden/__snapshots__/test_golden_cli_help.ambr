@@ -2844,7 +2844,7 @@
 # ---
 # name: test_help[ddflow recall]
   '''
-  usage: ddflow recall [-h] [--limit LIMIT] [--sources SOURCES] [--max-chars MAX_CHARS] query
+  usage: ddflow recall [-h] [--limit LIMIT] [--sources SOURCES] [--max-chars MAX_CHARS] [--item ITEM] [query]
   
   positional arguments:
     query
@@ -2855,6 +2855,7 @@
     --sources SOURCES     comma-separated subset:
                           decisions,lessons,memories,research,bugs,items,prompts
     --max-chars MAX_CHARS
+    --item ITEM           a task id: what bears on it, and what was left out
   
   '''
 # ---
