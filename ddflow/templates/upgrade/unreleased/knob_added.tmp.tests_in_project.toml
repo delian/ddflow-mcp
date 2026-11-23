@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.tests_in_project"
+new = 'false'
+why = "Whether the test command of a gate or ci run also makes its temporary files (pytest's tmp_path) in the lane's project temp folder (default false: it keeps the caller's TMPDIR)."
+impact = "additive"
