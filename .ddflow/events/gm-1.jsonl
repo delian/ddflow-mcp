@@ -342,3 +342,4 @@
 {"agent":"gm-1","data":{"at":1795441810.3951793,"holder":"gm-1"},"id":"ed487caaf1bd829c912f010b5","kind":"lease.renewed","lamport":225265,"schema":1,"subject":"GM-test-reads-index","ts":"2026-11-23T13:50:10.834704Z"}
 {"agent":"gm-1","data":{"at":1795442771.8603387,"holder":"gm-1"},"id":"e3683bdcdcbeb49b636e5574b","kind":"lease.renewed","lamport":225299,"schema":1,"subject":"GM-test-reads-index","ts":"2026-11-23T14:06:12.244775Z"}
 {"agent":"gm-1","data":{"at":1795443336.7509353,"holder":"gm-1"},"id":"e642975986c8dd5d1bc76dc90","kind":"lease.renewed","lamport":225307,"schema":1,"subject":"GM-test-reads-index","ts":"2026-11-23T14:15:37.111538Z"}
+{"agent":"gm-1","data":{"at":1795443674.6444852,"holder":"gm-1"},"id":"ed52750aeeb704b3e3c0392ec","kind":"lease.renewed","lamport":225331,"schema":1,"subject":"GM-test-reads-index","ts":"2026-11-23T14:21:15.152011Z"}
