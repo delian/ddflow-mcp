@@ -465,13 +465,13 @@
     'ddflow_help': '''
       {
        "name": "ddflow_help",
-       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it before: the tool descriptions explain one tool each and the connection instructions describe THIS repository; neither says how to work here. No argument: the loop from picking work to landing it, the exit codes, and every capability grouped by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; the pages are templates a project may override.",
+       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it: tool descriptions explain one tool each, the connection instructions describe THIS repository; neither says how to work here. No argument: the work loop, the exit codes, and every capability by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; a project may override the pages.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "topic": {
           "type": "string",
-          "description": "workflow | import | gates | parallel | memory | recovery | config. Omit for the overview, which lists them."
+          "description": "workflow | import | gates | parallel | memory | recovery | config. Omit for the overview."
          },
          "as_agent": {
           "type": "string",
@@ -485,13 +485,13 @@
     'ddflow_identify': '''
       {
        "name": "ddflow_identify",
-       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review, and the tree-derived default merges several agents in one tree into one identity (a review would pass independence against itself). Pick a short stable name (your role), distinct from the others'. Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call instead (the CLI's `--agent`). Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent).",
+       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review. Pick a short stable name (your role). A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call. Stateless requests: name yourself per call (as_agent or _meta ddflow/agent).",
        "inputSchema": {
         "type": "object",
         "properties": {
          "agent": {
           "type": "string",
-          "description": "A short stable name, e.g. 'reviewer-2' (letters, digits, . _ -; max 64). OMIT to reset to the tree-derived default."
+          "description": "A short stable name, e.g. 'reviewer-2' (letters, digits, . _ -; max 64). OMIT to reset."
          }
         },
         "additionalProperties": false
