@@ -4747,9 +4747,7 @@
       recovery.window_s = 3600   [default]
           Seconds (default 3600, one hour) a resume decision is remembered: an
           identical `lane.resume` event inside it is not written again,
-          `dispatch.resume_per_lane_h` counts a lane's resumes inside it, and a lane
-          `auto` adopted stays in RESUME LANES for that long until its lease shows a
-          sign of life.
+          `dispatch.resume_per_lane_h` counts a lane's resumes inside it.
       regen.conflict_class = 'report'   [default]
           What a merge conflict in a file owned by a pin recipe is, when no
           `recipe_classes` entry names the recipe. 'report' (default): ddflow names
