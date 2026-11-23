@@ -24,7 +24,8 @@ def split_text(text: str) -> tuple[str, str]:
     """``(restore, reason)`` of a ``text`` argument that may start with ``restore=KIND[:TARGET] ``
     (an MCP caller has no separate restore parameter; the command line has `--restore`)."""
     head, _, rest = text.partition(" ")
-    if head.startswith("restore="):
+    kind = head[len("restore=") :].partition(":")[0]
+    if head.startswith("restore=") and kind in PK.KINDS:  # a reason may start with those words
         return head[len("restore=") :], rest.strip()
     return "", text.strip()
 

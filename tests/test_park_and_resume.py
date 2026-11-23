@@ -377,3 +377,11 @@ class TestForcedReleaseAndMcp:
         bare = rpc_call(Server(repo), "ddflow_lanes", view="discard", lane="T1")
         assert "reason" in json.dumps(bare)
         assert PK.parked_of(_state(repo))["T1"]["state"] == "parked"
+
+
+def test_a_reason_that_starts_with_restore_words_is_kept_whole():
+    from ddflow.api.lanes_parking import split_text
+
+    assert split_text("restore=item:T3 waits on T3") == ("item:T3", "waits on T3")
+    assert split_text("restore=point was the cause") == ("", "restore=point was the cause")
+    assert split_text("plain reason") == ("", "plain reason")

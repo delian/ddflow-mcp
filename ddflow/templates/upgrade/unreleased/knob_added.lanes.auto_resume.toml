@@ -5,5 +5,5 @@ kind = "knob_added"
 key = "lanes.auto_resume"
 new = '"advise"'
 why = "Whether a lane whose restore condition is met is advised for resume."
-effect = "a lease that ends with a worktree behind it now also records a park; nothing is deleted."
+effect = "a ready park is listed RESUME-READY first (advise) or only listed (off)."
 impact = "additive"
