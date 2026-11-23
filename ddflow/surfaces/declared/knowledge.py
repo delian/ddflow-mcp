@@ -510,7 +510,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("decision", "add"),
         tool="ddflow_decision_add",
         flag_exempt=ANSWER_FLAG_EXEMPT,
-        description="Record an architectural decision so the project stays consistent and the reasoning survives: HOW the software is built (a representation, boundary, library, invariant), settled by you or the operator. ALWAYS set `globs` to the code it governs, so it reaches whoever works those files; record `alternatives` too, or they get re-proposed.",
+        description="Record an architectural decision so the project stays consistent and the reasoning survives: HOW the software is built (a representation, boundary, library, invariant), settled by you or the operator. ALWAYS set `globs` to the code it governs, so it reaches whoever works them; record `alternatives` too, or they get re-proposed.",
         call=lambda repo, a, agent: _api().decision_add(
             repo,
             _api().decisions.Draft(
@@ -583,13 +583,13 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="The task it arose from.", cli_help="", default=""),
             Param(
                 "by",
-                help="'agent', a name, or 'operator' (needs `ask`).",
+                help="A name; operator needs `ask`.",
                 cli_help="agent | a name | operator (needs --ask)",
                 default="",
             ),
             Param(
                 "ask",
-                help="Id of the ask a person answered; by=operator needs it.",
+                help="Answered ask id, for operator.",
                 cli_help="the answered ask (Q...) behind --by operator",
                 default="",
             ),
