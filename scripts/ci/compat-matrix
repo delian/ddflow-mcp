@@ -65,29 +65,49 @@ def sh(cmd: list[str], *, cwd: Path, env: dict[str, str], check: bool = True) ->
     return proc.stdout
 
 
-def release_commit(version: str) -> str | None:
-    """The commit that released ``version``: its tag, else the `release X` commit (the
-    releases before 0.1.9 were never tagged); None when it was never released."""
-    env = dict(os.environ)
-    tag = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"v{version}^{{commit}}"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=root, env=dict(os.environ), capture_output=True, text=True
     ).stdout.strip()
+
+
+def release_commit(version: str, root: Path = ROOT) -> str | None:
+    """The commit that released ``version``: its tag, else the `release X` commit (the
+    releases before 0.1.9 were never tagged); None when it was never released.
+
+    The release workflow once ran twice on one tree, so history can hold several `release X`
+    commits (0.1.2 and 0.1.3 do). The candidates are those whose ddflow/__init__.py declares
+    ``version``. When they all carry one tree the choice cannot change what is built, so it is
+    made deterministically: the oldest by committer date, the lowest id on a tie, and said on
+    stderr. Candidates with different trees are genuinely ambiguous and refused."""
+    tag = _git(root, "rev-parse", "--verify", "--quiet", f"v{version}^{{commit}}")
     if tag:
         return tag
-    found = subprocess.run(
-        ["git", "log", "--all", "--format=%H", f"--grep=^release {re.escape(version)}$"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+    logged = _git(
+        root, "log", "--all", "--format=%H %ct", f"--grep=^release {re.escape(version)}$"
+    ).splitlines()
+    declared = f'__version__ = "{version}"'
+    found = []  # (committer time, id, tree)
+    for line in logged:
+        sha, when = line.split()
+        text = _git(root, "show", f"{sha}:ddflow/__init__.py")
+        if declared in text.splitlines():
+            found.append((int(when), sha, _git(root, "rev-parse", f"{sha}^{{tree}}")))
+    if not found:
+        return None
+    if len({tree for _, _, tree in found}) > 1:
+        raise SystemExit(
+            f"{version} was released by more than one commit: {[sha for _, sha, _ in found]}"
+        )
+    found.sort()
+    chosen = found[0][1]
     if len(found) > 1:
-        raise SystemExit(f"{version} was released by more than one commit: {found}")
-    return found[0] if found else None
+        print(
+            f"{version}: {len(found)} `release {version}` commits carry one tree "
+            f"({[sha for _, sha, _ in found]}); using the oldest, then lowest id: {chosen}",
+            file=sys.stderr,
+        )
+    return chosen
 
 
 def hermetic_env(home: Path, venv: Path) -> dict[str, str]:
