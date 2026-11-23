@@ -2,6 +2,7 @@
 
 {{ gate.prompt }}
 {% if gate.review_checklist and checklist %}
+
 {{ checklist }}
 {% endif %}
 
