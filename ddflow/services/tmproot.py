@@ -13,7 +13,9 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 * `env_for` is the environment of a child started for ANOTHER lane (a lane launch): that lane's own
   folder, never the launcher's.
 * `socket_dir` is a short per-lane folder for Unix sockets (a path is at most 107 bytes); it fails
-  closed, naming the length, rather than hand back a path `bind` would refuse.
+  closed, naming the length, rather than hand back a path `bind` would refuse. (The pty adapter,
+  `adapters.pty`, can also reach a longer path through a directory descriptor on Linux; a socket user
+  without that, and a portable one, takes this folder.)
 * `ensure_room` / `report` bound a lane's folder by ``[tmp].max_bytes``.
 """
 
