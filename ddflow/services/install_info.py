@@ -370,6 +370,14 @@ def _scratch_parents() -> set[Path]:
     return {fsio.temp_root().resolve(), *(d.resolve() for d in SYSTEM_TEMP_DIRS)}
 
 
+def _in_lane_folder(real: Path) -> bool:
+    """Is ``real`` in a lane folder of the temp root THIS process runs its temp scope in (an explicit
+    ``[tmp].root`` is any path, so the folder shape of `_in_project_tmp` cannot name it)?"""
+    if fsio.temp_root() == fsio.system_temp_root():
+        return False  # no scope open: a grandchild of a system temp dir is nobody's scratch tree
+    return real.parent.parent == fsio.temp_root().resolve()
+
+
 def _in_project_tmp(real: Path) -> bool:
     """Is ``real`` directly in a project temp folder (TMP-root): ``.ddflow/local/tmp/<name>`` or
     ``.ddflow/local/tmp/<lane>/<name>``? The folders ddflow's scratch trees are made in now."""
@@ -387,7 +395,11 @@ def _is_scratch_tree(root: Path) -> bool:
     real = root.resolve()
     if not real.name.startswith(SCRATCH_PREFIXES):
         return False
-    if real.parent not in _scratch_parents() and not _in_project_tmp(real):
+    if (
+        real.parent not in _scratch_parents()
+        and not _in_lane_folder(real)
+        and not _in_project_tmp(real)
+    ):
         return False
     return _paths.detached_worktree(real)
 

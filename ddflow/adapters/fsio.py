@@ -443,16 +443,43 @@ def file_lock(
 # -- scratch space ----------------------------------------------------------------------
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class _TempScope:
     shared: Path
     lane: Path
     make: Callable[[], None]
+    env: Mapping[str, str]
 
 
-#: The open temp scopes, innermost last; `system_temp` is what `tempfile` answered before the first.
+#: The open temp scopes, innermost last.
 _SCOPES: list[_TempScope] = []
-_SYSTEM: list[Path] = []
+#: What the process had before the first scope: ``tempdir`` (what `tempfile` answered, a str or
+#: None) and the original value (or None) of every environment variable a scope has set.
+_BASE: dict[str, Any] = {}
+
+
+def _apply_scopes() -> None:
+    """Make the process match the open scopes: the innermost lane is the temp directory, every
+    open scope's variables are set (the inner one wins), and what no open scope sets is back to what
+    the process had. Recomputed from the list, so scopes may end in any order (two threads)."""
+    wanted: dict[str, str] = {}
+    for sc in _SCOPES:
+        wanted.update(sc.env)
+    if _SCOPES:
+        tempfile.tempdir = str(_SCOPES[-1].lane)
+    elif "tempdir" in _BASE:
+        tempfile.tempdir = _BASE["tempdir"]
+    for k, v in wanted.items():
+        os.environ[k] = v
+    for k, orig in list(_BASE.get("env", {}).items()):
+        if k in wanted:
+            continue
+        if orig is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = orig
+    if not _SCOPES:
+        _BASE.clear()
 
 
 @contextlib.contextmanager
@@ -466,31 +493,30 @@ def temp_scope(
     """Make ``lane`` the temporary directory of this process for the block (TMP-root): `tempfile`
     (so every scratch door here and `TemporaryDirectory`), ``temp_root()`` (``shared``, the folder
     all lanes share) and the environment of every child (``env``, with ``TMPDIR`` among it) follow;
-    all restored afterwards, nested scopes in order. ``make`` creates the lane folder; it runs when
-    something first asks for a temporary path (`prepare_temp`), never on entry."""
+    all restored afterwards. ``make`` creates the lane folder; it runs when something first asks
+    for a temporary path (`prepare_temp`), never on entry. Scopes nest; two threads whose scopes
+    overlap share the innermost one still open (never the system temp), and ending in any order
+    leaves the process as the remaining scopes want it."""
     env = dict(env or {})
-    saved_dir = tempfile.tempdir
-    saved_env = {k: os.environ.get(k) for k in env}
     if not _SCOPES:
-        _SYSTEM.append(Path(tempfile.gettempdir()))
+        _BASE["tempdir"] = tempfile.tempdir
+        _BASE["system"] = Path(tempfile.gettempdir())
+        _BASE["env"] = {}
+    for k in env:
+        _BASE["env"].setdefault(k, os.environ.get(k))
     scope = _TempScope(
-        Path(shared), Path(lane), make or (lambda: Path(lane).mkdir(parents=True, exist_ok=True))
+        Path(shared),
+        Path(lane),
+        make or (lambda: Path(lane).mkdir(parents=True, exist_ok=True)),
+        env,
     )
     _SCOPES.append(scope)
-    tempfile.tempdir = str(lane)
-    os.environ.update(env)
+    _apply_scopes()
     try:
         yield Path(lane)
     finally:
-        _SCOPES.pop()
-        tempfile.tempdir = saved_dir
-        for k, v in saved_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        if not _SCOPES:
-            _SYSTEM.clear()
+        _SCOPES.remove(scope)
+        _apply_scopes()
 
 
 def prepare_temp() -> None:
@@ -543,11 +569,12 @@ def temp_root() -> Path:
 
 def system_temp_root() -> Path:
     """The system temporary directory, whatever scope is open: the place a restart wipes."""
-    return _SYSTEM[0] if _SYSTEM else Path(tempfile.gettempdir())
+    return _BASE["system"] if _SCOPES else Path(tempfile.gettempdir())
 
 
 def unused_dir(prefix: str, under: Path | None = None) -> Path:
-    """A path in ``under`` (the system temp directory by default) that is free now: its
+    """A path in ``under`` (the process's temp directory by default: the lane folder inside a
+    temp scope, else the system temp) that is free now: its
     name was reserved and the directory removed again, for a tool that wants to create
     it itself (`git worktree add`)."""
     prepare_temp()

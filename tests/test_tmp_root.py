@@ -86,7 +86,11 @@ def test_inside_the_scope_every_scratch_door_is_the_project_and_afterwards_it_is
 ):
     monkeypatch.delenv("TMPDIR", raising=False)
     repo = tmp_path / "proj"
-    before = (tempfile.tempdir, os.environ.get("TMPDIR"), fsio.temp_root())
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", "/ambient/parent-lane")
+    before = (
+        tempfile.tempdir, os.environ.get("TMPDIR"), os.environ.get("PYTEST_DEBUG_TEMPROOT"),
+        fsio.temp_root(),
+    )  # fmt: skip
     with TR.active(repo, _cfg(), "me"):
         lane = TR.lane_dir(repo, _cfg(), "me")
         assert fsio.temp_root() == TR.shared_root(repo, _cfg())
@@ -100,11 +104,12 @@ def test_inside_the_scope_every_scratch_door_is_the_project_and_afterwards_it_is
             assert p.parent == lane
         assert os.environ["TMPDIR"] == str(lane)
         assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(lane)
-        assert fsio.system_temp_root() == Path(before[2])
-    assert (tempfile.tempdir, os.environ.get("TMPDIR"), fsio.temp_root()) == before
-    assert "PYTEST_DEBUG_TEMPROOT" not in os.environ or os.environ["PYTEST_DEBUG_TEMPROOT"] != str(
-        lane
-    )
+        assert fsio.system_temp_root() == Path(before[3])
+    after = (
+        tempfile.tempdir, os.environ.get("TMPDIR"), os.environ.get("PYTEST_DEBUG_TEMPROOT"),
+        fsio.temp_root(),
+    )  # fmt: skip
+    assert after == before
 
 
 def test_a_scope_makes_nothing_until_something_asks_for_a_temp_path(tmp_path):
@@ -113,6 +118,22 @@ def test_a_scope_makes_nothing_until_something_asks_for_a_temp_path(tmp_path):
         assert not (repo / ".ddflow").exists()
         with fsio.scratch_dir("x-"):
             assert (repo / ".ddflow" / "local" / "tmp" / "me").is_dir()
+
+
+def test_scopes_that_end_out_of_order_never_fall_back_to_the_system_temp(tmp_path):
+    """Two threads can overlap their scopes: the first to end must not hand the other the system
+    temp, and the last to end restores the process."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    before = (tempfile.tempdir, os.environ.get("TMPDIR"))
+    first = TR.active(a, _cfg(), "one")
+    second = TR.active(b, _cfg(), "two")
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)  # ends first although entered first
+    assert fsio.temp_root().is_relative_to(b) and Path(tempfile.gettempdir()).is_relative_to(b)
+    assert os.environ["TMPDIR"].startswith(str(b))
+    second.__exit__(None, None, None)
+    assert (tempfile.tempdir, os.environ.get("TMPDIR")) == before
 
 
 def test_scopes_nest_and_restore_in_order(tmp_path):
@@ -216,6 +237,22 @@ def test_a_lane_past_max_bytes_is_refused_naming_its_largest_subdirectories(tmp_
     TR.ensure_room(repo, _cfg(max_bytes=5000), "me")  # under the cap: fine
 
 
+def test_a_scan_that_hit_its_file_cap_is_refused_not_trusted(tmp_path, monkeypatch):
+    """A folder with more files than the scan counts is over any cap it can prove: a partial sum
+    under the cap must not wave a launch through."""
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    for i in range(5):
+        (lane / f"f{i}").write_bytes(b"x")
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 3)
+    monkeypatch.setattr(TR, "usage", lambda p, **k: TR.Usage(3, 3, True, ()))
+    with pytest.raises(TR.TmpError) as e:
+        TR.ensure_room(repo, cfg, "me")
+    assert "more than 3 files" in str(e.value)
+    assert TR.report(repo, cfg, "me")["over"] is True
+
+
 def test_the_report_names_root_lane_bytes_cap_and_whether_it_is_over(tmp_path):
     repo = tmp_path / "proj"
     lane = TR.lane_dir(repo, _cfg(), "me", create=True)
@@ -254,6 +291,20 @@ def test_the_ci_scratch_tree_is_made_in_the_lane_dir(repo):
             assert CP._under_sys_tmp(Path(tree))
 
 
+def test_a_scratch_tree_under_an_explicit_root_is_still_known_as_ddflows_own(repo, tmp_path):
+    """The folder shape `.ddflow/local/tmp` cannot name an explicit `[tmp].root`; the scope can."""
+    from ddflow.services import install_info as II
+    from ddflow.services.ci import scratch as S
+
+    run_cli(repo, "init")
+    cfg = _cfg(root=str(tmp_path / "elsewhere"))
+    with TR.active(repo, cfg, "me"):
+        with S.merge_tree(repo, "HEAD", "") as (tree, fail):
+            assert tree is not None, fail
+            assert Path(tree).parent == tmp_path / "elsewhere" / "me"
+            assert II._is_scratch_tree(Path(tree))
+
+
 def test_the_lane_launch_env_carries_the_lanes_own_tmpdir(repo):
     from ddflow.services.lanes import prepare as P
 
@@ -277,6 +328,10 @@ def test_no_ddflow_module_outside_the_fsio_adapter_calls_tempfile():
             if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                 offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
             if isinstance(node, ast.ImportFrom) and node.module == "tempfile":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            if isinstance(node, ast.Call) and any(  # importlib.import_module("tempfile")
+                isinstance(a, ast.Constant) and a.value == "tempfile" for a in node.args
+            ):
                 offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert not offenders, offenders
 

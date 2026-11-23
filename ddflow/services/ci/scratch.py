@@ -168,12 +168,12 @@ def merge_tree(
     # (LK-probe-scratch-deadline critic/rubber_duck #1). The cutoff starts here, before the
     # tree is made: the add spends its `deadline_s`, and the merge calls that follow take
     # `left()` from this same cutoff, so the total is bounded by the caller's deadline.
+    cutoff = CLOCK.monotonic() + deadline_s if deadline_s is not None else None
     try:
-        TR.ensure_room_active()  # the lane's temp folder is bounded ([tmp].max_bytes)
-    except TR.TmpError as e:
+        TR.ensure_room_active()  # the lane's temp folder is bounded ([tmp].max_bytes); its cost is
+    except TR.TmpError as e:  # inside the deadline above, which every git call below draws on
         yield None, Failure(str(e), CANNOT_MERGE)
         return
-    cutoff = CLOCK.monotonic() + deadline_s if deadline_s is not None else None
 
     def left() -> float:
         # No deadline: the git runner's own default (GIT_TIMEOUT) still bounds each call --

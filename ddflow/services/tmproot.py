@@ -218,12 +218,16 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
 
 def _check(path: Path, lane: str, cap: int) -> None:
     got = usage(path)
-    if got.bytes > cap:
+    if got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
+        held = (
+            f"holds more than {got.files} files ({got.bytes}+ bytes counted, the scan stops there)"
+            if got.truncated
+            else f"holds {got.bytes} bytes"
+        )
         raise TmpError(
-            f"the temp folder of lane {lane} holds {got.bytes} bytes, past [tmp].max_bytes "
-            f"{cap}: largest {named or 'files'} (`ddflow work tmp` reports it; remove them or "
-            "raise the cap)"
+            f"the temp folder of lane {lane} {held}, past [tmp].max_bytes {cap}: largest "
+            f"{named or 'files'} (`ddflow work tmp` reports it; remove them or raise the cap)"
         )
 
 
@@ -247,7 +251,7 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "files": got.files,
         "truncated": got.truncated,
         "cap": cap,
-        "over": got.bytes > cap,
+        "over": got.truncated or got.bytes > cap,
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),
     }
