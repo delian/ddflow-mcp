@@ -7,7 +7,6 @@ function behind them is split.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -18,7 +17,6 @@ from conftest import run_cli
 
 from ddflow.api import schedule as A
 from ddflow.surfaces import cli
-from ddflow.surfaces.commands.schedule import add_schedule_parser
 from ddflow.surfaces.context import Ctx
 
 #: The broken trigger file is reported on stderr by every verb that loads the triggers.
@@ -46,8 +44,6 @@ def proj(repo: Path) -> Path:
 
 def _cli(proj: Path, capsys, *argv: str) -> tuple[int, str, str]:
     p = cli.build_parser()
-    sub = next(x for x in p._actions if isinstance(x, argparse._SubParsersAction))
-    add_schedule_parser(sub)
     a = p.parse_args(["--repo", str(proj), *argv])
     capsys.readouterr()
     code = int(a.fn(a, Ctx(a)))
