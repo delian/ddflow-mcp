@@ -13,15 +13,70 @@ from typing import Any
 
 from ...core import outcome as O
 from ...core import recovery_plan as RP
+from ...core.model import fold
 from ...core.plain import plain
 from ...infra.worktree import absolutise
 from ...services import jobs as JOBS
 from ...services import leases as L
 from ...services import mergequeue as MQ
 from ...services import recovery as SR
+from ...services.cleanup.dispose import record_item_removed
 from ...services.gates import running as RUN
-from ...views.markdown import needs_salvage
+from ...views.markdown import harness_line, needs_salvage, split_harness
 from .._base import _load
+
+
+def _release_gone(log, rows) -> list[str]:
+    """Record `worktree.removed` for every open item whose tree is gone and whose branch holds
+    nothing: `scan` measured it empty (``salvageable`` False, no recorded path), it is not the
+    harness's own tree and no lease holds it, so the entry has nothing left to say and would be
+    reported for ever (RC-recover-cleanup). Returns the item ids released."""
+    gone = [
+        r
+        for r in rows
+        if r.kind == "orphan_worktree"
+        and not r.adopted
+        and not r.worktree
+        and r.salvageable is False
+    ]
+    items = fold(log.read_all(), strict=False).items if gone else {}
+    released = []
+    for r in gone:
+        it = items.get(r.item)
+        if it is not None and it.worktree and it.lease is None and not it.terminal:
+            record_item_removed(log, it)
+            released.append(r.item)
+    return released
+
+
+def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
+    """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
+    of stale entries) as one list."""
+    log, cfg, _ = _load(repo, agent)
+    swept = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
+    # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
+    found, harness = split_harness(swept)
+    released = _release_gone(log, swept) if apply else []
+    # Every entry a person must look at before ddflow acts: a tree git could not
+    # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
+    # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
+    # auto-released/resumed, never parked (B4e7c440b3d).
+    salvageable = [r for r in found if needs_salvage(r)]
+    data: dict[str, Any] = {
+        "found": [absolutise(repo, plain(r)) for r in found],
+        "count": len(found),
+        "salvageable": len(salvageable),
+        "applied": apply,
+        "harness": harness,
+        "released": released,
+        "_render": {"found": found, "salvageable": salvageable, "harness": harness},
+    }
+    if not found:
+        said = "Nothing to recover — no expired leases, no orphan worktrees."
+        return O.nothing(
+            "recover", said + (f" ({harness_line(harness)})" if harness else ""), **data
+        )
+    return O.ok("recover", **data)
 
 
 def recover(
@@ -49,25 +104,7 @@ def recover(
         "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
     )
     if not (all or plan):
-        log, cfg, _ = _load(repo, agent)
-        found = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
-        # Every entry a person must look at before ddflow acts: a tree git could not
-        # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
-        # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
-        # auto-released/resumed, never parked (B4e7c440b3d).
-        salvageable = [r for r in found if needs_salvage(r)]
-        data: dict[str, Any] = {
-            "found": [absolutise(repo, plain(r)) for r in found],
-            "count": len(found),
-            "salvageable": len(salvageable),
-            "applied": apply,
-            "_render": {"found": found, "salvageable": salvageable},
-        }
-        if not found:
-            return O.nothing(
-                "recover", "Nothing to recover — no expired leases, no orphan worktrees.", **data
-            )
-        return O.ok("recover", **data)
+        return _sweep_view(repo, item, apply, agent)
 
     log, cfg, st = _load(repo, agent)
     recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]

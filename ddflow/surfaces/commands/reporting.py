@@ -14,7 +14,13 @@ import time
 from ...api import reporting as A
 from ...api import surf_reporting as R
 from ...views import output_caps as OC
-from ...views.markdown import addenda_lines, cap_held, may_hold_work, needs_salvage
+from ...views.markdown import (
+    addenda_lines,
+    cap_held,
+    harness_line,
+    may_hold_work,
+    needs_salvage,
+)
 from ...views.progress import status_tasks_note
 from ..context import FAIL, OK, REFUSED, Ctx
 from ..declared.setup import doctor_history_kwargs
@@ -204,8 +210,13 @@ def _recorded_line(r) -> list[str]:
 
 def _warning_lines(r) -> list[str]:
     rec, findings = r["recoverable"], r["findings"]
+    harness = int(r.get("harness", 0))
     if not rec and not findings:
-        return ["", "Nothing looping, nothing to recover."]
+        return [
+            "",
+            "Nothing looping, nothing to recover.",
+            *([harness_line(harness)] if harness else []),
+        ]
     out: list[str] = []
     if rec:
         salv = [x for x in rec if may_hold_work(x)]
@@ -218,6 +229,8 @@ def _warning_lines(r) -> list[str]:
     if findings:
         out.append("")
         out.append(f"⚠ {len(findings)} loop finding(s) — `ddflow loops`")
+    if harness:  # counted once, whatever else was found
+        out.append(harness_line(harness))
     return out
 
 
@@ -463,6 +476,7 @@ def render_recover(out, a) -> str:
     """`recover`'s prose: every situation, flagged `!!` when it may hold work, and what to do
     with the flagged ones. Empty when there is nothing (the outcome's reason says so)."""
     found, salvageable = out.data["_render"]["found"], out.data["_render"]["salvageable"]
+    harness = int(out.data["_render"].get("harness", 0))
     if not found and not OC.footer_of(out):
         return ""
     # The counts are the whole sweep's: `found` may be one page of it (`output_caps`).
@@ -480,6 +494,8 @@ def render_recover(out, a) -> str:
             "Entries marked !! are NOT touched automatically. Inspect, salvage (or resume), "
             "then release."
         )
+    if harness:
+        lines.append(harness_line(harness))
     if note := OC.footer_of(out):
         lines.append(note)
     return "\n".join(lines)
