@@ -7,13 +7,13 @@ not answer is `unreachable`, which the caller reads against the state file (`spe
 
 from __future__ import annotations
 
-import os
 import selectors
 import signal
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import proc as P
 from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from . import wire as W
@@ -41,7 +41,7 @@ class Hello:
             "mode": self.mode,
             "owner": self.owner,
             "epoch": self.epoch,
-            "client": self.name or f"pid-{os.getpid()}",
+            "client": self.name or f"pid-{P.current_pid()}",
         }
         if self.rows and self.cols:
             body.update(rows=self.rows, cols=self.cols)
@@ -229,7 +229,7 @@ def attach(
         got = _hello(link, hello, timeout)
         if not got.ok:
             return got
-        os.write(stdout, got.output)
+        P.write_fd(stdout, got.output)
         why = _pump(link, hello, stdin, stdout, detach_key)
         return Reply(True, reason=why, status=got.status)
     except OSError as exc:
@@ -268,7 +268,7 @@ def _pump(link: Link, hello: Hello, stdin: int, stdout: int, detach_key: str) ->
 
 def _from_tty(link: Link, hello: Hello, stdin: int, detach_key: str) -> str:
     """Input from the terminal to the lane (a reader sends none); the detach key ends the session."""
-    data = os.read(stdin, _CHUNK)
+    data = PT.read_fd(stdin, _CHUNK)
     if not data:
         return "input closed"
     key = detach_key.encode()
@@ -293,7 +293,7 @@ def _from_socket(link: Link, stdout: int) -> str:
         return "the supervisor closed the connection"
     for kind, payload in link.dec.feed(raw):
         if kind == W.OUTPUT:
-            os.write(stdout, payload)
+            P.write_fd(stdout, payload)
         elif kind == W.EXIT:
             return f"the lane ended: {W.unjson(payload)}"
         elif kind == W.REFUSE:

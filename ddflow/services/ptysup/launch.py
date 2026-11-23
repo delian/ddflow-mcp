@@ -11,7 +11,6 @@ its own and says so; ``required`` refuses. What it does NOT survive: a reboot an
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -127,19 +126,19 @@ def _env() -> dict[str, str]:
     code that started it, wherever that was imported from (an installed copy, a checkout)."""
     root = str(Path(__file__).resolve().parents[3])
     env = dict(ENV.snapshot())
-    env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH", "")) if p)
+    env["PYTHONPATH"] = PT.path_separator().join(p for p in (root, env.get("PYTHONPATH", "")) if p)
     return env
 
 
 def _spawn(cmd: list[str], folder: Path) -> Any:
     """Start the launcher command with its output on the supervisor log (0600, appended)."""
-    fd = os.open(folder / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    fd = fsio.open_append_nofollow(folder / SP.LOG, 0o600)
     try:
         return P.popen(
             cmd, stdout=fd, stderr=fd, start_new_session=True, close_fds=True, env=_env()
         )
     finally:
-        os.close(fd)
+        fsio.close_fd(fd)
 
 
 def _wait(cfg: Config, work: Path, proc: Any, unit: dict[str, str]) -> Started:

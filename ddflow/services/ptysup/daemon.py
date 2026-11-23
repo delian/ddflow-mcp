@@ -10,17 +10,17 @@ writes ``state.json`` with status ``failed`` and the reason (the launcher reads 
 from __future__ import annotations
 
 import contextlib
-import os
 import signal
 import sys
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio
 from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
-from ...adapters.proc import kill_group
+from ...adapters.proc import current_pid, kill_group
 from ...config import Config
 from ...config_sections.pty_sup import PtySupConfig
 from ...infra.log import EventLog
@@ -64,7 +64,7 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
 
 def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
     """Write ``state.json``: what a reader needs when the supervisor is not answering."""
-    pid = os.getpid()
+    pid = current_pid()
     data: dict[str, Any] = {
         "lane": spec.lane,
         "supervisor_pid": pid,
@@ -91,25 +91,11 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
         SP.write_json(SP.folder(work) / SP.STATE, data)
 
 
-def _detach() -> bool:
-    """Fork once: the parent is told so (False) and returns; the child carries on as the supervisor
-    (True), in a session of its own with stdin closed and stderr on the supervisor log."""
-    if os.fork():
-        return False
-    os.setsid()
-    return True
-
-
 def _redirect(work: Path) -> None:
-    devnull = os.open(os.devnull, os.O_RDWR)
-    os.dup2(devnull, 0)
-    log = os.open(
-        SP.folder(work) / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
-    )
-    os.dup2(log, 1)
-    os.dup2(log, 2)
-    os.close(devnull)
-    os.close(log)
+    """The daemon's stdio: stdin from /dev/null, stdout and stderr on the supervisor log."""
+    log = fsio.open_append_nofollow(SP.folder(work) / SP.LOG, 0o600)
+    PT.redirect_stdio(log)
+    fsio.close_fd(log)
 
 
 def _open_log(spec: SP.Spec, cfg: Config, secrets: tuple[str, ...]) -> tuple[Any, str]:
@@ -160,7 +146,7 @@ def serve(spec_path: Path, *, daemonize: bool = False) -> int:
     if isinstance(spec, str):
         sys.stderr.write(f"ddflow pty supervisor: {spec}\n")
         return 1
-    if daemonize and not _detach():
+    if daemonize and not PT.detach_process():
         return 0
     if daemonize:
         _redirect(work)
@@ -199,13 +185,13 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     try:
         child = PT.spawn(spec.argv, slave, cwd=spec.cwd or None, env=child_env(spec, env))
     finally:
-        os.close(slave)
+        fsio.close_fd(slave)
     try:
         listener = PT.listen_unix(SP.socket_path(work))
     except OSError:
         kill_group(child)  # no socket, no supervisor: the lane is not left running unattended
         child.wait()
-        os.close(master)
+        fsio.close_fd(master)
         raise
     sup = Supervisor(
         spec=spec,
@@ -226,7 +212,7 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     finally:
         with contextlib.suppress(OSError):
             SP.socket_path(work).unlink()
-        os.close(master)
+        fsio.close_fd(master)
         if io is not None:
             if note_head is not None:
                 seq, h = io.head()

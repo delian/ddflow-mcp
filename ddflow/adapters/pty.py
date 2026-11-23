@@ -105,6 +105,34 @@ def spawn(argv: Sequence[str], slave: int, *, cwd: str | None, env: Mapping[str,
     )
 
 
+def read_fd(fd: int, size: int) -> bytes:
+    """Up to ``size`` bytes from the (blocking) descriptor ``fd``; b"" at the end. Raises OSError."""
+    return os.read(fd, size)
+
+
+def detach_process() -> bool:
+    """Fork once and leave the launcher's session: False in the parent (which should return at once),
+    True in the child, now a session leader of its own. Call before any thread exists."""
+    if os.fork():
+        return False
+    os.setsid()
+    return True
+
+
+def redirect_stdio(log_fd: int) -> None:
+    """Standard input from /dev/null, standard output and error to ``log_fd`` (a daemon's stdio)."""
+    devnull = os.open(os.devnull, os.O_RDWR)
+    os.dup2(devnull, 0)
+    os.dup2(log_fd, 1)
+    os.dup2(log_fd, 2)
+    os.close(devnull)
+
+
+def path_separator() -> str:
+    """The separator of a PATH-like variable on this platform."""
+    return os.pathsep
+
+
 def read_nb(fd: int, size: int) -> bytes | None:
     """Up to ``size`` bytes of a non-blocking descriptor: None when nothing is there yet, b"" at the
     end (EOF, or EIO once the slave side is closed, which is how a pty says the child is gone)."""

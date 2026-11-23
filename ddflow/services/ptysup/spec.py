@@ -10,12 +10,12 @@ supervisor is gone: pid, child pid, owner and epoch, exit code, log head) and ``
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
+from ...adapters import proc as P
 
 DIR = "pty"
 SOCKET = "pty.sock"
@@ -141,12 +141,7 @@ def supervisor_alive(state: dict[str, Any] | None) -> bool:
     if pid <= 0:
         return False
     want = str(state.get("supervisor_start") or "")
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    if not P.pid_exists(pid):
         return False
-    except PermissionError:
-        return False
-    return (
-        pid_start(pid) == want
-    )  # no start time on record cannot vouch for a recycled pid (both are empty only where /proc is absent)
+    # a state with no start time cannot vouch for a recycled pid (both are empty only where /proc is absent)
+    return pid_start(pid) == want
