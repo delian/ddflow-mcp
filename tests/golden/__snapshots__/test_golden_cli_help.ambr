@@ -4445,8 +4445,8 @@
       external            dependencies on items in sibling repositories
       job                 long-running processes an item waits on: run, add, list, end
       memory              operational facts about this machine/repo, shown at session start
-      schedule (jobs)     recurring jobs and triggers: list, show, search, due (not `ddflow job`,
-                          which runs detached one-off commands)
+      schedule (jobs)     recurring jobs and triggers (alias `ddflow jobs`): list, show, search,
+                          due; `ddflow job run` is the detached one-off runner
       recall              'have we been here before?' — search decisions, lessons, research, bugs,
                           tasks and past prompts at once
       similar             'is this already filed?' -- the existing bugs, tasks, lessons and other
