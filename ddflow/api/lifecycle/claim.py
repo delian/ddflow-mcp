@@ -101,8 +101,12 @@ def _state_refusal(log, claimed, events, item: str, force: bool) -> O.Outcome | 
     return None
 
 
-def _reopen_stale_merge(log, claimed, item: str) -> dict[str, str]:
+def _reopen_stale_merge(log, claimed, item: str, tree_bound: bool = True) -> dict[str, str]:
     """A re-claim of an item that had already merged reopens that stale merge, or {}.
+
+    Only a claim that binds a tree is a rework (``tree_bound``): one that binds none
+    (`--no-worktree`, taken for bookkeeping) can produce no new commits for the item, so the merge
+    and its gates stand (B5ca5c279af: it cleared them and `complete` refused).
 
     `merged_sha` (and the landing pair) survive a merge; a re-claim that binds a tree for
     new work is a rework, and leaving the old merge standing made `gate run` answer "merged,
@@ -110,7 +114,7 @@ def _reopen_stale_merge(log, claimed, item: str) -> dict[str, str]:
     merge gate still showed [x] (B-rework-of-merged-item-keeps-stale-merge). The claim
     writes `item.reworked`, which clears those and the item's gates, so the rework re-merges.
     """
-    if claimed is None or not claimed.merged_sha:
+    if claimed is None or not claimed.merged_sha or not tree_bound:
         return {}
     log.append("item.reworked", item, {"sha": claimed.merged_sha})
     return {
@@ -371,7 +375,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
-    out.data.update(_reopen_stale_merge(log, claimed, item))
+    out.data.update(_reopen_stale_merge(log, claimed, item, wt is not None))
     out.data.update(_restarted_abandoned(events, claimed, item))
     # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
     # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
