@@ -363,7 +363,9 @@ def _read_paths(
     fan-out cap come back as ``cut`` entries (never silently dropped)."""
     if not on:
         return []
-    index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE)
+    local = Path(tree) / READS_CACHE.parts[0] / READS_CACHE.parts[1]
+    # the cache lives in the checkout's local layer, and is never the reason one is created
+    index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
     picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
     for test, why in picked.items():
         pick(test, why, RANK_READS)

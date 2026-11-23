@@ -151,6 +151,24 @@ def test_a_bare_top_directory_is_not_a_read_worth_selecting_by(tmp_path):
     assert not _hits(r, "ddflow/api/x.py") and not _hits(r, "tests/test_y.py")
 
 
+def test_an_annotated_root_a_from_os_import_path_join_and_a_root_file_are_read(tmp_path):
+    r = _reads(
+        tmp_path,
+        "from os import path\n"
+        "from pathlib import Path\n"
+        "ROOT: Path = Path(__file__).resolve().parents[1]\n"
+        "def test_a():\n"
+        '    (ROOT / "docs" / "annotated.md").read_text()\n'
+        '    path.join("from-os", "join.txt")\n'
+        '    (ROOT / "LICENSE").read_text()\n'
+        '    with (ROOT / "docs" / "opened.md").open() as f:\n'
+        "        f.read()\n",
+    )
+    for changed in ("docs/annotated.md", "from-os/join.txt", "LICENSE", "docs/opened.md"):
+        assert _hits(r, changed), changed
+    assert not _hits(r, "LICENSE/other") and not _hits(r, "ddflow/x.py")
+
+
 def test_unparsable_source_reads_nothing_instead_of_failing():
     assert TR.reads_of("def (:\n", "tests/test_bad.py") == TR.TestReads()
 
@@ -286,3 +304,29 @@ def test_the_real_selector_picks_the_three_incident_tests_for_a_docs_template_or
             idents={}, membership=[], phrases={},
         )  # fmt: skip
         assert not any(t.reason.startswith("reads ") for t in without.tests)
+
+
+def test_the_most_specific_read_is_the_one_a_change_meets(tmp_path):
+    r = _reads(
+        tmp_path,
+        "from pathlib import Path\n"
+        "ROOT = Path(__file__).resolve().parents[1]\n"
+        "def test_a():\n"
+        '    list((ROOT / "docs").glob("*"))\n'
+        '    (ROOT / "docs" / "guide").read_text()\n'
+        '    (ROOT / "docs" / "guide" / "a.md").read_text()\n',
+    )
+    assert TR.matches(r, "docs/guide/a.md") == "docs/guide/a.md"
+    assert TR.matches(r, "docs/guide/b.md") == "docs/guide"
+
+
+def test_selection_never_creates_the_local_layer_for_its_cache(tmp_path):
+    _write(tmp_path, "docs/guide/x.md", "x\n")
+    reader = _write(
+        tmp_path, "tests/test_reader.py", 'def test_a(run):\n    run("docs/guide/x.md")\n'
+    )
+    _select(tmp_path, ["docs/guide/x.md"], [reader], reads=True)
+    assert not (tmp_path / ".ddflow").exists()
+    (tmp_path / ".ddflow" / "local").mkdir(parents=True)
+    _select(tmp_path, ["docs/guide/x.md"], [reader], reads=True)
+    assert (tmp_path / TS.READS_CACHE).is_file()

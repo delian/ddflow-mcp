@@ -85,6 +85,9 @@ class _Names:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         self.assigns.setdefault(target.id, []).append(node.value)
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                if isinstance(node.target, ast.Name):
+                    self.assigns.setdefault(node.target.id, []).append(node.value)
             elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
                 found = _literal_strings(node.iter)
                 if found:
@@ -238,7 +241,7 @@ class _Eval:
             for arg in node.args:
                 out = self._join(out, arg)
             return out
-        if attr == "join" and isinstance(func.value, ast.Attribute) and func.value.attr == "path":
+        if attr == "join" and _is_os_path(func.value):
             return self._os_join(node.args)
         if attr in ("glob", "rglob") and node.args:
             return self._glob(func, node.args[0])
@@ -260,6 +263,13 @@ class _Eval:
                 prefix = "**/" if func.attr == "rglob" and not pat.startswith("**") else ""
                 out.append((base / (prefix + pat), "*" not in pat and got is None))
         return out
+
+
+def _is_os_path(node: ast.expr) -> bool:
+    """``os.path`` or a bare ``path`` (`from os import path`): what ``join`` is called on."""
+    return (isinstance(node, ast.Attribute) and node.attr == "path") or (
+        isinstance(node, ast.Name) and node.id == "path"
+    )
 
 
 def _docstrings(nodes: list[ast.AST]) -> set[int]:
@@ -323,10 +333,9 @@ def _expression_read(
         if any(c in text for c in _GLOB_CHARS):
             if not _too_wide(text):
                 patterns.append(text)
-        elif not (_is_dir_name(path) and (not partial or path.name == owner.parts[0])):
-            # a bare top directory exactly (`ddflow`) or the tests' own directory is a scanner's
-            # business (the guard tier), not a change's
-            found.append((text, partial))
+        elif not (partial and _is_dir_name(path) and path.name == owner.parts[0]):
+            # the tests' own directory read with a run-time tail is a scanner's business
+            found.append((text + "/" if partial else text, partial))  # `dir/`: read below it
     return found, patterns
 
 
@@ -372,15 +381,18 @@ def _too_wide(pattern: str) -> bool:
 
 
 def matches(reads: TestReads, changed: str) -> str | None:
-    """The path of ``reads`` that ``changed`` meets (the read itself, a directory above the
-    change, or a pattern), most specific first; None when the test does not read it."""
+    """The path of ``reads`` that ``changed`` meets, the most specific first: the read itself,
+    else the longest directory above the change, else a pattern; None when it does not read it.
+    A bare name (`ddflow`, `LICENSE`) is a root file or a scanned top directory: exact only."""
+    best = ""
     for path in (*reads.paths, *reads.literals):
-        if changed == path or changed.startswith(path.rstrip("/") + "/"):
+        if changed == path:
             return path
-    for pattern in reads.globs:
-        if globs.match(changed, pattern):
-            return pattern
-    return None
+        if "/" in path and changed.startswith(path.rstrip("/") + "/") and len(path) > len(best):
+            best = path
+    if best:
+        return best
+    return next((p for p in reads.globs if globs.match(changed, p)), None)
 
 
 # ---- the index, cached by the digest of each test's source ---------------------------------
