@@ -105,3 +105,19 @@ def test_a_gone_tree_whose_branch_holds_commits_is_not_released(repo):
     assert "worktree.removed" not in [e.kind for e in EventLog(repo).read_all()]
     code, text, _ = run_cli(repo, "recover")
     assert code == 0 and "T1" in text, text
+
+
+def test_the_harness_line_survives_findings_only_and_an_empty_list():
+    status = "\n".join(_warning_lines({"recoverable": [], "findings": [object()], "harness": 4}))
+    assert "1 loop finding(s)" in status and "4 harness worktree(s), not ddflow's" in status
+    assert "Nothing" not in status
+
+
+def test_recover_with_only_harness_trees_says_so(repo, monkeypatch):
+    run_cli(repo, "init")
+    harness_only = [_rec("H1", adopted=True, salvageable=False)]
+    monkeypatch.setattr(L, "sweep", lambda *a, **k: harness_only)
+    from ddflow.api import reporting as R
+
+    out = R.recover(repo)
+    assert out.exit == 2 and "1 harness worktree(s), not ddflow's" in out.reason

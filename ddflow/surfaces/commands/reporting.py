@@ -226,11 +226,11 @@ def _warning_lines(r) -> list[str]:
             + (f", {len(salv)} may contain unsaved work" if salv else "")
             + " — `ddflow recover`"
         )
-        if harness:
-            out.append(harness_line(harness))
     if findings:
         out.append("")
         out.append(f"⚠ {len(findings)} loop finding(s) — `ddflow loops`")
+    if harness:  # counted once, whatever else was found
+        out.append(harness_line(harness))
     return out
 
 

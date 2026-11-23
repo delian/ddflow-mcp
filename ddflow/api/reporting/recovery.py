@@ -22,7 +22,7 @@ from ...services import mergequeue as MQ
 from ...services import recovery as SR
 from ...services.cleanup.dispose import record_item_removed
 from ...services.gates import running as RUN
-from ...views.markdown import needs_salvage, split_harness
+from ...views.markdown import harness_line, needs_salvage, split_harness
 from .._base import _load
 
 
@@ -72,8 +72,9 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
     }
     if not found:
+        said = "Nothing to recover — no expired leases, no orphan worktrees."
         return O.nothing(
-            "recover", "Nothing to recover — no expired leases, no orphan worktrees.", **data
+            "recover", said + (f" ({harness_line(harness)})" if harness else ""), **data
         )
     return O.ok("recover", **data)
 

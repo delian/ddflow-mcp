@@ -296,7 +296,9 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "stranded": [x["text"] for x in stranded],
         "health": [*wait_findings(cycles, cfg, alarms), *health],
         "main": main.lines(cfg),
-        "recoverable": split_harness(rec)[0],  # the harness's own clean trees: one line
+        "recoverable": split_harness(rec)[
+            0
+        ],  # every entry but the harness's clean trees (counted below)
         "harness": split_harness(rec)[1],
         "findings": findings,
         "hours": hours,
