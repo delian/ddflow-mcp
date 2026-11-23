@@ -1,6 +1,6 @@
 # ddflow
 
-<!-- ddflow:begin rules/work-queue ddflow=0.2.13 fmt=1 sha=5184a628ed0f -->
+<!-- ddflow:begin rules/work-queue ddflow=0.2.13 fmt=1 sha=737a3f9cf5a4 -->
 ## Work queue — ddflow
 
 Work here is a queue of **phases** containing **tasks**, with declared dependencies
@@ -31,7 +31,8 @@ and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `
 - Prefer a reviewer from another model family; a different model of the same family is accepted (unless pinned to `family`), recorded as tier `model`. The author's own model never counts.
 - A bug is not closed without a regression test that fails against the unfixed code.
 
-**After a restart:** follow `RESUME LANES` if the brief shows it; never touch `PEER_LIVE`.
+**After a restart:** if the brief shows `RESUME LANES`, ask once, resume under the SAME
+identity, heartbeat first; never touch `PEER_LIVE`.
 
 **Record as you go:** the operator's words verbatim (`ddflow session prompt`), a
 decision when it is settled (`ddflow decision add --globs ...`), a bug before you fix
@@ -39,9 +40,8 @@ it, a lesson after any surprise.
 
 **Before anything non-trivial:** `ddflow recall "<what you are about to do>"`.
 
-**Companion tools** — `ddflow companions` lists those the gates expect (`roborev`,
-`codeguide-mcp`, `context7`, a memory server). Install a missing one only if agreed,
-else record that gate `unavailable`.
+**Companion tools:** `ddflow companions` lists what the gates expect. Install a
+missing one only if agreed, else record the gate `unavailable`.
 
 **Exit codes:** `0` fine · `1` failure · `2` could not run / nothing to do · `3`
 refused. Never treat `2` as `0`.
