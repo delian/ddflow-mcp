@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/parking.py:MAX_LISTED" = "a display bound, not a tunable: the most commits and paths one park record or brief names, the rest said as a count (r-bounded-everything); a record that keeps its own count is not cut by a smaller value"

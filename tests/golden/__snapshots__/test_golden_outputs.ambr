@@ -3145,6 +3145,27 @@
           `chains`, the earliest first (a chain's `after` edges only name earlier
           chains, so the cut list stays consistent); `chains_total` says how many
           there are. 0 returns every chain.
+      lanes.park = True   [default]
+          Park instead of drop (DX-park-record): a lane whose lease ends with a
+          worktree behind it (a break for a waiter, an expiry, a forced release,
+          `lanes park`) records `lane.parked` with the reason and what restores it,
+          and keeps its work. false records nothing: the lease still keeps the
+          worktree, but nothing says when to restore it.
+      lanes.auto_resume = 'advise'   [default]
+          What happens when a parked lane's restore condition is met: 'advise'
+          (default) lists it RESUME-READY, first in `ddflow lanes parked`, with its
+          derived brief, for the master session to hand to a lane; 'off' only lists
+          it. Launching a lane from the worktree belongs to the dispatcher (DX-
+          dispatch-supervise), which adds 'act'. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'off', the
+          strictest (parked lanes are only listed, never advised for resume); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      lanes.park_report_s = 86400   [default]
+          A parked lane still open after this many seconds is reported to the operator
+          (`ddflow lanes parked` flags it OVERDUE) instead of silently waiting. 0
+          never reports.
       lease.ttl_s = 1800   [default]
           Seconds a lease stays valid without a heartbeat. After this it is EXPIRED
           and reclaimable. Longer = fewer false expiries when an agent is deep in a

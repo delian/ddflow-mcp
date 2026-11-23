@@ -251,8 +251,7 @@ COMMANDS: tuple[Command, ...] = (
         description="What may be started RIGHT NOW, and why the rest may not. Independent "
         "ready items can run in parallel worktrees. ready=[] is a result, not an error: "
         "it never means 'pick something anyway'. With `--phase`, ready upstream "
-        "blocking-dependencies are included by default (labelled); `--phase-only` "
-        "restores the in-phase-only slice.",
+        "blocking-dependencies come too, labelled; `--phase-only` hides them.",
         call=_next,
         payload="",
         cli=CliPolicy(notes=_next_notes, human=_next_text),
@@ -335,8 +334,8 @@ COMMANDS: tuple[Command, ...] = (
             "START HERE every session. Returns a budgeted pack: work recoverable after "
             "a crash, the current item, what is ready to start now, why everything else "
             "is blocked, and the past lessons ranked as relevant to this task. Use this "
-            "INSTEAD of reading the project's lesson or rule files: the same information, "
-            "ranked for the task at hand, at a fraction of the tokens."
+            "INSTEAD of reading the project's lesson or rule files: same information, "
+            "ranked for the task, far fewer tokens."
         ),
         kind="brief",
         prose=True,
