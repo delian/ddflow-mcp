@@ -84,7 +84,7 @@ def _detail(cp: subprocess.CompletedProcess) -> str:
     parts = []
     try:
         message = json.loads(cp.stdout)["error"]["message"]
-        parts.append(f"error: {message}")
+        parts.append(f"error: {_tail(str(message))}")
     except (ValueError, KeyError, TypeError):
         parts.append(_tail(cp.stdout or ""))
     parts.append(_tail(cp.stderr or ""))

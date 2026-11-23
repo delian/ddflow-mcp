@@ -43,13 +43,16 @@ def _stub_npx(tmp_path: Path, tools: list[str], *, fail_call: bool = False) -> s
 
     Like the real inspector (2.15.0) it starts the server with ONLY the environment given as
     `-e KEY=VALUE` after the target, not the caller's: a server that needs DDFLOW_MCP_REPO
-    says so on stderr and the connection closes (bug B55637c8fbc)."""
+    says so on stderr and the connection closes (bug B55637c8fbc). The server needs all four of
+    DDFLOW_MCP_REPO, DDFLOW_MCP_PYTHON, PYTHONPATH and DDFLOW_AGENT."""
     body = f"""#!{sys.executable}
 import json, sys
 a = sys.argv[1:]
 given = {{p.split("=", 1)[0] for i, p in enumerate(a) if i and a[i - 1] == "-e"}}
-if "DDFLOW_MCP_REPO" not in given:
-    print("serve: 4: DDFLOW_MCP_REPO: set DDFLOW_MCP_REPO", file=sys.stderr)
+need = ("DDFLOW_MCP_REPO", "DDFLOW_MCP_PYTHON", "PYTHONPATH", "DDFLOW_AGENT")
+missing = [k for k in need if k not in given]
+if missing:
+    print("serve: 4: " + missing[0] + ": set " + missing[0], file=sys.stderr)
     print(json.dumps({{"error": {{"code": "error", "message": "Connection closed"}}}}))
     sys.exit(1)
 m = a[a.index("--method") + 1] if "--method" in a else ""
@@ -175,3 +178,11 @@ def test_the_server_stderr_is_recorded_beside_the_inspectors(tmp_path):
     bad.chmod(0o755)
     env = {**os.environ, "DDFLOW_MCP_REPO": str(tmp_path), "DDFLOW_MCP_PYTHON": str(bad)}
     assert "boom on start" in mod._server_stderr(env)
+
+
+def test_a_huge_inspector_error_message_is_bounded_in_the_failed_row(tmp_path):
+    mod = _script_module()
+    cp = subprocess.CompletedProcess(
+        [], 1, stdout=json.dumps({"error": {"message": "x" * 100_000}}), stderr="y" * 100_000
+    )
+    assert len(mod._detail(cp)) < 3 * mod.DETAIL_CHARS
