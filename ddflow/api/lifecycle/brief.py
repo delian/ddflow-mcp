@@ -46,6 +46,7 @@ from .. import resume_lanes as RL
 from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
+from . import brief_drift as BD
 from .heartbeat import _waiters
 from .planning import plan_for
 from .ready import DEFAULT_CHECK_RECOVERY, _unknown_phase
@@ -581,6 +582,9 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    # What this agent may have wrong about the code, right under main's state: the base moved
+    # under the item's tree, and the task text itself is older than the files it describes.
+    text = BD.block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
     text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(

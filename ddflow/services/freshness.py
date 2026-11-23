@@ -152,6 +152,12 @@ def measure(
     )  # fmt: skip
 
 
+def _named(items: Sequence[str]) -> str:
+    """The first ``NAMED`` of ``items`` joined, and how many more there are."""
+    more = f" +{len(items) - NAMED}" if len(items) > NAMED else ""
+    return ", ".join(items[:NAMED]) + more
+
+
 def text_of(f: Freshness, *, warn: int, block: int) -> tuple[str, str]:
     """``(level, text)``: level is "block", "warn" or "" (silent). The text names what moved and
     how to settle the task."""
@@ -171,11 +177,11 @@ def text_of(f: Freshness, *, warn: int, block: int) -> tuple[str, str]:
         + (f" ({shown})" if shown else "")
     ]
     if f.decisions:
-        parts.append(f"decisions changed: {', '.join(f.decisions)}")
+        parts.append(f"decisions changed: {_named(f.decisions)}")
     if f.moved:
-        parts.append("moved or deleted: " + ", ".join(f"{a} -> {b}" for a, b in f.moved))
+        parts.append("moved or deleted: " + _named([f"{a} -> {b}" for a, b in f.moved]))
     if f.finished:
-        parts.append(f"finished since it was written: {', '.join(f.finished)}")
+        parts.append(f"finished since it was written: {_named(f.finished)}")
     since = {"filed": "filed", "stamp": "stamped"}.get(f.how, "last reviewed")
     head = f"{f.item} has DRIFTED since it was {since}: "
     fix = (
