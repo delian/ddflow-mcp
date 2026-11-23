@@ -311,3 +311,52 @@ def test_a_broken_client_stream_is_dropped_quietly_and_the_lane_goes_on(tmp_path
     rig.step(3)
     assert rig.sup.clients == {} and rig.session.poll() is None
     assert rig.sup.out_bytes == len(b"still running")
+
+
+def test_the_supervisor_package_imports_no_operating_system_module():
+    """r-hexagonal-clean-architecture: ptysup reaches the OS only through ports (adapters.pty,
+    adapters.duplex, adapters.poller, adapters.proc, adapters.clock, adapters.fsio), so none of the
+    modules below may be imported by a module of the package."""
+    import ast
+
+    banned = {"os", "socket", "termios", "tty", "selectors", "select", "fcntl", "pty", "subprocess"}
+    root = Path(__file__).resolve().parents[1] / "ddflow" / "services" / "ptysup"
+    found = []
+    for path in sorted(root.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            names = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom) and not node.level
+                else []
+            )
+            found += [f"{path.name}: {n}" for n in names if n.split(".")[0] in banned]
+    assert not found, found
+
+
+def test_a_backend_is_swapped_by_passing_ports_not_by_editing_the_supervisor(tmp_path):
+    """The daemon takes its ports as an argument: a fake pty, endpoint, poller and detach run a whole
+    lane with no real descriptor (the wiring module only chooses the defaults)."""
+    import os
+
+    from ddflow.adapters.fakes.pty import FakeDetach
+    from ddflow.services.ptysup import daemon as DM
+    from ddflow.services.ptysup import wiring
+
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    work = repo / ".ddflow" / "local" / "work" / "lane-x"
+    folder = SP.ensure_folder(work)
+    assert not isinstance(folder, str)
+    SP.write_spec(work, SP.Spec(lane="lane-x", repo=str(repo), argv=["echo-child"]))
+    pty = FakePty(script=lambda s: (s.emit(b"hello\r\n"), s.finish(0)))
+    detach = FakeDetach()
+    clock = FakeClock()
+    ports = wiring.Ports(pty, FakeEndpoint(), FakePoller(clock), detach, clock)
+    os.environ.pop("DDFLOW_AGENT", None)
+    code = DM.serve(folder / SP.SPEC, daemonize=False, ports=ports)
+    assert code == 0 and len(pty.sessions) == 1
+    state = SP.read_state(work)
+    assert state is not None and state["status"] == "exited" and state["exit_code"] == 0
+    assert ("handle_stop",) in detach.calls  # the stop handlers went through the port

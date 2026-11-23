@@ -198,6 +198,7 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
         session=session,
         listener=listener,
         poller=ports.poller,
+        clock=ports.clock,
         io=io,
         on_state=lambda s: _state(s, spec, work, io_note=note),
     )

@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # table as they gain a declared home. A NEW importer outside a home grows a set and fails.
 BASELINE: dict[str, tuple[str, ...]] = {
     "http": (
-        "ddflow.adapters.pty",  # local Unix-domain sockets only, no network (RS-pty-supervisor, D-pty-adapter-socket-home-2026-11-23)
+        "ddflow.adapters.duplex",  # local Unix-domain sockets only, no network (RS-pty-supervisor, re-pointed by RS-pty-ports, D-pty-adapter-socket-home-2026-11-23)
         "ddflow.infra.hostinfo",
         "ddflow.infra.release_index",
         "ddflow.services.docscheck",
@@ -132,6 +132,7 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.adapters.notify",
         "ddflow.adapters.proc",
         "ddflow.adapters.proc_server",
+        "ddflow.adapters.duplex",  # the Endpoint port's Unix adapter: os.open of a directory fd, umask, getuid (RS-pty-ports)
         "ddflow.adapters.pty",  # the pty supervisor's primitives: os.openpty, login_tty, fork (RS-pty-supervisor)
         "ddflow.adapters.resources",
         "ddflow.api._base",

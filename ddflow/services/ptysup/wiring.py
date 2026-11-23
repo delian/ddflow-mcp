@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.clock import Clock
 from ...adapters.duplex import ENDPOINTS, Endpoint
 from ...adapters.poller import OsPoller, Poller
 from ...adapters.pty import Detach, OsDetach, OsPty, OsTerminal, Pty, Terminal
@@ -47,6 +49,7 @@ class Ports:
     endpoint: Endpoint
     poller: Poller
     detach: Detach
+    clock: Clock = CLOCK
 
 
 def defaults() -> Ports:
