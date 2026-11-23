@@ -130,14 +130,23 @@ class MainState:
             out[f"{key}_more"] = len(ids) - len(shown)
         return out
 
-    def compact(self) -> dict[str, Any]:
-        """The few fields status carries: the state and what names the red (the shas and the ids
-        are `ddflow main`: a sha in status would change with every commit of a pinned fixture)."""
-        return {
+    def compact(self, cfg: Any = None) -> dict[str, Any]:
+        """The fields status carries (also over MCP, where `ddflow main` has no tool of its own):
+        the state, what names the red and, while red, the new failing ids (bounded as `as_dict`).
+        The shas stay out: a sha in status would change with every commit of a pinned fixture."""
+        out: dict[str, Any] = {
             "state": self.state,
-            "evidence": self.evidence, "new_count": len(self.new), "owner": self.owner,
-            "bugs": list(self.bugs), "fix_tasks": list(self.fix_tasks), "line": self.line(),
-        }  # fmt: skip
+            "evidence": self.evidence,
+            "new_count": len(self.new),
+            "owner": self.owner,
+            "bugs": list(self.bugs),
+            "fix_tasks": list(self.fix_tasks),
+            "line": self.line(),
+        }
+        if self.red:
+            wire = self.as_dict(cfg)
+            out.update(new=wire["new"], new_more=wire["new_more"])
+        return out
 
     def lines(self, cfg: Any = None, *, full: bool = False) -> list[str]:
         d = self.as_dict(cfg, full=full)

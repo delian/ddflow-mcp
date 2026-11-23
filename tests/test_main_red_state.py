@@ -326,7 +326,8 @@ def test_status_brief_and_digest_show_a_red_main(repo: Path) -> None:
         _code, out, _err = run_cli(repo, verb)
         assert "main is red" in out.lower(), verb
     status = json.loads(run_cli(repo, "status", "--json")[1])
-    assert status["main"]["state"] == "red"
+    assert status["main"]["state"] == "red" and status["main"]["new"] == ["t::b"]
+    assert "head" not in status["main"]  # a sha would change the pinned status fixture each run
 
 
 def test_merge_of_an_unrelated_item_is_held_while_main_is_red(repo: Path) -> None:

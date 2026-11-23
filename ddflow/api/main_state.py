@@ -60,7 +60,7 @@ def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
 
 def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
     """`ddflow main [--file] [--full]`: exit 0 green, 1 red, 2 unknown (never read as 0)."""
-    filed = file_red(repo, agent=agent) if args.get("run") else {"bugs": [], "fix_tasks": {}}
+    filed = file_red(repo, agent=agent) if args.get("file") else {"bugs": [], "fix_tasks": {}}
     _log, cfg, st = _load(repo, agent)
     state = MW.current(repo, cfg, st)
     data = {**state.as_dict(cfg, full=bool(args.get("full"))), "filed": filed["bugs"]}
