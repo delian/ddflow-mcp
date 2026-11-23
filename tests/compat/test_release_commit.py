@@ -63,6 +63,10 @@ def commit(repo: Path, subject: str, version: str, *, extra: str = "", date: str
     return git(repo, "rev-parse", "HEAD")
 
 
+def merge(repo: Path, branch: str) -> None:
+    git(repo, "merge", "-q", "--no-ff", "-X", "ours", "-m", f"merge {branch}", branch)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     git(tmp_path, "init", "-q", "-b", "main")
@@ -77,6 +81,7 @@ def two_release_commits(repo: Path) -> tuple[str, str]:
     git(repo, "commit", "-q", "--allow-empty", "-m", "a different parent")
     second = commit(repo, "release 0.1.3", "0.1.3")
     git(repo, "checkout", "-q", "main")
+    merge(repo, "other")  # both end up in main's history, as the real pair did
     return first, second
 
 
@@ -107,6 +112,7 @@ def test_release_commits_with_different_trees_are_still_ambiguous(repo: Path) ->
     git(repo, "checkout", "-q", "-b", "other", base)
     commit(repo, "release 0.1.3", "0.1.3", extra="two")
     git(repo, "checkout", "-q", "main")
+    merge(repo, "other")
     with pytest.raises(SystemExit, match="more than one commit"):
         MATRIX.release_commit("0.1.3", root=repo)
 
@@ -125,3 +131,22 @@ def test_a_tag_wins_and_an_unreleased_version_is_none(repo: Path) -> None:
     git(repo, "tag", "v0.1.3", one)
     assert MATRIX.release_commit("0.1.3", root=repo) == one
     assert MATRIX.release_commit("9.9.9", root=repo) is None
+
+
+def test_a_release_commit_off_the_checked_out_history_never_beats_the_mainline_one(
+    repo: Path,
+) -> None:
+    base = commit(repo, "base", "0.1.2")
+    git(repo, "checkout", "-q", "-b", "stale", base)
+    commit(repo, "release 0.1.3", "0.1.3", date="2026-09-30T08:00:00+00:00")  # older
+    git(repo, "checkout", "-q", "main")
+    mainline = commit(repo, "release 0.1.3", "0.1.3", date="2026-09-30T20:00:00+00:00")
+    assert MATRIX.release_commit("0.1.3", root=repo) == mainline
+
+
+def test_a_release_commit_only_on_another_ref_is_still_found(repo: Path) -> None:
+    base = commit(repo, "base", "0.1.2")
+    git(repo, "checkout", "-q", "-b", "elsewhere", base)
+    other = commit(repo, "release 0.1.3", "0.1.3")
+    git(repo, "checkout", "-q", "main")
+    assert MATRIX.release_commit("0.1.3", root=repo) == other
