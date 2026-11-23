@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from ...views.markdown import may_hold_work
+from ...views.markdown import harness_quiet, may_hold_work
 
 
 def _recovery_findings(recs: list) -> tuple[list[str], list[str]]:
@@ -18,7 +18,7 @@ def _recovery_findings(recs: list) -> tuple[list[str], list[str]]:
     notes: list[str] = []
     quiet: list[tuple[str, str]] = []
     for r in recs:
-        if r.kind == "orphan_worktree" and r.adopted and not may_hold_work(r):
+        if harness_quiet(r):
             quiet.append((r.item, os.path.normpath(r.worktree)))
             continue
         # A tree holding work or one git could not measure; a RUNNING item nobody holds

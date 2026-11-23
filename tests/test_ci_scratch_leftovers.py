@@ -129,11 +129,26 @@ def test_an_owner_this_proc_cannot_see_is_unknown_not_dead(repo, monkeypatch):
 
     real = CU.Path
 
-    class Hidden(real):
+    class Hidden:
+        """A stand-in for `Path`, not a subclass: CPython 3.11 refuses to subclass
+        `pathlib.Path` directly (no `_flavour`), and 3.12+ changed the machinery again."""
+
+        def __init__(self, *parts):
+            self._real = real(*parts)
+
+        def __str__(self):
+            return str(self._real)
+
+        def __fspath__(self):
+            return str(self._real)
+
         def read_text(self, *args, **kw):
             if str(self) == f"/proc/{os.getpid()}/stat":
                 raise PermissionError(13, "Permission denied")
-            return super().read_text(*args, **kw)
+            return self._real.read_text(*args, **kw)
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
 
     monkeypatch.setattr(CU, "Path", Hidden)
     run_cli(repo, "init")

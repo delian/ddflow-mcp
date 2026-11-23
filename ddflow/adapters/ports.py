@@ -24,21 +24,30 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import weakref
 from types import ModuleType
 from typing import TypeVar
 
 _T = TypeVar("_T")
 
-#: The attribute `@port` sets; discovery reads it, so no list of ports exists anywhere.
-MARK = "__ddflow_port__"
+#: The classes `@port` marked. Kept OUTSIDE the class: CPython 3.11 counts every name in a
+#: Protocol's `__dict__` (bar a short list) as a protocol member, so an attribute set on the
+#: port made `isinstance(adapter, Port)` False and `issubclass` raise there (bug B76bbce9703);
+#: 3.12+ ignores it. Weak, so a port a test builds and drops is not kept alive.
+_MARKED: weakref.WeakSet[type] = weakref.WeakSet()
 #: Modules of a package that are plumbing, not families.
 PLUMBING = frozenset({"ports", "registry", "fakes"})
 
 
 def port(cls: _T) -> _T:
     """Mark a `Protocol` class as an adapter port. Changes nothing else about it."""
-    setattr(cls, MARK, True)
+    _MARKED.add(cls)  # type: ignore[arg-type]
     return cls
+
+
+def marked() -> frozenset[type]:
+    """Every class `@port` marked so far (a snapshot)."""
+    return frozenset(_MARKED)
 
 
 def module_names(package: ModuleType, skip: frozenset[str] = PLUMBING) -> list[str]:
@@ -53,11 +62,7 @@ def discover(package: ModuleType, skip: frozenset[str] = PLUMBING) -> dict[str, 
     for name in module_names(package, skip):
         module = importlib.import_module(f"{package.__name__}.{name}")
         for _, cls in sorted(vars(module).items()):
-            if (
-                isinstance(cls, type)
-                and cls.__dict__.get(MARK)
-                and cls.__module__ == module.__name__
-            ):
+            if isinstance(cls, type) and cls in _MARKED and cls.__module__ == module.__name__:
                 if found.get(cls.__name__) is cls:
                     continue  # an alias of a port already seen
                 if cls.__name__ in found:

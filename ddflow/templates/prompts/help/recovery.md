@@ -5,6 +5,14 @@
     ddflow rebuild      re-derive the search index from the log
     ddflow replay       reconstruct the project's decisions from the log alone
 
+## Noise and leftovers
+
+The agent harness's own clean, merged worktrees are counted on ONE line by `recover` and `status`
+(`N harness worktree(s), not ddflow's`) and never touched; the two counts agree. `ddflow recover
+--apply` also releases an open item whose worktree is gone and whose branch holds nothing, so it stops
+being listed. Ask your agent: "clear the stale recover entries" (it runs `ddflow recover --apply`).
+More: docs/ddflow/recover-cleanup.md.
+
 ## A crashed agent
 
 Its lease expires; its worktree is still on disk with its work in it. `ddflow recover`

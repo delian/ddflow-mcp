@@ -171,6 +171,24 @@ def may_hold_work(r) -> bool:
     return recovery_band(r) is not None
 
 
+def harness_quiet(r) -> bool:
+    """A recovery entry that is the agent harness's OWN tree (adopted, not ddflow's), clean and
+    fully merged: nothing to salvage and not ddflow's to touch, so it is counted on one line and
+    never listed as a problem (RC-recover-cleanup)."""
+    return r.kind == "orphan_worktree" and bool(r.adopted) and not may_hold_work(r)
+
+
+def split_harness(rows) -> tuple[list, int]:
+    """``(the entries a person may need to act on, how many harness trees were folded away)``."""
+    own = [r for r in rows if not harness_quiet(r)]
+    return own, len(rows) - len(own)
+
+
+def harness_line(n: int) -> str:
+    """The one line that stands for ``n`` harness worktrees (``recover``, ``status``)."""
+    return f"{n} harness worktree(s), not ddflow's: left to the harness"
+
+
 def needs_salvage(r) -> bool:
     """A recovery entry a person must look at before ddflow may act on it: uncommitted
     (dirty) files, a tree that could not be measured, or a RUNNING item nobody holds.

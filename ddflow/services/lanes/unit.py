@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from ...config_sections.lanes import JOB_UNIT_MODES
 from ..ci import suite_scope as _scope
-from ..ci.suite_scope import SYSTEMD_RUN, systemd_available
+from ..ci.suite_scope import NO_EXPAND, SYSTEMD_RUN, systemd_available
 
 #: Every job scope's name starts so; `systemctl --user list-units 'ddflow-job-*'` finds them.
 PREFIX = "ddflow-job-"
@@ -92,6 +92,7 @@ def plan(cfg, *, owner: str, item: str, resume: str = "") -> UnitPlan:
                 "--scope",
                 "--quiet",
                 "--collect",
+                NO_EXPAND,
                 f"--unit={name}",
                 f"--description=ddflow job {_clean(item)[:60]}",
                 "--",

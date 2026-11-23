@@ -22,7 +22,7 @@ from ...services import waiting as WG
 from ...services.approvals import view as V
 from ...services.cleanup import removed_with_live_lease
 from ...services.leaseclock import localize
-from ...views.markdown import may_hold_work
+from ...views.markdown import may_hold_work, split_harness
 from .. import resume_lanes as RL
 from .._base import _load, events_of
 from ..lifecycle.planning import plan_for
@@ -296,7 +296,10 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "stranded": [x["text"] for x in stranded],
         "health": [*wait_findings(cycles, cfg, alarms), *health],
         "main": main.lines(cfg),
-        "recoverable": rec,
+        "recoverable": split_harness(rec)[
+            0
+        ],  # every entry but the harness's clean trees (counted below)
+        "harness": split_harness(rec)[1],
         "findings": findings,
         "hours": hours,
         "tasks": len(tasks),
