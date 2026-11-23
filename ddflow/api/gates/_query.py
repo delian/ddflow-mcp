@@ -25,6 +25,7 @@ from ...services.gates import running as RUN
 from ...services.gates.testcmd import coverage_of
 from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
+from ...services.review import checklist as CK
 from ...views.markdown import new_reports_line
 from .._base import _load, missing_item_hint
 from ..lifecycle.claim import _new_report_count
@@ -185,7 +186,10 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             lines.append(
                 "\n"
                 + P.render(
-                    P.resolve("gate_instruction", repo, P.overrides_from(cfg)), gate=gd, item=item
+                    P.resolve("gate_instruction", repo, P.overrides_from(cfg)),
+                    gate=gd,
+                    item=item,
+                    checklist=CK.text(repo, P.overrides_from(cfg)) if gd.review_checklist else "",
                 )
             )
         except P.TemplateError as exc:

@@ -1,6 +1,9 @@
 **{{ gate.title }}** — {{ gate.description }}
 
 {{ gate.prompt }}
+{% if gate.review_checklist and checklist %}
+{{ checklist }}
+{% endif %}
 
 {% if gate.human %}
 This one is **not yours to record**. It is a human-approval gate: the operator decides

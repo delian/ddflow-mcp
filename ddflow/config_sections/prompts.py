@@ -27,6 +27,10 @@ class PromptsConfig:
         "",
         doc="Path to the per-chunk review message template. Variables: intent, context, diff, fence (the backtick fence that safely holds the diff), chunk_index, chunk_total, manifest (every changed file of the whole change with +/- counts and a one-line summary, the new files and the files left out of review; empty when [review].manifest_max_files is 0), manifest_fence (the fence that safely holds the manifest), chunk_files (the files this part holds).",
     )
+    review_checklist: str = knob(
+        "",
+        doc="Path to the architecture checklist (project rule r-hexagonal-clean-architecture) rendered into the reviewer's system prompt and into the instruction of the critic, rubber_duck and standards gates: the imports, clock and environment reads, new ports and task bodies a reviewer checks for. An empty file removes it. `ddflow prompts eject review_checklist` writes an editable copy into .ddflow/prompts/.",
+    )
     gate_instruction: str = knob(
         "",
         doc="Path to the template rendered when an agent asks what a gate requires. Variables: gate, item.",
