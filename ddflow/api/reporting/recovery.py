@@ -49,6 +49,35 @@ def _release_gone(log, rows) -> list[str]:
     return released
 
 
+def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
+    """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
+    of stale entries) as one list."""
+    log, cfg, _ = _load(repo, agent)
+    swept = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
+    # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
+    found, harness = split_harness(swept)
+    released = _release_gone(log, swept) if apply else []
+    # Every entry a person must look at before ddflow acts: a tree git could not
+    # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
+    # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
+    # auto-released/resumed, never parked (B4e7c440b3d).
+    salvageable = [r for r in found if needs_salvage(r)]
+    data: dict[str, Any] = {
+        "found": [absolutise(repo, plain(r)) for r in found],
+        "count": len(found),
+        "salvageable": len(salvageable),
+        "applied": apply,
+        "harness": harness,
+        "released": released,
+        "_render": {"found": found, "salvageable": salvageable, "harness": harness},
+    }
+    if not found:
+        return O.nothing(
+            "recover", "Nothing to recover — no expired leases, no orphan worktrees.", **data
+        )
+    return O.ok("recover", **data)
+
+
 def recover(
     repo: Path,
     *,
@@ -74,30 +103,7 @@ def recover(
         "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
     )
     if not (all or plan):
-        log, cfg, _ = _load(repo, agent)
-        swept = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
-        # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
-        found, harness = split_harness(swept)
-        released = _release_gone(log, swept) if apply else []
-        # Every entry a person must look at before ddflow acts: a tree git could not
-        # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
-        # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
-        # auto-released/resumed, never parked (B4e7c440b3d).
-        salvageable = [r for r in found if needs_salvage(r)]
-        data: dict[str, Any] = {
-            "found": [absolutise(repo, plain(r)) for r in found],
-            "count": len(found),
-            "salvageable": len(salvageable),
-            "applied": apply,
-            "harness": harness,
-            "released": released,
-            "_render": {"found": found, "salvageable": salvageable, "harness": harness},
-        }
-        if not found:
-            return O.nothing(
-                "recover", "Nothing to recover — no expired leases, no orphan worktrees.", **data
-            )
-        return O.ok("recover", **data)
+        return _sweep_view(repo, item, apply, agent)
 
     log, cfg, st = _load(repo, agent)
     recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]
