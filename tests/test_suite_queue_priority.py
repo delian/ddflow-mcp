@@ -286,3 +286,24 @@ def test_a_block_can_queue_its_holds_as_a_class(tmp_path: Path):
     assert not t.is_alive()  # the queued hold ran to its end and released
     assert got == ["agent-y"]  # the queued hold really ran
     assert note.get("class") == "integrator"
+
+
+def test_a_new_ticket_is_never_visible_before_its_note_is_written(tmp_path: Path, monkeypatch):
+    """The ticket file exists the instant its flock is taken, and its note was written after:
+    a scan in between read an empty note (the class lost; the flake of the test above on a
+    loaded runner). The note goes in BEFORE the ticket has the name a scan globs."""
+    q = tmp_path / "queue"
+    seen: list[list[str]] = []
+    real = SQ.write_note
+
+    def spy(path, *args):
+        seen.append([p.name for p in q.glob("*.ticket")])
+        real(path, *args)
+        seen.append(["read:" + str(SQ.read_note(path).get("class"))])
+
+    monkeypatch.setattr(SQ, "write_note", spy)
+    with SL.suite_class("integrator"):
+        with SL.hold(cfg(), "agent-x", tmp_path, say=lambda _t: None):
+            pass
+    assert seen[0] == [], f"a ticket was public before its note: {seen[0]}"
+    assert seen[1] == ["read:integrator"]
