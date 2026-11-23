@@ -359,6 +359,8 @@ ddflow export <doc> [filters]   print one (--since --phase --status --limit --ma
 ddflow export <doc> --diff|--check|--update|--out P   compare or write (--force, --yes)
 ddflow export --all --check     act on the selected documents ([export].documents)
 ddflow cadence [--ran NAME]     which periodic passes are due  (2 = none)
+ddflow schedule list|show|search|due   recurring jobs (alias `jobs`; `due` = the passes due now, 2 = none)
+ddflow schedule trigger list|show|evaluate [--dry-run]   event triggers: evaluate files their items
 ddflow config --explain         every knob, its value, its source and its docs
 ddflow config --append-toml ..  add config without a shell editor (validated first; --local: not committed)
 ddflow reviewers detect|list|test   find and check cross-family review endpoints

@@ -67,13 +67,16 @@ def act4_close_the_phase(sc, alpha, repo):
     for gate, ev in (
         ("research", "phase-level: the double-entry invariant is one rule, in one place"),
         ("tasks", "all member tasks done"),
-        ("unit_tests", "full suite green across the phase"),
+        ("unit_tests", "run"),
         ("bug_hunt", "swept the phase: 1 found (B1), 1 fixed with a regression test"),
         ("dedupe", "no duplicated balance logic across money/entry/validate"),
         ("live_test", live.stdout.strip()),
         ("corrections", "B1's fix applied and merged"),
         ("merge", "all task branches landed"),
     ):
+        if ev == "run":  # a command gate: ddflow runs the suite across the merged phase
+            alpha.tool("ddflow_gate_run", id="P1", gate=gate)
+            continue
         alpha.tool("ddflow_gate_record", id="P1", gate=gate, outcome="passed", evidence=ev)
     text, code = alpha.tool(
         "ddflow_gate_skip",

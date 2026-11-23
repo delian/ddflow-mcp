@@ -54,6 +54,8 @@ one now; `ddflow next --ignore-cap` offers them as ready for the call. Merged it
 still need `ddflow complete` are their own list (JSON `needs_complete`), and
 dependency-blocked items are a count unless `--blocked`.
 
+Re-claiming an item that already merged (and is not yet completed) with a worktree is a rework: its merge and gates clear and it re-merges. `ddflow claim <id> --no-worktree` binds no tree, so the merge and the recorded gates stand.
+
 `ddflow claim <id>` takes a lease and creates a git worktree for it. Leases expire, so
 a crashed agent's work is reclaimable; `ddflow heartbeat <id>` renews one during long
 work. `ddflow release <id>` gives it up without completing.

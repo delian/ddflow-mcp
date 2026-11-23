@@ -31,6 +31,7 @@ from . import (
     reporting,
     review,
     rules,
+    schedule,
     workflow,
 )
 
@@ -44,6 +45,7 @@ REGISTER_ORDER = (
     lifecycle.register,
     flow.register,
     jobs.register,
+    schedule.register,
     knowledge.register,
     rules.register,
     records.register,

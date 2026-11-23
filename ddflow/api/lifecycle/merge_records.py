@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`; `merge` imports these names."""
 
 from __future__ import annotations
 
+from ...core.bookkeeping import is_log_layer
 from ...infra import worktree as W
 from ...services import changes as CH
 from ...services import drift as DR
@@ -56,6 +57,10 @@ def _record_reconciled(
             {"files": [], "base": landed_before, "main": landed_after, "unknown": True},
         )
         return
+    # ddflow's own log layer is union-merged and covered by no test: a landing always
+    # appends to its shard and adds blobs, so counting them demanded a reconciled run for
+    # nearly every parallel landing (B111590cbc4).
+    mine = [p for p in mine if not is_log_layer(p)]
     if not mine:
         return
     if not it.base_sha:
@@ -87,7 +92,7 @@ def _record_reconciled(
             {"files": sorted(mine), "base": landed_before, "main": landed_after, "unknown": True},
         )
         return
-    files = sorted(set(mine) & set(moved))
+    files = sorted(set(mine) & {p for p in moved if not is_log_layer(p)})
     if files:
         # A file the branch already carries exactly as `main` had it (main merged into the
         # branch, then this landing fast-forwarded) was reconciled before landing, not by it.

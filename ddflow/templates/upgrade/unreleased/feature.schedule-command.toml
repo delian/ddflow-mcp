@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "schedule.command"
+why = "`ddflow schedule` (alias `jobs`) was documented and assumed by about 40 queue tasks but its parser was never mounted, so the CLI answered \"'schedule' is not a command\" (Bf2ffe4a026, B-schedule-cli-not-registered). It is mounted now: `schedule list|show|search|due` and `schedule trigger list|show|evaluate`."
+effect = "Nothing to change. `ddflow schedule due` shows the periodic passes due now (the data `ddflow cadence` reads), `ddflow schedule trigger evaluate` evaluates the event triggers. `ddflow job` (singular) is still the command for detached one-off runs; `jobs` is the alias of `schedule`."
+impact = "additive"

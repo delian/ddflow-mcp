@@ -27,6 +27,7 @@ from ..services import schedule as SV
 from ..services import triggers as TR
 from ..services.items import TaskDraft, add_task
 from ._base import _load
+from .operations import due_cadences
 
 
 def _defs(repo: Path, agent: str = ""):
@@ -48,6 +49,21 @@ def schedule_list(
     if not rows:
         return O.nothing("schedule.list", "no scheduled jobs", rows=[], count=0, errors=defs.errors)
     return O.ok("schedule.list", rows=rows, count=len(rows), errors=defs.errors)
+
+
+def schedule_due(repo: Path, *, agent: str = "") -> O.Outcome:
+    """The periodic passes due now: today's count and calendar cadences (`ddflow cadence`'s
+    answer under the schedule name, the data B-sched-due will extend). Derived from the log;
+    exit 2 when nothing is due, 1 when a cadence knob cannot be read."""
+    _log, cfg, st = _load(repo, agent)
+    try:
+        calendar = SV.calendar(cfg)
+    except ValueError as exc:
+        return O.failed("schedule.due", str(exc), due=[])
+    due = due_cadences(repo, cfg, st, calendar=calendar)
+    if not due:
+        return O.nothing("schedule.due", "no scheduled pass is due", due=[], count=0)
+    return O.ok("schedule.due", due=due, count=len(due))
 
 
 def schedule_show(repo: Path, jid: str, *, agent: str = "") -> O.Outcome:

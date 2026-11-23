@@ -84,15 +84,7 @@ def work(sc, client, repo, wt_root, item, files, *, author="claude-opus-5"):
     )
 
     code, out = run_pytest(wt)
-    client.tool(
-        "ddflow_gate_record",
-        id=item,
-        gate="unit_tests",
-        outcome="passed" if code == 0 else "failed",
-        command="python -m pytest -q",
-        exit_code=str(code),
-        evidence=out[-400:],
-    )
+    client.tool("ddflow_gate_run", id=item, gate="unit_tests")
     sc.check(f"{item}'s real tests really passed", code == 0, out[-800:])
 
     client.tool(
@@ -113,6 +105,11 @@ def work(sc, client, repo, wt_root, item, files, *, author="claude-opus-5"):
 
     merged = client.jtool("ddflow_merge", id=item)
     done, code = client.tool("ddflow_complete", id=item, model=author)
+    if code == 3 and "reconciled" in done:
+        # The merge reconciled files another item changed since this one forked, so complete
+        # asks for the suite on the RECONCILED tree: run it, as the refusal says, and retry.
+        client.tool("ddflow_gate_run", id=item, gate="unit_tests")
+        done, code = client.tool("ddflow_complete", id=item, model=author)
     sc.check(f"{item} completes once its whole pipeline has an outcome", code == 0, done)
     return merged
 
