@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.park_report_s"
+new = "86400"
+why = "Age after which a still-open parked lane is reported as overdue."
+effect = "a lease that ends with a worktree behind it now also records a park; nothing is deleted."
+impact = "additive"

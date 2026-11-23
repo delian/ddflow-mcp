@@ -18,6 +18,7 @@ from ...infra.log import EventLog
 from .. import identity as _ID
 from .. import leasebreak as LB
 from .. import leases as _leases
+from .. import parking as PK
 from .common import _clone_field, _fold, clash_report, glob_clash, glob_clashes, optimistic_clashes
 from .model import LeaseError, Offer
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -369,6 +370,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 **_clone_field(log, holder),
             },
         )
+        PK.note_reclaimed(log, state, item_id, holder)
         return Lease(
             holder=holder,
             acquired_at=now,
@@ -478,6 +480,15 @@ def _break_idle(  # noqa: PLR0913, PLR0917 -- the claim's own view of the clash
         return clash
     for other_id, lease, pair, v in plan:
         log.append("lease.expired", other_id, LB.breaking_record(lease, it.id, holder, pair, v))
+        if PK.enabled(cfg):  # the holder's work is parked; restored once the waiter merges
+            PK.park_lease(
+                log,
+                state.items[other_id],
+                lease,
+                cause="break",
+                reason=f"broken for {it.id}: no progress for {clock.fmt_age(v.idle_s)}",
+                restore=PK.Restore(PK.ITEM, it.id),
+            )
         _remote_drop(log, other_id, lease.holder)
         if broke is not None:
             broke.append({"item": other_id, "holder": lease.holder, "idle_s": round(v.idle_s, 1)})

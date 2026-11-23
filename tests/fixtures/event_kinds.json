@@ -619,6 +619,13 @@
    },
    "v": 1
   },
+  "lane.discarded": {
+   "fields": {
+    "by": ["str"],
+    "reason": ["str"]
+   },
+   "v": 1
+  },
   "lane.ended": {
    "fields": {
     "class": ["str"],
@@ -657,6 +664,20 @@
    },
    "v": 1
   },
+  "lane.parked": {
+   "fields": {
+    "branch": ["str"],
+    "cause": ["str"],
+    "commits": ["list"],
+    "dirty": ["list"],
+    "gates": ["list"],
+    "holder": ["str"],
+    "reason": ["str"],
+    "restore": ["dict"],
+    "worktree": ["str"]
+   },
+   "v": 1
+  },
   "lane.released_for_gate": {
    "fields": {
     "author": ["str"],
@@ -677,6 +698,12 @@
     "outcome": ["str"],
     "reason": ["str"],
     "session": ["str"]
+   },
+   "v": 1
+  },
+  "lane.resumed": {
+   "fields": {
+    "by": ["str"]
    },
    "v": 1
   },

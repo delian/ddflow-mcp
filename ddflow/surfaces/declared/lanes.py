@@ -25,6 +25,15 @@ def _target(a) -> str:
     return a.get("lane") or ""
 
 
+def _park_args(a) -> tuple[str, str]:
+    """``(reason, restore)`` of a park or discard: the command line's `--reason` and `--restore`,
+    or an MCP caller's `text` (``restore=KIND[:TARGET] <reason>``)."""
+    if a.get("view") not in ("park", "discard"):
+        return "", ""
+    restore, reason = _api().split_park_text(a.get("text") or "")
+    return a.get("reason") or reason, a.get("restore") or restore
+
+
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
     if a.get("view") == "owners":
@@ -46,6 +55,7 @@ COMMANDS: tuple[Command, ...] = (
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
             "view=log + lane: what a launched lane was told and said. "
             "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
+            "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
             "Never starts or stops an agent. Exit 2: nothing to show."
         ),
         call=lambda repo, a, agent: (
@@ -57,6 +67,8 @@ COMMANDS: tuple[Command, ...] = (
                 lane=_target(a),
                 agent=agent,
                 show_all=bool(a.get("all")),
+                reason=_park_args(a)[0],
+                restore=_park_args(a)[1],
                 iolog={
                     "tail": a.get("tail"),
                     "since": a.get("since"),
@@ -97,13 +109,14 @@ COMMANDS: tuple[Command, ...] = (
             "owners",
             "owner",
             "log",
+            "parked",
         ),
         render=_text,
         params=(
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane> or approve <template>",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, parked, park <item>, discard <item> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -120,6 +133,9 @@ COMMANDS: tuple[Command, ...] = (
                     "owners",
                     "adopt",
                     "log",
+                    "parked",
+                    "park",
+                    "discard",
                 ),
                 default=None,
             ),
@@ -219,6 +235,20 @@ COMMANDS: tuple[Command, ...] = (
                 default=False,
             ),
             Param(
+                "reason",
+                help="",
+                cli_help="with park or discard: why (recorded; a discard needs one)",
+                cli_only=True,
+                default="",
+            ),
+            Param(
+                "restore",
+                help="",
+                cli_help="with park: what restores it: operator (default), free, item:ID, glob:GLOB or time:ISO",
+                cli_only=True,
+                default="",
+            ),
+            Param(
                 "watch",
                 type="boolean",
                 help="",
@@ -229,6 +259,8 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt={
             "--watch": "a blocking redraw loop: an MCP call answers once",
             "--text-file": "an MCP caller passes the prompt itself as `text`",
+            "--reason": "an MCP caller passes the reason as `text`",
+            "--restore": "an MCP caller starts `text` with restore=KIND[:TARGET]",
             "--since": "an MCP caller bounds a log read with tail, kind and text, which keeps the tool list short",
             "--max-tokens": "the size cap of a log read is the [lane_io] max_tokens knob on MCP, which keeps the tool list short",
         },
