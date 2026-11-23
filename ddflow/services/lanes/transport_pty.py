@@ -34,7 +34,9 @@ from ..ptysup import spec as SP
 #: The lane's plain-text output, built from its io log on `copy_out`.
 LOG = "lane.log"
 #: Terminal control sequences removed from the text: colours, cursor moves, titles, bare carriage returns.
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r")
+_ANSI = re.compile(
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\r"
+)
 _CHUNK = 65_536  #: bytes per read of a file being copied out
 
 
@@ -57,7 +59,9 @@ class PtyTransport:
         self.repo = Path(repo) if repo is not None else Path.cwd()
         self.cfg = cfg if cfg is not None else Config.load(self.repo)
         self.owner, self.epoch, self.item = owner, int(epoch), item
-        self.timeout_s = float(self.cfg.pty_sup.call_timeout_s) if timeout_s is None else float(timeout_s)
+        self.timeout_s = (
+            float(self.cfg.pty_sup.call_timeout_s) if timeout_s is None else float(timeout_s)
+        )
 
     def _work(self, lane: str) -> tuple[Path | None, str]:
         return LA.work_dir(self.repo, self.cfg, lane)
@@ -68,9 +72,13 @@ class PtyTransport:
         return ID.hello_for(self.repo, self.cfg, lane, name="transport", mode=mode)
 
     def start(self, lane: str, argv: Sequence[str]) -> Result:
-        got = LA.start(self.repo, self.cfg, lane, argv, item=self.item, owner=self.owner, epoch=self.epoch)
+        got = LA.start(
+            self.repo, self.cfg, lane, argv, item=self.item, owner=self.owner, epoch=self.epoch
+        )
         if got.ok:
-            return ok(f"supervisor pid {got.state.get('supervisor_pid')}; unit {got.unit.get('unit', '?')}")
+            return ok(
+                f"supervisor pid {got.state.get('supervisor_pid')}; unit {got.unit.get('unit', '?')}"
+            )
         return unavailable(got.reason) if "enabled is false" in got.reason else failed(got.reason)
 
     def signal(self, lane: str, sig: str = "TERM") -> Result:
@@ -80,7 +88,9 @@ class PtyTransport:
         hello = self._hello(lane, "ctl")
         if isinstance(hello, str):
             return failed(hello)
-        name = "STOP" if sig == "TERM" else sig  # TERM is the graceful stop: SIGTERM, then SIGKILL after the grace
+        name = (
+            "STOP" if sig == "TERM" else sig
+        )  # TERM is the graceful stop: SIGTERM, then SIGKILL after the grace
         got = CL.signal_lane(SP.socket_path(work), hello, name, self.timeout_s)
         return ok(f"{sig} sent to the process group") if got.ok else failed(got.reason)
 
@@ -97,8 +107,14 @@ class PtyTransport:
         if state.get("status") == "exited":
             return _status(state)
         if state.get("status") == "failed":
-            return LaneStatus("failed", detail=str(state.get("reason") or "the supervisor failed to start"))
-        return LaneStatus("failed", pid=state.get("child_pid"), detail=f"the supervisor is gone before the lane ended ({live.reason})")
+            return LaneStatus(
+                "failed", detail=str(state.get("reason") or "the supervisor failed to start")
+            )
+        return LaneStatus(
+            "failed",
+            pid=state.get("child_pid"),
+            detail=f"the supervisor is gone before the lane ended ({live.reason})",
+        )
 
     def copy_in(self, lane: str, local: Path, name: str) -> Result:
         src = Path(local)
@@ -136,8 +152,12 @@ class PtyTransport:
 
     def _plain_log(self, work: Path, max_bytes: int) -> bytes:
         """The newest ``max_bytes`` of the lane's output as plain text (the cut is at the start)."""
-        got = IV.read(work, tail=10**9, kinds=("out",), read_bytes=int(self.cfg.lane_io.read_max_bytes))
-        text = "\n".join(_ANSI.sub("", str(f.get("data", ""))) for f in got.frames if f.get("kind") == "pty")
+        got = IV.read(
+            work, tail=10**9, kinds=("out",), read_bytes=int(self.cfg.lane_io.read_max_bytes)
+        )
+        text = "\n".join(
+            _ANSI.sub("", str(f.get("data", ""))) for f in got.frames if f.get("kind") == "pty"
+        )
         raw = (text + "\n").encode("utf-8", "replace") if text else b""
         return raw[-max_bytes:] if max_bytes > 0 else b""
 
@@ -169,7 +189,9 @@ def _status(st: dict) -> LaneStatus:
         return LaneStatus("exited", pid=pid, exit_code=0)
     if code is None and sig in (2, 9, 15):
         return LaneStatus("stopped", pid=pid, detail=f"ended by signal {sig}")
-    return LaneStatus("failed", pid=pid, exit_code=code, detail=f"ended by signal {sig}" if code is None else "")
+    return LaneStatus(
+        "failed", pid=pid, exit_code=code, detail=f"ended by signal {sig}" if code is None else ""
+    )
 
 
 def _read_capped(src: Path, max_bytes: int) -> bytes | str:

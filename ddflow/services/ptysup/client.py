@@ -36,7 +36,13 @@ class Hello:
     replay: int | None = None
 
     def packet(self) -> bytes:
-        body: dict[str, Any] = {"v": W.PROTOCOL, "mode": self.mode, "owner": self.owner, "epoch": self.epoch, "client": self.name or f"pid-{os.getpid()}"}
+        body: dict[str, Any] = {
+            "v": W.PROTOCOL,
+            "mode": self.mode,
+            "owner": self.owner,
+            "epoch": self.epoch,
+            "client": self.name or f"pid-{os.getpid()}",
+        }
         if self.rows and self.cols:
             body.update(rows=self.rows, cols=self.cols)
         if self.replay is not None:
@@ -104,7 +110,11 @@ def _hello(link: Link, hello: Hello, timeout: float) -> Reply:
     while True:
         got = link.packet(timeout)
         if got is None:
-            return Reply(False, "the supervisor closed the connection or did not answer", unreachable=not status)
+            return Reply(
+                False,
+                "the supervisor closed the connection or did not answer",
+                unreachable=not status,
+            )
         kind, payload = got
         if kind == W.REFUSE:
             return Reply(False, str(W.unjson(payload).get("reason") or "refused"))
@@ -112,7 +122,9 @@ def _hello(link: Link, hello: Hello, timeout: float) -> Reply:
             status = W.unjson(payload)
             break
     want = int(status.get("replay") or 0)
-    while want and len(out) < want:  # the replay follows the accept as one packet of exactly that size
+    while (
+        want and len(out) < want
+    ):  # the replay follows the accept as one packet of exactly that size
         got = link.packet(timeout)
         if got is None:
             break
@@ -150,9 +162,13 @@ def _session(path: Path, hello: Hello, timeout: float, *packets: bytes) -> Reply
         for p in packets:
             link.send(p)
         link.send(W.pack(W.DETACH))
-        while (pk := link.packet(timeout)) is not None:  # until BYE: a refusal of a packet comes before it
+        while (
+            pk := link.packet(timeout)
+        ) is not None:  # until BYE: a refusal of a packet comes before it
             if pk[0] == W.REFUSE:
-                return Reply(False, str(W.unjson(pk[1]).get("reason") or "refused"), status=got.status)
+                return Reply(
+                    False, str(W.unjson(pk[1]).get("reason") or "refused"), status=got.status
+                )
             if pk[0] == W.BYE:
                 break
         return got
@@ -164,7 +180,12 @@ def _session(path: Path, hello: Hello, timeout: float, *packets: bytes) -> Reply
 
 def send(path: Path, hello: Hello, data: bytes, timeout: float) -> Reply:
     """Write ``data`` to the lane (takes the writer lease for the moment; refused while another holds it)."""
-    return _session(path, replace(hello, mode="rw"), timeout, *(W.pack(W.INPUT, data[i : i + 65_536]) for i in range(0, len(data), 65_536)))
+    return _session(
+        path,
+        replace(hello, mode="rw"),
+        timeout,
+        *(W.pack(W.INPUT, data[i : i + 65_536]) for i in range(0, len(data), 65_536)),
+    )
 
 
 def signal_lane(path: Path, hello: Hello, sig: str, timeout: float) -> Reply:
@@ -193,7 +214,9 @@ def tail(path: Path, hello: Hello, replay: int, timeout: float) -> Reply:
         link.close()
 
 
-def attach(path: Path, hello: Hello, *, stdin: int, stdout: int, detach_key: str, timeout: float) -> Reply:
+def attach(
+    path: Path, hello: Hello, *, stdin: int, stdout: int, detach_key: str, timeout: float
+) -> Reply:
     """Interactive attach: terminal in raw mode, output to ``stdout``, input from ``stdin`` until
     ``detach_key`` (never sent), the lane's exit or the supervisor closing. Resizes follow SIGWINCH."""
     link = connect(path, timeout)
@@ -227,7 +250,11 @@ def _pump(link: Link, hello: Hello, stdin: int, stdout: int, detach_key: str) ->
         with PT.raw_mode(stdin):
             while True:
                 for k, _ in sel.select(timeout=_TICK_S):
-                    why = _from_tty(link, hello, stdin, detach_key) if k.data == "tty" else _from_socket(link, stdout)
+                    why = (
+                        _from_tty(link, hello, stdin, detach_key)
+                        if k.data == "tty"
+                        else _from_socket(link, stdout)
+                    )
                     if why:
                         return why
                 if resized and hello.mode == "rw":

@@ -30,7 +30,18 @@ from . import spec as SP
 from .server import Supervisor
 
 #: Variables every lane gets without naming them: where programs live, who the user is, the locale.
-BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "TMPDIR", "XDG_RUNTIME_DIR")
+BASE_ENV = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SHELL",
+    "TMPDIR",
+    "XDG_RUNTIME_DIR",
+)
 DEFAULT_TERM = "xterm-256color"
 #: What a start can fail with: a command that cannot run, a path or socket that cannot be made, a bad spec.
 _START_FAILURES = (OSError, ValueError, TypeError, KeyError, RuntimeError)
@@ -92,7 +103,9 @@ def _detach() -> bool:
 def _redirect(work: Path) -> None:
     devnull = os.open(os.devnull, os.O_RDWR)
     os.dup2(devnull, 0)
-    log = os.open(SP.folder(work) / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    log = os.open(
+        SP.folder(work) / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
+    )
     os.dup2(log, 1)
     os.dup2(log, 2)
     os.close(devnull)
@@ -103,9 +116,13 @@ def _open_log(spec: SP.Spec, cfg: Config, secrets: tuple[str, ...]) -> tuple[Any
     """(the io log or None, why none): the lane runs either way, with the reason in its state."""
     if not cfg.lane_io.enabled:
         return None, "the io log is off ([lane_io] enabled = false): output is drained and not kept"
-    want = IO.spec_for(Path(spec.repo), cfg, spec.lane, owner=spec.owner, epoch=spec.epoch, secrets=secrets)
+    want = IO.spec_for(
+        Path(spec.repo), cfg, spec.lane, owner=spec.owner, epoch=spec.epoch, secrets=secrets
+    )
     if not isinstance(want, IO.Spec):
-        return None, f"io log not kept: {want.reason}" if isinstance(want, IO.Refused) else "no io log"
+        return None, f"io log not kept: {want.reason}" if isinstance(
+            want, IO.Refused
+        ) else "no io log"
     got = IO.open_log(want)
     if isinstance(got, IO.Refused):
         return None, f"io log not kept: {got.reason}"
@@ -122,7 +139,15 @@ def _anchor_hook(cfg: Config, spec: SP.Spec, io: Any, every: float) -> Any:
 
     def note(seq: int, digest: str) -> None:
         with contextlib.suppress(Exception):
-            log.append("session.note", spec.item, {"text": IV.anchor_text(spec.lane, seq, digest, CLOCK.wall()), "item": spec.item, "source": IV.ANCHOR_SOURCE})
+            log.append(
+                "session.note",
+                spec.item,
+                {
+                    "text": IV.anchor_text(spec.lane, seq, digest, CLOCK.wall()),
+                    "item": spec.item,
+                    "source": IV.ANCHOR_SOURCE,
+                },
+            )
 
     io.set_anchor(note, every)
     return note
@@ -141,7 +166,9 @@ def serve(spec_path: Path, *, daemonize: bool = False) -> int:
         _redirect(work)
     try:
         return _serve(spec, work)
-    except _START_FAILURES as exc:  # a start that fails says why in the state file the launcher reads
+    except (
+        _START_FAILURES
+    ) as exc:  # a start that fails says why in the state file the launcher reads
         _state(None, spec, work, status="failed", reason=f"{type(exc).__name__}: {exc}"[:500])
         sys.stderr.write(f"ddflow pty supervisor: {type(exc).__name__}: {exc}\n")
         return 1
@@ -153,11 +180,20 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     env = ENV.snapshot()
     secrets = tuple(env[n] for n in spec.secret_names if env.get(n))
     io, note = _open_log(spec, cfg, secrets)
-    note_head = _anchor_hook(cfg, spec, io, float(cfg.pty_sup.anchor_interval_s)) if io is not None else None
+    note_head = (
+        _anchor_hook(cfg, spec, io, float(cfg.pty_sup.anchor_interval_s))
+        if io is not None
+        else None
+    )
     asked: list[str] = []  # a stop that arrives before the supervisor exists is kept, not lost
     holder: list[Supervisor] = []
-    for sig, why in ((signal.SIGTERM, "SIGTERM to the supervisor"), (signal.SIGINT, "SIGINT to the supervisor")):
-        signal.signal(sig, lambda *_, why=why: holder[0].note_stop(why) if holder else asked.append(why))
+    for sig, why in (
+        (signal.SIGTERM, "SIGTERM to the supervisor"),
+        (signal.SIGINT, "SIGINT to the supervisor"),
+    ):
+        signal.signal(
+            sig, lambda *_, why=why: holder[0].note_stop(why) if holder else asked.append(why)
+        )
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     master, slave = PT.open_pty(int(cfg.pty_sup.rows), int(cfg.pty_sup.cols))
     try:
@@ -171,7 +207,16 @@ def _serve(spec: SP.Spec, work: Path) -> int:
         child.wait()
         os.close(master)
         raise
-    sup = Supervisor(spec=spec, cfg=cfg, work_dir=work, master=master, child=child, listener=listener, io=io, on_state=lambda s: _state(s, spec, work, io_note=note))
+    sup = Supervisor(
+        spec=spec,
+        cfg=cfg,
+        work_dir=work,
+        master=master,
+        child=child,
+        listener=listener,
+        io=io,
+        on_state=lambda s: _state(s, spec, work, io_note=note),
+    )
     holder.append(sup)
     if asked:
         sup.note_stop(asked[0])

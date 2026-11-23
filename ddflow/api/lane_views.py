@@ -190,7 +190,7 @@ def _brief(data: dict, ledger, lane: str, ctx, repo: Path) -> O.Outcome:
 _NO_DIRECTIVE: Mapping[str, str] = MappingProxyType({})
 
 
-def lanes(
+def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, iolog, pty, park)
     repo: Path,
     *,
     view: str = "state",
@@ -216,10 +216,15 @@ def lanes(
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
-    if view == "directive":
-        return lane_directive(Path(repo), lane, agent=agent, **directive)
-    if view == "pty":
-        return lanes_pty(Path(repo), lane, pty, agent=agent)
+    early = (  # the views that need no folded log
+        lane_directive(Path(repo), lane, agent=agent, **directive)
+        if view == "directive"
+        else lanes_pty(Path(repo), lane, pty, agent=agent)
+        if view == "pty"
+        else None
+    )
+    if early is not None:
+        return early
     log, cfg, st = _load(repo, agent)
     if view == "approve":
         return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)

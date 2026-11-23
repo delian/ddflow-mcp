@@ -43,7 +43,9 @@ def lane(repo, tmp_path):
         '[lanes]\njob_unit = "off"\n[pty_sup]\nexit_linger_s = 0.0\nidle_flush_s = 0.1\nstop_grace_s = 0.5\n'
     )
     script = tmp_path / "echo.py"
-    script.write_text("import sys\nprint('ready', flush=True)\nfor l in sys.stdin:\n    print('got', l.strip(), flush=True)\n")
+    script.write_text(
+        "import sys\nprint('ready', flush=True)\nfor l in sys.stdin:\n    print('got', l.strip(), flush=True)\n"
+    )
     yield f"{sys.executable} -u {script}"
     run_cli(repo, "lanes", "pty", LANE, "--kind", "stop")
 
@@ -79,14 +81,27 @@ def test_the_mcp_action_is_the_same_view_on_the_existing_tool(repo, lane):
 
 
 def test_the_mcp_view_cannot_start_a_process(repo, lane):
-    tool = next(t for t in mcp.Server(repo, called_from=repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"] if t["name"] == "ddflow_lanes")
+    tool = next(
+        t
+        for t in mcp.Server(repo, called_from=repo).handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )["result"]["tools"]
+        if t["name"] == "ddflow_lanes"
+    )
     props = tool["inputSchema"]["properties"]
     assert "view=pty" in tool["description"]
-    assert "cmd" not in props and "attach" not in props  # a person's acts at a shell, not a tool call
+    assert (
+        "cmd" not in props and "attach" not in props
+    )  # a person's acts at a shell, not a tool call
 
 
 def test_no_new_tool_is_listed_for_it(repo):
-    names = {t["name"] for t in mcp.Server(repo, called_from=repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]}
+    names = {
+        t["name"]
+        for t in mcp.Server(repo, called_from=repo).handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )["result"]["tools"]
+    }
     assert not any("pty" in n for n in names)
 
 

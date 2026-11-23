@@ -90,9 +90,7 @@ def _login_tty() -> None:
     os.login_tty(0)
 
 
-def spawn(
-    argv: Sequence[str], slave: int, *, cwd: str | None, env: Mapping[str, str]
-) -> Any:
+def spawn(argv: Sequence[str], slave: int, *, cwd: str | None, env: Mapping[str, str]) -> Any:
     """Start ``argv`` (a list, never a shell line) with the pty slave as stdin, stdout and stderr, in
     a session of its own that has the slave as controlling terminal (`_login_tty`). Raises OSError / ValueError."""
     return P.popen(
@@ -202,7 +200,9 @@ def peer_is_me(sock: socket.socket) -> bool:
     if opt is None:
         return False
     try:
-        pid, uid, gid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, opt, struct.calcsize("3i")))
+        pid, uid, gid = struct.unpack(
+            "3i", sock.getsockopt(socket.SOL_SOCKET, opt, struct.calcsize("3i"))
+        )
     except OSError:
         return False
     del pid, gid

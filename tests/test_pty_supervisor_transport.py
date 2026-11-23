@@ -59,7 +59,12 @@ def test_start_observe_signal_and_the_lane_log_as_plain_text(tr, tmp_path):
     st = tr.observe("lane-a")
     assert st.state == "running" and st.pid
     out = tmp_path / "out.log"
-    until(lambda: tr.copy_out("lane-a", "lane.log", out, 100_000).ok and "line two" in out.read_text(), "the log text")
+    until(
+        lambda: (
+            tr.copy_out("lane-a", "lane.log", out, 100_000).ok and "line two" in out.read_text()
+        ),
+        "the log text",
+    )
     assert out.read_text().splitlines()[:2] == ["red line one", "line two"]  # the escapes are gone
     assert tr.signal("lane-a", "TERM").ok
     until(lambda: tr.observe("lane-a").state == "stopped", "the lane to be stopped")
@@ -77,7 +82,9 @@ def test_a_finished_lane_is_read_from_its_state_file(tr, tmp_path):
 def test_a_dead_supervisor_is_reported_as_failed_with_the_reason(tr, tmp_path):
     assert tr.start("lane-a", script(tmp_path, "time.sleep(60)")).ok
     state = SP.read_state(tr._work("lane-a")[0])
-    os.kill(state["supervisor_pid"], signal.SIGKILL)  # the pty master closes: the kernel hangs the lane up
+    os.kill(
+        state["supervisor_pid"], signal.SIGKILL
+    )  # the pty master closes: the kernel hangs the lane up
     until(lambda: not SP.supervisor_alive(state), "the supervisor to die")
     st = tr.observe("lane-a")
     assert st.state == "failed" and "supervisor is gone" in st.detail
@@ -113,7 +120,9 @@ def test_cleanup_stops_the_supervisor_and_keeps_the_io_log(tr, tmp_path):
 
 def test_a_fenced_caller_is_refused_before_it_connects(repo, tmp_path):
     (repo / ".ddflow").mkdir(exist_ok=True)
-    (repo / ".ddflow" / "config.toml").write_text('[lanes]\njob_unit = "off"\n[pty_sup]\nexit_linger_s = 0.0\n')
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[lanes]\njob_unit = "off"\n[pty_sup]\nexit_linger_s = 0.0\n'
+    )
     cfg = Config.load(repo)
     owner = PtyTransport(repo, cfg, owner="new", epoch=2, timeout_s=5)
     assert owner.start("lane-a", script(tmp_path, "time.sleep(60)")).ok

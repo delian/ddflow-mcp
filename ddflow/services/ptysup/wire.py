@@ -19,7 +19,9 @@ from typing import Any
 
 HELLO, INPUT, RESIZE, SIGNAL, REDRAW, STATUS, DETACH = b"H", b"I", b"Z", b"K", b"R", b"S", b"D"
 ACCEPT, REFUSE, OUTPUT, REPLY, EXIT, BYE = b"A", b"E", b"O", b"N", b"X", b"B"
-TYPES = frozenset({HELLO, INPUT, RESIZE, SIGNAL, REDRAW, STATUS, DETACH, ACCEPT, REFUSE, OUTPUT, REPLY, EXIT, BYE})
+TYPES = frozenset(
+    {HELLO, INPUT, RESIZE, SIGNAL, REDRAW, STATUS, DETACH, ACCEPT, REFUSE, OUTPUT, REPLY, EXIT, BYE}
+)
 _HEAD = struct.Struct(">cI")
 PROTOCOL = 1  #: the protocol version a hello names; a supervisor refuses another
 

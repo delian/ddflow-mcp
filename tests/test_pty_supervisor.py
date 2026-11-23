@@ -174,7 +174,10 @@ def test_a_second_writer_is_refused_and_a_reader_is_not(start):
 
 def test_the_exit_code_is_recorded_in_the_log_and_the_state_file(start):
     work = start("print('done'); sys.exit(3)")
-    st = until(lambda: (s := SP.read_state(work)) and s["status"] == "exited" and s, "the exit in state.json")
+    st = until(
+        lambda: (s := SP.read_state(work)) and s["status"] == "exited" and s,
+        "the exit in state.json",
+    )
     assert st["exit_code"] == 3 and st["signal"] == 0
     last = frames(work)[-1]
     assert last["kind"] == "exit" and last["data"].startswith("exit 3")
@@ -208,7 +211,9 @@ def test_the_lane_outlives_the_process_that_launched_it(repo, tmp_path, request)
             """
         )
     )
-    ctl = subprocess.Popen([sys.executable, str(launcher)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    ctl = subprocess.Popen(
+        [sys.executable, str(launcher)], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
     assert ctl.stdout.readline().startswith("True"), "the launcher did not start the lane"
     work = repo / ".ddflow" / "local" / "work" / "lane-a"
     request.node.work_dirs.append(work)
@@ -287,11 +292,19 @@ def test_input_is_logged_redacted_when_the_knob_is_on(repo, tmp_path, request):
     assert key not in raw
 
 
-def test_a_secret_the_launcher_injected_is_redacted_in_the_log(repo, tmp_path, request, monkeypatch):
+def test_a_secret_the_launcher_injected_is_redacted_in_the_log(
+    repo, tmp_path, request, monkeypatch
+):
     cfg = configured(repo)
     monkeypatch.setenv("LANE_TEST_SECRET", "zz-injected-secret-value-123")
-    work = started(repo, cfg, tmp_path, "print('token', os.environ['LANE_TEST_SECRET'])\ntime.sleep(30)",
-                   env_names=["LANE_TEST_SECRET"], secret_names=["LANE_TEST_SECRET"])
+    work = started(
+        repo,
+        cfg,
+        tmp_path,
+        "print('token', os.environ['LANE_TEST_SECRET'])\ntime.sleep(30)",
+        env_names=["LANE_TEST_SECRET"],
+        secret_names=["LANE_TEST_SECRET"],
+    )
     request.node.work_dirs.append(work)
     until(lambda: "token" in text_out(work), "the line")
     raw = (work / IO.FILE).read_text()
@@ -315,8 +328,12 @@ def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(repo, tm
     request.node.work_dirs.append(work)
     sock = SP.socket_path(work)
     link = CL.connect(sock, 5)
-    assert CL._hello(link, CL.Hello(name="deaf", replay=0), 5).ok  # attached, then never reads again
-    until(lambda: "flood done" in text_out(work), "the lane to finish writing despite the deaf client")
+    assert CL._hello(
+        link, CL.Hello(name="deaf", replay=0), 5
+    ).ok  # attached, then never reads again
+    until(
+        lambda: "flood done" in text_out(work), "the lane to finish writing despite the deaf client"
+    )
     assert CL.status(sock, 5).status["clients"] == []
     link.close()
 
@@ -330,7 +347,13 @@ def test_the_log_stays_inside_its_caps_under_a_flood(repo, tmp_path, request):
     cfg = Config.load(repo)
     work = started(repo, cfg, tmp_path, FLOOD)
     request.node.work_dirs.append(work)
-    until(lambda: "flood done" in (work / IO.FILE).read_text() if (work / IO.FILE).exists() else False, "flood", 30)
+    until(
+        lambda: (
+            "flood done" in (work / IO.FILE).read_text() if (work / IO.FILE).exists() else False
+        ),
+        "flood",
+        30,
+    )
     sizes = [p.stat().st_size for p in IO.segment_paths(work)]
     assert len(sizes) <= 2 and all(s <= 65536 + 9000 for s in sizes)
     assert any(f["kind"] == "truncated" for f in frames(work)) or len(sizes) == 2
@@ -498,7 +521,9 @@ def test_a_writer_attach_sets_the_terminal_size_and_asks_for_a_redraw(start):
     until(lambda: "winch 31 x 101" in text_out(work), "the lane to see the new size and SIGWINCH")
     link.close()
     assert CL.redraw(sock, CL.Hello(name="op"), 5).ok
-    until(lambda: text_out(work).count("winch 31 x 101") >= 2, "a second SIGWINCH from the redraw act")
+    until(
+        lambda: text_out(work).count("winch 31 x 101") >= 2, "a second SIGWINCH from the redraw act"
+    )
 
 
 def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start):
@@ -506,7 +531,9 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
 
     work = start(ECHO)
     sock = SP.socket_path(work)
-    user_master, user_tty = os.openpty()  # the person's terminal: we are the person on the master side
+    user_master, user_tty = (
+        os.openpty()
+    )  # the person's terminal: we are the person on the master side
     PT.set_nonblocking(user_master)
     seen = bytearray()
     done = threading.Event()
@@ -525,10 +552,20 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
         until(lambda: b"got abc" in seen, "the echo through the attach")
         os.write(user_master, b"\x1c")  # the detach key
 
-    threads = [threading.Thread(target=watch, daemon=True), threading.Thread(target=person, daemon=True)]
+    threads = [
+        threading.Thread(target=watch, daemon=True),
+        threading.Thread(target=person, daemon=True),
+    ]
     for t in threads:
         t.start()
-    got = CL.attach(sock, CL.Hello(mode="rw", name="person"), stdin=user_tty, stdout=user_tty, detach_key="\x1c", timeout=5)
+    got = CL.attach(
+        sock,
+        CL.Hello(mode="rw", name="person"),
+        stdin=user_tty,
+        stdout=user_tty,
+        detach_key="\x1c",
+        timeout=5,
+    )
     done.set()
     assert got.ok and got.reason == "detached", got
     assert b"got abc" in seen
@@ -537,7 +574,9 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
     os.close(user_tty)
 
 
-def test_the_supervisor_runs_in_a_systemd_scope_of_its_own_when_systemd_can(repo, tmp_path, request):
+def test_the_supervisor_runs_in_a_systemd_scope_of_its_own_when_systemd_can(
+    repo, tmp_path, request
+):
     from ddflow.services.ptysup.launch import UNIT
 
     if not UNIT.systemd_available():
@@ -581,11 +620,16 @@ def test_a_refused_adoption_does_not_raise_the_owner_floor(repo, tmp_path, reque
     request.node.work_dirs.append(work)
     sock = SP.socket_path(work)
     person = CL.connect(sock, 5)
-    assert CL._hello(person, CL.Hello(mode="rw", name="person"), 5).ok  # epoch 0: a stranger holding the lease
+    assert CL._hello(
+        person, CL.Hello(mode="rw", name="person"), 5
+    ).ok  # epoch 0: a stranger holding the lease
     refused = CL.send(sock, CL.Hello(owner="B", epoch=6, name="adopter"), b"x", 5)
     assert not refused.ok and "writer lease is held by person" in refused.reason
     st = CL.status(sock, 5).status
-    assert (st["owner"], st["epoch"]) == ("A", 5)  # nobody was fenced by an adoption that did not happen
+    assert (st["owner"], st["epoch"]) == (
+        "A",
+        5,
+    )  # nobody was fenced by an adoption that did not happen
     assert CL.tail(sock, CL.Hello(owner="A", epoch=5), 10, 5).ok  # the owner is still welcome
     person.close()
 
@@ -626,13 +670,17 @@ def test_two_starts_at_once_make_one_supervisor(repo, tmp_path, request):
     for t in threads:
         t.join(60)
     assert sum(r.ok for r in results) == 1, [r.reason for r in results]
-    assert all("already has a running pty supervisor" in r.reason for r in results if not r.ok), [r.reason for r in results]
+    assert all("already has a running pty supervisor" in r.reason for r in results if not r.ok), [
+        r.reason for r in results
+    ]
     request.node.work_dirs.append(next(r.work for r in results if r.ok))
 
 
 def test_a_state_without_a_start_time_cannot_vouch_for_a_live_pid():
     assert not SP.supervisor_alive({"supervisor_pid": os.getpid()})
-    assert SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": SP.pid_start(os.getpid())})
+    assert SP.supervisor_alive(
+        {"supervisor_pid": os.getpid(), "supervisor_start": SP.pid_start(os.getpid())}
+    )
     assert not SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": "1"})
 
 

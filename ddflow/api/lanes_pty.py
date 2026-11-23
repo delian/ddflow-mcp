@@ -41,7 +41,11 @@ def _shape(lane: str, text: str, pty: dict[str, Any] | None = None) -> dict[str,
 
 def _state_line(st: dict[str, Any]) -> str:
     who = ", ".join(f"{c['name']}({c['mode']})" for c in st.get("clients", [])) or "none"
-    ended = f"; exit {st.get('exit_code')}" if st.get("state") == "exited" and st.get("exit_code") is not None else ""
+    ended = (
+        f"; exit {st.get('exit_code')}"
+        if st.get("state") == "exited" and st.get("exit_code") is not None
+        else ""
+    )
     if st.get("state") == "exited" and st.get("signal"):
         ended = f"; killed by signal {st['signal']}"
     return (
@@ -51,11 +55,17 @@ def _state_line(st: dict[str, Any]) -> str:
     )
 
 
-def lanes_pty(repo: Path, lane: str, args: Mapping[str, Any] = NO_ARGS, *, agent: str = "") -> O.Outcome:
+def lanes_pty(
+    repo: Path, lane: str, args: Mapping[str, Any] = NO_ARGS, *, agent: str = ""
+) -> O.Outcome:
     """The view: dispatch on the arguments (see the module text). ``args``: cmd, text, kind, attach, tail, max_tokens."""
     repo = Path(repo)
     if not lane.strip():
-        return O.failed(KIND, "a lane name is required: `ddflow lanes pty <lane>`", **_shape("", "a lane name is required"))
+        return O.failed(
+            KIND,
+            "a lane name is required: `ddflow lanes pty <lane>`",
+            **_shape("", "a lane name is required"),
+        )
     cfg = Config.load(repo)
     work, why = LA.work_dir(repo, cfg, lane)
     if work is None:
@@ -81,7 +91,16 @@ def lanes_pty(repo: Path, lane: str, args: Mapping[str, Any] = NO_ARGS, *, agent
 
 def _ambiguous(args: Mapping[str, Any], kind: str) -> str:
     """Why the arguments name more than one act, or an act without what it needs ('' when they do not)."""
-    acts = [n for n, on in (("cmd", args.get("cmd")), ("attach", args.get("attach")), ("text", args.get("text")), ("kind=" + kind, kind in ("stop", "redraw"))) if on]
+    acts = [
+        n
+        for n, on in (
+            ("cmd", args.get("cmd")),
+            ("attach", args.get("attach")),
+            ("text", args.get("text")),
+            ("kind=" + kind, kind in ("stop", "redraw")),
+        )
+        if on
+    ]
     if len(acts) > 1:
         return f"one act at a time: {' and '.join(acts)} were both given"
     if kind == "send" and not args.get("text"):
@@ -104,11 +123,24 @@ def _start(repo: Path, cfg: Config, lane: str, cmd: str, name: str) -> O.Outcome
     try:
         argv = shlex.split(cmd)
     except ValueError as exc:
-        return O.failed(KIND, f"cannot split the command: {exc}", **_shape(lane, f"cannot split the command: {exc}"))
+        return O.failed(
+            KIND,
+            f"cannot split the command: {exc}",
+            **_shape(lane, f"cannot split the command: {exc}"),
+        )
     hello = _hello(repo, cfg, lane, name, "rw")
     if isinstance(hello, O.Outcome):
         return hello
-    got = LA.start(repo, cfg, lane, argv, cwd=str(repo), env_names=list(cfg.lanes.pass_env), owner=hello.owner, epoch=hello.epoch)
+    got = LA.start(
+        repo,
+        cfg,
+        lane,
+        argv,
+        cwd=str(repo),
+        env_names=list(cfg.lanes.pass_env),
+        owner=hello.owner,
+        epoch=hello.epoch,
+    )
     if not got.ok:
         return O.failed(KIND, got.reason, **_shape(lane, got.reason))
     pid = got.state.get("supervisor_pid")
@@ -123,12 +155,18 @@ def _status(repo: Path, cfg: Config, lane: str, work: Path, args: Mapping[str, A
     head = ""
     if state is None:
         has_log = any(p.exists() for p in IO.segment_paths(folder))
-        msg = f"lane {safe(lane)} has no pty supervisor" + (" (its io log is there: `ddflow lanes log`)" if has_log else "")
+        msg = f"lane {safe(lane)} has no pty supervisor" + (
+            " (its io log is there: `ddflow lanes log`)" if has_log else ""
+        )
         return O.nothing(KIND, msg, **_shape(lane, msg))
     if live.ok:
         head = _state_line(live.status)
     else:
-        why = "the supervisor is not running" if state.get("status") == "exited" else f"the supervisor is gone ({live.reason})"
+        why = (
+            "the supervisor is not running"
+            if state.get("status") == "exited"
+            else f"the supervisor is gone ({live.reason})"
+        )
         head = f"{why}; last state: {state.get('status')}, exit {state.get('exit_code')}, signal {state.get('signal')}"
     io = cfg.lane_io
     body = IV.render(
@@ -147,17 +185,28 @@ def _send(repo: Path, cfg: Config, lane: str, sock: Path, text: str, name: str) 
     got = CL.send(sock, hello, data.encode("utf-8"), _call_s(cfg))
     if not got.ok:
         return O.refused(KIND, got.reason, **_shape(lane, got.reason))
-    return O.ok(KIND, **_shape(lane, f"sent {len(data.encode('utf-8'))} bytes to lane {safe(lane)}", got.status))
+    return O.ok(
+        KIND,
+        **_shape(lane, f"sent {len(data.encode('utf-8'))} bytes to lane {safe(lane)}", got.status),
+    )
 
 
 def _control(repo: Path, cfg: Config, lane: str, sock: Path, kind: str, name: str) -> O.Outcome:
     hello = _hello(repo, cfg, lane, name, "ctl")
     if isinstance(hello, O.Outcome):
         return hello
-    got = CL.signal_lane(sock, hello, "STOP", _call_s(cfg)) if kind == "stop" else CL.redraw(sock, hello, _call_s(cfg))
+    got = (
+        CL.signal_lane(sock, hello, "STOP", _call_s(cfg))
+        if kind == "stop"
+        else CL.redraw(sock, hello, _call_s(cfg))
+    )
     if not got.ok:
         return O.refused(KIND, got.reason, **_shape(lane, got.reason))
-    msg = f"lane {safe(lane)}: stop requested (SIGTERM, then SIGKILL after {cfg.pty_sup.stop_grace_s:g}s)" if kind == "stop" else f"lane {safe(lane)}: redraw requested"
+    msg = (
+        f"lane {safe(lane)}: stop requested (SIGTERM, then SIGKILL after {cfg.pty_sup.stop_grace_s:g}s)"
+        if kind == "stop"
+        else f"lane {safe(lane)}: redraw requested"
+    )
     return O.ok(KIND, **_shape(lane, msg, got.status))
 
 
@@ -165,7 +214,11 @@ def _attach(repo: Path, cfg: Config, lane: str, sock: Path, name: str) -> O.Outc
     hello = _hello(repo, cfg, lane, name, "rw")
     if isinstance(hello, O.Outcome):
         return hello
-    got = CL.attach(sock, hello, stdin=0, stdout=1, detach_key=str(cfg.pty_sup.detach_key), timeout=_call_s(cfg))
+    got = CL.attach(
+        sock, hello, stdin=0, stdout=1, detach_key=str(cfg.pty_sup.detach_key), timeout=_call_s(cfg)
+    )
     if not got.ok:
         return O.refused(KIND, got.reason, **_shape(lane, got.reason))
-    return O.ok(KIND, **_shape(lane, f"\r\nlane {safe(lane)}: {got.reason or 'detached'}", got.status))
+    return O.ok(
+        KIND, **_shape(lane, f"\r\nlane {safe(lane)}: {got.reason or 'detached'}", got.status)
+    )

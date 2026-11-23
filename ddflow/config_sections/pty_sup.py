@@ -23,9 +23,9 @@ def _seconds(floor: float):
 
 
 def _key(v: object) -> str:
-    if isinstance(v, str) and len(v) == 1 and (ord(v) < 32 or ord(v) == 127):
+    if isinstance(v, str) and len(v) == 1 and v.isascii() and not v.isprintable():
         return ""
-    return "must be one control character (a single byte a terminal sends for Ctrl+key, such as the default Ctrl-backslash, written \"\\u001c\")"
+    return 'must be one control character (a single byte a terminal sends for Ctrl+key, such as the default Ctrl-backslash, written "\\u001c")'
 
 
 @declare("pty_sup")

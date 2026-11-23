@@ -31,7 +31,14 @@ from . import spec as SP
 from . import wire as W
 
 #: Signals a client may send to the lane's process group, by name.
-SIGNALS = {"TERM": signal.SIGTERM, "INT": signal.SIGINT, "HUP": signal.SIGHUP, "KILL": signal.SIGKILL, "WINCH": signal.SIGWINCH, "QUIT": signal.SIGQUIT}
+SIGNALS = {
+    "TERM": signal.SIGTERM,
+    "INT": signal.SIGINT,
+    "HUP": signal.SIGHUP,
+    "KILL": signal.SIGKILL,
+    "WINCH": signal.SIGWINCH,
+    "QUIT": signal.SIGQUIT,
+}
 _READS = 16  #: reads of the pty master per readiness event: the loop stays fair to the sockets
 _CHUNK = 65_536  #: bytes of one pty read
 _DRAIN_READS = 64  #: reads after the child exited to collect what is left in the pty buffer
@@ -97,7 +104,9 @@ class Supervisor:
         self.stop_deadline = 0.0
         self.stop_reason = ""
         self.stopping = False
-        self.pending_stop = ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
+        self.pending_stop = (
+            ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
+        )
         self.last_output = CLOCK.monotonic()
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
@@ -108,7 +117,11 @@ class Supervisor:
 
     def run(self) -> int:
         """Serve until the child has ended and the linger is over; the child's exit code (or 128+signal)."""
-        self._log("meta", "start", f"pid {self.child.pid}; supervisor owner {self.owner or '-'} epoch {self.epoch}; {self.rows}x{self.cols}")
+        self._log(
+            "meta",
+            "start",
+            f"pid {self.child.pid}; supervisor owner {self.owner or '-'} epoch {self.epoch}; {self.rows}x{self.cols}",
+        )
         while True:
             for key, mask in self.sel.select(timeout=_TICK_S):
                 self._dispatch(key, mask)
@@ -155,7 +168,9 @@ class Supervisor:
         if not self.ended and self.child.poll() is not None:
             self._on_exit()
         if self.stopping and not self.ended and self.stop_deadline and now >= self.stop_deadline:
-            self._log("meta", "marker", f"no exit {self.cfg.stop_grace_s:g}s after SIGTERM: SIGKILL")
+            self._log(
+                "meta", "marker", f"no exit {self.cfg.stop_grace_s:g}s after SIGTERM: SIGKILL"
+            )
             self._signal(signal.SIGKILL)
             self.stop_deadline = 0.0
         if self.io is not None and now - self.last_output >= float(self.cfg.idle_flush_s):
@@ -168,7 +183,9 @@ class Supervisor:
     def _finished(self) -> bool:
         if not self.ended:
             return False
-        waited = CLOCK.monotonic() - self.ended_mono  # a monotonic clock: a stepped wall clock must not hold the supervisor up
+        waited = (
+            CLOCK.monotonic() - self.ended_mono
+        )  # a monotonic clock: a stepped wall clock must not hold the supervisor up
         if waited >= float(self.cfg.exit_linger_s):
             return True
         return bool(self.seen_at_exit) and not (self.seen_at_exit & set(self.clients))
@@ -280,7 +297,13 @@ class Supervisor:
                 continue
             sock.setblocking(False)
             self._next += 1
-            c = Client(sock, self._next, W.Decoder(int(self.cfg.max_packet_bytes)), CLOCK.wall(), CLOCK.monotonic() + float(self.cfg.hello_timeout_s))
+            c = Client(
+                sock,
+                self._next,
+                W.Decoder(int(self.cfg.max_packet_bytes)),
+                CLOCK.wall(),
+                CLOCK.monotonic() + float(self.cfg.hello_timeout_s),
+            )
             self.clients[c.cid] = c
             self.sel.register(sock, selectors.EVENT_READ, c)
 
@@ -339,10 +362,16 @@ class Supervisor:
         """Admit a client or refuse it with a reason; the order is: protocol, mode, fence, client cap, writer
         lease (each judged as if the old owner's clients of an adoption were gone); an admitted adopter
         then raises the floor and evicts them."""
-        mode, owner, epoch = str(h.get("mode") or "ro"), str(h.get("owner") or "")[:128], _int(h.get("epoch"))
+        mode, owner, epoch = (
+            str(h.get("mode") or "ro"),
+            str(h.get("owner") or "")[:128],
+            _int(h.get("epoch")),
+        )
         if why := self._hello_refusal(h, mode, owner, epoch):
             return self._drop(c, why, refuse=True)
-        if epoch > self.epoch:  # an adopter, admitted: the old owner's clients, its writer lease with them, go
+        if (
+            epoch > self.epoch
+        ):  # an adopter, admitted: the old owner's clients, its writer lease with them, go
             self._raise_floor(owner, epoch)
         c.mode, c.owner, c.epoch = mode, owner, epoch
         c.name = str(h.get("client") or f"client-{c.cid}")[:_NAME_MAX]
@@ -357,7 +386,9 @@ class Supervisor:
         if self.ended:
             self._queue(c, W.pack_json(W.EXIT, self._exit_info()))
             self.seen_at_exit.add(c.cid)
-        self._log("meta", "marker", f"attach {c.mode} {c.name} (owner {c.owner or '-'} epoch {c.epoch})")
+        self._log(
+            "meta", "marker", f"attach {c.mode} {c.name} (owner {c.owner or '-'} epoch {c.epoch})"
+        )
         self.on_state(self)
 
     def _hello_refusal(self, h: dict[str, Any], mode: str, owner: str, epoch: int) -> str:
@@ -371,7 +402,9 @@ class Supervisor:
         if why := self._fence(owner, epoch):
             return why
         gone = self._fenced_by(epoch)
-        if sum(1 for x in self.clients.values() if x.attached and x.cid not in gone) >= int(self.cfg.max_clients):
+        if sum(1 for x in self.clients.values() if x.attached and x.cid not in gone) >= int(
+            self.cfg.max_clients
+        ):
             return f"{self.cfg.max_clients} clients are attached (the cap)"
         if mode != "rw":
             return ""
@@ -390,7 +423,9 @@ class Supervisor:
 
     def _fence(self, owner: str, epoch: int) -> str:
         if epoch <= 0:
-            return ""  # no owner known (a person at a shell, or [lane_owner] fence = off): not judged
+            return (
+                ""  # no owner known (a person at a shell, or [lane_owner] fence = off): not judged
+            )
         if epoch < self.epoch:
             return f"stale epoch: this lane is at epoch {self.epoch} (owner {self.owner or '?'}); you hold epoch {epoch}. The lane was adopted: stop writing as its owner"
         if epoch == self.epoch and self.owner and owner and owner != self.owner:
@@ -400,7 +435,11 @@ class Supervisor:
     def _raise_floor(self, owner: str, epoch: int) -> None:
         old = (self.owner, self.epoch)
         self.owner, self.epoch = owner, epoch
-        self._log("meta", "marker", f"owner floor raised from epoch {old[1]} ({old[0] or '-'}) to epoch {epoch} ({owner or '-'}): clients of older epochs are disconnected")
+        self._log(
+            "meta",
+            "marker",
+            f"owner floor raised from epoch {old[1]} ({old[0] or '-'}) to epoch {epoch} ({owner or '-'}): clients of older epochs are disconnected",
+        )
         for x in list(self.clients.values()):
             if x.attached and 0 < x.epoch < epoch:
                 self._drop(x, f"fenced: the lane was adopted at epoch {epoch}", refuse=True)
@@ -408,7 +447,11 @@ class Supervisor:
     def _replay(self, h: dict[str, Any]) -> bytes:
         """The newest output a hello may have: what it asked for, at most ``replay_bytes``."""
         want = h.get("replay")
-        n = int(self.cfg.replay_bytes) if want is None else min(max(0, _int(want)), int(self.cfg.replay_bytes))
+        n = (
+            int(self.cfg.replay_bytes)
+            if want is None
+            else min(max(0, _int(want)), int(self.cfg.replay_bytes))
+        )
         n = min(n, len(self.ring))
         return bytes(self.ring[-n:]) if n else b""
 
@@ -435,11 +478,16 @@ class Supervisor:
 
     def _input(self, c: Client, data: bytes) -> None:
         if c.cid != self.writer:
-            return self._refuse(c, "input needs the writer lease (attach rw); this client is read-only")
+            return self._refuse(
+                c, "input needs the writer lease (attach rw); this client is read-only"
+            )
         if self.ended:
             return self._refuse(c, "the lane has ended")
         if len(self.pending_in) + len(data) > int(self.cfg.input_buffer_bytes):
-            return self._refuse(c, f"input refused: {len(self.pending_in)} bytes are still waiting for the lane to read them (cap {self.cfg.input_buffer_bytes})")
+            return self._refuse(
+                c,
+                f"input refused: {len(self.pending_in)} bytes are still waiting for the lane to read them (cap {self.cfg.input_buffer_bytes})",
+            )
         self.pending_in += data
         c.bytes_in += len(data)
         self.in_bytes += len(data)
@@ -465,7 +513,10 @@ class Supervisor:
         if c.cid not in self.clients:
             return
         if c.out_bytes + len(packet) > int(self.cfg.client_buffer_bytes):
-            return self._drop(c, f"not reading: {c.out_bytes} bytes queued (cap {self.cfg.client_buffer_bytes}); reattach to replay")
+            return self._drop(
+                c,
+                f"not reading: {c.out_bytes} bytes queued (cap {self.cfg.client_buffer_bytes}); reattach to replay",
+            )
         c.out.append(packet)
         c.out_bytes += len(packet)
         self._interest(c)
@@ -501,7 +552,9 @@ class Supervisor:
     def _drop(self, c: Client, why: str, *, refuse: bool = False, quiet: bool = False) -> None:
         if c.cid not in self.clients:
             return
-        if refuse and not c.out:  # one best-effort attempt (a client with a backlog gets none: a partial packet helps nobody)
+        if (
+            refuse and not c.out
+        ):  # one best-effort attempt (a client with a backlog gets none: a partial packet helps nobody)
             try:
                 c.sock.send(W.pack_json(W.REFUSE, {"reason": why}))
             except OSError:
@@ -515,7 +568,9 @@ class Supervisor:
         if self.writer == c.cid:
             self.writer = 0
         if c.attached and not quiet:
-            self._log("meta", "marker", f"{c.mode} client {c.name} gone ({why}); {c.bytes_in} input bytes")
+            self._log(
+                "meta", "marker", f"{c.mode} client {c.name} gone ({why}); {c.bytes_in} input bytes"
+            )
             self.on_state(self)
 
     # -- facts ------------------------------------------------------------------------------
@@ -539,8 +594,16 @@ class Supervisor:
             "out_bytes": self.out_bytes,
             "in_bytes": self.in_bytes,
             "writer": wr.name if wr else "",
-            "clients": [{"id": x.cid, "mode": x.mode, "name": x.name, "since": x.since, "epoch": x.epoch} for x in self.clients.values() if x.attached],
-            "log": {"seq": head[0], "hash": head[1], "failed": getattr(self.io, "failed", "") if self.io is not None else ""},
+            "clients": [
+                {"id": x.cid, "mode": x.mode, "name": x.name, "since": x.since, "epoch": x.epoch}
+                for x in self.clients.values()
+                if x.attached
+            ],
+            "log": {
+                "seq": head[0],
+                "hash": head[1],
+                "failed": getattr(self.io, "failed", "") if self.io is not None else "",
+            },
             "stopping": self.stopping,
         }
 

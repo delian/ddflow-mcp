@@ -22,7 +22,9 @@ SOCKET = "pty.sock"
 SPEC = "spec.json"
 STATE = "state.json"
 LOG = "supervisor.log"
-LOCK = "start.lock"  #: held while a launcher checks, cleans and starts: one start at a time per lane
+LOCK = (
+    "start.lock"  #: held while a launcher checks, cleans and starts: one start at a time per lane
+)
 #: Files read back are cut here: a state or spec file is a few hundred bytes, never megabytes.
 _READ_MAX = 262_144
 
@@ -69,7 +71,9 @@ def ensure_folder(work_dir: Path) -> Path | str:
 
 def write_json(path: Path, obj: dict[str, Any]) -> None:
     """Atomically (0600) replace ``path`` with ``obj``."""
-    fsio.atomic_write(path, json.dumps(obj, indent=1, sort_keys=True) + "\n", mode=0o600, fsync=False)
+    fsio.atomic_write(
+        path, json.dumps(obj, indent=1, sort_keys=True) + "\n", mode=0o600, fsync=False
+    )
 
 
 def read_json(path: Path) -> dict[str, Any] | None:
@@ -143,4 +147,6 @@ def supervisor_alive(state: dict[str, Any] | None) -> bool:
         return False
     except PermissionError:
         return False
-    return pid_start(pid) == want  # no start time on record cannot vouch for a recycled pid (both are empty only where /proc is absent)
+    return (
+        pid_start(pid) == want
+    )  # no start time on record cannot vouch for a recycled pid (both are empty only where /proc is absent)

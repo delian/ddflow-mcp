@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
-from ...adapters import pty as PT
 from ...adapters import proc as P
+from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
 from ...config import Config
@@ -29,7 +29,9 @@ from ..lanes import unit as UNIT
 from . import client as CL
 from . import spec as SP
 
-_LOCK_SLACK_S = 1.0  #: how long past `start_timeout_s` a second start waits for the lane's start lock
+_LOCK_SLACK_S = (
+    1.0  #: how long past `start_timeout_s` a second start waits for the lane's start lock
+)
 _POLL_S = 0.05  #: how often a launcher looks at the state file while it waits for the supervisor
 _LOG_SHOWN = 600  #: bytes of the supervisor's own log quoted in a failed start
 
@@ -46,7 +48,9 @@ class Started:
 def work_dir(repo: Path, cfg: Config, lane: str) -> tuple[Path | None, str]:
     """The lane's durable work directory, or why not (a bad name, outside the repo, over its cap)."""
     got = WD.ensure(repo, cfg, lane)
-    if not got.ok and "cannot create" in got.reason:  # another start made it first (`ensure` races on its mkdir)
+    if (
+        not got.ok and "cannot create" in got.reason
+    ):  # another start made it first (`ensure` races on its mkdir)
         got = WD.ensure(repo, cfg, lane)
     return (got.path, "") if got.ok and got.path is not None else (None, got.reason)
 
@@ -62,7 +66,7 @@ def running(work: Path) -> dict[str, Any] | None:
     return st if st and st.get("status") == "running" and SP.supervisor_alive(st) else None
 
 
-def start(
+def start(  # noqa: PLR0913 - the launch's own named options, all keyword-only
     repo: Path,
     cfg: Config,
     lane: str,
@@ -131,7 +135,9 @@ def _spawn(cmd: list[str], folder: Path) -> Any:
     """Start the launcher command with its output on the supervisor log (0600, appended)."""
     fd = os.open(folder / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     try:
-        return P.popen(cmd, stdout=fd, stderr=fd, start_new_session=True, close_fds=True, env=_env())
+        return P.popen(
+            cmd, stdout=fd, stderr=fd, start_new_session=True, close_fds=True, env=_env()
+        )
     finally:
         os.close(fd)
 
@@ -141,16 +147,36 @@ def _wait(cfg: Config, work: Path, proc: Any, unit: dict[str, str]) -> Started:
     end = CLOCK.monotonic() + float(cfg.pty_sup.start_timeout_s)
     while CLOCK.monotonic() < end:
         st = SP.read_state(work) or {}
-        up = st.get("status") == "running" and SP.socket_path(work).exists() and SP.supervisor_alive(st)
+        up = (
+            st.get("status") == "running"
+            and SP.socket_path(work).exists()
+            and SP.supervisor_alive(st)
+        )
         if up or st.get("status") == "exited":  # a lane that ended at once did start
             proc.poll()  # reap the launcher (the supervisor forked away from it)
             return Started(True, work=work, state=st, unit=unit)
         if st.get("status") == "failed":
-            return Started(False, f"the supervisor failed to start: {st.get('reason', '?')}", work=work, state=st, unit=unit)
+            return Started(
+                False,
+                f"the supervisor failed to start: {st.get('reason', '?')}",
+                work=work,
+                state=st,
+                unit=unit,
+            )
         if proc.poll() not in (None, 0) and not st:
-            return Started(False, f"the supervisor process ended with {proc.returncode}{_log_tail(work)}", work=work, unit=unit)
+            return Started(
+                False,
+                f"the supervisor process ended with {proc.returncode}{_log_tail(work)}",
+                work=work,
+                unit=unit,
+            )
         CLOCK.sleep(_POLL_S)
-    return Started(False, f"the supervisor did not report running in {cfg.pty_sup.start_timeout_s:g}s{_log_tail(work)}", work=work, unit=unit)
+    return Started(
+        False,
+        f"the supervisor did not report running in {cfg.pty_sup.start_timeout_s:g}s{_log_tail(work)}",
+        work=work,
+        unit=unit,
+    )
 
 
 def _log_tail(work: Path) -> str:
