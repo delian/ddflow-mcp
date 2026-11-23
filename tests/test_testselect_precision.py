@@ -73,6 +73,7 @@ def test_the_default_knob_values_cut_the_walk_at_a_hub_of_this_repository():
         "hub_importers": g.unit_tests_hub_importers,
         "max_hops": g.unit_tests_max_hops,
         "name_max_tests": g.unit_tests_name_max_tests,
+        "reads": g.unit_tests_reads_index == "on",
     }
 
 
