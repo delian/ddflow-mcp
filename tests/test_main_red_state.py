@@ -112,6 +112,35 @@ def test_max_behind_zero_reads_the_exact_head_only() -> None:
     assert _eval(State(), cfg, h, {h[0]: {}}).state == MW.GREEN
 
 
+def test_the_reference_record_is_at_most_max_behind_commits_behind_the_evidence() -> None:
+    cfg = Config()
+    cfg.baseline.max_behind = 1
+    h = _shas(7)
+    near = _eval(State(), cfg, h, {h[0]: {"t::new": "y"}, h[1]: {}})  # 1 behind: within
+    assert near.state == MW.RED and near.reference == h[1]
+    far = _eval(State(), cfg, h, {h[0]: {"t::new": "y"}, h[2]: {}})  # 2 behind: too old
+    assert far.reference == "" and far.new == () and far.known_red == ("t::new",)
+
+
+def test_max_behind_zero_reads_no_reference_record_either() -> None:
+    cfg = Config()
+    cfg.baseline.max_behind = 0
+    h = _shas(4)
+    got = _eval(State(), cfg, h, {h[0]: {"t::new": "y"}, h[1]: {}})
+    assert got.reference == "" and got.new == ()
+
+
+def test_the_last_verified_sha_reads_its_reference_within_max_behind_too() -> None:
+    cfg = Config()
+    cfg.baseline.max_behind = 1
+    h = _shas(7)
+    records = {h[0]: {"t::new": "y"}, h[1]: {"t::x": "z"}, h[3]: {}}
+    got = _eval(State(), cfg, h, records)
+    assert got.state == MW.RED and got.reference == h[1]
+    # h[1]'s own reference would be h[3], two commits back: out of bound, so h[1] is a baseline
+    assert got.verified == h[1]
+
+
 def test_the_last_verified_sha_is_the_newest_clean_record_behind_a_red_head() -> None:
     h = _shas(6)
     records = {h[0]: {"t::new": "y"}, h[2]: {}, h[4]: {"t::old": "z"}}
