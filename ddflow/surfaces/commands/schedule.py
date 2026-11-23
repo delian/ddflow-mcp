@@ -1,8 +1,8 @@
-"""`ddflow schedule list|show|search` and `schedule trigger list|show|evaluate` -- the
-human surface for `api.schedule`.
+"""`ddflow schedule list|show|search|due` and `schedule trigger list|show|evaluate` -- the
+human surface for `api.schedule`; `ddflow jobs` is the same command under its other name.
 
-The parser is built here (`add_schedule_parser`) so the CLI module needs one line to
-mount it; the authoring verbs and the MCP tool come with the job-authoring work.
+The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`;
+the authoring verbs and the MCP action come with the job-authoring work.
 """
 
 from __future__ import annotations
@@ -15,15 +15,23 @@ from ...core.outcome import FAIL
 from ..context import Ctx
 from ..render import emit_json
 
-_PAYLOADS = {"list": "rows", "search": "rows", "show": ""}
+_PAYLOADS = {"list": "rows", "search": "rows", "show": "", "due": "due"}
 
 
 def add_schedule_parser(sub) -> None:
-    sc = sub.add_parser("schedule", help="scheduled jobs: list, show and search their definitions")
+    # `jobs` is the operator's word for it (D-scheduler-answers); `ddflow job` (singular) runs
+    # DETACHED one-off commands and is a different command.
+    sc = sub.add_parser(
+        "schedule",
+        aliases=["jobs"],
+        help="recurring jobs and triggers: list, show, search, due (not `ddflow job`, which "
+        "runs detached one-off commands)",
+    )
     verbs = sc.add_subparsers(dest="schedule_cmd")
     ls = verbs.add_parser("list", help="every job, merged from the log, files and [cadence]")
     ls.add_argument("--tag", default="", help="only jobs carrying this tag")
     ls.add_argument("--enabled", action="store_true", help="only enabled jobs")
+    verbs.add_parser("due", help="the periodic passes due now (the `cadence` data)")
     sh = verbs.add_parser("show", help="one job: definition, source, needs, conflicts, runs")
     sh.add_argument("id")
     se = verbs.add_parser("search", help="jobs matching every word of the query")
@@ -153,6 +161,8 @@ def cmd_schedule(a, c: Ctx) -> int:
         out = A.schedule_show(c.repo, a.id)
     elif verb == "search":
         out = A.schedule_search(c.repo, a.query)
+    elif verb == "due":
+        out = A.schedule_due(c.repo, agent=c.requested_agent)
     else:
         out = A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
     if out.exit == FAIL:
@@ -163,6 +173,9 @@ def cmd_schedule(a, c: Ctx) -> int:
         return out.exit
     if verb == "show":
         print(_show(out.data))
+    elif verb == "due" and out.data.get("due"):
+        for d in out.data["due"]:
+            print(f"DUE: {d['cadence']}  {d['since']} {d['unit']} since last (every {d['every']})")
     elif out.data.get("rows"):
         print("\n".join(_line(r) for r in out.data["rows"]))
     else:

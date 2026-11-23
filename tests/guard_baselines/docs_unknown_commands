@@ -1,0 +1,7 @@
+# Command words the shipped docs and help topics name after `ddflow` that are NOT commands yet.
+# A RATCHET (tests/test_docs_commands_exist.py): a new unknown word fails the test, and a word
+# that has become a command (or left the docs) must be deleted from here. Never add a word to
+# hide a doc that names a command that does not exist: fix the doc or build the command.
+# word  why
+proposal  docs/guide/roadmap-review.md names `ddflow proposal edit`; proposals are records (bug filed)
+serve  docs/guide/tokens.md says "and later `ddflow serve`": a planned command, said as planned
