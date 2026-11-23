@@ -2530,7 +2530,8 @@
    "ended",
    "owners",
    "owner",
-   "log"
+   "log",
+   "parked"
   ],
   "output_schema": {
    "type": "object",
@@ -2556,6 +2557,7 @@
     "owners": {},
     "owner": {},
     "log": {},
+    "parked": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

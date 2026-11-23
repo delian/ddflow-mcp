@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-963 knobs across 94 sections, every one documented in place and listed, with its default
+966 knobs across 94 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=a24a1a1369c3 -->
-<details><summary>All 963 knobs across 94 sections</summary>
+<!-- ddflow:begin README/knobs sha=1da0193d625a -->
+<details><summary>All 966 knobs across 94 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -531,6 +531,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.chain_max_est_tokens` | `0` |  |
 | `lanes.chain_exclude_globs` | `[]` |  |
 | `lanes.chain_max_rows` | `20` |  |
+| `lanes.park` | `true` |  |
+| `lanes.auto_resume` | `"advise"` | `off` \| `advise` |
+| `lanes.park_report_s` | `86400` |  |
 | `lease.ttl_s` | `1800` |  |
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
