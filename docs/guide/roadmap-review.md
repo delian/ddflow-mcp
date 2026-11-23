@@ -82,7 +82,7 @@ operator's launcher `[roadmap].reviewer_launch`, a command template with the clo
 `{brief}`, `{findings}`, `{slice}`, `{run}`, `{dir}` and `{stop}` (each shell-quoted), run detached under
 `reviewer_timeout_s`. It starts at most `max_reviewers`. The launcher starts a program, so it is read ONLY
 from the machine-local layer (`ddflow config --local roadmap.reviewer_launch ...`) or the environment:
-from the committed config file it is refused. With no launcher the pass only prepares the run and prints
+from the committed config file it is refused. The launcher is the operator's own command in the operator's own environment: whatever a reviewer agent needs (an API key, a model, tool permissions) is that command's business, and `ddflow` hands it nothing else. With no launcher the pass only prepares the run and prints
 each slice's brief for the lead to hand to a reviewer.
 
 `ddflow roadmap review collect <run>` reads the findings files (never more than `check_max_bytes`),

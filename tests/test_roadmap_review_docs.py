@@ -52,8 +52,12 @@ def test_every_roadmap_knob_is_in_the_guide_and_in_the_help_topic(knob):
 
 @pytest.mark.parametrize("op", OPS)
 def test_every_operation_is_documented(op):
+    """Both pages spell each operation as its command, `roadmap review <op>`: a bare word anywhere
+    in the prose would count ("list", "run", "plan"), so only the command counts."""
     assert f"roadmap review {op}" in _text(GUIDE) or f"op={op}" in _text(GUIDE), op
-    assert f"review {op}" in _text(TOPIC) or op in _text(TOPIC), op
+    assert f"roadmap review {op}" in _text(TOPIC), (
+        f"the help topic never shows `roadmap review {op}`"
+    )
 
 
 def test_the_operations_listed_are_exactly_the_ones_the_command_has():
