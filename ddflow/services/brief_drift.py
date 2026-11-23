@@ -14,9 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ...infra import worktree as W
-from ...services import drift_notice as DN
-from ...services import freshness as FR
+from ..infra import worktree as W
+from . import drift_notice as DN
+from . import freshness as FR
 
 _SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
 

@@ -98,7 +98,7 @@ def test_the_freshness_line_follows_the_freshness_knob(repo):
 def test_a_probe_does_not_remember_the_tip_and_a_finished_task_is_never_called_stale(monkeypatch):
     from types import SimpleNamespace
 
-    from ddflow.api.lifecycle import brief_drift as BD
+    from ddflow.services import brief_drift as BD
 
     seen: list[bool] = []
     monkeypatch.setattr(BD.DN, "line", lambda *a, **k: seen.append(k["once"]) or "main moved: 1")
@@ -124,7 +124,7 @@ def test_a_probe_does_not_remember_the_tip_and_a_finished_task_is_never_called_s
 def test_a_lease_whose_worktree_is_gone_gives_no_line_and_no_traceback(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from ddflow.api.lifecycle import brief_drift as BD
+    from ddflow.services import brief_drift as BD
 
     item = SimpleNamespace(
         lease=SimpleNamespace(worktree=str(tmp_path / "gone")), globs=[], removed=False
