@@ -106,7 +106,10 @@ def test_record_with_an_output_file_keeps_the_same_evidence_and_its_own_extras(r
     want = R.output_evidence(out.read_text())
     for key in KEYS:
         assert ev[key] == want[key], key
-    assert ev["output_file"] == str(out), "the file's own path is still recorded beside it"
+    # the file's own path is still recorded beside it (a path under a home directory is what the
+    # log redacts: the project's temp folder is under one wherever the project lives)
+    home = str(out).startswith(("/home/", "/Users/"))
+    assert ev["output_file"] == ("[REDACTED:path]" if home else str(out))
 
 
 def test_the_values_themselves_are_pinned_not_only_their_agreement() -> None:
