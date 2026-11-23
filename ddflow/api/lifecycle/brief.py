@@ -41,6 +41,7 @@ from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
 from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
+from .. import resume_lanes as RL
 from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
@@ -420,6 +421,15 @@ def _localized(st) -> bool:
     )
 
 
+def _resume_lanes(repo, log, cfg, st, p, recovery, focus, dry_run: bool) -> str:
+    """The RESUME LANES block (RS-session-start-resume) of a control session's brief: none for a
+    brief about an item (named or held), which is a lane's own."""
+    if any(focus):
+        return ""
+    lines = RL.session_start(repo, log, cfg, st, p, recovery=recovery, dry_run=dry_run)
+    return "\n".join(lines) + "\n" if lines else ""
+
+
 @reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
@@ -467,6 +477,7 @@ def brief(
         reverse=True,
     )
     held_ids = [iid for _, iid in held]
+    item_arg = item  # what the caller named, before the held or suggested item fills it in
     suggested = False
     if not item and held_ids:
         item = held_ids[0]
@@ -513,7 +524,14 @@ def brief(
     undecided = CHO.brief_block(cfg)
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
-    prepended = paused_text + reports_block + (undecided + "\n" if undecided else "") + contest_text
+    lanes_text = _resume_lanes(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
+    prepended = (
+        paused_text
+        + lanes_text
+        + reports_block
+        + (undecided + "\n" if undecided else "")
+        + contest_text
+    )
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
     charter = CH.block(st, cfg, reserve=render_md._approx_tokens(prepended) if prepended else 0)
     decisions, rules = _governing(cfg, st, item, rules, charter=charter)
@@ -542,7 +560,7 @@ def brief(
         reserve=render_md._approx_tokens(prepended) if prepended else 0,
         agent=log.agent_id,
     )
-    text = _under_resume(text, reports_block, contest_text, undecided)
+    text = lanes_text + _under_resume(text, reports_block, contest_text, undecided)
     if p.finished:  # B28268eba1a: else only `doctor` ever said a phase was done
         text += "\n## Finished phases to close\n" + p.close_note() + "\n"
     text += _waiting_on_you(repo, st, cfg, held_ids)
