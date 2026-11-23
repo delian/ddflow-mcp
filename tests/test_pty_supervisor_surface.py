@@ -14,7 +14,7 @@ from ddflow.config import Config
 from ddflow.services import help as H
 from ddflow.surfaces import mcp
 
-pytestmark = pytest.mark.skipif(bool(PT.available()), reason="needs POSIX ptys")
+pytestmark = pytest.mark.skipif(not PT.supported(), reason="needs POSIX ptys")
 
 LANE = "lane-a"
 

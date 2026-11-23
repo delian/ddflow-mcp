@@ -79,7 +79,7 @@ def start(
     """Launch the supervisor of ``lane`` running ``argv`` (a list, never a shell line)."""
     if not cfg.pty_sup.enabled:
         return Started(False, "[pty_sup] enabled is false: no pty supervisor is started")
-    if why := PT.available():
+    if why := PT.unsupported():
         return Started(False, why)
     if not argv or not all(isinstance(a, str) for a in argv):
         return Started(False, "a lane command is a non-empty list of strings")

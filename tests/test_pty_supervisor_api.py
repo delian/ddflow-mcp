@@ -13,7 +13,7 @@ from ddflow.adapters import pty as PT
 from ddflow.api import lanes_pty as LP
 from ddflow.core import outcome as O
 
-pytestmark = pytest.mark.skipif(bool(PT.available()), reason="needs POSIX ptys")
+pytestmark = pytest.mark.skipif(not PT.supported(), reason="needs POSIX ptys")
 
 
 def until(pred, what, timeout=20.0):

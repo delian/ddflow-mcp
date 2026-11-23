@@ -18,7 +18,7 @@ from ddflow.services import lane_iolog as IO
 from ddflow.services.lanes.transport_pty import PtyTransport
 from ddflow.services.ptysup import spec as SP
 
-pytestmark = pytest.mark.skipif(bool(PT.available()), reason="needs POSIX ptys")
+pytestmark = pytest.mark.skipif(not PT.supported(), reason="needs POSIX ptys")
 
 
 def until(pred, what, timeout=20.0):

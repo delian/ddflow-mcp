@@ -29,7 +29,7 @@ from ddflow.services.ptysup import launch as LA
 from ddflow.services.ptysup import spec as SP
 from ddflow.services.ptysup import wire as W
 
-pytestmark = pytest.mark.skipif(bool(PT.available()), reason="needs POSIX ptys")
+pytestmark = pytest.mark.skipif(not PT.supported(), reason="needs POSIX ptys")
 
 
 def configured(repo: Path, extra: str = "") -> Config:

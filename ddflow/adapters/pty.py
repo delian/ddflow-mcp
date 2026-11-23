@@ -3,7 +3,7 @@
 One place for the operating-system calls a terminal needs (`openpty`, window size, controlling
 terminal, non-blocking reads and writes, raw mode) and for the private Unix socket a supervisor
 serves, so `services/ptysup` is plain logic. Linux and macOS only (POSIX ptys); a platform without
-them gets a refusal from `available`, never a half-working supervisor.
+them gets a refusal from `unsupported`, never a half-working supervisor.
 
 The socket: made 0600 in a directory the caller keeps 0700, bound under a restrictive umask (never
 world-reachable even for an instant), and every accepted peer is checked with SO_PEERCRED / its
@@ -36,11 +36,16 @@ _DIRECT = 100
 BACKLOG = 16
 
 
-def available() -> str:
-    """"" when this platform has POSIX ptys and Unix sockets, else why not."""
+def unsupported() -> str:
+    """Why this platform cannot run a pty supervisor, or "" when it has POSIX ptys and Unix sockets."""
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
         return "ptys and Unix sockets need a POSIX platform"
     return ""
+
+
+def supported() -> bool:
+    """Whether this platform can run a pty supervisor (`unsupported()` has nothing to say)."""
+    return not unsupported()
 
 
 # -- the pty ----------------------------------------------------------------------------------
