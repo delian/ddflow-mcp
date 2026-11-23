@@ -13,15 +13,40 @@ from typing import Any
 
 from ...core import outcome as O
 from ...core import recovery_plan as RP
+from ...core.model import fold
 from ...core.plain import plain
 from ...infra.worktree import absolutise
 from ...services import jobs as JOBS
 from ...services import leases as L
 from ...services import mergequeue as MQ
 from ...services import recovery as SR
+from ...services.cleanup.dispose import record_item_removed
 from ...services.gates import running as RUN
-from ...views.markdown import needs_salvage
+from ...views.markdown import needs_salvage, split_harness
 from .._base import _load
+
+
+def _release_gone(log, rows) -> list[str]:
+    """Record `worktree.removed` for every open item whose tree is gone and whose branch holds
+    nothing: `scan` measured it empty (``salvageable`` False, no recorded path), it is not the
+    harness's own tree and no lease holds it, so the entry has nothing left to say and would be
+    reported for ever (RC-recover-cleanup). Returns the item ids released."""
+    gone = [
+        r
+        for r in rows
+        if r.kind == "orphan_worktree"
+        and not r.adopted
+        and not r.worktree
+        and r.salvageable is False
+    ]
+    items = fold(log.read_all(), strict=False).items if gone else {}
+    released = []
+    for r in gone:
+        it = items.get(r.item)
+        if it is not None and it.worktree and it.lease is None and not it.terminal:
+            record_item_removed(log, it)
+            released.append(r.item)
+    return released
 
 
 def recover(
@@ -50,7 +75,10 @@ def recover(
     )
     if not (all or plan):
         log, cfg, _ = _load(repo, agent)
-        found = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
+        swept = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
+        # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
+        found, harness = split_harness(swept)
+        released = _release_gone(log, swept) if apply else []
         # Every entry a person must look at before ddflow acts: a tree git could not
         # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
         # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
@@ -61,7 +89,9 @@ def recover(
             "count": len(found),
             "salvageable": len(salvageable),
             "applied": apply,
-            "_render": {"found": found, "salvageable": salvageable},
+            "harness": harness,
+            "released": released,
+            "_render": {"found": found, "salvageable": salvageable, "harness": harness},
         }
         if not found:
             return O.nothing(

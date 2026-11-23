@@ -166,6 +166,12 @@ def _classify(
         t.done = f"fully merged into {base} — safe to remove"
 
 
+def _state_of(item: Item) -> str:
+    """The word `cleanup` says for an item's state: a REMOVED item (`task.removed`) is out of the
+    queue whatever state it was left in, so it is not "open" or "running" (B37d52cecc7)."""
+    return "removed" if getattr(item, "removed", False) else item.state
+
+
 def _claimed_by(root: Path, state: State) -> tuple[dict[str, Item], dict[str, Item]]:
     """The queue's side of "who owns this tree": items by branch and by normalised path."""
     by_branch = {it.branch: it for it in state.items.values() if it.branch}
@@ -295,7 +301,7 @@ def _stale_branch(
     t = TreeState(name=branch, branch=branch, kind="stale_branch")
     item = by_branch.get(branch)
     if item:
-        t.item, t.item_state = item.id, item.state
+        t.item, t.item_state = item.id, _state_of(item)
     who = guard.held_branches.get(branch)
     if who:
         # `claim` takes the lease before the tree exists, and `--no-worktree` never
@@ -337,7 +343,7 @@ def survey(repo: Path, cfg: Config, state: State) -> Plan:
         t = TreeState(name=Path(path).name, path=path, branch=branch)
         item = by_branch.get(branch) or by_path.get(_key(path))
         if item:
-            t.item, t.item_state = item.id, item.state
+            t.item, t.item_state = item.id, _state_of(item)
         wt = W.Worktree(item=t.item or t.name, path=Path(path), branch=branch, base=base)
         unknown = _measure(t, wt)
 
