@@ -108,6 +108,7 @@ from .handlers.links import (
     _h_record_extended,
     _linking,
 )
+from .handlers.parking import PARKING_HANDLERS
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.queue import QUEUE_HANDLERS
@@ -241,6 +242,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
     **PAUSE_HANDLERS,
+    # first writer: services/parking.py (a lease that ends with work attached, `lanes park`)
+    **PARKING_HANDLERS,
     **WAKE_HANDLERS,
     # first writer: api/mergequeue_add.py / mergequeue_run.py (services/mergequeue_events.py)
     **QUEUE_HANDLERS,

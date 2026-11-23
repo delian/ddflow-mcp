@@ -139,6 +139,7 @@ from .knowledge import (
 )
 from .lane_views import lanes, lanes_watch
 from .lanes_owner import lanes_adopt, lanes_owners
+from .lanes_parking import split_text as split_park_text
 from .lifecycle import (
     DEFAULT_CHECK_RECOVERY,
     DEFAULT_NEXT_KIND,
@@ -428,6 +429,7 @@ __all__ = [
     "show_report",
     "similar",
     "split",
+    "split_park_text",
     "stale_server_facts",
     "stale_server_note",
     "status",
