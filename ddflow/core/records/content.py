@@ -298,6 +298,42 @@ class Schedule:
     by: str = ""
     #: Why it was removed; "" while defined. A removed job is kept, like a forgotten memory.
     removed: str = ""
+    # -- SJ-fields: what fires it, what it does and how it behaves when late, busy or failing. An
+    # old definition folds with these at their defaults. Validated by `core/schedule_fields`.
+    #: What fires it, alongside or instead of `cadence`: ``{kind: time|event|threshold, ...}``.
+    triggers: list[dict[str, Any]] = field(default_factory=list)
+    #: A predicate tree over named facts (all/any/not/{fact, op, value}); {} = always.
+    when: dict[str, Any] = field(default_factory=dict)
+    #: What a firing does: ``{kind: file_item|check|command|prompt|notify|bug|note, ...}``.
+    action: dict[str, Any] = field(default_factory=dict)
+    #: The IANA zone of a calendar trigger ("" = the project's default) and the DST policy: a
+    #: spring-forward gap ``shift``s to the next valid time, a fall-back repeat runs the ``first``.
+    tz: str = ""
+    on_gap: str = "shift"  # shift | skip
+    on_fold: str = "first"  # first | last
+    #: A late run: "" = by what the job does (`schedule_fields.effective_misfire`), else
+    #: skip | run_once | coalesce; `grace_s` is how late it may still start (0 = the default).
+    misfire: str = ""
+    grace_s: int = 0
+    #: A run due while the previous one is still open: skip | queue_one | replace | allow.
+    overlap: str = "skip"
+    retry: dict[str, int] = field(default_factory=dict)
+    #: Seconds a run may take (0 = the action kind's default).
+    timeout_s: int = 0
+    #: A UTC instant after which it stops firing ("" = never) and a cap on runs (0 = none).
+    expires_at: str = ""
+    max_runs: int = 0
+    #: {max_runs_per_window, window_s, backoff_base_s, backoff_max_s, budget_tokens, budget_usd}.
+    limits: dict[str, Any] = field(default_factory=dict)
+    #: Who answers for it (a person or agent id).
+    owner: str = ""
+    # -- DERIVED, never carried by an event (a source or a trust step sets them): where the
+    # definition lives, who authored it, whether a company policy forbids a lower layer to
+    # change it, and the hash a person trusted (SJ-trust-authoring).
+    layer: str = "project"
+    origin: str = ""
+    locked: bool = False
+    definition_hash: str = ""
 
 
 @dataclass

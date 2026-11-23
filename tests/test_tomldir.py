@@ -33,9 +33,9 @@ TRIGGER_FILES = {
 
 GOLDEN_SCHEDULE_ERRORS = [
     ".ddflow/schedules/Bad.Id.toml: job id 'Bad.Id' must be letters, digits, '_' and '-' only (a plain TOML key, D-plain-keys)",
-    ".ddflow/schedules/badfield.toml: unknown field(s) bogus: a job has title, cadence, needs, scope_globs, concurrency_group, prompt, mode, budget, escalate, missed, jitter, enabled, tags",
+    ".ddflow/schedules/badfield.toml: unknown field(s) bogus: a job has title, cadence, needs, scope_globs, concurrency_group, prompt, mode, budget, escalate, missed, jitter, enabled, tags, triggers, when, action, tz, on_gap, on_fold, misfire, grace_s, overlap, retry, timeout_s, expires_at, max_runs, limits, owner",
     ".ddflow/schedules/broken.toml: cannot read it: Invalid value (at line 1, column 9)",
-    ".ddflow/schedules/nocadence.toml: cadence is required: one of every_days, every_tasks, every_phases",
+    ".ddflow/schedules/nocadence.toml: cadence is required: one of every_days, every_tasks, every_phases (or give triggers)",
     ".ddflow/schedules/wrongid.toml: id 'other' differs from the file name; a job file is <id>.toml",
 ]
 GOLDEN_TRIGGERS = {
