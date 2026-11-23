@@ -89,3 +89,6 @@
 {"agent":"gh-2","data":{"at":1795440638.0525618,"holder":"gh-2"},"id":"ee6e4f329b4156d6d79023180","kind":"lease.renewed","lamport":225234,"schema":1,"subject":"fix-B55637c8fbc","ts":"2026-11-23T13:30:39.815667Z"}
 {"agent":"gh-2","data":{"at":1795440934.462332,"holder":"gh-2"},"id":"e9108df231fba00fab9d5f390","kind":"lease.renewed","lamport":225236,"schema":1,"subject":"fix-B55637c8fbc","ts":"2026-11-23T13:35:34.721103Z"}
 {"agent":"gh-2","data":{"at":1795441838.8416674,"holder":"gh-2"},"id":"e9c1b0888650e52b3d9c4f2bd","kind":"lease.renewed","lamport":225266,"schema":1,"subject":"fix-B55637c8fbc","ts":"2026-11-23T13:50:38.982738Z"}
+{"agent":"gh-2","data":{"at":1795442359.2899158,"holder":"gh-2"},"id":"e9c5dd79757dcef5b6e84c4df","kind":"lease.renewed","lamport":225292,"schema":1,"subject":"fix-B55637c8fbc","ts":"2026-11-23T13:59:20.639003Z"}
+{"agent":"gh-2","data":{"evidence":{"scores":{"L3b282da430":0.215254018},"surfaced":["L3b282da430"]},"result":"1"},"id":"ec05528c99aa96a4b09e75ab9","kind":"cadence.ran","lamport":225293,"schema":1,"subject":"recall_recheck:fix-B55637c8fbc","ts":"2026-11-23T13:59:23.193022Z"}
+{"agent":"gh-2","data":{"at":1795442741.0239117,"holder":"gh-2"},"id":"e25ba9dfee9dff0970d62f02f","kind":"lease.renewed","lamport":225298,"schema":1,"subject":"fix-B55637c8fbc","ts":"2026-11-23T14:05:42.177919Z"}
