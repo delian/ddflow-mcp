@@ -20,3 +20,9 @@ class MergeConfig:
         choices=("warn", "refuse"),
         strictest=("refuse", "a merge with unsettled required gates needs --force and an approval"),
     )
+    when_main_red: str = knob(
+        "hold",
+        doc="What `ddflow merge` does while main is RED (DX-main-red-state; `ddflow main` says why): a NEW failing test in the newest whole-suite record of main, or a failed post-merge check that no closed bug has answered. 'hold' (default): a merge of an item that does not fix main is refused before any git action, naming the red, its owner and the fix task; the fix task of the red's bug, and the item that broke main, still merge. 'warn': the branch lands and a progress line names the red. Known-red ids (failing in the earlier record too) never make main red. Nobody forces past a hold: the way through is the fix task, or this knob set to 'warn'. An agent's edit of this knob is a `config.set`, which needs a person's approval. Change it for the project (`ddflow config merge.when_main_red warn`), for this machine (add --local), per run (DDFLOW_MERGE_WHEN_MAIN_RED), or over MCP with `ddflow_configure`.",
+        choices=("hold", "warn"),
+        strictest=("hold", "a merge that does not fix a red main is refused"),
+    )

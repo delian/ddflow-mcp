@@ -16,6 +16,7 @@ from ...infra.log import EventLog, reads_once
 from ...services import gates as G
 from ...services import leasebreak as LBR
 from ...services import leases as L
+from ...services import mainwatch as MW
 from ...services import upgrade_check as UC
 from ...services import waiting as WG
 from ...services.approvals import view as V
@@ -232,6 +233,8 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         data["stranded"] = (
             stranded  # removed, lease still live: in every clone, not only the holder's
         )
+    main = MW.current(repo, cfg, st)  # DX-main-red-state: green | red | unknown, always said
+    data["main"] = main.compact(cfg)
     if st.skipped_kinds:
         data["skipped_kinds"] = dict(st.skipped_kinds)
     flagged = G.refuted_passes(st)
@@ -283,6 +286,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "yields": [LBR.yield_text(v) for v in yield_vs],
         "stranded": [x["text"] for x in stranded],
         "health": [*wait_findings(cycles, cfg, alarms), *health],
+        "main": main.lines(cfg),
         "recoverable": rec,
         "findings": findings,
         "hours": hours,
