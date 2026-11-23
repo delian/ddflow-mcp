@@ -385,3 +385,8 @@ def test_a_reason_that_starts_with_restore_words_is_kept_whole():
     assert split_text("restore=item:T3 waits on T3") == ("item:T3", "waits on T3")
     assert split_text("restore=point was the cause") == ("", "restore=point was the cause")
     assert split_text("plain reason") == ("", "plain reason")
+
+
+def test_a_negative_report_age_is_refused(repo):
+    _setup(repo, "T1")
+    assert run_cli(repo, "config", "lanes.park_report_s", "-1", agent=OP)[0] != 0
