@@ -36,10 +36,11 @@ from .. import observed_globs as OG
 from .. import review_exclude as RX
 from ..cadence import phase_overdue
 from ..docsonly import diff_is_docs_only, diff_is_trivial
-from ..gates import evidence as GE
 from ..gates import reviewers as GR
+from ..gates.evidence import head_of
 from ..gates.evidence import tree_being_completed as _tree_being_completed
 from ._changed import changed_paths
+from ._lineage import descends_by_state_only
 from .rules_notes import (  # noqa: F401  (the names this module's callers and tests still read here)
     _DOC_SUFFIXES,
     _TEST_DOC_DIRS,
@@ -330,9 +331,7 @@ def _reconciled_blocker(cfg: Config, it: Item, repo: Path | None = None) -> str:
             return False
         if sha.startswith(reconciled_main):
             return True
-        return repo is not None and GE.descends_by_state_only(
-            reconciled_full, GE.head_of(sha), repo
-        )
+        return repo is not None and descends_by_state_only(reconciled_full, head_of(sha), repo)
 
     def passed_on_reconciled_tree(gate: str) -> bool:
         # A pass recorded BEFORE the reconcile is a stale pre-merge run; the guard asks for
