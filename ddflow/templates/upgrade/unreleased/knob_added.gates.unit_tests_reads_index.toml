@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.unit_tests_reads_index"
+new = '"on"'
+why = "A selected run took only tests that import the change, so a doc, template, golden or README edit selected nothing and two red mains passed their lanes' ci."
+effect = "on: a selected run also takes the tests whose source reads a changed path, each with the reason 'reads <path>'. off: imports, names and declarations only, as before."
+impact = "additive"
