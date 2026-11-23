@@ -56,7 +56,7 @@ log), and in `pty/` (0700): `pty.sock` (0600; a peer of another user is refused 
 `spec.json` (what to run; no secret values, the variables are named), `state.json` (supervisor pid and
 start time, child pid, owner and epoch, exit code or signal, log head; what a reader uses when the
 supervisor is gone) and `supervisor.log`. A long repository path works: the socket is reached through
-an open directory descriptor when the path is longer than a socket address allows. Transport
+an open directory descriptor when the path is longer than a socket address allows. The detach key is one character; input typed after it in the same read is dropped. Transport
 `cleanup` stops the supervisor and removes `pty/`; the io log is a durable record and stays.
 
 ## What is in the log, and what is not

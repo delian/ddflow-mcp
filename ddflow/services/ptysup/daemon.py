@@ -20,6 +20,7 @@ from typing import Any
 from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
+from ...adapters.proc import kill_group
 from ...config import Config
 from ...config_sections.pty_sup import PtySupConfig
 from ...infra.log import EventLog
@@ -153,17 +154,28 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     secrets = tuple(env[n] for n in spec.secret_names if env.get(n))
     io, note = _open_log(spec, cfg, secrets)
     note_head = _anchor_hook(cfg, spec, io, float(cfg.pty_sup.anchor_interval_s)) if io is not None else None
+    asked: list[str] = []  # a stop that arrives before the supervisor exists is kept, not lost
+    holder: list[Supervisor] = []
+    for sig, why in ((signal.SIGTERM, "SIGTERM to the supervisor"), (signal.SIGINT, "SIGINT to the supervisor")):
+        signal.signal(sig, lambda *_, why=why: holder[0].note_stop(why) if holder else asked.append(why))
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     master, slave = PT.open_pty(int(cfg.pty_sup.rows), int(cfg.pty_sup.cols))
     try:
         child = PT.spawn(spec.argv, slave, cwd=spec.cwd or None, env=child_env(spec, env))
     finally:
         os.close(slave)
-    listener = PT.listen_unix(SP.socket_path(work))
+    try:
+        listener = PT.listen_unix(SP.socket_path(work))
+    except OSError:
+        kill_group(child)  # no socket, no supervisor: the lane is not left running unattended
+        child.wait()
+        os.close(master)
+        raise
     sup = Supervisor(spec=spec, cfg=cfg, work_dir=work, master=master, child=child, listener=listener, io=io, on_state=lambda s: _state(s, spec, work, io_note=note))
+    holder.append(sup)
+    if asked:
+        sup.note_stop(asked[0])
     _state(sup, spec, work, io_note=note)
-    signal.signal(signal.SIGTERM, lambda *_: sup.request_stop("SIGTERM to the supervisor"))
-    signal.signal(signal.SIGINT, lambda *_: sup.request_stop("SIGINT to the supervisor"))
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
         code = sup.run()
     finally:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import selectors
 import signal
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -164,24 +164,21 @@ def _session(path: Path, hello: Hello, timeout: float, *packets: bytes) -> Reply
 
 def send(path: Path, hello: Hello, data: bytes, timeout: float) -> Reply:
     """Write ``data`` to the lane (takes the writer lease for the moment; refused while another holds it)."""
-    hello.mode = "rw"
-    return _session(path, hello, timeout, *(W.pack(W.INPUT, data[i : i + 65_536]) for i in range(0, len(data), 65_536)))
+    return _session(path, replace(hello, mode="rw"), timeout, *(W.pack(W.INPUT, data[i : i + 65_536]) for i in range(0, len(data), 65_536)))
 
 
 def signal_lane(path: Path, hello: Hello, sig: str, timeout: float) -> Reply:
     """Signal the lane's process group (``STOP`` = TERM, then KILL after the grace), without a writer lease."""
-    hello.mode = "ctl"
-    return _session(path, hello, timeout, W.pack_json(W.SIGNAL, {"sig": sig}))
+    return _session(path, replace(hello, mode="ctl"), timeout, W.pack_json(W.SIGNAL, {"sig": sig}))
 
 
 def redraw(path: Path, hello: Hello, timeout: float) -> Reply:
-    hello.mode = "ctl"
-    return _session(path, hello, timeout, W.pack(W.REDRAW))
+    return _session(path, replace(hello, mode="ctl"), timeout, W.pack(W.REDRAW))
 
 
 def tail(path: Path, hello: Hello, replay: int, timeout: float) -> Reply:
     """Attach read-only just long enough to read the replayed tail (``replay`` bytes at most)."""
-    hello.mode, hello.replay = "ro", replay
+    hello = replace(hello, mode="ro", replay=replay)
     link = connect(path, timeout)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
@@ -205,7 +202,7 @@ def attach(path: Path, hello: Hello, *, stdin: int, stdout: int, detach_key: str
     try:
         size = PT.terminal_size(stdout)
         if size:
-            hello.rows, hello.cols = size
+            hello = replace(hello, rows=size[0], cols=size[1])
         got = _hello(link, hello, timeout)
         if not got.ok:
             return got

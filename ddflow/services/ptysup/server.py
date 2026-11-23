@@ -96,6 +96,7 @@ class Supervisor:
         self.stop_deadline = 0.0
         self.stop_reason = ""
         self.stopping = False
+        self.pending_stop = ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
         self.last_output = CLOCK.monotonic()
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
@@ -115,6 +116,11 @@ class Supervisor:
                 break
         self._close()
         return self.exit_code if self.exit_code is not None else 128 + self.exit_signal
+
+    def note_stop(self, why: str) -> None:
+        """For a signal handler: record that a stop was asked and do nothing else. A handler runs
+        between two bytecodes of the loop, possibly inside a log write; the loop does the stop."""
+        self.pending_stop = self.pending_stop or why
 
     def request_stop(self, why: str) -> None:
         """Ask the lane to end (SIGTERM to its group, SIGKILL after the grace); idempotent."""
@@ -142,6 +148,9 @@ class Supervisor:
 
     def _tick(self) -> None:
         now = CLOCK.monotonic()
+        if self.pending_stop:
+            why, self.pending_stop = self.pending_stop, ""
+            self.request_stop(why)
         if not self.ended and self.child.poll() is not None:
             self._on_exit()
         if self.stopping and not self.ended and self.stop_deadline and now >= self.stop_deadline:
@@ -327,11 +336,14 @@ class Supervisor:
         return False
 
     def _hello(self, c: Client, h: dict[str, Any]) -> None:
-        """Admit a client or refuse it with a reason; the order is: protocol, mode, fence (an adopter
-        raises the floor and evicts the old owner's clients first), client cap, writer lease."""
+        """Admit a client or refuse it with a reason; the order is: protocol, mode, fence, client cap, writer
+        lease (each judged as if the old owner's clients of an adoption were gone); an admitted adopter
+        then raises the floor and evicts them."""
         mode, owner, epoch = str(h.get("mode") or "ro"), str(h.get("owner") or "")[:128], _int(h.get("epoch"))
         if why := self._hello_refusal(h, mode, owner, epoch):
             return self._drop(c, why, refuse=True)
+        if epoch > self.epoch:  # an adopter, admitted: the old owner's clients, its writer lease with them, go
+            self._raise_floor(owner, epoch)
         c.mode, c.owner, c.epoch = mode, owner, epoch
         c.name = str(h.get("client") or f"client-{c.cid}")[:_NAME_MAX]
         if mode == "rw":
@@ -349,25 +361,32 @@ class Supervisor:
         self.on_state(self)
 
     def _hello_refusal(self, h: dict[str, Any], mode: str, owner: str, epoch: int) -> str:
-        """Why this hello is refused ('' to admit); may raise the owner floor (see `_hello`)."""
+        """Why this hello is refused ('' to admit). Nothing is changed here: an adopter (a higher
+        epoch) is judged as if the clients of older epochs were already gone, and the floor is raised
+        by `_hello` only once it is admitted, so a refused adoption fences nobody."""
         if h.get("v") != W.PROTOCOL:
             return f"protocol {h.get('v')!r}: this supervisor speaks {W.PROTOCOL}"
         if mode not in ("ro", "rw", "ctl"):
             return f"mode {mode[:20]!r} is not ro, rw or ctl"
         if why := self._fence(owner, epoch):
             return why
-        if epoch > self.epoch:  # an adopter: the old owner's clients, its writer lease with them, go first
-            self._raise_floor(owner, epoch)
-        if sum(1 for x in self.clients.values() if x.attached) >= int(self.cfg.max_clients):
+        gone = self._fenced_by(epoch)
+        if sum(1 for x in self.clients.values() if x.attached and x.cid not in gone) >= int(self.cfg.max_clients):
             return f"{self.cfg.max_clients} clients are attached (the cap)"
         if mode != "rw":
             return ""
         if self.ended:
             return "the lane has ended: attach read-only"
         held = self.clients.get(self.writer)
-        if held is not None:
+        if held is not None and held.cid not in gone:
             return f"the writer lease is held by {held.name or 'client ' + str(held.cid)} since {int(held.since)}; attach read-only (mode ro) or wait for it to detach"
         return ""
+
+    def _fenced_by(self, epoch: int) -> set[int]:
+        """The attached clients a hello of ``epoch`` would evict: those of an older, known epoch."""
+        if epoch <= self.epoch:
+            return set()
+        return {x.cid for x in self.clients.values() if x.attached and 0 < x.epoch < epoch}
 
     def _fence(self, owner: str, epoch: int) -> str:
         if epoch <= 0:
@@ -482,7 +501,7 @@ class Supervisor:
     def _drop(self, c: Client, why: str, *, refuse: bool = False, quiet: bool = False) -> None:
         if c.cid not in self.clients:
             return
-        if refuse:  # one best-effort, blocking-free attempt to tell the client why
+        if refuse and not c.out:  # one best-effort attempt (a client with a backlog gets none: a partial packet helps nobody)
             try:
                 c.sock.send(W.pack_json(W.REFUSE, {"reason": why}))
             except OSError:

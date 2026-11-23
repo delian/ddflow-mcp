@@ -18,17 +18,18 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio
 from ...adapters import pty as PT
 from ...adapters import proc as P
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
-from ...adapters.fsio import read_tail_nofollow
 from ...config import Config
 from .. import workdir as WD
 from ..lanes import unit as UNIT
 from . import client as CL
 from . import spec as SP
 
+_LOCK_SLACK_S = 1.0  #: how long past `start_timeout_s` a second start waits for the lane's start lock
 _POLL_S = 0.05  #: how often a launcher looks at the state file while it waits for the supervisor
 _LOG_SHOWN = 600  #: bytes of the supervisor's own log quoted in a failed start
 
@@ -45,6 +46,8 @@ class Started:
 def work_dir(repo: Path, cfg: Config, lane: str) -> tuple[Path | None, str]:
     """The lane's durable work directory, or why not (a bad name, outside the repo, over its cap)."""
     got = WD.ensure(repo, cfg, lane)
+    if not got.ok and "cannot create" in got.reason:  # another start made it first (`ensure` races on its mkdir)
+        got = WD.ensure(repo, cfg, lane)
     return (got.path, "") if got.ok and got.path is not None else (None, got.reason)
 
 
@@ -83,20 +86,29 @@ def start(
     work, why = work_dir(Path(repo), cfg, lane)
     if work is None:
         return Started(False, why)
-    if running(work) is not None:
-        return Started(False, f"lane {lane} already has a running pty supervisor", work=work)
     folder = SP.ensure_folder(work)
     if isinstance(folder, str):
         return Started(False, folder, work=work)
+    try:  # one start at a time per lane: the check, the cleanup and the launch are one step
+        with fsio.file_lock(folder / SP.LOCK, float(cfg.pty_sup.start_timeout_s) + _LOCK_SLACK_S):
+            spec = SP.Spec(
+                lane=lane, repo=str(Path(repo).resolve()), argv=list(argv), item=item, cwd=cwd,
+                env_names=list(env_names), secret_names=list(secret_names), fixed_env=dict(fixed_env or {}),
+                owner=owner, epoch=int(epoch), settings=settings_dict(cfg),
+            )  # fmt: skip
+            return _launch(cfg, work, folder, spec)
+    except fsio.LockTimeout:
+        return Started(False, f"another start of lane {lane} did not finish in time", work=work)
+
+
+def _launch(cfg: Config, work: Path, folder: Path, spec: SP.Spec) -> Started:
+    """The start itself, under the lane's start lock."""
+    if running(work) is not None:
+        return Started(False, f"lane {spec.lane} already has a running pty supervisor", work=work)
     for stale in (SP.STATE, SP.SOCKET):
         (folder / stale).unlink(missing_ok=True)
-    spec = SP.Spec(
-        lane=lane, repo=str(Path(repo).resolve()), argv=list(argv), item=item, cwd=cwd,
-        env_names=list(env_names), secret_names=list(secret_names), fixed_env=dict(fixed_env or {}),
-        owner=owner, epoch=int(epoch), settings=settings_dict(cfg),
-    )  # fmt: skip
     path = SP.write_spec(work, spec)
-    plan = UNIT.plan(cfg, owner=owner or lane, item=lane)
+    plan = UNIT.plan(cfg, owner=spec.owner or spec.lane, item=spec.lane)
     if plan.refusal:
         return Started(False, plan.refusal, work=work)
     cmd = [*plan.argv, sys.executable, "-m", "ddflow.services.ptysup", str(path), "--daemonize"]
@@ -129,7 +141,7 @@ def _wait(cfg: Config, work: Path, proc: Any, unit: dict[str, str]) -> Started:
     end = CLOCK.monotonic() + float(cfg.pty_sup.start_timeout_s)
     while CLOCK.monotonic() < end:
         st = SP.read_state(work) or {}
-        up = st.get("status") == "running" and SP.socket_path(work).exists()
+        up = st.get("status") == "running" and SP.socket_path(work).exists() and SP.supervisor_alive(st)
         if up or st.get("status") == "exited":  # a lane that ended at once did start
             proc.poll()  # reap the launcher (the supervisor forked away from it)
             return Started(True, work=work, state=st, unit=unit)
@@ -143,7 +155,7 @@ def _wait(cfg: Config, work: Path, proc: Any, unit: dict[str, str]) -> Started:
 
 def _log_tail(work: Path) -> str:
     try:
-        data, _ = read_tail_nofollow(SP.folder(work) / SP.LOG, _LOG_SHOWN)
+        data, _ = fsio.read_tail_nofollow(SP.folder(work) / SP.LOG, _LOG_SHOWN)
     except OSError:
         return ""
     text = data.decode("utf-8", "replace").strip()

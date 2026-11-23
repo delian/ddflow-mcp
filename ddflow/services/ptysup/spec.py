@@ -22,6 +22,7 @@ SOCKET = "pty.sock"
 SPEC = "spec.json"
 STATE = "state.json"
 LOG = "supervisor.log"
+LOCK = "start.lock"  #: held while a launcher checks, cleans and starts: one start at a time per lane
 #: Files read back are cut here: a state or spec file is a few hundred bytes, never megabytes.
 _READ_MAX = 262_144
 
@@ -142,4 +143,4 @@ def supervisor_alive(state: dict[str, Any] | None) -> bool:
         return False
     except PermissionError:
         return False
-    return not want or pid_start(pid) == want
+    return pid_start(pid) == want  # no start time on record cannot vouch for a recycled pid (both are empty only where /proc is absent)

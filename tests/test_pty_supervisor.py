@@ -550,3 +550,87 @@ def test_the_supervisor_runs_in_a_systemd_scope_of_its_own_when_systemd_can(repo
     mine = Path("/proc/self/cgroup").read_text()
     theirs = Path(f"/proc/{pid}/cgroup").read_text()
     assert "ddflow-job-" in theirs and theirs != mine
+
+
+# -- review findings (RS-pty-supervisor critic round 1) ------------------------------------------
+
+
+def test_a_malformed_or_wrongly_shaped_hello_is_refused_and_the_lane_goes_on(start):
+    work = start(LINES)
+    sock = SP.socket_path(work)
+    for body in (b"not json", b"[1]", b'"s"', b"{}"):
+        raw = PT.connect_unix(sock, 5)
+        raw.sendall(W.pack(W.HELLO, body))
+        raw.settimeout(5)
+        got = b""
+        while chunk := raw.recv(4096):
+            got += chunk
+        assert b"protocol" in got, body  # a REFUSE naming the protocol, then the connection ends
+        raw.close()
+    for kind in (W.RESIZE, W.SIGNAL):  # wrong-shaped control bodies after a good hello
+        link = CL.connect(sock, 5)
+        assert CL._hello(link, CL.Hello(mode="rw"), 5).ok
+        link.send(W.pack(kind, b"[1]"))
+        link.close()
+    assert CL.status(sock, 5).status["state"] == "running"
+
+
+def test_a_refused_adoption_does_not_raise_the_owner_floor(repo, tmp_path, request):
+    cfg = configured(repo)
+    work = started(repo, cfg, tmp_path, LINES, owner="A", epoch=5)
+    request.node.work_dirs.append(work)
+    sock = SP.socket_path(work)
+    person = CL.connect(sock, 5)
+    assert CL._hello(person, CL.Hello(mode="rw", name="person"), 5).ok  # epoch 0: a stranger holding the lease
+    refused = CL.send(sock, CL.Hello(owner="B", epoch=6, name="adopter"), b"x", 5)
+    assert not refused.ok and "writer lease is held by person" in refused.reason
+    st = CL.status(sock, 5).status
+    assert (st["owner"], st["epoch"]) == ("A", 5)  # nobody was fenced by an adoption that did not happen
+    assert CL.tail(sock, CL.Hello(owner="A", epoch=5), 10, 5).ok  # the owner is still welcome
+    person.close()
+
+
+def test_the_calls_do_not_change_the_hello_they_are_given(start):
+    work = start(LINES)
+    hello = CL.Hello(mode="rw", owner="", epoch=0, name="x", replay=7)
+    before = (hello.mode, hello.replay)
+    CL.tail(SP.socket_path(work), hello, 100, 5)
+    CL.redraw(SP.socket_path(work), hello, 5)
+    CL.signal_lane(SP.socket_path(work), hello, "WINCH", 5)
+    assert (hello.mode, hello.replay) == before
+
+
+def test_a_sigterm_that_arrives_mid_run_stops_the_lane_with_an_intact_log(start):
+    work = start(LINES)
+    st = SP.read_state(work)
+    for _ in range(5):  # a burst: the handler only notes it, the loop acts once
+        os.kill(st["supervisor_pid"], signal.SIGTERM)
+    until(lambda: not alive(st["supervisor_pid"]), "the supervisor to end")
+    assert IO.verify(work).ok
+    stops = [f for f in frames(work) if f["kind"] == "marker" and "stop requested" in f["data"]]
+    assert len(stops) == 1
+
+
+def test_two_starts_at_once_make_one_supervisor(repo, tmp_path, request):
+    import threading
+
+    cfg = configured(repo)
+    results = []
+
+    def go():
+        results.append(LA.start(repo, cfg, "lane-a", child(tmp_path, LINES)))
+
+    threads = [threading.Thread(target=go) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert sum(r.ok for r in results) == 1, [r.reason for r in results]
+    assert all("already has a running pty supervisor" in r.reason for r in results if not r.ok), [r.reason for r in results]
+    request.node.work_dirs.append(next(r.work for r in results if r.ok))
+
+
+def test_a_state_without_a_start_time_cannot_vouch_for_a_live_pid():
+    assert not SP.supervisor_alive({"supervisor_pid": os.getpid()})
+    assert SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": SP.pid_start(os.getpid())})
+    assert not SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": "1"})
