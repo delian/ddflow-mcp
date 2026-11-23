@@ -193,7 +193,7 @@ def test_a_registered_kind_plugs_into_the_same_evaluator():
         with pytest.raises(ValueError):
             JD.register_kind("at", at)
     finally:
-        JD.unregister_kind("at")
+        JD._KINDS.pop("at", None)
 
 
 def test_an_unknown_kind_is_reported_not_raised():

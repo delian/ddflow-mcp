@@ -18,7 +18,7 @@ What it decides, per job, is one `Verdict`:
 * **jitter** -- a deterministic offset in `[0, jitter minutes)` from the job and the run key, so jobs
   due together do not all start together and a re-evaluation gives the same instant.
 * **missed policy** -- lateness is `now - (scheduled + offset)`. `skip` drops an occurrence later than
-  its grace (`max(jitter, LATE_FRACTION of the period, MIN_GRACE_S)`) and waits for the next; `once`
+  its grace (`max(jitter, LATE_FRACTION of the period)`) and waits for the next; `once`
   runs it. Either way several missed occurrences are ONE run, the newest: never a catch-up of every
   period. A job that has never run is due, never "late".
 * **needs** -- Makefile semantics: due only when each upstream job's LATEST run succeeded since this
@@ -27,19 +27,17 @@ What it decides, per job, is one `Verdict`:
 
 from __future__ import annotations
 
-import hashlib
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..adapters.digest import content_digest
 from . import clock
 
 #: A `skip` job's occurrence may run this share of its period late; later is dropped.
 LATE_FRACTION = 0.1
-#: ... and never less than this many seconds (a tick is lazy: the next ddflow call, not the instant).
-MIN_GRACE_S = 60.0
-DAY_S = 86400.0
+DAY_S = clock.AGE_UNITS["days"][0]
 STATES = ("due", "not-due", "skipped", "waiting", "disabled", "already-ran", "unknown-kind")
 
 
@@ -106,10 +104,6 @@ def register_kind(name: str, read: Kind) -> Kind:
         raise ValueError(f"a cadence kind named {name!r} is already registered")
     _KINDS[name] = read
     return read
-
-
-def unregister_kind(name: str) -> None:
-    _KINDS.pop(name, None)
 
 
 def kinds() -> tuple[str, ...]:
@@ -242,8 +236,8 @@ def jitter_offset(job: str, run_key: str, span_s: float) -> float:
     random draw: the same occurrence is due at the same instant on every evaluation)."""
     if span_s <= 0:
         return 0.0
-    digest = hashlib.sha256(f"{job}\0{run_key}".encode()).digest()
-    return int.from_bytes(digest[:8], "big") / 2**64 * span_s
+    head = content_digest(f"{job}\0{run_key}", "sha256", length=16)
+    return int(head, 16) / 16**16 * span_s
 
 
 def _key(job: str, reading: Reading, defined: float) -> str:
@@ -282,80 +276,60 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
             job, "unknown-kind", f"no cadence kind {kind!r} (known: {', '.join(_KINDS)})"
         )
     r = read(value, job, f)
-    shown = {"since": r.since, "every": r.every, "unit": r.unit}
-    if not r.due:
-        why = "not yet"
-        if r.next_at is not None:
-            why = f"next due {clock.iso_at(r.next_at)}"
-        elif r.every and r.unit in ("tasks", "phases"):
-            why = f"{r.since} of {r.every} {r.unit} since the last run"
-        return _verdict(job, "not-due", why, next_at=r.next_at, **shown)
-    key = _key(job.id, r, f.defined_at.get(job.id, 0.0))
-    done = {run.key for run in f.runs.get(job.id, ()) if run.key}
-    if key in done:
-        return _verdict(
-            job, "already-ran", f"this occurrence already ran ({key})", run_key=key, **shown
-        )
-    span = job.jitter * 60.0
-    offset = jitter_offset(job.id, key, span)
-    runs_at = None if r.scheduled is None else r.scheduled + offset
-    if runs_at is not None and f.now < runs_at:
-        return _verdict(
-            job,
-            "not-due",
-            f"jitter: starts at {clock.iso_at(runs_at)}",
-            run_key=key,
-            scheduled=r.scheduled,
-            runs_at=runs_at,
-            next_at=runs_at,
-            jitter_s=span,
-            **shown,
-        )
-    late = max(0.0, f.now - runs_at) if runs_at is not None and not r.first else 0.0
-    if job.missed == "skip" and late > max(span, LATE_FRACTION * (r.period_s or 0.0), MIN_GRACE_S):
-        nxt = None if r.period_s is None or r.scheduled is None else r.scheduled + r.period_s
-        return _verdict(
-            job,
-            "skipped",
-            f"missed by {clock.fmt_age(late, 'h', places=1)} (policy skip): waits for the next",
-            run_key=key,
-            scheduled=r.scheduled,
-            runs_at=runs_at,
-            late_s=late,
-            next_at=nxt,
-            jitter_s=span,
-            **shown,
-        )
-    waiting = _waiting_on(job, f)
-    if waiting:
-        return _verdict(
-            job,
-            "waiting",
-            f"waiting for {', '.join(waiting)} (no successful run since this job's last)",
-            run_key=key,
-            scheduled=r.scheduled,
-            runs_at=runs_at,
-            waiting_on=waiting,
-            jitter_s=span,
-            **shown,
-        )
-    if r.first:
-        why = "never run"
-    elif r.unit == "days":
-        why = f"{r.ordinal} period(s) elapsed since the last run"
-    else:
+    return _occurrence(job, r, f) if r.due else _not_due(job, r)
+
+
+def _not_due(job: JobSpec, r: Reading) -> Verdict:
+    why = "not yet"
+    if r.next_at is not None:
+        why = f"next due {clock.iso_at(r.next_at)}"
+    elif r.every and r.unit in ("tasks", "phases"):
         why = f"{r.since} of {r.every} {r.unit} since the last run"
     return _verdict(
-        job,
-        "due",
-        why,
-        run_key=key,
-        scheduled=r.scheduled,
-        runs_at=runs_at,
-        late_s=late,
-        jitter_s=span,
-        **shown,
+        job, "not-due", why, next_at=r.next_at, since=r.since, every=r.every, unit=r.unit
     )
+
+
+def _occurrence(job: JobSpec, r: Reading, f: Facts) -> Verdict:
+    """A kind says an occurrence is reached: is it already done, too early (jitter), too late
+    (policy skip), waiting on its needs, or due?"""
+    key = _key(job.id, r, f.defined_at.get(job.id, 0.0))
+    span = job.jitter * 60.0
+    runs_at = None if r.scheduled is None else r.scheduled + jitter_offset(job.id, key, span)
+    common: dict[str, Any] = {
+        "run_key": key,
+        "scheduled": r.scheduled,
+        "runs_at": runs_at,
+        "jitter_s": span,
+        "since": r.since,
+        "every": r.every,
+        "unit": r.unit,
+    }
+    if key in {run.key for run in f.runs.get(job.id, ()) if run.key}:
+        return _verdict(job, "already-ran", f"this occurrence already ran ({key})", **common)
+    if runs_at is not None and f.now < runs_at:
+        return _verdict(
+            job, "not-due", f"jitter: starts at {clock.iso_at(runs_at)}", next_at=runs_at, **common
+        )
+    late = max(0.0, f.now - runs_at) if runs_at is not None and not r.first else 0.0
+    common["late_s"] = late
+    if job.missed == "skip" and late > max(span, LATE_FRACTION * (r.period_s or 0.0)):
+        nxt = None if r.period_s is None or r.scheduled is None else r.scheduled + r.period_s
+        why = f"missed by {clock.fmt_age(late, 'h', places=1)} (policy skip): waits for the next"
+        return _verdict(job, "skipped", why, next_at=nxt, **common)
+    waiting = _waiting_on(job, f)
+    if waiting:
+        why = f"waiting for {', '.join(waiting)} (no successful run since this job's last)"
+        return _verdict(job, "waiting", why, waiting_on=waiting, **common)
+    return _verdict(job, "due", _why_due(r), **common)
+
+
+def _why_due(r: Reading) -> str:
+    if r.first:
+        return "never run"
+    if r.unit == "days":
+        return f"{r.ordinal} period(s) elapsed since the last run"
+    return f"{r.since} of {r.every} {r.unit} since the last run"
 
 
 def evaluate_all(jobs: list[JobSpec], f: Facts) -> list[Verdict]:

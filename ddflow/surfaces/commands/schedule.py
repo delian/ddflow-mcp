@@ -178,28 +178,26 @@ def cmd_trigger(a, c: Ctx) -> int:
     return out.exit
 
 
-def cmd_schedule(a, c: Ctx) -> int:
-    verb = a.schedule_cmd or "list"
-    if verb == "trigger":
-        return cmd_trigger(a, c)
+def _due(a, c: Ctx):
+    """`schedule due`: the outcome, or None after saying `--now` is not a time."""
+    at = clock.epoch(a.now, default=float("nan")) if a.now else None
+    if at is not None and math.isnan(at):
+        print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
+        return None
+    return A.schedule_due(c.repo, now=at, show_all=a.due_all, agent=c.requested_agent)
+
+
+def _outcome(verb: str, a, c: Ctx):
     if verb == "show":
-        out = A.schedule_show(c.repo, a.id)
-    elif verb == "search":
-        out = A.schedule_search(c.repo, a.query)
-    elif verb == "due":
-        at = clock.epoch(a.now, default=float("nan")) if a.now else None
-        if at is not None and math.isnan(at):  # not a time
-            print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
-            return FAIL
-        out = A.schedule_due(c.repo, now=at, show_all=a.due_all, agent=c.requested_agent)
-    else:
-        out = A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
-    if out.exit == FAIL:
-        print(out.reason, file=sys.stderr)
-        return out.exit
-    if c.json:
-        emit_json(out.body("jobs" if verb == "due" and a.due_all else _PAYLOADS[verb]))
-        return out.exit
+        return A.schedule_show(c.repo, a.id)
+    if verb == "search":
+        return A.schedule_search(c.repo, a.query)
+    if verb == "due":
+        return _due(a, c)
+    return A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
+
+
+def _print(verb: str, out) -> None:
     if verb == "show":
         print(_show(out.data))
     elif verb == "due" and (out.data.get("due") or out.data.get("jobs")):
@@ -208,6 +206,22 @@ def cmd_schedule(a, c: Ctx) -> int:
         print("\n".join(_line(r) for r in out.data["rows"]))
     else:
         print(out.reason)
+
+
+def cmd_schedule(a, c: Ctx) -> int:
+    verb = a.schedule_cmd or "list"
+    if verb == "trigger":
+        return cmd_trigger(a, c)
+    out = _outcome(verb, a, c)
+    if out is None:
+        return FAIL
+    if out.exit == FAIL:
+        print(out.reason, file=sys.stderr)
+        return out.exit
+    if c.json:
+        emit_json(out.body("jobs" if verb == "due" and a.due_all else _PAYLOADS[verb]))
+        return out.exit
+    _print(verb, out)
     for e in out.data.get("errors", []):
         print(f"problem: {e}", file=sys.stderr)
     return out.exit
