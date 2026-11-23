@@ -296,6 +296,7 @@ class ProcessHeadless:
                 "--scope",
                 "--quiet",
                 "--collect",
+                "--expand-environment=no",
                 f"--unit={unit}",
                 "--",
                 *argv,

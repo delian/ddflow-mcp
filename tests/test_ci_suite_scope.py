@@ -148,3 +148,39 @@ def test_a_ci_run_owned_by_an_ugly_label_starts_in_its_scope(fake_systemd):
     res = run_shell("echo started-ok", timeout_s=30, scope=plan.unit)
     assert res.code == 0 and "started-ok" in res.out, (res.code, res.err)
     assert f"--unit={plan.unit}" in log.read_text(encoding="utf-8")
+
+
+# B76bbce9703: systemd-run expands `${VAR}` in the command's words itself (by default from
+# systemd 256, on the GitHub runner), so a shell line using `${X-default}` reached `sh` with
+# its parameter expansions emptied and a message in their place.
+
+SHELL_LINE = 'X=ok; printf "[%s|%s]" "${X}" "${DDFLOW_NO_SUCH_VAR-unset}"'
+
+
+def test_a_shell_line_with_parameter_expansions_reaches_sh_verbatim_in_a_scope(fake_systemd):
+    """The fake `systemd-run` expands `${...}` as a current systemd does unless the call says
+    `--expand-environment=no`: the wrapper must say it."""
+    log, _taken = fake_systemd
+    res = run_shell(SHELL_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
+    assert res.out == "[ok|unset]", (res.code, res.out)
+    assert "--expand-environment=no" in log.read_text(encoding="utf-8")
+
+
+def test_every_scope_the_code_starts_carries_the_no_expand_flag(fake_systemd):
+    from ddflow.services.lanes import unit as LU
+
+    assert S.NO_EXPAND == "--expand-environment=no"
+    assert S.NO_EXPAND in _spawn("true", "ddflow-ci-x", 60).split()
+    plan = LU.plan(_cfg("auto"), owner="o", item="i")
+    assert plan.argv and S.NO_EXPAND in plan.argv
+    log, _taken = fake_systemd
+    assert S.systemd_available()
+    assert S.NO_EXPAND in log.read_text(encoding="utf-8"), "the probe omits the flag"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd-run is a Linux user session")
+def test_a_shell_line_with_parameter_expansions_survives_the_real_systemd_run():
+    if not S.systemd_available():
+        pytest.skip("no usable systemd user scope on this host")
+    res = run_shell(SHELL_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
+    assert res.out == "[ok|unset]", (res.code, res.out)

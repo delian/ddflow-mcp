@@ -6,6 +6,9 @@ $FAKE_SD_TAKEN with systemd's own message and a unit name systemd would not acce
 parenthesis, a slash...), and otherwise execs the command after `--`, like the real
 `systemd-run --scope` (same pid, command runs in the caller's environment). The fake `systemctl`
 answers `show -p LoadState ... <unit>.scope` with `loaded` for a taken name, else `not-found`.
+Like systemd >= 256 it expands `${VAR}` in the command's words (to nothing, with systemd's own
+message on stderr) unless `--expand-environment=no` was passed: a caller that hands a shell line
+over without the flag sees the line mangled here as on a current host (bug B76bbce9703).
 With $FAKE_SD_KEEP set every unit the fake starts stays "taken" afterwards, like a scope that
 failed and was not collected: the next run reusing the name is refused.
 """
@@ -21,13 +24,27 @@ import pytest
 FAKE_RUN = """#!/bin/sh
 echo "$*" >> "$FAKE_SD_LOG"
 unit=
+expand=yes
 for a in "$@"; do
   case "$a" in
     --unit=*) unit=${a#--unit=} ;;
+    --expand-environment=no) expand=no ;;
     --) shift; break ;;
   esac
   shift
 done
+if [ "$expand" = yes ]; then
+  n=$#
+  while [ "$n" -gt 0 ]; do
+    a=$1; shift; n=$((n - 1))
+    case "$a" in
+      *'${'*)
+        echo "Invalid environment variable name evaluates to an empty string: $a" >&2
+        a=$(printf '%s' "$a" | sed 's/[$][{][^}]*[}]//g') ;;
+    esac
+    set -- "$@" "$a"
+  done
+fi
 if [ -n "$unit" ]; then
   case "$unit" in
     *[!A-Za-z0-9_.:@-]*)
