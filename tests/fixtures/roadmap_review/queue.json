@@ -1,0 +1,32 @@
+{
+  "_about": "The acceptance queue of the periodic roadmap review (RR-acceptance). Every item is there for one reason, named in `why`; ids are plain so a finding can name them.",
+  "phases": [
+    {"id": "P", "title": "the phase under review"},
+    {"id": "Q", "title": "a second phase, for the cross-phase twins"}
+  ],
+  "tasks": [
+    {"id": "DONE1", "phase": "P", "title": "a finished prerequisite", "globs": ["lib/done.py"], "why": "completed: the target of the stale needs", "complete": true},
+    {"id": "STALE", "phase": "P", "title": "needs a finished task", "globs": ["lib/stale.py"], "needs": ["DONE1"], "why": "stale_needs: the edge to DONE1 is already satisfied"},
+    {"id": "WAVE", "phase": "P", "title": "carries an out-of-date wave tag", "globs": ["lib/wave.py"], "tags": ["wave:9"], "why": "wave_restamp: nothing it needs is open, so it is wave 0"},
+    {"id": "DUP1", "phase": "P", "title": "build the exporter", "body": "Exports the report as CSV.", "globs": ["lib/export.py"], "why": "exact_duplicate: the OLDER copy, the survivor"},
+    {"id": "DUP2", "phase": "P", "title": "build the exporter", "body": "Exports the report as CSV.", "globs": ["lib/export.py"], "why": "exact_duplicate: the newer exact copy, abandoned to DUP1", "after_s": 1.2},
+    {"id": "DEP", "phase": "P", "title": "waits for the duplicate", "globs": ["lib/dep.py"], "needs": ["DUP2"], "why": "re-pointed to DUP1 when DUP2 is abandoned"},
+    {"id": "MOVED", "phase": "P", "title": "names a path that moved", "globs": ["old/moved.py"], "why": "moved_globs: a recorded rename old/moved.py -> new/moved.py"},
+    {"id": "CLAIMED", "phase": "P", "title": "is somebody's work", "globs": ["lib/claimed.py"], "needs": ["DONE1"], "claim": true, "why": "claimed: has a stale need, which is NEVER removed mechanically"},
+    {"id": "BRANCHED", "phase": "P", "title": "has an unmerged branch", "globs": ["lib/branched.py"], "needs": ["DONE1"], "claim_then_release": true, "why": "an unmerged branch or worktree: its stale need is NEVER removed mechanically"},
+    {"id": "OVER1", "phase": "P", "title": "first of two tasks on one file", "globs": ["shared/core.py"], "why": "overlap: no edge between them, a PROPOSAL, never applied"},
+    {"id": "OVER2", "phase": "Q", "title": "second of two tasks on one file", "globs": ["shared/core.py"], "why": "overlap: the other half"},
+    {"id": "FEAT", "phase": "Q", "title": "a feature", "globs": ["lib/feat.py"], "why": "the feature a fix task must never wait for"},
+    {"id": "FIX", "phase": "Q", "title": "a fix task", "globs": ["lib/fix.py"], "tags": ["bugfix"], "why": "a fix/DX task: the check refuses an edge to FEAT"},
+    {"id": "CYC1", "phase": "Q", "title": "cycle member one", "globs": ["lib/c1.py"], "why": "the two proposed edges together close a cycle"},
+    {"id": "CYC2", "phase": "Q", "title": "cycle member two", "globs": ["lib/c2.py"], "why": "the two proposed edges together close a cycle"},
+    {"id": "KEEP", "phase": "Q", "title": "looks stale but must stay", "globs": ["lib/keep.py"], "why": "a finding to abandon it says not to: refused"}
+  ],
+  "decisions": [
+    {"id": "D-fast", "title": "builds go in parallel", "decision": "Run every build in parallel to keep the queue short.", "globs": ["lib/**"]},
+    {"id": "D-slow", "title": "builds go one at a time", "decision": "Run builds one at a time so a failure names its cause.", "globs": ["lib/**"]}
+  ],
+  "moves": [
+    {"old": "old/moved.py", "new": "new/moved.py", "sha": "abcdef0123456789abcdef0123456789abcdef01", "how": "rename"}
+  ]
+}

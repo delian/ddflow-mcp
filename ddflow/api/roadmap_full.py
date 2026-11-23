@@ -241,7 +241,10 @@ def collect(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
         return O.nothing(KIND, f"run {run} was already collected", action="collect", run=run)
     findings, reports, sizes = _read_slices(RP._run_dir(repo, cfg, run), man, cfg)
     rep = RA.check_findings(cfg, st, S.snapshot(st), findings)
-    new, known = RA._partition(st, [f for f in rep.accepted if f["class"] == C.CLS_PROPOSAL])
+    # A reviewer's finding is ALWAYS a proposal: one that claims a mechanical class on the allow-list
+    # (a kind the check does not downgrade) is filed as a proposal too, never dropped, never applied.
+    wanted = [{**f, "class": C.CLS_PROPOSAL} for f in rep.accepted if f["class"] != C.CLS_SKIPPED]
+    new, known = RA._partition(st, wanted)
     dry = bool(args.get("dry_run"))
     filed = [] if dry else RA._file_proposals(repo, new, agent)
     problems = [{**p.as_dict(), "slice": RUN.slice_of(p.index, sizes)} for p in rep.problems]
