@@ -123,6 +123,13 @@ def test_a_marked_module_costing_more_than_the_whole_budget_is_excluded_with_a_m
     ]
 
 
+def test_a_declared_guard_no_run_measured_is_named_unmeasured_and_listed(tmp_path):
+    fresh = _write(tmp_path, "tests/test_fresh.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    got = GD.tier(_cfg(), tmp_path)
+    assert got.unmeasured == [fresh] and not got.measured
+    assert any("unmeasured (1)" in line and fresh in line for line in GD.listing(got))
+
+
 def test_the_tier_totals_what_it_measured(tmp_path):
     reader = _reader(tmp_path, "test_reader")
     marked = _write(tmp_path, "tests/test_marked.py", "ALWAYS = True\ndef test_a():\n    pass\n")
@@ -186,3 +193,5 @@ def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     if not got.measured:
         pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
     assert spent <= got.budget_s, GD.move_advice(got)
+    # a declared guard no run timed yet is named, never counted as free
+    assert set(got.unmeasured) <= declared

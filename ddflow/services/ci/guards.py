@@ -39,6 +39,10 @@ SHARED_PREFIXES = (
 )
 
 
+#: Names a message lists before it says "...": the dearest modules, the first unmeasured ones.
+MOVE_SHOWN = 5
+
+
 @dataclass(frozen=True)
 class Guard:
     path: str
@@ -54,6 +58,8 @@ class Tier:
     budget_s: int = 0
     serial_s: float = 0.0
     measured: bool = False
+    #: guards no run has measured: the budget cannot vouch for them (a missing time is not a zero)
+    unmeasured: list[str] = field(default_factory=list)
 
     @property
     def paths(self) -> list[str]:
@@ -65,6 +71,7 @@ class Tier:
             "guards": len(self.guards),
             "auto": sum(1 for g in self.guards if g.why.startswith("reads ")),
             "left_out": len(self.left_out),
+            "unmeasured": len(self.unmeasured),
             "serial_s": round(self.serial_s, 1),
             "budget_s": self.budget_s,
         }
@@ -188,6 +195,7 @@ def tier(cfg, tree: Path, *, repo: Path | None = None) -> Tier:
         budget_s=budget,
         serial_s=sum(g.seconds or 0.0 for g in guards),
         measured=any(g.seconds is not None for g in guards),
+        unmeasured=[g.path for g in guards if g.seconds is None],
     )
 
 
@@ -195,7 +203,7 @@ def move_advice(got: Tier) -> str:
     """What to do when the declared tier alone is past its budget: the dearest modules first."""
     dear = sorted(
         (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
-    )[:5]
+    )[:MOVE_SHOWN]
     names = ", ".join(f"{g.path} ({g.seconds:.0f} s)" for g in dear)
     return (
         f"the guard tier costs {got.serial_s:.0f} serial s, over [ci].guard_budget_s = "
@@ -214,6 +222,13 @@ def listing(got: Tier) -> list[str]:
     for g in got.guards:
         sec = f"{g.seconds:7.1f} s" if g.seconds is not None else "  unmeasured"
         lines.append(f"  {sec}  {g.path}  ({g.why})")
+    if got.unmeasured:
+        shown = got.unmeasured[:MOVE_SHOWN]
+        more = " ..." if len(got.unmeasured) > len(shown) else ""
+        lines.append(
+            f"unmeasured ({len(got.unmeasured)}): no run has timed these, so the budget cannot "
+            f"vouch for them: {', '.join(shown)}{more}"
+        )
     if got.budget_s > 0 and got.serial_s > got.budget_s:
         lines.append(move_advice(got))
     if got.left_out:

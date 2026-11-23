@@ -96,7 +96,7 @@ SITE_GUARDS = (
 
 def test_the_guard_tier_holds_every_declared_guard_for_every_selected_ci():
     """GM-guard-tier: the tier a selected `ddflow ci run` takes is the declared guards plus the cheap
-    contract tests that joined by themselves; a declared guard is never dropped for being slow."""
+    contract tests that joined by themselves; under the default budget a declared guard is never dropped."""
     from ddflow.services.ci import guards as GD
 
     got = {g.path for g in GD.tier(Config(), ROOT).guards}
