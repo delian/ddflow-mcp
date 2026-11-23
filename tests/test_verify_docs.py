@@ -9,6 +9,10 @@ from conftest import run_cli
 
 from ddflow.services import adopt as AD
 
+#: A contract test of generated or shared content (a driver or help doc edited without its packaged copy): a change to files no import reaches
+#: can break it, so every selected ci runs it (GM-guard-tier).
+ALWAYS = True
+
 ROOT = Path(__file__).resolve().parents[1]
 HELP = (ROOT / "ddflow/templates/prompts/help/verify.md").read_text("utf-8")
 

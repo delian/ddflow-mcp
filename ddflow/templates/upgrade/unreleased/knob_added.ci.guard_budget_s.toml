@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.guard_budget_s"
+new = "1200"
+why = "Every red main added one contract test to a hand-kept always-run list afterwards; the guard tier is derived and needs a budget."
+effect = "A selected ci takes the declared guards plus the cheap contract tests that read a shared file, cheapest first, within this many serial test seconds; 0 = declared guards only."
+impact = "additive"

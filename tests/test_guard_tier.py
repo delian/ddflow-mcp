@@ -1,0 +1,188 @@
+"""The guard tier: every cheap contract test runs in EVERY selected ci (GM-guard-tier).
+
+The always-run list was hand-kept, and each red main added one test to it afterwards. The tier is
+derived instead: a module that declares itself a guard (`ALWAYS = True`, `[ci].always_tests`) is in;
+a module that reads a generated or shared file (the README, docs, templates, goldens, fixtures) and
+is measured cheap joins by itself, in the order of its cost, until the tier's budget is used up.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.services import ci_scope as CS
+from ddflow.services.ci import guards as GD
+from ddflow.services.testselect import Selection
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write(tmp: Path, rel: str, text: str) -> str:
+    path = tmp / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return rel
+
+
+def _reader(tmp: Path, name: str, shared: str = "docs/guide/x.md") -> str:
+    return _write(
+        tmp,
+        f"tests/{name}.py",
+        f"from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n"
+        f'def test_a():\n    (ROOT / "{shared}").read_text()\n',
+    )
+
+
+def _times(tmp: Path, per_test: dict[str, float]) -> None:
+    """A durations store: ``{"tests/test_x.py": seconds of its one test}``."""
+    tests, files = {}, {}
+    for path, s in per_test.items():
+        module = path.removesuffix(".py").replace("/", ".")
+        tests[f"{module}.test_a"] = {"s": [s], "at": 1}
+        files[path] = {"s": [s], "at": 1}
+    store = tmp / ".ddflow" / "local" / "durations.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(
+        json.dumps({"schema": "durations@1", "run": 1, "tests": tests, "files": files})
+    )
+
+
+def _cfg(**ci) -> Config:
+    cfg = Config()
+    cfg.ci.always_tests = []
+    for key, value in ci.items():
+        setattr(cfg.ci, key, value)
+    return cfg
+
+
+# ---- what joins -----------------------------------------------------------------------------
+
+
+def test_a_new_module_declaring_always_joins_with_no_list_edit(tmp_path):
+    marked = _write(tmp_path, "tests/test_new_guard.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    _write(tmp_path, "tests/test_other.py", "def test_b():\n    pass\n")
+    got = GD.tier(_cfg(), tmp_path)
+    assert [g.path for g in got.guards] == [marked]
+    assert got.guards[0].why == "declares ALWAYS = True"
+
+
+def test_a_cheap_module_that_reads_a_shared_file_joins_by_itself(tmp_path):
+    reader = _reader(tmp_path, "test_reads_the_guide")
+    _write(tmp_path, "tests/test_plain.py", "def test_b():\n    pass\n")
+    _times(tmp_path, {reader: 0.2, "tests/test_plain.py": 0.1})
+    got = GD.tier(_cfg(), tmp_path)
+    assert [g.path for g in got.guards] == [reader]
+    assert got.guards[0].why.startswith("reads docs/guide/x.md")
+
+
+def test_a_module_that_reads_no_shared_file_never_joins_however_cheap(tmp_path):
+    plain = _reader(tmp_path, "test_reads_a_source_file", shared="ddflow/api/x.py")
+    _times(tmp_path, {plain: 0.01})
+    assert GD.tier(_cfg(), tmp_path).guards == []
+
+
+def test_an_unmeasured_module_never_joins_a_missing_time_is_not_a_zero(tmp_path):
+    _reader(tmp_path, "test_never_measured")
+    assert GD.tier(_cfg(), tmp_path).guards == []
+
+
+def test_a_module_with_a_test_over_the_per_test_cap_is_left_out_with_the_message(tmp_path):
+    slow = _reader(tmp_path, "test_slow_reader")
+    _times(tmp_path, {slow: 3.0})
+    got = GD.tier(_cfg(), tmp_path)
+    assert got.guards == []
+    assert [(p, m) for p, m in got.left_out if p == slow] == [
+        (slow, "a test takes 3.0 s, over [ci].guard_test_max_s = 1.0: it belongs to the slow tier")
+    ]
+
+
+def test_the_auto_joiners_stop_at_the_budget_cheapest_first_and_say_what_is_over(tmp_path):
+    cheap = _reader(tmp_path, "test_cheap")
+    mid = _reader(tmp_path, "test_mid")
+    dear = _reader(tmp_path, "test_dear")
+    _times(tmp_path, {cheap: 0.2, mid: 0.5, dear: 0.9})
+    got = GD.tier(_cfg(guard_budget_s=1), tmp_path)
+    assert [g.path for g in got.guards] == [cheap, mid]
+    assert got.left_out == [(dear, "over the tier budget ([ci].guard_budget_s = 1 s)")]
+    assert GD.tier(_cfg(guard_budget_s=0), tmp_path).guards == []  # 0: declared guards only
+
+
+def test_a_marked_module_costing_more_than_the_whole_budget_is_excluded_with_a_message(tmp_path):
+    big = _write(tmp_path, "tests/test_big.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    small = _write(tmp_path, "tests/test_small.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    _times(tmp_path, {big: 500.0, small: 1.0})
+    got = GD.tier(_cfg(guard_budget_s=100), tmp_path)
+    assert [g.path for g in got.guards] == [small]
+    assert got.left_out == [
+        (big, "500 s on its own is over the tier budget ([ci].guard_budget_s = 100 s): slow tier")
+    ]
+
+
+def test_the_tier_totals_what_it_measured(tmp_path):
+    reader = _reader(tmp_path, "test_reader")
+    marked = _write(tmp_path, "tests/test_marked.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    _times(tmp_path, {reader: 0.5, marked: 0.25})
+    got = GD.tier(_cfg(), tmp_path)
+    assert got.serial_s == 0.75 and got.budget_s == Config().ci.guard_budget_s
+
+
+# ---- the selected ci takes the tier ---------------------------------------------------------
+
+
+def test_a_new_guard_module_is_selected_for_a_change_to_an_unrelated_file(tmp_path, monkeypatch):
+    _write(
+        tmp_path,
+        ".pre-commit-config.yaml",
+        "repos:\n- repo: local\n  hooks:\n  - id: tests\n    entry: pytest -q tests/\n",
+    )
+    marked = _write(tmp_path, "tests/test_new_guard.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    _write(tmp_path, "tests/test_other.py", "def test_b():\n    pass\n")
+    _write(tmp_path, "docs/unrelated.md", "x\n")
+    monkeypatch.setattr(CS, "changed_files", lambda tree, base: ["docs/unrelated.md"])
+    monkeypatch.setattr(
+        CS, "select", lambda tree, base, **kw: Selection(base, ["docs/unrelated.md"])
+    )
+    cfg = _cfg()
+    cfg.ci.command = ""
+    plan = CS.plan(cfg, tmp_path, "main", requested="selected", tier=GD.tier(cfg, tmp_path))
+    assert plan.scope == "selected" and plan.always == [marked]
+    assert plan.evidence()["guard_tier"]["guards"] == 1
+
+
+# ---- this repository ------------------------------------------------------------------------
+
+
+def test_the_repository_tier_has_every_declared_guard_and_reports_its_cost():
+    got = GD.tier(Config(), ROOT, repo=ROOT)
+    declared = set(CS.always_tests(Config(), ROOT))
+    assert declared - {p for p, _ in got.left_out} <= {g.path for g in got.guards}
+    assert all(g.path.startswith("tests/") for g in got.guards)
+
+
+def _durations_home() -> Path:
+    """The checkout whose `.ddflow/local/durations.json` has the measurements: this tree, else
+    the primary checkout a linked worktree belongs to."""
+    if (ROOT / ".ddflow" / "local" / "durations.json").is_file():
+        return ROOT
+    common = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True
+    )
+    home = Path(common.stdout.strip()).resolve().parent if common.returncode == 0 else ROOT
+    return home if (home / ".ddflow" / "local" / "durations.json").is_file() else ROOT
+
+
+def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
+    """Fails when the DECLARED tier outgrows `[ci].guard_budget_s` on this machine's measured
+    durations, and names the modules to move to the slow tier. Skipped where nothing was measured
+    (a fresh clone has no durations store): a missing time is not a pass."""
+    got = GD.tier(Config(), ROOT, repo=_durations_home())
+    declared = set(CS.always_tests(Config(), ROOT))
+    spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
+    if not got.measured:
+        pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
+    assert spent <= got.budget_s, GD.move_advice(got)

@@ -35,3 +35,28 @@ The index is cached by the digest of each test's source in `.ddflow/local/cache/
 Switch it off for the project with `ddflow config gates.unit_tests_reads_index off`, for this
 machine with `--local`, per run with `DDFLOW_GATES_UNIT_TESTS_READS_INDEX`, or over MCP with
 `ddflow_configure`. Prompt example: "do not select tests by the files they read" is that command.
+
+## The guard tier: the contract tests every selected ci takes
+
+Some tests break on a change nothing they import shows: the README's line budget, a driver doc
+and its packaged copy, a golden snapshot, a tool's wire-shape row, the session-start token
+ceiling. Each red main of 2026-11-21/22 added one such test to a hand-kept list afterwards. The
+**guard tier** is that list, derived, and every selected run takes it whatever the change reaches:
+
+* the **declared guards**: `[ci].always_tests` globs and any test module with `ALWAYS = True` at
+  module level (a new guard needs no list edit: declare it in the module);
+* the **automatic joiners**: a module that reads a generated or shared file (the README, docs,
+  templates, goldens, fixtures: the reads index above) or declares `GOVERNS`, whose every test
+  was measured at most `[ci].guard_test_max_s` (1.0 s), cheapest first, while the tier fits
+  `[ci].guard_budget_s` serial seconds (1200, from `.ddflow/local/durations.json`; 0 = declared
+  guards only). A module no run measured never joins: a missing time is not a zero.
+
+A declared module costing more than the whole budget alone is left out with the message, and every
+module the budget or the per-test cap left out is named with why. `ddflow ci run --list-guards`
+prints the tier, what each file cost and what was left out; `guard_tier` in the ci gate evidence
+carries the counts. `tests/test_guard_tier.py` fails when the declared tier alone outgrows the
+budget and names the dearest modules to move to the slow tier (drop `ALWAYS = True` or the glob,
+and the whole-suite runs take them).
+
+Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
+"cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.

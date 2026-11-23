@@ -26,6 +26,10 @@ GUARDS = (
     "tests/test_mcp_families.py",  # B733a792c10: same family table
     "tests/test_pin_recipes_shared_globs.py",  # Bbc580261fb: a recipe file outside shared_globs turns the standing pins rule off
     "tests/test_readme_split.py",  # B733a792c10: the front door's line limit (default always_tests glob)
+    "tests/test_verify_docs.py",  # 2026-11-21: a driver doc edited without its packaged copy
+    "tests/test_tier_hint.py",  # 2026-11-21: the same edit, the advisory text
+    "tests/test_api_layer_wire.py",  # 2026-11-21: a new typed tool without its wire-shape row
+    "tests/test_session_start_budget.py",  # the session-start token ceiling
 )
 
 
@@ -88,3 +92,12 @@ SITE_GUARDS = (
     "tests/test_fsio_writers.py",
     "tests/test_gate_evidence_once.py",
 )
+
+
+def test_the_guard_tier_holds_every_declared_guard_for_every_selected_ci():
+    """GM-guard-tier: the tier a selected `ddflow ci run` takes is the declared guards plus the cheap
+    contract tests that joined by themselves; a declared guard is never dropped for being slow."""
+    from ddflow.services.ci import guards as GD
+
+    got = {g.path for g in GD.tier(Config(), ROOT).guards}
+    assert set(GUARDS) <= got
