@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.rows"
+new = '50'
+why = "Terminal rows a new lane's pty starts with; an attaching client's resize replaces them while it is attached."
+impact = "additive"

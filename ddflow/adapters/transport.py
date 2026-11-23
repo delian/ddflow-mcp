@@ -67,3 +67,5 @@ class Transport(Protocol):
 #: container and dsh register as their own modules, never an edit to a shared file.
 TRANSPORTS: Registry[type[Transport]] = Registry("lane transport")
 TRANSPORTS.lazy("local", "ddflow.adapters.transport_local:LocalTransport")
+#: A lane held by a pty supervisor that outlives its control agent (RS-pty-supervisor).
+TRANSPORTS.lazy("pty", "ddflow.services.lanes.transport_pty:PtyTransport")

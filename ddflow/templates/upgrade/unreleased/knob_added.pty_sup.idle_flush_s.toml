@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.idle_flush_s"
+new = '1.0'
+why = "Seconds of silence after which an unfinished output line (a prompt without a newline) is written to the io log, so the tail of the log is current while the lane waits for input."
+impact = "additive"

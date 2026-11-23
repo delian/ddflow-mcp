@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.start_timeout_s"
+new = '20.0'
+why = "Seconds a launcher waits for a new supervisor to report that it is running before it reports the start as failed and says what the supervisor wrote."
+impact = "additive"

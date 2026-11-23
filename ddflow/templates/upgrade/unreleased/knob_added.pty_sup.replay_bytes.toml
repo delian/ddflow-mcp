@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.replay_bytes"
+new = '16384'
+why = "Bytes of the newest output (at most `ring_bytes`) sent to a client when it attaches, so it sees the tail of what the lane said while it was away."
+impact = "additive"
