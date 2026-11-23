@@ -298,16 +298,11 @@ def test_item_for_uses_the_job_template():
 
 
 def test_the_cli_verbs(proj, capsys):
-    import argparse
-
     from ddflow.surfaces import cli
-    from ddflow.surfaces.commands.schedule import add_schedule_parser
     from ddflow.surfaces.context import Ctx
 
     def run(*argv):
-        p = cli.build_parser()
-        sub = next(x for x in p._actions if isinstance(x, argparse._SubParsersAction))
-        add_schedule_parser(sub)
+        p = cli.build_parser()  # `schedule` is mounted by the CLI itself
         a = p.parse_args(["--repo", str(proj), *argv])
         code = int(a.fn(a, Ctx(a)))
         return code, capsys.readouterr().out

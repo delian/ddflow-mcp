@@ -5,7 +5,7 @@ name is a command the CLI knows.
 mounted ("'schedule' is not a command"). This reads the README, the guide, the help topics and
 the driver templates, takes the command word after `ddflow` (global options skipped) from every
 inline code span and fenced line that STARTS with `ddflow `, and holds it against the real
-parser. The words still unknown are a ratchet (`tests/guard_baselines/docs_unknown_commands`):
+parser. The words still unknown are a ratchet (`tests/fixtures/docs_unknown_commands.txt`):
 a new one fails, a fixed one must be removed from it."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 from ddflow.surfaces import cli
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "tests" / "guard_baselines" / "docs_unknown_commands"
+BASELINE = ROOT / "tests" / "fixtures" / "docs_unknown_commands.txt"
 
 #: What ships: the docs a user reads and the texts an agent is served.
 SOURCES = (

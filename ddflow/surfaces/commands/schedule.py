@@ -24,8 +24,8 @@ def add_schedule_parser(sub) -> None:
     sc = sub.add_parser(
         "schedule",
         aliases=["jobs"],
-        help="recurring jobs and triggers: list, show, search, due (not `ddflow job`, which "
-        "runs detached one-off commands)",
+        help="recurring jobs and triggers (alias `ddflow jobs`): list, show, search, due; "
+        "`ddflow job run` is the detached one-off runner",
     )
     verbs = sc.add_subparsers(dest="schedule_cmd")
     ls = verbs.add_parser("list", help="every job, merged from the log, files and [cadence]")
