@@ -96,8 +96,9 @@ def build(repo) -> dict:
         if t.get("claim_then_release"):
             run_cli(repo, "release", t["id"])
     for d in q["decisions"]:
-        run_cli(repo, "decision", "add", "--id", d["id"], "--title", d["title"], "--decision", d["decision"],
-                "--globs", ",".join(d["globs"]))  # fmt: skip
+        code, out, err = run_cli(repo, "decision", "add", "--id", d["id"], "--title", d["title"],
+                                 "--decision", d["decision"], "--globs", ",".join(d["globs"]))  # fmt: skip
+        assert code == 0, (d["id"], out, err)
     for m in q["moves"]:
         EventLog(repo, "x").append("path.moved", m["old"], m)
     return q
@@ -211,13 +212,14 @@ def test_the_check_refuses_each_bad_finding_by_name_and_keeps_the_rest(repo):
     code, out, err = run_cli(repo, "--json", "roadmap", "review", "check", str(path))
     assert code == 1, err  # a file with bad findings is not clean
     d = json.loads(out)
-    refused = {p["key"]: p["code"] for p in d["problems"]}
-    codes = sorted(refused.values())
+    codes = sorted(p["code"] for p in d["problems"])
+    # exactly these, each by name: the cycle at the edge that closes it, a fix task waiting for a
+    # feature, an abandon whose own reason says not to, an abandon of somebody's work, an unknown id,
+    # and a claim of a class that is not on the allow-list (kept as a proposal, never applied)
     assert codes == sorted(
-        ["cycle", "fix_to_feature", "do_not_abandon", "claimed", "unknown_id", "not_mechanical"][
-            : len(codes)
-        ]
-    ) or {"cycle", "fix_to_feature", "do_not_abandon", "claimed", "unknown_id"} <= set(codes)
+        ["cycle", "fix_to_feature", "do_not_abandon", "claimed", "unknown_id", "not_mechanical"]
+    )
+    assert d["downgraded"][0]["class"] == "proposal"
     kinds = {f["kind"] for f in d["accepted"]}
     assert {"missing_need", "contradiction", "overlap"} <= kinds  # the good ones go on
     assert not {"fix_waits_for_feature", "ghost"} & kinds
