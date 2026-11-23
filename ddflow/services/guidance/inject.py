@@ -132,6 +132,8 @@ class Injection:
     trimmed: tuple[str, ...] = ()
     duplicates: int = 0
     text: str = ""
+    #: The closing "N more cut to the budget" line, when there is one (it is also in ``text``).
+    cut: str = ""
 
     @property
     def cited(self) -> tuple[str, ...]:
@@ -204,8 +206,9 @@ def inject(
     kept, trimmed, duplicates = _fit(rest, lines, budget)
     kept = held + kept
     lines += [_line(a, cap=BODY_CHARS) for a in kept[len(held) :]]
-    if trimmed:
-        lines.append(_cut_line(trimmed))
+    cut = _cut_line(trimmed) if trimmed else ""
+    if cut:
+        lines.append(cut)
     intro = [heading, "", f"_{PV.DATA_RULE}_", "", f"_{VERIFY if verify else CITE}_", ""]
     return Injection(
         applied=tuple(applied),
@@ -213,6 +216,7 @@ def inject(
         trimmed=tuple(trimmed),
         duplicates=duplicates,
         text="\n".join(intro + lines) + "\n",
+        cut=cut,
     )
 
 
