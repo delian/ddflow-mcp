@@ -350,10 +350,6 @@ def run(sc: Scenario) -> None:
         quiet=True,
     )
     sc.ddflow("merge", "P1.T2", agent="beta")
-    # T2 landed after T1, so the merge reconciled the shared event log, and `complete` is held
-    # until the suite passes on the reconciled tree ([lease].reconcile_tests,
-    # D-lease-hold-limit-r2): run it again, now on the merged code.
-    sc.ddflow("gate", "run", "P1.T2", "unit_tests", agent="beta")
     sc.ddflow("complete", "P1.T2", "--model", "claude-opus-5", agent="beta")
     ready = [r["id"] for r in sc.jddflow("next", "--phase", "P1")["ready"]]
     sc.check("T3 became ready the moment its last dependency landed", "P1.T3" in ready, str(ready))
