@@ -287,7 +287,9 @@ def _when_group(
 def _when_node(node: Any, depth: int, budget: list[int], errors: list[str]) -> dict[str, Any]:
     budget[0] -= 1
     if budget[0] < 0 or depth > MAX_WHEN_DEPTH:
-        errors.append(f"when is at most {MAX_WHEN_DEPTH} deep and {MAX_WHEN_NODES} nodes")
+        too_big = f"when is at most {MAX_WHEN_DEPTH} deep and {MAX_WHEN_NODES} nodes"
+        if too_big not in errors:  # said once, not once per node visited after the limit
+            errors.append(too_big)
         return {}
     if not isinstance(node, dict):
         errors.append(f"when is a table (all, any, not or a fact test), got {node!r:.60}")

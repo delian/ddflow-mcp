@@ -418,3 +418,16 @@ def test_a_job_file_carries_the_new_fields_and_its_layer_comes_from_where_it_liv
     job, source = jobs[0]
     assert job.triggers == [{"kind": "time", "cron": "0 9 * * 1"}] and job.tz == "UTC"
     assert SF.layer_of_source(source) == "project"
+
+
+def test_an_oversize_when_is_refused_once_not_once_per_node():
+    leaf = {"fact": "f", "op": "==", "value": 1}
+    _, errors = norm(
+        {"cadence": {"every_days": 1}, "when": {"all": [leaf] * 30 + [{"all": [leaf] * 30}]}}
+    )
+    assert len([e for e in errors if "deep and" in e]) == 1
+    deep: dict = leaf
+    for _ in range(SF.MAX_WHEN_DEPTH + 2):
+        deep = {"not": deep}
+    _, errors = norm({"cadence": {"every_days": 1}, "when": deep})
+    assert len([e for e in errors if "deep and" in e]) == 1
