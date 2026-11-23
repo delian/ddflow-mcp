@@ -214,6 +214,8 @@ def listing(got: Tier) -> list[str]:
     for g in got.guards:
         sec = f"{g.seconds:7.1f} s" if g.seconds is not None else "  unmeasured"
         lines.append(f"  {sec}  {g.path}  ({g.why})")
+    if got.budget_s > 0 and got.serial_s > got.budget_s:
+        lines.append(move_advice(got))
     if got.left_out:
         lines.append(f"left out ({len(got.left_out)}):")
         lines += [f"  {p}: {msg}" for p, msg in got.left_out]
