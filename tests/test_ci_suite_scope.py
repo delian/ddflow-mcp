@@ -155,6 +155,8 @@ def test_a_ci_run_owned_by_an_ugly_label_starts_in_its_scope(fake_systemd):
 # its parameter expansions emptied and a message in their place.
 
 SHELL_LINE = 'X=ok; printf "[%s|%s]" "${X}" "${DDFLOW_NO_SUCH_VAR-unset}"'
+#: The shape `services/ci/shell.py` builds to keep the caller's own SKIP: the expansion IS the point.
+SKIP_LINE = 'SKIP="${SKIP:+$SKIP,}tests"; printf "%s" "$SKIP"'
 
 
 def test_a_shell_line_with_parameter_expansions_reaches_sh_verbatim_in_a_scope(fake_systemd):
@@ -164,6 +166,8 @@ def test_a_shell_line_with_parameter_expansions_reaches_sh_verbatim_in_a_scope(f
     res = run_shell(SHELL_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
     assert res.out == "[ok|unset]", (res.code, res.out)
     assert "--expand-environment=no" in log.read_text(encoding="utf-8")
+    kept = run_shell(SKIP_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
+    assert kept.out == "tests", (kept.code, kept.out)
 
 
 def test_every_scope_the_code_starts_carries_the_no_expand_flag(fake_systemd):
