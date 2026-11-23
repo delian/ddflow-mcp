@@ -27,7 +27,7 @@ action (`[merge].when_main_red = "hold"`, the default): the fix task of the red'
 item that broke main still land. `warn` lands the branch and names the red. A hold cannot be
 forced past: land the fix, or a person sets `warn`.
 
-Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_view` with `action=status`, which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
+Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP
 `ddflow_configure`).
 

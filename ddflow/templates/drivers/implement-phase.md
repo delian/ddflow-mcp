@@ -254,7 +254,7 @@ ddflow complete <ID> --model "<your model>" --sha "<sha>"
 ddflow release <ID>
 ```
 
-**Main red.** `ddflow main` (over MCP: the `main` object of `ddflow_status`) says whether main is green, red or
+**Main red.** `ddflow main` (over MCP: the `main` object of `ddflow_status`, i.e. `ddflow_view` with `action=status`) says whether main is green, red or
 unknown, the last verified sha, the failing tests split into known-red and new, the owner item
 and the fix task; `ddflow status` and the brief show it. While main is red, `ddflow merge` of an
 item that does not fix it is refused (`[merge].when_main_red = hold`, default; `warn` lands it with
