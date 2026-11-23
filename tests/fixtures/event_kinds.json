@@ -1097,13 +1097,28 @@
   },
   "schedule.defined": {
    "fields": {
+    "action": ["dict"],
     "cadence": ["dict"],
     "concurrency_group": ["str"],
     "enabled": ["bool"],
+    "expires_at": ["str"],
+    "grace_s": ["int"],
+    "limits": ["dict"],
+    "max_runs": ["int"],
+    "misfire": ["str"],
     "needs": ["list"],
+    "on_fold": ["str"],
+    "on_gap": ["str"],
+    "overlap": ["str"],
+    "owner": ["str"],
+    "retry": ["dict"],
     "scope_globs": ["list"],
     "tags": ["list"],
-    "title": ["str"]
+    "timeout_s": ["int"],
+    "title": ["str"],
+    "triggers": ["list"],
+    "tz": ["str"],
+    "when": ["dict"]
    },
    "v": 1
   },

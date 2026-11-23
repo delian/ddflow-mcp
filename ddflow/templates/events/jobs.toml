@@ -23,9 +23,9 @@ exempt = "a machine observation or run record, not authored text"
 [[kind]]
 name = "schedule.defined"
 doc = "A scheduled job was defined."
-fields = { "cadence" = ["dict"], "concurrency_group" = ["str"], "enabled" = ["bool"], "needs" = ["list"], "scope_globs" = ["list"], "tags" = ["list"], "title" = ["str"] }
-text = ["title"]
-lookup = { "cadence" = "numbers and cron words", "concurrency_group" = "a group id", "scope_globs" = "globs" }
+fields = { "action" = ["dict"], "cadence" = ["dict"], "concurrency_group" = ["str"], "enabled" = ["bool"], "expires_at" = ["str"], "grace_s" = ["int"], "limits" = ["dict"], "max_runs" = ["int"], "misfire" = ["str"], "needs" = ["list"], "on_fold" = ["str"], "on_gap" = ["str"], "overlap" = ["str"], "owner" = ["str"], "retry" = ["dict"], "scope_globs" = ["list"], "tags" = ["list"], "timeout_s" = ["int"], "title" = ["str"], "triggers" = ["list"], "tz" = ["str"], "when" = ["dict"] }
+text = ["title", "action"]
+lookup = { "cadence" = "numbers and cron words", "concurrency_group" = "a group id", "expires_at" = "a UTC instant compared with now", "limits" = "caps compared with the run history", "misfire" = "a policy word", "on_fold" = "a policy word", "on_gap" = "a policy word", "overlap" = "a policy word", "owner" = "an agent or person id", "scope_globs" = "globs", "triggers" = "trigger kinds, event names and time specs the evaluator reads", "tz" = "an IANA zone name", "when" = "fact names and operators the evaluator reads" }
 exempt = "a scheduled job's definition: a document keyed by its id (defining an id again replaces it) and validated by api.schedule; the authoring surfaces that add a duplicate check are B-sched-author"
 
 [[kind]]

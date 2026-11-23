@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "schedule.job_fields"
+why = "A scheduled job may carry triggers (time, event, threshold), a `when` predicate, an action kind, a time zone with the DST policy, misfire, overlap, retry, timeout, expiry, limits and an owner (SJ-fields); layer, locked, origin and definition_hash are derived and cannot be set."
+effect = "Nothing to change: a job defined before these fields folds with their defaults. The schedule.defined event declares the new fields; an unknown field in a definition is refused."
+impact = "additive"
