@@ -501,7 +501,7 @@
     'ddflow_memory': '''
       {
        "name": "ddflow_memory",
-       "description": "Lessons, memories, recall and record links. Set `action`; required arguments in brackets: lesson_verify, lesson_add(title), lesson_search(query), recall(query), similar(text), dupes, link(subject,relation,target), add(text), list, forget(id,reason), lesson_show(id).",
+       "description": "Lessons, memories, recall and record links. Set `action`; required arguments in brackets: lesson_verify, lesson_add(title), lesson_search(query), recall, similar(text), dupes, link(subject,relation,target), add(text), list, forget(id,reason), lesson_show(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -511,7 +511,7 @@
          },
          "id": {
           "type": "string",
-          "description": "Stable id you choose. Referenced by `supersedes`, by commit messages and by the reconstruction; ..."
+          "description": "Re-record an existing memory under its id -- how a fact is CORRECTED. Omit for a new one."
          },
          "title": {
           "type": "string",
@@ -539,11 +539,11 @@
          },
          "seen_in": {
           "type": "string",
-          "description": "Comma-separated item ids where this was hit. What makes a lesson checkable later instead of merely memorable."
+          "description": "Comma-separated item ids where this was hit (makes the lesson checkable)."
          },
          "supersedes": {
           "type": "string",
-          "description": "Comma-separated lesson ids this replaces. ..."
+          "description": "Comma-separated lesson ids this replaces; the old one is retired, not deleted."
          },
          "pattern": {
           "type": "string",
@@ -571,11 +571,15 @@
          },
          "max_chars": {
           "type": "integer",
-          "description": "Total budget for the answer. ..."
+          "description": "Character budget for the answer."
          },
          "sources": {
           "type": "string",
           "description": "Comma-separated subset: decisions,lessons,memories,research,bugs,items,prompts. Default: all."
+         },
+         "item": {
+          "type": "string",
+          "description": "A task id: what bears on it, within max_chars, with what was left out."
          },
          "text": {
           "type": "string",
@@ -588,10 +592,6 @@
          "floor": {
           "type": "number",
           "description": "Minimum score to report (default: [dedupe].show_floor)."
-         },
-         "item": {
-          "type": "string",
-          "description": "Only the pairs this record is in."
          },
          "open_only": {
           "type": "boolean",

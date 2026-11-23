@@ -156,7 +156,7 @@ def test_a_folded_repeat_is_said_on_the_cli_too(monkeypatch, capsys):
         "_render": {"results": {"lessons": [row]}, "sources": (("lessons", "LESSON", "why"),)},
     }  # fmt: skip
     monkeypatch.setattr(K.A, "recall", lambda *a, **k: O.Outcome(kind="recall", data=data))
-    args = SimpleNamespace(query="q", sources="", limit=3, max_chars=4000)
+    args = SimpleNamespace(query="q", sources="", limit=3, max_chars=4000, item="")
     ctx = SimpleNamespace(repo=None, json=False, requested_agent="")
     assert K.cmd_recall(args, ctx) == 0
     out = capsys.readouterr().out
@@ -179,7 +179,7 @@ def test_a_cut_and_a_fold_are_both_said_and_the_json_names_each(monkeypatch, cap
         "_render": {"results": {"lessons": [row]}, "sources": (("lessons", "LESSON", "why"),)},
     }  # fmt: skip
     monkeypatch.setattr(K.A, "recall", lambda *a, **k: O.Outcome(kind="recall", data=data))
-    args = SimpleNamespace(query="q", sources="", limit=3, max_chars=9)
+    args = SimpleNamespace(query="q", sources="", limit=3, max_chars=9, item="")
     assert K.cmd_recall(args, SimpleNamespace(repo=None, json=False, requested_agent="")) == 0
     out = capsys.readouterr().out
     assert "… 2 repeated hit(s) folded" in out and "truncated at 9 chars" in out

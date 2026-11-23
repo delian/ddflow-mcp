@@ -24,6 +24,7 @@ from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates.testcmd import coverage_of
 from ...services.guidance import inject as GI
+from ...services.guidance import retrieve as RT
 from ...views.markdown import new_reports_line
 from .._base import _load, missing_item_hint
 from ..lifecycle.claim import _new_report_count
@@ -192,10 +193,12 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             # the instruction must not lose the instruction.
             lines.append(f"\n{gd.title}: {gd.prompt}   [template error: {exc}]")
     if gd and not s.complete:
-        governing = GI.for_item(
+        governing = RT.retrieve(
             cfg,
             st,
-            item,
+            globs=it.globs,
+            tags=it.tags,
+            text=f"{it.title} {it.body}",
             gate=s.current,
             budget=GI.door_budget(cfg),
             heading=f"## Guidance that governs the {s.current} gate",

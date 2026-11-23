@@ -19,6 +19,7 @@ from ...services import contextpack as CP
 from ...services import searchcore as SC
 from ...services import similar as sim
 from ...services.egress import Egress
+from ...services.guidance import retrieve as RT
 from .._base import _load
 from .lessons import _store
 
@@ -50,6 +51,7 @@ def recall(
     sources: str = "",
     limit: int = 3,
     max_chars: int = RECALL_MAX_CHARS,
+    item: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """ "Have we been here before?" — one query across everything the project remembers.
@@ -64,29 +66,13 @@ def recall(
     obvious in the log.
     """
     log, cfg, _st = _load(repo, agent)
+    if item:
+        return _recall_item(cfg, _st, item, query, max_chars)
     sources_now = recall_sources()
     results = SC.search_sources(_store(repo, log, cfg), query, sources, limit)
     labels = {table: label for table, label, _ in sources_now}
-    # a record whose sensitivity may not go to a model is withheld (services/egress.py)
-    gate = Egress(repo, cfg)
-    for table in list(results):
-        dk = PA.DECLARED[table].def_kind if table in PA.DECLARED else ""
-        kept = [
-            r
-            for r in results[table]
-            if not (dk and gate.withholds_def("recall", _st, dk, r.get("id")))
-        ]
-        results[table] = kept
-        if not kept:
-            del results[table]
-    # Who recorded each hit (`core/provenance.py`): decisions, lessons and memories are
-    # somebody's words, and a hit shown without its author reads as the tool's own.
-    # Looked up in the folded state by id -- the index holds no author column.
-    for table, rows in results.items():
-        for r in rows:
-            o = _origin(_st, table, r.get("id"))
-            if o is not None:
-                r["provenance"] = {"trust": o.trust, "by": o.by, "source": o.source}
+    _withhold(repo, cfg, _st, results)
+    _attach_origins(_st, results)
     # One budget, enforced here for every caller (`services/contextpack.py`): the CLI prints
     # and the MCP tool returns what the pack kept.
     cut = CP.pack(
@@ -124,6 +110,58 @@ def recall(
     # What the budget or the duplicate check left out is said where a caller reads it: the
     # MCP result's second block. The CLI prints its own line under the records.
     return O.Outcome(kind="recall", data=data, reason=cut.note())
+
+
+def _withhold(repo: Path, cfg, st, results: dict) -> None:
+    """Drop (in place) the records whose sensitivity may not go to a model (`services/egress.py`)."""
+    gate = Egress(repo, cfg)
+    for table in list(results):
+        dk = PA.DECLARED[table].def_kind if table in PA.DECLARED else ""
+        kept = [
+            r
+            for r in results[table]
+            if not (dk and gate.withholds_def("recall", st, dk, r.get("id")))
+        ]
+        results[table] = kept
+        if not kept:
+            del results[table]
+
+
+def _attach_origins(st, results: dict) -> None:
+    """Who recorded each hit (`core/provenance.py`): decisions, lessons and memories are
+    somebody's words, and a hit shown without its author reads as the tool's own. Looked up
+    in the folded state by id -- the index holds no author column."""
+    for table, rows in results.items():
+        for r in rows:
+            o = _origin(st, table, r.get("id"))
+            if o is not None:
+                r["provenance"] = {"trust": o.trust, "by": o.by, "source": o.source}
+
+
+def _recall_item(cfg, st, item: str, query: str, max_chars: int) -> O.Outcome:
+    """`recall --item`: ONE budgeted retrieval for a task (`services/guidance/retrieve.py`),
+    the same call the claim and gate-status doors make: its files, tags and text, ranked, cut
+    to ``max_chars``, with a `left out:` line. ``query`` adds words to the item's own text."""
+    it = st.items.get(item)
+    if it is None or it.removed:
+        return O.failed("recall", f"no such item {item!r}", results={}, query=query)
+    got = RT.retrieve(
+        cfg,
+        st,
+        globs=it.globs,
+        tags=it.tags,
+        text=f"{it.title} {it.body} {query}",
+        budget=Budget(max_chars, "chars"),
+        heading=f"## What bears on {item}",
+    )
+    data = {"results": got.as_data(), "query": query, "item": item, "max_chars": max_chars}
+    if not got.text:
+        return O.nothing(
+            "recall",
+            f"Nothing recalled for {item!r}: no guidance, lesson, memory or note bears on it.",
+            **data,
+        )
+    return O.ok("recall", **data)
 
 
 def _semantic_bug_rows(repo: Path, cfg, st, text: str, rows: list[dict]) -> str:
