@@ -31,6 +31,8 @@ from ..core import clock
 from ..core import fieldcheck as FC
 from ..core import schedule as CS
 from ..core.model import SCHEDULE_FIELDS, Schedule, State
+from ..core.schedule_fields import AUTHOR_FIELDS, DERIVED_FIELDS, effective_grace_s, effective_misfire
+from . import schedule_fields as SF
 from .tomldir import load_toml_dir
 
 #: Where a project keeps its job files.
@@ -69,6 +71,9 @@ class Defined:
     def row(self) -> dict[str, Any]:
         d = asdict(self.job)
         d["source"] = self.source
+        d["layer"] = SF.layer_of_source(self.source)  # derived from where it lives, never from an event
+        d["misfire_effective"] = effective_misfire(self.job)
+        d["grace_s_effective"] = effective_grace_s(self.job)
         if self.shadows:
             d["shadows"] = list(self.shadows)
         return d
@@ -265,21 +270,30 @@ def _jitter(v: Any, errors: list[str]) -> Any:
     return v
 
 
-def normalize(spec: dict[str, Any], *, partial: bool = False) -> tuple[dict[str, Any], list[str]]:
+def normalize(
+    spec: dict[str, Any], *, partial: bool = False, author: str = "person"
+) -> tuple[dict[str, Any], list[str]]:
     """(the fields of `spec`, typed; every problem with them). An unknown field is an
     error, not ignored: a misspelt `scope_glob` silently widening a job to the whole
     repository is the failure to avoid. `partial` checks only the fields present (an
-    update); otherwise `cadence` is required."""
+    update); otherwise a `cadence` or a trigger is required. The SJ-fields (triggers, when,
+    action, tz ...) are checked by `core.schedule_fields` through `services.schedule_fields`;
+    `author` is `agent` for a definition an agent wrote (it cannot enable a job)."""
     errors: list[str] = []
-    unknown = sorted(set(spec) - set(SCHEDULE_FIELDS))
+    unknown = sorted(set(spec) - set(SCHEDULE_FIELDS) - set(DERIVED_FIELDS))
     if unknown:
         errors.append(
             f"unknown field(s) {', '.join(unknown)}: a job has {', '.join(SCHEDULE_FIELDS)}"
         )
-    if "cadence" not in spec and not partial:
-        errors.append(f"cadence is required: one of {', '.join(CADENCE_KEYS)}")
-    out = {name: _CHECKS[name](spec[name], errors) for name in SCHEDULE_FIELDS if name in spec}
-    return out, errors
+    if "cadence" not in spec and not partial and not spec.get("triggers"):
+        errors.append(f"cadence is required: one of {', '.join(CADENCE_KEYS)} (or give triggers)")
+    out = {
+        name: _CHECKS[name](spec[name], errors)
+        for name in SCHEDULE_FIELDS
+        if name in spec and name not in AUTHOR_FIELDS
+    }
+    extra, more = SF.normalize(spec, partial=partial, author=author)
+    return {**out, **extra}, errors + more
 
 
 def _cadence(v: Any, errors: list[str]) -> dict[str, Any]:
@@ -331,10 +345,12 @@ _CHECKS = {
 }
 
 
-def build(jid: str, spec: dict[str, Any]) -> tuple[Schedule | None, list[str]]:
+def build(
+    jid: str, spec: dict[str, Any], *, author: str = "person"
+) -> tuple[Schedule | None, list[str]]:
     """A whole definition from `spec`, or None and why not."""
     errors = [e for e in [check_id(jid)] if e]
-    fields, more = normalize(spec)
+    fields, more = normalize(spec, author=author)
     errors += more
     if not errors and jid in fields.get("needs", []):
         errors.append(f"{jid} cannot need itself")
