@@ -26,7 +26,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("main",),
         summary="is main green, red or unknown: the last verified sha, failing tests (known red / new), owner and fix task",
         reason="ddflow_view action=status carries main's state (`main`); the bug filing and the id lists are CLI and the post-merge check",
-        via=("ddflow_view", "status"),
+        via=("ddflow_status",),
         wire_shape=((["main"], {})),
         call=_call,
         payload=(
