@@ -9,9 +9,9 @@ was told and what it said, so a restored control agent or one that took the lane
 ## What is captured
 
 Only what ddflow launches itself: the headless driver (`process-headless`, and the opencode driver
-built on it). Per lane: a `start` frame (pid, program name, scope), the prompt (`in/prompt`), each line
+built on it) and the pty supervisor ([lane-pty.md](lane-pty.md)). Per lane: a `start` frame (pid, program name, scope), the prompt (`in/prompt`), each line
 of stdout (`out/stdout`) and stderr (`out/stderr`), and an `exit` frame. Typed terminal input is not
-captured (nothing ddflow launches takes it). Harness subagents that ddflow did not launch are covered
+captured by the headless driver (it takes none); the pty supervisor records it only when `[pty_sup] log_input` is on. Harness subagents that ddflow did not launch are covered
 by the transcript reader (`services/transcripts.py`), a separate read-only source: this log does not
 duplicate them.
 
@@ -75,5 +75,5 @@ the lane has no log. Knobs: `[lane_io] enabled, max_bytes, max_segments, max_fra
 retention_days, read_max_bytes, anchor_interval_s, tail, max_tokens` ([configuration guide](../guide/configuration.md)).
 
 Not done here: copying a harness transcript into the work directory before its 30-day delete (the
-transcript reader owns that source; B-am-capture and B-am-ingest are the long-term home), and an own pty
-supervisor for lanes in a terminal multiplexer.
+transcript reader owns that source; B-am-capture and B-am-ingest are the long-term home). A lane that runs
+on a terminal under the pty supervisor ([lane-pty.md](lane-pty.md)) writes this same log (`out/pty` frames).

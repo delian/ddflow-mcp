@@ -21,7 +21,8 @@ MCP: `ddflow_lanes view=log lane=<lane>` with `tail`, `kind`, `text`, `check` (`
 only, to keep the tool list short; the size cap on MCP is `lane_io.max_tokens`).
 Frames written by an owner that was since taken over (`ddflow lanes adopt`) are marked FENCED.
 Exit 2 when the lane has no log. Not covered: harness subagents that ddflow did not launch (their
-transcripts are read by the transcript reader), and typed terminal input (nothing is captured).
+transcripts are read by the transcript reader), and typed terminal input (not captured unless `pty_sup.log_input`; lanes under the pty supervisor, `ddflow help lane-pty`, write
+this same log).
 
 Ask your agent, in plain words:
 

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.exit_linger_s"
+new = '30.0'
+why = "Seconds the supervisor stays up after the lane's process ended, so an attached client sees the output tail and the exit; its state file (exit code, signal, log head) is kept afterwards."
+impact = "additive"

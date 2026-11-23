@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-967 knobs across 94 sections, every one documented in place and listed, with its default
+986 knobs across 95 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=d4ab7f4c14c1 -->
-<details><summary>All 967 knobs across 94 sections</summary>
+<!-- ddflow:begin README/knobs sha=eb7a029c46cf -->
+<details><summary>All 986 knobs across 95 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -779,6 +779,25 @@ README, so that a new knob never pushes the front door past its line limit.
 | `prompts.mcp_instructions` | `""` |  |
 | `prompts.agent_brief` | `""` |  |
 | `prompts.agent_report` | `""` |  |
+| `pty_sup.enabled` | `true` |  |
+| `pty_sup.rows` | `50` |  |
+| `pty_sup.cols` | `200` |  |
+| `pty_sup.ring_bytes` | `262144` |  |
+| `pty_sup.replay_bytes` | `16384` |  |
+| `pty_sup.redraw_on_attach` | `true` |  |
+| `pty_sup.max_clients` | `8` |  |
+| `pty_sup.client_buffer_bytes` | `1048576` |  |
+| `pty_sup.input_buffer_bytes` | `65536` |  |
+| `pty_sup.max_packet_bytes` | `262144` |  |
+| `pty_sup.hello_timeout_s` | `5.0` |  |
+| `pty_sup.idle_flush_s` | `1.0` |  |
+| `pty_sup.log_input` | `false` |  |
+| `pty_sup.detach_key` | `"\u001c"` |  |
+| `pty_sup.stop_grace_s` | `10.0` |  |
+| `pty_sup.exit_linger_s` | `30.0` |  |
+| `pty_sup.start_timeout_s` | `20.0` |  |
+| `pty_sup.call_timeout_s` | `5.0` |  |
+| `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
 | `quality.default_toml_max_bytes` | `40000` |  |
 | `quota.stale_after_s` | `900` |  |

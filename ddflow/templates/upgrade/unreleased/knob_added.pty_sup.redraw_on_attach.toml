@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.redraw_on_attach"
+new = 'true'
+why = "Whether an attach sets the pty's size to the client's and signals the lane's process group with SIGWINCH, so a full-screen program repaints."
+impact = "additive"
