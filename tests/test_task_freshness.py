@@ -107,6 +107,21 @@ def test_the_text_names_what_moved_and_the_three_ways_to_settle_the_task():
     assert "last reviewed" in FR.text_of(drifted(how="tag"), warn=1, block=0)[1]
 
 
+def test_a_long_list_of_decisions_moves_and_finished_items_is_cut_and_counted():
+    """Hundreds of decisions can govern one glob: the paragraph rides the brief and the claim, so
+    every list in it names a few and counts the rest."""
+    f = drifted(
+        decisions=tuple(f"D{i:03d} (added)" for i in range(300)),
+        moved=tuple((f"o{i}.py", f"n{i}.py") for i in range(20)),
+        finished=tuple(f"DX-{i}" for i in range(50)),
+    )
+    text = FR.text_of(f, warn=1, block=0)[1]
+    assert "decisions changed: D000 (added), D001 (added), D002 (added), D003 (added) +296" in text
+    assert "o3.py -> n3.py +16" in text and "o4.py" not in text
+    assert "DX-3 +46" in text and "DX-4," not in text
+    assert len(text) < 1200
+
+
 def test_drift_core_helpers_exist_for_the_window_and_the_stamp(tmp_path):
     assert D.sha_before(tmp_path, "main", "2026-01-01T00:00:00Z") == ""  # not a git tree: unknown
     assert D.commits_touching(tmp_path, "abc", "main", ["a.py"]) is None
