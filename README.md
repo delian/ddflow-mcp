@@ -512,8 +512,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=909e8c0529bf -->
-<details><summary>All 120 commands</summary>
+<!-- ddflow:begin README/commands sha=74b86e722419 -->
+<details><summary>All 121 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -552,6 +552,7 @@ needs a line written by hand here.
 | `ddflow external` | dependencies on items in sibling repositories |
 | `ddflow job` | long-running processes an item waits on: run, add, list, end |
 | `ddflow memory` | operational facts about this machine/repo, shown at session start |
+| `ddflow schedule` | recurring jobs and triggers: list, show, search, due (not `ddflow job`, which runs detached one-off commands) |
 | `ddflow lesson` | see `ddflow lesson --help` |
 | `ddflow recall` | 'have we been here before?' — search decisions, lessons, research, bugs, tasks and past prompts at once |
 | `ddflow similar` | 'is this already filed?' -- the existing bugs, tasks, lessons and other records most like a text, before you… |
