@@ -350,17 +350,19 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         pick.many(TI.spelling_tests(idents, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
-    over = _read_paths(tree, changed, tests, pick, max_files) if reads else []
+    over = _read_paths(tree, changed, tests, pick, max_files, reads)
     _bounded(sel, pick, max_files)
     sel.cut.extend(over)
     return sel
 
 
 def _read_paths(
-    tree: Path, changed: list[str], tests: list[str], pick: _Picks, cap: int
+    tree: Path, changed: list[str], tests: list[str], pick: _Picks, cap: int, on: bool
 ) -> list[Selected]:
-    """Pick the tests that read a changed path (`testscope_reads`); the ones over the fan-out
-    cap come back as ``cut`` entries (never silently dropped)."""
+    """Pick the tests that read a changed path (`testscope_reads`, when ``on``); the ones over the
+    fan-out cap come back as ``cut`` entries (never silently dropped)."""
+    if not on:
+        return []
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE)
     picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
     for test, why in picked.items():
