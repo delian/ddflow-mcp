@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "prompts.review_checklist"
+new = '""'
+why = "Path to the architecture checklist (r-hexagonal-clean-architecture) the review gates carry; empty uses the shipped one."
+effect = "the reviewer's system prompt and the critic, rubber_duck and standards gate instructions now carry an architecture checklist."
+impact = "additive"

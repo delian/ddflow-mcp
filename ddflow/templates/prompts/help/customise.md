@@ -50,6 +50,8 @@ The prompts are files too, including the ones an agent is handed at every gate:
 `ddflow prompts eject gate_instruction` copies the shipped default into
 `.ddflow/prompts/`, where it wins. Same for `mcp_instructions`, which is the text your
 agent receives the moment it connects.
+`review_checklist` is the architecture checklist the reviewers and the critic, rubber_duck and standards
+gates carry (ask your agent: "drop the architecture checklist from reviews" and it empties that prompt).
 
 **One caveat with MCP.** The connection instructions are computed once, when the server
 starts. A workflow changed mid-session is live for every tool call immediately, but the

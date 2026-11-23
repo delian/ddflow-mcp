@@ -42,6 +42,7 @@ from .overlay import OverlayError, OverlayLoader
 TEMPLATE_NAMES: tuple[str, ...] = (
     "review_system",  # the reviewer's system prompt
     "review_user",  # the per-chunk user message
+    "review_checklist",  # the architecture checklist the review gates carry (RV-hex-reviewer-checklist)
     "gate_instruction",  # what an agent is told to do for an agent gate
     "session_brief_header",
     "agent_brief",  # the launch brief of a subagent (`ddflow brief --for-agent`)
