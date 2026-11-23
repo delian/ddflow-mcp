@@ -1646,8 +1646,8 @@
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
                 import, lane-io-log, lane-owner, lanes, manual, mcp, memory, metrics, onboard,
-                parallel, recovery, tasks, tokens, update, upgrade, verify, viewers, workflow. Omit
-                for the overview.
+                parallel, recovery, roadmap_review, tasks, tokens, update, upgrade, verify, viewers,
+                workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
