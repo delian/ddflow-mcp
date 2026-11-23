@@ -2124,6 +2124,17 @@
   
   '''
 # ---
+# name: test_help[ddflow main]
+  '''
+  usage: ddflow main [-h] [--file] [--full]
+  
+  options:
+    -h, --help  show this help message and exit
+    --file      File the bug of a red whole-suite record (once while it is open).
+    --full      List every failing id.
+  
+  '''
+# ---
 # name: test_help[ddflow mcp]
   '''
   usage: ddflow mcp [-h]
@@ -4269,13 +4280,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4410,6 +4421,8 @@
                           pending asks, schedules, directives, reports, preferences, machine, risks
       lease               the lease holders and how long each has been quiet (idle ones flagged);
                           the holders of `lanes --coordinator`
+      main                is main green, red or unknown: the last verified sha, failing tests (known
+                          red / new), owner and fix task
       restart             soft upgrade: reload this MCP server's code and re-bind its tools, keeping
                           the connection
       kill                hard upgrade: end this MCP server's process so your client respawns it
@@ -4586,6 +4599,7 @@
     'ddflow link',
     'ddflow list',
     'ddflow loops',
+    'ddflow main',
     'ddflow mcp',
     'ddflow memory',
     'ddflow memory add',

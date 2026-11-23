@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.when_main_red"
+new = '"hold"'
+why = "Main is a first-class state (`ddflow main`: green, red or unknown); what a merge does while it is red."
+effect = "hold: a merge of an item that does not fix a red main is refused, naming the red, its owner and the fix task. warn: the branch lands and a line names the red."
+impact = "additive"

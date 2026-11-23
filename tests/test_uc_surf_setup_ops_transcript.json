@@ -688,7 +688,7 @@
   ],
   2,
   "",
-  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version]\n              [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work} ...\nddflow: error: unrecognized arguments: nosuchpreset\n"
+  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version]\n              [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work} ...\nddflow: error: unrecognized arguments: nosuchpreset\n"
  ],
  [
   [
@@ -1194,7 +1194,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 26 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
  ],
  [
   [
@@ -1202,7 +1202,7 @@
    "onboard"
   ],
   1,
-  "{\n  \"schema\": \"onboard@1\",\n  \"checks\": [\n    {\n      \"name\": \"mcp handshake\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no ddflow entry registered in .mcp.json\"\n    },\n    {\n      \"name\": \"hooks armed\",\n      \"outcome\": \"failed\",\n      \"detail\": \"not armed: pre-commit, commit-msg\"\n    },\n    {\n      \"name\": \"trailer refused\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no commit-msg hook to probe\"\n    },\n    {\n      \"name\": \"brief/next answer\",\n      \"outcome\": \"passed\",\n      \"detail\": \"brief 26 line(s); next: ready\"\n    },\n    {\n      \"name\": \"freeze ratchet\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"nothing was imported here; no ratchet expected\"\n    }\n  ],\n  \"text\": \"unavailable mcp handshake: no ddflow entry registered in .mcp.json\\nfailed      hooks armed: not armed: pre-commit, commit-msg\\nunavailable trailer refused: no commit-msg hook to probe\\npassed      brief/next answer: brief 26 line(s); next: ready\\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\"\n}\n",
+  "{\n  \"schema\": \"onboard@1\",\n  \"checks\": [\n    {\n      \"name\": \"mcp handshake\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no ddflow entry registered in .mcp.json\"\n    },\n    {\n      \"name\": \"hooks armed\",\n      \"outcome\": \"failed\",\n      \"detail\": \"not armed: pre-commit, commit-msg\"\n    },\n    {\n      \"name\": \"trailer refused\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no commit-msg hook to probe\"\n    },\n    {\n      \"name\": \"brief/next answer\",\n      \"outcome\": \"passed\",\n      \"detail\": \"brief 30 line(s); next: ready\"\n    },\n    {\n      \"name\": \"freeze ratchet\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"nothing was imported here; no ratchet expected\"\n    }\n  ],\n  \"text\": \"unavailable mcp handshake: no ddflow entry registered in .mcp.json\\nfailed      hooks armed: not armed: pre-commit, commit-msg\\nunavailable trailer refused: no commit-msg hook to probe\\npassed      brief/next answer: brief 30 line(s); next: ready\\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\"\n}\n",
   ""
  ],
  [
@@ -1212,7 +1212,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 26 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
  ],
  [
   [
@@ -1267,7 +1267,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 26 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\nunavailable suite green: no gate.unit_tests.command configured\n5 of 6 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet, suite green\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\nunavailable suite green: no gate.unit_tests.command configured\n5 of 6 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet, suite green\n"
  ],
  [
   [
