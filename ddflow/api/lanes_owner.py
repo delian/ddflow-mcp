@@ -20,7 +20,7 @@ def wire_shape(**fields):
     base = {
         "now": 0.0, "lanes": [], "gone": 0, "more": 0, "lane": "", "brief": "", "moves": [],
         "limit": {}, "text": "", "fleet": [], "fleet_total": 0, "resume": {}, "coordinator": {},
-        "ended": [], "owners": {}, "owner": {}, "log": {},
+        "ended": [], "owners": {}, "owner": {}, "log": {}, "parked": [],
     }  # fmt: skip
     return {**base, **fields}
 

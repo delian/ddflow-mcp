@@ -1240,6 +1240,9 @@ part that matters.
   `complete` warns that the evidence describes source nobody is shipping.
 * **Crash recovery**: `ddflow recover` finds worktrees whose lease expired, so an
   interrupted agent's work is found rather than lost.
+* **Parked lanes**: a lease that ends with a worktree behind it records `lane.parked` (why, and what
+  restores it); `ddflow lanes parked` lists them resume-ready first and `lanes park|discard` are a
+  person's acts on the work. See `docs/ddflow/parking.md`.
 * **Cadences** (`ddflow cadence`) tell you which periodic passes are due — bug hunts,
   dedupe, lesson compression — from the log, counted in completed work; and, for a rule
   like "a bug hunt every week", by the calendar (`[cadence] every_days =

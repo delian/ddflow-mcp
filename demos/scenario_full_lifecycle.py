@@ -84,6 +84,11 @@ def act1_the_operator_speaks(sc, alpha, repo):
     alpha.initialize()
     BETA[0].initialize()
     alpha.tool("ddflow_setup", agents="claude")
+    # Two agents land in turn, so ddflow reconciles the shared event log and holds `complete`
+    # until the tests pass on the reconciled tree; that rule has its own tests, and a
+    # `gate run` cannot name the reconciled commit once the events commit follows the merge
+    # (Bc4493be9c1), so the guard is off for this walk-through (D-demo-reconcile-tests-off).
+    alpha.tool("ddflow_configure", set="lease.reconcile_tests", value="off")
     session = alpha.jtool("ddflow_session_start", model="claude-opus-5", tool="claude-code")
     sid = session["session"]
     alpha.tool("ddflow_session_prompt", session=sid, text=U1)
@@ -95,7 +100,16 @@ def act1_the_operator_speaks(sc, alpha, repo):
 
     sc.step("The agent turns the requirement into a queue")
     alpha.tool("ddflow_phase_add", id="P1", title="core", globs="ledger/core/**")
-    alpha.tool("ddflow_phase_add", id="P2", title="report", needs="P1", globs="ledger/report/**")
+    # `needs_apply="tasks"`: P2's tasks inherit its need on P1 (the default binds only the
+    # phase itself, D-phase-needs-scope-accepted-2026-11-11), which is what act 2 asserts.
+    alpha.tool(
+        "ddflow_phase_add",
+        id="P2",
+        title="report",
+        needs="P1",
+        needs_apply="tasks",
+        globs="ledger/report/**",
+    )
     for tid, title, needs, globs in (
         ("P1.T1", "money type", "", "ledger/core/money.py,tests/test_money.py"),
         ("P1.T2", "account model", "", "ledger/core/account.py,tests/test_account.py"),
