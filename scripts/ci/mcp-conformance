@@ -16,7 +16,10 @@ only, and ddflow has no HTTP transport yet (B-mcp-http-transport), so that row i
 Per-revision protocol assertions over stdio need no node and live in tests/compat/mcp/.
 
 Packages are used only if already installed (`npx --no-install`); `--fetch` lets npx download them
-(the ci job). Exit 0 = every row passed or unavailable-by-design with the inspector passed,
+(the ci job). The inspector starts the server with only a default environment, so the variables
+the server needs travel as `-e KEY=VALUE` (SERVER_ENV); a failed row keeps the inspector's error
+and stderr, and the row carries the server's own stderr (`server_stderr`).
+Exit 0 = every row passed or unavailable-by-design with the inspector passed,
 1 = a check failed, 2 = nothing ran (node/npx/inspector missing): `unavailable` is never a pass.
 """
 
@@ -38,6 +41,13 @@ INSPECTOR = "@modelcontextprotocol/inspector@2.15.0"
 READ_ONLY_TOOL = "ddflow_help"
 TOOL_ERROR_EXIT = 5  # the inspector CLI's exit code for isError / tool not found
 TIMEOUT_S = 120
+#: The inspector starts the server with ONLY a default environment (PATH, HOME, ...), not the
+#: caller's: what the stdio server needs must be handed over as `-e KEY=VALUE` after the target
+#: (B55637c8fbc: without them tests/compat/mcp/serve died with "set DDFLOW_MCP_REPO" and every
+#: row read only "exit 1").
+SERVER_ENV = ("DDFLOW_MCP_REPO", "DDFLOW_MCP_PYTHON", "PYTHONPATH", "DDFLOW_AGENT")
+DETAIL_LINES = 12  # stderr lines kept per failed row
+DETAIL_CHARS = 1200  # and at most this many characters
 
 CONFORMANCE_REASON = (
     "the conformance runner tests a server by URL only (no stdio server mode) and ddflow has no "
@@ -52,13 +62,52 @@ def _npx_base(fetch: bool) -> list[str] | None:
 
 
 def _inspect(base: list[str], env: dict, *args: str) -> subprocess.CompletedProcess:
+    handed = [x for k in SERVER_ENV if k in env for x in ("-e", f"{k}={env[k]}")]
     return subprocess.run(
-        [*base, "--cli", str(SERVE), *args, "--format", "json"],
+        [*base, "--cli", str(SERVE), *handed, *args, "--format", "json"],
         capture_output=True,
         text=True,
         env=env,
         timeout=TIMEOUT_S,
     )
+
+
+def _tail(text: str) -> str:
+    """The last DETAIL_LINES non-empty lines of ``text`` without npm's own warnings, bounded."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and "npm warn" not in ln]
+    return " | ".join(lines[-DETAIL_LINES:])[-DETAIL_CHARS:]
+
+
+def _detail(cp: subprocess.CompletedProcess) -> str:
+    """Why a call failed: the inspector's JSON error message and its stderr (which carries the
+    server's own stderr, the inspector relays it), so a failed row says more than `exit 1`."""
+    parts = []
+    try:
+        message = json.loads(cp.stdout)["error"]["message"]
+        parts.append(f"error: {message}")
+    except (ValueError, KeyError, TypeError):
+        parts.append(_tail(cp.stdout or ""))
+    parts.append(_tail(cp.stderr or ""))
+    text = " ; stderr: ".join(p for p in parts if p)
+    return f" -- {text}" if text else ""
+
+
+def _server_stderr(env: dict) -> str:
+    """What the stdio server itself says on stderr when started alone with the same
+    environment and stdin at EOF: a start-up failure shows here even when the inspector
+    reports only a closed connection."""
+    try:
+        cp = subprocess.run(
+            [str(SERVE)],
+            capture_output=True,
+            text=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            timeout=TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"server did not run: {exc}"
+    return _tail(cp.stderr or "")
 
 
 def _missing_package(cp: subprocess.CompletedProcess) -> bool:
@@ -81,7 +130,9 @@ def _checks(base: list[str], env: dict) -> dict:
     res = _result(first)
     tools = [t.get("name") for t in (res or {}).get("tools", [])]
     if first.returncode != 0 or not tools:
-        failures.append(f"tools/list: exit {first.returncode}, {len(tools)} tool(s)")
+        failures.append(
+            f"tools/list: exit {first.returncode}, {len(tools)} tool(s){_detail(first)}"
+        )
     else:
         if tools != sorted(tools):
             failures.append("tools/list is not name-ordered")
@@ -91,18 +142,19 @@ def _checks(base: list[str], env: dict) -> dict:
             failures.append(f"tools/list lacks {READ_ONLY_TOOL}")
     ok = _inspect(base, env, "--method", "tools/call", "--tool-name", READ_ONLY_TOOL)
     if ok.returncode != 0 or _result(ok) is None:
-        failures.append(f"{READ_ONLY_TOOL} call: exit {ok.returncode}")
+        failures.append(f"{READ_ONLY_TOOL} call: exit {ok.returncode}{_detail(ok)}")
     bad = _inspect(base, env, "--method", "tools/call", "--tool-name", "ddflow_no_such_tool")
     if bad.returncode != TOOL_ERROR_EXIT:
         failures.append(
             f"an unknown tool exited {bad.returncode}, not the tool-error code {TOOL_ERROR_EXIT}"
+            f"{_detail(bad)}"
         )
     for method in ("resources/list", "prompts/list"):
         cp = _inspect(base, env, "--method", method)
         if cp.returncode != 0 or _result(cp) is None:
-            failures.append(f"{method}: exit {cp.returncode}")
+            failures.append(f"{method}: exit {cp.returncode}{_detail(cp)}")
     if failures:
-        return {"outcome": "failed", "failures": failures}
+        return {"outcome": "failed", "failures": failures, "server_stderr": _server_stderr(env)}
     return {"outcome": "passed", "tools": len(tools)}
 
 

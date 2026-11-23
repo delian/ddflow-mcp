@@ -39,10 +39,19 @@ def _run(*args: str, path: str | None = None, extra_env: dict | None = None):
 
 
 def _stub_npx(tmp_path: Path, tools: list[str], *, fail_call: bool = False) -> str:
-    """A PATH directory whose `npx` behaves like the inspector's `--cli --format json`."""
+    """A PATH directory whose `npx` behaves like the inspector's `--cli --format json`.
+
+    Like the real inspector (2.15.0) it starts the server with ONLY the environment given as
+    `-e KEY=VALUE` after the target, not the caller's: a server that needs DDFLOW_MCP_REPO
+    says so on stderr and the connection closes (bug B55637c8fbc)."""
     body = f"""#!{sys.executable}
 import json, sys
 a = sys.argv[1:]
+given = {{p.split("=", 1)[0] for i, p in enumerate(a) if i and a[i - 1] == "-e"}}
+if "DDFLOW_MCP_REPO" not in given:
+    print("serve: 4: DDFLOW_MCP_REPO: set DDFLOW_MCP_REPO", file=sys.stderr)
+    print(json.dumps({{"error": {{"code": "error", "message": "Connection closed"}}}}))
+    sys.exit(1)
 m = a[a.index("--method") + 1] if "--method" in a else ""
 if m == "tools/list":
     print(json.dumps({{"result": {{"tools": [{{"name": n, "inputSchema": {{"type": "object"}}}} for n in {tools!r}]}}}}))
@@ -117,3 +126,52 @@ def test_the_real_inspector_when_installed(tmp_path):
         pytest.skip("unavailable: node/npx or @modelcontextprotocol/inspector not installed")
     r = _run("run", "--json")
     assert json.loads(r.stdout)["inspector"]["outcome"] == "passed", r.stdout
+
+
+def _script_module():
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("mcp_conformance", str(SCRIPT))
+    spec = importlib.util.spec_from_loader("mcp_conformance", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_the_server_is_given_its_environment_through_the_inspectors_env_flag(tmp_path):
+    # B55637c8fbc: the inspector does not pass its own environment on to the server it spawns
+    path = _stub_npx(tmp_path, ["ddflow_a", "ddflow_help"])
+    rows = json.loads(_run("run", "--json", path=path).stdout)
+    assert rows["inspector"]["outcome"] == "passed", rows
+
+
+def test_a_failed_row_keeps_the_inspectors_stderr_and_error_message(tmp_path):
+    d = tmp_path / "bin"
+    d.mkdir()
+    (d / "npx").write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        'print(\'{"error":{"code":"error","message":"Connection closed"}}\')\n'
+        'print("npm warn Unknown user config email", file=sys.stderr)\n'
+        'print("server: cannot import ddflow", file=sys.stderr)\n'
+        "sys.exit(1)\n"
+    )
+    (d / "npx").chmod(0o755)
+    (d / "node").write_text("#!/bin/sh\nexit 0\n")
+    (d / "node").chmod(0o755)
+    git = os.path.dirname(shutil.which("git") or "/usr/bin/git")
+    r = _run("run", "--json", path=os.pathsep.join([str(d), os.path.dirname(sys.executable), git]))
+    failures = json.loads(r.stdout)["inspector"]["failures"]
+    assert len(failures) == 5
+    for line in failures:
+        assert "server: cannot import ddflow" in line and "Connection closed" in line, line
+        assert "npm warn" not in line  # npm's own noise is not the failure
+
+
+def test_the_server_stderr_is_recorded_beside_the_inspectors(tmp_path):
+    mod = _script_module()
+    bad = tmp_path / "python"
+    bad.write_text("#!/bin/sh\necho 'ddflow: boom on start' >&2\nexit 3\n")
+    bad.chmod(0o755)
+    env = {**os.environ, "DDFLOW_MCP_REPO": str(tmp_path), "DDFLOW_MCP_PYTHON": str(bad)}
+    assert "boom on start" in mod._server_stderr(env)
