@@ -1,0 +1,293 @@
+"""The project-local temp root (TMP-root, D-project-local-tmp-2026-11-23).
+
+ddflow-made temp data lives under ``<project>/.ddflow/local/tmp/<lane>/`` (mode 0700): the one
+helper (`services.tmproot`) resolves it, `fsio` routes every scratch door through it for the
+length of a command, and every child gets ``TMPDIR`` (and pytest's ``PYTEST_DEBUG_TEMPROOT``)
+from it. The system temp is used only when the operator opts in.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.adapters import fsio
+from ddflow.config import Config
+from ddflow.services import tmproot as TR
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _cfg(**knobs) -> Config:
+    cfg = Config()
+    for k, v in knobs.items():
+        setattr(cfg.tmp, k, v)
+    return cfg
+
+
+# -- the knobs ----------------------------------------------------------------------------
+
+
+def test_the_knobs_are_declared_with_the_safe_defaults():
+    t = Config().tmp
+    assert t.root == "" and t.allow_system is False
+    assert t.max_bytes == 5 * 1024**3 and t.cache_in_project is False
+
+
+# -- resolving the root -------------------------------------------------------------------
+
+
+def test_the_default_root_is_the_projects_git_ignored_local_tmp_never_the_system_temp(tmp_path):
+    repo = tmp_path / "proj"
+    assert TR.shared_root(repo, _cfg()) == repo / ".ddflow" / "local" / "tmp"
+    assert TR.lane_dir(repo, _cfg(), "lane-1") == repo / ".ddflow" / "local" / "tmp" / "lane-1"
+
+
+def test_the_system_temp_needs_an_opt_in_and_an_explicit_root_is_one(tmp_path):
+    repo = tmp_path / "proj"
+    assert TR.shared_root(repo, _cfg(allow_system=True)) == Path(tempfile.gettempdir())
+    elsewhere = tmp_path / "elsewhere"
+    assert TR.shared_root(repo, _cfg(root=str(elsewhere))) == elsewhere
+    assert TR.shared_root(repo, _cfg(root="scratch/t")) == repo / "scratch" / "t"
+
+
+def test_a_lane_name_can_never_leave_the_root(tmp_path):
+    repo = tmp_path / "proj"
+    root = TR.shared_root(repo, _cfg())
+    for name in ("../../etc", "/abs/path", "a/b", "", "  ", "x" * 300):
+        d = TR.lane_dir(repo, _cfg(), name)
+        assert d.parent == root and ".." not in d.name and "/" not in d.name and d.name
+        assert len(d.name) <= TR.LANE_NAME_MAX
+
+
+def test_creating_the_lane_dir_makes_it_private_and_git_ignored(tmp_path):
+    repo = tmp_path / "proj"
+    d = TR.lane_dir(repo, _cfg(), "me", create=True)
+    assert d.is_dir() and stat.S_IMODE(d.stat().st_mode) == 0o700
+    assert stat.S_IMODE(d.parent.stat().st_mode) == 0o700
+    assert (d.parent / ".gitignore").read_text().strip().endswith("*")
+
+
+# -- the scope: tempfile and every child follow it ----------------------------------------
+
+
+def test_inside_the_scope_every_scratch_door_is_the_project_and_afterwards_it_is_restored(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("TMPDIR", raising=False)
+    repo = tmp_path / "proj"
+    before = (tempfile.tempdir, os.environ.get("TMPDIR"), fsio.temp_root())
+    with TR.active(repo, _cfg(), "me"):
+        lane = TR.lane_dir(repo, _cfg(), "me")
+        assert fsio.temp_root() == TR.shared_root(repo, _cfg())
+        with fsio.scratch_dir("x-") as d:
+            assert d.parent == lane
+        free = fsio.unused_dir("y-")
+        assert free.parent == lane and not free.exists()
+        with fsio.TemporaryDirectory(prefix="z-") as t:
+            assert Path(t).parent == lane
+        with fsio.temp_text("hi") as p:
+            assert p.parent == lane
+        assert os.environ["TMPDIR"] == str(lane)
+        assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+        assert fsio.system_temp_root() == Path(before[2])
+    assert (tempfile.tempdir, os.environ.get("TMPDIR"), fsio.temp_root()) == before
+    assert "PYTEST_DEBUG_TEMPROOT" not in os.environ or os.environ["PYTEST_DEBUG_TEMPROOT"] != str(
+        lane
+    )
+
+
+def test_a_scope_makes_nothing_until_something_asks_for_a_temp_path(tmp_path):
+    repo = tmp_path / "proj"
+    with TR.active(repo, _cfg(), "me"):
+        assert not (repo / ".ddflow").exists()
+        with fsio.scratch_dir("x-"):
+            assert (repo / ".ddflow" / "local" / "tmp" / "me").is_dir()
+
+
+def test_scopes_nest_and_restore_in_order(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    with TR.active(a, _cfg(), "one"):
+        with TR.active(b, _cfg(), "two"):
+            assert fsio.temp_root().is_relative_to(b)
+        assert fsio.temp_root().is_relative_to(a)
+
+
+def test_the_system_opt_in_leaves_the_process_temp_untouched(tmp_path):
+    before = tempfile.gettempdir()
+    with TR.active(tmp_path / "proj", _cfg(allow_system=True), "me"):
+        assert tempfile.gettempdir() == before and fsio.temp_root() == Path(before)
+
+
+# -- children -----------------------------------------------------------------------------
+
+
+def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
+    repo = tmp_path / "proj"
+    monkeypatch.setenv("TMPDIR", "/launcher/tmp")
+    env = TR.env_for(repo, _cfg(), "lane-7", create=True)
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+    assert lane.is_dir()
+    assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
+
+
+def test_the_caches_move_into_the_project_only_when_asked(tmp_path):
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=True), "lane-7")
+    shared = repo / ".ddflow" / "local" / "tmp"
+    assert env["UV_CACHE_DIR"] == str(shared / "cache" / "uv")
+    assert env["XDG_CACHE_HOME"] == str(shared / "cache" / "xdg")
+
+
+def test_a_gate_or_ci_child_inherits_the_scope(tmp_path):
+    from ddflow.services import gateenv
+
+    repo = tmp_path / "proj"
+    with TR.active(repo, _cfg(), "me"):
+        env = gateenv.child_env(Config(), ci=True)
+        lane = repo / ".ddflow" / "local" / "tmp" / "me"
+        assert env["TMPDIR"] == str(lane) and lane.is_dir()  # the lane dir exists for the child
+
+
+def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):
+    repo = tmp_path / "proj"
+    env = {**os.environ, **TR.env_for(repo, _cfg(), "lane-9", create=True)}
+    got = subprocess.run(
+        [sys.executable, "-c", "import tempfile;print(tempfile.mkdtemp())"],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()  # fmt: skip
+    assert Path(got).parent == repo / ".ddflow" / "local" / "tmp" / "lane-9"
+
+
+# -- the AF_UNIX path limit ---------------------------------------------------------------
+
+
+def test_the_socket_dir_is_short_per_lane_and_stable(monkeypatch):
+    short = Path(
+        tempfile.mkdtemp(prefix="t", dir="/tmp")
+    )  # a short project path, whatever the runner
+    try:
+        repo = short / "p"
+        a = TR.socket_dir(repo, _cfg(), "lane-1", create=True)
+        assert a.parent == TR.shared_root(repo, _cfg()) / "s" and a.is_dir()
+        assert a == TR.socket_dir(repo, _cfg(), "lane-1")
+        assert a != TR.socket_dir(repo, _cfg(), "lane-2")
+        assert len(str(a / "x.sock").encode()) <= TR.SOCKET_PATH_MAX
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+
+
+def test_a_deep_project_fails_closed_naming_the_length_not_a_broken_socket(tmp_path):
+    deep = tmp_path / ("d" * (120 - len(str(tmp_path)) - 1))
+    assert len(str(deep).encode()) >= 120
+    with pytest.raises(TR.TmpError) as e:
+        TR.socket_dir(deep, _cfg(), "lane-1")
+    assert str(TR.SOCKET_PATH_MAX) in str(e.value) and "[tmp].root" in str(e.value)
+    # and a short explicit root is the way out
+    ok = TR.socket_dir(deep, _cfg(root="/tmp/ddt"), "lane-1")
+    assert len(str(ok / "x.sock").encode()) <= TR.SOCKET_PATH_MAX
+
+
+# -- bounded ------------------------------------------------------------------------------
+
+
+def test_a_lane_past_max_bytes_is_refused_naming_its_largest_subdirectories(tmp_path):
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=1000)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    for name, size in (("big", 900), ("mid", 300), ("small", 10)):
+        (lane / name).mkdir()
+        (lane / name / "f").write_bytes(b"x" * size)
+    with pytest.raises(TR.TmpError) as e:
+        TR.ensure_room(repo, cfg, "me")
+    msg = str(e.value)
+    assert "1000" in msg and msg.index("big") < msg.index("mid") and "[tmp].max_bytes" in msg
+    TR.ensure_room(repo, _cfg(max_bytes=5000), "me")  # under the cap: fine
+
+
+def test_the_report_names_root_lane_bytes_cap_and_whether_it_is_over(tmp_path):
+    repo = tmp_path / "proj"
+    lane = TR.lane_dir(repo, _cfg(), "me", create=True)
+    (lane / "f").write_bytes(b"x" * 10)
+    rep = TR.report(repo, _cfg(max_bytes=5), "me")
+    assert rep["lane_dir"] == str(lane) and rep["bytes"] == 10 and rep["over"] is True
+    assert rep["cap"] == 5 and rep["system"] is False
+
+
+# -- the wiring ---------------------------------------------------------------------------
+
+
+def test_a_cli_command_runs_inside_the_scope_and_leaves_it_after(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "work", "tmp", "--agent", "lane-x")
+    assert code == 0, (out, err)
+    assert str(repo / ".ddflow" / "local" / "tmp" / "lane-x") in out
+    assert tempfile.tempdir is None or "lane-x" not in str(tempfile.tempdir)
+
+
+def test_the_ci_scratch_tree_is_made_in_the_lane_dir(repo):
+    from ddflow.services.ci import scratch as S
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    with TR.active(repo, cfg, "me"):
+        with S.merge_tree(repo, "HEAD", "") as (tree, fail):
+            assert tree is not None, fail
+            assert Path(tree).parent == repo / ".ddflow" / "local" / "tmp" / "me"
+            # ddflow still knows its own scratch tree: the foreign-launch guard excuses it and
+            # `cleanup` treats a markerless one there as ci's (not "a name made elsewhere")
+            from ddflow.services import install_info as II
+            from ddflow.services.cleanup import plan as CP
+
+            assert II._is_scratch_tree(Path(tree))
+            assert CP._under_sys_tmp(Path(tree))
+
+
+def test_the_lane_launch_env_carries_the_lanes_own_tmpdir(repo):
+    from ddflow.services.lanes import prepare as P
+
+    cfg = Config.load(repo)
+    env = P.lane_tmp_env(repo, cfg, "lane-3")
+    assert env["TMPDIR"] == str(repo / ".ddflow" / "local" / "tmp" / "lane-3")
+
+
+# -- one home for tempfile ----------------------------------------------------------------
+
+
+def test_no_ddflow_module_outside_the_fsio_adapter_calls_tempfile():
+    """The ratchet: `tempfile` is imported and used in `ddflow/adapters/fsio.py` and nowhere else,
+    so a new scratch site cannot bypass the project temp root."""
+    offenders = []
+    for path in (ROOT / "ddflow").rglob("*.py"):
+        if path == ROOT / "ddflow" / "adapters" / "fsio.py":
+            continue
+        tree = ast.parse(path.read_text("utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            if isinstance(node, ast.ImportFrom) and node.module == "tempfile":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not offenders, offenders
+
+
+def test_a_work_note_still_calls_the_system_temp_the_place_a_restart_wipes(tmp_path, monkeypatch):
+    """`WORK_ONLY_IN_TMP` is about the directory a restart wipes: the system temp, not the project's."""
+    from ddflow.services import workdir as WD
+
+    repo = tmp_path / "proj"
+    monkeypatch.setattr(fsio, "system_temp_root", lambda: tmp_path / "systemtmp")
+    with TR.active(repo, _cfg(), "me"):
+        inside = str(TR.lane_dir(repo, _cfg(), "me") / "brief.md")
+        assert WD.tmp_notes(Config(), [("a", inside)], repo) == []
+        sys_brief = str(fsio.system_temp_root() / "brief.md")
+        assert len(WD.tmp_notes(Config(), [("a", sys_brief)], repo)) == 1

@@ -370,13 +370,24 @@ def _scratch_parents() -> set[Path]:
     return {fsio.temp_root().resolve(), *(d.resolve() for d in SYSTEM_TEMP_DIRS)}
 
 
+def _in_project_tmp(real: Path) -> bool:
+    """Is ``real`` directly in a project temp folder (TMP-root): ``.ddflow/local/tmp/<name>`` or
+    ``.ddflow/local/tmp/<lane>/<name>``? The folders ddflow's scratch trees are made in now."""
+    for folder in (real.parent, real.parent.parent):
+        if folder.name == "tmp" and folder.parent.name == "local":
+            return folder.parent.parent.name == ".ddflow"
+    return False
+
+
 def _is_scratch_tree(root: Path) -> bool:
     """ddflow's own throwaway tree: a directory carrying one of `SCRATCH_PREFIXES` names,
     directly in a temp dir, checked out DETACHED (`scratch_tree` always detaches; a lane's
     tree sits on its branch). Name and parent are read from the RESOLVED path, so a symlink
     named like a scratch tree is not one."""
     real = root.resolve()
-    if not real.name.startswith(SCRATCH_PREFIXES) or real.parent not in _scratch_parents():
+    if not real.name.startswith(SCRATCH_PREFIXES):
+        return False
+    if real.parent not in _scratch_parents() and not _in_project_tmp(real):
         return False
     return _paths.detached_worktree(real)
 

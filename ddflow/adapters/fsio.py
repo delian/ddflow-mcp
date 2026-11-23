@@ -10,6 +10,7 @@ re-exports this module's names.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import fcntl
 import os
@@ -17,14 +18,20 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from .ports import port
 
-#: Re-exported so the fake (`fakes.fsio`) needs only import this module, not `tempfile`.
-TemporaryDirectory = tempfile.TemporaryDirectory
+
+class TemporaryDirectory(tempfile.TemporaryDirectory):  # type: ignore[type-arg]
+    """`tempfile.TemporaryDirectory` made in the active temp scope's lane folder: re-exported so
+    the fake (`fakes.fsio`) needs only import this module, not `tempfile`."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        prepare_temp()
+        super().__init__(*args, **kwargs)
 
 
 @port
@@ -436,11 +443,69 @@ def file_lock(
 # -- scratch space ----------------------------------------------------------------------
 
 
+@dataclasses.dataclass(frozen=True)
+class _TempScope:
+    shared: Path
+    lane: Path
+    make: Callable[[], None]
+
+
+#: The open temp scopes, innermost last; `system_temp` is what `tempfile` answered before the first.
+_SCOPES: list[_TempScope] = []
+_SYSTEM: list[Path] = []
+
+
+@contextlib.contextmanager
+def temp_scope(
+    shared: Path,
+    lane: Path,
+    env: Mapping[str, str] | None = None,
+    *,
+    make: Callable[[], None] | None = None,
+) -> Iterator[Path]:
+    """Make ``lane`` the temporary directory of this process for the block (TMP-root): `tempfile`
+    (so every scratch door here and `TemporaryDirectory`), ``temp_root()`` (``shared``, the folder
+    all lanes share) and the environment of every child (``env``, with ``TMPDIR`` among it) follow;
+    all restored afterwards, nested scopes in order. ``make`` creates the lane folder; it runs when
+    something first asks for a temporary path (`prepare_temp`), never on entry."""
+    env = dict(env or {})
+    saved_dir = tempfile.tempdir
+    saved_env = {k: os.environ.get(k) for k in env}
+    if not _SCOPES:
+        _SYSTEM.append(Path(tempfile.gettempdir()))
+    scope = _TempScope(
+        Path(shared), Path(lane), make or (lambda: Path(lane).mkdir(parents=True, exist_ok=True))
+    )
+    _SCOPES.append(scope)
+    tempfile.tempdir = str(lane)
+    os.environ.update(env)
+    try:
+        yield Path(lane)
+    finally:
+        _SCOPES.pop()
+        tempfile.tempdir = saved_dir
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if not _SCOPES:
+            _SYSTEM.clear()
+
+
+def prepare_temp() -> None:
+    """Make the active scope's lane folder if it is not there yet (a no-op without a scope).
+    Everything that is about to use a temporary path, or start a child that will, calls this."""
+    if _SCOPES and not _SCOPES[-1].lane.is_dir():
+        _SCOPES[-1].make()
+
+
 @contextlib.contextmanager
 def scratch_dir(
     prefix: str | None = None, *, ignore_cleanup_errors: bool = False
 ) -> Iterator[Path]:
     """A temporary directory, removed (with what is in it) when the block ends."""
+    prepare_temp()
     with tempfile.TemporaryDirectory(
         prefix=prefix, ignore_cleanup_errors=ignore_cleanup_errors
     ) as d:
@@ -451,6 +516,7 @@ def scratch_dir(
 def scratch_file() -> Iterator[Any]:
     """An anonymous temporary file open for binary reading and writing, gone when the
     block ends."""
+    prepare_temp()
     with tempfile.TemporaryFile() as fh:
         yield fh
 
@@ -459,6 +525,7 @@ def scratch_file() -> Iterator[Any]:
 def temp_text(text: str, suffix: str = "") -> Iterator[Path]:
     """A temporary file holding ``text``, for a program that wants a path; unlinked when
     the block ends, by an exception too."""
+    prepare_temp()
     with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False) as fh:
         fh.write(text)
         path = Path(fh.name)
@@ -469,14 +536,21 @@ def temp_text(text: str, suffix: str = "") -> Iterator[Path]:
 
 
 def temp_root() -> Path:
-    """The system temporary directory, for a fixed-name file shared between processes."""
-    return Path(tempfile.gettempdir())
+    """The folder a fixed-name file shared between processes belongs in: the project's shared temp
+    root while a temp scope is open (every lane of the project sees it), else the system temp."""
+    return _SCOPES[-1].shared if _SCOPES else Path(tempfile.gettempdir())
+
+
+def system_temp_root() -> Path:
+    """The system temporary directory, whatever scope is open: the place a restart wipes."""
+    return _SYSTEM[0] if _SYSTEM else Path(tempfile.gettempdir())
 
 
 def unused_dir(prefix: str, under: Path | None = None) -> Path:
     """A path in ``under`` (the system temp directory by default) that is free now: its
     name was reserved and the directory removed again, for a tool that wants to create
     it itself (`git worktree add`)."""
+    prepare_temp()
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=under))
     path.rmdir()
     return path

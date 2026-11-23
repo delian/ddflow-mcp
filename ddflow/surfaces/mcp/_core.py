@@ -50,6 +50,13 @@ def _waves_auto() -> Any:
     return waves_auto
 
 
+def _tmp_scope() -> Any:
+    """`api.tmp_scope`, imported on first use for the same reason as `_waves_auto`."""
+    from ...api import tmp_scope  # deferred: the api package reaches jinja2
+
+    return tmp_scope
+
+
 def _identity() -> Any:
     """`api.identity`, imported on first use: a module-level import would pull the whole api
     layer (and its jinja2) into `import ddflow.surfaces.mcp`, which `scripts/bump.sh` runs

@@ -20,10 +20,11 @@ from ...infra import fsio
 from ...infra import git as G
 from ...infra import worktree as W
 from .. import ci_conflict as CC
+from .. import tmproot as TR
 from ..pins import regenerate as regenerate_pins
 from .types import CANNOT_MERGE, CONFLICT, NOT_MERGEABLE, Failure
 
-#: The scratch trees of a ci run (`merge_tree`), made under the system temp directory: the
+#: The scratch trees of a ci run (`merge_tree`), made in the lane's project temp folder: the
 #: prefix `cleanup` recognises when it looks for the leftovers of killed runs (B43593d1f3c).
 SCRATCH_PREFIX = "ddflow-ci."
 #: The suffix of the file that claims a scratch tree for the process that owns it while a ci
@@ -167,6 +168,11 @@ def merge_tree(
     # (LK-probe-scratch-deadline critic/rubber_duck #1). The cutoff starts here, before the
     # tree is made: the add spends its `deadline_s`, and the merge calls that follow take
     # `left()` from this same cutoff, so the total is bounded by the caller's deadline.
+    try:
+        TR.ensure_room_active()  # the lane's temp folder is bounded ([tmp].max_bytes)
+    except TR.TmpError as e:
+        yield None, Failure(str(e), CANNOT_MERGE)
+        return
     cutoff = CLOCK.monotonic() + deadline_s if deadline_s is not None else None
 
     def left() -> float:

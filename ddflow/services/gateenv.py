@@ -21,6 +21,7 @@ import os
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ..adapters import fsio
 from ..config import Config
 from ..config_sections._docs import KNOB_DOCS
 from ..config_sections.gates import GatesConfig
@@ -148,6 +149,7 @@ def child_env(
     worktree's gate from repointing the shared editable install (B682472298e), so a kept
     `VIRTUAL_ENV` is still dropped; PATH is left as it is. A gate that must run against a
     pinned venv sets it in `gate.<id>.env` deliberately."""
+    fsio.prepare_temp()  # the lane's temp folder exists for the child that inherits TMPDIR
     gates = cfg.gates if cfg is not None else GatesConfig()
     keep: set[str] = set(gates.keep_env)
     if ci and cfg is not None:

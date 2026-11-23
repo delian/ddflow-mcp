@@ -1,0 +1,49 @@
+"""The temp scope of a command or a tool call (TMP-root, D-project-local-tmp-2026-11-23).
+
+A command runs with the lane's project-local temp folder as the temporary directory: `fsio`, the
+scratch trees of ci and gates and every child it starts follow (`services.tmproot.active`). Nothing
+is made until a temporary path is asked for, an unadopted project (no `.ddflow/`) is left alone and a
+project that cannot load runs the call as before. It never raises.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from pathlib import Path
+
+from ..config import Config
+from ..services import tmproot as TR
+
+#: The lane folder name of a caller that has no identity yet.
+DEFAULT_LANE = "ddflow"
+
+
+def _scope(repo: Path, cfg: Config, lane: str):
+    try:
+        if not (Path(repo) / ".ddflow").is_dir() or TR.is_system(repo, cfg):
+            return contextlib.nullcontext()
+        return TR.active(Path(repo), cfg, lane or DEFAULT_LANE)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return contextlib.nullcontext()
+
+
+def scope_of(ctx):
+    """The scope for a CLI context (its repo, config and log), or nothing without one."""
+    try:
+        try:
+            lane = str(ctx.log.agent_id)
+        except Exception:  # the identity derives lazily and may fail: the lane is then unnamed
+            lane = ""
+        return _scope(ctx.repo, ctx.cfg, lane)
+    except AttributeError:
+        return contextlib.nullcontext()
+
+
+def scope_for(repo: Path, agent: str = ""):
+    """The scope for a caller that holds no config yet (the MCP server): ``agent`` names the lane."""
+    try:
+        cfg = Config.load(repo)
+    except Exception:  # a project that cannot load runs the call as before
+        return contextlib.nullcontext()
+    return _scope(repo, cfg, agent or os.environ.get("DDFLOW_AGENT", ""))

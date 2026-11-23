@@ -38,6 +38,7 @@ from ...infra import fsio
 from .. import harnessreg as HR
 from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
+from .. import tmproot as TR
 from ..engines import stream_map
 from ..engines.safety import EngineError
 from ..harnessv2 import DescriptorError
@@ -304,6 +305,12 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
     return target
 
 
+def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
+    """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
+    inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
+    return TR.lane_env(repo, cfg, lane)
+
+
 def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     """Write the generic lane's private files and return the launch. ``Consent`` (the hook
     needs a person's approval) or an ``unavailable`` Result means no model was reached and
@@ -330,6 +337,10 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
     if not isinstance(hooks, LH.Prepared):
         return hooks
+    try:
+        tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
+    except TR.TmpError as e:
+        return unavailable(str(e))
     mcp_path = _mcp_file(r, h.mcp.shape, home)
     text = instructions(r.agent, r.item, r.worktree)
     OC.write_instructions(home, text)
@@ -354,7 +365,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         prompt=f"{text}\n{r.prompt}",
         env=E.launch_env(ep, key),
         secret_env=E.secret_env(ep, key),
-        fixed_env=dict(hooks.env),
+        fixed_env={**hooks.env, **tmp_env},
         home=home,
         pass_env=pass_env,
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),
