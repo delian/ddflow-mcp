@@ -79,13 +79,14 @@ def changed_lines(tree: Path, base: str) -> int | None:
     return n
 
 
-def limits(cfg) -> dict[str, int]:
+def limits(cfg) -> dict[str, int | bool]:
     """`select`'s bounds from the project's `[gates]` knobs."""
     return {
         "max_files": cfg.gates.unit_tests_max_files,
         "hub_importers": cfg.gates.unit_tests_hub_importers,
         "max_hops": cfg.gates.unit_tests_max_hops,
         "name_max_tests": cfg.gates.unit_tests_name_max_tests,
+        "reads": cfg.gates.unit_tests_reads_index == "on",
     }
 
 

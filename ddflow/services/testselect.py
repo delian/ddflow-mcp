@@ -79,6 +79,10 @@ from . import changes as CH
 from . import gates as G
 from . import testidents as TI
 from . import testreach as TR
+from .ci import testscope_reads as READS
+
+#: The reads index's cache, in the checkout's git-ignored local layer.
+READS_CACHE = Path(".ddflow") / "local" / "cache" / "test-reads.json"
 
 #: A test file by name, in the conventions of pytest, Jest/Vitest and Go.
 _TEST_FILE = re.compile(
@@ -151,8 +155,10 @@ def _named(stem: str, test_name: str) -> bool:
     return bool(re.search(rf"(?:^|[_.-]){re.escape(stem)}s?(?:$|[_.-])", test_name))
 
 
-#: How near a test is to the change, nearest first; the budget cuts from the far end.
-RANK_CHANGED, RANK_DECLARED, RANK_DIRECT, RANK_TWO_HOP = 0, 1, 2, 3
+#: How near a test is to the change, nearest first; the budget cuts from the far end. A test that
+#: only READS a changed file (`RANK_READS`) is the farthest: a README edit must not push out the
+#: importers of the code that changed beside it.
+RANK_CHANGED, RANK_DECLARED, RANK_DIRECT, RANK_TWO_HOP, RANK_READS = 0, 1, 2, 3, 4
 
 
 @dataclass(frozen=True)
@@ -286,6 +292,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     idents: dict[str, str] | None = None,
     membership: list[str] | None = None,
     phrases: dict[str, str] | None = None,
+    reads: bool = False,
 ) -> Selection | None:
     """The tests ``tree``'s change reaches since ``base``, each with why and how near. None
     when git could not say what changed.
@@ -298,7 +305,9 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     ``changed``, ``listed`` and ``idents`` stand in for git's answers (and
     `testidents.changed_identifiers`; ``membership`` the added and removed paths), to select over a checkout of an older commit that
     has no history of its own (the recall replay; ``phrases`` likewise stands in for
-    `testidents.changed_phrases`)."""
+    `testidents.changed_phrases`). ``reads`` (`[gates].unit_tests_reads_index`) adds the tests that READ
+    a changed path (`ci.testscope_reads`: docs, templates, goldens, the README), at most
+    ``max_files`` per path (the nearest by how exactly they name it), the rest reported in ``cut``."""
     changed = changed_files(tree, base) if changed is None else changed
     listed = _listed(tree) if listed is None else listed
     if changed is None or listed is None:
@@ -341,8 +350,22 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
         pick.many(TI.spelling_tests(idents, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.listing_tests(packages, texts, name_max_tests), RANK_DECLARED)
         pick.many(TI.phrase_tests(phrases, texts, name_max_tests), RANK_DECLARED)
+    over = _read_paths(tree, changed, tests, pick, max_files) if reads else []
     _bounded(sel, pick, max_files)
+    sel.cut.extend(over)
     return sel
+
+
+def _read_paths(
+    tree: Path, changed: list[str], tests: list[str], pick: _Picks, cap: int
+) -> list[Selected]:
+    """Pick the tests that read a changed path (`testscope_reads`); the ones over the fan-out
+    cap come back as ``cut`` entries (never silently dropped)."""
+    index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE)
+    picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
+    for test, why in picked.items():
+        pick(test, why, RANK_READS)
+    return [Selected(t, why, RANK_READS) for t, why in sorted(cut.items()) if t not in pick.by]
 
 
 def _membership(tree: Path, base: str) -> list[str] | None:
