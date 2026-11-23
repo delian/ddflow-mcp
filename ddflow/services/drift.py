@@ -85,6 +85,13 @@ def _tree_item(repo: Path, here: Path, cfg: Config | None = None):
     return found[0] if found else None
 
 
+def item_globs(repo: Path, here: Path, cfg: Config | None = None) -> list[str]:
+    """The globs of the item whose worktree IS ``here`` (what its commits are measured against
+    for relevance), or []: a bare branch or the primary checkout owns no files."""
+    it = _tree_item(repo, here, cfg)
+    return [str(g) for g in it.globs] if it is not None else []
+
+
 def item_base(repo: Path, here: Path, cfg: Config | None = None) -> str:
     """The recorded `Item.base` of the item whose worktree IS ``here``, or "".
 
@@ -149,6 +156,33 @@ def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
         paths = seen.setdefault(sha, (subject, []))[1]
         paths.extend(p for p in rest.splitlines() if p and p not in paths)
     return tuple(Commit(sha, subj, tuple(ps)) for sha, (subj, ps) in seen.items())
+
+
+def commits_touching(
+    tree: Path, since_sha: str, base: str, globs: Iterable[str]
+) -> tuple[tuple[Commit, ...], tuple[Commit, ...]] | None:
+    """``(commits the base gained after ``since_sha``, those of them touching ``globs``)``, or None
+    when git could not say. The window is ``since_sha..base``, whatever the tree has taken."""
+    if not since_sha:  # `..base` would mean HEAD..base: an empty stamp is unknown, not "from HEAD"
+        return None
+    got = _commits(tree, f"{since_sha}..{base}")
+    if got is None:
+        return None
+    return got, tuple(c for c in got if _touches(c, globs))
+
+
+def sha_time(tree: Path, sha: str) -> str:
+    """The committer time of ``sha`` as an ISO string, or "" (does not resolve): when a `fresh:<sha>`
+    stamp was taken, for the decisions and finished items that came after it."""
+    r = git(tree, "show", "-s", "--format=%cI", f"{sha}^{{commit}}")
+    return r.out.strip() if r.ok else ""
+
+
+def sha_before(tree: Path, base: str, ts: str) -> str:
+    """The newest commit of ``base`` made at or before the ISO time ``ts``, or "" (none, or git
+    could not say): where the base stood when a task was filed or last reviewed."""
+    r = git(tree, "rev-list", "-1", f"--until={ts}", base)
+    return r.out.strip() if r.ok else ""
 
 
 def _touches_code(c: Commit, ignore: Iterable[str]) -> bool:

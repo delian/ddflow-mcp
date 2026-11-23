@@ -117,7 +117,7 @@ class RoadmapConfig:
     )
     reviewer_launch: str = knob(
         "",
-        doc="The command that starts ONE read-only reviewer agent for `ddflow roadmap review full` (default empty: the pass only prepares the run and prints each slice's brief for the lead to hand to a reviewer). A template with a CLOSED set of placeholders, each replaced by its shell-quoted value: `{brief}` (the slice's instructions), `{findings}` (the one file the reviewer writes), `{slice}`, `{run}`, `{dir}` (the run directory) and `{stop}` (the STOP file a launcher may poll). Example: `claude -p \"$(cat {brief})\" --allowedTools Read,Grep,Bash(git log:*)`. It runs detached, from the repository, recorded as a job. It starts a program, so ddflow reads it ONLY from the machine-local layer (`ddflow config --local roadmap.reviewer_launch ...` or the environment): a value from the committed config file is refused, because an agent that can edit that file must not be able to run a command by editing it.",
+        doc="The command that starts ONE read-only reviewer agent for `ddflow roadmap review full` (default empty: the pass only prepares the run and prints each slice's brief for the lead to hand to a reviewer). A template with a CLOSED set of placeholders, each replaced by its shell-quoted value: `{brief}` (the slice's instructions), `{findings}` (the one file the reviewer writes), `{slice}`, `{run}`, `{dir}` (the run directory) and `{stop}` (the STOP file a launcher may poll). Example: `<agent> <headless flags> \"$(cat {brief})\"`, where the agent and its headless and read-only tool flags come from its harness descriptor (`[headless]`, `[autonomy]`). It runs detached, from the repository, recorded as a job. It starts a program, so ddflow reads it ONLY from the machine-local layer (`ddflow config --local roadmap.reviewer_launch ...` or the environment): a value from the committed config file is refused, because an agent that can edit that file must not be able to run a command by editing it.",
     )
     max_reviewers: int = knob(
         40,
@@ -127,5 +127,19 @@ class RoadmapConfig:
     reviewer_timeout_s: int = knob(
         3600,
         doc="Seconds one reviewer may run before `timeout` ends it (default 3600; 0 = no limit): the launched command is run under `timeout`, so a stuck reviewer cannot hold the pass open for ever.",
+        check=_count,
+    )
+    phase_review_every_days: float = knob(
+        7.0,
+        doc="How often an agent re-reviews a phase that CHANGED (default 7 days; 0 turns the weekly part off): an open phase that has BEGUN (a task started or finished, or a review was recorded), with open tasks, one of whose tasks was added, started or completed in the last period and that was last reviewed longer ago than that (or never), falls due as the cadence `phase_review:<phase>`. Run it with `ddflow roadmap review full --phase <phase>` then `collect <run>`: read-only reviewers file PROPOSALS for that phase only, and `collect` records the pass. Findings are never applied by the agent review.",
+        check=_days,
+    )
+    phase_review_on_start: bool = knob(
+        True,
+        doc="Whether a phase falls due for a review the moment its first task becomes claimable (default on): the phase is open, its own needs are done, nothing under it has been started or finished yet, at least one task has all its needs done and no phase review of it was recorded. The cadence row `phase_review:<phase>` names the command to run. Off leaves only the weekly review of changed phases.",
+    )
+    phase_review_max_due: int = knob(
+        10,
+        doc="The most `phase_review:<phase>` rows one `ddflow cadence` lists (default 10, the phases whose first task became claimable first; the rest wait for the next look). 0 lists none.",
         check=_count,
     )

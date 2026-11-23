@@ -17,6 +17,7 @@ APPROVED_SKIP = "approved gate skip"
 CLAIM_FORCE = "claim force"
 RELAYED = "relayed consent"
 TYPED = "typed-chat T3 use"
+_FORGED_SHOWN = 5  #: decision ids a forged-trust note names before "+N more"
 KINDS = (FORCED, SKIP, APPROVED_SKIP, CLAIM_FORCE, TYPED, RELAYED)
 
 
@@ -77,7 +78,7 @@ def line(r: dict[str, Any]) -> str:
 def notes(events, state, cfg) -> list[str]:
     """One doctor note per kind present: how many, and the latest (recency, by whom)."""
     found = rows(events, state, cfg)
-    out = []
+    out = forged_trust_notes(events)
     for kind in KINDS:
         mine = [r for r in found if r["kind"] == kind]
         if mine:
@@ -87,3 +88,23 @@ def notes(events, state, cfg) -> list[str]:
                 f"{' on ' + last['item'] if last['item'] else ''}"
             )
     return out
+
+
+def forged_trust_notes(events) -> list[str]:
+    """A decision recorded as the operator's with no answered ask behind it (B77e80b2991): it
+    was stored as an agent's, and says so here with the remedy."""
+    ids = [
+        ev.subject
+        for ev in events
+        if ev.kind == "decision.recorded" and (ev.data or {}).get("claimed_by")
+    ]
+    if not ids:
+        return []
+    shown = ", ".join(ids[:_FORGED_SHOWN]) + (
+        f" (+{len(ids) - _FORGED_SHOWN} more)" if len(ids) > _FORGED_SHOWN else ""
+    )
+    return [
+        f"forged trust: {len(ids)} decision(s) claimed by=operator with no answered ask and "
+        f"were stored as an agent's: {shown}. Put the question to the operator (`ddflow "
+        "approvals ask <Q>`), then re-record with `--ask <Q>` once they have answered"
+    ]

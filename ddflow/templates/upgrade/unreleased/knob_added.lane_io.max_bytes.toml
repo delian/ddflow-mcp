@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.max_bytes"
+new = '4194304'
+why = "Bytes at which a lane's active io log file rotates."
+impact = "additive"

@@ -965,7 +965,7 @@
 # ---
 # name: test_help[ddflow decision add]
   '''
-  usage: ddflow decision add [-h] [--id ID] --title TITLE --decision DECISION [--context CONTEXT] [--consequences CONSEQUENCES] [--alternatives ALTERNATIVES] [--globs GLOBS] [--tags TAGS] [--sources SOURCES] [--item ITEM] [--by BY] [--status {proposed,accepted,superseded}] [--supersedes SUPERSEDES] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check]
+  usage: ddflow decision add [-h] [--id ID] --title TITLE --decision DECISION [--context CONTEXT] [--consequences CONSEQUENCES] [--alternatives ALTERNATIVES] [--globs GLOBS] [--tags TAGS] [--sources SOURCES] [--item ITEM] [--by BY] [--ask ASK] [--status {proposed,accepted,superseded}] [--supersedes SUPERSEDES] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check]
   
   options:
     -h, --help            show this help message and exit
@@ -981,7 +981,8 @@
     --tags TAGS
     --sources SOURCES     where this came from: an ADR path, a URL, a commit sha (comma-separated)
     --item ITEM
-    --by BY               operator | agent | a name
+    --by BY               agent | a name | operator (needs --ask)
+    --ask ASK             the answered ask (Q...) behind --by operator
     --status {proposed,accepted,superseded}
     --supersedes SUPERSEDES
     --new                 answer a possible-duplicate refusal: this is a different record, file it
@@ -1644,9 +1645,9 @@
   
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
-                import, lane-owner, lanes, manual, mcp, memory, metrics, onboard, parallel,
-                recovery, tasks, tokens, update, upgrade, verify, viewers, workflow. Omit for the
-                overview.
+                import, lane-io-log, lane-owner, lanes, manual, mcp, memory, metrics, onboard,
+                parallel, recovery, roadmap_review, tasks, tokens, update, upgrade, verify, viewers,
+                workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -1921,12 +1922,12 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}
                           state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended,
-                          owners, adopt <lane> or approve <template>
+                          owners, adopt <lane>, log <lane> or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -1937,7 +1938,8 @@
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
     --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
                           directive: the lane's item
-    --text TEXT           with directive: the prompt the lane was given
+    --text TEXT           with directive: the prompt the lane was given; with log: only frames
+                          holding this text
     --text-file TEXT_FILE
                           with directive: read the prompt from this file instead of --text
     --agent-id AGENT_ID   with directive: the harness agent id of the launched lane
@@ -1945,6 +1947,14 @@
                           with directive: where the lane's brief file is kept
     --epoch EPOCH         with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if
                           it moved; 0 = no owner yet)
+    --tail TAIL           with log: how many of the newest frames to show ([lane_io] tail)
+    --since SINCE         with log: only frames after this sequence number
+    --kind KIND           with log: only these directions or kinds (comma list: in, out, meta,
+                          stdout, stderr, prompt, start, exit, marker, truncated)
+    --max-tokens MAX_TOKENS
+                          with log: most tokens to render ([lane_io] max_tokens)
+    --check               with log: walk the whole hash chain and the anchors in the event log, and
+                          say what breaks
     --watch               redraw when the log changes or every [lanes] watch_interval_s
   
   '''
@@ -2382,7 +2392,7 @@
 # ---
 # name: test_help[ddflow phase add]
   '''
-  usage: ddflow phase add [-h] [--title TITLE] [--needs NEEDS] [--globs GLOBS] [--tags TAGS] [--body BODY] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] id
+  usage: ddflow phase add [-h] [--title TITLE] [--needs NEEDS] [--needs-apply NEEDS_APPLY] [--globs GLOBS] [--tags TAGS] [--body BODY] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] id
   
   positional arguments:
     id
@@ -2391,6 +2401,8 @@
     -h, --help            show this help message and exit
     --title TITLE
     --needs NEEDS
+    --needs-apply NEEDS_APPLY
+                          'phase' or 'tasks' (default: [phases].needs_apply_default)
     --globs GLOBS         path globs, comma-separated (a.py,src/**) or a JSON array; repeat the flag
                           to add more -- every value is kept
     --tags TAGS
@@ -2444,6 +2456,21 @@
   
   '''
 # ---
+# name: test_help[ddflow phase lift]
+  '''
+  usage: ddflow phase lift [-h] [--need NEED] [--reason REASON] [--undo] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help       show this help message and exit
+    --need NEED
+    --reason REASON
+    --undo           restore the lifted edge
+  
+  '''
+# ---
 # name: test_help[ddflow phase list]
   '''
   usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
@@ -2465,12 +2492,13 @@
 # ---
 # name: test_help[ddflow phase]
   '''
-  usage: ddflow phase [-h] {add,close,complete,list} ...
+  usage: ddflow phase [-h] {add,close,complete,lift,list} ...
   
   positional arguments:
-    {add,close,complete,list}
+    {add,close,complete,lift,list}
       close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
+      lift                lift one need edge of a phase or task, audited (--undo restores it)
       list                list phases with done/total progress
   
   options:
@@ -3178,7 +3206,7 @@
 # ---
 # name: test_help[ddflow roadmap review]
   '''
-  usage: ddflow roadmap review [-h] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}] [id]
+  usage: ddflow roadmap review [-h] [--phase PHASE] [--dry-run] [--approval APPROVAL] [--yes] [--reason REASON] [--limit LIMIT] [{lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}] [id]
   
   positional arguments:
     {lint,check,run,plan,apply,rollback,list,prepare,full,collect,stop}
@@ -3194,6 +3222,8 @@
   
   options:
     -h, --help            show this help message and exit
+    --phase PHASE         full, prepare: review only this phase's tasks (a phase review; collect
+                          records phase_review:<phase>)
     --dry-run             run, apply, rollback: show what would change and change nothing
     --approval APPROVAL   apply: the operator's approval id (`--approval request` files one)
     --yes                 apply: a person's consent (with --reason)
@@ -4576,6 +4606,7 @@
     'ddflow phase add',
     'ddflow phase close',
     'ddflow phase complete',
+    'ddflow phase lift',
     'ddflow phase list',
     'ddflow pins',
     'ddflow plan',

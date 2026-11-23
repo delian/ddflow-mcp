@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.anchor_interval_s"
+new = '900'
+why = "Seconds between the notes that record the head of a running lane's io log in the committed event log, so a log whose tail was cut off after a crash is caught by `ddflow lanes log --check`; 0 writes only the one at the lane's end."
+impact = "additive"

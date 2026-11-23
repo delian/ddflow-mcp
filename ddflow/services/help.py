@@ -51,12 +51,14 @@ TOPICS: dict[str, str] = {
     "constellation": "the manifest of sibling projects: members with remote, role and trust",
     "lanes": "which agents are working, their state, their brief, and what to do next",
     "lane-owner": "which control session owns each lane, orphans after a restart, adopting and fencing",
+    "lane-io-log": "what a launched lane was told and said, kept in its work directory: reading it after a restart",
     "metrics": "cycle time, review rounds, waits, forecast and retro, derived from the log",
     "viewers": "list and show: tasks, phases, bugs, research, sessions and the log, on CLI and MCP",
     "update": "ddflow update: the same edit operations on every record kind, from one catalogue",
     "upgrade": "newer releases, upgrading it and the project, watching and resuming an upgrade",
     "hooks": "what the commit and harness hooks enforce, and who refreshes them on upgrade",
     "tokens": "keeping a session's prompt cache warm: stable input, idleCompaction, the cache line",
+    "roadmap_review": "the queue reviewing itself: weekly mechanical fixes under a snapshot, proposals, agent reviews",
 }
 
 #: Tool-name prefix -> the group it is printed under. Ordered: the first match wins, so

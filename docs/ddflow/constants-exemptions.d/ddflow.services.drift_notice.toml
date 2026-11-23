@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/drift_notice.py:LOCK_WAIT_S" = 'how long a drift NOTICE waits for its one-line state file lock before saying nothing: the notice is optional courtesy text, a bounded wait, not a workload setting'

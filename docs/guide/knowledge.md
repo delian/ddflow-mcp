@@ -12,8 +12,16 @@ ddflow decision add --title "Storage is SQLite with WAL" \
   --decision "One file, WAL mode, BEGIN IMMEDIATE for writes." \
   --context "Three call sites were each opening their own connection." \
   --alternatives "Postgres — rejected: no server allowed in this deployment." \
-  --globs "src/storage/*" --by operator
+  --globs "src/storage/*" --by operator --ask Q1a2b3c4d5e
 ```
+
+`--by operator` is believed only with `--ask <id>`, the id of an ask a person answered (at
+the terminal, or in chat and attested: `ddflow approvals ask <Q>`, then `attest`). Without
+one the decision is stored as an agent's (`trust="agent"`), the claim is kept as `claimed_by`
+and `ddflow doctor` notes it as forged trust. An answer vouches for ONE decision and only
+within `[approvals].use_ttl_s` (default one hour) of being given, so an old answer is not
+borrowed for new words. It still shows that a person answered, not what the question said:
+put the decision's words to them with the ask.
 
 **`--globs` is what makes a decision consulted rather than merely filed.** `ddflow
 brief` and `ddflow decision applicable <item>` surface the decisions governing an
@@ -107,7 +115,7 @@ decision **accepted** — what changes is that none of it is shown anonymously:
 
 - Each decision, lesson and memory is wrapped in
   `<ddflow-record kind="lesson" id="L-12" by="agent-id" source="docs/ADR-7.md" trust="agent">…</ddflow-record>`.
-  `trust` is `operator` (a decision recorded with `--by operator` — what its recorder said; there are no signatures), `imported` (the importer
+  `trust` is `operator` (a decision recorded with `--by operator --ask <answered ask id>`: a person answered that ask; there are no signatures), `imported` (the importer
   wrote it; `source` names the file) or `agent` (everything else; `by` is the agent id on the
   event that recorded it). Only the first is ever operator-decided. `recall` also prints the
   same fact as a line (`recorded by an agent (x)`, `imported from docs/ADR-7.md`) and each
@@ -336,6 +344,19 @@ stopped being true is **forgotten with a reason**, never deleted: "we thought X 
 is what stops the next agent re-learning X. An OptMem `LOG.txt` imports as memories
 dated when they became true; one over `max_chars` is left out and counted, never cut. The log is committed: never put a secret in one.
 
+### Lessons mid-work: the re-recall floor
+
+Lessons reach you at the brief; while you hold a task, `ddflow heartbeat` re-scores the live
+lessons against it every `[cadence].recall_recheck_s` (at most `recall_recheck_max` times)
+and lists those at or above **`[cadence].recall_recheck_floor`** (default `0.20`). That
+floor is not `[dedupe].show_floor` (`0.35`): 0.35 is how alike two records are when one
+likely duplicates the other, and a lesson that bears on a task is far less alike than that. On
+40 recent tasks against the 139 live lessons the best match per task had median 0.16 and
+maximum 0.44, so at 0.35 only 3 tasks ever heard a lesson (the log's 891 re-recalls surfaced
+none). At 0.20 sixteen did, and the ones read were on topic; at 0.15 the extra matches were
+noise. Set it per project (`ddflow config cadence.recall_recheck_floor 0.25`, the config
+file, or `DDFLOW_CADENCE_RECALL_RECHECK_FLOOR`): lower to hear more, higher to hear less.
+
 ## Lessons that check themselves
 
 A lesson can name the mistake in **code**, not just in prose:
@@ -381,6 +402,10 @@ ddflow lesson add --title "Truncating a slug can leave a trailing separator" \
                    --rule "Strip separators AFTER slicing to length, not before."
 ddflow lesson search "cutting a url short leaves a dangling hyphen"
 ```
+
+Put the action in `--rule`: the briefs show it, cut at `[lessons].snippet_chars`. A lesson
+recorded without one is kept and `lesson add` says so; its briefs show `why: ... how: ...`
+instead (same cut), so an older lesson with only a why or a how still says something.
 
 Retrieval is BM25 over FTS5 and finds that entry despite no shared keyword. Probed
 against embeddings and found sufficient at lesson-corpus scale ([R4](../../docs/RESEARCH.md));

@@ -81,6 +81,12 @@ def matches(path: str, patterns: Iterable[str]) -> bool:
     return not pats or any(globs.match(path, g) for g in pats)
 
 
+def selected(path: str, patterns: Iterable[str], exclude: Iterable[str]) -> bool:
+    """The one include/exclude test: ``path`` matches ``patterns`` (any when empty) and none of
+    ``exclude``."""
+    return matches(path, patterns) and not any(globs.match(path, g) for g in exclude)
+
+
 def diff(old: Manifest, new: Manifest) -> Changes:
     """What differs between two manifests."""
     return Changes(
@@ -133,9 +139,7 @@ class ChangeDetector:
             rel_dir = os.path.relpath(here, root)
             for name in sorted(n for n in names if n not in self.prune):
                 rel = name if rel_dir == "." else f"{rel_dir}/{name}".replace(os.sep, "/")
-                if matches(rel, self.patterns) and not any(
-                    globs.match(rel, g) for g in self.exclude
-                ):
+                if selected(rel, self.patterns, self.exclude):
                     out.append(rel)
         return out
 
@@ -186,19 +190,17 @@ def changed_since(
 ) -> list[str] | None:
     """Every path that differs from commit ``sha`` in ``root``: committed after it, staged,
     unstaged and untracked (not ignored); a rename counts as BOTH its paths. Narrowed to
-    ``patterns`` (all when empty) minus ``exclude``. Sorted. None when git could not say."""
-    listings = [
-        G.git_paths(root, "diff", "--name-only", "--no-renames", sha),
-        # The index alone: a change staged and then undone in the work tree, or a path
-        # removed from the index but still on disk, differs from `sha` only here.
-        G.git_paths(root, "diff", "--cached", "--name-only", "--no-renames", sha),
-        G.git_paths(root, "ls-files", "--others", "--exclude-standard"),
-    ]
-    if any(listing is None for listing in listings):
+    ``patterns`` (all when empty) minus ``exclude``. Sorted. None when git could not say.
+
+    `changed_paths` read against ``sha`` for the three tree kinds: ``tracked`` is the work tree
+    against ``sha`` and ``staged`` the index against it (a change staged and then undone in the
+    work tree, or a path removed from the index but left on disk, differs from ``sha`` only there).
+    """
+    found = changed_paths(root, ref=sha, include=("tracked", "staged", "untracked"))
+    if found is None:
         return None
     pats, skip = list(patterns), list(exclude)
-    found = {p for listing in listings for p in listing or ()}
-    return sorted(p for p in found if matches(p, pats) and not any(globs.match(p, g) for g in skip))
+    return [p for p in found if selected(p, pats, skip)]
 
 
 #: The four places a change can be, in the order `changed_paths` reads them.
@@ -216,6 +218,7 @@ def changed_paths(
     pathspec: Iterable[str] = (),
     literal: bool = False,
     diff_filter: str = "",
+    ref: str = "",
 ) -> list[str] | None:
     """The paths that differ from ``base``, sorted, or None when git could not say.
 
@@ -226,7 +229,8 @@ def changed_paths(
     every kind that applies: ``committed`` only when a ``base`` is given, and the three
     tree kinds only when ``tip`` is HEAD. A rename is both its old and its new path
     unless ``renames``. ``pathspec`` narrows (``literal``: names, not globs);
-    ``diff_filter`` is git's ``--diff-filter``.
+    ``diff_filter`` is git's ``--diff-filter``. ``ref`` compares the ``tracked`` and ``staged``
+    kinds against that commit instead of HEAD (the work tree, or the index, against it).
     """
     kinds = _kinds(include, base, tip)
     spec = list(pathspec)
@@ -240,8 +244,10 @@ def changed_paths(
         "committed": lambda: G.paths(
             root, *pre, *diff, *([f"{base}...{tip}"] if fork else [base, tip]), *tail
         ),
-        "staged": lambda: G.paths(root, *pre, "diff", "--cached", *flags, *tail),
-        "tracked": lambda: G.paths(root, *pre, *diff, "HEAD", *tail),
+        "staged": lambda: G.paths(
+            root, *pre, "diff", "--cached", *flags, *([ref] if ref else []), *tail
+        ),
+        "tracked": lambda: G.paths(root, *pre, *diff, ref or "HEAD", *tail),
         "untracked": lambda: G.files(root, "untracked", pathspec=tuple(spec), literal=literal),
     }
     found = [queries[k]() for k in kinds]

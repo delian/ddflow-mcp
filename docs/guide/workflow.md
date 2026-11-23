@@ -224,9 +224,15 @@ ddflow task add P2.T3 --phase P2 --title "checkout wiring" --needs "P2.T1,P2.T2"
 **Declare globs.** They are what lets two agents work at once safely. A task with no
 declared globs is a task the conflict detector cannot protect.
 
-**Dependencies are inherited.** A phase is never claimed — only its tasks are — so
-`P2 needs P1` has to govern everything *inside* P2, or it governs nothing that anyone
-picks up. The readiness rule therefore consults an item's ancestors as well as itself:
+**Phase needs bind the phase; tasks inherit them only on request.** A phase is never
+claimed -- only its tasks are -- so `P2 needs P1` governs the phase itself (it cannot
+start or close before P1) and, by default, nothing inside it: a task of P2 is claimable
+while P1 is open. A phase that must hold its tasks back says so with
+`ddflow phase add P2 --needs P1 --needs-apply tasks` (or `ddflow update P2 --set
+needs_apply=tasks`); one task opts in with `ddflow update P2.T1 --set inherit=true`. The
+default for new phases is `[phases].needs_apply_default` (`phase`). A phase written before
+the flag keeps inheriting until it is migrated, and `ddflow doctor` lists each one with
+the one-line migration. Where an inheriting task is held back, the refusal names the path:
 
 ```console
 $ ddflow next
@@ -236,8 +242,11 @@ Ready (1 ready, 0 running, 1 blocked):
 ```
 
 The refusal names *where* the dependency came from, because an operator told only
-"P2.T1 needs P1" goes looking for a declaration that is not written there. The one
-dependency **not** inherited is one pointing into your own subtree or at one of your own
+"P2.T1 needs P1" goes looking for a declaration that is not written there.
+`ddflow phase lift P2 --need P1 --reason "..."` removes one edge on purpose, audited by a
+decision and a `phase.need_lifted` event (`--undo` restores it; an edge listed in
+`[phases].locked_needs` cannot be lifted). The one dependency **not** inherited, even when
+inheriting, is one pointing into your own subtree or at one of your own
 ancestors: an umbrella that declares a dependency on its own child would otherwise make
 the child -- and that child's sub-tasks -- wait for something that closes only after
 they do, turning a plan typo into a permanent hang.
@@ -996,6 +1005,11 @@ Record one with: ddflow cadence --ran <name>
 
 Configurable: integration tests, architecture review, mutation testing, duplication
 sweep, lessons compression.
+
+The work queue reviews itself on the same cadence (a weekly deterministic review, an agent review of
+each phase when its first task becomes claimable and again weekly while it changes, a full agent
+review every three weeks): see
+[The periodic roadmap review](roadmap-review.md).
 
 **A phase will not close over an overdue pass.** `ddflow complete <phase>` lists every due
 pass counted in phases (architecture review, mutation tests, lessons) as an unmet condition

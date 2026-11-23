@@ -62,6 +62,7 @@ from .handlers.installmanifest import INSTALLMANIFEST_HANDLERS
 from .handlers.items import (
     _h_added,
     _h_item_reworked,
+    _h_need_lifted,
     _h_removed,
     _h_reopened,
     _h_state,
@@ -165,6 +166,7 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "item.resolved": _h_resolved,
     "item.completed": _h_state(DONE),
     "phase.completed": _h_state(DONE),
+    "phase.need_lifted": _h_need_lifted,
     "item.reopened": _h_reopened,
     "item.reworked": _h_item_reworked,
     "item.abandoned": _h_state(ABANDONED),

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lane_io.read_max_bytes"
+new = '8388608'
+why = "Most bytes of one io log file a read (`ddflow lanes log`, its chain check) looks at."
+impact = "additive"

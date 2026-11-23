@@ -974,6 +974,14 @@
           How many mid-work lesson re-scorings one item may cause before it goes
           quiet. 0 is no cap. A small number keeps the reminder occasional rather than
           a nag; the interval `recall_recheck_s` still bounds how fast it can run.
+      cadence.recall_recheck_floor = 0.2   [default]
+          Cosine similarity (0-1) a lesson must reach against the held item to be re-
+          surfaced mid-work (`recall_recheck_s`). Its own floor, not
+          `[dedupe].show_floor`: that is the score of a likely DUPLICATE (0.35), and
+          related text scores far lower. Tuned on 40 recent tasks against the 139 live
+          lessons: the best match per task had median 0.16 and maximum 0.44; at 0.20
+          sixteen tasks got a lesson and the ones read were on topic, at 0.15 the
+          matches were already noise. Lower it to hear more, raise it to hear less.
       cadence.unproven_since = '2026-10-20'   [default]
           Phases created on or after this date (YYYY-MM-DD) that have had zero
           completions in `unproven_window_days` are listed by `ddflow cadence` as
@@ -1912,6 +1920,22 @@
           so in pr mode it travels in the release request. A trunk or maintenance cut
           with `integration = "pr"` is refused: the bump would have no request to
           travel in. Empty (default): nothing is bumped.
+      freshness.warn_commits = 5   [default]
+          How many commits that landed on the base since a task was filed or last
+          reviewed may touch the task's files before `ddflow claim` says the task has
+          DRIFTED (default 5; 0 never says). The claim answer then names the commits'
+          count, the files, the decisions added or superseded that govern them, files
+          that were renamed or deleted and finished items the description names; and
+          tells you to settle the task before relying on it: edit the body (REVISED),
+          abandon it (OBSOLETE), or record `ddflow update ITEM --add-tags fresh:<sha>`
+          once you have read the new code and the description still holds (CONFIRMED).
+          Reviewed means the NEWEST of: the filing, an edit of the body or globs
+          (rewritten against that day's code) and a new `fresh:<sha>` tag.
+      freshness.block_commits = 0   [default]
+          How many such commits make `ddflow claim` REFUSE the task until it is
+          refreshed (default 0: never refuses, it only warns at `warn_commits`). A
+          refusal names the same facts and the three ways to settle the task; forcing
+          the claim goes past it, recorded. Set it above `warn_commits`.
       gates.max_run_timeout_s = 21600   [default]
           The longest a single `gate run <id> <gate> --timeout N` (or the MCP
           `timeout` parameter, or `ddflow ci run --timeout N`) may ask a command gate
@@ -2837,6 +2861,46 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      lane_io.enabled = True   [default]
+          Whether a lane that ddflow launches itself (the headless driver) keeps an
+          append-only, redacted log of the prompt it was given, each line of its
+          output and error stream, and its exit, under its durable work directory
+          (`.ddflow/local/work/<lane>/io.jsonl`). A restored or taking-over agent
+          reads it with `ddflow lanes log <lane>`. Off writes nothing. Harness
+          subagents that ddflow does not launch are not covered: their transcripts are
+          the transcript reader's.
+      lane_io.max_bytes = 4194304   [default]
+          Bytes at which a lane's active log file is closed and a new one started
+          (rotation). With `max_segments` it bounds one lane's log to about `max_bytes
+          * max_segments`. 0 refuses to keep a log.
+      lane_io.max_segments = 4   [default]
+          Files one lane's log keeps (the active one and the rotated ones). Past it
+          the oldest is deleted and a visible `truncated` marker frame records how
+          many frames went; the hash chain goes on across the cut.
+      lane_io.max_frame_chars = 8192   [default]
+          Longest text one frame holds. A longer line is cut and the frame says so
+          (`cut`).
+      lane_io.retention_days = 30   [default]
+          Days a lane's log is kept after its last frame: when a lane starts, the log
+          files of other lanes older than this are deleted. 0 keeps them until the
+          work directory is removed.
+      lane_io.read_max_bytes = 8388608   [default]
+          Most bytes of one log file a read looks at: `ddflow lanes log` reads a
+          file's tail up to it, and `--verify` stops at a file bigger than it and says
+          so.
+      lane_io.anchor_interval_s = 900   [default]
+          Seconds between the notes (`session.note`, source `lane-io-anchor`) that
+          record the head of a running lane's log (its last sequence number and hash)
+          in the committed event log, written while frames arrive, so a log whose tail
+          was cut off after a crash or restart is caught by `ddflow lanes log
+          --check`. One more is written when the lane ends. 0 writes only the one at
+          the end. Each note is an event in the committed log: a long interval writes
+          fewer.
+      lane_io.tail = 40   [default]
+          Frames `ddflow lanes log <lane>` shows when no `--tail` is given.
+      lane_io.max_tokens = 1500   [default]
+          Most tokens (an estimate) `ddflow lanes log` renders for one answer; older
+          frames are left out and counted. The raw file stays on disk for a grep.
       lane_owner.record_on_claim = True   [default]
           Whether `ddflow claim` records the control session that makes the claim as
           the lane's owner (a `lane.owned` event: session id, boot id, pid and process
@@ -4324,6 +4388,21 @@
       perf_metrics.report_width = 76   [default]
           The width in characters the perf report's text/markdown renderer keeps every
           line within (terminal and chat alike).
+      phases.needs_apply_default = 'phase'   [default]
+          Who a NEW phase's `needs` bind when `phase add` gives no --needs-apply.
+          'phase' (default): the phase itself cannot start or close until they are
+          done, and its tasks do not inherit them unless a task opts in (`inherit`).
+          'tasks': the tasks inherit too (the historical behaviour). Phases written
+          before the flag keep inheriting until `update --set needs_apply=...`
+          migrates them; `doctor` lists them. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'tasks', the
+          strictest (a phase's tasks wait on its needs); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      phases.locked_needs = []   [default]
+          Need edges `phase lift` may not remove (a company floor): entries
+          `item:need`, `*:need` or a bare need id. A lift of a listed edge is refused,
+          naming this knob.
       pins.recipes_file = '.ddflow/pins.toml'   [default]
           The project's pin recipes, as data: one `[[pin]]` table per kind of pin file
           with `name`, `files` (the pin files it owns), `check` (an argv; exit 0 = the
@@ -5092,13 +5171,14 @@
           set of placeholders, each replaced by its shell-quoted value: `{brief}` (the
           slice's instructions), `{findings}` (the one file the reviewer writes),
           `{slice}`, `{run}`, `{dir}` (the run directory) and `{stop}` (the STOP file
-          a launcher may poll). Example: `claude -p "$(cat {brief})" --allowedTools
-          Read,Grep,Bash(git log:*)`. It runs detached, from the repository, recorded
-          as a job. It starts a program, so ddflow reads it ONLY from the machine-
-          local layer (`ddflow config --local roadmap.reviewer_launch ...` or the
-          environment): a value from the committed config file is refused, because an
-          agent that can edit that file must not be able to run a command by editing
-          it.
+          a launcher may poll). Example: `<agent> <headless flags> "$(cat {brief})"`,
+          where the agent and its headless and read-only tool flags come from its
+          harness descriptor (`[headless]`, `[autonomy]`). It runs detached, from the
+          repository, recorded as a job. It starts a program, so ddflow reads it ONLY
+          from the machine-local layer (`ddflow config --local roadmap.reviewer_launch
+          ...` or the environment): a value from the committed config file is refused,
+          because an agent that can edit that file must not be able to run a command
+          by editing it.
       roadmap.max_reviewers = 40   [default]
           The pass budget of the agent review: the most reviewer agents one `roadmap
           review full` starts (default 40; the first slices, oldest phases first). The
@@ -5109,6 +5189,27 @@
           Seconds one reviewer may run before `timeout` ends it (default 3600; 0 = no
           limit): the launched command is run under `timeout`, so a stuck reviewer
           cannot hold the pass open for ever.
+      roadmap.phase_review_every_days = 7.0   [default]
+          How often an agent re-reviews a phase that CHANGED (default 7 days; 0 turns
+          the weekly part off): an open phase that has BEGUN (a task started or
+          finished, or a review was recorded), with open tasks, one of whose tasks was
+          added, started or completed in the last period and that was last reviewed
+          longer ago than that (or never), falls due as the cadence
+          `phase_review:<phase>`. Run it with `ddflow roadmap review full --phase
+          <phase>` then `collect <run>`: read-only reviewers file PROPOSALS for that
+          phase only, and `collect` records the pass. Findings are never applied by
+          the agent review.
+      roadmap.phase_review_on_start = True   [default]
+          Whether a phase falls due for a review the moment its first task becomes
+          claimable (default on): the phase is open, its own needs are done, nothing
+          under it has been started or finished yet, at least one task has all its
+          needs done and no phase review of it was recorded. The cadence row
+          `phase_review:<phase>` names the command to run. Off leaves only the weekly
+          review of changed phases.
+      roadmap.phase_review_max_due = 10   [default]
+          The most `phase_review:<phase>` rows one `ddflow cadence` lists (default 10,
+          the phases whose first task became claimable first; the rest wait for the
+          next look). 0 lists none.
       roles.budget_tokens = 600   [default]
           Most tokens (about four characters each) a role pack may take; a longer pack
           is cut at a line boundary and says so. 0 means no cap.
@@ -6051,6 +6152,26 @@
       swarm.remote_detail_chars = 200   [default]
           Longest one line of remote stderr a report keeps before the cut: enough to
           ask nicely.
+      sync.notify = 'relevant'   [default]
+          Whether an agent is told that its base branch moved (default `relevant`):
+          `off` says nothing; `relevant` says so when at least `relevant_commits` of
+          the new commits touch the item's files, its pin files or the files its own
+          diff changed, or when a rulebook changed on the base; `all` says so whenever
+          the base gained a commit that touches code (not only
+          `[worktree].behind_ignore_globs` paths). The line is `main moved: 14
+          commits, 3 touch your files (a.py, b.py +1); run ddflow sync`, shown on the
+          heartbeat reply, `ddflow brief`, `gate status` and, through the prompt hook,
+          in the agent's context, ONCE per change of the base's tip (never on every
+          call). It informs; it never refuses (blocking is the claim and merge side).
+          An unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (says nothing and writes nothing);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      sync.relevant_commits = 1   [default]
+          How many of the new base commits must touch the item's files before `notify
+          = relevant` speaks (default 1). A higher number keeps a busy base from
+          interrupting for a single touch; 0 speaks for any code change, like `all`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as

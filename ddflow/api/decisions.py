@@ -21,10 +21,12 @@ import ddflow.api._dedupe as DD
 from ..config import Config, csv_list
 from ..core import ids as IDS
 from ..core import outcome as O
+from ..core import provenance as PV
 from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
 from ..infra.store import Store
 from ..services import searchcore as SC
+from ..services.approvals import view as AV
 from ..services.export.query import ExportError, _cutoff
 from ..services.guidance.kinds import governing, overlapping_live, unreconciled_with
 from ._base import _load
@@ -67,6 +69,29 @@ class Draft:
     supersedes: str = ""
     #: What the adder says about a possible duplicate (``_dedupe.Answer``).
     answer: DD.Answer | None = None
+    #: The id of the ask a person answered, which is what `by="operator"` needs to be
+    #: believed (B77e80b2991); without one the decision is stored as an agent's.
+    ask: str = ""
+
+
+def _trust_fields(st, cfg: Config, events, did: str, draft: Draft) -> dict[str, Any]:
+    """Who decided, as far as the log can show. `by="operator"` is only the recorder's
+    claim: it holds when ``draft.ask`` is an ask a person answered, and is otherwise stored
+    as ``decided_by="agent"`` with the claim kept as ``claimed_by`` for `doctor`. An answer
+    vouches for ONE decision and only within `[approvals].use_ttl_s` of being given, so an
+    old answer to another question is not borrowed for new words."""
+    if (draft.by or "").strip().lower() != PV.OPERATOR:
+        return {"decided_by": draft.by}
+    spent = frozenset(
+        str(ev.data["attested_by"])
+        for ev in events
+        if ev.kind == "decision.recorded" and ev.subject != did and ev.data.get("attested_by")
+    )
+    if draft.ask and AV.answered_by_person(
+        st, draft.ask, max_age_s=cfg.approvals.use_ttl_s, spent_on=spent
+    ):
+        return {"decided_by": draft.by, "attested_by": draft.ask}
+    return {"decided_by": PV.AGENT, "claimed_by": draft.by}
 
 
 def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
@@ -120,7 +145,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "tags": csv_list(draft.tags),
         "sources": csv_list(draft.sources),
         "status": draft.status,
-        "decided_by": draft.by,
+        **_trust_fields(st, cfg, log.read_all(), did, draft),
         "item": draft.item,
         "supersedes": csv_list(draft.supersedes),
         # What this author could see (B0dcccd8594): see `Decision.saw`.
@@ -146,6 +171,8 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         # only ever be found by someone who already went looking. That warning used to
         # print in human mode only.
         ungoverned=not fields["globs"],
+        trust=PV.OPERATOR if str(fields["decided_by"]).strip().lower() == PV.OPERATOR else PV.AGENT,
+        **({"forged_trust": fields["claimed_by"]} if "claimed_by" in fields else {}),
         **chk.data(),
     )
 
