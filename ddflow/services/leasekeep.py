@@ -38,6 +38,12 @@ def keeper(log, cfg, it) -> Callable[[], None] | None:
     return renew
 
 
+def renewer(log, cfg, it) -> Callable[[], None]:
+    """``keeper`` that is always callable: a no-op when the caller holds no lease (or the
+    knob is off), for a door that renews at fixed points rather than on a tick."""
+    return keeper(log, cfg, it) or (lambda: None)
+
+
 def throttled(
     renew: Callable[[], None], renewed_at: float, heartbeat_s: int, tick_s: float
 ) -> Callable[[], None]:

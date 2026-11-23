@@ -15,6 +15,7 @@ from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
 from ...services import identity as ID
+from ...services import leasekeep as LK
 from ...services import leases as LS
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
@@ -231,6 +232,12 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
             model=model,
             dirty=dirty,
         )
+    # D-lease-lifecycle-automation: the merge keeps its own lease alive, so the agent needs no
+    # heartbeat loop. Git's own steps are each bounded (a few minutes at most, hooks included),
+    # so a renewal at the entry and one right before the landing cover the whole door; the
+    # post-merge check ticks for itself (`check_after_merge`).
+    renew = LK.renewer(log, cfg, it)
+    renew()
     refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
     branch_head = W.rev(repo, wt.branch) if borrowed else W.head_sha(wt.path)
     # The primary keeps its event shards uncommitted between doors; a branch that also
@@ -253,6 +260,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # `merge_since`: still the right read for `_landed_anyway`, just with no shard commit stepped.
     landed_before = W.rev(repo, wt.base)
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
+    renew()
     r = W.merge(repo, cfg, wt, message=message or f"merge {item}: {it.title}")
     landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
     if (
