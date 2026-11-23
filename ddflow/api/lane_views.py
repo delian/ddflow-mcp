@@ -30,6 +30,7 @@ from .lanes_directive import brief_section, lane_directive
 from .lanes_log import NO_ARGS, lanes_log
 from .lanes_parking import VIEWS as PARK_VIEWS
 from .lanes_parking import outcome as park_outcome
+from .lanes_pty import lanes_pty
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
@@ -38,6 +39,7 @@ from .resume_lanes import resume_plan
 VIEWS = (
     *PARK_VIEWS,
     "log",
+    "pty",
     "directive",
     "ended",
     "lease",
@@ -198,6 +200,7 @@ def lanes(
     show_all: bool = False,
     directive: Mapping[str, str] = _NO_DIRECTIVE,
     iolog: Mapping[str, object] = NO_ARGS,
+    pty: Mapping[str, object] = NO_ARGS,
     reason: str = "",
     restore: str = "",
 ) -> O.Outcome:
@@ -208,12 +211,15 @@ def lanes(
     item, agent_id and brief of the launch directive to record for ``lane``. ``iolog`` (view ``log``):
     tail, since, kind, grep, max_tokens and check of the lane's io log read (RS-lane-io-log).
     ``reason`` and ``restore`` (views ``park``, ``discard``): why, and what restores a parked lane
-    (DX-park-record)."""
+    (DX-park-record). ``pty`` (view ``pty``): cmd, text, kind, attach, tail, max_tokens of the lane's
+    pty supervisor (RS-pty-supervisor); it needs no folded log, so it answers before the load."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
     if view == "directive":
         return lane_directive(Path(repo), lane, agent=agent, **directive)
+    if view == "pty":
+        return lanes_pty(Path(repo), lane, pty, agent=agent)
     log, cfg, st = _load(repo, agent)
     if view == "approve":
         return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)

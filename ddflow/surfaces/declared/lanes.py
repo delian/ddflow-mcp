@@ -54,9 +54,10 @@ COMMANDS: tuple[Command, ...] = (
             "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
             "view=log + lane: what a launched lane was told and said. "
+            "view=pty + lane: a pty lane's state; text sends to it, kind=stop|redraw. "
             "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
             "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
-            "Never starts or stops an agent. Exit 2: nothing to show."
+            "Starts no agent. Exit 2: nothing to show."
         ),
         call=lambda repo, a, agent: (
             _owner(repo, a, agent)
@@ -67,6 +68,16 @@ COMMANDS: tuple[Command, ...] = (
                 lane=_target(a),
                 agent=agent,
                 show_all=bool(a.get("all")),
+                pty={
+                    "text": a.get("text") or "",
+                    "kind": a.get("kind") or "",
+                    "cmd": a.get("cmd") or "",
+                    "attach": bool(a.get("attach")),
+                    "tail": a.get("tail"),
+                    "max_tokens": a.get("max_tokens"),
+                }
+                if a.get("view") == "pty"
+                else None,
                 reason=_park_args(a)[0],
                 restore=_park_args(a)[1],
                 iolog={
@@ -115,8 +126,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, parked, park <item>, discard <item> or approve <template>",
+                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -133,6 +144,7 @@ COMMANDS: tuple[Command, ...] = (
                     "owners",
                     "adopt",
                     "log",
+                    "pty",
                     "parked",
                     "park",
                     "discard",
@@ -215,8 +227,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "kind",
-                help="With log: in,out,meta,stderr,...",
-                cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated)",
+                help="log: in,out,meta,..; pty: stop,redraw",
+                cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty: status, send, stop or redraw",
                 default="",
             ),
             Param(
@@ -249,6 +261,21 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
             ),
             Param(
+                "cmd",
+                help="",
+                cli_help="with pty: start a pty supervisor running this command (split into an argv, never run by a shell)",
+                cli_only=True,
+                default="",
+            ),
+            Param(
+                "attach",
+                type="boolean",
+                help="",
+                cli_help="with pty: an interactive session on this terminal (detach with [pty_sup] detach_key, Ctrl-backslash)",
+                cli_only=True,
+                default=False,
+            ),
+            Param(
                 "watch",
                 type="boolean",
                 help="",
@@ -259,6 +286,8 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt={
             "--watch": "a blocking redraw loop: an MCP call answers once",
             "--text-file": "an MCP caller passes the prompt itself as `text`",
+            "--cmd": "starting a lane process is a person's act at a shell: an MCP caller only reads, sends and stops",
+            "--attach": "an interactive terminal session cannot be an MCP call",
             "--reason": "an MCP caller passes the reason as `text`",
             "--restore": "an MCP caller starts `text` with restore=KIND[:TARGET]",
             "--since": "an MCP caller bounds a log read with tail, kind and text, which keeps the tool list short",
