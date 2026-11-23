@@ -269,21 +269,10 @@ def _when_leaf(node: dict[str, Any], errors: list[str]) -> dict[str, Any]:
     )
 
 
-def _when_node(node: Any, depth: int, budget: list[int], errors: list[str]) -> dict[str, Any]:
-    budget[0] -= 1
-    if budget[0] < 0 or depth > MAX_WHEN_DEPTH:
-        errors.append(f"when is at most {MAX_WHEN_DEPTH} deep and {MAX_WHEN_NODES} nodes")
-        return {}
-    if not isinstance(node, dict):
-        errors.append(f"when is a table (all, any, not or a fact test), got {node!r:.60}")
-        return {}
-    shapes = [k for k in ("all", "any", "not") if k in node]
-    if "fact" in node:
-        return _when_leaf(node, errors)
-    if len(shapes) != 1 or len(node) != 1:
-        errors.append("a when node has exactly one of all, any, not (or a fact, op and value)")
-        return {}
-    key = shapes[0]
+def _when_group(
+    key: str, node: dict[str, Any], depth: int, budget: list[int], errors: list[str]
+) -> dict[str, Any]:
+    """An ``all`` / ``any`` / ``not`` node: its children checked, the node empty if any is bad."""
     if key == "not":
         inner = _when_node(node["not"], depth + 1, budget, errors)
         return {"not": inner} if inner else {}
@@ -293,6 +282,23 @@ def _when_node(node: Any, depth: int, budget: list[int], errors: list[str]) -> d
         return {}
     clean = [c for c in (_when_node(k, depth + 1, budget, errors) for k in kids) if c]
     return {key: clean} if len(clean) == len(kids) else {}
+
+
+def _when_node(node: Any, depth: int, budget: list[int], errors: list[str]) -> dict[str, Any]:
+    budget[0] -= 1
+    if budget[0] < 0 or depth > MAX_WHEN_DEPTH:
+        errors.append(f"when is at most {MAX_WHEN_DEPTH} deep and {MAX_WHEN_NODES} nodes")
+        return {}
+    if not isinstance(node, dict):
+        errors.append(f"when is a table (all, any, not or a fact test), got {node!r:.60}")
+        return {}
+    if "fact" in node:
+        return _when_leaf(node, errors)
+    shapes = [k for k in ("all", "any", "not") if k in node]
+    if len(shapes) != 1 or len(node) != 1:
+        errors.append("a when node has exactly one of all, any, not (or a fact, op and value)")
+        return {}
+    return _when_group(shapes[0], node, depth, budget, errors)
 
 
 def check_when(v: Any, errors: list[str]) -> dict[str, Any]:
@@ -515,6 +521,29 @@ def _author_errors(spec: Mapping[str, Any], out: dict[str, Any], author: str) ->
     return errors
 
 
+def _definition_errors(
+    spec: Mapping[str, Any], out: dict[str, Any], *, partial: bool, cadence_ok: bool
+) -> list[str]:
+    """What the new fields decide about the whole definition: a derived field named, nothing to fire
+    it, a notify action with nobody to answer it."""
+    errors = [
+        f"{name} is derived from where a definition lives and cannot be set in one"
+        for name in DERIVED_FIELDS
+        if name in spec
+    ]
+    if not partial and not cadence_ok and "cadence" not in spec and not _has_trigger(spec):
+        errors.append(
+            "a job needs a cadence or a trigger: give cadence = one of every_days, every_tasks, every_phases, or triggers"
+        )
+    if (out.get("action") or {}).get("kind") == "notify" and not (
+        out.get("owner") or spec.get("owner")
+    ):
+        errors.append(
+            "a notify action needs an owner (who answers it) and a next_call (what they run): r-alert-owner-next-call"
+        )
+    return errors
+
+
 def normalize(
     spec: Mapping[str, Any],
     *,
@@ -530,33 +559,18 @@ def normalize(
     The legacy fields (cadence, needs, scope_globs ...) stay with `services.schedule`, which
     calls this and merges."""
     errors: list[str] = []
-    out: dict[str, Any] = {}
-    for name in DERIVED_FIELDS:
-        if name in spec:
-            errors.append(
-                f"{name} is derived from where a definition lives and cannot be set in one"
-            )
-    if author not in AUTHORS:
-        errors.append(f"author must be one of {', '.join(AUTHORS)}, got {author!r}")
-    for name, check in CHECKS.items():
-        if name in spec:
-            out[name] = check(spec[name], errors)
+    out: dict[str, Any] = {
+        name: check(spec[name], errors) for name, check in CHECKS.items() if name in spec
+    }
     if "tz" in spec:
         out["tz"] = check_tz(spec["tz"], errors, zone_ok)
-    if not partial and not cadence_ok and "cadence" not in spec and not _has_trigger(spec):
-        errors.append(
-            "a job needs a cadence or a trigger: give cadence = one of every_days, every_tasks, every_phases, or triggers"
-        )
-    if (out.get("action") or {}).get("kind") == "notify" and not (
-        out.get("owner") or spec.get("owner")
-    ):
-        errors.append(
-            "a notify action needs an owner (who answers it) and a next_call (what they run): r-alert-owner-next-call"
-        )
+    if author not in AUTHORS:
+        errors.append(f"author must be one of {', '.join(AUTHORS)}, got {author!r}")
+    errors += _definition_errors(spec, out, partial=partial, cadence_ok=cadence_ok)
     errors += _author_errors(spec, out, author)
     if author == "agent" and (not partial or "enabled" in spec):
         out["enabled"] = (
-            False  # an agent's definition starts disabled; `enabled` is the legacy field it overrides
+            False  # an agent's definition starts disabled (the legacy field it overrides)
         )
     return out, errors
 
