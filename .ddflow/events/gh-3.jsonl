@@ -54,3 +54,4 @@
 {"agent":"gh-3","data":{"evidence":{"scores":{"L0fcf86afa6":0.218390118},"surfaced":["L0fcf86afa6"]},"result":"1"},"id":"ed8fe0ca260dd6b40c650aed2","kind":"cadence.ran","lamport":225125,"schema":1,"subject":"recall_recheck:fix-B76bbce9703","ts":"2026-11-23T12:40:21.773661Z"}
 {"agent":"gh-3","data":{"at":1795439339.9215565,"holder":"gh-3"},"id":"e42724d26aae5ad70acfcd89d","kind":"lease.renewed","lamport":225211,"schema":1,"subject":"fix-B76bbce9703","ts":"2026-11-23T13:09:01.775754Z"}
 {"agent":"gh-3","data":{"at":1795441066.150802,"holder":"gh-3"},"id":"ed8d15a483c46d7e3ea50b835","kind":"lease.renewed","lamport":225238,"schema":1,"subject":"fix-B76bbce9703","ts":"2026-11-23T13:37:46.574171Z"}
+{"agent":"gh-3","data":{"gate":"rubber_duck"},"id":"ebf9b9d75df16c2b44879d706","kind":"gate.started","lamport":225253,"schema":1,"subject":"fix-B76bbce9703","ts":"2026-11-23T13:44:05.349321Z"}
