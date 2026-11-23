@@ -206,7 +206,7 @@ def retrieve(
     if not inj.applied:
         block = "\n".join([heading, "", f"_{PV.DATA_RULE}_", ""]) + "\n"
     left = [f"{a.record.kind}:{a.record.id}" for a in inj.applied if a.record.id in inj.trimmed]
-    kept, cut = _fit(hits, budget, block)
+    kept, cut = _fit(hits, budget, block, left)
     left += [h.cite for h in cut]
     lines = [h.line() for h in kept]
     out = [block.rstrip("\n")]
@@ -222,14 +222,16 @@ def retrieve(
     )
 
 
-def _fit(hits: list[Hit], budget: Budget | None, block: str) -> tuple[list[Hit], list[Hit]]:
+def _fit(
+    hits: list[Hit], budget: Budget | None, block: str, left: Sequence[str] = ()
+) -> tuple[list[Hit], list[Hit]]:
     """The hits that fit what the guidance block and the wrapper lines leave of ``budget``, in
     rank order, and the rest. Strict: a hit that does not fit is left out however high it ranks
     (a smaller one behind it may still fit), so the block stays within the budget -- except
     pinned guidance, which `inject` never trims and which can alone exceed a tiny one."""
     if budget is None or not hits:
         return list(hits), []
-    wrapper = budget.cost(ALSO) + budget.cost(_left_line([h.cite for h in hits]))
+    wrapper = budget.cost(ALSO) + budget.cost(_left_line([*left, *(h.cite for h in hits)]))
     room = budget.limit - budget.cost(block) - wrapper
     kept: list[Hit] = []
     for h in hits:
