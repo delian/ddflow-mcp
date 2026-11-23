@@ -220,7 +220,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "id",
-                help="Stable id you choose. Referenced by `supersedes`, by commit messages and by the reconstruction; a generated id cannot be cited in advance.",
+                help="Stable id you choose; a generated id cannot be cited in advance.",
                 cli_help="",
                 default="",
             ),
@@ -237,13 +237,13 @@ COMMANDS: tuple[Command, ...] = (
             Param("tags", help="Comma-separated tags.", cli_help="", default=""),
             Param(
                 "seen_in",
-                help="Comma-separated item ids where this was hit. What makes a lesson checkable later instead of merely memorable.",
+                help="Comma-separated item ids where this was hit (makes the lesson checkable).",
                 cli_help="",
                 default="",
             ),
             Param(
                 "supersedes",
-                help="Comma-separated lesson ids this replaces. The old one is retired, not deleted: the corpus stops growing without losing what was once believed.",
+                help="Comma-separated lesson ids this replaces; the old one is retired, not deleted.",
                 cli_help="",
                 default="",
             ),
@@ -317,13 +317,14 @@ COMMANDS: tuple[Command, ...] = (
         path=("recall",),
         summary="'have we been here before?' — search decisions, lessons, research, bugs, tasks and past prompts at once",
         tool="ddflow_recall",
-        description="'HAVE WE BEEN HERE BEFORE?' -- one search across everything this project remembers: decisions, lessons, research verdicts, operational memories, past bugs, similar tasks and the operator's earlier prompts. CALL THIS BEFORE STARTING ANY NON-TRIVIAL WORK, so nothing is said or learned twice. Results are labelled by kind; a superseded decision names its replacement -- follow that.",
+        description="'HAVE WE BEEN HERE BEFORE?' -- one search across decisions, lessons, research verdicts, memories, past bugs, similar tasks and the operator's earlier prompts. CALL THIS BEFORE NON-TRIVIAL WORK. With `item`: what bears on that task, ranked, and what was left out. Hits are labelled by kind; a superseded decision names its replacement -- follow it.",
         call=lambda repo, a, agent: _api().recall(
             repo,
             a.get("query", "") or "",
             sources=a.get("sources", "") or "",
             limit=int(a.get("limit") or 3),
             max_chars=int(a.get("max_chars") or RECALL_MAX_CHARS),
+            item=a.get("item", "") or "",
             agent=agent,
         ),
         payload="results",
@@ -333,6 +334,8 @@ COMMANDS: tuple[Command, ...] = (
                 help="What you are about to do, in plain words.",
                 cli_help="",
                 positional=True,
+                nargs="?",
+                default="",
             ),
             Param(
                 "limit",
@@ -350,19 +353,25 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "max_chars",
                 type="integer",
-                help="Total budget for the answer. The point of a budget is that recall is called at the START of work, where a long answer costs the context the work itself needs.",
+                help="Character budget for the answer.",
                 cli_help="",
                 default=RECALL_MAX_CHARS,
             ),
+            Param(
+                "item",
+                help="A task id: what bears on it, within max_chars, with what was left out.",
+                cli_help="a task id: what bears on it, and what was left out",
+                default="",
+            ),
         ),
-        tool_order=("query", "limit", "max_chars", "sources"),
+        tool_order=("query", "limit", "max_chars", "sources", "item"),
     ),
     Command(
         path=("similar",),
         render=lambda out, a: "\n".join(candidate_lines(out.data["candidates"])),
         summary="'is this already filed?' -- the existing bugs, tasks, lessons and other records most like a text, before you add it (read-only; exit 2 when none)",
         tool="ddflow_similar",
-        description="'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file it as a bug, task, lesson or other record. Read-only. Candidates cross kinds and include closed records (a bug that repeats a fixed one is caught); each carries id, kind, title, state, score (0-1), shared words and flags, per [dedupe] show_floor, max_candidates and kinds. A score is a prompt to LOOK, not a verdict. Nothing close: exit 2.",
+        description="'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or other record. Read-only. Candidates cross kinds and include closed records; each has id, kind, title, state, score (0-1), shared words and flags, per [dedupe] show_floor, max_candidates and kinds. A score is a prompt to LOOK, not a verdict. Nothing close: exit 2.",
         call=lambda repo, a, agent: _api().similar(
             repo,
             a.get("text", "") or "",

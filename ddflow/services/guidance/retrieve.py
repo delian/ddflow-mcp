@@ -1,0 +1,237 @@
+"""ONE budgeted retrieval over what the project remembers about a piece of work.
+
+Rules and decisions reached an agent through `guidance.inject`; lessons through a BM25 search
+on the task text (top 4 in the brief, never at claim, never in a gate prompt); memories and
+research notes through no door at all. This is the one call the doors share (MEM-retrieval-api):
+
+1. **Guidance first.** Rules and decisions go through `inject` unchanged -- wrapped, not
+   forked: the pinned set is never trimmed, the rest is ranked and cut to a share of the budget.
+2. **Then the rest, ranked.** Lessons, memories and research notes that bear on the work: a
+   FILE match first (the lesson's globs overlap the item's), then a TAG match, then the text
+   score (`services.similar`, the engine recall and the duplicate check share) at or above
+   `[cadence].recall_recheck_floor`. Deterministic matches never depend on a score; the score
+   only ranks what has no structural link. Anything the session already saw is skipped.
+3. **Drop to fit, say so.** What the remaining budget cannot hold is dropped lowest-ranked
+   first, and the block ALWAYS ends with a `left out:` line naming what was dropped (or that
+   nothing was), so nothing is silently hidden.
+4. **Index-first.** Each line is `[id] (kind, why it applies)` and a fenced one-line text;
+   the whole record is one `ddflow show <id>` away. Every body is somebody's words and keeps
+   its provenance fence.
+
+Pure over the folded state: no store, no log, no clock.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+
+from ...core import provenance as PV
+from ...core.budget import Budget
+from ...core.model import State
+from ...core.schedule import conflicts, shared_globs
+from ...infra.store import similar_records
+from .. import lesson_snippet as LS
+from .. import similar as sim
+from ..contextpack import Candidate, pack
+from . import inject as GI
+
+#: The share of the budget guidance may spend before the rest is ranked into what is left.
+GUIDANCE_SHARE = 0.6
+#: How many ids the left-out line names; the rest are counted.
+NAMED = 8
+#: The kinds this adds beside guidance, in the order they are offered.
+KINDS = ("lesson", "memory", "research")
+FILE, TAG, TEXT = "files", "tags", "text"
+
+
+@dataclass(frozen=True)
+class Hit:
+    """One record that bears on the work, and why."""
+
+    kind: str
+    id: str
+    title: str
+    snippet: str
+    why: str
+    #: Rank key, best first: how the link was made (file, tag, text), then the score.
+    rank: tuple
+    fence: str
+
+    @property
+    def cite(self) -> str:
+        return f"{self.kind}:{self.id}"
+
+    def line(self) -> str:
+        return f"- [{self.id}] ({self.kind}, {self.why}) {self.fence}"
+
+
+@dataclass(frozen=True)
+class Retrieval:
+    """What the call hands over: the block, what it cites and what it left out."""
+
+    text: str = ""
+    #: ``kind:id`` of everything the block carries, guidance first, then in rank order.
+    shown: tuple[str, ...] = ()
+    #: ``kind:id`` of everything that bears on the work but is not in the block, ranked.
+    left_out: tuple[str, ...] = ()
+    guidance: GI.Injection = field(default_factory=GI.Injection)
+
+    def as_data(self) -> dict:
+        return {"text": self.text, "shown": list(self.shown), "left_out": list(self.left_out)}
+
+
+def _link(globs, tags, shared, rec_globs, rec_tags, score: float, floor: float):
+    """How ``rec`` bears on the work: (why, rank) or None. Structure first, score last."""
+    pairs = conflicts(list(globs), list(rec_globs), shared) if rec_globs and globs else []
+    if pairs:
+        return f"{FILE}: {pairs[0][1]}", (0, -score)
+    both = sorted(set(tags) & set(rec_tags))
+    if both:
+        return f"{TAG}: {both[0]}", (1, -score)
+    if score >= floor:
+        return f"{TEXT}: {score:.2f}", (2, -score)
+    return None
+
+
+def _scores(st: State, text: str) -> dict[str, dict[str, float]]:
+    """Per kind, the text score of every lesson, memory and research note against ``text``."""
+    if not text.strip():
+        return {k: {} for k in KINDS}
+    records = [r for r in similar_records(st) if r["kind"] in KINDS]
+    if not records:
+        return {k: {} for k in KINDS}
+    index = sim.build(records)
+    query = {"title": text, "body": ""}
+    return {k: dict(index.query(query, limit=None, kinds=(k,))) for k in KINDS}
+
+
+def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[Hit]:
+    floor = cfg.cadence.recall_recheck_floor
+    line_chars = cfg.lessons.snippet_chars  # one record is quoted to this many characters
+    shared = shared_globs(cfg)
+    score = _scores(st, text)
+    out: list[Hit] = []
+    for ls in st.lessons.values():
+        if not ls.live or ls.id in seen:
+            continue
+        link = _link(globs, tags, shared, ls.globs, ls.tags, score["lesson"].get(ls.id, 0.0), floor)
+        if link:
+            snip = LS.snippet({"rule": ls.rule, "why": ls.why, "how": ls.how}, line_chars)
+            body = f"**{ls.title}** — {snip}" if snip else f"**{ls.title}**"
+            out.append(
+                Hit(
+                    "lesson",
+                    ls.id,
+                    ls.title,
+                    snip,
+                    *link,
+                    PV.fence("lesson", ls.id, body, PV.lesson_origin(ls)),
+                )
+            )
+    for m in st.memories.values():
+        if not m.live or m.id in seen:
+            continue
+        link = _link(globs, tags, shared, (), m.tags, score["memory"].get(m.id, 0.0), floor)
+        if link:
+            out.append(
+                Hit(
+                    "memory",
+                    m.id,
+                    "",
+                    m.text,
+                    *link,
+                    PV.fence("memory", m.id, m.text[:line_chars], PV.memory_origin(m)),
+                )
+            )
+    for rn in st.research.values():
+        if rn.id in seen:
+            continue
+        link = _link(globs, tags, shared, (), rn.tags, score["research"].get(rn.id, 0.0), floor)
+        if link:
+            body = f"**{rn.question}** [{rn.verdict}] — {rn.claim}"[:line_chars]
+            out.append(
+                Hit(
+                    "research",
+                    rn.id,
+                    rn.question,
+                    rn.claim,
+                    *link,
+                    PV.fence("research", rn.id, body, PV.Origin(PV.AGENT)),
+                )
+            )
+    return sorted(out, key=lambda h: (h.rank, KINDS.index(h.kind), h.id))
+
+
+def _left_line(left: Sequence[str]) -> str:
+    if not left:
+        return "- _left out: nothing (every item that bears on this work is shown)_"
+    more = f" and {len(left) - NAMED} more" if len(left) > NAMED else ""
+    names = ", ".join(c.split(":", 1)[1] for c in left[:NAMED])
+    return (
+        f"- _left out: {len(left)} item(s), ranked: {names}{more}; "
+        "`ddflow show <id>` reads one, `ddflow recall` searches_"
+    )
+
+
+def retrieve(
+    cfg,
+    st: State,
+    *,
+    globs: Iterable[str] = (),
+    tags: Iterable[str] = (),
+    text: str = "",
+    gate: str = "",
+    budget: Budget | None = None,
+    seen: frozenset[str] = frozenset(),
+    heading: str = "## Guidance that governs this work",
+) -> Retrieval:
+    """Everything the project remembers that bears on work on ``globs`` (tagged ``tags``,
+    described by ``text``) at ``gate``, cut to ``budget`` (None: no bound), with a closing
+    `left out:` line. An empty Retrieval (no text) when nothing bears on the work."""
+    globs, tags = list(globs), list(tags)
+    gbudget = Budget(int(budget.limit * GUIDANCE_SHARE), budget.unit) if budget else None
+    inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading)
+    hits = _hits(cfg, st, globs, tags, text, seen)
+    if not inj.applied and not hits:
+        return Retrieval()
+    block = inj.text.replace(inj.cut + "\n", "") if inj.cut else inj.text
+    left = [f"{a.record.kind}:{a.record.id}" for a in inj.applied if a.record.id in inj.trimmed]
+    kept, cut = _fit(hits, budget, block)
+    left += [h.cite for h in cut]
+    lines = [h.line() for h in kept]
+    out = [block.rstrip("\n")] if inj.applied else [heading, "", f"_{PV.DATA_RULE}_", ""]
+    if lines:
+        out += ["", "_Also bearing on it (index; `ddflow show <id>` has the whole record):_", ""]
+        out += lines
+    out += ["", _left_line(left), ""]
+    return Retrieval(
+        text="\n".join(out),
+        shown=(*inj.cited, *(h.cite for h in kept)),
+        left_out=tuple(left),
+        guidance=inj,
+    )
+
+
+def _fit(hits: list[Hit], budget: Budget | None, block: str) -> tuple[list[Hit], list[Hit]]:
+    """The hits that fit what the guidance block leaves of ``budget``, in rank order, and the
+    rest. The first hit is kept whatever it costs when the budget is not already spent."""
+    if budget is None or not hits:
+        return list(hits), []
+    left = budget.limit - budget.cost(block)
+    if left <= 0:
+        return [], list(hits)
+    cands = [
+        Candidate(
+            h.kind,
+            h.id,
+            {},
+            {"id": h.id, "kind": h.kind, "headline": "", "body": h.line()},
+            h.title,
+            h.snippet,
+        )
+        for h in hits
+    ]
+    got = pack({"retrieved": cands}, Budget(left, budget.unit), dedupe=False)
+    taken = {c.id for c in got.kept.get("retrieved", [])}
+    return [h for h in hits if h.id in taken], [h for h in hits if h.id not in taken]

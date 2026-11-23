@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "memory-retrieval-api"
+why = "Lessons, memories and research notes reached no claim or gate prompt, and each door had its own selector and budget (MEM-retrieval-api)."
+effect = "`ddflow claim` and `ddflow gate status` now carry the lessons, memories and research notes that bear on the item (file match, tag match, then text score at or above [cadence].recall_recheck_floor) beside the guidance, cut to the same door budget, and end with a `left out:` line. `ddflow recall --item <id>` (MCP ddflow_recall `item`) prints the same block. The claim and gate text is longer when something matches."
+impact = "additive"

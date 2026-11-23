@@ -31,6 +31,7 @@ from ...services import waiting as WG
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
+from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from .._base import _load
@@ -430,11 +431,13 @@ def _claimed(
 ) -> O.Outcome:
     """The success answer of a claim: the lease, the tree and what governs the item."""
     wt = bound.wt
-    guidance = GI.for_work(
+    tags = target_item.tags if target_item is not None else ()
+    guidance = RT.retrieve(
         cfg,
         st,
-        lz.globs,
-        target_item.tags if target_item is not None else (),
+        globs=lz.globs,
+        tags=tags,
+        text=f"{target_item.title} {target_item.body}" if target_item is not None else "",
         budget=GI.door_budget(cfg),
         heading="## Guidance that governs this item",
     ).text
