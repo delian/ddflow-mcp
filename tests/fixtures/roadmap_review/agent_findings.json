@@ -1,0 +1,154 @@
+[
+  {
+    "kind": "missing_need",
+    "class": "proposal",
+    "ids": [
+      "DEP",
+      "MOVED"
+    ],
+    "detail": "DEP uses the moved module",
+    "evidence": "lib/dep.py imports new/moved.py",
+    "op": {
+      "op": "needs_add",
+      "id": "DEP",
+      "dep": "MOVED"
+    }
+  },
+  {
+    "kind": "contradiction",
+    "class": "proposal",
+    "ids": [
+      "P"
+    ],
+    "detail": "D-fast says builds run in parallel, D-slow says one at a time",
+    "evidence": "decisions D-fast and D-slow, both on lib/**",
+    "op": null
+  },
+  {
+    "kind": "overlap",
+    "class": "proposal",
+    "ids": [
+      "OVER2",
+      "OVER1"
+    ],
+    "detail": "both edit shared/core.py",
+    "evidence": "same glob",
+    "op": {
+      "op": "needs_add",
+      "id": "OVER2",
+      "dep": "OVER1"
+    }
+  },
+  {
+    "kind": "fix_waits_for_feature",
+    "class": "proposal",
+    "ids": [
+      "FIX",
+      "FEAT"
+    ],
+    "detail": "the fix waits for the feature",
+    "evidence": "",
+    "op": {
+      "op": "needs_add",
+      "id": "FIX",
+      "dep": "FEAT"
+    }
+  },
+  {
+    "kind": "cycle_a",
+    "class": "proposal",
+    "ids": [
+      "CYC1",
+      "CYC2"
+    ],
+    "detail": "CYC1 waits for CYC2",
+    "evidence": "",
+    "op": {
+      "op": "needs_add",
+      "id": "CYC1",
+      "dep": "CYC2"
+    }
+  },
+  {
+    "kind": "cycle_b",
+    "class": "proposal",
+    "ids": [
+      "CYC2",
+      "CYC1"
+    ],
+    "detail": "CYC2 waits for CYC1",
+    "evidence": "",
+    "op": {
+      "op": "needs_add",
+      "id": "CYC2",
+      "dep": "CYC1"
+    }
+  },
+  {
+    "kind": "obsolete",
+    "class": "proposal",
+    "ids": [
+      "KEEP"
+    ],
+    "detail": "looks stale",
+    "evidence": "old",
+    "reason": "Do not abandon: still referenced by the release plan",
+    "op": {
+      "op": "abandon",
+      "id": "KEEP"
+    }
+  },
+  {
+    "kind": "stale_needs",
+    "class": "mechanical",
+    "ids": [
+      "STALE",
+      "DEP"
+    ],
+    "detail": "a reviewer claiming a mechanical class",
+    "evidence": "",
+    "op": {
+      "op": "needs_add",
+      "id": "STALE",
+      "dep": "DEP"
+    }
+  },
+  {
+    "kind": "overlap",
+    "class": "mechanical",
+    "ids": [
+      "OVER1",
+      "FEAT"
+    ],
+    "detail": "claims a class that is not on the allow-list",
+    "evidence": "",
+    "op": {
+      "op": "needs_add",
+      "id": "OVER1",
+      "dep": "FEAT"
+    }
+  },
+  {
+    "kind": "obsolete",
+    "class": "proposal",
+    "ids": [
+      "CLAIMED"
+    ],
+    "detail": "abandon somebody's work",
+    "evidence": "",
+    "op": {
+      "op": "abandon",
+      "id": "CLAIMED"
+    }
+  },
+  {
+    "kind": "ghost",
+    "class": "proposal",
+    "ids": [
+      "NO-SUCH-ITEM"
+    ],
+    "detail": "an id the queue does not know",
+    "evidence": "",
+    "op": null
+  }
+]
