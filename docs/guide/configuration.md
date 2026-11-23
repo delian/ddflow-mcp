@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-967 knobs across 94 sections, every one documented in place and listed, with its default
+969 knobs across 94 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=d4ab7f4c14c1 -->
-<details><summary>All 967 knobs across 94 sections</summary>
+<!-- ddflow:begin README/knobs sha=322246cecdd0 -->
+<details><summary>All 969 knobs across 94 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -253,6 +253,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.covering_run_max` | `20` |  |
+| `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
