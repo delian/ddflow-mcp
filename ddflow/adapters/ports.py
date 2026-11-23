@@ -34,7 +34,7 @@ _T = TypeVar("_T")
 #: Protocol's `__dict__` (bar a short list) as a protocol member, so an attribute set on the
 #: port made `isinstance(adapter, Port)` False and `issubclass` raise there (bug B76bbce9703);
 #: 3.12+ ignores it. Weak, so a port a test builds and drops is not kept alive.
-_MARKED: "weakref.WeakSet[type]" = weakref.WeakSet()
+_MARKED: weakref.WeakSet[type] = weakref.WeakSet()
 #: Modules of a package that are plumbing, not families.
 PLUMBING = frozenset({"ports", "registry", "fakes"})
 
@@ -62,11 +62,7 @@ def discover(package: ModuleType, skip: frozenset[str] = PLUMBING) -> dict[str, 
     for name in module_names(package, skip):
         module = importlib.import_module(f"{package.__name__}.{name}")
         for _, cls in sorted(vars(module).items()):
-            if (
-                isinstance(cls, type)
-                and cls in _MARKED
-                and cls.__module__ == module.__name__
-            ):
+            if isinstance(cls, type) and cls in _MARKED and cls.__module__ == module.__name__:
                 if found.get(cls.__name__) is cls:
                     continue  # an alias of a port already seen
                 if cls.__name__ in found:
