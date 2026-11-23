@@ -752,6 +752,27 @@ mcp_instructions = ""
 agent_brief = ""
 agent_report = ""
 
+[pty_sup]
+enabled = true
+rows = 50
+cols = 200
+ring_bytes = 262144
+replay_bytes = 16384
+redraw_on_attach = true
+max_clients = 8
+client_buffer_bytes = 1048576
+input_buffer_bytes = 65536
+max_packet_bytes = 262144
+hello_timeout_s = 5.0
+idle_flush_s = 1.0
+log_input = false
+detach_key = "\u001c"
+stop_grace_s = 10.0
+exit_linger_s = 30.0
+start_timeout_s = 20.0
+call_timeout_s = 5.0
+anchor_interval_s = 900
+
 [quality]
 max_file_bytes = 30000
 default_toml_max_bytes = 40000

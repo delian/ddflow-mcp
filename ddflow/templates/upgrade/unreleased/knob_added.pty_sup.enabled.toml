@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.enabled"
+new = 'true'
+why = "Whether `ddflow lanes pty <lane> --cmd ...` (and the `pty` lane transport) may start a pty supervisor."
+impact = "additive"

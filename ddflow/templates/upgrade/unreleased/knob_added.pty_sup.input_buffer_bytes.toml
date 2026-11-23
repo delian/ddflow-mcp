@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.input_buffer_bytes"
+new = '65536'
+why = "Bytes of input waiting to be written to the pty while the lane is not reading it."
+impact = "additive"
