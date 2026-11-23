@@ -105,6 +105,27 @@ recorded it:
   against". The reviewer is told to check the change against each item and cite its id
   (`[D-example]`) in a finding it violates.
 
+### One retrieval for the doors: lessons, memories and notes beside the guidance
+
+`ddflow claim` and `ddflow gate status` no longer ask `inject` alone: they ask
+`services/guidance/retrieve.py`, which wraps it (the rules and decisions above are unchanged)
+and adds what used to reach no door: the lessons, memories and research notes that bear on the
+work. Rank, best first: a **file** match (the lesson's `globs` overlap the item's), a **tag**
+match, then the **text score** at or above `[cadence].recall_recheck_floor` (the same engine
+recall and the duplicate check use). A structural match never depends on a score. Everything
+is cut to the door's budget (a quarter of `[session].brief_max_tokens`, 60% of it for the
+guidance), lowest-ranked first, and the block **always ends with a `left out:` line**: the
+ranked ids it dropped, or "nothing". Each added line is an index entry,
+`[id] (lesson, files: src/x/*) <fenced one-liner>`; `ddflow show <id>` reads the whole record.
+A lesson with no `rule` shows its why/how.
+
+Ask the same question by hand: `ddflow recall --item T1` (MCP `ddflow_recall` with `item`)
+prints that block for a task, within `--max-chars`; `--json` carries `text`, `shown` and
+`left_out`. A lesson only gets a file match if it carries `globs` (`lesson add --pattern ...
+--globs ...`); the rest are found by text. Not yet: the brief keeps its own lesson search, and
+a seen-ledger that lets a later door skip what an earlier one showed (`retrieve(seen=...)` is
+ready for it).
+
 ### Who wrote it: provenance and the data fence
 
 Everything `brief`, `recall` and the import preview show you from the project's memory is

@@ -170,7 +170,9 @@ def test_fleet_and_resume_over_cli_and_mcp(repo):
     body = json.loads(out)
     assert code == 2 and body["resume"]["eligible"] is False
     assert body["fleet"] == [] and body["lanes"] == []  # one answer, not two listings
-    assert run_cli(repo, "lanes", "resume", "--json")[0] == 1
+    # no lane names the RESUME LANES plan (RS-session-start-resume): nothing to resume here is "nothing"
+    code, out, _ = run_cli(repo, "lanes", "resume", "--json")
+    assert code == 2 and json.loads(out)["resume"]["rows"] == []
 
 
 def test_resume_ignores_a_lapsed_lease_of_another_agent():

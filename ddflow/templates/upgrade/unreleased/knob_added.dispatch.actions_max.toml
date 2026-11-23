@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.actions_max"
+new = '8'
+why = "Most actions one control-session pass takes unattended; the cap auto session-start resume applies."
+impact = "additive"

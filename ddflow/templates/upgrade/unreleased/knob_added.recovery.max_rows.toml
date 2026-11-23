@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recovery.max_rows"
+new = '6'
+why = "Most lanes the RESUME LANES section lists; the rest are counted."
+impact = "additive"

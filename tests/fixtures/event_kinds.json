@@ -667,6 +667,19 @@
    },
    "v": 1
   },
+  "lane.resume": {
+   "fields": {
+    "class": ["str"],
+    "epoch": ["int"],
+    "item": ["str"],
+    "lane": ["str"],
+    "mode": ["str"],
+    "outcome": ["str"],
+    "reason": ["str"],
+    "session": ["str"]
+   },
+   "v": 1
+  },
   "lease.acquired": {
    "fields": {
     "agent": ["str"],

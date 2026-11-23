@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-956 knobs across 93 sections, every one documented in place and listed, with its default
+963 knobs across 94 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=562ae8572ab8 -->
-<details><summary>All 956 knobs across 93 sections</summary>
+<!-- ddflow:begin README/knobs sha=a24a1a1369c3 -->
+<details><summary>All 963 knobs across 94 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -276,6 +276,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dispatch.nudge_cooldown_s` | `1200` |  |
 | `dispatch.nudge_max_chars` | `400` |  |
 | `dispatch.nudge_max_items` | `5` |  |
+| `dispatch.actions_max` | `8` |  |
+| `dispatch.resume_per_lane_h` | `2` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |
@@ -797,6 +799,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
+| `recovery.max_rows` | `6` |  |
+| `recovery.directive_chars` | `160` |  |
+| `recovery.ask_lanes` | `3` |  |
+| `recovery.window_s` | `3600` |  |
 | `regen.conflict_class` | `"report"` | `regenerate` \| `report` \| `block` |
 | `regen.recipe_classes` | `[]` |  |
 | `regen.stale_status` | `"warn"` | `off` \| `warn` \| `classify` |

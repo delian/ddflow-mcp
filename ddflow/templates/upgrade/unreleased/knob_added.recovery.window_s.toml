@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recovery.window_s"
+new = '3600'
+why = "How long a resume decision is remembered: identical lane.resume events are not rewritten inside it, the per-lane resume cap counts inside it."
+impact = "additive"

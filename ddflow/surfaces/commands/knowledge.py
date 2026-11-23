@@ -201,8 +201,12 @@ def cmd_recall(a, c: Ctx) -> int:
         sources=a.sources or "",
         limit=a.limit,
         max_chars=a.max_chars,
+        item=a.item or "",
         agent=c.requested_agent,
     )
+    if a.item and not c.json:
+        print(out.data["results"]["text"].rstrip() if not out.exit else out.reason)
+        return out.exit
     if c.json:
         body = out.body("results")
         # A cut or folded answer says so in the body too: a reader of the JSON must not

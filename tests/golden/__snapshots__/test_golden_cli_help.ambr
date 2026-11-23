@@ -1926,8 +1926,9 @@
   
   positional arguments:
     {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}
-                          state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended,
-                          owners, adopt <lane>, log <lane> or approve <template>
+                          state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
+                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane> or
+                          approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -2855,7 +2856,7 @@
 # ---
 # name: test_help[ddflow recall]
   '''
-  usage: ddflow recall [-h] [--limit LIMIT] [--sources SOURCES] [--max-chars MAX_CHARS] query
+  usage: ddflow recall [-h] [--limit LIMIT] [--sources SOURCES] [--max-chars MAX_CHARS] [--item ITEM] [query]
   
   positional arguments:
     query
@@ -2866,6 +2867,7 @@
     --sources SOURCES     comma-separated subset:
                           decisions,lessons,memories,research,bugs,items,prompts
     --max-chars MAX_CHARS
+    --item ITEM           a task id: what bears on it, and what was left out
   
   '''
 # ---

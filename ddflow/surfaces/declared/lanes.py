@@ -103,7 +103,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended, owners, adopt <lane>, log <lane> or approve <template>",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane> or approve <template>",
                 positional=True,
                 nargs="?",
                 choices=(

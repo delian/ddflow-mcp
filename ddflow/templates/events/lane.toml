@@ -36,3 +36,11 @@ doc = "A control session became a lane's owner, at an epoch: by claiming a lane 
 fields = { "boot_id" = ["str"], "epoch" = ["int"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "prev_epoch" = ["int"], "prev_session" = ["str"], "session" = ["str"], "start" = ["str"], "via" = ["str"] }
 lookup = { "boot_id" = "the kernel boot id of the owner's machine", "host" = "a host name", "lane" = "a lane (agent) id compared with the ledger's", "pidns" = "a pid namespace id", "prev_session" = "the previous owner's harness session id", "session" = "the owner's harness session id", "start" = "the owner process's start time in clock ticks", "via" = "claim, heartbeat or adopt" }
 exempt = "a machine record of an owner: ids, a pid and an epoch, no authored text"
+
+[[kind]]
+name = "lane.resume"
+doc = "A control session's decision about resuming a lane at session start: proposed (listed in RESUME LANES), started (adopted in auto mode) or skipped, with the reason."
+fields = { "class" = ["str"], "epoch" = ["int"], "item" = ["str"], "lane" = ["str"], "mode" = ["str"], "outcome" = ["str"], "reason" = ["str"], "session" = ["str"] }
+text = ["reason"]
+lookup = { "class" = "a word of the closed resume-class vocabulary", "item" = "an item id", "lane" = "a lane (agent) id compared with the ledger's", "mode" = "the [recovery] session_start mode", "outcome" = "proposed, started or skipped", "session" = "the deciding control session's harness session id" }
+exempt = "a machine record of a resume decision: ids, a class word and a reason line built by ddflow, no authored text"

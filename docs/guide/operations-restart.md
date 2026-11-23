@@ -72,6 +72,7 @@ my own unit too" is `ddflow config health.host_units '["claude-rc@*.service", "m
 ## After a restart
 
 1. `ddflow brief` (or `ddflow handoff` for the whole pack) names what is recoverable first.
+   A `RESUME LANES` section lists the lanes a new control session can resume: see `docs/ddflow/resume-lanes.md`.
 2. `ddflow recover` lists orphaned worktrees and expired leases; resume under the SAME agent
    identity (`DDFLOW_AGENT=<lane>`) so the lease and the lane ledger line up.
 3. Detached jobs: `ddflow job list` says `exited ...; parked <time> by SIGTERM; resume: <cmd>` for a

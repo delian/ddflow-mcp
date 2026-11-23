@@ -34,7 +34,7 @@ lists, orphans first:
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.
 `services.lanes.owner.orphans(...)` is the same list as a short Python read, the seam the
-session-start resume builds on.
+session-start resume (`resume-lanes.md`) builds on.
 
 ## Take an orphan
 
