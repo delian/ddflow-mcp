@@ -79,6 +79,14 @@ def changed_lines(tree: Path, base: str) -> int | None:
     return n
 
 
+def _reads_on(cfg) -> bool:
+    """`[gates].unit_tests_reads_index` is on; a config double that predates the knob reads as off."""
+    try:
+        return cfg.gates.unit_tests_reads_index == "on"
+    except AttributeError:
+        return False
+
+
 def limits(cfg) -> dict[str, int | bool]:
     """`select`'s bounds from the project's `[gates]` knobs."""
     return {
@@ -86,8 +94,7 @@ def limits(cfg) -> dict[str, int | bool]:
         "hub_importers": cfg.gates.unit_tests_hub_importers,
         "max_hops": cfg.gates.unit_tests_max_hops,
         "name_max_tests": cfg.gates.unit_tests_name_max_tests,
-        "reads": getattr(cfg.gates, "unit_tests_reads_index", "off")
-        == "on",  # a double without the knob: off
+        "reads": _reads_on(cfg),
     }
 
 
