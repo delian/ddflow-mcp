@@ -84,11 +84,11 @@ def act1_the_operator_speaks(sc, alpha, repo):
     alpha.initialize()
     BETA[0].initialize()
     alpha.tool("ddflow_setup", agents="claude")
-    # Two agents land in turn, so ddflow reconciles the shared event log and holds `complete`
-    # until the tests pass on the reconciled tree; that rule has its own tests, and a
-    # `gate run` cannot name the reconciled commit once the events commit follows the merge
-    # (Bc4493be9c1), so the guard is off for this walk-through (D-demo-reconcile-tests-off).
-    alpha.tool("ddflow_configure", set="lease.reconcile_tests", value="off")
+    # The suite is a command ddflow runs itself (`gate run` measures the tree and the exit
+    # code; a typed-in pass of a command gate is refused). Two agents land in turn, so the
+    # second merge reconciles the shared event log and `complete` asks for that run on the
+    # reconciled tree (D-lease-hold-limit-r2).
+    alpha.tool("ddflow_configure", set="gate.unit_tests.command", value="python3 -m pytest -q")
     session = alpha.jtool("ddflow_session_start", model="claude-opus-5", tool="claude-code")
     sid = session["session"]
     alpha.tool("ddflow_session_prompt", session=sid, text=U1)

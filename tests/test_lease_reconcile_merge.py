@@ -262,3 +262,62 @@ def test_a_missing_base_sha_records_an_unknown_reconcile_fail_closed(repo):
     st = _state(repo)
     assert st.items["T1"].reconciled["unknown"] is True
     assert "src/x.py" in st.items["T1"].reconciled["files"]
+
+
+def _git(repo, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit_file(repo, rel: str, text: str, msg: str) -> str:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _reconciled_then_gate(repo, merge_sha: str, run_sha: str) -> list[str]:
+    """Record a reconcile landing at ``merge_sha`` and a unit_tests pass whose `tree_sha` names
+    ``run_sha``; the blockers that name the reconcile."""
+    EventLog(repo).append(
+        "merge.reconciled", "T1", {"files": ["src/x.py"], "base": merge_sha, "main": merge_sha}
+    )
+    EventLog(repo).append(
+        "gate.passed",
+        "T1",
+        {"gate": "unit_tests", "evidence": {"tree_sha": run_sha[:12] + "+clean"}},
+    )
+    v = CM.verdict(_state(repo), Config.load(repo), "T1", repo=repo, model="claude-sonnet-5-5")
+    return [b for b in v.blockers if "reconciled" in b]
+
+
+def test_a_gate_run_after_the_events_commit_that_follows_the_merge_clears_the_guard(repo):
+    # Bc4493be9c1: merge records main=M, then ddflow commits `events: merge <item>` on top, so
+    # a `gate run` records that LATER commit; it is the reconciled tree plus event shards only.
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    run = _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events: merge T1")
+    assert not _reconciled_then_gate(repo, merge, run)
+
+
+def test_a_gate_run_on_a_descendant_that_changed_source_stays_blocked(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events: merge T1")
+    run = _commit_file(repo, "src/y.py", "y\n", "more work")
+    assert _reconciled_then_gate(repo, merge, run)
+
+
+def test_a_gate_run_on_a_commit_that_does_not_descend_from_the_merge_stays_blocked(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    old = _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events before")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    assert _reconciled_then_gate(repo, merge, old)

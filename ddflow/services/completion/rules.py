@@ -36,6 +36,7 @@ from .. import observed_globs as OG
 from .. import review_exclude as RX
 from ..cadence import phase_overdue
 from ..docsonly import diff_is_docs_only, diff_is_trivial
+from ..gates import evidence as GE
 from ..gates import reviewers as GR
 from ..gates.evidence import tree_being_completed as _tree_being_completed
 from ._changed import changed_paths
@@ -296,7 +297,7 @@ def _coverage_gap_blocker(cfg, gaps) -> str:
     return ""
 
 
-def _reconciled_blocker(cfg: Config, it: Item) -> str:
+def _reconciled_blocker(cfg: Config, it: Item, repo: Path | None = None) -> str:
     """When merge reconciled files another item changed since this one forked, complete is
     refused until the tests pass on the reconciled tree (D-lease-hold-limit-r2); "" when
     nothing is owed, the guard is off, or a pass already sits on the record."""
@@ -308,6 +309,7 @@ def _reconciled_blocker(cfg: Config, it: Item) -> str:
         return ""
     reconciled_at = it.reconciled.get("at") or ""
     reconciled_main = (it.reconciled.get("main") or "")[:12]
+    reconciled_full = str(it.reconciled.get("main") or "")
 
     def names_reconciled_tree(rec) -> bool:
         # A stamp at or after `at` is not proof the run was ON the reconciled tree: a pass
@@ -317,9 +319,20 @@ def _reconciled_blocker(cfg: Config, it: Item) -> str:
         # else (a different commit, or no `tree_sha`) is not proof and the guard stays closed.
         # The note is free text and never evidence of WHERE the run ran (a path name is a
         # substring of other names), so it is not consulted.
+        #
+        # `merge` records the reconcile at the merge commit M and then commits `events: merge
+        # <item>` on top, so a run made after the merge is on that LATER commit (Bc4493be9c1):
+        # a run whose commit descends from M and added only `.ddflow/` state is on the
+        # reconciled tree too.
         ev = rec.evidence or {}
         sha = str(ev.get("tree_sha", "") or "")
-        return bool(sha) and bool(reconciled_main) and sha.startswith(reconciled_main)
+        if not sha or not reconciled_main:
+            return False
+        if sha.startswith(reconciled_main):
+            return True
+        return repo is not None and GE.descends_by_state_only(
+            reconciled_full, GE.head_of(sha), repo
+        )
 
     def passed_on_reconciled_tree(gate: str) -> bool:
         # A pass recorded BEFORE the reconcile is a stale pre-merge run; the guard asks for
@@ -357,10 +370,12 @@ def _reconciled_blocker(cfg: Config, it: Item) -> str:
     )
 
 
-def _push_reconciled_blocker(cfg: Config, it: Item, blockers: list[str]) -> None:
+def _push_reconciled_blocker(
+    cfg: Config, it: Item, blockers: list[str], repo: Path | None = None
+) -> None:
     """Append `_reconciled_blocker`'s answer when it answers (keeps `verdict` under its
     complexity cap: the branch lives here, not in the caller)."""
-    if blocker := _reconciled_blocker(cfg, it):
+    if blocker := _reconciled_blocker(cfg, it, repo):
         blockers.append(blocker)
 
 
@@ -436,7 +451,7 @@ def verdict(
             + ")"
             + "".join(GA.next_step(it, item_id, g) for g in missing if GA.next_step(it, item_id, g))
         )
-    _push_reconciled_blocker(cfg, it, v.blockers)
+    _push_reconciled_blocker(cfg, it, v.blockers, repo)
 
     # ANY item with work beneath it, not only a phase: a task split into sub-tasks is
     # an umbrella too, and completing it while its children are open marks work

@@ -328,6 +328,20 @@ def _is_ancestor(cwd: Path, a: str, b: str) -> bool | None:
     return r.code == 0
 
 
+def descends_by_state_only(ancestor: str, head: str, cwd: Path) -> bool:
+    """Is commit ``head`` the commit ``ancestor`` or a descendant of it that added nothing but
+    `.ddflow/` state (event shards, blobs) since (Bc4493be9c1)? `merge` records the reconcile at
+    the merge commit and then commits `events: merge <item>` on top, so a run made after the
+    merge is on that later commit: the reconciled tree plus the log. Unknown commits, git
+    failing, a commit that does not descend, or any source path changed are all False."""
+    if not ancestor or not head:
+        return False
+    if _is_ancestor(cwd, ancestor, head) is not True:  # a commit is its own ancestor
+        return False
+    changed = W.git(cwd, "diff", "--name-only", "-z", ancestor, head)
+    return changed.ok and not any(f for f in changed.out.split("\0") if f and not is_state(f))
+
+
 def moved_past(started_on: str, recorded: str, cwd: Path) -> bool:
     """Is ``recorded`` (a tree recorded since a run began on ``started_on``) on another
     commit that is NOT an ancestor of the run's own? An amended or rebased commit has no
