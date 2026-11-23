@@ -23,6 +23,7 @@ from ..adapters.lanes import NO_RESULT_DETAIL
 from ..infra import fsio, proc
 from ..infra import git as G
 from . import lane_iolog as IO
+from .ci.suite_scope import NO_EXPAND, systemd_available
 from .engines import limit_detect, render_argv, stream_map
 from .engines.safety import DEFAULT, EngineError
 from .lane_driver import (
@@ -278,8 +279,11 @@ class ProcessHeadless:
     def start(self, spec: LaunchSpec) -> _Run | Result:
         if spec.scope not in ("none", "systemd"):
             return failed(f"unknown scope {spec.scope!r}: none or systemd")
-        if spec.scope == "systemd" and not shutil.which("systemd-run"):
-            return unavailable("scope=systemd needs systemd-run on PATH; not falling back")
+        if spec.scope == "systemd" and not (shutil.which("systemd-run") and systemd_available()):
+            return unavailable(
+                "scope=systemd needs systemd-run (254 or newer, for --expand-environment=no) "
+                "and a user manager; not falling back"
+            )
         private: list[Path] = []
         prep = _prepare(spec, private)
         if isinstance(prep, Result):
@@ -296,7 +300,7 @@ class ProcessHeadless:
                 "--scope",
                 "--quiet",
                 "--collect",
-                "--expand-environment=no",
+                NO_EXPAND,
                 f"--unit={unit}",
                 "--",
                 *argv,
