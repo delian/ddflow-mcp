@@ -34,6 +34,7 @@ KNOWN_UNREAD: dict[str, str] = {
     # one and asserts the template actually changes — a stronger check than the grep.
     "prompts.review_system": "read dynamically via dataclasses.fields in _prompt_overrides",
     "prompts.review_user": "read dynamically via dataclasses.fields in _prompt_overrides",
+    "prompts.review_checklist": "read dynamically via dataclasses.fields in _prompt_overrides",
     "prompts.gate_instruction": "read dynamically via dataclasses.fields in _prompt_overrides",
     "prompts.session_brief_header": "read dynamically via dataclasses.fields in _prompt_overrides",
     "prompts.agent_brief": "read dynamically via dataclasses.fields in overrides_from",

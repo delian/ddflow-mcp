@@ -19,6 +19,7 @@ from ...core import blobref as B
 from ...core import unidiff
 from ...core.digest import content_digest
 from .. import prompts as PR
+from . import checklist as CK
 from .engine import (
     TRUNCATED,
     _chunk_budget,
@@ -385,9 +386,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         # instructions, which a single project-wide template cannot express.
         overrides["review_system"] = rev.system_prompt_path
     try:
-        system = PR.render(
-            PR.resolve("review_system", repo, overrides), extra_rules=rev.extra_rules.strip()
-        )
+        system = CK.system_prompt(repo, overrides, extra_rules=rev.extra_rules)
         user_tmpl = PR.resolve("review_user", repo, overrides)
     except PR.TemplateError as exc:
         res.status, res.reason = ERROR, str(exc)

@@ -31,6 +31,9 @@ class GateDef:
     cwd: str = "worktree"  # worktree | repo
     env: dict[str, str] = field(default_factory=dict)
     prompt: str = ""  # instruction handed to the agent for an agent gate
+    #: The gate's instruction carries the architecture checklist (`review_checklist`, the review
+    #: gates: critic, rubber_duck, standards): data on the definition, not a branch on its id.
+    review_checklist: bool = False
     #: Edits that MUST make this gate fail. Each `{file, old, new}` is applied to the
     #: worktree, the gate is run, and a non-zero exit is required before the file is
     #: restored. A gate with no registered mutation is a gate nobody has shown can go
@@ -161,6 +164,7 @@ DEFAULT_GATES: dict[str, GateDef] = {
     ),
     "rubber_duck": GateDef(
         id="rubber_duck",
+        review_checklist=True,
         title="Rubber-duck review",
         evidence=True,
         reviewer="different_family",
@@ -175,6 +179,7 @@ DEFAULT_GATES: dict[str, GateDef] = {
     ),
     "critic": GateDef(
         id="critic",
+        review_checklist=True,
         title="Cross-family critic",
         evidence=True,
         reviewer="different_family",
@@ -204,6 +209,7 @@ DEFAULT_GATES: dict[str, GateDef] = {
     ),
     "standards": GateDef(
         id="standards",
+        review_checklist=True,
         title="Coding standards",
         evidence=True,
         applies_to="task",
