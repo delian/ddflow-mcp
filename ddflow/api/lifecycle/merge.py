@@ -41,6 +41,7 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
+from .merge_mainred import _main_red_gate, _with_main_bug
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -192,6 +193,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         return O.refused(
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
+    if (held_back := _main_red_gate(repo, cfg, st, item, on_progress)) is not None:
+        return held_back  # DX-main-red-state: main is red and this item does not fix it
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
     source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
@@ -364,7 +367,12 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     say(f"merged {item} into {wt.base} ({sha[:12]}); the merge is done and recorded")
     _say_awaiting(say, item, gates)
     say(_ci_notice(repo, cfg))
-    ci_after = check_after_merge(repo, sha=sha, item=item, agent=agent, since=merge_since)
+    ci_after = _with_main_bug(
+        check_after_merge(repo, sha=sha, item=item, agent=agent, since=merge_since),
+        repo,
+        cfg,
+        agent,
+    )
     say(
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )

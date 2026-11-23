@@ -27,6 +27,7 @@ from ...services import lanerelease as LR
 from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
 from ...services import leases as L
+from ...services import mainwatch as MW
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
@@ -571,6 +572,7 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    text = MW.brief_block(repo, cfg, st) + text
     text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
         "brief",

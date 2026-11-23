@@ -97,6 +97,12 @@ def _yield_lines(r) -> list[str]:
     return ["", "Yield requested:", *(f"  [y] {t}" for t in r["yields"])]
 
 
+def _main_lines(r) -> list[str]:
+    """Main's state (`ddflow main`): one line, the red's detail only when it is red."""
+    rows = r.get("main") or []
+    return ["", *rows] if rows else []
+
+
 def _completed_lines(r) -> list[str]:
     """The newest completions. The count is the whole queue's (`core.progress.totals`),
     never the rows a cut list holds (B6341fe42ca); a bounded list says "last N of TOTAL"."""
@@ -227,6 +233,7 @@ def _status_body(d: dict, r: dict, by_tag_lines: tuple = ()) -> list[str]:
         f"{r['hours']:.1f} agent-hours, {d['commits']} commit(s).",
         "",
         status_tasks_note(r["totals"]),
+        *_main_lines(r),
         "",
         *_queue_lines(r),
         *_recorded_line(r),

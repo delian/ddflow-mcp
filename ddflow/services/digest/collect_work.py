@@ -12,11 +12,12 @@ import re
 from ...core import clock
 from ...core import progress as PR
 from ...core.model import DONE, OPEN, State
+from .. import mainwatch as MW
 from ..gates import outcomes as GO
 from . import entry as N
 
 #: Rounds of the stage that checks main after a merge or on a schedule.
-MAIN_STAGES = ("merge", "schedule")
+MAIN_STAGES = MW.MAIN_STAGES
 _KEY_REASON = re.compile(
     r"\b(api[ _-]?key|credentials?|secret|KIMI_API_KEY|unauthori[sz]ed|(?:invalid|bad|expired|missing) token|token (?:is |was )?(?:invalid|expired|missing)|401|403)\b",
     re.I,
@@ -158,7 +159,32 @@ def collect_credential(st, cfg, now, facts):
     return out
 
 
+def _red_main_entry(st, cfg, now, state):
+    return N.make(
+        st,
+        cfg,
+        now,
+        "red_main",
+        (state.head or "main")[:12],
+        what=f"main is red{' since ' + clock.fmt_minute(state.since) if state.since else ''}",
+        why=N.clip(state.line(), cfg),
+        since=state.since,
+        default="have the fix task go first; nothing else should merge meanwhile",
+        command="ddflow main",
+        agents=[state.owner] if state.owner else [],
+        detail={
+            "new": len(state.new),
+            "bugs": list(state.bugs),
+            "fix_tasks": list(state.fix_tasks),
+        },
+    )
+
+
 def collect_red_main(st, cfg, now, facts):
+    if (
+        facts.main is not None
+    ):  # the full state (suite records, closed bugs), when the caller read it
+        return [_red_main_entry(st, cfg, now, facts.main)] if facts.main.red else []
     streak = []
     for r in reversed(st.ci_results):
         if r.get("stage") not in MAIN_STAGES:
@@ -169,7 +195,7 @@ def collect_red_main(st, cfg, now, facts):
     if not streak:
         return []
     first = streak[-1]
-    failed = N.clip(", ".join(str(c) for c in first.get("checks") or []), cfg)
+    failed = N.clip(", ".join(MW._failed_ids(first)), cfg)
     return [
         N.make(
             st,

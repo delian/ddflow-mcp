@@ -512,8 +512,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=5d85f46dea26 -->
-<details><summary>All 119 commands</summary>
+<!-- ddflow:begin README/commands sha=909e8c0529bf -->
+<details><summary>All 120 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -619,6 +619,7 @@ needs a line written by hand here.
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
 | `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
 | `ddflow lease` | the lease holders and how long each has been quiet (idle ones flagged); the holders of `lanes --coordinator` |
+| `ddflow main` | is main green, red or unknown: the last verified sha, failing tests (known red / new), owner and fix task |
 | `ddflow restart` | soft upgrade: reload this MCP server's code and re-bind its tools, keeping the connection |
 | `ddflow kill` | hard upgrade: end this MCP server's process so your client respawns it fresh |
 | `ddflow paths` | workflow-path variants: directly-follows, top variants, burst overlap, superseded passes, out-of-order |
