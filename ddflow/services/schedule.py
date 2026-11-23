@@ -31,7 +31,12 @@ from ..core import clock
 from ..core import fieldcheck as FC
 from ..core import schedule as CS
 from ..core.model import SCHEDULE_FIELDS, Schedule, State
-from ..core.schedule_fields import AUTHOR_FIELDS, DERIVED_FIELDS, effective_grace_s, effective_misfire
+from ..core.schedule_fields import (
+    AUTHOR_FIELDS,
+    DERIVED_FIELDS,
+    effective_grace_s,
+    effective_misfire,
+)
 from . import schedule_fields as SF
 from .tomldir import load_toml_dir
 
@@ -71,7 +76,9 @@ class Defined:
     def row(self) -> dict[str, Any]:
         d = asdict(self.job)
         d["source"] = self.source
-        d["layer"] = SF.layer_of_source(self.source)  # derived from where it lives, never from an event
+        d["layer"] = SF.layer_of_source(
+            self.source
+        )  # derived from where it lives, never from an event
         d["misfire_effective"] = effective_misfire(self.job)
         d["grace_s_effective"] = effective_grace_s(self.job)
         if self.shadows:
