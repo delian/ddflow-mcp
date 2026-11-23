@@ -535,3 +535,18 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
     until(lambda: not CL.status(sock, 5).status["writer"], "the writer lease to free")
     os.close(user_master)
     os.close(user_tty)
+
+
+def test_the_supervisor_runs_in_a_systemd_scope_of_its_own_when_systemd_can(repo, tmp_path, request):
+    from ddflow.services.ptysup.launch import UNIT
+
+    if not UNIT.systemd_available():
+        pytest.skip("no systemd --user here: the fallback is the plain session the other tests use")
+    cfg = configured(repo)
+    cfg.lanes.job_unit = "required"  # a scope, or a refusal: never an uncontained supervisor
+    work = started(repo, cfg, tmp_path, LINES)
+    request.node.work_dirs.append(work)
+    pid = SP.read_state(work)["supervisor_pid"]
+    mine = Path("/proc/self/cgroup").read_text()
+    theirs = Path(f"/proc/{pid}/cgroup").read_text()
+    assert "ddflow-job-" in theirs and theirs != mine
