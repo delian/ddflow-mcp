@@ -14,7 +14,7 @@ refusal from `unsupported()`, never a half-working supervisor. A Windows pty (Co
   rather than waiting; a closed pty reads b"" (how a pty says the child is gone).
 * `Terminal` is the person's terminal: typed input and screen output, its size, whether it was
   resized, and a raw-mode `interactive()` scope for an attach.
-* `Detach` is the daemon's double fork and its standard streams.
+* `Detach` is the daemon's fork, its standard streams and its stop handlers.
 
 Homes: `ddflow.adapters.pty` (`OsPty`, `OsTerminal`, `OsDetach`); fakes `FakePty`, `FakeTerminal`,
 `FakeDetach` in `ddflow/adapters/fakes/pty.py`.
@@ -32,7 +32,7 @@ import os
 import signal
 import termios
 import tty
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol, runtime_checkable
 
@@ -128,13 +128,17 @@ class Terminal(Protocol):
 @port
 @runtime_checkable
 class Detach(Protocol):
-    """A daemon leaving its launcher. Home: `ddflow.adapters.pty` (`OsDetach`); fake `FakeDetach`."""
+    """A daemon leaving its launcher and hearing a stop request. Home: `ddflow.adapters.pty` (`OsDetach`); fake `FakeDetach`."""
 
     def detach(self) -> bool:
         """Fork once and leave the launcher's session: False in the parent (return at once), True in the child."""
 
     def redirect(self, log_fd: int) -> None:
         """Standard input from /dev/null, standard output and error to ``log_fd``."""
+
+    def handle_stop(self, callback: Callable[[str], None]) -> None:
+        """Call ``callback(why)`` when the process is asked to stop (SIGTERM, SIGINT) and ignore a
+        hangup. The callback runs between two bytecodes of the program: it must only record the request."""
 
 
 # -- the OS adapters ----------------------------------------------------------------------------
@@ -301,6 +305,13 @@ class OsDetach:
         os.dup2(log_fd, 1)
         os.dup2(log_fd, 2)
         os.close(devnull)
+
+    def handle_stop(self, callback: Callable[[str], None]) -> None:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(
+                sig, lambda *_, name=signal.Signals(sig).name: callback(f"{name} to the supervisor")
+            )
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
 # -- compatibility with the module's first form ------------------------------------------------

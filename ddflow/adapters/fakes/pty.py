@@ -232,6 +232,7 @@ class FakeDetach(Detach):
     def __init__(self, *, parent: bool = False) -> None:
         self.parent = parent
         self.calls: list[tuple] = []
+        self.stop: Callable[[str], None] = lambda why: None
 
     def detach(self) -> bool:
         self.calls.append(("detach",))
@@ -239,3 +240,11 @@ class FakeDetach(Detach):
 
     def redirect(self, log_fd: int) -> None:
         self.calls.append(("redirect", log_fd))
+
+    def handle_stop(self, callback: Callable[[str], None]) -> None:
+        self.calls.append(("handle_stop",))
+        self.stop = callback
+
+    def deliver_stop(self, why: str = "SIGTERM to the supervisor") -> None:
+        """A stop request arrives (what a signal would do): the installed callback runs."""
+        self.stop(why)

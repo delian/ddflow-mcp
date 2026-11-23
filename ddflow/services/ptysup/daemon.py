@@ -176,14 +176,7 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
     )
     asked: list[str] = []  # a stop that arrives before the supervisor exists is kept, not lost
     holder: list[Supervisor] = []
-    for sig, why in (
-        (signal.SIGTERM, "SIGTERM to the supervisor"),
-        (signal.SIGINT, "SIGINT to the supervisor"),
-    ):
-        signal.signal(
-            sig, lambda *_, why=why: holder[0].note_stop(why) if holder else asked.append(why)
-        )
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    ports.detach.handle_stop(lambda why: holder[0].note_stop(why) if holder else asked.append(why))
     session = ports.pty.spawn(
         spec.argv,
         cwd=spec.cwd or None,

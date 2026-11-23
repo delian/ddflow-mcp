@@ -159,7 +159,7 @@ class _Calls:
 
 def detach_conformance(d: Detach) -> None:
     """What every Detach has: its two verbs. The real fork is exercised in a child process below."""
-    assert callable(d.detach) and callable(d.redirect)
+    assert callable(d.detach) and callable(d.redirect) and callable(d.handle_stop)
 
 
 CONFORMANCE = {
@@ -263,6 +263,24 @@ def test_detach_forks_the_child_into_a_session_with_its_stdio_on_the_log(tmp_pat
     assert "child True" in log.read_text()
 
 
+def test_handle_stop_runs_the_callback_on_term_and_int_and_ignores_a_hangup():
+    code = (
+        "import os, signal\n"
+        "from ddflow.adapters.pty import OsDetach\n"
+        "seen = []\n"
+        "OsDetach().handle_stop(seen.append)\n"
+        "os.kill(os.getpid(), signal.SIGHUP)\n"
+        "os.kill(os.getpid(), signal.SIGTERM)\n"
+        "os.kill(os.getpid(), signal.SIGINT)\n"
+        "print(seen)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "['SIGTERM to the supervisor', 'SIGINT to the supervisor']"
+
+
 # -- the fakes ------------------------------------------------------------------------------------
 
 
@@ -313,4 +331,8 @@ def test_the_fake_terminal_and_detach_record_what_happens():
     d = FakeDetach()
     assert d.detach() is True
     d.redirect(5)
-    assert d.calls == [("detach",), ("redirect", 5)] and FakeDetach(parent=True).detach() is False
+    seen: list[str] = []
+    d.handle_stop(seen.append)
+    d.deliver_stop("go")
+    assert d.calls == [("detach",), ("redirect", 5), ("handle_stop",)] and seen == ["go"]
+    assert FakeDetach(parent=True).detach() is False
