@@ -33,7 +33,6 @@ from ...core.schedule import conflicts, shared_globs
 from ...infra.store import similar_records
 from .. import lesson_snippet as LS
 from .. import similar as sim
-from ..contextpack import Candidate, pack
 from . import inject as GI
 
 #: The share of the budget guidance may spend before the rest is ranked into what is left.
@@ -43,6 +42,7 @@ NAMED = 8
 #: The kinds this adds beside guidance, in the order they are offered.
 KINDS = ("lesson", "memory", "research")
 FILE, TAG, TEXT = "files", "tags", "text"
+ALSO = "_Also bearing on it (index; `ddflow show <id>` has the whole record):_"
 
 
 @dataclass(frozen=True)
@@ -157,10 +157,17 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     rn.question,
                     rn.claim,
                     *link,
-                    PV.fence("research", rn.id, body, PV.Origin(PV.AGENT)),
+                    PV.fence("research", rn.id, body, _research_origin(rn)),
                 )
             )
     return sorted(out, key=lambda h: (h.rank, KINDS.index(h.kind), h.id))
+
+
+def _research_origin(rn) -> PV.Origin:
+    """A research note is somebody's words: imported if the importer wrote it, else an agent's."""
+    if "imported" in rn.tags:
+        return PV.Origin(PV.IMPORTED, getattr(rn, "by", ""), ", ".join(rn.sources))
+    return PV.Origin(PV.AGENT, getattr(rn, "by", ""))
 
 
 def _left_line(left: Sequence[str]) -> str:
@@ -196,13 +203,15 @@ def retrieve(
     if not inj.applied and not hits:
         return Retrieval()
     block = inj.text.replace(inj.cut + "\n", "") if inj.cut else inj.text
+    if not inj.applied:
+        block = "\n".join([heading, "", f"_{PV.DATA_RULE}_", ""]) + "\n"
     left = [f"{a.record.kind}:{a.record.id}" for a in inj.applied if a.record.id in inj.trimmed]
     kept, cut = _fit(hits, budget, block)
     left += [h.cite for h in cut]
     lines = [h.line() for h in kept]
-    out = [block.rstrip("\n")] if inj.applied else [heading, "", f"_{PV.DATA_RULE}_", ""]
+    out = [block.rstrip("\n")]
     if lines:
-        out += ["", "_Also bearing on it (index; `ddflow show <id>` has the whole record):_", ""]
+        out += ["", ALSO, ""]
         out += lines
     out += ["", _left_line(left), ""]
     return Retrieval(
@@ -214,24 +223,18 @@ def retrieve(
 
 
 def _fit(hits: list[Hit], budget: Budget | None, block: str) -> tuple[list[Hit], list[Hit]]:
-    """The hits that fit what the guidance block leaves of ``budget``, in rank order, and the
-    rest. The first hit is kept whatever it costs when the budget is not already spent."""
+    """The hits that fit what the guidance block and the wrapper lines leave of ``budget``, in
+    rank order, and the rest. Strict: a hit that does not fit is left out however high it ranks
+    (a smaller one behind it may still fit), so the block stays within the budget -- except
+    pinned guidance, which `inject` never trims and which can alone exceed a tiny one."""
     if budget is None or not hits:
         return list(hits), []
-    left = budget.limit - budget.cost(block)
-    if left <= 0:
-        return [], list(hits)
-    cands = [
-        Candidate(
-            h.kind,
-            h.id,
-            {},
-            {"id": h.id, "kind": h.kind, "headline": "", "body": h.line()},
-            h.title,
-            h.snippet,
-        )
-        for h in hits
-    ]
-    got = pack({"retrieved": cands}, Budget(left, budget.unit), dedupe=False)
-    taken = {c.id for c in got.kept.get("retrieved", [])}
-    return [h for h in hits if h.id in taken], [h for h in hits if h.id not in taken]
+    wrapper = budget.cost(ALSO) + budget.cost(_left_line([h.cite for h in hits]))
+    room = budget.limit - budget.cost(block) - wrapper
+    kept: list[Hit] = []
+    for h in hits:
+        cost = budget.cost(h.line() + "\n")
+        if cost <= room:
+            kept.append(h)
+            room -= cost
+    return kept, [h for h in hits if h not in kept]

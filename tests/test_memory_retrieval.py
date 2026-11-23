@@ -78,21 +78,43 @@ def test_the_claim_block_always_says_what_it_left_out(repo):
     assert "left out: nothing" in out, out
 
 
-def test_a_tiny_budget_drops_the_lowest_ranked_and_names_what_it_dropped():
+def test_a_small_budget_drops_the_lowest_ranked_and_names_what_it_dropped():
     from ddflow.core.records import Lesson, State
 
     st = State()
-    for i in range(6):
-        st.lessons[f"L{i}"] = Lesson(
-            id=f"L{i}", title=f"lesson {i}", rule="flush the cache " * 8, globs=["src/zebra/*"]
+    for i in range(12):
+        st.lessons[f"L{i:02d}"] = Lesson(
+            id=f"L{i:02d}", title=f"lesson {i}", rule="flush the cache " * 8, globs=["src/zebra/*"]
         )
-    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], budget=Budget(60, "tokens"))
-    assert 0 < len(got.shown) < 6
+    budget = Budget(300, "tokens")
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], budget=budget)
+    assert 0 < len(got.shown) < 12
     assert got.left_out and set(got.left_out).isdisjoint(got.shown)
     assert "left out: " in got.text and got.left_out[0].split(":")[-1] in got.text
+    assert budget.cost(got.text) <= budget.limit, budget.cost(got.text)  # the wrapper counts too
     # one ranked order: what was left out ranks below everything shown
-    ranked = [f"lesson:L{i}" for i in range(6)]
+    ranked = [f"lesson:L{i:02d}" for i in range(12)]
     assert [c for c in ranked if c in got.shown + got.left_out] == list(got.shown + got.left_out)
+
+
+def test_trimmed_guidance_is_named_once_and_not_shown(repo):
+    log = _project(repo)
+    for i in range(8):
+        log.append(
+            "decision.recorded",
+            f"D{i}",
+            {
+                "title": f"zebra rule {i}",
+                "decision": "rotate by size " * 60,
+                "globs": ["src/zebra/*"],
+            },
+        )
+    st = _state(repo)
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/*"], budget=Budget(400, "tokens"))
+    dropped = [c.split(":")[1] for c in got.left_out if c.startswith("decision:")]
+    assert dropped, got.text
+    assert not any(f"[{d}]" in got.text.split("left out:")[0] for d in dropped), got.text
+    assert got.text.count("left out:") == 1 and "more cut to the budget" not in got.text
 
 
 def test_a_related_lesson_with_no_globs_is_found_by_its_text(repo):
