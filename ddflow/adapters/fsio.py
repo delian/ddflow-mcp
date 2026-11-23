@@ -1,16 +1,14 @@
 """The `Fsio` port and its default adapter: atomic writes, temporary files and locks.
 
-`tempfile` and `fcntl` are imported here and nowhere else once the call sites move in
-(ADP-migrate-homes); the `fsio-home` import contract only lets the sites that still import
-them shrink. Atomic text writes, temporary files and locks are the Fsio family; the doc-region
-`Managed`/`Region` stamping and the JSON/path helpers stay in `ddflow.infra.fsio`, which
-re-exports this module's names.
+`tempfile` and `fcntl` are imported here and nowhere else (the `fsio-home` import contract).
+Atomic text writes, temporary files and locks are the Fsio family; the doc-region `Managed`/
+`Region` stamping and the JSON/path helpers stay in `ddflow.infra.fsio`, which re-exports this
+module's names. The temp scope (which folder is "the temp dir") is `adapters.tempscope`.
 """
 
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import errno
 import fcntl
 import os
@@ -18,16 +16,19 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from . import tempscope as _ts
 from .ports import port
+from .tempscope import prepare_temp, scope_originals, system_temp_root, temp_root, temp_scope  # noqa: F401
+
+_ts.bind(lambda: tempfile.tempdir, lambda v: setattr(tempfile, "tempdir", v), tempfile.gettempdir)
 
 
 class TemporaryDirectory(tempfile.TemporaryDirectory):  # type: ignore[type-arg]
-    """`tempfile.TemporaryDirectory` made in the active temp scope's lane folder: re-exported so
-    the fake (`fakes.fsio`) needs only import this module, not `tempfile`."""
+    """`tempfile.TemporaryDirectory` made in the open temp scope's lane folder (re-exported)."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         prepare_temp()
@@ -74,10 +75,8 @@ def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
     `perm` (less the umask): 0600 where the caller sets the final mode itself. The name is unique per call: a FIXED name is
     shared by concurrent writers, and one renames the other's half-written file into place."""
-    # `perm` is 0600 when the caller sets the final mode itself (private until chmod'd), and
-    # 0666 when it wants what `write_text` gives a new file: 0666 less the umask. Clamping
-    # it to 0600 here would hand every new file owner-only bits (a regression the mode
-    # tests pin); the umask is the user's own choice of how open a new file may be.
+    # `perm`: 0600 when the caller sets the final mode itself (private until chmod'd), else
+    # 0666 less the umask, what `write_text` gives a new file (clamping would regress the mode tests).
     while True:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
@@ -143,9 +142,8 @@ def atomic_write(
     if want is None and not exclusive:
         with contextlib.suppress(FileNotFoundError):
             want = stat.S_IMODE(path.stat().st_mode)
-    # With no mode to keep or set, 0666 less the umask: what `write_text` gives a new file
-    # (`tempfile.mkstemp` makes 0600, and the rename would hand that to the real file).
-    # With one, 0600 until the data is in, so a private file is never briefly readable.
+    # No mode to keep or set: 0666 less the umask, as `write_text` (`mkstemp` makes 0600 and the
+    # rename would hand that over). With one: 0600 until the data is in.
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -263,8 +261,7 @@ def write_in_place(path: Path | str, text: str, *, fsync: bool = False) -> None:
 
 
 def _write_in_place(path: Path, text: str, *, fsync: bool) -> None:
-    """What `path.write_text(text, "utf-8")` does (truncate, write: same inode, owner,
-    links), plus the flush to disk `fsync` asks for."""
+    """`path.write_text(text, "utf-8")` (same inode, owner, links) plus the `fsync` asked for."""
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
         if fsync:
@@ -443,89 +440,6 @@ def file_lock(
 # -- scratch space ----------------------------------------------------------------------
 
 
-@dataclasses.dataclass(frozen=True, eq=False)
-class _TempScope:
-    shared: Path
-    lane: Path
-    make: Callable[[], None]
-    env: Mapping[str, str]
-
-
-#: The open temp scopes, innermost last.
-_SCOPES: list[_TempScope] = []
-#: What the process had before the first scope: ``tempdir`` (what `tempfile` answered, a str or
-#: None) and the original value (or None) of every environment variable a scope has set.
-_BASE: dict[str, Any] = {}
-
-
-def _apply_scopes() -> None:
-    """Make the process match the open scopes: the innermost lane is the temp directory, every
-    open scope's variables are set (the inner one wins), and what no open scope sets is back to what
-    the process had. Recomputed from the list, so scopes may end in any order (two threads)."""
-    wanted: dict[str, str] = {}
-    for sc in _SCOPES:
-        wanted.update(sc.env)
-    if _SCOPES:
-        tempfile.tempdir = str(_SCOPES[-1].lane)
-    elif "tempdir" in _BASE:
-        tempfile.tempdir = _BASE["tempdir"]
-    for k, v in wanted.items():
-        os.environ[k] = v
-    for k, orig in list(_BASE.get("env", {}).items()):
-        if k in wanted:
-            continue
-        if orig is None:
-            os.environ.pop(k, None)
-        else:
-            os.environ[k] = orig
-    if not _SCOPES:
-        _BASE.clear()
-
-
-@contextlib.contextmanager
-def temp_scope(
-    shared: Path,
-    lane: Path,
-    env: Mapping[str, str] | None = None,
-    *,
-    make: Callable[[], None] | None = None,
-) -> Iterator[Path]:
-    """Make ``lane`` the temporary directory of this process for the block (TMP-root): `tempfile`
-    (so every scratch door here and `TemporaryDirectory`), ``temp_root()`` (``shared``, the folder
-    all lanes share) and the environment of every child (``env``, with ``TMPDIR`` among it) follow;
-    all restored afterwards. ``make`` creates the lane folder; it runs when something first asks
-    for a temporary path (`prepare_temp`), never on entry. Scopes nest; two threads whose scopes
-    overlap share the innermost one still open (never the system temp), and ending in any order
-    leaves the process as the remaining scopes want it."""
-    env = dict(env or {})
-    if not _SCOPES:
-        _BASE["tempdir"] = tempfile.tempdir
-        _BASE["system"] = Path(tempfile.gettempdir())
-        _BASE["env"] = {}
-    for k in env:
-        _BASE["env"].setdefault(k, os.environ.get(k))
-    scope = _TempScope(
-        Path(shared),
-        Path(lane),
-        make or (lambda: Path(lane).mkdir(parents=True, exist_ok=True)),
-        env,
-    )
-    _SCOPES.append(scope)
-    _apply_scopes()
-    try:
-        yield Path(lane)
-    finally:
-        _SCOPES.remove(scope)
-        _apply_scopes()
-
-
-def prepare_temp() -> None:
-    """Make the active scope's lane folder if it is not there yet (a no-op without a scope).
-    Everything that is about to use a temporary path, or start a child that will, calls this."""
-    if _SCOPES and not _SCOPES[-1].lane.is_dir():
-        _SCOPES[-1].make()
-
-
 @contextlib.contextmanager
 def scratch_dir(
     prefix: str | None = None, *, ignore_cleanup_errors: bool = False
@@ -561,22 +475,9 @@ def temp_text(text: str, suffix: str = "") -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
-def temp_root() -> Path:
-    """The folder a fixed-name file shared between processes belongs in: the project's shared temp
-    root while a temp scope is open (every lane of the project sees it), else the system temp."""
-    return _SCOPES[-1].shared if _SCOPES else Path(tempfile.gettempdir())
-
-
-def system_temp_root() -> Path:
-    """The system temporary directory, whatever scope is open: the place a restart wipes."""
-    return _BASE["system"] if _SCOPES else Path(tempfile.gettempdir())
-
-
 def unused_dir(prefix: str, under: Path | None = None) -> Path:
-    """A path in ``under`` (the process's temp directory by default: the lane folder inside a
-    temp scope, else the system temp) that is free now: its
-    name was reserved and the directory removed again, for a tool that wants to create
-    it itself (`git worktree add`)."""
+    """A path in ``under`` (default: the process's temp directory) that is free now: its name was
+    reserved and the directory removed again, for a tool that wants to create it itself."""
     prepare_temp()
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=under))
     path.rmdir()

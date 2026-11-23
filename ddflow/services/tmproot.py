@@ -22,7 +22,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -184,26 +183,31 @@ class Usage:
 def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
     """Bytes under ``path`` (symlinks not followed, at most ``max_files`` files counted) and its
     largest immediate subfolders."""
-    total = files = 0
-    per: dict[str, int] = {}
-    truncated = False
     base = Path(path)
     if not base.is_dir():
         return Usage()
-    for dirpath, _dirs, names in os.walk(base, followlinks=False):
-        rel = Path(dirpath).relative_to(base).parts
-        for n in names:
-            if files >= max_files:
-                truncated = True
-                break
-            files += 1
-            try:
-                size = (Path(dirpath) / n).lstat().st_size
-            except OSError:
-                continue
-            total += size
-            if rel:
-                per[rel[0]] = per.get(rel[0], 0) + size
+    total = files = 0
+    per: dict[str, int] = {}
+    truncated = False
+    try:
+        children = sorted(base.iterdir())
+    except OSError:
+        return Usage()
+    for child in children:
+        try:
+            walk = [child] if not child.is_dir() or child.is_symlink() else child.rglob("*")
+            for p in walk:
+                if files >= max_files:
+                    truncated = True
+                    break
+                if p.is_symlink() or not p.is_file():
+                    continue
+                files += 1
+                size = p.lstat().st_size
+                total += size
+                per[child.name] = per.get(child.name, 0) + size
+        except OSError:
+            continue
         if truncated:
             break
     top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])

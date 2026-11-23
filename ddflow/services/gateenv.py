@@ -136,6 +136,20 @@ def doctor_notes(st: Any, cfg: Config) -> list[str]:
     ]
 
 
+#: The variables of the temp scope that decide where a test run makes its temporary files.
+_TEST_TEMP_VARS = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
+
+
+def _caller_temp(env: dict[str, str]) -> None:
+    """Put ``TMPDIR`` and pytest's temp root back to what the process had before its temp scope."""
+    for name, orig in fsio.scope_originals().items():
+        if name in _TEST_TEMP_VARS:
+            if orig is None:
+                env.pop(name, None)
+            else:
+                env[name] = orig
+
+
 def child_env(
     cfg: Config | None = None,
     base: Mapping[str, str] | None = None,
@@ -158,4 +172,7 @@ def child_env(
     scrub = (set(gates.scrub_env) | set(REPO_VARS)) - keep
     if gates.scrub_secret_names == "on":
         scrub |= set(secret_names(env, gates, keep))
-    return _without_active_venv({k: v for k, v in env.items() if k not in scrub})
+    env = {k: v for k, v in env.items() if k not in scrub}
+    if base is None and not (cfg is not None and cfg.tmp.tests_in_project):
+        _caller_temp(env)  # the test command keeps the caller's temp directory (see `[tmp]`)
+    return _without_active_venv(env)

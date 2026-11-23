@@ -42,6 +42,7 @@ def test_the_knobs_are_declared_with_the_safe_defaults():
     t = Config().tmp
     assert t.root == "" and t.allow_system is False
     assert t.max_bytes == 5 * 1024**3 and t.cache_in_project is False
+    assert t.tests_in_project is False
 
 
 # -- resolving the root -------------------------------------------------------------------
@@ -171,14 +172,35 @@ def test_the_caches_move_into_the_project_only_when_asked(tmp_path):
     assert env["XDG_CACHE_HOME"] == str(shared / "cache" / "xdg")
 
 
-def test_a_gate_or_ci_child_inherits_the_scope(tmp_path):
+def test_a_gate_or_ci_test_command_keeps_the_callers_temp_unless_the_knob_says_otherwise(
+    tmp_path, monkeypatch
+):
+    """The test command is project code whose fixtures may assume a temp directory outside any git
+    work tree and home directory: the lane folder is for it only with `[tmp].tests_in_project`."""
     from ddflow.services import gateenv
 
     repo = tmp_path / "proj"
+    monkeypatch.setenv("TMPDIR", "/callers/tmp")
+    monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
+    lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
+        assert os.environ["TMPDIR"] == str(lane)  # ddflow itself and its other children
         env = gateenv.child_env(Config(), ci=True)
-        lane = repo / ".ddflow" / "local" / "tmp" / "me"
-        assert env["TMPDIR"] == str(lane) and lane.is_dir()  # the lane dir exists for the child
+        assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
+        on = Config()
+        on.tmp.tests_in_project = True
+        env = gateenv.child_env(on, ci=True)
+        assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+        assert lane.is_dir()  # made for the child that inherits it
+
+
+def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, monkeypatch):
+    from ddflow.services import gateenv
+
+    monkeypatch.delenv("TMPDIR", raising=False)
+    with TR.active(tmp_path / "proj", _cfg(), "me"):
+        assert "TMPDIR" in os.environ
+        assert "TMPDIR" not in gateenv.child_env(Config(), ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):

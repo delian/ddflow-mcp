@@ -9,9 +9,9 @@ project that cannot load runs the call as before. It never raises.
 from __future__ import annotations
 
 import contextlib
-import os
 from pathlib import Path
 
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..services import tmproot as TR
 
@@ -48,4 +48,4 @@ def scope_for(repo: Path, agent: str = ""):
         cfg = Config.load(repo)
     except _SOFT:  # a project that cannot load runs the call as before
         return contextlib.nullcontext()
-    return _scope(repo, cfg, agent or os.environ.get("DDFLOW_AGENT", ""))
+    return _scope(repo, cfg, agent or ENV.get("DDFLOW_AGENT", "") or "")
