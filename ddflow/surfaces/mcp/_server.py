@@ -14,6 +14,7 @@ from typing import Any
 
 from ddflow.core import agentname as AN
 
+from ...api import tmp_scope
 from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
@@ -39,7 +40,6 @@ from ._core import (
     _identity,
     _meta_agent,
     _progress_token,
-    _tmp_scope,
     _waves_auto,
 )
 from ._handlers import _Handlers
@@ -231,7 +231,7 @@ class Server(_Handlers):
 
     def _tmp(self, agent):
         """The project-local temp folder of this lane for the call (TMP-root)."""
-        return _tmp_scope().scope_for(self.repo, agent)
+        return tmp_scope.scope_for(self.repo, agent)
 
     def _stamped(self, agent):
         """Stamping `wave:N` by default (`[waves].auto_stamp`) after a call that wrote."""

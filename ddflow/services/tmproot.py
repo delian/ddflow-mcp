@@ -20,7 +20,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import re
 from collections.abc import Iterator
@@ -29,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.digest import content_digest
 from ..config import Config
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
@@ -58,7 +58,7 @@ def lane_name(lane: str) -> str:
     if not name:
         return "lane"
     if len(name) > LANE_NAME_MAX:
-        digest = hashlib.sha256(lane.encode()).hexdigest()[:8]
+        digest = content_digest(lane, length=8)
         name = f"{name[: LANE_NAME_MAX - 9]}-{digest}"
     return name
 
@@ -154,7 +154,7 @@ def socket_dir(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> P
     """A SHORT per-lane folder for Unix sockets: ``<root>/s/<hash of the lane>``. The path plus a
     socket name must fit the AF_UNIX limit (`SOCKET_PATH_MAX` bytes); a deep project path does not,
     and then this raises with the length instead of returning a path `bind` would refuse."""
-    short = hashlib.sha256(lane.encode()).hexdigest()[:8]
+    short = content_digest(lane, length=8)
     d = shared_root(repo, cfg) / "s" / short
     need = len(str(d).encode()) + 1 + SOCKET_NAME_ROOM
     if need > SOCKET_PATH_MAX:

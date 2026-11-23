@@ -17,6 +17,8 @@ from ..services import tmproot as TR
 
 #: The lane folder name of a caller that has no identity yet.
 DEFAULT_LANE = "ddflow"
+#: What a config, an identity or a folder that cannot be read raises: the call then runs as before.
+_SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
 
 
 def _scope(repo: Path, cfg: Config, lane: str):
@@ -24,7 +26,7 @@ def _scope(repo: Path, cfg: Config, lane: str):
         if not (Path(repo) / ".ddflow").is_dir() or TR.is_system(repo, cfg):
             return contextlib.nullcontext()
         return TR.active(Path(repo), cfg, lane or DEFAULT_LANE)
-    except (OSError, ValueError, TypeError, AttributeError):
+    except _SOFT:
         return contextlib.nullcontext()
 
 
@@ -33,7 +35,7 @@ def scope_of(ctx):
     try:
         try:
             lane = str(ctx.log.agent_id)
-        except Exception:  # the identity derives lazily and may fail: the lane is then unnamed
+        except _SOFT:  # the identity derives lazily and may fail: the lane is then unnamed
             lane = ""
         return _scope(ctx.repo, ctx.cfg, lane)
     except AttributeError:
@@ -44,6 +46,6 @@ def scope_for(repo: Path, agent: str = ""):
     """The scope for a caller that holds no config yet (the MCP server): ``agent`` names the lane."""
     try:
         cfg = Config.load(repo)
-    except Exception:  # a project that cannot load runs the call as before
+    except _SOFT:  # a project that cannot load runs the call as before
         return contextlib.nullcontext()
     return _scope(repo, cfg, agent or os.environ.get("DDFLOW_AGENT", ""))
