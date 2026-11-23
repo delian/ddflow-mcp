@@ -119,3 +119,17 @@ def test_a_probe_does_not_remember_the_tip_and_a_finished_task_is_never_called_s
         BD.moved(Path("/r"), None, st, "") == ""
         and BD.stale_task(Path("/r"), cfg, st, [], "") == ""
     )
+
+
+def test_a_lease_whose_worktree_is_gone_gives_no_line_and_no_traceback(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from ddflow.api.lifecycle import brief_drift as BD
+
+    item = SimpleNamespace(
+        lease=SimpleNamespace(worktree=str(tmp_path / "gone")), globs=[], removed=False
+    )
+    st = SimpleNamespace(items={"T": item})
+    assert BD.moved(tmp_path, None, st, "T") == ""  # the real notice, a missing directory
+    monkeypatch.setattr(BD.DN, "line", lambda *a, **k: (_ for _ in ()).throw(OSError("boom")))
+    assert BD.moved(tmp_path, None, st, "T") == ""

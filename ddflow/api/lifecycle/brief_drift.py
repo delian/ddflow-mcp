@@ -27,10 +27,13 @@ def moved(repo: Path, cfg: Any, st: Any, item: str, *, dry_run: bool = False) ->
     lease = it.lease if it is not None else None
     if lease is None or not lease.worktree or it.removed:
         return ""
-    return DN.line(
-        repo, W.load_path(repo, lease.worktree), "brief", cfg=cfg, item_globs=list(it.globs),
-        once=not dry_run,
-    )  # fmt: skip
+    try:
+        return DN.line(
+            repo, W.load_path(repo, lease.worktree), "brief", cfg=cfg, item_globs=list(it.globs),
+            once=not dry_run,
+        )  # fmt: skip
+    except _SOFT:
+        return ""
 
 
 def stale_task(repo: Path, cfg: Any, st: Any, events: Any, item: str) -> str:
