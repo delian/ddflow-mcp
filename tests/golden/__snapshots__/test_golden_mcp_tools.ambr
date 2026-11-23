@@ -4,7 +4,7 @@
     'ddflow_brief': '''
       {
        "name": "ddflow_brief",
-       "description": "START HERE every session. Returns a budgeted pack: work recoverable after a crash, the current item, what is ready to start now, why everything else is blocked, and the past lessons ranked as relevant to this task. Use this INSTEAD of reading the project's lesson or rule files: the same information, ranked for the task at hand, at a fraction of the tokens.",
+       "description": "START HERE every session. Returns a budgeted pack: work recoverable after a crash, the current item, what is ready to start now, why everything else is blocked, and the past lessons ranked as relevant to this task. Use this INSTEAD of reading the project's lesson or rule files: same information, ranked for the task, far fewer tokens.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -465,7 +465,7 @@
     'ddflow_help': '''
       {
        "name": "ddflow_help",
-       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it: tool descriptions explain one tool each, the connection instructions describe THIS repository; neither says how to work here. No argument: the work loop, the exit codes, and every capability by purpose. `topic`: workflow, import, gates, parallel, memory, recovery, config. Read-only; a project may override the pages.",
+       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it: neither the tool descriptions (one tool each) nor the connection instructions (THIS repository) say how to work here. No argument: the work loop, the exit codes, and every capability by purpose. Read-only; a project may override the pages.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -485,7 +485,7 @@
     'ddflow_identify': '''
       {
        "name": "ddflow_identify",
-       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review. Pick a short stable name (your role). A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call. Stateless requests: name yourself per call (as_agent or _meta ddflow/agent).",
+       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review; the tree-derived default merges agents in one tree into one (a review would pass independence against itself). Pick a short stable name (your role). Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` on each call. Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -700,7 +700,7 @@
     'ddflow_next': '''
       {
        "name": "ddflow_next",
-       "description": "What may be started RIGHT NOW, and why the rest may not. Independent ready items can run in parallel worktrees. ready=[] is a result, not an error: it never means 'pick something anyway'. With `--phase`, ready upstream blocking-dependencies are included by default (labelled); `--phase-only` restores the in-phase-only slice.",
+       "description": "What may be started RIGHT NOW, and why the rest may not. Independent ready items can run in parallel worktrees. ready=[] is a result, not an error: it never means 'pick something anyway'. With `--phase`, ready upstream blocking-dependencies come too, labelled; `--phase-only` hides them.",
        "inputSchema": {
         "type": "object",
         "properties": {
