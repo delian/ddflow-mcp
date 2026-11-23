@@ -49,10 +49,11 @@ past lessons — replacing this project's lesson and rule files.
 **Claim before you edit.** `ddflow_claim` leases the item in an isolated
 worktree. An unclaimed edit can be destroyed by a parallel agent.
 
-**Pre-file triage.** Before adding a task or bug: check for a duplicate, what is
-planned and prior research; ask the operator only for person-decisions; file in the
-right phase (new if none fits) with `--needs`, or `no-deps`. A bug's phase and
-`--needs` go on its fix task.
+**Pre-file triage.** Before adding a task or bug: check for a duplicate or
+closable overlap, check what is planned, reuse core modules and prior research,
+ask the operator only for person-decisions; then file in the right phase (create
+one if none fits) with `--needs` and `no-deps` when it has no prerequisite. A
+bug's phase and `--needs` go on its fix task.
 
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
 and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `ddflow stop`.
@@ -65,8 +66,7 @@ and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `
 - Prefer a reviewer from another model family; a different model of the same family is accepted (unless pinned to `family`), recorded as tier `model`. The author's own model never counts.
 - A bug is not closed without a regression test that fails against the unfixed code.
 
-**After a restart:** if the brief shows `RESUME LANES`, do what it says (usually ask the
-operator once, then resume lanes under the SAME identity); never touch `PEER_LIVE`.
+**After a restart:** follow `RESUME LANES` if the brief shows it; never touch `PEER_LIVE`.
 
 **Record as you go:** the operator's words verbatim (`ddflow session prompt`), a
 decision when it is settled (`ddflow decision add --globs ...`), a bug before you fix

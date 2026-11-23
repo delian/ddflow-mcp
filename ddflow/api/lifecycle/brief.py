@@ -422,15 +422,6 @@ def _localized(st) -> bool:
     )
 
 
-def _resume_lanes(repo, log, cfg, st, p, recovery, focus, dry_run: bool) -> str:
-    """The RESUME LANES block (RS-session-start-resume) of a control session's brief: none for a
-    brief about an item (named or held), which is a lane's own."""
-    if any(focus):
-        return ""
-    lines = RL.session_start(repo, log, cfg, st, p, recovery=recovery, dry_run=dry_run)
-    return "\n".join(lines) + "\n" if lines else ""
-
-
 @reads_once  # the log is read from disk ONCE for the whole pack (B7d27cdbbcf)
 def brief(
     repo: Path,
@@ -525,7 +516,7 @@ def brief(
     undecided = CHO.brief_block(cfg)
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
-    lanes_text = _resume_lanes(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
+    lanes_text = RL.brief_block(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
     prepended = (
         paused_text
         + lanes_text

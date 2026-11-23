@@ -151,6 +151,15 @@ def session_start(
     return RP.render_lines(got, _dispatch_text())
 
 
+def brief_block(repo, log, cfg, st, plan, recovery, focus, dry_run: bool) -> str:
+    """The RESUME LANES block of a control session's brief ('' for none): none for a brief about an
+    item (``focus``: the item named and the items held), which is a lane's own."""
+    if any(focus):
+        return ""
+    lines = session_start(repo, log, cfg, st, plan, recovery=recovery, dry_run=dry_run)
+    return "\n".join(lines) + "\n" if lines else ""
+
+
 def status_line(repo: Path, log: Any, cfg: Config, st: Any, plan: Any, recovery: Any = None) -> str:
     """The one line `ddflow status` carries ('' for none)."""
     if cfg.recovery.session_start == "off":
