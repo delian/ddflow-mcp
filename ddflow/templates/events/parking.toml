@@ -1,0 +1,24 @@
+# Event kinds owned by parking (core/handlers/parking.py). One [[kind]] per kind.
+
+[[kind]]
+name = "lane.parked"
+doc = "A lane lost its lease with work attached: its worktree and branch are kept and what would restore it is recorded."
+fields = { "branch" = ["str"], "cause" = ["str"], "commits" = ["list"], "dirty" = ["list"], "gates" = ["list"], "holder" = ["str"], "reason" = ["str"], "restore" = ["dict"], "worktree" = ["str"] }
+text = ["reason", "commits"]
+lookup = { "branch" = "a git branch name", "cause" = "a cause word: break, expiry, forced, person", "dirty" = "paths git printed", "gates" = "gate ids", "holder" = "an agent id compared with the lease's holder", "restore" = "a restore condition: a kind word and the item, glob or time it waits on", "worktree" = "a filesystem path" }
+exempt = "a machine record of a parked lane: ids, paths and a condition; the reason and commit subjects are the author's own words and are fenced when shown"
+
+[[kind]]
+name = "lane.resumed"
+doc = "A parked lane's work was taken up again."
+fields = { "by" = ["str"] }
+lookup = { "by" = "an actor id, the audit trail's who" }
+exempt = "a machine record of a resume: who and how"
+
+[[kind]]
+name = "lane.discarded"
+doc = "A person gave up a parked lane's work; the record says why."
+fields = { "by" = ["str"], "reason" = ["str"] }
+text = ["reason"]
+lookup = { "by" = "an actor id, the audit trail's who" }
+exempt = "a person's discard of parked work: the reason is shown fenced, never compared"

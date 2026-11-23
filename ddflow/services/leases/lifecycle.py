@@ -18,6 +18,7 @@ from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
 from .. import leases as _leases
+from .. import parking as PK
 from .. import waiting as WG
 from ..leaseclock import foreign
 from ..logcoalesce import quiet_renewal, renew_window
@@ -36,6 +37,7 @@ def _transition(
     payload: Callable[[Lease], dict[str, Any]],
     refuse: Callable[[State, Item], bool] | None = None,
     quiet: Callable[[Lease], bool] | None = None,
+    then: Callable[[State, Item, Lease], None] | None = None,
 ) -> bool:
     """Append one lease-lifecycle event, under the lock, if the lease is in a fit state.
 
@@ -61,8 +63,35 @@ def _transition(
             return False
         if quiet is not None and quiet(it.lease):
             return True  # held and renewed, but not worth an event (`logcoalesce`)
-        log.append(kind, item_id, payload(it.lease))
+        lease = it.lease
+        log.append(kind, item_id, payload(lease))
+        if then is not None:
+            then(state, it, lease)  # still under the lock: the park lands with the end
         return True
+
+
+def _park(
+    log: EventLog,
+    it: Item,
+    lease: Lease,
+    cause: str,
+    reason: str,
+    restore: PK.Restore | None = None,
+    tree: dict[str, Any] | None = None,
+) -> None:
+    """Park the lane whose lease just ended with work attached (DX-park-record): it is restored
+    when its files are free. Off with `[lanes].park = false`."""
+    cfg = Config.load(log.root)
+    if PK.enabled(cfg):
+        PK.park_lease(
+            log,
+            it,
+            lease,
+            cause=cause,
+            reason=reason or f"lease {cause}",
+            restore=restore or PK.Restore(PK.GLOB, ""),
+            tree=tree,
+        )
 
 
 def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
@@ -355,6 +384,7 @@ def release(
             owner.update(holder=lease.holder)
             or _released(lease.holder, lease.event, by, note, forced=forced)
         ),
+        then=(lambda _st, it, lease: _park(log, it, lease, "forced", note)) if forced else None,
     )
     if done:
         _remote_drop(log, item_id, owner["holder"])
@@ -457,7 +487,15 @@ def foreign_guard(
     return "", f"forced over {who}: {reason.strip()}"
 
 
-def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
+def expire(
+    log: EventLog,
+    item_id: str,
+    reason: str = "",
+    *,
+    cause: str = "expiry",
+    restore: PK.Restore | None = None,
+    tree: dict[str, Any] | None = None,
+) -> bool:
     """Record that a lease has expired. Idempotent: a lease whose expiry is already
     recorded gets no second event and the call returns False (WF-lease-expired-once).
     The check is made under the lock, on the state the append is decided on, so two
@@ -466,6 +504,8 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
     Carries the worktree forward, because expiry is exactly when someone needs to know
     where the crashed agent's uncommitted work is.
     """
+    if restore is not None:
+        restore.checked()  # refuse a bad condition BEFORE the lease ends: no half park
     owner: dict[str, str] = {}
     done = _transition(
         log,
@@ -483,6 +523,7 @@ def expire(log: EventLog, item_id: str, reason: str = "") -> bool:
                 "worktree": lease.worktree,
             }
         ),
+        then=lambda _st, it, lease: _park(log, it, lease, cause, reason, restore, tree),
     )
     if done:
         _remote_drop(log, item_id, owner["holder"])

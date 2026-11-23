@@ -28,12 +28,15 @@ from ._base import _load
 from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
 from .lanes_log import NO_ARGS, lanes_log
+from .lanes_parking import VIEWS as PARK_VIEWS
+from .lanes_parking import outcome as park_outcome
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
+    *PARK_VIEWS,
     "log",
     "directive",
     "ended",
@@ -195,13 +198,17 @@ def lanes(
     show_all: bool = False,
     directive: Mapping[str, str] = _NO_DIRECTIVE,
     iolog: Mapping[str, object] = NO_ARGS,
+    reason: str = "",
+    restore: str = "",
 ) -> O.Outcome:
     """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
 
     ``show_all`` lists the ghost lanes too and lifts the row cap (the ledger views only).
     ``directive`` (view ``directive``, the one write besides ``approve``): text, text_file,
     item, agent_id and brief of the launch directive to record for ``lane``. ``iolog`` (view ``log``):
-    tail, since, kind, grep, max_tokens and check of the lane's io log read (RS-lane-io-log)."""
+    tail, since, kind, grep, max_tokens and check of the lane's io log read (RS-lane-io-log).
+    ``reason`` and ``restore`` (views ``park``, ``discard``): why, and what restores a parked lane
+    (DX-park-record)."""
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
@@ -238,7 +245,13 @@ def lanes(
         "owners": {},
         "owner": {},
         "log": {},
+        "parked": [],
     }
+    parked = park_outcome(
+        Path(repo), view, lane, (reason, restore), data, (log, cfg, st, at, agent)
+    )
+    if parked is not None:
+        return parked
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)
     if view == "resume" and not lane:  # RS-session-start-resume: no lane = the RESUME LANES plan

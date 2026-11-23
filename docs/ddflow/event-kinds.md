@@ -89,3 +89,12 @@ control session's decision about resuming a lane at session start. Payload: `lan
 Read by the per-lane hourly cap (`[dispatch] resume_per_lane_h`) and the plan. See `resume-lanes.md`.
 
 One kind with an `outcome` field stands for the three events of the design (`resume.proposed`, `resume.started`, `resume.skipped`): filter on `outcome`.
+
+## Parked lanes
+
+`lane.parked`, `lane.resumed` and `lane.discarded` (`templates/events/parking.toml`, fold in
+`core/handlers/parking.py`, writers `services/parking.py` from the lease-end sites in
+`services/leases/claim.py` and `lifecycle.py`): a lane that lost its lease with work attached, the claim
+that took it back, and a person giving it up. `lane.parked` carries `holder`, `branch`, `worktree`,
+`reason`, `cause` (`break`, `expiry`, `forced`, `person`), `restore` (`kind`, `target`, `at`), `gates`,
+`commits` and `dirty` (each capped, the rest a count). See `parking.md`.
