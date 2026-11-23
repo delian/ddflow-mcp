@@ -24,7 +24,7 @@ class LeaseConfig:
     )
     renew_long_commands: bool = knob(
         True,
-        doc="A long command (`gate run`, `review`, `ci run`, `pins regenerate`) renews the caller's own lease every heartbeat_s while it runs, on the thread running it, so a 20-minute run does not lapse a 30-minute lease. The renewal is liveness only: it is lease bookkeeping and never counts as progress, so an idle holder still reads as idle to progress-based breaking (D-lease-hold-limit). Off: nothing renews during a command and the agent heartbeats itself.",
+        doc="A long command (`gate run`, `review`, `ci run`, `pins regenerate`, and `merge` at its entry and just before the landing) renews the caller's own lease every heartbeat_s while it runs, on the thread running it, so a 20-minute run does not lapse a 30-minute lease. The renewal is liveness only: it is lease bookkeeping and never counts as progress, so an idle holder still reads as idle to progress-based breaking (D-lease-hold-limit). Off: nothing renews during a command and the agent heartbeats itself. On, no heartbeat loop is needed: a `ddflow heartbeat` for a finished or released item succeeds and renews nothing, and `ddflow doctor` lists the heartbeat processes whose item is finished.",
     )
     renew_log_min_s: int = knob(
         120,
