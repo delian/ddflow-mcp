@@ -174,14 +174,14 @@ def act3_subtasks_and_a_bug(sc, alpha, beta, repo, wt_root):
         ("rubber_duck", {"evidence": "refutation attempt", "model": "qwen3-coder"}),
         ("critic", {"evidence": "agrees", "model": "gemini-2.5-pro"}),
         ("standards", {"outcome": "unavailable", "reason": "roborev absent"}),
-        (
-            "unit_tests",
-            {"evidence": out[-300:], "command": "python -m pytest -q", "exit_code": "0"},
-        ),
+        ("unit_tests", "run"),
         ("bug_hunt", {"evidence": "found B1: empty entry balanced vacuously"}),
         ("dedupe", {"evidence": "validate() is the only balance check"}),
         ("merge", {}),
     ):
+        if kw == "run":  # a command gate: ddflow runs it, in the item's worktree
+            alpha.tool("ddflow_gate_run", id="P1.T3.b", gate=gate)
+            continue
         alpha.tool(
             "ddflow_gate_record",
             id="P1.T3.b",
