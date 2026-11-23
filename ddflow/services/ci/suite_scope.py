@@ -39,6 +39,10 @@ from ...config_sections.ci import CI_SUITE_SCOPES
 
 #: The systemd-run executable a scope goes through.
 SYSTEMD_RUN = "systemd-run"
+#: Keep systemd-run from expanding `${VAR}` in the command's words: the shell's own text is not
+#: systemd's (bug B76bbce9703; v256 turned the expansion on by default for a scope). Needs
+#: systemd >= 254; the probe below carries it, so an older manager reads as unavailable.
+NO_EXPAND = "--expand-environment=no"
 #: The RuntimeMax property name: a wall-clock cap the whole scope must obey.
 RUNTIME_MAX = "RuntimeMaxSec"
 #: Every ci suite scope's name starts so; `systemctl --user list-units 'ddflow-ci-*'` finds them.
@@ -97,6 +101,7 @@ def systemd_available() -> bool:
             "--scope",
             "--quiet",
             "--collect",
+            NO_EXPAND,
             f"--unit={probe_unit}",
             f"--property={RUNTIME_MAX}=infinity",
             "--",

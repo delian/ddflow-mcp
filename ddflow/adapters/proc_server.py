@@ -369,6 +369,13 @@ def _shell_group(
         raise
 
 
+#: systemd-run expands `${VAR}` in the command words itself (a scope: systemd-run, not the
+#: service manager) and, from v256, by default; the operator's line is for `sh`, so `${X-d}` in
+#: it ended as "Invalid environment variable name evaluates to an empty string" (bug
+#: B76bbce9703). The flag exists since v254. Same text as `ci.suite_scope.NO_EXPAND`.
+NO_EXPAND = "--expand-environment=no"
+
+
 def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
     """The shell line of one run. With ``scope`` (a transient systemd USER scope's unit name)
     it is a `systemd-run --user --scope` line with a hard `RuntimeMaxSec` wall-clock cap and
@@ -384,6 +391,7 @@ def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
                 "--scope",
                 "--quiet",
                 "--collect",
+                NO_EXPAND,
                 f"--unit={scope}",
                 f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
                 "--property=KillMode=control-group",

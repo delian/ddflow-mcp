@@ -13,6 +13,10 @@ edits no shared file (ADP-modular-registry).
   its family module `ddflow/adapters/<family>.py`, beside its default adapter once the home has
   moved in (ADP-migrate-homes).
   `ddflow/adapters/ports.py` is only the shared base: the marker and the discovery helpers.
+  `@port` records the class in a registry OUTSIDE it and sets no attribute on it: Python 3.11
+  counts every name in a Protocol's namespace as a protocol member, so an attribute made
+  `isinstance(adapter, Port)` False there and `issubclass` raise (bug B76bbce9703;
+  `tests/test_ports_contract.py::test_marking_a_port_adds_no_member_to_the_protocol`).
 - **The default adapter** is the ONE implementation, in that module once the family's home
   has moved in (ADP-migrate-homes; until then the family page names where it is). A second implementation
   of a single-adapter family is a bug. A family with several adapters holds them in a

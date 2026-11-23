@@ -39,6 +39,29 @@ def _family(cls: type) -> str:
     return cls.__module__.rsplit(".", 1)[1]
 
 
+def test_marking_a_port_adds_no_member_to_the_protocol():
+    """`@port` must leave the class namespace alone. Python 3.11 counts every name in a
+    Protocol's `__dict__` (bar a short exclusion list) as a protocol member, so a marker
+    attribute made `isinstance(adapter, Port)` False and `issubclass` raise there (the
+    GitHub job on the lowest supported interpreter, bug B76bbce9703); 3.12+ ignores it,
+    so the same check on the dict is what catches it on every interpreter."""
+    from typing import Protocol, runtime_checkable
+
+    @runtime_checkable
+    class Probe(Protocol):
+        def ping(self) -> int: ...
+
+    class Impl:
+        def ping(self) -> int:
+            return 1
+
+    before = set(vars(Probe))
+    assert P.port(Probe) is Probe
+    assert set(vars(Probe)) == before, "marking a port changed the class namespace"
+    assert isinstance(Impl(), Probe)
+    assert Probe in P.marked()
+
+
 def test_the_ports_are_found_by_scanning_not_listed():
     found = _ports()
     assert found, "discovery found no port"

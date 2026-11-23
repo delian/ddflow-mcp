@@ -284,6 +284,7 @@ class _Ticket:
     ) -> None:
         queue.mkdir(parents=True, exist_ok=True)
         self.note = note
+        self._retaken = False
         key = _key(holder)
         self.path = queue / f"{time.time_ns():020d}-{key}.ticket"
         if (parked := _parked_for(queue, key, grace_s)) is not None:
@@ -296,6 +297,7 @@ class _Ticket:
                 pass
             else:
                 self.path = taken
+                self._retaken = True  # its note was written by the earlier try
                 _beat(taken)  # young: counted live until its owner has locked it
         self.name = self.path.name
         self.park = False
@@ -304,9 +306,23 @@ class _Ticket:
     def __enter__(self) -> _Ticket:
         # A scan that finds an unlocked ticket may hold its lock for an instant (hence LOCK_S);
         # one younger than NEW_S is not removed, so a new owner is never lost in between.
-        self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
-        if self.note is not None:
-            SQ.write_note(self.path, *self.note)
+        if self.note is None or self._retaken:
+            self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
+        else:
+            # The note is written BEFORE the ticket has its public name: a scan that globs
+            # `*.ticket` the instant the file exists would read an empty note and take a waiter
+            # with a class for one without (B-suite-ticket-note-race). The flock follows the
+            # inode through the rename.
+            pending = self.path.with_name(f".{self.path.name}.new")
+            try:
+                self._lock.enter_context(fsio.file_lock(pending, LOCK_S))
+                SQ.write_note(pending, *self.note)
+                pending.rename(self.path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    pending.unlink()
+                self._lock.close()
+                raise
         _beat(self.path)
         return self
 
