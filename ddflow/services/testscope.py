@@ -86,7 +86,8 @@ def limits(cfg) -> dict[str, int | bool]:
         "hub_importers": cfg.gates.unit_tests_hub_importers,
         "max_hops": cfg.gates.unit_tests_max_hops,
         "name_max_tests": cfg.gates.unit_tests_name_max_tests,
-        "reads": cfg.gates.unit_tests_reads_index == "on",
+        "reads": getattr(cfg.gates, "unit_tests_reads_index", "off")
+        == "on",  # a double without the knob: off
     }
 
 
