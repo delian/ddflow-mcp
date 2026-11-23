@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "recovery.window_s"
 new = '3600'
-why = "How long a resume decision is remembered: identical lane.resume events are not rewritten inside it, the per-lane resume cap counts inside it, and an adopted lane stays in RESUME LANES for it."
+why = "How long a resume decision is remembered: identical lane.resume events are not rewritten inside it, the per-lane resume cap counts inside it."
 impact = "additive"

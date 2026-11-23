@@ -1926,8 +1926,9 @@
   
   positional arguments:
     {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}
-                          state (default), brief <lane>, advise, lead, fleet, resume <lane>, ended,
-                          owners, adopt <lane>, log <lane> or approve <template>
+                          state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
+                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane> or
+                          approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   

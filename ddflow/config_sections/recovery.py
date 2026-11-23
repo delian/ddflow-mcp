@@ -37,6 +37,6 @@ class RecoveryConfig:
     )
     window_s: int = knob(
         3600,
-        doc="Seconds (default 3600, one hour) a resume decision is remembered: an identical `lane.resume` event inside it is not written again, `dispatch.resume_per_lane_h` counts a lane's resumes inside it, and a lane `auto` adopted stays in RESUME LANES for that long until its lease shows a sign of life.",
+        doc="Seconds (default 3600, one hour) a resume decision is remembered: an identical `lane.resume` event inside it is not written again, `dispatch.resume_per_lane_h` counts a lane's resumes inside it.",
         check=int_at_least(1),
     )

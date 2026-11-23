@@ -1360,6 +1360,16 @@
       dispatch.nudge_max_items = 5   [default]
           Most item ids the hint names (default 5); the rest are counted as `(+N
           more)`. The hint also never names more ids than there are free slots.
+      dispatch.actions_max = 8   [default]
+          Most actions one control-session pass takes unattended (default 8): the cap
+          `[recovery] session_start = auto` applies to the lanes it adopts at a
+          session start, and the one a later dispatch tick shares (D-autodrive-
+          answers). 0 takes none.
+      dispatch.resume_per_lane_h = 2   [default]
+          Most times one lane is resumed unattended per hour (default 2): `[recovery]
+          session_start = auto` counts the lane's `lane.resume` started events inside
+          `[recovery] window_s` (one hour by default) and skips the lane, with the
+          reason recorded, past this many. 0 resumes none unattended.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -4705,6 +4715,41 @@
           wrong, never what it was: a long one is usually the old text pasted in.
       records.correct_max_fields = 8   [default]
           Most fields one `ddflow correct` may replace in one event.
+      recovery.session_start = 'propose'   [default]
+          What a new control session does about lanes it could resume (their owner
+          session is dead, the machine restarted, a lease is about to lapse, or
+          finished work waits to be merged): 'propose' (default) prints a RESUME LANES
+          section in `ddflow brief`, the SessionStart hook and `ddflow status`, and
+          the managed instruction block tells the agent to ask the operator once
+          (resume all, pick, or leave) and then run the printed rows; 'auto' also
+          adopts each takeable lane (`ddflow lanes adopt`: a fenced compare-and-swap,
+          nothing is signalled) within `dispatch.resume_per_lane_h` and
+          `dispatch.actions_max`, records a `lane.resume` event for every row and
+          prints the launch text; merges, approvals and anything outward still ask,
+          and a lane whose owner is alive in another control session is never taken;
+          'off' prints nothing. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'propose', the strictest (a
+          new session asks before it resumes anything); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      recovery.max_rows = 6   [default]
+          Most lanes the RESUME LANES section lists (default 6); the rest are counted
+          with the command that lists them all (`ddflow lanes resume`). A row is two
+          or three short lines, so the section stays small at session start.
+      recovery.directive_chars = 160   [default]
+          Longest excerpt of a lane's recorded or transcript directive shown in a
+          RESUME LANES row (default 160 characters); the whole directive is `ddflow
+          lanes brief <lane>` and `ddflow handoff` RESUME.
+      recovery.ask_lanes = 3   [default]
+          When the machine restarted and MORE than this many lanes are affected,
+          `auto` asks the operator once instead of adopting them unattended (default
+          3). 0 asks after every restart; a very large number never asks.
+      recovery.window_s = 3600   [default]
+          Seconds (default 3600, one hour) a resume decision is remembered: an
+          identical `lane.resume` event inside it is not written again,
+          `dispatch.resume_per_lane_h` counts a lane's resumes inside it, and a lane
+          `auto` adopted stays in RESUME LANES for that long until its lease shows a
+          sign of life.
       regen.conflict_class = 'report'   [default]
           What a merge conflict in a file owned by a pin recipe is, when no
           `recipe_classes` entry names the recipe. 'report' (default): ddflow names
