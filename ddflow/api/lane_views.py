@@ -29,6 +29,7 @@ from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
 from .lanes_log import NO_ARGS, lanes_log
 from .lifecycle.planning import plan_for
+from .resume_lanes import resume_plan
 from .reporting.waitcycles import wait_moves, wait_report
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
@@ -240,6 +241,8 @@ def lanes(
     }
     if view in ("coordinator", "lease"):
         return _coordinator(data, ledger, st, cfg, at, offer, lane, view)
+    if view == "resume" and not lane:  # RS-session-start-resume: no lane = the RESUME LANES plan
+        return resume_plan(Path(repo), data, log, cfg, st, offer)
     if view in ("fleet", "resume"):
         return fleet_view(
             data, view=view, lane=lane, events=events, st=st, cfg=cfg, now=at, plan=offer
