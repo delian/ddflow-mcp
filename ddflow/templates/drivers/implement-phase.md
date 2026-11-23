@@ -306,8 +306,8 @@ still needs it. It lasts `[restart] window_s` and names at most `[restart] lanes
 `.ddflow/local/restart.json` keeps the previous and the current boot id (the boot marker alone holds
 only the current one). Advice only: it starts and stops nothing.
 
-**Resume the lanes a restart left** (RS-session-start-resume). `ddflow brief`, the SessionStart hook and
-`ddflow status` list the lanes a new control session can resume as `RESUME LANES`: one row per lane
+**Resume the lanes a restart left** (RS-session-start-resume). `ddflow brief` and the SessionStart hook
+list the lanes a new control session can resume as `RESUME LANES` (`ddflow status` carries one count line): one row per lane
 with its class (`RESTARTED_BOOT`, `DEAD_OWNER_ORPHAN`, `LEASE_EXPIRING`, `FINISHED_UNMERGED`,
 `DIRTY_TREE`; `PEER_LIVE` is another control session's, read-only), why, the owner epoch, the exact
 `ddflow lanes adopt <lane> --epoch N`, the resume command under the same identity and its recorded
