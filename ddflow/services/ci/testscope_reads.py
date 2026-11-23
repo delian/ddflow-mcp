@@ -39,7 +39,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_FORMAT = 1
+_CACHE_LAYOUT = 1
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -405,7 +405,7 @@ def _load(cache: Path | None) -> dict[str, list[list[list[str]]]]:
         raw = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if not isinstance(raw, dict) or raw.get("version") != _CACHE_FORMAT:
+    if not isinstance(raw, dict) or raw.get("version") != _CACHE_LAYOUT:
         return {}
     entries = raw.get("entries")
     return entries if isinstance(entries, dict) else {}
@@ -429,7 +429,7 @@ def build(tree: Path, tests: Iterable[str], *, cache: Path | None = None) -> dic
     if cache is not None and fresh != held:
         try:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(cache, json.dumps({"version": _CACHE_FORMAT, "entries": fresh}))
+            atomic_write(cache, json.dumps({"version": _CACHE_LAYOUT, "entries": fresh}))
         except OSError:
             pass  # a cache that cannot be written costs one parse next time
     return out
