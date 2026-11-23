@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.park"
+new = "true"
+why = "Park instead of drop: a lane whose lease ends with work attached records lane.parked and is restored when its restore condition clears."
+effect = "a lease that ends with a worktree behind it now also records a park; nothing is deleted."
+impact = "additive"

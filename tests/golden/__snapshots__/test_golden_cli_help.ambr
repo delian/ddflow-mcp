@@ -1646,8 +1646,8 @@
   positional arguments:
     topic       one of: cli, completion, config, constellation, customise, export, gates, hooks,
                 import, lane-io-log, lane-owner, lanes, manual, mcp, memory, metrics, onboard,
-                parallel, recovery, roadmap_review, tasks, tokens, update, upgrade, verify, viewers,
-                workflow. Omit for the overview.
+                parallel, parking, recovery, roadmap_review, tasks, tokens, update, upgrade, verify,
+                viewers, workflow. Omit for the overview.
   
   options:
     -h, --help  show this help message and exit
@@ -1922,13 +1922,13 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}] [lane]
+  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
-                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane> or
-                          approve <template>
+                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>,
+                          parked, park <item>, discard <item> or approve <template>
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -1956,6 +1956,9 @@
                           with log: most tokens to render ([lane_io] max_tokens)
     --check               with log: walk the whole hash chain and the anchors in the event log, and
                           say what breaks
+    --reason REASON       with park or discard: why (recorded; a discard needs one)
+    --restore RESTORE     with park: what restores it: operator (default), free, item:ID, glob:GLOB
+                          or time:ISO
     --watch               redraw when the log changes or every [lanes] watch_interval_s
   
   '''

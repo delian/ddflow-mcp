@@ -209,3 +209,18 @@ class LanesConfig:
         doc="Most chains `ddflow next --json` and `ddflow dispatch --json` return under `chains`, the earliest first (a chain's `after` edges only name earlier chains, so the cut list stays consistent); `chains_total` says how many there are. 0 returns every chain.",
         check=_whole,
     )
+    park: bool = knob(
+        True,
+        doc="Park instead of drop (DX-park-record): a lane whose lease ends with a worktree behind it (a break for a waiter, an expiry, a forced release, `lanes park`) records `lane.parked` with the reason and what restores it, and keeps its work. false records nothing: the lease still keeps the worktree, but nothing says when to restore it.",
+    )
+    auto_resume: str = knob(
+        "advise",
+        doc="What happens when a parked lane's restore condition is met: 'advise' (default) lists it RESUME-READY, first in `ddflow lanes parked`, with its derived brief, for the master session to hand to a lane; 'off' only lists it. Launching a lane from the worktree belongs to the dispatcher (DX-dispatch-supervise), which adds 'act'.",
+        choices=("off", "advise"),
+        strictest=("off", "parked lanes are only listed, never advised for resume"),
+    )
+    park_report_s: int = knob(
+        86400,
+        doc="A parked lane still open after this many seconds is reported to the operator (`ddflow lanes parked` flags it OVERDUE) instead of silently waiting. 0 never reports.",
+        check=_whole,
+    )

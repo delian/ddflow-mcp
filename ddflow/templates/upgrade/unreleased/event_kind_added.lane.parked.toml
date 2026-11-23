@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "lane.parked"
+why = "a lane lost its lease with work attached and was parked with a restore condition."
+impact = "additive"
