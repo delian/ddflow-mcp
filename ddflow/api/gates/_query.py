@@ -136,6 +136,11 @@ def _resolve(repo: Path, item: str, gate: str, agent: str, timeout_s: int | None
     return log, cfg, st, it, gdef, known
 
 
+def _checklist_of(repo: Path, cfg, gd) -> str:
+    """The architecture checklist a review gate's instruction carries ('' for any other gate)."""
+    return CK.text(repo, P.overrides_from(cfg)) if gd.review_checklist else ""
+
+
 def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     """What has run, what is next, and the INSTRUCTION for the next gate.
 
@@ -189,7 +194,7 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
                     P.resolve("gate_instruction", repo, P.overrides_from(cfg)),
                     gate=gd,
                     item=item,
-                    checklist=CK.text(repo, P.overrides_from(cfg)) if gd.review_checklist else "",
+                    checklist=_checklist_of(repo, cfg, gd),
                 )
             )
         except P.TemplateError as exc:
