@@ -359,7 +359,8 @@ ddflow export <doc> [filters]   print one (--since --phase --status --limit --ma
 ddflow export <doc> --diff|--check|--update|--out P   compare or write (--force, --yes)
 ddflow export --all --check     act on the selected documents ([export].documents)
 ddflow cadence [--ran NAME]     which periodic passes are due  (2 = none)
-ddflow schedule list|show|search|due   recurring jobs (alias `jobs`; `due` = the passes due now, 2 = none)
+ddflow schedule list|show|search   recurring jobs (alias `jobs`)
+ddflow schedule due [--all] [--now ISO]   what is due now, judged per job (2 = nothing due; --all adds why the rest is not)
 ddflow schedule trigger list|show|evaluate [--dry-run]   event triggers: evaluate files their items
 ddflow config --explain         every knob, its value, its source and its docs
 ddflow config --append-toml ..  add config without a shell editor (validated first; --local: not committed)
@@ -371,6 +372,17 @@ ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ..
 ddflow reviewers approve [name] a PERSON approves a tool-written reviewer  (no MCP tool)
 ddflow mcp                      run the MCP stdio server
 ```
+
+`ddflow schedule due` judges every defined job (the `[cadence]` passes are jobs too) at one
+instant: `every_days`, `every_tasks` and `every_phases` today, through a seam the time grammar
+plugs into. A job is **due** when its period elapsed (or its count was reached) since its last
+run; a job that never ran is due. **Needs** is Makefile semantics: due only once each upstream
+job's latest run succeeded since this job's last. **Missed**: `once` runs the newest missed
+occurrence, `skip` drops it when it is later than a tenth of the period (or the jitter), and
+either way many missed occurrences are ONE run, never a catch-up. **Jitter** (minutes) spreads
+jobs due together by a deterministic offset. The **run key** is the job plus the scheduled
+instant (`j@2026-12-01T09:00:00.000000Z`) or the count milestone (`j#15`): a run recorded under it
+makes that occurrence done. Nothing here reads a clock: `--now` names the instant.
 
 Every one of these is reachable over MCP, and a test enforces it. One tool goes the
 other way and has **no CLI equivalent**, because it has nothing to mean there:
