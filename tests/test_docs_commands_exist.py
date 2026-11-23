@@ -45,8 +45,8 @@ def _files() -> list[Path]:
 def _lines(text: str) -> list[str]:
     lines = []
     for block in FENCE.findall(text):
-        for line in block.splitlines():
-            line = re.sub(r"^\s*(\$\s*)?", "", line)
+        for raw in block.splitlines():
+            line = re.sub(r"^\s*(\$\s*)?", "", raw)
             if line.startswith("ddflow "):
                 lines.append(line)
     lines += INLINE.findall(FENCE.sub("", text))
@@ -89,7 +89,9 @@ def test_every_command_the_docs_name_exists():
 
 def test_a_word_that_became_a_command_leaves_the_baseline():
     stale = sorted(w for w in _baseline() if w in _commands() or w not in _named())
-    assert not stale, f"delete from {BASELINE.name}: now a command, or no longer in the docs: {stale}"
+    assert not stale, (
+        f"delete from {BASELINE.name}: now a command, or no longer in the docs: {stale}"
+    )
 
 
 def test_schedule_and_its_alias_are_commands():
