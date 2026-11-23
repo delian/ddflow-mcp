@@ -699,7 +699,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=1747139434ff -->
+<!-- ddflow:begin README/tools sha=2f018fc91bcf -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -840,7 +840,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_memory_add` | standard | Remember ONE operational fact about this machine, repository or working state ('this box has 8 H200s', 'use… |
 | What the project remembers | `ddflow_memory_forget` | all | Stop believing a memory that is no longer true. |
 | What the project remembers | `ddflow_memory_list` | standard | The project's operational memories, newest first -- or ranked against `query`. |
-| What the project remembers | `ddflow_recall` | core | 'HAVE WE BEEN HERE BEFORE?' -- one search across everything this project remembers: decisions, lessons… |
+| What the project remembers | `ddflow_recall` | core | 'HAVE WE BEEN HERE BEFORE?' -- one search across decisions, lessons, research verdicts, memories, past bugs… |
 | What the project remembers | `ddflow_record` | all | Records of a data kind (risk, vendor ...). |
 | What the project remembers | `ddflow_research_add` | standard | Record a research finding. |
 | What the project remembers | `ddflow_session_ask` | all | File an approval request for a gated command (complete --force, gate skip, claim --force ...); returns its… |
@@ -852,7 +852,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt verbatim. |
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
-| What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file it as a bug, task, lesson… |
+| What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
 | What the project remembers | `ddflow_work_path` | all | Path of a lane's or item's durable work dir (default yours), created if missing; all=true lists them. |
 | Looking at it | `ddflow_board` | standard | The whole work queue as a readable board, with the critical path. |
 | Looking at it | `ddflow_brief` | core | START HERE every session. |
