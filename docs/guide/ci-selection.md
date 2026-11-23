@@ -48,10 +48,10 @@ ceiling. Each red main of 2026-11-21/22 added one such test to a hand-kept list 
 * the **automatic joiners**: a module that reads a generated or shared file (the README, docs,
   templates, goldens, fixtures: the reads index above) or declares `GOVERNS`, whose every test
   was measured at most `[ci].guard_test_max_s` (1.0 s), cheapest first, while the tier fits
-  `[ci].guard_budget_s` serial seconds (1200, from `.ddflow/local/durations.json`; 0 = declared
-  guards only). A module no run measured never joins: a missing time is not a zero.
+  `[ci].guard_budget_s` serial seconds (default 1200, the sum of the per-test times
+  `.ddflow/local/durations.json` measured; 0 = declared guards only). A module no run measured never joins: a missing time is not a zero.
 
-A declared module costing more than the whole budget alone is left out with the message, and every
+Under the default budget no declared module is left out; one costing more than the whole budget alone is left out with the message (the slow tier), and every
 module the budget or the per-test cap left out is named with why. `ddflow ci run --list-guards`
 prints the tier, what each file cost and what was left out; `guard_tier` in the ci gate evidence
 carries the counts. `tests/test_guard_tier.py` fails when the declared tier alone outgrows the

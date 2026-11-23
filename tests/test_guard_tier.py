@@ -123,6 +123,15 @@ def test_a_marked_module_costing_more_than_the_whole_budget_is_excluded_with_a_m
     ]
 
 
+def test_declared_guards_using_the_whole_budget_leave_one_message_not_one_per_candidate(tmp_path):
+    marked = _write(tmp_path, "tests/test_marked.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    readers = [_reader(tmp_path, f"test_reads_{i}") for i in range(3)]
+    _times(tmp_path, {marked: 50.0, **dict.fromkeys(readers, 0.1)})
+    got = GD.tier(_cfg(guard_budget_s=50), tmp_path)
+    assert [g.path for g in got.guards] == [marked]
+    assert [p for p, _ in got.left_out] == ["(automatic joiners)"]
+
+
 def test_a_declared_guard_no_run_measured_is_named_unmeasured_and_listed(tmp_path):
     fresh = _write(tmp_path, "tests/test_fresh.py", "ALWAYS = True\ndef test_a():\n    pass\n")
     got = GD.tier(_cfg(), tmp_path)

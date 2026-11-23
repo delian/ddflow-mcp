@@ -184,7 +184,14 @@ def tier(cfg, tree: Path, *, repo: Path | None = None) -> Tier:
     declared, out = _declared(cfg, tree, data, budget)
     spent = sum(g.seconds or 0.0 for g in declared)
     auto: list[Guard] = []
-    if budget > 0:
+    if budget > 0 and spent >= budget:
+        out.append(
+            (
+                "(automatic joiners)",
+                f"the declared guards alone use the whole tier budget ({spent:.0f} of {budget} s)",
+            )
+        )
+    elif budget > 0:
         taken = {g.path for g in declared} | {p for p, _ in out}
         auto, more = _automatic(cfg, tree, data, taken, budget, spent)
         out += more
