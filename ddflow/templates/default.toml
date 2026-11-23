@@ -1109,6 +1109,7 @@ root = ""
 allow_system = false
 max_bytes = 5368709120
 cache_in_project = false
+tests_in_project = false
 
 [triggers]
 max_fires_per_hour = 10
