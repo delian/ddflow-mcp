@@ -190,6 +190,22 @@ def _brief(data: dict, ledger, lane: str, ctx, repo: Path) -> O.Outcome:
 _NO_DIRECTIVE: Mapping[str, str] = MappingProxyType({})
 
 
+def _unfolded(
+    repo: Path,
+    view: str,
+    lane: str,
+    agent: str,
+    directive: Mapping[str, str],
+    pty: Mapping[str, object],
+) -> O.Outcome | None:
+    """The views that answer without folding the log (a record, or a supervisor's own socket)."""
+    if view == "directive":
+        return lane_directive(repo, lane, agent=agent, **directive)
+    if view == "pty":
+        return lanes_pty(repo, lane, pty, agent=agent)
+    return None
+
+
 def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, iolog, pty, park)
     repo: Path,
     *,
@@ -216,13 +232,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     view = view or "state"
     if view not in VIEWS:
         return O.failed("lanes", f"unknown view {view!r}: one of {', '.join(VIEWS)}")
-    early = (  # the views that need no folded log
-        lane_directive(Path(repo), lane, agent=agent, **directive)
-        if view == "directive"
-        else lanes_pty(Path(repo), lane, pty, agent=agent)
-        if view == "pty"
-        else None
-    )
+    early = _unfolded(Path(repo), view, lane, agent, directive, pty)
     if early is not None:
         return early
     log, cfg, st = _load(repo, agent)
