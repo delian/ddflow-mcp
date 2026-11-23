@@ -37,6 +37,7 @@ from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
 from ...services import waiting as WG
 from ...services.approvals import view as V
+from ...services.brief_drift import block as drift_block
 from ...services.export import select as export_select
 from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
@@ -581,6 +582,8 @@ def brief(
                 f"Address this, commit, then `ddflow merge {item}` again -- it updates the "
                 f"same request.\n\n{pr.feedback}\n\n" + text
             )
+    # What the agent may have wrong about the code: the base moved, or the task text is older.
+    text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
     text = paused_text + text  # the very first thing: see `_paused_block`
     return O.ok(
