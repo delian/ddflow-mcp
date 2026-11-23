@@ -290,6 +290,12 @@ class OsTerminal:
         return self._in
 
 
+def _stop_handler(sig: int, callback: Callable[[str], None]) -> Callable[..., None]:
+    """The handler of one signal: it tells ``callback`` which one asked, and nothing else."""
+    why = f"{signal.Signals(sig).name} to the supervisor"
+    return lambda *_: callback(why)
+
+
 class OsDetach:
     """The default `Detach`: one fork, `setsid`, and the three standard descriptors."""
 
@@ -308,9 +314,7 @@ class OsDetach:
 
     def handle_stop(self, callback: Callable[[str], None]) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(
-                sig, lambda *_, name=signal.Signals(sig).name: callback(f"{name} to the supervisor")
-            )
+            signal.signal(sig, _stop_handler(sig, callback))
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 

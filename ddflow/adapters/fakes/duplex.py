@@ -79,7 +79,9 @@ class FakeStream(Stream):
         self._check()
         if self.space() < len(data):
             raise StreamError(errno.EAGAIN, f"no room for {len(data)} bytes within {timeout:g}s")
-        self.send(data)
+        view = memoryview(data)
+        while view:  # a partial `send` is finished: send_all sends everything or fails
+            view = view[self.send(bytes(view)) :]
 
     def peer_is_me(self) -> bool:
         return self.trusted
