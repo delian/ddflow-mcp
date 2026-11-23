@@ -25,6 +25,7 @@ from ddflow.config import Config
 from ddflow.services import tmproot as TR
 
 ROOT = Path(__file__).resolve().parents[1]
+ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
 
 
 def _cfg(**knobs) -> Config:
