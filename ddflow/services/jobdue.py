@@ -1,0 +1,67 @@
+"""Which scheduled jobs are due: the facts for `core.jobdue` from the log and the definitions.
+
+`core.jobdue` is pure; this reads the folded state (`cadence.ran` runs, completion counts), the
+merged definitions (`services.schedule.definitions`) and is handed `now` by its caller -- the
+Clock port's reading at the edge (`api.schedule`), a fake clock in a test. The `[cadence]`
+passes are jobs here, evaluated with the policy they always had: due whenever elapsed (`once`),
+no jitter, so `ddflow schedule due` agrees with `ddflow cadence` on them.
+"""
+
+from __future__ import annotations
+
+from ..config import Config
+from ..core import clock
+from ..core import jobdue as JD
+from ..core.model import State
+from . import schedule as SV
+
+#: A run whose evidence says this did not succeed (`ddflow cadence --ran X --note ...` records
+#: none: a run is a success unless its evidence names an outcome that was not).
+FAILED_OUTCOMES = frozenset({"failed", "error", "timeout"})
+
+
+def run_of(record: dict) -> JD.Run:
+    evidence = record.get("evidence") or {}
+    ev = evidence if isinstance(evidence, dict) else {}
+    return JD.Run(
+        at=clock.epoch(record.get("at", ""), naive="local"),
+        key=str(ev.get("key", "") or ""),
+        ok=str(ev.get("outcome", "ok")).lower() not in FAILED_OUTCOMES,
+    )
+
+
+def spec_of(d: SV.Defined) -> JD.JobSpec:
+    """The evaluator's view of a defined job. A `[cadence]` pass keeps the policy it always had."""
+    j, from_config = d.job, d.source == SV.SOURCE_CADENCE
+    return JD.JobSpec(
+        id=j.id,
+        cadence=dict(j.cadence),
+        needs=tuple(j.needs),
+        missed="once" if from_config else j.missed,
+        jitter=0 if from_config else j.jitter,
+        enabled=j.enabled,
+    )
+
+
+def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
+    tasks, phases = SV.done_counts(st)
+    counted: dict[str, int] = {}
+    for jid, d in defs.jobs.items():
+        unit = next(iter(d.job.cadence), "")
+        if unit in ("every_tasks", "every_phases"):
+            counted[jid] = SV.count_at_last_run(st, jid, tasks if unit == "every_tasks" else phases)
+    return JD.Facts(
+        now=now,
+        runs={jid: tuple(run_of(r) for r in runs) for jid, runs in st.cadences.items()},
+        tasks_done=tasks,
+        phases_done=phases,
+        counted_at=counted,
+        defined_at={jid: clock.epoch(d.job.at, default=0.0) for jid, d in defs.jobs.items()},
+    )
+
+
+def evaluate(cfg: Config, st: State, defs: SV.Definitions, now: float) -> list[JD.Verdict]:
+    """Every defined job's verdict at `now`, by id."""
+    del cfg  # the knobs the evaluation reads are on the jobs themselves
+    f = facts_of(st, defs, now)
+    return JD.evaluate_all([spec_of(defs.jobs[i]) for i in sorted(defs.jobs)], f)

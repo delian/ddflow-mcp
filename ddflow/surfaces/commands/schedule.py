@@ -7,10 +7,12 @@ the authoring verbs and the MCP action come with the job-authoring work.
 
 from __future__ import annotations
 
+import math
 import sys
 from typing import Any
 
 from ...api import schedule as A
+from ...core import clock
 from ...core.outcome import FAIL
 from ..context import Ctx
 from ..render import emit_json
@@ -31,7 +33,17 @@ def add_schedule_parser(sub) -> None:
     ls = verbs.add_parser("list", help="every job, merged from the log, files and [cadence]")
     ls.add_argument("--tag", default="", help="only jobs carrying this tag")
     ls.add_argument("--enabled", action="store_true", help="only enabled jobs")
-    verbs.add_parser("due", help="the periodic passes due now (the `cadence` data)")
+    du = verbs.add_parser(
+        "due",
+        help="what is due now: jobs (calendar, task and phase counters, needs, missed policy, jitter) and the other periodic passes",
+    )
+    du.add_argument(
+        "--all",
+        action="store_true",
+        dest="due_all",
+        help="also the jobs that are not due, with why (waiting, skipped, disabled, already ran, next due)",
+    )
+    du.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
     sh = verbs.add_parser("show", help="one job: definition, source, needs, conflicts, runs")
     sh.add_argument("id")
     se = verbs.add_parser("search", help="jobs matching every word of the query")
@@ -48,7 +60,7 @@ def add_schedule_parser(sub) -> None:
     tr_ev.add_argument("--dry-run", action="store_true", help="decide, write nothing")
     tr.set_defaults(trigger_cmd="list", now="", dry_run=False)
     # `ddflow schedule` with no verb lists: its options need defaults on the group too.
-    sc.set_defaults(fn=cmd_schedule, tag="", enabled=False)
+    sc.set_defaults(fn=cmd_schedule, tag="", enabled=False, due_all=False, now="")
 
 
 def _cadence(c: dict[str, Any]) -> str:
@@ -133,6 +145,19 @@ def _trigger_text(verb: str, out) -> str:
     return "\n".join(lines) or out.reason
 
 
+def _due_lines(data: dict[str, Any]) -> list[str]:
+    lines = []
+    for d in data.get("due", []):
+        extra = f" [{d['reason']}]" if d.get("reason") else ""
+        lines.append(
+            f"DUE: {d['cadence']} -- {d['since']} {d['unit']} since last (every {d['every']}){extra}"
+        )
+    for d in data.get("jobs", []):
+        if d["state"] != "due":
+            lines.append(f"{d['state']:<11} {d['cadence']}: {d['reason']}")
+    return lines
+
+
 def cmd_trigger(a, c: Ctx) -> int:
     verb = a.trigger_cmd or "list"
     if verb == "show":
@@ -162,20 +187,23 @@ def cmd_schedule(a, c: Ctx) -> int:
     elif verb == "search":
         out = A.schedule_search(c.repo, a.query)
     elif verb == "due":
-        out = A.schedule_due(c.repo, agent=c.requested_agent)
+        at = clock.epoch(a.now, default=float("nan")) if a.now else None
+        if at is not None and math.isnan(at):  # not a time
+            print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
+            return FAIL
+        out = A.schedule_due(c.repo, now=at, show_all=a.due_all, agent=c.requested_agent)
     else:
         out = A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return out.exit
     if c.json:
-        emit_json(out.body(_PAYLOADS[verb]))
+        emit_json(out.body("jobs" if verb == "due" and a.due_all else _PAYLOADS[verb]))
         return out.exit
     if verb == "show":
         print(_show(out.data))
-    elif verb == "due" and out.data.get("due"):
-        for d in out.data["due"]:
-            print(f"DUE: {d['cadence']}  {d['since']} {d['unit']} since last (every {d['every']})")
+    elif verb == "due" and (out.data.get("due") or out.data.get("jobs")):
+        print("\n".join(_due_lines(out.data)))
     elif out.data.get("rows"):
         print("\n".join(_line(r) for r in out.data["rows"]))
     else:
