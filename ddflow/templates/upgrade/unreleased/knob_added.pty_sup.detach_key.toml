@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.detach_key"
+new = '"\u001c"'
+why = "The one character that detaches an interactive `ddflow lanes pty <lane> --attach` (default Ctrl-backslash)."
+impact = "additive"

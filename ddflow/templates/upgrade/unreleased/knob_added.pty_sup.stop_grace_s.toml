@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.stop_grace_s"
+new = '10.0'
+why = "Seconds the supervisor waits after SIGTERM to the lane's process group before it sends SIGKILL (`ddflow lanes pty <lane> --kind stop`)."
+impact = "additive"

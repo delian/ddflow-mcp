@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.max_packet_bytes"
+new = '262144'
+why = "Largest packet the socket protocol accepts from a client (an input chunk, a send)."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.max_clients"
+new = '8'
+why = "Most clients attached to one lane at a time (one may write, the others are read-only)."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.log_input"
+new = 'false'
+why = "Whether the bytes a client types or sends are written to the io log (as redacted `in` frames)."
+impact = "additive"

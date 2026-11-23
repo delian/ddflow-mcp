@@ -26,6 +26,10 @@ OWN_CHILD_SITES = {
     ("adapters/proc.py", "stop_group"),  # kill_group then reap, on the caller's own Popen
     ("adapters/proc_server.py", "_shell_group"),  # kills the shell line's group it just started
     ("adapters/platform.py", "kill_group"),  # the port method; delegates to proc.kill_group
+    (
+        "services/ptysup/daemon.py",
+        "_serve",
+    ),  # the pty child it just spawned, when its socket cannot be bound
     ("adapters/transport_local.py", "start"),  # the lane process it just launched, on a failure
     ("adapters/transport_local.py", "signal"),  # the process group of a lane it launched
     ("services/review/transport.py", "_abort"),
