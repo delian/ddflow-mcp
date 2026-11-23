@@ -83,7 +83,9 @@ control session became a lane's owner at an epoch. Payload: `lane`, `epoch`, `vi
 `lane.resume` (same file, fold in `core/handlers/lane.py`, writers `services/resume_plan_act.py`): a
 control session's decision about resuming a lane at session start. Payload: `lane`, `item`,
 `class` (`RESTARTED_BOOT`, `DEAD_OWNER_ORPHAN`, `LEASE_EXPIRING`, `FINISHED_UNMERGED`,
-`DIRTY_TREE`), `epoch` (the owner epoch it saw), `mode` (`[recovery] session_start`), `outcome`
+`DIRTY_TREE`), `epoch` (the owner epoch it saw), `mode` (the `[recovery] session_start` value in force: `propose` or `auto`), `outcome`
 (`proposed`, `started` or `skipped`), `reason` and `session`. `started` means `auto` adopted the lane
 (`lane.owned` via `adopt` follows); an identical decision of the last hour is not written again.
 Read by the per-lane hourly cap (`[dispatch] resume_per_lane_h`) and the plan. See `resume-lanes.md`.
+
+One kind with an `outcome` field stands for the three events of the design (`resume.proposed`, `resume.started`, `resume.skipped`): filter on `outcome`.

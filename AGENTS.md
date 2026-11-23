@@ -1,6 +1,6 @@
 # ddflow
 
-<!-- ddflow:begin rules/work-queue ddflow=0.2.13 fmt=1 sha=4b80d59ef7a2 -->
+<!-- ddflow:begin rules/work-queue ddflow=0.2.13 fmt=1 sha=9f495c0d1813 -->
 ## Work queue — ddflow
 
 Work here is a queue of **phases** containing **tasks**, with declared dependencies
@@ -30,8 +30,8 @@ and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `
 - Prefer a reviewer from another model family; a different model of the same family is accepted (unless pinned to `family`), recorded as tier `model`. The author's own model never counts.
 - A bug is not closed without a regression test that fails against the unfixed code.
 
-**After a restart:** if the brief shows `RESUME LANES`, ask the operator once (resume
-all, pick, leave), then resume each lane under the SAME identity; never touch `PEER_LIVE`.
+**After a restart:** if the brief shows `RESUME LANES`, do what it says (usually ask the
+operator once, then resume lanes under the SAME identity); never touch `PEER_LIVE`.
 
 **Record as you go:** the operator's words verbatim (`ddflow session prompt`), a
 decision when it is settled (`ddflow decision add --globs ...`), a bug before you fix

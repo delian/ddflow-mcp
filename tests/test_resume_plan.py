@@ -394,3 +394,30 @@ def test_status_carries_one_line_with_the_count_and_the_command(repo):
     assert code == 0, err
     assert "1 lane(s) can be resumed: `ddflow lanes resume`" in out, out
     assert out.count("can be resumed") == 1
+
+
+def test_a_transcript_directive_is_fenced_as_the_transcript_not_the_log(log, cfg, sleeper):
+    _fixture(log, cfg, sleeper)
+    _e, _s, plan = _build(log, cfg, _me())
+    rows = _by(plan)
+    assert 'by="harness-transcript"' in rows["lane-tr"]["directive"]
+    assert 'by="log"' in rows["lane-dir"]["directive"]
+
+
+def test_a_dirty_tree_row_names_the_real_worktree(log, cfg):
+    _lane(log, cfg, "lane-dirty", "T-dirty", _dead("s-dead"))
+    events = log.read_all()
+    rec = SimpleNamespace(item="T-dirty", dirty_files=2, unmerged_commits=0, worktree="/w/T dirty")
+    plan = RP.build(events, fold(events, strict=False), cfg, time.time(), _me(), recovery=[rec])
+    assert _by(plan)["lane-dirty"]["command"] == "git -C '/w/T dirty' diff main"
+
+
+def test_a_taken_lane_stays_listed_past_the_window_until_it_shows_life(log, cfg):
+    _lane(log, cfg, "lane-x", "T-x", _dead("s-dead"))
+    cfg.recovery.session_start = "auto"
+    events, st, plan = _build(log, cfg, _me())
+    ACT.apply(log, cfg, st, events, plan, _me(), time.time())
+    cfg.recovery.window_s = 1
+    events = log.read_all()
+    got = RP.build(events, fold(events, strict=False), cfg, time.time() + 7200, _me())
+    assert _by(got)["lane-x"]["done"] == "adopted"

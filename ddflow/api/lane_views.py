@@ -29,8 +29,8 @@ from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
 from .lanes_log import NO_ARGS, lanes_log
 from .lifecycle.planning import plan_for
-from .resume_lanes import resume_plan
 from .reporting.waitcycles import wait_moves, wait_report
+from .resume_lanes import resume_plan
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (

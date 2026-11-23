@@ -27,6 +27,7 @@ Every list is bounded by ``[recovery] max_rows`` and says how many it left out (
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -63,7 +64,7 @@ MODES = ("propose", "auto", "off")
 DirectiveReader = Callable[[str], tuple[str, str]]
 
 
-def _excerpt(cfg: Config, text: str) -> str:
+def _excerpt(cfg: Config, text: str, source: str = "log") -> str:
     """One short fenced line of a directive: ``[to <lane>]`` stripped, cut at ``directive_chars``."""
     n = int(cfg.recovery.directive_chars)
     body = " ".join(LD.TARGET.sub("", text or "", count=1).split())
@@ -71,7 +72,10 @@ def _excerpt(cfg: Config, text: str) -> str:
         return ""
     cut = len(body) > n
     return PV.fence(
-        "directive", "resume", body[:n] + ("…" if cut else ""), PV.Origin(PV.AGENT, "log", "")
+        "directive",
+        "resume",
+        body[:n] + ("…" if cut else ""),
+        PV.Origin(PV.AGENT, "harness-transcript" if source == "transcript" else "log", ""),
     )
 
 
@@ -121,6 +125,7 @@ def _row(
     decided: bool,
     directive: tuple[str, str],
     cfg: Config,
+    tree: str = "",
 ) -> dict[str, Any]:
     safe = PV.clean(lane)
     text, source = directive
@@ -128,7 +133,8 @@ def _row(
     if cls == FINISHED_UNMERGED:
         cmd = f"ddflow merge {PV.clean(item)}"
     elif cls == DIRTY_TREE:
-        cmd = f"git -C <worktree of {PV.clean(item)}> diff main"
+        where = shlex.quote(PV.clean(tree)) if tree else f"<worktree of {PV.clean(item)}>"
+        cmd = f"git -C {where} diff main"
     return {
         "lane": safe,
         "item": PV.clean(item),
@@ -141,7 +147,7 @@ def _row(
         "takeable": cls in AUTO or cls in (DIRTY_TREE, FINISHED_UNMERGED),
         "adopt": f"ddflow lanes adopt {safe} --epoch {epoch}" if cls != PEER_LIVE else "",
         "command": cmd if cls != PEER_LIVE else "",
-        "directive": _excerpt(cfg, text),
+        "directive": _excerpt(cfg, text, source),
         "directive_source": source,
     }
 
@@ -163,8 +169,8 @@ class _Ctx:
 
 
 def _taken(ctx: _Ctx, lane: str, item: str, r: Mapping[str, Any]) -> dict[str, Any] | None:
-    """A row for a lane this session adopted in ``auto`` within ``[recovery] window_s`` whose lease
-    shows no sign of life since: the plan keeps it until it runs, so the launch text outlives the
+    """A row for a lane this session adopted in ``auto`` whose lease shows no sign of life since
+    (however long ago): the plan keeps it until it runs or its item is finished, so the launch text outlives the
     brief that first printed it. None otherwise."""
     rec = ctx.owned.get(lane)
     started = [
@@ -175,7 +181,7 @@ def _taken(ctx: _Ctx, lane: str, item: str, r: Mapping[str, Any]) -> dict[str, A
     if rec is None or not started:
         return None
     at = CK.epoch(started[-1].ts)
-    if ctx.now - at >= float(ctx.cfg.recovery.window_s) or OW.beat(ctx.st, rec, lane) > at:
+    if OW.beat(ctx.st, rec, lane) > at:
         return None
     cls = str(started[-1].data.get("class") or DEAD_OWNER_ORPHAN)
     why = "adopted by this session; no sign of life since: launch it"
@@ -223,9 +229,11 @@ def _lane_row(ctx: _Ctx, r: Mapping[str, Any]) -> dict[str, Any] | None:
     tree = _tree_class(ctx.by_item.get(item), ctx.merge_only(item))
     if tree:
         cls, why = tree, f"{why}; {_tree_why(tree)}"
+    where = getattr(ctx.by_item.get(item), "worktree", "")
     return _row(
-        cls, lane, item, r["items_total"], why, r["epoch"], decided, ctx.directive(lane), ctx.cfg
-    )
+        cls, lane, item, r["items_total"], why, r["epoch"], decided, ctx.directive(lane), ctx.cfg,
+        where,
+    )  # fmt: skip
 
 
 def build(
