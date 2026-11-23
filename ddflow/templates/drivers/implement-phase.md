@@ -240,8 +240,6 @@ ddflow tests --item <ID>                         # [ddflow_tests] after EACH cha
   ci again. The whole suite is the merge queue's, the cadence's and the phase end's, not
   an item's: a targeted run says your change is fine and nothing about what was already
   broken, and that is where standing breakage surfaces.
-  A targeted run also takes the tests that READ a changed file (a doc, a template, a golden, the
-  README: `reads <path>` in the evidence; `docs/guide/ci-selection.md`).
 - **Always in parallel.** Run pytest with `-n auto` (pytest-xdist) or the project's
   configured worker count; a serial run of a large suite is the slowest step in this
   loop. If `ddflow workflow` says the test command runs on ONE core, fix the command
