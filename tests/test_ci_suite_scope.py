@@ -159,9 +159,13 @@ SHELL_LINE = 'X=ok; printf "[%s|%s]" "${X}" "${DDFLOW_NO_SUCH_VAR-unset}"'
 SKIP_LINE = 'SKIP="${SKIP:+$SKIP,}tests"; printf "%s" "$SKIP"'
 
 
-def test_a_shell_line_with_parameter_expansions_reaches_sh_verbatim_in_a_scope(fake_systemd):
+def test_a_shell_line_with_parameter_expansions_reaches_sh_verbatim_in_a_scope(
+    fake_systemd, monkeypatch
+):
     """The fake `systemd-run` expands `${...}` as a current systemd does unless the call says
     `--expand-environment=no`: the wrapper must say it."""
+    monkeypatch.delenv("DDFLOW_NO_SUCH_VAR", raising=False)
+    monkeypatch.delenv("SKIP", raising=False)
     log, _taken = fake_systemd
     res = run_shell(SHELL_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
     assert res.out == "[ok|unset]", (res.code, res.out)
@@ -183,7 +187,8 @@ def test_every_scope_the_code_starts_carries_the_no_expand_flag(fake_systemd):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="systemd-run is a Linux user session")
-def test_a_shell_line_with_parameter_expansions_survives_the_real_systemd_run():
+def test_a_shell_line_with_parameter_expansions_survives_the_real_systemd_run(monkeypatch):
+    monkeypatch.delenv("DDFLOW_NO_SUCH_VAR", raising=False)
     if not S.systemd_available():
         pytest.skip("no usable systemd user scope on this host")
     res = run_shell(SHELL_LINE, timeout_s=30, scope=S.unit("t"), merge_stderr=True)
