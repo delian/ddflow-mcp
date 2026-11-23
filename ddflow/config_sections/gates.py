@@ -152,6 +152,12 @@ class GatesConfig:
         30,
         doc="A distinctive identifier the change defines, edits or removes selects the tests that spell it, unless more than this many tests do (default 30): then it is a word, not a name.",
     )
+    unit_tests_reads_index: str = knob(
+        "on",
+        doc="Whether a selected run (the unit_tests gate, `ddflow ci run`, `ddflow tests --item`) also takes the tests that READ a changed file (GM-test-reads-index). A test opens a doc, a template, a golden snapshot or the README by its path, never by an import, so a change to one of them selected no test and two red mains came through that. 'on' (default): a static index of the paths every test source reads (`ROOT / \"docs\" / \"x.md\"`, `open(...)`, a glob, a path literal, the golden snapshot a test owns) selects the tests that read a changed path, each with the reason `reads <path>`; a path read by more tests than `unit_tests_max_files` keeps the ones that name it most exactly and reports the rest as cut. 'off': selection follows imports, names and declarations only, as before. Change it for the project (`ddflow config gates.unit_tests_reads_index off`), for this machine (add --local), per run (DDFLOW_GATES_UNIT_TESTS_READS_INDEX), or over MCP with `ddflow_configure`.",
+        choices=("on", "off"),
+        strictest=("on", "a change to a file a test reads selects that test"),
+    )
     baseline_red_auto: str = knob(
         "on",
         doc="Whether a ci or unit_tests gate whose every failing test ddflow MEASURED as failing on the base branch too (evidence `baseline.red`), and none of which sits in a file the item changed or reaches by import, is accepted AUTOMATICALLY (decision D-baseline-red-auto-accept): the gate stays `partial` and shows as accepted-baseline-red, never passed; `complete` warns; the coordinator is told through the inbox and the approvals log, naming the test ids; a bug tagged baseline-red is filed or linked by test id. 'on' (default) accepts; 'off' leaves every such partial to a person (`ddflow approve <id> <gate>`). A failed gate, a new failing test, an unavailable probe and a failure in the item's own files are never accepted. Change it for the project (`ddflow config gates.baseline_red_auto off`), for this machine (add --local), per run (DDFLOW_GATES_BASELINE_RED_AUTO), or over MCP with `ddflow_configure`.",
