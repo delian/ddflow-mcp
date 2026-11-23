@@ -38,3 +38,13 @@ class DispatchConfig:
         doc="Most item ids the hint names (default 5); the rest are counted as `(+N more)`. The hint also never names more ids than there are free slots.",
         check=_whole,
     )
+    actions_max: int = knob(
+        8,
+        doc="Most actions one control-session pass takes unattended (default 8): the cap `[recovery] session_start = auto` applies to the lanes it adopts at a session start, and the one a later dispatch tick shares (D-autodrive-answers). 0 takes none.",
+        check=_whole,
+    )
+    resume_per_lane_h: int = knob(
+        2,
+        doc="Most times one lane is resumed unattended per hour (default 2): `[recovery] session_start = auto` counts the lane's `lane.resume` started events inside `[recovery] window_s` (one hour by default) and skips the lane, with the reason recorded, past this many. 0 resumes none unattended.",
+        check=_whole,
+    )

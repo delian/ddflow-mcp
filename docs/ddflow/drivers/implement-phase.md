@@ -313,6 +313,18 @@ still needs it. It lasts `[restart] window_s` and names at most `[restart] lanes
 `.ddflow/local/restart.json` keeps the previous and the current boot id (the boot marker alone holds
 only the current one). Advice only: it starts and stops nothing.
 
+**Resume the lanes a restart left** (RS-session-start-resume). `ddflow brief` and the SessionStart hook
+list the lanes a new control session can resume as `RESUME LANES` (`ddflow status` carries one count line): one row per lane
+with its class (`RESTARTED_BOOT`, `DEAD_OWNER_ORPHAN`, `LEASE_EXPIRING`, `FINISHED_UNMERGED`,
+`DIRTY_TREE`; `PEER_LIVE` is another control session's, read-only), why, the owner epoch, the exact
+`ddflow lanes adopt <lane> --epoch N`, the resume command under the same identity and its recorded
+directive. `[recovery] session_start` says what to do: `propose` (default) ask the operator ONCE (resume
+all, pick, leave), then adopt each lane, start it under the SAME name with your harness's agent tool
+(prompt = its directive, heartbeat first); `auto` has ddflow adopt the takeable lanes inside
+`[dispatch] resume_per_lane_h` and `actions_max` and record a `lane.resume` event per lane (merges, a
+dirty tree and anything outward still ask); `off` prints nothing. `ddflow lanes resume` prints the whole
+plan. Never touch a `PEER_LIVE` lane. `docs/ddflow/resume-lanes.md` has the rest.
+
 **Check what a report says was filed** (a coordinator that dispatched filing, an agent ending a
 filing run): `ddflow verify-filed <ids> [--phase P --tag wave:N]` or `--manifest FILE` reads the state
 back and answers each record OK, MISSING or WRONG (exit 1 = some are not). The id form checks

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recovery.session_start"
+new = '"propose"'
+why = "What a new control session does about lanes it could resume: propose (print RESUME LANES and ask once), auto (adopt takeable lanes inside the caps) or off."
+impact = "additive"

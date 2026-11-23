@@ -25,4 +25,13 @@ Ask your agent, in plain words:
   --epoch <seen>` for each orphan, then `DDFLOW_AGENT=<lane> ddflow lanes brief <lane>`)
 - "Stop fencing old owners in this project."  (it sets `lane_owner.fence` to `off`)
 
-More: docs/ddflow/lane-owner.md.
+A new session sees the lanes it can resume at once: a RESUME LANES section in `ddflow brief` and the
+SessionStart hook, one line in `ddflow status`, the whole plan with `ddflow lanes resume` (MCP
+`ddflow_lanes view=resume`, no lane). `ddflow config recovery.session_start propose|auto|off` sets what
+the session does with it: propose (default) asks the operator once, auto adopts the takeable lanes
+inside `dispatch.resume_per_lane_h` / `dispatch.actions_max`, off prints nothing.
+
+- "Which lanes can I resume?"  (it runs `ddflow lanes resume`)
+- "After a restart, resume the dead lanes without asking me."  (it sets `recovery.session_start` to `auto`)
+
+More: docs/ddflow/lane-owner.md, docs/ddflow/resume-lanes.md.

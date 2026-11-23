@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "lane.resume"
+why = "A control session's decision about resuming a lane at session start: proposed (listed in RESUME LANES), started (the lane was adopted in auto mode) or skipped (with the reason). Read by the per-lane hourly cap and the second control session (RS-session-start-resume)."
+impact = "additive"

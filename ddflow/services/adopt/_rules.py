@@ -66,15 +66,17 @@ and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `
 - Prefer a reviewer from another model family; a different model of the same family is accepted (unless pinned to `family`), recorded as tier `model`. The author's own model never counts.
 - A bug is not closed without a regression test that fails against the unfixed code.
 
+**After a restart:** if the brief shows `RESUME LANES`, ask once, resume under the SAME
+identity, heartbeat first; never touch `PEER_LIVE`.
+
 **Record as you go:** the operator's words verbatim (`ddflow session prompt`), a
 decision when it is settled (`ddflow decision add --globs ...`), a bug before you fix
-it, a lesson after any surprise. `ddflow replay` rebuilds the project from those.
+it, a lesson after any surprise.
 
 **Before anything non-trivial:** `ddflow recall "<what you are about to do>"`.
 
-**Companion tools the gates expect** — `ddflow companions` lists them (`roborev`,
-`codeguide-mcp`, `context7`, a memory server) and what installing each runs. Propose
-a missing one; install only if agreed, else record that gate `unavailable`.
+**Companion tools:** `ddflow companions` lists what the gates expect. Install a
+missing one only if agreed, else record the gate `unavailable`.
 
 **Exit codes:** `0` fine · `1` failure · `2` could not run / nothing to do · `3`
 refused. Never treat `2` as `0`.
