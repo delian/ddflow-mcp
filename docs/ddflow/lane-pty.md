@@ -43,8 +43,8 @@ The `pty` backend of the `Transport` port (`ddflow.adapters.transport.TRANSPORTS
   from another owner is refused; a higher epoch (an adopter, after `ddflow lanes adopt`) raises the
   floor, disconnects every client of an older epoch (the old writer lease with them) and is recorded in
   the log. The ddflow client also checks the event log before connecting and refuses a fenced control
-  session there. A caller under no control session (a person at a shell) presents epoch 0 and is not
-  judged: it can always attach.
+  session there. A caller that states no epoch (epoch 0: a person at a shell, or `[lane_owner] fence = off`) is not
+  judged at all, so it is never refused as stale and can always attach; only a stated epoch is compared.
 - **Everything is bounded.** The ring, the replay, the per-client queue, the pending input, the packet
   size, the number of clients, the wait for a hello, the start and the grace are knobs; a client that
   breaks the framing is disconnected; the log is the io log's own bounded, rotating, redacted file.
@@ -56,7 +56,7 @@ log), and in `pty/` (0700): `pty.sock` (0600; a peer of another user is refused 
 `spec.json` (what to run; no secret values, the variables are named), `state.json` (supervisor pid and
 start time, child pid, owner and epoch, exit code or signal, log head; what a reader uses when the
 supervisor is gone) and `supervisor.log`. A long repository path works: the socket is reached through
-an open directory descriptor when the path is longer than a socket address allows. The detach key is one character; input typed after it in the same read is dropped. Transport
+an open directory descriptor when the path is longer than a socket address allows. The detach key is one control character (one byte, so it cannot be split across reads); input typed after it in the same read is dropped. Transport
 `cleanup` stops the supervisor and removes `pty/`; the io log is a durable record and stays.
 
 ## What is in the log, and what is not
@@ -94,7 +94,7 @@ walks the hash chain; the supervisor anchors the head in the committed event log
 
 `[pty_sup] enabled, rows, cols, ring_bytes, replay_bytes, redraw_on_attach, max_clients,
 client_buffer_bytes, input_buffer_bytes, max_packet_bytes, hello_timeout_s, idle_flush_s, log_input,
-detach_key, stop_grace_s, exit_linger_s, start_timeout_s, anchor_interval_s`, and the io log's own
+detach_key, stop_grace_s, exit_linger_s, start_timeout_s, call_timeout_s, anchor_interval_s`, and the io log's own
 `[lane_io]` caps ([configuration guide](../guide/configuration.md)). Set them in `.ddflow/config.toml`,
 with `ddflow config pty_sup.log_input true`, through the MCP `ddflow_config` tool, or ask your agent:
 

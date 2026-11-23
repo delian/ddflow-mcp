@@ -65,6 +65,8 @@ def lanes_pty(repo: Path, lane: str, args: Mapping[str, Any] = NO_ARGS, *, agent
         msg = f"kind {safe(kind)[:20]!r} is not one of {', '.join(ACTS)}"
         return O.failed(KIND, msg, **_shape(lane, msg))
     name = agent or "ddflow"
+    if why := _ambiguous(args, kind):
+        return O.failed(KIND, why, **_shape(lane, why))
     if args.get("cmd"):
         return _start(repo, cfg, lane, str(args["cmd"]), name)
     sock = SP.socket_path(work)
@@ -75,6 +77,16 @@ def lanes_pty(repo: Path, lane: str, args: Mapping[str, Any] = NO_ARGS, *, agent
     if kind in ("stop", "redraw"):
         return _control(repo, cfg, lane, sock, kind, name)
     return _status(repo, cfg, lane, work, args)
+
+
+def _ambiguous(args: Mapping[str, Any], kind: str) -> str:
+    """Why the arguments name more than one act, or an act without what it needs ('' when they do not)."""
+    acts = [n for n, on in (("cmd", args.get("cmd")), ("attach", args.get("attach")), ("text", args.get("text")), ("kind=" + kind, kind in ("stop", "redraw"))) if on]
+    if len(acts) > 1:
+        return f"one act at a time: {' and '.join(acts)} were both given"
+    if kind == "send" and not args.get("text"):
+        return "kind=send needs text"
+    return ""
 
 
 def _call_s(cfg: Config) -> float:

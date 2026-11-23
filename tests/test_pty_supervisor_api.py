@@ -69,3 +69,10 @@ def test_bad_arguments_are_refused_with_the_vocabulary(repo):
 def test_an_act_on_a_lane_nobody_serves_is_refused_not_hung(repo):
     got = LP.lanes_pty(repo, "lane-a", {"text": "x"})
     assert got.exit == O.REFUSED and "no supervisor answers" in got.reason
+
+
+def test_arguments_that_name_two_acts_are_refused_not_resolved_by_precedence(repo):
+    for args in ({"kind": "stop", "text": "make release"}, {"attach": True, "text": "y"}, {"cmd": "true", "kind": "stop"}):
+        got = LP.lanes_pty(repo, "lane-a", args)
+        assert not got.ok and "one act at a time" in got.reason, args
+    assert "kind=send needs text" in LP.lanes_pty(repo, "lane-a", {"kind": "send"}).reason

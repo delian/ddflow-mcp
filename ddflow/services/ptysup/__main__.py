@@ -9,8 +9,9 @@ from .daemon import serve
 
 
 def main(argv: list[str]) -> int:
+    flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 1:
+    if len(args) != 1 or any(f != "--daemonize" for f in flags):
         sys.stderr.write("usage: python -m ddflow.services.ptysup <spec.json> [--daemonize]\n")
         return 2
     return serve(Path(args[0]), daemonize="--daemonize" in argv)

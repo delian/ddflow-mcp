@@ -634,3 +634,26 @@ def test_a_state_without_a_start_time_cannot_vouch_for_a_live_pid():
     assert not SP.supervisor_alive({"supervisor_pid": os.getpid()})
     assert SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": SP.pid_start(os.getpid())})
     assert not SP.supervisor_alive({"supervisor_pid": os.getpid(), "supervisor_start": "1"})
+
+
+def test_the_detach_key_must_be_one_control_character():
+    from ddflow.config import _KNOB_CHECKS
+
+    check = _KNOB_CHECKS["pty_sup.detach_key"]
+    assert not check("\x1c") and not check("\x04")
+    for bad in ("a", "ab", "", "é", 5):
+        assert check(bad), bad
+
+
+def test_the_module_entry_refuses_an_unknown_flag_instead_of_running_in_the_foreground(tmp_path):
+    from ddflow.services.ptysup.__main__ import main
+
+    assert main([str(tmp_path / "spec.json"), "--daemonise"]) == 2
+    assert main([]) == 2
+
+
+def test_a_connected_socket_blocks_after_the_connect_as_documented(start):
+    work = start(LINES)
+    sock = PT.connect_unix(SP.socket_path(work), 0.5)
+    assert sock.gettimeout() is None  # the timeout was for connecting, not for the whole session
+    sock.close()

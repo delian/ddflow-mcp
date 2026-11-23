@@ -91,6 +91,7 @@ class Supervisor:
         self.rows, self.cols = int(self.cfg.rows), int(self.cfg.cols)
         self.started = CLOCK.wall()
         self.ended = 0.0
+        self.ended_mono = 0.0
         self.exit_code: int | None = None
         self.exit_signal = 0
         self.stop_deadline = 0.0
@@ -160,15 +161,14 @@ class Supervisor:
         if self.io is not None and now - self.last_output >= float(self.cfg.idle_flush_s):
             self.io.flush()
             self.last_output = now
-        wall = CLOCK.wall()
         for c in list(self.clients.values()):
-            if not c.attached and wall >= c.deadline:
+            if not c.attached and now >= c.deadline:
                 self._drop(c, "no hello in time")
 
     def _finished(self) -> bool:
         if not self.ended:
             return False
-        waited = CLOCK.wall() - self.ended
+        waited = CLOCK.monotonic() - self.ended_mono  # a monotonic clock: a stepped wall clock must not hold the supervisor up
         if waited >= float(self.cfg.exit_linger_s):
             return True
         return bool(self.seen_at_exit) and not (self.seen_at_exit & set(self.clients))
@@ -236,7 +236,8 @@ class Supervisor:
             self._output(data)
         rc = self.child.returncode
         self.exit_code, self.exit_signal = (rc, 0) if rc >= 0 else (None, -rc)
-        self.ended = CLOCK.wall()
+        self.ended = CLOCK.wall()  # recorded; the linger is timed on `ended_mono`
+        self.ended_mono = CLOCK.monotonic()
         how = f"exit {rc}" if rc >= 0 else f"signal {-rc}"
         stopped = f"; {self.stop_reason}" if self.stop_reason else ""
         if self.io is not None:
@@ -279,8 +280,7 @@ class Supervisor:
                 continue
             sock.setblocking(False)
             self._next += 1
-            now = CLOCK.wall()
-            c = Client(sock, self._next, W.Decoder(int(self.cfg.max_packet_bytes)), now, now + float(self.cfg.hello_timeout_s))
+            c = Client(sock, self._next, W.Decoder(int(self.cfg.max_packet_bytes)), CLOCK.wall(), CLOCK.monotonic() + float(self.cfg.hello_timeout_s))
             self.clients[c.cid] = c
             self.sel.register(sock, selectors.EVENT_READ, c)
 

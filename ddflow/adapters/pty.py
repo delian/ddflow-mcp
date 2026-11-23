@@ -183,6 +183,7 @@ def connect_unix(path: Path, timeout: float) -> socket.socket:
     try:
         with _address(path) as addr:
             sock.connect(addr)
+        sock.settimeout(None)  # the timeout was for the connect; the session itself blocks
     except OSError:
         sock.close()
         raise

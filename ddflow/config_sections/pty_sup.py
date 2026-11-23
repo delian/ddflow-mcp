@@ -23,9 +23,9 @@ def _seconds(floor: float):
 
 
 def _key(v: object) -> str:
-    if isinstance(v, str) and len(v) == 1:
+    if isinstance(v, str) and len(v) == 1 and (ord(v) < 32 or ord(v) == 127):
         return ""
-    return "must be one character (a control character such as the default Ctrl-backslash)"
+    return "must be one control character (a single byte a terminal sends for Ctrl+key, such as the default Ctrl-backslash, written \"\\u001c\")"
 
 
 @declare("pty_sup")
@@ -100,7 +100,7 @@ class PtySupConfig:
     )
     detach_key: str = knob(
         "\x1c",
-        doc="The one character that detaches an interactive `ddflow lanes pty <lane> --attach` (default Ctrl-backslash). It is never sent to the lane.",
+        doc="The one control character that detaches an interactive `ddflow lanes pty <lane> --attach` (default Ctrl-backslash). It is never sent to the lane.",
         check=_key,
     )
     stop_grace_s: float = knob(
