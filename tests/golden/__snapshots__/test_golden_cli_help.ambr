@@ -3402,10 +3402,13 @@
 # ---
 # name: test_help[ddflow schedule due]
   '''
-  usage: ddflow schedule due [-h]
+  usage: ddflow schedule due [-h] [--all] [--now NOW]
   
   options:
     -h, --help  show this help message and exit
+    --all       also the jobs that are not due, with why (waiting, skipped, disabled, already ran,
+                next due)
+    --now NOW   ISO timestamp to judge at (default: now)
   
   '''
 # ---
@@ -3498,7 +3501,8 @@
   positional arguments:
     {list,due,show,search,trigger}
       list                every job, merged from the log, files and [cadence]
-      due                 the periodic passes due now (the `cadence` data)
+      due                 what is due now: jobs (calendar, task and phase counters, needs, missed
+                          policy, jitter) and the other periodic passes
       show                one job: definition, source, needs, conflicts, runs
       search              jobs matching every word of the query
       trigger             event triggers: list, show, evaluate
