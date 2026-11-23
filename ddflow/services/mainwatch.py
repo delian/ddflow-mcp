@@ -233,7 +233,8 @@ def _classify(
     history: Sequence[str], load: Loader, max_behind: int
 ) -> tuple[int, BS.Baseline | None, int, BS.Baseline | None]:
     """``(index, record, ref index, reference)``: the newest complete record within
-    ``max_behind`` commits of head, and the newest complete one behind it (same bound)."""
+    ``max_behind`` commits of head, and the newest complete one at most ``max_behind`` commits
+    behind that (B2df34b5d9c: the same bound, so 0 reads no reference at all)."""
     found: tuple[int, BS.Baseline] | None = None
     for i, sha in enumerate(history[: max_behind + 1]):
         rec = load(sha)
@@ -243,7 +244,7 @@ def _classify(
     if found is None:
         return -1, None, -1, None
     i, rec = found
-    for j in range(i + 1, min(len(history), i + 1 + max_behind + 1)):
+    for j in range(i + 1, min(len(history), i + max_behind + 1)):
         ref = load(history[j])
         if ref is not None and ref.complete:
             return i, rec, j, ref
@@ -267,7 +268,7 @@ def _last_clean(history: Sequence[str], load: Loader, start: int, max_behind: in
         ref = next(
             (
                 r
-                for j in range(i + 1, min(len(history), i + 2 + max_behind))
+                for j in range(i + 1, min(len(history), i + max_behind + 1))
                 if (r := load(history[j])) is not None and r.complete
             ),
             None,
