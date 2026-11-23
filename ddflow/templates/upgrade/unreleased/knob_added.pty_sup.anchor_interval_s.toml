@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pty_sup.anchor_interval_s"
+new = '900'
+why = "Seconds between the notes (`session.note`, source `lane-io-anchor`) in which a running supervisor records the head of the lane's io log in the committed event log (as `[lane_io] anchor_interval_s` does for a headless..."
+impact = "additive"

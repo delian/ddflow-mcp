@@ -1,0 +1,7 @@
+[exempt]
+"ddflow/services/ptysup/server.py:_TICK_S" = 'the longest the supervisor loop sleeps without an event, so its timers (hello timeout, idle flush, stop grace) fire within this of their time; a loop granularity, not a workload setting (the timers are the [pty_sup] knobs)'
+"ddflow/services/ptysup/server.py:_NAME_MAX" = 'the cut of a client-chosen display name in status and log lines: a defence against a long name, not a workload setting'
+"ddflow/services/ptysup/spec.py:_READ_MAX" = 'the most bytes read back from a spec or state file, which hold a few hundred bytes: a safety bound on a file ddflow wrote, not a workload setting'
+"ddflow/services/ptysup/client.py:_MAX_PACKET" = 'the largest packet a client accepts from a supervisor (output chunks are at most 64 KiB and control packets are small); a safety bound on the peer, while the supervisor side is the [pty_sup] max_packet_bytes knob'
+"ddflow/services/ptysup/launch.py:_POLL_S" = 'how often a launcher looks at the state file while it waits for the supervisor, which is itself bounded by the [pty_sup] start_timeout_s knob'
+"ddflow/services/ptysup/client.py:_TICK_S" = 'how often an interactive attach looks for a terminal resize while the terminal and the socket are quiet: a loop granularity, not a workload setting'

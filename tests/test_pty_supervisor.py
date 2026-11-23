@@ -1,0 +1,537 @@
+"""The lane pty supervisor (RS-pty-supervisor): a ddflow-owned daemon that owns a lane's pty.
+
+Real processes throughout: a fake child (a small Python script) on a real pty, a real supervisor
+started the way production starts it (detached, double-forked), and fake clients that speak the
+real socket protocol. What they pin: output is logged with gapless sequence numbers while nobody
+is attached, a reattach sees the tail, a second writer is refused, the exit code is recorded, the
+lane outlives the process that launched it, a stale owner is fenced, and everything is bounded.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import pty as PT
+from ddflow.config import Config
+from ddflow.services import lane_iolog as IO
+from ddflow.services.ptysup import client as CL
+from ddflow.services.ptysup import launch as LA
+from ddflow.services.ptysup import spec as SP
+from ddflow.services.ptysup import wire as W
+
+pytestmark = pytest.mark.skipif(bool(PT.available()), reason="needs POSIX ptys")
+
+
+def configured(repo: Path, extra: str = "") -> Config:
+    """The repo's config with the supervisor launched in a plain session (no systemd scope) unless asked."""
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[lanes]\njob_unit = "off"\n\n[pty_sup]\nexit_linger_s = 0.0\nidle_flush_s = 0.1\n' + extra
+    )
+    return Config.load(repo)
+
+
+def child(tmp_path: Path, body: str) -> list[str]:
+    script = tmp_path / "child.py"
+    script.write_text("import sys, time, os\n" + textwrap.dedent(body))
+    return [sys.executable, "-u", str(script)]
+
+
+def until(pred, what: str, timeout: float = 20.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got = pred()
+        if got:
+            return got
+        time.sleep(0.05)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def frames(work: Path) -> list[dict]:
+    path = work / IO.FILE
+    if not path.exists():
+        return []
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+
+
+def text_out(work: Path) -> str:
+    return "".join(f["data"] + "\n" for f in frames(work) if f["dir"] == "out")
+
+
+def started(repo, cfg, tmp_path, body, lane="lane-a", **kw):
+    got = LA.start(repo, cfg, lane, child(tmp_path, body), **kw)
+    assert got.ok, got.reason
+    assert got.work is not None
+    return got.work
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+
+
+@pytest.fixture(autouse=True)
+def reap(request):
+    """A test that leaves a supervisor behind must not leave it running: stop every one it started."""
+    seen: list[Path] = []
+    request.node.work_dirs = seen
+    yield
+    for work in seen:
+        st = SP.read_state(work) or {}
+        pid = int(st.get("supervisor_pid") or 0)
+        if pid and SP.supervisor_alive(st):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                continue
+            until(lambda p=pid: not alive(p), "supervisor to end", 15)
+
+
+@pytest.fixture
+def start(repo, tmp_path, request):
+    cfg = configured(repo)
+
+    def go(body, lane="lane-a", **kw):
+        work = started(repo, cfg, tmp_path, body, lane, **kw)
+        request.node.work_dirs.append(work)
+        return work
+
+    go.cfg = cfg
+    return go
+
+
+# -- the protocol -------------------------------------------------------------------------------
+
+
+def test_the_decoder_yields_whole_packets_and_refuses_a_bad_length_or_type():
+    dec = W.Decoder(16)
+    data = W.pack(W.INPUT, b"abc") + W.pack(W.OUTPUT, b"xy")
+    assert dec.feed(data[:4]) == []  # a partial header or body waits
+    assert dec.feed(data[4:]) == [(W.INPUT, b"abc"), (W.OUTPUT, b"xy")]
+    with pytest.raises(W.WireError, match="over the 16 byte cap"):
+        W.Decoder(16).feed(W.pack(W.INPUT, b"x" * 17))
+    with pytest.raises(W.WireError, match="unknown packet type"):
+        W.Decoder(16).feed(b"?\x00\x00\x00\x00")
+
+
+# -- the headline behaviours --------------------------------------------------------------------
+
+LINES = """
+for i in range(5):
+    print("line", i)
+time.sleep(30)
+"""
+
+
+def test_output_is_logged_with_sequence_numbers_while_nobody_is_attached(start):
+    work = start(LINES)
+    until(lambda: "line 4" in text_out(work), "the five lines in the io log")
+    got = frames(work)
+    assert [f["seq"] for f in got] == list(range(1, len(got) + 1))  # gapless
+    assert got[0]["kind"] == "start"
+    assert IO.verify(work).ok  # the hash chain is intact
+    assert all(f["kind"] == "pty" for f in got if f["dir"] == "out")
+
+
+def test_a_reattach_sees_the_tail_the_lane_said_while_it_was_away(start):
+    work = start(LINES)
+    until(lambda: "line 4" in text_out(work), "output")
+    got = CL.tail(SP.socket_path(work), CL.Hello(name="viewer"), 4096, 5)
+    assert got.ok, got.reason
+    assert b"line 0" in got.output and b"line 4" in got.output
+
+
+def test_a_second_writer_is_refused_and_a_reader_is_not(start):
+    work = start(LINES)
+    sock = SP.socket_path(work)
+    link = CL.connect(sock, 5)
+    assert not isinstance(link, str)
+    first = CL._hello(link, CL.Hello(mode="rw", name="first"), 5)
+    assert first.ok, first.reason
+    second = CL.send(sock, CL.Hello(name="second"), b"x", 5)
+    assert not second.ok and "writer lease is held by first" in second.reason
+    reader = CL.tail(sock, CL.Hello(name="reader"), 100, 5)
+    assert reader.ok  # read-only attach is always possible
+    st = CL.status(sock, 5).status
+    assert st["writer"] == "first"
+    link.close()
+    until(lambda: not CL.status(sock, 5).status.get("writer"), "the lease to free on disconnect")
+    assert CL.send(sock, CL.Hello(name="third"), b"y", 5).ok
+
+
+def test_the_exit_code_is_recorded_in_the_log_and_the_state_file(start):
+    work = start("print('done'); sys.exit(3)")
+    st = until(lambda: (s := SP.read_state(work)) and s["status"] == "exited" and s, "the exit in state.json")
+    assert st["exit_code"] == 3 and st["signal"] == 0
+    last = frames(work)[-1]
+    assert last["kind"] == "exit" and last["data"].startswith("exit 3")
+    assert IO.verify(work).ok
+    until(lambda: not alive(st["supervisor_pid"]), "the supervisor to end with its lane")
+    assert not SP.socket_path(work).exists()
+
+
+def test_a_signal_death_is_recorded_as_a_signal_not_a_code(start):
+    work = start("os.kill(os.getpid(), 9)")
+    st = until(lambda: (s := SP.read_state(work)) and s["status"] == "exited" and s, "exit")
+    assert st["exit_code"] is None and st["signal"] == 9
+
+
+def test_the_lane_outlives_the_process_that_launched_it(repo, tmp_path, request):
+    configured(repo)
+    launcher = tmp_path / "launcher.py"
+    body = child(tmp_path, LINES)
+    launcher.write_text(
+        textwrap.dedent(
+            f"""
+            import sys, time
+            sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+            from pathlib import Path
+            from ddflow.config import Config
+            from ddflow.services.ptysup import launch
+            repo = Path({str(repo)!r})
+            got = launch.start(repo, Config.load(repo), "lane-a", {body!r})
+            print(got.ok, got.reason, flush=True)
+            time.sleep(60)
+            """
+        )
+    )
+    ctl = subprocess.Popen([sys.executable, str(launcher)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    assert ctl.stdout.readline().startswith("True"), "the launcher did not start the lane"
+    work = repo / ".ddflow" / "local" / "work" / "lane-a"
+    request.node.work_dirs.append(work)
+    st = SP.read_state(work)
+    os.killpg(ctl.pid, signal.SIGKILL)  # the control agent dies, hard
+    ctl.wait()
+    time.sleep(0.3)
+    assert alive(st["supervisor_pid"]) and alive(st["child_pid"])
+    again = CL.status(SP.socket_path(work), 5)
+    assert again.ok and again.status["state"] == "running"
+    until(lambda: "line 4" in text_out(work), "output")
+
+
+# -- ownership ----------------------------------------------------------------------------------
+
+
+def test_a_stale_epoch_is_refused_and_an_adoption_fences_the_old_owner(start):
+    work = start(LINES, owner="old-session", epoch=1)
+    sock = SP.socket_path(work)
+    old = CL.connect(sock, 5)
+    assert CL._hello(old, CL.Hello(mode="rw", owner="old-session", epoch=1, name="old"), 5).ok
+    # the adopter's writer hello (epoch 2) raises the floor, evicts the old writer and takes the lease
+    assert CL.send(sock, CL.Hello(owner="new-session", epoch=2, name="new"), b"", 5).ok
+    told = []
+    while (pk := old.packet(5)) is not None:  # the old writer is told why, then disconnected
+        told.append(pk)
+    assert any(k == W.REFUSE and b"fenced" in body for k, body in told)
+    late = CL.send(sock, CL.Hello(owner="old-session", epoch=1, name="old-again"), b"x", 5)
+    assert not late.ok and "stale epoch" in late.reason
+    assert CL.status(sock, 5).status["epoch"] == 2
+    assert CL.send(sock, CL.Hello(owner="new-session", epoch=2, name="new"), b"ok\n", 5).ok
+    marks = [f["data"] for f in frames(work) if f["kind"] == "marker"]
+    assert any("owner floor raised from epoch 1" in m for m in marks)
+
+
+def test_another_owner_at_the_same_epoch_is_refused(start):
+    work = start(LINES, owner="alice", epoch=3)
+    got = CL.tail(SP.socket_path(work), CL.Hello(owner="mallory", epoch=3), 10, 5)
+    assert not got.ok and "not the owner at epoch 3" in got.reason
+
+
+def test_a_caller_with_no_owner_known_is_not_judged(start):
+    work = start(LINES, owner="alice", epoch=3)
+    assert CL.tail(SP.socket_path(work), CL.Hello(), 10, 5).ok  # a person at a shell
+
+
+# -- input and secrets --------------------------------------------------------------------------
+
+ECHO = "for line in sys.stdin:\n    print('got', line.strip(), flush=True)\n"
+
+
+def test_sent_text_reaches_the_lane(start):
+    work = start(ECHO)
+    sock = SP.socket_path(work)
+    assert CL.send(sock, CL.Hello(name="agent"), b"hello lane\n", 5).ok
+    until(lambda: "got hello lane" in text_out(work), "the echo")
+
+
+def test_input_is_not_logged_by_default_only_counted(start):
+    work = start(ECHO)
+    sock = SP.socket_path(work)
+    CL.send(sock, CL.Hello(name="agent"), b"hunter2-password\n", 5)
+    until(lambda: "got hunter2-password" in text_out(work), "echo")  # the lane's own echo is output
+    assert not [f for f in frames(work) if f["dir"] == "in"]
+    assert CL.status(sock, 5).status["in_bytes"] == len(b"hunter2-password\n")
+
+
+def test_input_is_logged_redacted_when_the_knob_is_on(repo, tmp_path, request):
+    cfg = configured(repo, "log_input = true\n")
+    work = started(repo, cfg, tmp_path, ECHO)
+    request.node.work_dirs.append(work)
+    key = "sk-ant-api03-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+    CL.send(SP.socket_path(work), CL.Hello(name="agent"), f"key {key}\n".encode(), 5)
+    until(lambda: any(f["dir"] == "in" for f in frames(work)), "an in frame")
+    raw = (work / IO.FILE).read_text()
+    assert key not in raw
+
+
+def test_a_secret_the_launcher_injected_is_redacted_in_the_log(repo, tmp_path, request, monkeypatch):
+    cfg = configured(repo)
+    monkeypatch.setenv("LANE_TEST_SECRET", "zz-injected-secret-value-123")
+    work = started(repo, cfg, tmp_path, "print('token', os.environ['LANE_TEST_SECRET'])\ntime.sleep(30)",
+                   env_names=["LANE_TEST_SECRET"], secret_names=["LANE_TEST_SECRET"])
+    request.node.work_dirs.append(work)
+    until(lambda: "token" in text_out(work), "the line")
+    raw = (work / IO.FILE).read_text()
+    assert "zz-injected-secret-value-123" not in raw and "[REDACTED]" in raw
+
+
+# -- never blocked, always bounded --------------------------------------------------------------
+
+FLOOD = """
+chunk = "x" * 1000
+for i in range(4000):
+    print(chunk)
+print("flood done", flush=True)
+time.sleep(30)
+"""
+
+
+def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(repo, tmp_path, request):
+    cfg = configured(repo, "client_buffer_bytes = 65536\n")
+    work = started(repo, cfg, tmp_path, "time.sleep(1.5)\n" + FLOOD)  # the client attaches first
+    request.node.work_dirs.append(work)
+    sock = SP.socket_path(work)
+    link = CL.connect(sock, 5)
+    assert CL._hello(link, CL.Hello(name="deaf", replay=0), 5).ok  # attached, then never reads again
+    until(lambda: "flood done" in text_out(work), "the lane to finish writing despite the deaf client")
+    assert CL.status(sock, 5).status["clients"] == []
+    link.close()
+
+
+def test_the_log_stays_inside_its_caps_under_a_flood(repo, tmp_path, request):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    cfg = configured(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[lanes]\njob_unit = "off"\n[pty_sup]\nexit_linger_s = 0.0\n[lane_io]\nmax_bytes = 65536\nmax_segments = 2\nanchor_interval_s = 0\n'
+    )
+    cfg = Config.load(repo)
+    work = started(repo, cfg, tmp_path, FLOOD)
+    request.node.work_dirs.append(work)
+    until(lambda: "flood done" in (work / IO.FILE).read_text() if (work / IO.FILE).exists() else False, "flood", 30)
+    sizes = [p.stat().st_size for p in IO.segment_paths(work)]
+    assert len(sizes) <= 2 and all(s <= 65536 + 9000 for s in sizes)
+    assert any(f["kind"] == "truncated" for f in frames(work)) or len(sizes) == 2
+
+
+def test_a_client_that_breaks_the_framing_is_disconnected_and_the_lane_is_unaffected(start):
+    work = start(LINES)
+    sock = SP.socket_path(work)
+    raw = PT.connect_unix(sock, 5)
+    raw.sendall(b"H\xff\xff\xff\xff")  # a packet length far past max_packet_bytes
+    raw.settimeout(5)
+    try:
+        closed = raw.recv(4096) == b""
+    except ConnectionResetError:
+        closed = True
+    assert closed
+    raw.close()
+    assert CL.status(sock, 5).status["state"] == "running"
+
+
+def test_a_connection_that_never_says_hello_is_dropped(repo, tmp_path, request):
+    cfg = configured(repo, "hello_timeout_s = 0.3\n")
+    work = started(repo, cfg, tmp_path, LINES)
+    request.node.work_dirs.append(work)
+    raw = PT.connect_unix(SP.socket_path(work), 5)
+    raw.settimeout(5)
+    assert raw.recv(10) == b""  # the supervisor closed it
+    raw.close()
+
+
+def test_the_client_cap_is_enforced_with_a_reason(repo, tmp_path, request):
+    cfg = configured(repo, "max_clients = 2\n")
+    work = started(repo, cfg, tmp_path, LINES)
+    request.node.work_dirs.append(work)
+    sock = SP.socket_path(work)
+    held = [CL.connect(sock, 5) for _ in range(2)]
+    for h in held:
+        assert CL._hello(h, CL.Hello(), 5).ok
+    third = CL.tail(sock, CL.Hello(), 10, 5)
+    assert not third.ok and "the cap" in third.reason
+    for h in held:
+        h.close()
+
+
+# -- placement and permissions ------------------------------------------------------------------
+
+
+def test_the_socket_is_private_and_lives_in_the_durable_work_dir_not_tmp(start, repo):
+    work = start(LINES)
+    sock = SP.socket_path(work)
+    assert str(sock).startswith(str(repo / ".ddflow" / "local" / "work"))
+    assert "/.ddflow/local/work/lane-a/pty/" in str(sock)
+    assert stat.S_IMODE(sock.stat().st_mode) == 0o600
+    assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE((sock.parent / SP.STATE).stat().st_mode) == 0o600
+    spec_text = (sock.parent / SP.SPEC).read_text()
+    assert "argv" in spec_text
+
+
+def test_a_long_repository_path_still_binds(tmp_path):
+    deep = tmp_path / ("d" * 60) / ("e" * 60)
+    deep.mkdir(parents=True)
+    path = deep / "pty.sock"
+    srv = PT.listen_unix(path)
+    cli = PT.connect_unix(path, 2)
+    cli.close()
+    srv.close()
+
+
+# -- stopping and signals -----------------------------------------------------------------------
+
+DEAF = """
+import signal
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("ready", flush=True)
+time.sleep(60)
+"""
+
+
+def test_stop_asks_then_kills_after_the_grace_and_records_the_exit(repo, tmp_path, request):
+    cfg = configured(repo, "stop_grace_s = 0.5\n")
+    work = started(repo, cfg, tmp_path, DEAF)
+    request.node.work_dirs.append(work)
+    until(lambda: "ready" in text_out(work), "ready")
+    sock = SP.socket_path(work)
+    assert CL.signal_lane(sock, CL.Hello(name="op"), "STOP", 5).ok
+    st = until(lambda: (s := SP.read_state(work)) and s["status"] == "exited" and s, "the exit", 20)
+    assert st["signal"] == 9
+    marks = " ".join(f["data"] for f in frames(work) if f["kind"] == "marker")
+    assert "stop requested" in marks and "SIGKILL" in marks
+
+
+def test_an_unknown_signal_is_refused_with_the_vocabulary(start):
+    work = start(LINES)
+    got = CL.signal_lane(SP.socket_path(work), CL.Hello(), "SEGV", 5)
+    assert not got.ok and "STOP" in got.reason
+
+
+def test_a_supervisor_sigterm_stops_the_lane_and_leaves_no_zombie(start):
+    work = start(LINES)
+    st = SP.read_state(work)
+    os.kill(st["supervisor_pid"], signal.SIGTERM)
+    until(lambda: not alive(st["supervisor_pid"]), "the supervisor to end")
+    assert not alive(st["child_pid"])  # the lane never outlives its supervisor
+    assert SP.read_state(work)["status"] == "exited"
+
+
+# -- starting -----------------------------------------------------------------------------------
+
+
+def test_a_second_start_of_a_running_lane_is_refused(start, repo, tmp_path):
+    start(LINES)
+    again = LA.start(repo, start.cfg, "lane-a", child(tmp_path, LINES))
+    assert not again.ok and "already has a running pty supervisor" in again.reason
+
+
+def test_the_knob_off_refuses_a_start(repo, tmp_path):
+    cfg = configured(repo, "enabled = false\n")
+    got = LA.start(repo, cfg, "lane-a", ["true"])
+    assert not got.ok and "enabled is false" in got.reason
+
+
+def test_a_command_that_cannot_run_is_reported_with_the_reason(repo, tmp_path):
+    cfg = configured(repo)
+    got = LA.start(repo, cfg, "lane-a", ["/nonexistent/program-xyz"])
+    assert not got.ok and "failed to start" in got.reason
+
+
+def test_a_bad_lane_name_is_refused(repo):
+    cfg = configured(repo)
+    got = LA.start(repo, cfg, "../escape", ["true"])
+    assert not got.ok
+
+
+def test_the_unit_plan_names_a_scope_of_its_own(repo, monkeypatch):
+    from ddflow.services.lanes import unit as UNIT
+
+    cfg = Config.load(repo)
+    cfg.lanes.job_unit = "auto"
+    monkeypatch.setattr(UNIT, "systemd_available", lambda: True)
+    monkeypatch.setattr(UNIT, "_loaded", lambda name: False)
+    plan = UNIT.plan(cfg, owner="o", item="lane-a")
+    assert plan.unit.startswith("ddflow-job-") and "--scope" in plan.argv and "--user" in plan.argv
+
+
+# -- the terminal: size, redraw and an interactive attach ---------------------------------------
+
+WINCH = """
+import signal
+def on_winch(*_):
+    print("winch", os.get_terminal_size().lines, "x", os.get_terminal_size().columns, flush=True)
+signal.signal(signal.SIGWINCH, on_winch)
+print("ready", flush=True)
+while True:
+    time.sleep(1)
+"""
+
+
+def test_a_writer_attach_sets_the_terminal_size_and_asks_for_a_redraw(start):
+    work = start(WINCH)
+    until(lambda: "ready" in text_out(work), "ready")
+    sock = SP.socket_path(work)
+    link = CL.connect(sock, 5)
+    assert CL._hello(link, CL.Hello(mode="rw", rows=31, cols=101, name="tty"), 5).ok
+    until(lambda: "winch 31 x 101" in text_out(work), "the lane to see the new size and SIGWINCH")
+    link.close()
+    assert CL.redraw(sock, CL.Hello(name="op"), 5).ok
+    until(lambda: text_out(work).count("winch 31 x 101") >= 2, "a second SIGWINCH from the redraw act")
+
+
+def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start):
+    import threading
+
+    work = start(ECHO)
+    sock = SP.socket_path(work)
+    user_master, user_tty = os.openpty()  # the person's terminal: we are the person on the master side
+    PT.set_nonblocking(user_master)
+    seen = bytearray()
+    done = threading.Event()
+
+    def watch():
+        while not done.is_set():
+            data = PT.read_nb(user_master, 4096)
+            if data:
+                seen.extend(data)
+            else:
+                time.sleep(0.02)
+
+    def person():
+        time.sleep(0.3)
+        os.write(user_master, b"abc\r")
+        until(lambda: b"got abc" in seen, "the echo through the attach")
+        os.write(user_master, b"\x1c")  # the detach key
+
+    threads = [threading.Thread(target=watch, daemon=True), threading.Thread(target=person, daemon=True)]
+    for t in threads:
+        t.start()
+    got = CL.attach(sock, CL.Hello(mode="rw", name="person"), stdin=user_tty, stdout=user_tty, detach_key="\x1c", timeout=5)
+    done.set()
+    assert got.ok and got.reason == "detached", got
+    assert b"got abc" in seen
+    until(lambda: not CL.status(sock, 5).status["writer"], "the writer lease to free")
+    os.close(user_master)
+    os.close(user_tty)

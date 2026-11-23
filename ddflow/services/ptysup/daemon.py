@@ -1,0 +1,180 @@
+"""Start a pty supervisor from its spec file (RS-pty-supervisor): `python -m ddflow.services.ptysup <spec>`.
+
+Reads the spec, opens the lane's io log (`services/lane_iolog`: redacted, bounded, hash-chained),
+forks the lane's command on a fresh pty, binds the private socket, writes ``state.json`` and serves
+until the lane ends. With ``--daemonize`` the process forks first and the parent returns at once,
+so a launcher that does not wait for it leaves no zombie behind. A supervisor that cannot start
+writes ``state.json`` with status ``failed`` and the reason (the launcher reads it) and exits 1.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import signal
+import sys
+from dataclasses import fields, replace
+from pathlib import Path
+from typing import Any
+
+from ...adapters import pty as PT
+from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
+from ...config import Config
+from ...config_sections.pty_sup import PtySupConfig
+from ...infra.log import EventLog
+from .. import lane_iolog as IO
+from .. import lane_iolog_view as IV
+from . import spec as SP
+from .server import Supervisor
+
+#: Variables every lane gets without naming them: where programs live, who the user is, the locale.
+BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "TMPDIR", "XDG_RUNTIME_DIR")
+DEFAULT_TERM = "xterm-256color"
+#: What a start can fail with: a command that cannot run, a path or socket that cannot be made, a bad spec.
+_START_FAILURES = (OSError, ValueError, TypeError, KeyError, RuntimeError)
+
+
+def settings_of(cfg: Config, spec: SP.Spec) -> PtySupConfig:
+    """`[pty_sup]` as the launcher saw it (the spec carries the values) over this process's own."""
+    known = {f.name for f in fields(PtySupConfig)}
+    return replace(cfg.pty_sup, **{k: v for k, v in spec.settings.items() if k in known})
+
+
+def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
+    """The environment of the lane's command: the base names, the named ones, then the literal ones."""
+    out = {k: env[k] for k in BASE_ENV if k in env}
+    out["TERM"] = DEFAULT_TERM
+    out.update({k: env[k] for k in spec.env_names if k in env})
+    out.update(spec.fixed_env)
+    return out
+
+
+def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
+    """Write ``state.json``: what a reader needs when the supervisor is not answering."""
+    pid = os.getpid()
+    data: dict[str, Any] = {
+        "lane": spec.lane,
+        "supervisor_pid": pid,
+        "supervisor_start": SP.pid_start(pid),
+        "owner": spec.owner,
+        "epoch": spec.epoch,
+        "socket": str(SP.socket_path(work)),
+    }
+    if sup is not None:
+        data.update(
+            status="exited" if sup.ended else "running",
+            child_pid=sup.child.pid,
+            started=sup.started,
+            ended=sup.ended,
+            exit_code=sup.exit_code,
+            signal=sup.exit_signal,
+            owner=sup.owner,
+            epoch=sup.epoch,
+            log_head=list(sup.io.head()) if sup.io is not None else [0, ""],
+            clients=len([c for c in sup.clients.values() if c.attached]),
+        )
+    data.update(extra)
+    with contextlib.suppress(OSError):
+        SP.write_json(SP.folder(work) / SP.STATE, data)
+
+
+def _detach() -> bool:
+    """Fork once: the parent is told so (False) and returns; the child carries on as the supervisor
+    (True), in a session of its own with stdin closed and stderr on the supervisor log."""
+    if os.fork():
+        return False
+    os.setsid()
+    return True
+
+
+def _redirect(work: Path) -> None:
+    devnull = os.open(os.devnull, os.O_RDWR)
+    os.dup2(devnull, 0)
+    log = os.open(SP.folder(work) / SP.LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    os.dup2(log, 1)
+    os.dup2(log, 2)
+    os.close(devnull)
+    os.close(log)
+
+
+def _open_log(spec: SP.Spec, cfg: Config, secrets: tuple[str, ...]) -> tuple[Any, str]:
+    """(the io log or None, why none): the lane runs either way, with the reason in its state."""
+    if not cfg.lane_io.enabled:
+        return None, "the io log is off ([lane_io] enabled = false): output is drained and not kept"
+    want = IO.spec_for(Path(spec.repo), cfg, spec.lane, owner=spec.owner, epoch=spec.epoch, secrets=secrets)
+    if not isinstance(want, IO.Spec):
+        return None, f"io log not kept: {want.reason}" if isinstance(want, IO.Refused) else "no io log"
+    got = IO.open_log(want)
+    if isinstance(got, IO.Refused):
+        return None, f"io log not kept: {got.reason}"
+    return got, ""
+
+
+def _anchor_hook(cfg: Config, spec: SP.Spec, io: Any, every: float) -> Any:
+    """Record the log head in the committed event log while frames arrive (see ``[pty_sup]
+    anchor_interval_s``); the note function (the end of the lane writes the last one), or None."""
+    try:
+        log = EventLog(Path(spec.repo), spec.lane, log_cfg=cfg.log)
+    except (OSError, ValueError):
+        return None
+
+    def note(seq: int, digest: str) -> None:
+        with contextlib.suppress(Exception):
+            log.append("session.note", spec.item, {"text": IV.anchor_text(spec.lane, seq, digest, CLOCK.wall()), "item": spec.item, "source": IV.ANCHOR_SOURCE})
+
+    io.set_anchor(note, every)
+    return note
+
+
+def serve(spec_path: Path, *, daemonize: bool = False) -> int:
+    """Run the supervisor of ``spec_path``; the lane's exit code, or 1 when it could not start."""
+    spec = SP.read_spec(spec_path)
+    work = spec_path.parent.parent
+    if isinstance(spec, str):
+        sys.stderr.write(f"ddflow pty supervisor: {spec}\n")
+        return 1
+    if daemonize and not _detach():
+        return 0
+    if daemonize:
+        _redirect(work)
+    try:
+        return _serve(spec, work)
+    except _START_FAILURES as exc:  # a start that fails says why in the state file the launcher reads
+        _state(None, spec, work, status="failed", reason=f"{type(exc).__name__}: {exc}"[:500])
+        sys.stderr.write(f"ddflow pty supervisor: {type(exc).__name__}: {exc}\n")
+        return 1
+
+
+def _serve(spec: SP.Spec, work: Path) -> int:
+    loaded = Config.load(Path(spec.repo))
+    cfg = replace(loaded, pty_sup=settings_of(loaded, spec))
+    env = ENV.snapshot()
+    secrets = tuple(env[n] for n in spec.secret_names if env.get(n))
+    io, note = _open_log(spec, cfg, secrets)
+    note_head = _anchor_hook(cfg, spec, io, float(cfg.pty_sup.anchor_interval_s)) if io is not None else None
+    master, slave = PT.open_pty(int(cfg.pty_sup.rows), int(cfg.pty_sup.cols))
+    try:
+        child = PT.spawn(spec.argv, slave, cwd=spec.cwd or None, env=child_env(spec, env))
+    finally:
+        os.close(slave)
+    listener = PT.listen_unix(SP.socket_path(work))
+    sup = Supervisor(spec=spec, cfg=cfg, work_dir=work, master=master, child=child, listener=listener, io=io, on_state=lambda s: _state(s, spec, work, io_note=note))
+    _state(sup, spec, work, io_note=note)
+    signal.signal(signal.SIGTERM, lambda *_: sup.request_stop("SIGTERM to the supervisor"))
+    signal.signal(signal.SIGINT, lambda *_: sup.request_stop("SIGINT to the supervisor"))
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        code = sup.run()
+    finally:
+        with contextlib.suppress(OSError):
+            SP.socket_path(work).unlink()
+        os.close(master)
+        if io is not None:
+            if note_head is not None:
+                seq, h = io.head()
+                if seq:
+                    note_head(seq, h)
+            io.close()
+    _state(sup, spec, work, io_note=note)
+    return code
