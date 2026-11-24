@@ -5043,6 +5043,14 @@
       restart.lanes_max = 10   [default]
           Most lanes and most vanished /tmp files the RESTARTED finding names; the
           rest are counted.
+      restart.settle_lanes = True   [default]
+          Whether the periodic health pass (`ddflow health --run`) records a machine
+          restart as a `host.restarted` event and ends every lane the registry still
+          shows running that started before the boot: its `lane.ended` is class
+          `transient`, its lease is released so the item is ready again and a lane can
+          resume under the same identity, and the claim is not counted as a failure.
+          Nothing is signalled. Off leaves the restart a local file and the lanes
+          'stopped (reason unknown)' until their leases expire.
       resultcache.enabled = True   [default]
           Whether a `ci` or `unit_tests` command gate reuses a recorded result for the
           same code tree, command and environment instead of running again. The key is

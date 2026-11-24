@@ -79,3 +79,12 @@ my own unit too" is `ddflow config health.host_units '["claude-rc@*.service", "m
    job a stop reached, `gone ... killed` for one nothing could reach (a power cut, SIGKILL).
 4. Gate runs that died are re-run once (never a duplicate while one is alive).
 5. `ddflow doctor` should list none of the findings above once the host administrator has acted.
+
+## After a reboot: the lanes end as transient (RS-maintenance-window)
+
+The first `ddflow health --run` after a boot id change writes one `host.restarted` event and ends
+every lane the registry still shows running that started before the boot: `lane.ended` class
+`transient`, lease released, registry entry ended, nothing signalled. `ddflow lanes advise` then
+names the resume, under the same lane identity, and `repeat_claims` does not count the claim.
+`[restart] settle_lanes = false` turns it off. A user-manager stop without a reboot changes no boot
+id and is not covered; the planned maintenance window (a start and an end command) is still open.
