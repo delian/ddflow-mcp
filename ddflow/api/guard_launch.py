@@ -76,14 +76,21 @@ def guard_foreign_launch() -> int:
     if would_run(foreign):
         return OK
     try:
-        I.repoint_shared_editable(foreign.worktree, foreign.primary)
+        healed = I.repoint_shared_editable(foreign.worktree, foreign.primary)
     except Exception:
-        pass
+        healed = False
+    # Said only when files were rewritten (B585df26eb1): a refusal that changed nothing must
+    # not send the caller looking for a rewrite that never happened, and names the remedy.
+    after = (
+        f"the shared editable install was reset to {I.normalise_path(foreign.primary)}"
+        " — re-run the command"
+        if healed
+        else "the shared editable install was not changed; run it from your own tree"
+        " (the worktree's .ddflow/local/bin/ddflow) or from the primary checkout"
+    )
     print(
         f"ddflow: {I.FOREIGN_LAUNCH_REFUSAL}"
-        f" {I.normalise_path(foreign.worktree)}, not the primary or your own tree;"
-        " the shared editable install was reset to"
-        f" {I.normalise_path(foreign.primary)} — re-run the command",
+        f" {I.normalise_path(foreign.worktree)}, not the primary or your own tree; {after}",
         file=sys.stderr,
     )
     return FAIL
