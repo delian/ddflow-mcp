@@ -31,6 +31,7 @@ from typing import Any
 from ..adapters import fsio
 from ..adapters.digest import content_digest
 from ..config import Config
+from ..infra import fsio as IFS
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -46,7 +47,7 @@ _LANE_OK = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 #: (lane folder, cap) of the open `active` scopes, innermost last: what `ensure_room_active` checks.
-_OPEN: list[tuple[Path, int]] = []
+_OPEN: list[tuple[Path, int, Path, Config]] = []
 
 
 class TmpError(Exception):
@@ -127,6 +128,7 @@ def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> dict
 def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """`env_for` for a lane about to LAUNCH: refused (`TmpError`) when its folder is over the cap,
     otherwise made, so the child finds it."""
+    trim_cache(repo, cfg)
     ensure_room(repo, cfg, lane)
     return env_for(repo, cfg, lane, create=True)
 
@@ -141,7 +143,7 @@ def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
         yield path
         return
     shared = shared_root(repo, cfg)
-    _OPEN.append((path, int(cfg.tmp.max_bytes)))
+    _OPEN.append((path, int(cfg.tmp.max_bytes), Path(repo), cfg))
     try:
         with fsio.temp_scope(
             shared, path, env_for(repo, cfg, lane), make=lambda: make_private(path)
@@ -241,7 +243,8 @@ def ensure_room_active() -> None:
     """`ensure_room` for the lane of the open `active` scope (no scope: nothing to bound). What a
     ci scratch tree asks before it makes one, with no config of its own at hand."""
     if _OPEN:
-        path, cap = _OPEN[-1]
+        path, cap, repo, cfg = _OPEN[-1]
+        trim_cache(repo, cfg)
         _check(path, path.name, cap)
 
 
@@ -261,3 +264,103 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),
     }
+
+
+#: A pytest run's own directory below ``pytest-of-<user>``.
+_RUN_DIR = re.compile(r"pytest-\d+")
+#: Bytes in a KiB, for the size line.
+_KIB = 1024
+_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
+
+
+def human(n: int) -> str:
+    """``n`` bytes as ``2.0 KiB`` (``512 B`` below a KiB)."""
+    size = float(n)
+    for unit in _UNITS:
+        if size < _KIB or unit == _UNITS[-1]:
+            return f"{int(size)} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= _KIB
+    return f"{n} B"
+
+
+@dataclass(frozen=True)
+class RunEnd:
+    """What `finish_pytest_run` did: the run's size, what stayed and what went."""
+
+    name: str
+    bytes: int = 0
+    files: int = 0
+    green: bool = False
+    kept: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    skipped: str = ""  #: why nothing was touched ("" when the run was handled)
+
+    def line(self) -> str:
+        """The one line a test run prints: its size and whether its directory stays."""
+        n = f"{self.files} file{'s' if self.files != 1 else ''}"
+        fate = "kept" if self.name in self.kept else "removed"
+        tail = (
+            f" ({self.skipped})"
+            if self.skipped
+            else f" ({'green' if self.green else 'red'}, {fate})"
+        )
+        return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        return Path(path).resolve().is_relative_to(Path(root).resolve())
+    except OSError:
+        return False
+
+
+def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, now: float) -> RunEnd:
+    """The end of a pytest run whose base temp is ``current`` (``<lane>/pytest-of-<user>/pytest-N``):
+    a green run's directory is removed at once, a red run's stays within ``[tmp].pytest_keep``
+    slots (newest first) and ``[tmp].keep_failed_hours``; the older run directories go. Only
+    directories named ``pytest-<N>`` below a ``pytest-of-<user>`` folder of the project's temp root
+    are touched: a base temp anywhere else (the system temp) is only measured."""
+    current = Path(current)
+    got = usage(current)
+    shared = shared_root(repo, cfg)
+    if not _RUN_DIR.fullmatch(current.name) or not _under(current, shared) or is_system(repo, cfg):
+        return RunEnd(
+            current.name, got.bytes, got.files, green, skipped="not in the project's temp folder"
+        )
+    keep = int(cfg.tmp.pytest_keep)
+    horizon = now - int(cfg.tmp.keep_failed_hours) * 3600.0
+    runs = []
+    for d in current.parent.iterdir():
+        if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink():
+            try:
+                runs.append((d != current, -d.stat().st_mtime, d.name, d))
+            except OSError:
+                continue
+    kept: list[str] = []
+    removed: list[str] = []
+    for is_old, neg_mtime, _name, d in sorted(runs, key=lambda t: t[:3]):
+        fresh = (not is_old) or -neg_mtime >= horizon  # the run that just ended is never "stale"
+        stays = fresh and len(kept) < keep and not (not is_old and green)
+        if stays:
+            kept.append(d.name)
+        else:
+            IFS.rmtree_owned(d)
+            removed.append(d.name)
+    return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
+
+
+def trim_cache(repo: Path, cfg: Config) -> int:
+    """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
+    than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
+    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp."""
+    if not cfg.tmp.cache_in_project or is_system(repo, cfg):
+        return 0
+    cache = shared_root(repo, cfg) / "cache"
+    got = usage(cache)
+    if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
+        return 0
+    for child in sorted(cache.iterdir()):
+        IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
+            missing_ok=True
+        )
+    return got.bytes

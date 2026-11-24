@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import _gitquiet
@@ -310,3 +311,40 @@ def old(tmp_path: Path) -> Path:
     subprocess.run(["git", "-C", str(r), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(r), "commit", "-qm", "old"], check=True)
     return r
+
+
+def _project_of(base: Path) -> Path | None:
+    """The project whose temp folder (``<project>/.ddflow/local/tmp``) holds ``base``, or None."""
+    for parent in base.parents:
+        if (
+            parent.name == "tmp"
+            and parent.parent.name == "local"
+            and parent.parent.parent.name == ".ddflow"
+        ):
+            return parent.parent.parent.parent
+    return None
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """TMP-pytest-retention: when pytest's base temp is in the project's temp folder, the run says
+    what it holds, a green run removes its directory at once, a red run's is kept within
+    ``[tmp].pytest_keep`` and ``[tmp].keep_failed_hours``. Controller only (xdist workers skip it)."""
+    config = session.config
+    factory = getattr(config, "_tmp_path_factory", None)
+    if hasattr(config, "workerinput") or factory is None:
+        return
+    try:
+        base = Path(factory.getbasetemp())
+        project = _project_of(base.resolve())
+        if project is None:
+            return
+        from ddflow.services import tmproot
+
+        cfg = Config.load(project)
+        green = exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED)
+        end = tmproot.finish_pytest_run(project, cfg, base, green=green, now=time.time())
+        reporter = config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_line(end.line())
+    except (OSError, ValueError):  # a bookkeeping line must never change a run's verdict
+        return

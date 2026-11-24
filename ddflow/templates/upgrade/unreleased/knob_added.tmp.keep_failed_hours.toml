@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.keep_failed_hours"
+new = '24'
+why = "Hours a red pytest run's directory is kept in the lane folder."
+impact = "additive"
