@@ -1410,6 +1410,19 @@
    },
    "v": 1
   },
+  "watch.observed": {
+   "fields": {
+    "digest": ["str"],
+    "now": ["float"],
+    "outcome": ["str"],
+    "reason": ["str"],
+    "source": ["str"],
+    "value": ["str"],
+    "via": ["str"],
+    "watch": ["str"]
+   },
+   "v": 1
+  },
   "worktree.adopted": {
    "fields": {
     "base": ["str"],

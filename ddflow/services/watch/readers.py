@@ -9,8 +9,6 @@ network and the commands are operator-defined: a host or a program not in `[watc
 
 from __future__ import annotations
 
-import subprocess
-import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,7 +32,7 @@ def _run_argv(argv: list[str], timeout_s: float) -> tuple[int | None, str, str]:
     """``(exit code or None, stdout, why not)``: the default argv runner (no shell, stdin detached)."""
     try:
         done = PROC.run(argv, capture_output=True, text=True, timeout=timeout_s, check=False)
-    except subprocess.TimeoutExpired:
+    except PROC.TimeoutExpired:
         return None, "", f"timed out after {timeout_s:g}s"
     except OSError as exc:
         return None, "", f"could not run {argv[0]}: {exc}"
@@ -67,7 +65,7 @@ READERS: Registry[Reader] = Registry("watch source")
 
 def read_http(w: Watch, cfg: Config, repo: Path, ports: Ports) -> Read:
     url = w.source["url"]
-    host = urllib.parse.urlsplit(url).hostname or ""
+    host = HTTP.host_of(url)
     if host not in cfg.watch.allowed_hosts:
         return Read(
             None, f"host {host or url!r} is not in [watch].allowed_hosts (an operator allows it)"
