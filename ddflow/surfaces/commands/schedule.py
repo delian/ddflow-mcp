@@ -14,6 +14,7 @@ import argparse
 import sys
 from typing import Any
 
+from ...core import clock
 from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
 from ..context import Ctx
@@ -183,10 +184,57 @@ def _cadence(c: dict[str, Any]) -> str:
     )
 
 
+def _minute(iso: str) -> str:
+    return clock.fmt_minute(iso) if iso else "-"
+
+
+def _tail(o: dict[str, Any]) -> str:
+    """The observed columns of a list line: last run, next run, how late, the failure streak, the pause."""
+    if not o:
+        return ""
+    parts = [f"last {_minute(o.get('last_run', ''))}", f"next {_minute(o.get('next_run', ''))}"]
+    if o.get("late_by_s"):
+        parts.append(f"late {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
+    if o.get("failures_in_a_row"):
+        parts.append(f"{o['failures_in_a_row']} failed")
+    if o.get("paused"):
+        parts.append("PAUSED")
+    return "  " + "  ".join(parts)
+
+
 def _line(r: dict[str, Any]) -> str:
     off = "" if r.get("enabled", True) else "  (disabled)"
     title = f"  {r['title']}" if r.get("title") else ""
-    return f"{r['id']:<22} {_cadence(r.get('cadence') or {}):<12} {r.get('mode', ''):<6} [{r['source']}]{title}{off}"
+    head = f"{r['id']:<22} {_cadence(r.get('cadence') or {}):<12} {r.get('mode', ''):<6} [{r['source']}]"
+    return f"{head}{title}{off}{_tail(r.get('observed') or {})}"
+
+
+def _observed_lines(o: dict[str, Any]) -> list[str]:
+    """The `show` block: where the job stands now and its bounded history (newest last)."""
+    if not o:
+        return []
+    lines = [
+        f"  state     {o.get('state', '')}",
+        f"  last run  {o.get('last_run') or '-'}",
+        f"  next run  {o.get('next_run') or '-'}",
+    ]
+    if o.get("late_by_s"):
+        lines.append(f"  late by   {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
+    lines.append(f"  failures in a row  {o.get('failures_in_a_row', 0)}")
+    if o.get("paused"):
+        lines.append(
+            f"  PAUSED    {o.get('last_failure') or 'after repeated failures'} (edit the job to resume)"
+        )
+    elif o.get("last_failure"):
+        lines.append(f"  last failure  {o['last_failure']}")
+    history = o.get("history", [])
+    if history:
+        lines.append(f"  history   {len(history)} (newest last)")
+        lines += [
+            f"    {_minute(h.get('at', ''))}  {h.get('state', ''):<12} {h.get('reason', '')}".rstrip()
+            for h in history
+        ]
+    return lines
 
 
 def _show(d: dict[str, Any]) -> str:
@@ -216,6 +264,7 @@ def _show(d: dict[str, Any]) -> str:
         lines.append(f"  not beside {c['id']}: {'; '.join(c['why'])}")
     runs = d.get("runs", [])
     lines.append(f"  runs      {len(runs)}" + (f", last {runs[-1].get('at', '')}" if runs else ""))
+    lines += _observed_lines(d.get("observed") or {})
     return "\n".join(lines)
 
 
