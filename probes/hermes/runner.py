@@ -87,7 +87,15 @@ class DockerExec:
             return ExecResult(full, 124, out, f"timeout after {timeout}s", time.monotonic() - t0)
 
 
-RATE_LIMITED = ("HTTP 429", "RESOURCE_EXHAUSTED")  # the wire words, not prose a model might write
+RATE_LIMITED = (
+    "HTTP 429",
+    "HTTP/1.1 429",
+    "429 Too Many Requests",
+    "RESOURCE_EXHAUSTED",
+)  # wire words, not bare prose
+#: A false positive only stops the batch early (safe, and the operator is told); a false negative would
+#: spend quota on every remaining prompt, so the match errs towards stopping, and run_model_probes also
+#: reads Hermes's own log, the authoritative signal.
 
 
 def rate_limited(res: ExecResult) -> bool:
