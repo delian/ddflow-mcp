@@ -45,6 +45,7 @@ from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, count_unit, done_counts
 from ..services.schedule import calendar as schedule_calendar
+from . import schedule_run as SR
 from ._base import _load
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
@@ -109,6 +110,9 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
             | {"lessons_compression"}
         )
         if ran not in known:
+            defined = SR.record_run(repo, ran, note=note, agent=agent)  # a job someone defined
+            if defined is not None:
+                return defined
             return O.failed(
                 "cadence",
                 f"unknown cadence name {ran!r}: not a configured pass. Known: "
