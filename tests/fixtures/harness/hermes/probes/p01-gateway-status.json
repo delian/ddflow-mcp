@@ -1,0 +1,19 @@
+{
+ "probe": "p01-gateway-status",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/probe/h1; hermes gateway status; echo rc=$?"
+ ],
+ "rc": 0,
+ "secs": 2.49,
+ "stdout": "\u2717 Gateway is not running\n\nTo start:\n  hermes gateway run      # Run in foreground\n  hermes gateway install  # Install as user service\n  sudo hermes gateway install --system  # Install as boot-time system service\nrc=0\n",
+ "stderr": "",
+ "truncated": false
+}

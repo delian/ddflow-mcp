@@ -1019,6 +1019,31 @@ Task-counted passes stay advisory, and completing a task never asks. `--force` o
 (recorded), and every completion path, including a merged pull request, applies the check.
 The driver's phase close runs `ddflow cadence` first.
 
+### A new project's first runs are spread over the first interval
+
+A built-in **calendar** pass (`[cadence] every_days`, and the roadmap reviews) that has never run does not
+fall due the moment it is first seen, and the passes of a new project do not all fall due at once. Each
+makes its FIRST real run at
+
+    first known + an offset,   0 <= offset < one interval,
+
+where the offset is a stable hash of the pass name and the project (never random: a replay and a second
+machine agree), so a fresh project gets its maintenance passes one at a time over the first interval, none
+skipped and none later than one interval. *First known* is the time of the earliest event in the project's
+log. `ddflow cadence` lists the waiting ones with their offset, and `ddflow schedule due --all` shows the same
+instant as `next due`; both use ONE function, so they agree:
+
+```console
+$ ddflow cadence
+No cadence due (0 tasks, 0 phases completed).
+WAITING: bug_hunt — first run 2026-11-25T09:25:51Z (offset 0.8 of 7 days; run it sooner: do it, then `ddflow cadence --ran bug_hunt`)
+```
+
+To run one **immediately**, do the pass and record it: `ddflow cadence --ran <name>`; it then follows its
+period as usual. A project that has existed longer than a pass's interval is unaffected (its first event is
+long past, so the pass is due as it always was), and so is a log with no event yet (there is no *first known*
+to count from). Count passes (`every_tasks`, `every_phases`) already wait for work and are unchanged.
+
 ### Scheduled jobs
 
 A cadence pass is one kind of **scheduled job**: a first-class definition of what runs, how

@@ -14,9 +14,9 @@ import pytest
 
 from ddflow.adapters.fakes.git import FakeGit
 from ddflow.config import Config
+from ddflow.core import firstrun as FR
 from ddflow.core.model import Bug, Item, Schedule, State
 from ddflow.services import jobfacts as JF
-from ddflow.services import jobfacts_state as JS
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -282,17 +282,21 @@ def test_advisories_are_unavailable_until_a_source_exists(git):
     assert not got.available and "SEC-deps" in got.reason
 
 
-def test_the_first_real_run_waits_one_full_interval(git):
-    assert JS.first_run_wait(7 * DAY, anchor=NOW, now=NOW + 2 * DAY) == pytest.approx(5 * DAY)
-    assert JS.first_run_wait(7 * DAY, anchor=NOW, now=NOW + 9 * DAY) == 0.0
-    job = Schedule(id="bug_hunt", cadence={"every_days": 7}, at="2027-01-15T08:00:00Z")
+def test_the_first_real_run_is_the_deterministic_instant_inside_the_first_interval(git):
+    known = "2027-01-15T08:00:00.000000Z"
     st = State()
-    got = JF.evaluate(ctx_for(git, st=st, job=job, now=NOW + 2 * DAY), "first_run_wait_s")
-    assert got.value == pytest.approx(5 * DAY)
+    st.first_event_at = known
+    job = Schedule(id="bug_hunt", cadence={"every_days": 7})
+    at = FR.first_run_at("bug_hunt", known, 7 * DAY)
+    got = JF.evaluate(ctx_for(git, st=st, job=job, now=NOW + DAY), "first_run_wait_s")
+    assert got.available and got.value == pytest.approx(max(0.0, at - (NOW + DAY)))
+    assert JF.evaluate(ctx_for(git, st=st, job=job, now=at + 5), "first_run_wait_s").value == 0.0
     st.cadences["bug_hunt"] = [{"at": "2027-01-16T00:00:00Z"}]  # it has run: nothing to wait for
     assert JF.evaluate(ctx_for(git, st=st, job=job, now=NOW), "first_run_wait_s").value == 0.0
     counted = Schedule(id="c", cadence={"every_tasks": 5})
     assert not JF.evaluate(ctx_for(git, job=counted), "first_run_wait_s").available
+    bare = JF.evaluate(ctx_for(git, st=State(), job=job), "first_run_wait_s")
+    assert not bare.available and "first event" in bare.reason  # a legacy log: unavailable
 
 
 # -- the dry run, the ports, the knobs ------------------------------------------------------------

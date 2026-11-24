@@ -1,0 +1,19 @@
+{
+ "probe": "p03-terminal-env",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; grep -rn 'TERMINAL_ENV' /root/.hermes/hermes-agent --include=*.py | head -12; hermes chat --help | grep -i -E 'sandbox|backend|terminal' ; echo grep-rc=$?"
+ ],
+ "rc": 0,
+ "secs": 1.33,
+ "stdout": "/root/.hermes/hermes-agent/cli.py:147:    _TERMINAL_ENV_MAPPINGS,\n/root/.hermes/hermes-agent/cli.py:1049:        terminal_env = os.getenv(\"TERMINAL_ENV\", \"local\")\n/root/.hermes/hermes-agent/run_agent.py:47:    Only local CLI sessions record one: gateway/cron/remote backends (non-\"local\" ``TERMINAL_ENV``) have no\n/root/.hermes/hermes-agent/run_agent.py:50:    if source not in CLI_FAMILY_SOURCES or (os.environ.get(\"TERMINAL_ENV\") or \"local\").strip().lower() not in (\"\", \"local\"):\n/root/.hermes/hermes-agent/agent/context_references.py:686:    # translation failure). Run the idempotent TERMINAL_ENV bridge first so in-process\n/root/.hermes/hermes-agent/agent/terminal_env_registry.py:7:is **no active-provider resolution**: the active backend is whatever ``TERMINAL_ENV`` /\n/root/.hermes/hermes-agent/agent/prompt_builder.py:1025:    backend = (_tenv_read(\"TERMINAL_ENV\") or \"local\").strip().lower()\n/root/.hermes/hermes-agent/agent/terminal_env_provider.py:5::func:`tools.terminal_tool_backends._create_environment` consults the registry for any ``TERMINAL_ENV``\n/root/.hermes/hermes-agent/agent/terminal_env_provider.py:23:    :attr:`name` is the ``terminal.backend`` / ``TERMINAL_ENV`` value (``[a-z0-9_]``); the\n/root/.hermes/hermes-agent/agent/relay_cwd.py:70:            backend = terminal_env(\"TERMINAL_ENV\", \"local\").strip().lower()\n/root/.hermes/hermes-agent/evals/postmortem/review_probes/rewrite_hint_probe.py:12:os.environ['TERMINAL_ENV']='local'\n/root/.hermes/hermes-agent/evals/fanout_resource_bench.py:143:    os.environ[\"TERMINAL_ENV\"] = \"local\"\n                        Use native terminal scrollback and disable mouse\ngrep-rc=0\n",
+ "stderr": "",
+ "truncated": false
+}

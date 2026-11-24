@@ -1,0 +1,19 @@
+{
+ "probe": "p01-parallel-two-homes",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; (HERMES_HOME=/probe/ha hermes chat --oneshot -Q --format stream-json -q 'ok' > /probe/ha.out 2>&1; echo rc=$? >> /probe/ha.out) & (HERMES_HOME=/probe/hb hermes chat --oneshot -Q --format stream-json -q 'ok' > /probe/hb.out 2>&1; echo rc=$? >> /probe/hb.out) & sleep 2; ps -eo pid,args | grep -i hermes | grep -v grep | cut -c1-160; wait; cat /probe/ha.out /probe/hb.out; ls -d /probe/h*"
+ ],
+ "rc": 0,
+ "secs": 2.21,
+ "stdout": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"\", \"session_id\": \"\", \"timestamp\": 1795532996660}\n\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n  Run:  hermes setup\n\n\n\u2624 Hermes Setup \u2014 Non-interactive mode\n\n  No interactive TTY detected for the first-run setup prompt.\n  The interactive wizard cannot be used here.\n\n  Configure Hermes using environment variables or config commands:\n    hermes config set model.provider custom\n    hermes config set model.base_url http://localhost:8080/v1\n    hermes config set model.default your-model-name\n\n  Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.\n  Run 'hermes setup' in an interactive terminal to use the full wizard.\n\nError: credentials or agent init failed\n{\"type\": \"result\", \"session_id\": \"\", \"exit_code\": 1, \"text\": \"\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 508, \"error\": \"credentials or agent init failed\", \"timestamp\": 1795532997168}\n\nsession_id: \nrc=1\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"\", \"session_id\": \"\", \"timestamp\": 1795532996539}\n\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n  Run:  hermes setup\n\n\n\u2624 Hermes Setup \u2014 Non-interactive mode\n\n  No interactive TTY detected for the first-run setup prompt.\n  The interactive wizard cannot be used here.\n\n  Configure Hermes using environment variables or config commands:\n    hermes config set model.provider custom\n    hermes config set model.base_url http://localhost:8080/v1\n    hermes config set model.default your-model-name\n\n  Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.\n  Run 'hermes setup' in an interactive terminal to use the full wizard.\n\nError: credentials or agent init failed\n{\"type\": \"result\", \"session_id\": \"\", \"exit_code\": 1, \"text\": \"\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 496, \"error\": \"credentials or agent init failed\", \"timestamp\": 1795532997036}\n\nsession_id: \nrc=1\n/probe/h1\n/probe/h1.cold.err\n/probe/h1.cold.out\n/probe/h1.warm.err\n/probe/h1.warm.out\n/probe/h8\n/probe/ha\n/probe/ha.out\n/probe/hb\n/probe/hb.out\n/probe/hc1795532973\n",
+ "stderr": "",
+ "truncated": false
+}

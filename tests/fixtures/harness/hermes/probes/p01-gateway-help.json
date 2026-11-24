@@ -1,0 +1,19 @@
+{
+ "probe": "p01-gateway-help",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes gateway --help"
+ ],
+ "rc": 0,
+ "secs": 0.96,
+ "stdout": "usage: hermes gateway [-h] [--accept-hooks]\n                      {run,ensure,attach,tickets,start,stop,restart,status,install,uninstall,list,setup,migrate-legacy,migrate,enroll} ...\n\nManage the messaging gateway (Telegram, Discord, WhatsApp, Weixin, and more)\n\npositional arguments:\n  {run,ensure,attach,tickets,start,stop,restart,status,install,uninstall,list,setup,migrate-legacy,migrate,enroll}\n    run                 Run gateway in foreground (recommended for WSL and\n                        Docker)\n    ensure              Ensure a local runtime without installing or replacing\n                        a service\n    attach              Attach a local client: the gateway's WebSocket URL and\n                        a single-use session ticket\n    tickets             Mint single-use HTTP and WebSocket tickets for a\n                        client that reaches the gateway over SSH\n    start               Start the installed systemd/launchd background service\n    stop                Stop gateway service\n    restart             Restart gateway service\n    status              Show gateway status\n    install             Install gateway as a systemd/launchd background\n                        service\n    uninstall           Uninstall gateway service\n    list                List all profiles and their gateway status\n    setup               Configure messaging platforms\n    migrate-legacy      Remove legacy hermes.service units from pre-rename\n                        installs\n    migrate             Converge every per-profile gateway onto the ONE host\n                        gateway\n    enroll              Enroll this gateway with a relay connector (writes\n                        relay auth creds to .env)\n\noptions:\n  -h, --help            show this help message and exit\n  --accept-hooks        Auto-approve unseen shell hooks without a TTY prompt\n                        (equivalent to HERMES_ACCEPT_HOOKS=1 /\n                        hooks_auto_accept: true).\n",
+ "stderr": "",
+ "truncated": false
+}

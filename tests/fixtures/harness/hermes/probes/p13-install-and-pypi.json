@@ -1,0 +1,19 @@
+{
+ "probe": "p13-install-and-pypi",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; curl -sS https://pypi.org/pypi/hermes-agent/json | grep -o '\"version\":\"[0-9.]*\"' | head -1; git ls-remote --tags https://github.com/NousResearch/hermes-agent.git 'refs/tags/v0.23.*' | tail -4; bash /probe/install.sh --help | head -12"
+ ],
+ "rc": 0,
+ "secs": 0.99,
+ "stdout": "\"version\":\"0.19.0\"\n303ff7b214537632537ad84bf9cb2211e005e2c3\trefs/tags/v0.23.3+canary.20261120T064609Z\n32dbc1dcda2255fd35969ec99cfc0170988c3eca\trefs/tags/v0.23.3+canary.20261120T064609Z^{}\n3ac54e1012be1784e00a0f23bdfdce46b769675d\trefs/tags/v0.23.4\n8fc0374447313e276f6b9a2764bfc750190c966a\trefs/tags/v0.23.4^{}\nUsage: install.sh [--channel stable|main] [--branch NAME] [--commit SHA]\n                  [--dir PATH] [--hermes-home PATH]\n                  [--manifest] [--stage NAME] [--json]\n                  [--non-interactive] [--include-desktop] [--verbose]\n                  [--skip-browser] [--skip-computer-use]\n\n  --channel       stable (default): the latest published release, then release\n                  to release. main: every commit. Also HERMES_INSTALL_CHANNEL;\n                  an explicit choice is saved like 'hermes update --set-channel'.\n  --skip-browser  Do not install the browser (Chromium). Alias: --no-playwright.\n                  Remembered by later installs and 'hermes update';\n                  undo with 'hermes pm install chromium'.\n",
+ "stderr": "",
+ "truncated": false
+}

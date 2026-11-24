@@ -104,12 +104,22 @@ def test_every_fact_value_has_a_source_a_date_and_a_version_range_and_unknowns_s
     assert h.facts, "no [facts] overlay"
     for key, fact in h.facts.items():
         assert not FX.problems(f"facts.{key}", fact), (key, fact)
-        assert fact["s"] in ("documented", "unverified", "none"), (
-            key
-        )  # nothing was run: never `verified`
-        assert fact["src"].startswith(
-            ("https://hermes-agent.nousresearch.com/", "https://github.com/NousResearch/")
-        ), key
+        assert fact["s"] in ("documented", "unverified", "none", "verified"), key
+        if fact["s"] == "verified":
+            # only a probe run (HR-probes, a throwaway container, 2026-11-24) may say verified: the
+            # source is its saved fixture, which exists, and the fact names the command and who ran it
+            assert fact["src"].startswith("probe: tests/fixtures/harness/hermes/probes/"), key
+            fixture = Path(__file__).parent.parent / fact["src"].removeprefix("probe: ")
+            assert fixture.is_file(), (key, fixture)
+            assert fact.get("probe") and fact.get("by"), key
+        else:
+            assert fact["src"].startswith(
+                (
+                    "https://hermes-agent.nousresearch.com/",
+                    "https://github.com/NousResearch/",
+                    "docs/ddflow/research/hermes-probes.md",
+                )
+            ), key
         assert date.fromisoformat(fact["d"]) <= date.today(), key
         assert fact.get("ver") == "0.23.3" and fact.get("versions", "").startswith("<"), (
             key
