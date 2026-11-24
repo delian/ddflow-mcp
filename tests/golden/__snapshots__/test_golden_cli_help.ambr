@@ -3401,6 +3401,78 @@
   
   '''
 # ---
+# name: test_help[ddflow schedule add]
+  '''
+  usage: ddflow schedule add [-h] [--at SPEC] [--in SPEC] [--every SPEC] [--cron SPEC] [--calendar SPEC] [--every-days N] [--every-tasks N] [--every-phases N] [--title VALUE] [--tz VALUE] [--action VALUE] [--needs VALUE] [--scope VALUE] [--tags VALUE] [--set FIELD=VALUE] [--from-file FILE] [--allow-duplicate] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help         show this help message and exit
+    --allow-duplicate  add it though an identical job exists
+  
+  the definition (or --set field=value, --from-file FILE.toml|json):
+    --at SPEC          a trigger: once, at an instant: "2026-12-01T09:00 Europe/Sofia"
+    --in SPEC          a trigger: once, after a duration from creation: "15m", "2h30m"
+    --every SPEC       a trigger: every N units (m h d w), from an anchor: "3w from 2026-03-02
+                       09:00"
+    --cron SPEC        a trigger: five fields: "30 4 * * mon"
+    --calendar SPEC    a trigger: daily|weekly|monthly|yearly atoms: "monthly 3rd fri 09:00"
+    --every-days N     the cadence
+    --every-tasks N    the cadence
+    --every-phases N   the cadence
+    --title VALUE      a short title
+    --tz VALUE         IANA time zone of the calendar triggers (default: the machine's)
+    --action VALUE     what a firing does, as JSON: {"kind": "note", "text": "..."}
+    --needs VALUE      comma list of job ids this one waits for
+    --scope VALUE      comma list of globs a run may write
+    --tags VALUE       comma list of tags
+    --set FIELD=VALUE  any other field
+    --from-file FILE   a TOML or JSON definition
+  
+  '''
+# ---
+# name: test_help[ddflow schedule append]
+  '''
+  usage: ddflow schedule append [-h] id {triggers,needs,tags,scope_globs} value
+  
+  positional arguments:
+    id
+    {triggers,needs,tags,scope_globs}
+    value                 the entry (a trigger as JSON)
+  
+  options:
+    -h, --help            show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule binding]
+  '''
+  usage: ddflow schedule binding [-h] [sub] [rest ...]
+  
+  positional arguments:
+    sub         the binding verb
+    rest        its arguments
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule disable]
+  '''
+  usage: ddflow schedule disable [-h] [--reason REASON] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help       show this help message and exit
+    --reason REASON  why, kept with the change
+  
+  '''
+# ---
 # name: test_help[ddflow schedule due]
   '''
   usage: ddflow schedule due [-h] [--all] [--now NOW]
@@ -3413,6 +3485,49 @@
   
   '''
 # ---
+# name: test_help[ddflow schedule edit]
+  '''
+  usage: ddflow schedule edit [-h] [--at SPEC] [--in SPEC] [--every SPEC] [--cron SPEC] [--calendar SPEC] [--every-days N] [--every-tasks N] [--every-phases N] [--title VALUE] [--tz VALUE] [--action VALUE] [--needs VALUE] [--scope VALUE] [--tags VALUE] [--set FIELD=VALUE] [--from-file FILE] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help         show this help message and exit
+  
+  the definition (or --set field=value, --from-file FILE.toml|json):
+    --at SPEC          a trigger: once, at an instant: "2026-12-01T09:00 Europe/Sofia"
+    --in SPEC          a trigger: once, after a duration from creation: "15m", "2h30m"
+    --every SPEC       a trigger: every N units (m h d w), from an anchor: "3w from 2026-03-02
+                       09:00"
+    --cron SPEC        a trigger: five fields: "30 4 * * mon"
+    --calendar SPEC    a trigger: daily|weekly|monthly|yearly atoms: "monthly 3rd fri 09:00"
+    --every-days N     the cadence
+    --every-tasks N    the cadence
+    --every-phases N   the cadence
+    --title VALUE      a short title
+    --tz VALUE         IANA time zone of the calendar triggers (default: the machine's)
+    --action VALUE     what a firing does, as JSON: {"kind": "note", "text": "..."}
+    --needs VALUE      comma list of job ids this one waits for
+    --scope VALUE      comma list of globs a run may write
+    --tags VALUE       comma list of tags
+    --set FIELD=VALUE  any other field
+    --from-file FILE   a TOML or JSON definition
+  
+  '''
+# ---
+# name: test_help[ddflow schedule enable]
+  '''
+  usage: ddflow schedule enable [-h] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow schedule list]
   '''
   usage: ddflow schedule list [-h] [--tag TAG] [--enabled]
@@ -3421,6 +3536,19 @@
     -h, --help  show this help message and exit
     --tag TAG   only jobs carrying this tag
     --enabled   only enabled jobs
+  
+  '''
+# ---
+# name: test_help[ddflow schedule pause]
+  '''
+  usage: ddflow schedule pause [-h] [--reason REASON] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help       show this help message and exit
+    --reason REASON  why, kept with the change
   
   '''
 # ---
@@ -3437,6 +3565,32 @@
     -h, --help            show this help message and exit
     --tz TZ               IANA zone (default: the machine's)
     --count COUNT         how many fire times (1-50)
+  
+  '''
+# ---
+# name: test_help[ddflow schedule remove]
+  '''
+  usage: ddflow schedule remove [-h] [--reason REASON] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help       show this help message and exit
+    --reason REASON  why (required)
+  
+  '''
+# ---
+# name: test_help[ddflow schedule run]
+  '''
+  usage: ddflow schedule run [-h] [--dry-run] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help  show this help message and exit
+    --dry-run   decide and say, write nothing
   
   '''
 # ---
@@ -3524,10 +3678,10 @@
 # ---
 # name: test_help[ddflow schedule]
   '''
-  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,trigger} ...
+  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger} ...
   
   positional arguments:
-    {list,due,preview,show,search,tick,trigger}
+    {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger}
       list                every job, merged from the log, files and [cadence]
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
@@ -3538,6 +3692,17 @@
       tick                one bounded tick now: claim and run what is due, record skips, evaluate
                           triggers (for an external cron or systemd timer; nothing runs between
                           ddflow calls otherwise)
+      add                 add a job (an agent's starts disabled); refused: a used id, an identical
+                          twin
+      edit                change fields of a job defined in the log (validated first)
+      remove              remove a job (kept in the log, with the reason)
+      enable              switch a job on (a person's act)
+      disable             switch a job off
+      pause               disable it with a reason
+      append              add ONE entry to a list field: triggers, needs, tags, scope_globs
+      run                 run ONE job now, due or not (--dry-run: say what would happen)
+      binding             bindings (moment -> action), the same verbs as jobs: arrives with SJ-
+                          moments
       trigger             event triggers: list, show, evaluate
   
   options:
@@ -4847,9 +5012,18 @@
     'ddflow rule show',
     'ddflow rule sync',
     'ddflow schedule',
+    'ddflow schedule add',
+    'ddflow schedule append',
+    'ddflow schedule binding',
+    'ddflow schedule disable',
     'ddflow schedule due',
+    'ddflow schedule edit',
+    'ddflow schedule enable',
     'ddflow schedule list',
+    'ddflow schedule pause',
     'ddflow schedule preview',
+    'ddflow schedule remove',
+    'ddflow schedule run',
     'ddflow schedule search',
     'ddflow schedule show',
     'ddflow schedule tick',
