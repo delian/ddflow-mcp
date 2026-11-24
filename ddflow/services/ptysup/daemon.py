@@ -17,17 +17,18 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
-from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
-from ...adapters.proc import current_pid, kill_group
+from ...adapters.proc import current_pid
 from ...config import Config
 from ...config_sections.pty_sup import PtySupConfig
 from ...infra.log import EventLog
 from .. import lane_iolog as IO
 from .. import lane_iolog_view as IV
 from . import spec as SP
+from . import wiring
 from .server import Supervisor
+from .wiring import Ports
 
 #: Variables every lane gets without naming them: where programs live, who the user is, the locale.
 BASE_ENV = (
@@ -76,7 +77,7 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
     if sup is not None:
         data.update(
             status="exited" if sup.ended else "running",
-            child_pid=sup.child.pid,
+            child_pid=sup.session.process_id(),
             started=sup.started,
             ended=sup.ended,
             exit_code=sup.exit_code,
@@ -91,10 +92,10 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
         SP.write_json(SP.folder(work) / SP.STATE, data)
 
 
-def _redirect(work: Path) -> None:
+def _redirect(work: Path, ports: Ports) -> None:
     """The daemon's stdio: stdin from /dev/null, stdout and stderr on the supervisor log."""
     log = fsio.open_append_nofollow(SP.folder(work) / SP.LOG, 0o600)
-    PT.redirect_stdio(log)
+    ports.detach.redirect(log)
     fsio.close_fd(log)
 
 
@@ -139,19 +140,21 @@ def _anchor_hook(cfg: Config, spec: SP.Spec, io: Any, every: float) -> Any:
     return note
 
 
-def serve(spec_path: Path, *, daemonize: bool = False) -> int:
-    """Run the supervisor of ``spec_path``; the lane's exit code, or 1 when it could not start."""
+def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = None) -> int:
+    """Run the supervisor of ``spec_path``; the lane's exit code, or 1 when it could not start.
+    ``ports`` are the adapters it runs on (default: `wiring.defaults`)."""
+    ports = ports if ports is not None else wiring.defaults()
     spec = SP.read_spec(spec_path)
     work = spec_path.parent.parent
     if isinstance(spec, str):
         sys.stderr.write(f"ddflow pty supervisor: {spec}\n")
         return 1
-    if daemonize and not PT.detach_process():
+    if daemonize and not ports.detach.detach():
         return 0
     if daemonize:
-        _redirect(work)
+        _redirect(work, ports)
     try:
-        return _serve(spec, work)
+        return _serve(spec, work, ports)
     except (
         _START_FAILURES
     ) as exc:  # a start that fails says why in the state file the launcher reads
@@ -160,7 +163,7 @@ def serve(spec_path: Path, *, daemonize: bool = False) -> int:
         return 1
 
 
-def _serve(spec: SP.Spec, work: Path) -> int:
+def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
     loaded = Config.load(Path(spec.repo))
     cfg = replace(loaded, pty_sup=settings_of(loaded, spec))
     env = ENV.snapshot()
@@ -173,33 +176,29 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     )
     asked: list[str] = []  # a stop that arrives before the supervisor exists is kept, not lost
     holder: list[Supervisor] = []
-    for sig, why in (
-        (signal.SIGTERM, "SIGTERM to the supervisor"),
-        (signal.SIGINT, "SIGINT to the supervisor"),
-    ):
-        signal.signal(
-            sig, lambda *_, why=why: holder[0].note_stop(why) if holder else asked.append(why)
-        )
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    master, slave = PT.open_pty(int(cfg.pty_sup.rows), int(cfg.pty_sup.cols))
+    ports.detach.handle_stop(lambda why: holder[0].note_stop(why) if holder else asked.append(why))
+    session = ports.pty.spawn(
+        spec.argv,
+        cwd=spec.cwd or None,
+        env=child_env(spec, env),
+        rows=int(cfg.pty_sup.rows),
+        cols=int(cfg.pty_sup.cols),
+    )
     try:
-        child = PT.spawn(spec.argv, slave, cwd=spec.cwd or None, env=child_env(spec, env))
-    finally:
-        fsio.close_fd(slave)
-    try:
-        listener = PT.listen_unix(SP.socket_path(work))
+        listener = ports.endpoint.listen(str(SP.socket_path(work)))
     except OSError:
-        kill_group(child)  # no socket, no supervisor: the lane is not left running unattended
-        child.wait()
-        fsio.close_fd(master)
+        _abandon(
+            session, float(cfg.pty_sup.stop_grace_s)
+        )  # no socket, no supervisor: the lane is not left unattended
         raise
     sup = Supervisor(
         spec=spec,
         cfg=cfg,
         work_dir=work,
-        master=master,
-        child=child,
+        session=session,
         listener=listener,
+        poller=ports.poller,
+        clock=ports.clock,
         io=io,
         on_state=lambda s: _state(s, spec, work, io_note=note),
     )
@@ -210,9 +209,7 @@ def _serve(spec: SP.Spec, work: Path) -> int:
     try:
         code = sup.run()
     finally:
-        with contextlib.suppress(OSError):
-            SP.socket_path(work).unlink()
-        fsio.close_fd(master)
+        session.close()
         if io is not None:
             if note_head is not None:
                 seq, h = io.head()
@@ -221,3 +218,12 @@ def _serve(spec: SP.Spec, work: Path) -> int:
             io.close()
     _state(sup, spec, work, io_note=note)
     return code
+
+
+def _abandon(session: Any, wait_s: float) -> None:
+    """Kill a child that has no supervisor and wait (at most ``wait_s``) for it to be reaped."""
+    session.signal_group(signal.SIGKILL)
+    session.close()
+    end = CLOCK.monotonic() + wait_s
+    while session.poll() is None and CLOCK.monotonic() < end:
+        CLOCK.sleep(0.02)

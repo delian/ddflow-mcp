@@ -527,6 +527,7 @@ Each is overridden with `ddflow prompts eject <name>`, which copies the shipped 
 | `mcp_instructions` | The instructions an MCP client receives on connect |
 | `gate_instruction` | What an agent is told at each gate |
 | `review_system`, `review_user` | The reviewer's system and user prompts |
+| `review_checklist` | The architecture checklist (r-hexagonal-clean-architecture) the reviewer's system prompt and the critic, rubber_duck and standards gate instructions carry; an empty file removes it |
 | `session_brief_header` | The header of the session-start brief |
 | `implement` | Drive the queue to completion |
 | `onboard`, `import-existing-project` | Install into, and import history from, an existing project |

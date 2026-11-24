@@ -4646,6 +4646,13 @@
           review; empty when [review].manifest_max_files is 0), manifest_fence (the
           fence that safely holds the manifest), chunk_files (the files this part
           holds).
+      prompts.review_checklist = ''   [default]
+          Path to the architecture checklist (project rule r-hexagonal-clean-
+          architecture) rendered into the reviewer's system prompt and into the
+          instruction of the critic, rubber_duck and standards gates: the imports,
+          clock and environment reads, new ports and task bodies a reviewer checks
+          for. An empty file removes it. `ddflow prompts eject review_checklist`
+          writes an editable copy into .ddflow/prompts/.
       prompts.gate_instruction = ''   [default]
           Path to the template rendered when an agent asks what a gate requires.
           Variables: gate, item.

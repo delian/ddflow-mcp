@@ -16,16 +16,17 @@ its lane.
 from __future__ import annotations
 
 import codecs
-import selectors
 import signal
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.proc import signal_pid
+from ...adapters.clock import Clock
+from ...adapters.duplex import Listener, Stream, StreamError
+from ...adapters.poller import READ, WRITE, Poller
+from ...adapters.pty import PtySession
 from ...config import Config
 from . import spec as SP
 from . import wire as W
@@ -48,7 +49,7 @@ _NAME_MAX = 64  #: a client's self-chosen name is cut here in every status and l
 
 @dataclass
 class Client:
-    sock: PT.Socket
+    sock: Stream
     cid: int
     dec: W.Decoder
     since: float
@@ -76,17 +77,18 @@ class Supervisor:
         spec: SP.Spec,
         cfg: Config,
         work_dir: Path,
-        master: int,
-        child: Any,
-        listener: PT.Socket,
+        session: PtySession,
+        listener: Listener,
+        poller: Poller,
+        clock: Clock = CLOCK,
         io: Any = None,
         on_state: Any = None,
     ) -> None:
         self.spec, self.work_dir = spec, work_dir
         self.cfg = cfg.pty_sup
-        self.master, self.child, self.listener, self.io = master, child, listener, io
+        self.session, self.listener, self.io = session, listener, io
+        self.poller, self.clock = poller, clock
         self.owner, self.epoch = spec.owner, spec.epoch
-        self.sel = selectors.DefaultSelector()
         self.clients: dict[int, Client] = {}
         self.writer: int = 0
         self._next = 0
@@ -96,7 +98,7 @@ class Supervisor:
         self.in_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.out_bytes = self.in_bytes = 0
         self.rows, self.cols = int(self.cfg.rows), int(self.cfg.cols)
-        self.started = CLOCK.wall()
+        self.started = self.clock.wall()
         self.ended = 0.0
         self.ended_mono = 0.0
         self.exit_code: int | None = None
@@ -107,11 +109,11 @@ class Supervisor:
         self.pending_stop = (
             ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
         )
-        self.last_output = CLOCK.monotonic()
+        self.last_output = self.clock.monotonic()
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
-        self.sel.register(master, selectors.EVENT_READ, "pty")
-        self.sel.register(listener, selectors.EVENT_READ, "listen")
+        self.poller.register(session, READ, "pty")
+        self.poller.register(listener, READ, "listen")
 
     # -- the loop ---------------------------------------------------------------------------
 
@@ -120,16 +122,21 @@ class Supervisor:
         self._log(
             "meta",
             "start",
-            f"pid {self.child.pid}; supervisor owner {self.owner or '-'} epoch {self.epoch}; {self.rows}x{self.cols}",
+            f"pid {self.session.process_id()}; supervisor owner {self.owner or '-'} epoch {self.epoch}; {self.rows}x{self.cols}",
         )
-        while True:
-            for key, mask in self.sel.select(timeout=_TICK_S):
-                self._dispatch(key, mask)
-            self._tick()
-            if self._finished():
-                break
+        while not self.step(_TICK_S):
+            pass
         self._close()
         return self.exit_code if self.exit_code is not None else 128 + self.exit_signal
+
+    def step(self, timeout: float) -> bool:
+        """One pass of the loop: wait up to ``timeout`` for readiness, serve what is ready, run the
+        timers. True when the lane has ended and the linger is over (nothing more to serve). A test
+        drives a supervisor wired to fakes one `step` at a time."""
+        for tag, mask in self.poller.wait(timeout):
+            self._dispatch(tag, mask)
+        self._tick()
+        return self._finished()
 
     def note_stop(self, why: str) -> None:
         """For a signal handler: record that a stop was asked and do nothing else. A handler runs
@@ -143,29 +150,28 @@ class Supervisor:
         self.stopping, self.stop_reason = True, why
         self._log("meta", "marker", f"stop requested: {why}")
         self._signal(signal.SIGTERM)
-        self.stop_deadline = CLOCK.monotonic() + float(self.cfg.stop_grace_s)
+        self.stop_deadline = self.clock.monotonic() + float(self.cfg.stop_grace_s)
 
-    def _dispatch(self, key: Any, mask: int) -> None:
-        tag = key.data
+    def _dispatch(self, tag: Any, mask: int) -> None:
         if tag == "pty":
-            if mask & selectors.EVENT_READ:
+            if mask & READ:
                 self._read_pty()
-            if mask & selectors.EVENT_WRITE:
+            if mask & WRITE:
                 self._write_pty()
         elif tag == "listen":
             self._accept()
         elif isinstance(tag, Client) and tag.cid in self.clients:
-            if mask & selectors.EVENT_READ:
+            if mask & READ:
                 self._read_client(tag)
-            if mask & selectors.EVENT_WRITE and tag.cid in self.clients:
+            if mask & WRITE and tag.cid in self.clients:
                 self._write_client(tag)
 
     def _tick(self) -> None:
-        now = CLOCK.monotonic()
+        now = self.clock.monotonic()
         if self.pending_stop:
             why, self.pending_stop = self.pending_stop, ""
             self.request_stop(why)
-        if not self.ended and self.child.poll() is not None:
+        if not self.ended and self.session.poll() is not None:
             self._on_exit()
         if self.stopping and not self.ended and self.stop_deadline and now >= self.stop_deadline:
             self._log(
@@ -184,7 +190,7 @@ class Supervisor:
         if not self.ended:
             return False
         waited = (
-            CLOCK.monotonic() - self.ended_mono
+            self.clock.monotonic() - self.ended_mono
         )  # a monotonic clock: a stepped wall clock must not hold the supervisor up
         if waited >= float(self.cfg.exit_linger_s):
             return True
@@ -194,7 +200,7 @@ class Supervisor:
 
     def _read_pty(self) -> None:
         for _ in range(_READS):
-            data = PT.read_nb(self.master, _CHUNK)
+            data = self.session.read(_CHUNK)
             if data is None:
                 return
             if not data:  # the slave side is closed: the child (and its group) is gone
@@ -205,13 +211,13 @@ class Supervisor:
     def _eof(self) -> None:
         """The pty reports no more output: stop watching it (the child's exit is seen by the tick)."""
         try:
-            self.sel.unregister(self.master)
-        except (KeyError, ValueError):
+            self.poller.unregister(self.session)
+        except KeyError:
             pass
 
     def _output(self, data: bytes) -> None:
         self.out_bytes += len(data)
-        self.last_output = CLOCK.monotonic()
+        self.last_output = self.clock.monotonic()
         cap = int(self.cfg.ring_bytes)
         if cap:
             self.ring += data
@@ -226,39 +232,39 @@ class Supervisor:
 
     def _write_pty(self) -> None:
         if self.pending_in:
-            n = PT.write_nb(self.master, bytes(self.pending_in[:_CHUNK]))
+            n = self.session.write(bytes(self.pending_in[:_CHUNK]))
             del self.pending_in[:n]
         if not self.pending_in:
             self._interest_pty()
 
     def _interest_pty(self) -> None:
         try:
-            mask = selectors.EVENT_READ | (selectors.EVENT_WRITE if self.pending_in else 0)
-            self.sel.modify(self.master, mask, "pty")
-        except (KeyError, ValueError, OSError):
+            mask = READ | (WRITE if self.pending_in else 0)
+            self.poller.modify(self.session, mask, "pty")
+        except KeyError:
             pass
 
     def _signal(self, sig: int) -> None:
         """Signal the lane's process group (the child leads one)."""
         if not self.ended:
-            signal_pid(self.child.pid, sig, group=True)
+            self.session.signal_group(sig)
 
     # -- the end ----------------------------------------------------------------------------
 
     def _on_exit(self) -> None:
         for _ in range(_DRAIN_READS):  # what the child wrote last is still in the pty buffer
-            data = PT.read_nb(self.master, _CHUNK)
+            data = self.session.read(_CHUNK)
             if not data:
                 break
             self._output(data)
-        rc = self.child.returncode
+        rc = int(self.session.poll() or 0)
         self.exit_code, self.exit_signal = (rc, 0) if rc >= 0 else (None, -rc)
-        self.ended = CLOCK.wall()  # recorded; the linger is timed on `ended_mono`
-        self.ended_mono = CLOCK.monotonic()
+        self.ended = self.clock.wall()  # recorded; the linger is timed on `ended_mono`
+        self.ended_mono = self.clock.monotonic()
         how = f"exit {rc}" if rc >= 0 else f"signal {-rc}"
         stopped = f"; {self.stop_reason}" if self.stop_reason else ""
         if self.io is not None:
-            self.io.finish(f"{how} (pty child pid {self.child.pid}){stopped}")
+            self.io.finish(f"{how} (pty child pid {self.session.process_id()}){stopped}")
         if self.writer:
             self.writer = 0
         self.seen_at_exit = {c.cid for c in self.clients.values() if c.attached}
@@ -274,46 +280,44 @@ class Supervisor:
     def _close(self) -> None:
         for c in list(self.clients.values()):
             self._drop(c, "supervisor ended", quiet=True)
-        for fd_obj in (self.listener,):
-            try:
-                self.sel.unregister(fd_obj)
-            except (KeyError, ValueError):
-                pass
-            fd_obj.close()
-        self.sel.close()
+        try:
+            self.poller.unregister(self.listener)
+        except KeyError:
+            pass
+        self.listener.close()
+        self.poller.close()
 
     # -- clients ----------------------------------------------------------------------------
 
     def _accept(self) -> None:
         for _ in range(_READS):
             try:
-                sock, _ = self.listener.accept()
-            except (BlockingIOError, InterruptedError):
+                sock = self.listener.accept()
+            except StreamError:
                 return
-            except OSError:
+            if sock is None:
                 return
-            if not PT.peer_is_me(sock) or len(self.clients) >= int(self.cfg.max_clients) * 2:
+            if not sock.peer_is_me() or len(self.clients) >= int(self.cfg.max_clients) * 2:
                 sock.close()  # another user, or a flood of unspoken connections: no slot, no reply
                 continue
-            sock.setblocking(False)
             self._next += 1
             c = Client(
                 sock,
                 self._next,
                 W.Decoder(int(self.cfg.max_packet_bytes)),
-                CLOCK.wall(),
-                CLOCK.monotonic() + float(self.cfg.hello_timeout_s),
+                self.clock.wall(),
+                self.clock.monotonic() + float(self.cfg.hello_timeout_s),
             )
             self.clients[c.cid] = c
-            self.sel.register(sock, selectors.EVENT_READ, c)
+            self.poller.register(sock, READ, c)
 
     def _read_client(self, c: Client) -> None:
         try:
             data = c.sock.recv(_CHUNK)
-        except (BlockingIOError, InterruptedError):
-            return
-        except OSError:
+        except StreamError:
             self._drop(c, "connection error")
+            return
+        if data is None:
             return
         if not data:
             self._drop(c, "detached")
@@ -468,7 +472,7 @@ class Supervisor:
         rows, cols = _int(h.get("rows")), _int(h.get("cols"))
         if rows > 0 and cols > 0 and not self.ended:
             try:
-                PT.set_winsize(self.master, min(rows, 9999), min(cols, 9999))
+                self.session.resize(min(rows, 9999), min(cols, 9999))
                 self.rows, self.cols = rows, cols
             except OSError:
                 pass
@@ -525,20 +529,18 @@ class Supervisor:
         self._queue(c, W.pack_json(W.REFUSE, {"reason": why}))
 
     def _interest(self, c: Client) -> None:
-        mask = selectors.EVENT_READ | (selectors.EVENT_WRITE if c.out else 0)
+        mask = READ | (WRITE if c.out else 0)
         try:
-            self.sel.modify(c.sock, mask, c)
-        except (KeyError, ValueError, OSError):
+            self.poller.modify(c.sock, mask, c)
+        except KeyError:
             pass
 
     def _write_client(self, c: Client) -> None:
         while c.out:
             head = c.out[0]
             try:
-                n = c.sock.send(head)
-            except (BlockingIOError, InterruptedError):
-                return
-            except OSError:
+                n = c.sock.send(head)  # the bytes taken now: 0 means the client's buffer is full
+            except StreamError:
                 return self._drop(c, "connection error", quiet=True)
             c.out_bytes -= n
             if n < len(head):
@@ -557,12 +559,12 @@ class Supervisor:
         ):  # one best-effort attempt (a client with a backlog gets none: a partial packet helps nobody)
             try:
                 c.sock.send(W.pack_json(W.REFUSE, {"reason": why}))
-            except OSError:
+            except StreamError:
                 pass
         del self.clients[c.cid]
         try:
-            self.sel.unregister(c.sock)
-        except (KeyError, ValueError):
+            self.poller.unregister(c.sock)
+        except KeyError:
             pass
         c.sock.close()
         if self.writer == c.cid:
@@ -582,7 +584,7 @@ class Supervisor:
             "v": W.PROTOCOL,
             "lane": self.spec.lane,
             "state": "exited" if self.ended else "running",
-            "child_pid": self.child.pid,
+            "child_pid": self.session.process_id(),
             "exit_code": self.exit_code,
             "signal": self.exit_signal,
             "started": self.started,

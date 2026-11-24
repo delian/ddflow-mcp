@@ -5,11 +5,13 @@ the small wrapper or factory call it shows. Everything in this module is pure.""
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 from typing import Any
 
 from ..events import Event
 from ..records import Job, Schedule, State
+from ..schedule_fields import AUTHOR_FIELDS
 
 
 def _h_job_started(st: State, ev: Event) -> None:
@@ -63,6 +65,7 @@ SCHEDULE_FIELDS: tuple[str, ...] = (
     "jitter",
     "enabled",
     "tags",
+    *AUTHOR_FIELDS,  # SJ-fields; layer, locked, origin and definition_hash are derived and are not here
 )
 
 
@@ -71,10 +74,7 @@ def _schedule_with(base: Schedule, d: dict[str, Any]) -> Schedule:
     out = Schedule(**{**asdict(base)})
     for name in SCHEDULE_FIELDS:
         if name in d:
-            v = d[name]
-            setattr(
-                out, name, list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v
-            )
+            setattr(out, name, deepcopy(d[name]))  # nested tables (triggers, when) are never shared
     return out
 
 
