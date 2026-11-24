@@ -470,3 +470,43 @@ def test_a_one_shot_in_the_future_waits_and_a_recurring_job_stays_enabled(proj, 
     rep = tick(proj, clk)
     assert {r.job for r in rep.rows} == {"daily"} and len(runs) == 1
     assert _enabled(proj, "later") is True and _enabled(proj, "daily") is True
+
+
+# -- fire_now: the public one-job entry `schedule run` uses (SJ-doctor-list-show) --------------------------------
+
+
+def test_fire_now_runs_one_job_under_its_own_key_whether_or_not_it_is_due(proj, runs):
+    from ddflow.services import schedule as SV
+
+    define(proj, cadence={"every_days": 30})
+    clk = now_clock()
+    cfg = Config.load(proj)
+    st = fold(events(proj), strict=False)
+    defs = SV.definitions(proj, cfg, st)
+    d = defs.jobs["audit"]
+    row = ST.fire_now(env_for(proj, clk), d, st, defs, ST.RUNNERS.get("note"))
+    assert row.state == "ran" and row.key.startswith("audit@manual-")
+    assert len(runs) == 1 and runs[0]["key"] == row.key
+    assert "schedule.fire.claimed" in kinds(proj) and "cadence.ran" in kinds(proj)
+
+
+def test_fire_now_on_a_dry_run_says_would_fire_and_writes_nothing(proj, runs):
+    from ddflow.services import schedule as SV
+
+    define(proj, cadence={"every_days": 30})
+    st = fold(events(proj), strict=False)
+    defs = SV.definitions(proj, Config.load(proj), st)
+    before = len(events(proj))
+    env = env_for(proj, now_clock())
+    env.dry_run = True
+    row = ST.fire_now(env, defs.jobs["audit"], st, defs, ST.RUNNERS.get("note"))
+    assert row.state == "would-fire" and not runs and len(events(proj)) == before
+
+
+def test_fire_now_is_what_schedule_run_calls_and_the_private_names_are_not(proj):
+    import inspect
+
+    from ddflow.api import schedule_author as SA
+
+    src = inspect.getsource(SA)
+    assert "ST.fire_now(" in src and "ST._fire" not in src and "ST._Pass" not in src
