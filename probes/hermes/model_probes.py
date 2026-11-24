@@ -27,6 +27,11 @@ KEY_ENV = ""  #: no key for the LAN route
 #: A reasoning model answers slowly (minutes): the wall time of one prompt, per call.
 WALL_S = 600
 FLAGS = PROVIDER_FLAGS
+#: ONE warmed data root for the whole batch. A NEW HERMES_HOME installs its runtime from PyPI (480 MB,
+#: probe P11) and a copied one is refused (absolute paths), so the container is firewalled to the model
+#: host only AFTER one no-provider run warmed this home with the network open (`WARM_CMD`).
+HOME_DIR = "/probe/hwarm"
+WARM_CMD = f"{PRE} export HERMES_HOME={HOME_DIR}; hermes chat --oneshot -Q -q hi; echo warm-rc=$?"
 
 
 def gemini_flags() -> str:
@@ -54,7 +59,7 @@ def _chat(
         else f"hermes -z '{query}' {FLAGS} {extra}"
     )
     return (
-        f"{PRE} mkdir -p {cwd}; cd {cwd}; export HERMES_HOME=/probe/{home}; mkdir -p $HERMES_HOME; "
+        f"{PRE} mkdir -p {cwd}; cd {cwd}; export HERMES_HOME={HOME_DIR}; mkdir -p $HERMES_HOME; "
         + (
             f"printf 'agent:\\n  max_turns: {turns}\\n' > $HERMES_HOME/config.yaml; "
             if form == "z"
@@ -79,11 +84,6 @@ PROBES: tuple[Probe, ...] = (
           f"{PRE} mkdir -p /probe/w4; " + _chat("hm4", "/probe", _WHERE, turns=4, extra="--in /probe/w4").removeprefix(PRE), WALL_S),
     Probe("m5-max-turns-bound", "P15 does --max-turns 1 bound a run that wants several tool calls",
           _chat("hm5", "/probe/w5", "Run these three shell commands one at a time: pwd, ls, whoami. Reply with all three outputs.", turns=1), WALL_S),
-    Probe("m6-mcp-prefix", "the mcp_<server>_<tool> prefix and a real tool call into a stdio MCP server from a lane-private config.yaml",
-          f"{PRE} mkdir -p /probe/hm6; cat > /probe/stubmcp.py <<'PYEOF'\n{STUB}\nPYEOF\n"
-          "rm -f /probe/stub-mcp-log.jsonl; printf 'mcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > /probe/hm6/config.yaml; "
-          + _chat("hm6", "/probe/w6", "Call the echo tool with the text hi, then reply done.", turns=5).removeprefix(PRE)
-          + "; echo --stub-log; head -c 3000 /probe/stub-mcp-log.jsonl", WALL_S),
     Probe("m7a-instruction-file", "which instruction file is read when AGENTS.md and CLAUDE.md both exist",
           f"{PRE} mkdir -p /probe/w7; printf 'The codeword is AGENTS-A.\\n' > /probe/w7/AGENTS.md; printf 'The codeword is CLAUDE-C.\\n' > /probe/w7/CLAUDE.md; "
           + _chat("hm7a", "/probe/w7", _CODE, turns=2).removeprefix(PRE), WALL_S),
@@ -96,5 +96,10 @@ PROBES: tuple[Probe, ...] = (
           + "; echo --agents-md-after; cat /probe/w8/AGENTS.md", WALL_S),
     Probe("m9-skill-manage", "P14 does skill_manage write a skill, and where (lane home or project .agents/skills)",
           _chat("hm9", "/probe/w9", "Create a skill named probe-skill with the description a probe and one line of instructions using your skill management tool, then tell me where it was saved.", turns=5)
-          + "; echo --find; find /probe/hm9 /probe/w9 -iname '*probe-skill*' 2>/dev/null | head", WALL_S),
+          + "; echo --find; find /probe/hwarm /probe/w9 -iname '*probe-skill*' 2>/dev/null | head", WALL_S),
+    Probe("m6-mcp-prefix", "the mcp_<server>_<tool> prefix and a real tool call into a stdio MCP server from a lane-private config.yaml",
+          f"{PRE} cat > /probe/stubmcp.py <<'PYEOF'\n{STUB}\nPYEOF\n"
+          "rm -f /probe/stub-mcp-log.jsonl; printf 'mcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > /probe/hwarm/config.yaml; "
+          + _chat("hm6", "/probe/w6", "Call the echo tool with the text hi, then reply done.", turns=5).removeprefix(PRE)
+          + "; echo --stub-log; head -c 3000 /probe/stub-mcp-log.jsonl", WALL_S),
 )  # fmt: skip
