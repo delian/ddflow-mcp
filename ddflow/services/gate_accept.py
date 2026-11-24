@@ -210,9 +210,34 @@ def warning(it: Item, gate: str, reason: str, cfg=None) -> str:
     )
 
 
+#: The suite gates: a failure of one is a failure of tests, never a coverage gap.
+SUITE_GATES = ("ci", "unit_tests")
+
+
+def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
+    """What to say after a FAILED suite gate (Bc2afdc0431, operator 2026-11-24: failed gates keep
+    blocking): the standing `complete_unavailable` rule does not cover it, so the way out is a
+    re-run, or -- for a merged item with no worktree left to re-run in -- a covering passing
+    whole-suite run that `gate run` then settles through."""
+    merged = (
+        " The branch is merged, so there is no worktree to re-run in: get a passing whole-suite "
+        f"run of it first (`ddflow ci run --ref {item_id} --full` on a clean tree, or the canary "
+        f"worker), then `ddflow gate run {item_id} {gate}` settles through that covering run."
+        if getattr(it, "merged_sha", "")
+        else ""
+    )
+    return (
+        f"; {gate} FAILED, which the standing complete_unavailable rule does NOT cover (it "
+        f"answers unavailable, partial and skipped gates only): re-run it (`ddflow gate run "
+        f"{item_id} {gate}`) or have a person decide.{merged}"
+    )
+
+
 def next_step(it: Item, item_id: str, gate: str) -> str:
     """What to say after a measured baseline-red partial that is still unsettled ("" for any
     other gate): never "request an approval" (D-baseline-red-auto-accept)."""
+    if it.gate_outcome(gate) == "failed" and gate in SUITE_GATES:
+        return _failed_suite_step(it, item_id, gate)
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
         return ""
     auto = (LB.full(it.gates[gate].evidence or {}).get("baseline") or {}).get("auto") or {}
