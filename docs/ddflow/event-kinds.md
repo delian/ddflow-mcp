@@ -73,6 +73,12 @@ of a scheduled job: claimed BEFORE it runs, finished with an outcome. See
   and `exit_meaning`, `limit` and `reset`, `session`, `tokens`, `cost_usd`, and the counters
   `events`, `skipped`, `dropped`. `exit_code`, `tokens` and `cost_usd` are null when the lane
   reported none: unavailable is never 0.
+- `host.restarted` (subject `host`) — a machine restart the boot id proved, written ONCE per boot by
+  `ddflow health --run` (`services/restart_settle.py`, off with `[restart] settle_lanes = false`):
+  `previous` and `boot_id`, `boot_time`, `detected_at` and the `lanes` that died with it. Folded
+  into nothing. Each such lane (registry `running` or `starting`, started before the boot) also
+  gets a `lane.ended` of class `transient`, its lease is released so the item is ready again and a
+  resume keeps the same holder identity, and the claim is not counted as a failure.
 - `lane.budget_warned`, `lane.budget_stopped`, `lane.cap_unenforced` — the records the runtime
   budget stop (`services/lanes/budgetstop.py`) hands its `record` callback.
 
