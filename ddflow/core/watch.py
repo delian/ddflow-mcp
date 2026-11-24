@@ -235,7 +235,7 @@ def proposal_for(w: Watch, old: str, new: str, shown_old: str, shown_new: str, a
         id=f"watch-{w.id}-{digest_of(new)[:8]}",
         title=f"{w.proposal}: {head} changed {shown_old} -> {shown_new}",
         body=(
-            f"Watch `{w.id}` saw its source change (a {w.proposal} proposal: nothing was installed).\n\n"
+            f"Watch `{w.id}` saw its source change (proposal kind: {w.proposal}; nothing was installed).\n\n"
             f"- old value: {shown_old}\n- new value: {shown_new}\n- source: {w.target()}\n- seen at: {at}\n"
             f"- compare: {w.compare}, read: {w.read}\n\n"
             f"Decide: act on it, or close this item."
