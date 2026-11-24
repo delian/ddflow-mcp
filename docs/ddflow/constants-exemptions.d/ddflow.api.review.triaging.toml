@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/review/triaging.py:_CHECKABLE_WORDS" = 'the fewest words in a probe that describes a run (pytest -k expr, it passes) when it names no test, path or sha: a definition of "not a bare word", not a workload setting'
