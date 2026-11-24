@@ -320,9 +320,8 @@ def _sweep_finished(
         return
     try:
         if not dry_run and _sweep_due(repo, cfg):
-            _sweep_stamp(
-                repo
-            )  # the ATTEMPT is stamped: a sweep that raises is not retried per call
+            # the ATTEMPT is stamped: a sweep that raises is not retried per call
+            _sweep_stamp(repo)
             CL.sweep_finished(repo, cfg, log, st, callers=callers)
     except Exception:
         pass
@@ -454,11 +453,9 @@ def brief(
     st = store.ensure(
         log, folded=loaded if clean else None, folded_from=events_of(loaded) if clean else None
     )
-    # lazy, never raises; a dry-run probe over the brief must not write
     _schedule_tick(repo, via="brief", agent=agent, loaded=(log, cfg, loaded), dry_run=dry_run)
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
-    unknown = _unknown_phase(st, phase)
-    if unknown:  # as `next` refuses it (Bc2acd426f4)
+    if unknown := _unknown_phase(st, phase):  # as `next` refuses it (Bc2acd426f4)
         return O.failed("brief", unknown, phase=phase, text="")
     p = plan_for(repo, log, cfg, st, purpose="view", phase=phase)
     # What THIS agent holds comes before what anyone may take (B226d8db6e8): the top

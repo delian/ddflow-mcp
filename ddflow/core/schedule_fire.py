@@ -19,6 +19,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from . import clock
+
 #: Fire records kept per job in the folded state; every one stays in the log.
 FIRES_KEPT = 20
 
@@ -30,7 +32,7 @@ OUTCOMES = (RAN, FAILED, SKIPPED, INTERRUPTED, AWAITING_APPROVAL, UNAVAILABLE)
 #: The outcomes that make `cadence.ran` record the occurrence as done for the evaluator.
 RECORDED_AS_RUN = (RAN, FAILED)
 
-HOUR_S = 3600.0
+HOUR_S = float(clock.AGE_UNITS["h"][0])  # seconds in the hour the hourly cap counts over
 
 Fires = Mapping[str, list[dict[str, Any]]]
 

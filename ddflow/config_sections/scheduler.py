@@ -10,10 +10,6 @@ from dataclasses import dataclass
 
 from ._docs import declare, int_between, knob
 
-#: The longest a claimed fire may stay unfinished before it is taken as interrupted: a week.
-CLAIM_TTL_MAX_S = 604_800
-
-
 #: The value a bad FILE value of a numeric knob here falls back to: the strictest, not the default
 #: (as `TRIGGERS_STRICTEST_NUMBER`): a typo stops the scheduled runs rather than loosening a cap.
 SCHEDULER_STRICTEST_NUMBER: dict[str, tuple[int, str]] = {
@@ -50,8 +46,8 @@ class SchedulerConfig:
     )
     claim_ttl_s: int = knob(
         3600,
-        doc=f"Seconds after which a claimed fire that never recorded an outcome is taken as interrupted (its claimant died or was cut): the tick records `interrupted` and never fires that occurrence again. While a claim is younger than this the job counts as running, so an overlapping occurrence is skipped. An integer from 60 to {CLAIM_TTL_MAX_S}.",
-        check=int_between(60, CLAIM_TTL_MAX_S),
+        doc="Seconds after which a claimed fire that never recorded an outcome is taken as interrupted (its claimant died or was cut): the tick records `interrupted` and never fires that occurrence again. While a claim is younger than this the job counts as running, so an overlapping occurrence is skipped. An integer from 60 to 604800 (a week).",
+        check=int_between(60, 604_800),
     )
     clock_skew_s: int = knob(
         300,
