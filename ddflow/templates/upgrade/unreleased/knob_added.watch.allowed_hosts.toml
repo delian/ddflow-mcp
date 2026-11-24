@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.allowed_hosts"
+new = "[]"
+why = "Host names an http watch may fetch from; empty: none. Operator-only. (P-schedule.watch.)"
+impact = "additive"

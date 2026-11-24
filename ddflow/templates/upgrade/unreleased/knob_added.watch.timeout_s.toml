@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.timeout_s"
+new = "10"
+why = "Seconds one watch source may take. (P-schedule.watch.)"
+impact = "additive"
