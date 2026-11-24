@@ -14,7 +14,7 @@ enable the kanban toolsets in an orchestrated lane).
    partway or over the iteration budget, 130 interrupted (`hermes -z` differs: 2 is failure).
 2. **Subagents.** Hermes has a `delegate_task` tool (flat by default, `max_spawn_depth` 1, children
    lose memory and clarify): give each child one claimed item. A child shares your MCP connection,
-   so pass `as_agent` on every ddflow call.
+   so pass `as_agent` on every call to ddflow.
 3. **Asking the operator.** Ask and stop. A headless run has no answerer, and unattended runs
    (`-q`, cron, webhook, API) **deny dangerous commands by default**: do not pass `--yolo`.
 4. **File references.** Plain repository-relative paths.
@@ -22,7 +22,7 @@ enable the kanban toolsets in an orchestrated lane).
    the first that exists in this order: `.hermes.md` (and `HERMES.md`), `AGENTS.override.md`,
    `AGENTS.md`, `CLAUDE.md`, `.cursorrules`. **A repository that has `.hermes.md`, `HERMES.md` or
    `AGENTS.override.md` hides ddflow's block in `AGENTS.md` and `CLAUDE.md` from Hermes** (an
-   `AGENTS.override.md` next to `AGENTS.md` replaces it), and ddflow does not detect this today:
+   `AGENTS.override.md` next to `AGENTS.md` replaces it), and this is not detected today:
    put the ddflow block in whichever of those files exists, or remove the shadowing file. ddflow
    never writes a `.hermes.md` itself, because it would shadow the project's own `AGENTS.md`.
    Files are scanned for prompt injection and a hit blocks the file; limits are in characters.

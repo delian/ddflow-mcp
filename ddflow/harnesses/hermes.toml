@@ -22,10 +22,10 @@ block = "exit2"
 session_id = "session_id"
 inject = []
 
-[hooks.fields]
-session = ["session_id"]
-cwd = ["cwd"]
-tool = ["tool_name"]
+# No [hooks.fields]: the documented stdin keys (session_id, cwd, tool_name) are the shared
+# default dialect, so Hermes reuses the common normalizer and needs no per-agent Python.
+# Documented stdin keys (hooks page, 2026-11-24): hook_event_name, tool_name (null for non-tool
+# events), tool_input (null likewise), session_id, cwd, profile, extra.
 
 [hooks.events]
 session_start = "on_session_start"
@@ -144,15 +144,6 @@ ver = "0.23.3"
 versions = "<0.24"
 expires = "2027-02-24"
 note = "the stdin object carries session_id"
-
-[facts."hooks.fields"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
-d = "2026-11-24"
-ver = "0.23.3"
-versions = "<0.24"
-expires = "2027-02-24"
-note = "stdin keys: hook_event_name, tool_name (null for non-tool events), tool_input (null likewise), session_id, cwd, profile, extra"
 
 [facts."hooks.emitter"]
 s = "unverified"
