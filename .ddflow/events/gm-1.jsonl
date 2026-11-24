@@ -472,3 +472,5 @@
 {"agent":"gm-1","data":{"evidence":{"note":"ci run --full on ddflow/GM-guard-tier","sha":"fa8f167f6d00814163dd706c4118c2ba0cd47363"},"result":"0"},"id":"ea303965a614226fd63f77288","kind":"cadence.ran","lamport":226434,"schema":1,"subject":"integration_tests","ts":"2026-11-24T07:06:52.886914Z"}
 {"agent":"gm-1","data":{"at":1795504078.3843555,"holder":"gm-1"},"id":"e4a6db2ab4598674582e88959","kind":"lease.renewed","lamport":226436,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:07:59.603629Z"}
 {"agent":"gm-1","data":{"gate":"unit_tests"},"id":"e3609999e31ada9a51cda7e7e","kind":"gate.started","lamport":226437,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:09:43.213994Z"}
+{"agent":"gm-1","data":{"at":1795505087.4605303,"holder":"gm-1"},"id":"e4844283ffe6ed9e10396b20b","kind":"lease.renewed","lamport":226480,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:24:47.610649Z"}
+{"agent":"gm-1","data":{"at":1795505507.042481,"holder":"gm-1"},"id":"ee47e67b39a2ded8317949904","kind":"lease.renewed","lamport":226503,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:31:47.236989Z"}

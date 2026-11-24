@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import _gitquiet
@@ -21,6 +22,15 @@ from ddflow.infra.log import EventLog
 
 # No background git maintenance in git processes that inherit this environment (B4bb3c23c45): see tests/_gitquiet.py.
 _gitquiet.quiet_git(os.environ)
+
+# TMP-root: pytest's temp directory is the lane's folder INSIDE the project (`TMPDIR`, ddflow's own
+# `.ddflow/local/tmp/<lane>`). A fixture directory below it must not find the enclosing project's git
+# repository (its `origin`, its hooks, its config): git stops looking at the temp root. Inherited by
+# every git process the suite starts.
+_ceiling = os.path.realpath(tempfile.gettempdir())
+_have = [c for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if c]
+if _ceiling not in _have:
+    os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([_ceiling, *_have])
 
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.

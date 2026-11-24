@@ -34,6 +34,12 @@ class Env(Protocol):
     def setdefault(self, name: str, value: str) -> str:
         """The value `name` has now: left as-is when set, else written to `value`."""
 
+    def set(self, name: str, value: str) -> None:
+        """Write `value` to `name`, for this process and every child it starts."""
+
+    def unset(self, name: str) -> None:
+        """Remove `name` (nothing when it is not set)."""
+
 
 class SystemEnv:
     """The default adapter: `os.environ`, read live. Stateless."""
@@ -52,6 +58,13 @@ class SystemEnv:
 
     def setdefault(self, name: str, value: str) -> str:
         return os.environ.setdefault(name, value)
+
+    def set(self, name: str, value: str) -> None:
+        os.environ.update({name: value})
+
+    def unset(self, name: str) -> None:
+        with contextlib.suppress(KeyError):
+            del os.environ[name]
 
 
 #: The host's PATH-list separator (`os.pathsep`).

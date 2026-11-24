@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..core import outcome as O
+from ..services import tmproot as TR
 from ..services import workdir as WD
 from ._base import _load
 
@@ -42,3 +43,11 @@ def work_list(repo: Path, *, agent: str = "") -> O.Outcome:
             more=0,
         )
     return O.ok("work.list", work=rows, more=more)
+
+
+def work_tmp(repo: Path, *, agent: str = "") -> O.Outcome:
+    """Where this lane's temporary data lives, how much it holds and the cap (TMP-root)."""
+    log, cfg, _st = _load(repo, agent)
+    who = cfg.agent.id or log.agent_id
+    rep = TR.report(Path(repo), cfg, who)
+    return O.ok("work.tmp", lane=who, **rep)

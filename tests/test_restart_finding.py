@@ -243,7 +243,12 @@ def test_a_recorded_tmp_brief_that_is_gone_is_listed_as_vanished(tmp_path, monke
     from ddflow.config import Config
     from ddflow.services import recovery_boot as RB
 
-    tmp = B.fsio.temp_root() if hasattr(B, "fsio") else Path("/tmp")
+    # a recorded path is cut at 120 characters, and the project's temp folder (where pytest's
+    # tmp_path is) is a long one: the directory a restart wipes is stood in for by a short one
+    tmp = Path("/tmp")
+    from ddflow.adapters import fsio
+
+    monkeypatch.setattr(fsio, "system_temp_root", lambda: tmp)
     proc = tmp_path / "boot_id"
     monkeypatch.setattr(B, "BOOT_ID_PROC", str(proc))
     proc.write_text("boot-a\n")
@@ -321,7 +326,8 @@ def test_the_same_vanished_path_is_listed_once(tmp_path, monkeypatch):
     from ddflow.config import Config
     from ddflow.services import recovery_boot as RB
 
-    tmp = fsio.temp_root()
+    tmp = Path("/tmp")  # see the test above: a short stand-in for the directory a restart wipes
+    monkeypatch.setattr(fsio, "system_temp_root", lambda: tmp)
     shared = str(tmp / "ddflow-restart-dup" / "rules.md")
     g = Log()
     for lane in ("lane-a", "lane-b"):

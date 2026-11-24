@@ -151,7 +151,12 @@ def test_spec_identity_key_by_name_and_no_shell(tmp_path, tree):
     lp = prep(tmp_path, tree)
     s = lp.spec
     assert s.name == "lane-7" and s.cwd == str(wt) and s.home == home
-    assert s.fixed_env == {"DDFLOW_AGENT": "lane-7"}
+    lane_tmp = str(
+        _repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    )  # TMP-root: the lane's own temp folder
+    assert s.fixed_env == {
+        "DDFLOW_AGENT": "lane-7", "TMPDIR": lane_tmp, "PYTEST_DEBUG_TEMPROOT": lane_tmp,
+    }  # fmt: skip
     assert (
         s.env == {"LAN_ENDPOINT_KEY": "LAN_ENDPOINT_KEY"}
         and s.secret_env == {}

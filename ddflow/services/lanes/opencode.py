@@ -33,6 +33,7 @@ from ...infra import fsio, paths
 from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
 from .. import lane_iolog_view as IV
+from .. import tmproot as TR
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -275,6 +276,10 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                        allow_unverified=allow_unverified)  # fmt: skip
     if not isinstance(hooks, LH.Prepared):
         return hooks
+    try:
+        tmp_env = TR.lane_env(repo, cfg or Config(), agent)
+    except TR.TmpError as e:
+        return unavailable(str(e))
     ep = E.prepare(cat, route, b.name, home, model, require_tools=require_tools,
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
@@ -291,7 +296,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         cwd=str(worktree),
         env=dict(ep.env),
         secret_env=dict(ep.secret_env),
-        fixed_env=dict(hooks.env),
+        fixed_env={**hooks.env, **tmp_env},
         home=home,
         pass_env=pass_env,
         stream_rules=stream_map.parse_rules(list(STREAM_RULES)),
