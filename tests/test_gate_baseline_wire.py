@@ -89,7 +89,7 @@ def _record(repo: Path, sha: str, failing: dict[str, str], *, now: float | None 
     )
 
 
-def _compare(repo, cfg, tree, ids, run=_never_run, gate="unit_tests", before=None):
+def _compare(repo, cfg, tree, ids, run=_never_run, gate="unit_tests", before=None, tested=""):
     return BW.compare(
         repo,
         cfg,
@@ -101,6 +101,7 @@ def _compare(repo, cfg, tree, ids, run=_never_run, gate="unit_tests", before=Non
         run,
         tree,
         before or dict.fromkeys(ids, TEXT),
+        tested=tested,
     )
 
 
@@ -164,6 +165,23 @@ def test_ci_is_judged_at_the_tip_it_merges_and_unit_tests_at_the_fork(repo, lagg
     fork, tip, tree = lagging
     assert BW.base_of("ci", repo, tree, "main")[0] == tip
     assert BW.base_of("unit_tests", repo, tree, "main")[0] == fork
+
+
+def test_ci_is_judged_at_the_main_commit_its_run_merged_not_the_tip_now(repo, lagging) -> None:
+    """B48c70b6773: ci merged main at the fork and ran for a while; main moved on meanwhile. The
+    run's tree (`ci_run.tested_sha`) holds the old main commit, so that is the base it is judged
+    against: a test main fixed (or broke) since is not the branch's doing."""
+    fork, tip, tree = lagging
+    assert BW.base_of("ci", repo, tree, "main", tested=fork)[0] == fork
+    assert BW.base_of("ci", repo, tree, "main", tested="")[0] == tip  # no run facts: the tip
+    assert BW.base_of("ci", repo, tree, "main", tested="0" * 40)[0] == tip  # unknown: the tip
+    _record(repo, fork, {A: TEXT})  # main was red on A at the commit the run merged
+    found = _compare(repo, _cfg(), tree, [A], gate="ci", tested=fork)
+    assert found["red"] is True and found["base_sha"] == fork != tip, found
+    new = _compare(
+        repo, _cfg(), tree, [B], gate="ci", tested=fork
+    )  # a new failure: main moved, said
+    assert new["red"] is False and new["stale"]["tip"] == tip and new["stale"]["behind"] == 1
 
 
 def test_a_text_that_differs_from_the_record_is_settled_on_the_base(repo, lagging) -> None:
