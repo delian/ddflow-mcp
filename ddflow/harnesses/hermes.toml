@@ -7,7 +7,11 @@ delta = "hermes.md"
 [mcp]
 path = ""
 shape = "none"
-note = "MCP servers are registered ONLY in the user's ~/.hermes/config.yaml under mcp_servers (or `hermes mcp add`); HERMES_HOME moves it. The docs name no project-level file, so ddflow has none to write (the Goose precedent: a user-level YAML) and no launch flag exists: a lane needs a private HERMES_HOME with a config.yaml (HR-lane-mcp-inject). Tools appear as mcp_<server>_<tool>."
+config_file = "config.yaml"
+config_format = "yaml"
+config_key = "mcp_servers"
+home_env = "HERMES_HOME"
+note = "MCP servers are registered ONLY in the user's ~/.hermes/config.yaml under mcp_servers (or `hermes mcp add`); HERMES_HOME moves it (docs v0.23.3, read 2026-11-24, not run). The docs name no project-level file and no launch flag, so a lane's door is a config.yaml in a lane-private HERMES_HOME holding ddflow's one entry (config_file, config_format, config_key, home_env; HR-lane-mcp-inject). Tools appear as mcp_<server>_<tool>."
 
 [instructions]
 reads = [".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENTS.md", "CLAUDE.md", ".cursorrules"]
@@ -320,7 +324,7 @@ sources = [
 record = "R-hr-descriptor-facts"
 unverified = [
   "version tested: none (Hermes is not installed, no install without a separate consent per D-hermes-and-memory-answers-2026-11-24; every fact is read from the v0.23.3 docs of 2026-11-20..24, pre-1.0 with breaking changes in most releases); probe: hermes --version (HR-probes)",
-  "a project-level MCP file (the docs show only ~/.hermes/config.yaml mcp_servers) and the launch-time MCP door: no flag exists, so [headless].mcp_flag is ABSENT; HR-lane-mcp-inject injects a config.yaml into a lane-private HERMES_HOME",
+  "a project-level MCP file (the docs show only ~/.hermes/config.yaml mcp_servers) and the launch-time MCP door: no flag exists, so [headless].mcp_flag is ABSENT and a lane gets a config.yaml in a lane-private HERMES_HOME (HR-lane-mcp-inject, tested with a fake binary only); probe: a recorded hermes run reading that file and listing the ddflow tools",
   "MCP clientInfo.name (detect.client_names); probe: a recorded MCP initialize from a hermes run",
   "the environment variable that carries the session id (env.session_id); the stream-json init event carries session_id",
   "environment variables only hermes sets (detect.env)",
