@@ -13,8 +13,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import probes as PB  # noqa: E402
-import runner as R  # noqa: E402
+import runner as R
+
+import probes as PB
 
 
 def main(argv: list[str] | None = None) -> int:

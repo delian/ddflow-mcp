@@ -97,7 +97,7 @@ def check_probe_dir(path: Path) -> Path:
     repo = Path(__file__).resolve().parents[2]
     if p == home or p in home.parents:
         raise Refused(f"{p} is the home directory or above it")
-    if p == repo or repo in p.parents and ".ddflow" not in p.parts:
+    if p == repo or (repo in p.parents and ".ddflow" not in p.parts):
         raise Refused(f"{p} is in the checkout")
     if p.exists() and any(p.iterdir()):
         raise Refused(f"{p} is not empty: the probe directory must be fresh")

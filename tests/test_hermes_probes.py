@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"))
-import runner as R  # noqa: E402
+import runner as R
 
 
 def test_the_container_command_mounts_only_the_probe_directory(tmp_path):
@@ -74,4 +74,4 @@ def test_a_fake_exec_answers_in_order_and_records_calls():
     )
     assert ex.run(["a"], timeout=1).stdout == "one"
     assert ex.run(["b"], timeout=1).rc == 2
-    assert [c for c in ex.calls] == [["a"], ["b"]]
+    assert list(ex.calls) == [["a"], ["b"]]
