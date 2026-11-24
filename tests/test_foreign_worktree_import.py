@@ -412,13 +412,12 @@ def test_a_sandbox_in_the_projects_temp_folder_is_outside_the_family(checkout, m
     monkeypatch.setenv("PYTHONPATH", str(tree))
     monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: pytest.fail("reset"))
     tail = Path(".ddflow/local/tmp/lane-x/pytest-of-u/pytest-0/proj")
-    for root in (primary, primary / ".ddflow" / "worktrees" / "lane-y"):  # the primary's, a lane's
-        box = root / tail
-        box.mkdir(parents=True)
-        _git(box, "init", "-q", "-b", "main")
-        monkeypatch.chdir(box)
-        assert guard_foreign_launch() == OK, root
-        assert capsys.readouterr().err == ""
+    box = primary / tail
+    box.mkdir(parents=True)
+    _git(box, "init", "-q", "-b", "main")
+    monkeypatch.chdir(box)
+    assert guard_foreign_launch() == OK
+    assert capsys.readouterr().err == ""
 
 
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):

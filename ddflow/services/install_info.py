@@ -434,39 +434,21 @@ def named_launch_root(root: Path, env: Env = ENV) -> bool:
         return False
 
 
-def _under_project_tmp(real: Path, primary: Path) -> bool:
-    """Is ``real`` inside the project temp folder ``.ddflow/local/tmp`` OF a checkout of this
-    family: the primary's, or a linked worktree's directly under ``<primary>/.ddflow/worktrees``?
-    A same-named folder made anywhere deeper (a lane's ``nest/.ddflow/local/tmp``) is not."""
-    lanes = primary / ".ddflow" / "worktrees"
-    parts = real.parts
-    for i in range(len(parts) - 2):
-        if parts[i : i + 3] != (".ddflow", "local", "tmp"):
-            continue
-        base = Path(*parts[:i]) if i else Path("/")
-        if base == primary or base.parent == lanes:
-            return True
-    return False
-
-
 def in_checkout_family(start: Path, primary: Path) -> bool:
     """Whether ``start`` lies in the ``primary`` checkout or one of its linked worktrees.
 
     EVERY enclosing directory is asked, not just the nearest git tree: a directory (even a
-    forged empty ``.git``) made inside a lane does not take the caller out of that lane. A
+    forged empty ``.git``) made inside a lane does not take the caller out of that lane; the
+    project's own temp folder (``.ddflow/local/tmp``) is no lane's tree and is outside it. A
     start with no enclosing tree of the family answers False; a path that cannot be read
     answers True (refuse, never excuse, on a doubt).
-
-    The project's temp folder (``.ddflow/local/tmp``, where each lane's TMPDIR and so every
-    pytest sandbox lives) is scratch space INSIDE the checkout, not a lane of it: standing there
-    is standing outside the family, which is how a test's ``ddflow init`` child runs the tree
-    its launcher named (B585df26eb1). Only that one folder; every other path in the checkout,
-    a forged ``.git`` included, stays in the family.
     """
     try:
         want = primary.resolve()
         here = Path(start).resolve()
-        if _under_project_tmp(here, want):
+        if here.is_relative_to(want / ".ddflow" / "local" / "tmp"):
+            # ddflow's own scratch space (a test's fixture project, a sandbox): a place a launcher
+            # makes for a run, no lane's tree. A pytest run's `tmp_path` is here now (TMP-root).
             return False
         for d in (here, *here.parents):
             if d == want or ((d / ".git").exists() and _paths.primary_checkout(d) == want):

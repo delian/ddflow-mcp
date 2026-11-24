@@ -113,12 +113,12 @@ def test_inside_the_scope_every_scratch_door_is_the_project_and_afterwards_it_is
     assert after == before
 
 
-def test_a_scope_makes_nothing_until_something_asks_for_a_temp_path(tmp_path):
+def test_a_scope_makes_the_lane_folder_at_once_for_the_children_it_exports_to(tmp_path):
+    """`PYTEST_DEBUG_TEMPROOT` is a folder pytest makes `pytest-of-<user>` in without parents: the
+    folder exists from the moment the scope exports it (Bcd287aca05), not at first use."""
     repo = tmp_path / "proj"
     with TR.active(repo, _cfg(), "me"):
-        assert not (repo / ".ddflow").exists()
-        with fsio.scratch_dir("x-"):
-            assert (repo / ".ddflow" / "local" / "tmp" / "me").is_dir()
+        assert (repo / ".ddflow" / "local" / "tmp" / "me").is_dir()
 
 
 def test_scopes_that_end_out_of_order_never_fall_back_to_the_system_temp(tmp_path):
