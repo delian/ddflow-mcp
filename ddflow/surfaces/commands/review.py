@@ -272,6 +272,11 @@ def _detach(a, c: Ctx) -> int:
     if not argv:
         print("--detach needs the review's own arguments to relaunch", file=sys.stderr)
         return FAIL
+    busy = A.review_in_flight(c.repo, a.id[0] if a.id else "")
+    if busy is not None:
+        # A live review of the item refuses its twin: say so here, not in a job log (B6fc5db6a69).
+        print(busy.reason, file=sys.stderr)
+        return busy.exit
     out = AJ.job_detach(
         c.repo,
         a.id[0] if a.id else "",

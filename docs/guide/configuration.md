@@ -74,6 +74,12 @@ and `ddflow doctor` notes them; `on` removes them from every gate and CI child; 
 `_PASSWORD`, `_PASSWD`; a variable whose name contains one, compared case-blind), and
 `[gates].keep_env` (`[ci].keep_env` for CI) preserves one a gate needs (a gate that runs `ddflow review` lists its reviewer key variable there; `[ci].keep_env` applies to a bare `ddflow ci run`, while the `ci` gate's command is built from `[gates].keep_env` and its evidence names what that command saw). Names in `keep_env` and `scrub_env` are exact (environment variables are case-sensitive; only the patterns match case-blind), and a variable a gate declares itself (`env` in its definition, or a one-off `--env`) is the project's own choice: it is neither scrubbed nor named, and the evidence names the AMBIENT variables the command inherited; the environment variable of a knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES`) never matches. Four ways to set it:
 
+A knob's own environment override (`DDFLOW_CI_TESTS_SCOPE=full ddflow gate run <item> ci`, the way to a
+whole-suite ci gate) is read by the run it was given to and is NOT passed on to the stages of that run (the
+hooks, the selected and the always tests): the project's own tests that assert a default would otherwise fail
+in the gate and pass without it (Bdee1274a70). A name no knob reads is the project's own and passes;
+`[ci].keep_env` hands a knob's variable on when a project's tests want to see it.
+
 - the file: `[gates]` `scrub_secret_names = "on"` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
 - the CLI: `ddflow config --set gates.scrub_secret_names on`; per run, `DDFLOW_GATES_SCRUB_SECRET_NAMES=on`;
 - MCP: `ddflow_configure` with `toml: '[gates]\nscrub_secret_names = "on"'` (an existing tool, no new one);

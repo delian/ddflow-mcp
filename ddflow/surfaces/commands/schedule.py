@@ -1,24 +1,25 @@
-"""`ddflow schedule list|show|search|due` and `schedule trigger list|show|evaluate` -- the
-human surface for `api.schedule`; `ddflow jobs` is the same command under its other name.
+"""`ddflow schedule` -- manage scheduled jobs like everything else: list, show, search, due, preview,
+add, edit, remove, enable, disable, pause, append, run, tick, trigger, binding. `ddflow jobs` is the
+same command under its other name.
 
-The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`;
-the authoring verbs and the MCP action come with the job-authoring work. `schedule tick` is the one
-entry an external timer calls (SJ-tick).
+The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`. Every
+verb runs through `schedule_args.run_verb`, the ONE call the MCP action (`ddflow_task action=schedule`)
+makes too, so the surfaces cannot drift. `schedule tick` is the one entry an external timer calls
+(SJ-tick).
 """
 
 from __future__ import annotations
 
-import math
+import argparse
 import sys
 from typing import Any
 
-from ...api import schedule as A
-from ...api import schedule_tick as ST
 from ...core import clock
 from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
 from ..context import Ctx
 from ..render import emit_json
+from . import schedule_args as SX
 
 _PAYLOADS = {"list": "rows", "search": "rows", "show": "", "due": "due", "preview": "next_fires"}
 
@@ -66,6 +67,7 @@ def add_schedule_parser(sub) -> None:
     )
     tk.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
     tk.add_argument("--dry-run", action="store_true", help="decide and say, write nothing")
+    _add_authoring_verbs(verbs)
     tr = verbs.add_parser("trigger", help="event triggers: list, show, evaluate")
     tr_s = tr.add_subparsers(dest="trigger_cmd")
     tr_s.add_parser("list", help="every trigger in .ddflow/triggers/")
@@ -78,7 +80,97 @@ def add_schedule_parser(sub) -> None:
     tr_ev.add_argument("--dry-run", action="store_true", help="decide, write nothing")
     tr.set_defaults(trigger_cmd="list", now="", dry_run=False)
     # `ddflow schedule` with no verb lists: its options need defaults on the group too.
-    sc.set_defaults(fn=cmd_schedule, tag="", enabled=False, due_all=False, now="", tz="", count=5)
+    sc.set_defaults(
+        fn=cmd_schedule, tag="", enabled=False, due_all=False, now="", tz="", count=5, pairs=[]
+    )
+
+
+class _Pair(argparse.Action):
+    """A flag that adds one `field=value` pair to the definition (`--cron X` -> ("cron", X))."""
+
+    def __call__(self, parser, ns, values, option_string=None):
+        pairs = [*(getattr(ns, "pairs", None) or []), (self.const or self.dest, values)]
+        ns.pairs = pairs
+
+
+class _SetPair(argparse.Action):
+    def __call__(self, parser, ns, values, option_string=None):
+        key, sep, value = str(values).partition("=")
+        if not sep or not key.strip():
+            parser.error(f"--set takes field=value, got {values!r}")
+        ns.pairs = [*(getattr(ns, "pairs", None) or []), (key.strip(), value)]
+
+
+def _definition_flags(p) -> None:
+    """The flags that say what a job is, shared by `add` and `edit` (anything else: `--set f=v`)."""
+    g = p.add_argument_group("the definition (or --set field=value, --from-file FILE.toml|json)")
+    for form, text in (
+        ("at", 'once, at an instant: "2026-12-01T09:00 Europe/Sofia"'),
+        ("in", 'once, after a duration from creation: "15m", "2h30m"'),
+        ("every", 'every N units (m h d w), from an anchor: "3w from 2026-03-02 09:00"'),
+        ("cron", 'five fields: "30 4 * * mon"'),
+        ("calendar", 'daily|weekly|monthly|yearly atoms: "monthly 3rd fri 09:00"'),
+    ):
+        g.add_argument(
+            f"--{form}", action=_Pair, const=form, metavar="SPEC", help=f"a trigger: {text}"
+        )
+    for key in ("every_days", "every_tasks", "every_phases"):
+        g.add_argument(
+            f"--{key.replace('_', '-')}", action=_Pair, const=key, metavar="N", help="the cadence"
+        )
+    for key, what in (
+        ("title", "a short title"),
+        ("tz", "IANA time zone of the calendar triggers (default: the machine's)"),
+        ("action", 'what a firing does, as JSON: {"kind": "note", "text": "..."}'),
+        ("needs", "comma list of job ids this one waits for"),
+        ("scope", "comma list of globs a run may write"),
+        ("tags", "comma list of tags"),
+    ):
+        g.add_argument(f"--{key}", action=_Pair, const=key, metavar="VALUE", help=what)
+    g.add_argument("--set", action=_SetPair, metavar="FIELD=VALUE", help="any other field")
+    g.add_argument("--from-file", default="", metavar="FILE", help="a TOML or JSON definition")
+
+
+def _add_authoring_verbs(verbs) -> None:
+    ad = verbs.add_parser(
+        "add", help="add a job (an agent's starts disabled); refused: a used id, an identical twin"
+    )
+    ad.add_argument("id")
+    _definition_flags(ad)
+    ad.add_argument(
+        "--allow-duplicate", action="store_true", help="add it though an identical job exists"
+    )
+    ed = verbs.add_parser(
+        "edit", help="change fields of a job defined in the log (validated first)"
+    )
+    ed.add_argument("id")
+    _definition_flags(ed)
+    rm = verbs.add_parser("remove", help="remove a job (kept in the log, with the reason)")
+    rm.add_argument("id")
+    rm.add_argument("--reason", default="", help="why (required)")
+    en = verbs.add_parser("enable", help="switch a job on (a person's act)")
+    en.add_argument("id")
+    for name, what in (("disable", "switch a job off"), ("pause", "disable it with a reason")):
+        p = verbs.add_parser(name, help=what)
+        p.add_argument("id")
+        p.add_argument("--reason", default="", help="why, kept with the change")
+    ap = verbs.add_parser(
+        "append", help="add ONE entry to a list field: triggers, needs, tags, scope_globs"
+    )
+    ap.add_argument("id")
+    ap.add_argument("field", choices=("triggers", "needs", "tags", "scope_globs"))
+    ap.add_argument("value", help="the entry (a trigger as JSON)")
+    ru = verbs.add_parser(
+        "run", help="run ONE job now, due or not (--dry-run: say what would happen)"
+    )
+    ru.add_argument("id")
+    ru.add_argument("--dry-run", action="store_true", help="decide and say, write nothing")
+    bi = verbs.add_parser(
+        "binding",
+        help="bindings (moment -> action), the same verbs as jobs: arrives with SJ-moments",
+    )
+    bi.add_argument("sub", nargs="?", default="list", help="the binding verb")
+    bi.add_argument("rest", nargs="*", help="its arguments")
 
 
 def _cadence(c: dict[str, Any]) -> str:
@@ -92,10 +184,57 @@ def _cadence(c: dict[str, Any]) -> str:
     )
 
 
+def _minute(iso: str) -> str:
+    return clock.fmt_minute(iso) if iso else "-"
+
+
+def _tail(o: dict[str, Any]) -> str:
+    """The observed columns of a list line: last run, next run, how late, the failure streak, the pause."""
+    if not o:
+        return ""
+    parts = [f"last {_minute(o.get('last_run', ''))}", f"next {_minute(o.get('next_run', ''))}"]
+    if o.get("late_by_s"):
+        parts.append(f"late {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
+    if o.get("failures_in_a_row"):
+        parts.append(f"{o['failures_in_a_row']} failed")
+    if o.get("paused"):
+        parts.append("PAUSED")
+    return "  " + "  ".join(parts)
+
+
 def _line(r: dict[str, Any]) -> str:
     off = "" if r.get("enabled", True) else "  (disabled)"
     title = f"  {r['title']}" if r.get("title") else ""
-    return f"{r['id']:<22} {_cadence(r.get('cadence') or {}):<12} {r.get('mode', ''):<6} [{r['source']}]{title}{off}"
+    head = f"{r['id']:<22} {_cadence(r.get('cadence') or {}):<12} {r.get('mode', ''):<6} [{r['source']}]"
+    return f"{head}{title}{off}{_tail(r.get('observed') or {})}"
+
+
+def _observed_lines(o: dict[str, Any]) -> list[str]:
+    """The `show` block: where the job stands now and its bounded history (newest last)."""
+    if not o:
+        return []
+    lines = [
+        f"  state     {o.get('state', '')}",
+        f"  last run  {o.get('last_run') or '-'}",
+        f"  next run  {o.get('next_run') or '-'}",
+    ]
+    if o.get("late_by_s"):
+        lines.append(f"  late by   {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
+    lines.append(f"  failures in a row  {o.get('failures_in_a_row', 0)}")
+    if o.get("paused"):
+        lines.append(
+            f"  PAUSED    {o.get('last_failure') or 'after repeated failures'} (edit the job to resume)"
+        )
+    elif o.get("last_failure"):
+        lines.append(f"  last failure  {o['last_failure']}")
+    history = o.get("history", [])
+    if history:
+        lines.append(f"  history   {len(history)} (newest last)")
+        lines += [
+            f"    {_minute(h.get('at', ''))}  {h.get('state', ''):<12} {h.get('reason', '')}".rstrip()
+            for h in history
+        ]
+    return lines
 
 
 def _show(d: dict[str, Any]) -> str:
@@ -125,6 +264,7 @@ def _show(d: dict[str, Any]) -> str:
         lines.append(f"  not beside {c['id']}: {'; '.join(c['why'])}")
     runs = d.get("runs", [])
     lines.append(f"  runs      {len(runs)}" + (f", last {runs[-1].get('at', '')}" if runs else ""))
+    lines += _observed_lines(d.get("observed") or {})
     return "\n".join(lines)
 
 
@@ -182,60 +322,6 @@ def _preview_lines(data: dict[str, Any]) -> list[str]:
     return lines or ["no fire time ahead"]
 
 
-def cmd_trigger(a, c: Ctx) -> int:
-    verb = a.trigger_cmd or "list"
-    if verb == "show":
-        out = A.trigger_show(c.repo, a.id)
-    elif verb == "evaluate":
-        out = A.trigger_evaluate(c.repo, now=a.now, dry_run=a.dry_run)
-    else:
-        out = A.trigger_list(c.repo)
-    if out.exit == FAIL:
-        print(out.reason, file=sys.stderr)
-        return out.exit
-    if c.json:
-        emit_json(out.body("rows" if verb == "list" else ""))
-        return out.exit
-    print(_trigger_text(verb, out))
-    for e in out.data.get("errors", []):
-        print(f"problem: {e}", file=sys.stderr)
-    return out.exit
-
-
-def _due(a, c: Ctx):
-    """`schedule due`: the outcome, or None after saying `--now` is not a time."""
-    at = clock.epoch(a.now, default=float("nan")) if a.now else None
-    if at is not None and math.isnan(at):
-        print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
-        return None
-    return A.schedule_due(c.repo, now=at, show_all=a.due_all, agent=c.requested_agent)
-
-
-def _outcome(verb: str, a, c: Ctx):
-    if verb == "show":
-        return A.schedule_show(c.repo, a.id)
-    if verb == "search":
-        return A.schedule_search(c.repo, a.query)
-    if verb == "due":
-        return _due(a, c)
-    if verb == "preview":
-        return A.schedule_preview(a.form, a.text, tz=a.tz, count=a.count)
-    return A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
-
-
-def _print(verb: str, out) -> None:
-    if verb == "show":
-        print(_show(out.data))
-    elif verb == "preview":
-        print("\n".join(_preview_lines(out.data)))
-    elif verb == "due" and (out.data.get("due") or out.data.get("jobs")):
-        print("\n".join(_due_lines(out.data)))
-    elif out.data.get("rows"):
-        print("\n".join(_line(r) for r in out.data["rows"]))
-    else:
-        print(out.reason)
-
-
 def _tick_lines(data: dict[str, Any]) -> list[str]:
     lines = [
         f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in data.get("rows", [])
@@ -247,35 +333,67 @@ def _tick_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
-def cmd_tick(a, c: Ctx) -> int:
-    at = clock.epoch(a.now, default=float("nan")) if a.now else None
-    if at is not None and math.isnan(at):
-        print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
-        return FAIL
-    out = ST.schedule_tick(c.repo, now=at, dry_run=a.dry_run, via="cli", agent=c.requested_agent)
-    if c.json:
-        emit_json(out.body(""))
-        return out.exit
-    print("\n".join(_tick_lines(out.data)) or out.reason)
-    return out.exit
+def _write_lines(verb: str, out) -> list[str]:
+    """What a changing verb prints: one line, the next fire times when there are any, the warnings."""
+    d = out.data
+    head = {
+        "add": f"added {d.get('id')}"
+        + (" (proposed: disabled until a person enables it)" if d.get("proposed") else ""),
+        "edit": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
+        "enable": f"enabled {d.get('id')}",
+        "disable": f"disabled {d.get('id')}",
+        "pause": f"paused {d.get('id')}",
+        "remove": f"removed {d.get('id')}",
+        "append": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
+    }.get(verb, "")
+    lines = [head] if head else []
+    if d.get("note"):
+        lines.append(d["note"])
+    lines += [f"  next: {r['local'] or '-':<28} {r['utc']}" for r in d.get("next_fires", [])]
+    lines += [f"warning: {w}" for w in d.get("warnings", [])]
+    lines += [f"not beside {c['id']}: {'; '.join(c['why'])}" for c in d.get("conflicts", [])]
+    lines += [f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in d.get("rows", [])]
+    return lines or [out.reason]
+
+
+def _json_field(verb: str, a) -> str:
+    if verb == "due":
+        return "jobs" if a.due_all else "due"
+    if verb == "trigger":
+        return "rows" if (a.trigger_cmd or "list") == "list" else ""
+    return _PAYLOADS.get(verb, "")
+
+
+def _print(verb: str, out, a) -> None:
+    if verb == "show":
+        print(_show(out.data))
+    elif verb == "preview":
+        print("\n".join(_preview_lines(out.data)))
+    elif verb == "due" and (out.data.get("due") or out.data.get("jobs")):
+        print("\n".join(_due_lines(out.data)))
+    elif verb == "tick":
+        print("\n".join(_tick_lines(out.data)) or out.reason)
+    elif verb == "trigger":
+        print(_trigger_text(a.trigger_cmd or "list", out))
+    elif verb in SX.WRITE_VERBS:
+        print("\n".join(_write_lines(verb, out)))
+    elif out.data.get("rows"):
+        print("\n".join(_line(r) for r in out.data["rows"]))
+    else:
+        print(out.reason)
 
 
 def cmd_schedule(a, c: Ctx) -> int:
     verb = a.schedule_cmd or "list"
-    if verb == "tick":
-        return cmd_tick(a, c)
-    if verb == "trigger":
-        return cmd_trigger(a, c)
-    out = _outcome(verb, a, c)
-    if out is None:
-        return FAIL
+    ns = {**vars(a), "sub": a.trigger_cmd if verb == "trigger" else getattr(a, "sub", None)}
+    out = SX.run_verb(c.repo, verb, ns, agent=c.requested_agent, via_mcp=False)
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return out.exit
     if c.json:
-        emit_json(out.body("jobs" if verb == "due" and a.due_all else _PAYLOADS[verb]))
+        emit_json(out.body(_json_field(verb, a)))
         return out.exit
-    _print(verb, out)
+    _print(verb, out, a)
     for e in out.data.get("errors", []):
         print(f"problem: {e}", file=sys.stderr)
     return out.exit

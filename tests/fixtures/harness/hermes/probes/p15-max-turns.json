@@ -1,0 +1,19 @@
+{
+ "probe": "p15-max-turns",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; grep -n -E 'max_turns|max_iterations' /root/.hermes/hermes-agent/hermes_cli/config_defaults.py | head; hermes chat --help | grep -B1 -A2 -- '--max-turns'"
+ ],
+ "rc": 0,
+ "secs": 1.17,
+ "stdout": "67:        \"max_turns\": None,\n1310:        \"max_iterations\": 250,\n1355:        \"max_turns\": 20,\n                   [--create-if-missing] [--worktree] [--accept-hooks]\n                   [--checkpoints] [--max-turns N] [--run-budget SECONDS]\n                   [--yolo] [--pass-session-id] [--ignore-user-config]\n                   [--ignore-rules] [--safe-mode] [--source SOURCE] [--tui]\n--\n                        operations (use /rollback to restore)\n  --max-turns N         Maximum tool-calling iterations per conversation turn\n                        (default: unlimited, or agent.max_turns in config)\n  --run-budget SECONDS  Optional wall-clock budget in seconds for each\n",
+ "stderr": "",
+ "truncated": false
+}

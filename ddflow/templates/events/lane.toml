@@ -44,3 +44,10 @@ fields = { "class" = ["str"], "epoch" = ["int"], "item" = ["str"], "lane" = ["st
 text = ["reason"]
 lookup = { "class" = "a word of the closed resume-class vocabulary", "item" = "an item id", "lane" = "a lane (agent) id compared with the ledger's", "mode" = "the [recovery] session_start mode", "outcome" = "proposed, started or skipped", "session" = "the deciding control session's harness session id" }
 exempt = "a machine record of a resume decision: ids, a class word and a reason line built by ddflow, no authored text"
+
+[[kind]]
+name = "host.restarted"
+doc = "A machine restart the boot id proved, written once per boot by the health pass: the previous and current boot id, the boot time, when it was seen and the lanes that died with it (each also ends with a lane.ended of class transient)."
+fields = { "boot_id" = ["str"], "boot_time" = ["float"], "detected_at" = ["float"], "lanes" = ["list"], "previous" = ["str"] }
+lookup = { "boot_id" = "the kernel boot id after the restart", "lanes" = "the lane ids the registry showed running that started before the boot", "previous" = "the kernel boot id before the restart" }
+exempt = "a machine record of a restart: boot ids, times and lane ids built by ddflow, no authored text"

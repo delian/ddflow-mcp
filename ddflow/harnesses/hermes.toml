@@ -7,7 +7,11 @@ delta = "hermes.md"
 [mcp]
 path = ""
 shape = "none"
-note = "MCP servers are registered ONLY in the user's ~/.hermes/config.yaml under mcp_servers (or `hermes mcp add`); HERMES_HOME moves it. The docs name no project-level file, so ddflow has none to write (the Goose precedent: a user-level YAML) and no launch flag exists: a lane needs a private HERMES_HOME with a config.yaml (HR-lane-mcp-inject). Tools appear as mcp_<server>_<tool>."
+config_file = "config.yaml"
+config_format = "yaml"
+config_key = "mcp_servers"
+home_env = "HERMES_HOME"
+note = "MCP servers are registered ONLY in the user's ~/.hermes/config.yaml under mcp_servers (or `hermes mcp add`); HERMES_HOME moves it (docs v0.23.3, read 2026-11-24, not run). The docs name no project-level file and no launch flag, so a lane's door is a config.yaml in a lane-private HERMES_HOME holding ddflow's one entry (config_file, config_format, config_key, home_env; HR-lane-mcp-inject). Tools appear as mcp_<server>_<tool>."
 
 [instructions]
 reads = [".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENTS.md", "CLAUDE.md", ".cursorrules"]
@@ -155,13 +159,15 @@ expires = "2027-02-24"
 note = "silent: Hermes reads {\"decision\": \"block\"|\"modify\", ...} or {\"action\": ...} and treats empty output as a no-op; ddflow's `plain` dialect emits Claude's permissionDecision JSON, which Hermes does not document, so none is emitted"
 
 [facts."skills.dir"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p14-skills.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes skills --help"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "project-local .agents/skills (and .hermes/skills) are read after `hermes skills trust`; user skills in ~/.hermes/skills (research rh-ext A3, 2026-11-22)"
+note = "`hermes skills trust` help: 'Trust a project so its repo-local skills (./.hermes/skills, ./.agents/skills) load'. Earlier documented note: project-local .agents/skills (and .hermes/skills) are read after `hermes skills trust`; user skills in ~/.hermes/skills (research rh-ext A3, 2026-11-22)"
 
 [facts."detect.process_names"]
 s = "documented"
@@ -173,58 +179,70 @@ expires = "2027-02-24"
 note = "the binary is `hermes` (hermes --version prints the version)"
 
 [facts."headless.argv"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p00-chat-help.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --help"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "`hermes chat --oneshot -Q` with the prompt from -q \"<text>\" or --query-file PATH; here --query-file {prompt_file} (the lane driver writes the prompt to a private file); `hermes -z <prompt>` is the other one-shot form. The stdin form `--query-file -` is NOT confirmed on this page"
+note = "chat --help lists --oneshot, -Q, -q and --query-file PATH ('-' reads stdin: the stdin form IS confirmed); a real model turn was not run, so the prompt delivery end to end is not proved. Earlier documented note: `hermes chat --oneshot -Q` with the prompt from -q \"<text>\" or --query-file PATH; here --query-file {prompt_file} (the lane driver writes the prompt to a private file); `hermes -z <prompt>` is the other one-shot form. The stdin form `--query-file -` is NOT confirmed on this page"
 
 [facts."headless.model_flag"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p00-chat-help.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --help"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "-m / --model; --provider names the provider, --base-url/--api-key a custom endpoint"
+note = "-m, --model MODEL listed; a model turn was not run. Earlier documented note: -m / --model; --provider names the provider, --base-url/--api-key a custom endpoint"
 
 [facts."headless.output_flag"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p00-chat-help.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --help; hermes chat --oneshot -Q --format stream-json with no provider"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "--format"
+note = "--format {text,stream-json} listed ('stream-json' implies --quiet). A failing run prints a JSON line system/init (model and session_id both empty) then a result line {exit_code 1, text empty, tokens all 0, duration_ms, error 'credentials or agent init failed'} and ALSO plain-text setup help on stderr; the success-path events (tool calls, usage) are NOT probed. Earlier documented note: --format"
 
 [facts."headless.output_format"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p01-oneshot-nokey.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --oneshot -Q --format stream-json -q ... (no provider)"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "--format stream-json (JSONL events: system/init, text, tool_use, tool_result, result) per the research report; the event schema is not re-read here"
+note = "stream-json is newline-delimited JSON with type system/init and type result events (failure path only; see headless.output_flag). Earlier documented note: --format stream-json (JSONL events: system/init, text, tool_use, tool_result, result) per the research report; the event schema is not re-read here"
 
 [facts."headless.resume_flag"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p00-chat-help.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --help"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "--resume <session> / -r; --continue [name] / -c"
+note = "--resume, -r SESSION_ID or 'latest'; also --continue/-c NAME and --no-restore-cwd; a resume was not run. Earlier documented note: --resume <session> / -r; --continue [name] / -c"
 
 [facts."headless.max_turns_flag"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p15-max-turns.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes chat --help; grep max_turns config_defaults.py"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "--max-turns <N>; --run-budget, named by the research report, is NOT listed on this page"
+note = "--max-turns N: 'default: unlimited, or agent.max_turns in config'; config_defaults has agent max_turns None; --run-budget SECONDS IS listed too. That the flag really bounds a one-shot needs a model turn (not run). Earlier documented note: --max-turns <N>; --run-budget, named by the research report, is NOT listed on this page"
 
 [facts."headless.autonomy"]
 s = "documented"
@@ -242,7 +260,7 @@ d = "2026-11-24"
 ver = "0.23.3"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "hermes chat -q/-Q/--oneshot: 0 turn completed, 1 failed/partial/iteration budget/never ran, 130 interrupted; 75 only for a Kanban worker (HERMES_KANBAN_TASK set) on a transient provider failure. hermes -z differs: 0 ok, 1 no text, 2 failed/usage error, 130"
+note = "PROBED 2026-11-24 v0.23.3 (p01-oneshot-nokey, p01-z-nokey): with no provider both `chat --oneshot` and `-z` exit 1 (credentials or agent init failed) and stdout carries the stream-json result line; 0, 130 and 75 were not run; exit 75 appears in the source only in the gateway restart and lock-race paths (gateway/restart.py, gateway/run.py: EX_TEMPFAIL), none in the one-shot path. DOCUMENTED: hermes chat -q/-Q/--oneshot: 0 turn completed, 1 failed/partial/iteration budget/never ran, 130 interrupted; 75 only for a Kanban worker (HERMES_KANBAN_TASK set) on a transient provider failure. hermes -z differs: 0 ok, 1 no text, 2 failed/usage error, 130"
 
 [facts."autonomy.profiles"]
 s = "documented"
@@ -263,13 +281,15 @@ expires = "2027-02-24"
 note = "delegate_task is flat by default (max_spawn_depth 1; role=orchestrator allows deeper trees); the research report (rh-ext A5, 2026-11-22)"
 
 [facts."acp.command"]
-s = "documented"
-src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp"
+s = "verified"
+src = "probe: tests/fixtures/harness/hermes/probes/p00-help.json"
 d = "2026-11-24"
 ver = "0.23.3"
+probe = "hermes --help"
+by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "`hermes acp` serves ACP over stdio (research rh-ext A10, 2026-11-22); the per-session cwd is set in session/new, no cwd flag"
+note = "`acp` is listed as 'Run Hermes Agent as an ACP (Agent Client Protocol)'; an ACP session was not run. Earlier documented note: `hermes acp` serves ACP over stdio (research rh-ext A10, 2026-11-22); the per-session cwd is set in session/new, no cwd flag"
 
 [facts."spawn.native.tool"]
 s = "documented"
@@ -319,9 +339,10 @@ sources = [
 ]
 record = "R-hr-descriptor-facts"
 unverified = [
-  "version tested: none (Hermes is not installed, no install without a separate consent per D-hermes-and-memory-answers-2026-11-24; every fact is read from the v0.23.3 docs of 2026-11-20..24, pre-1.0 with breaking changes in most releases); probe: hermes --version (HR-probes)",
-  "a project-level MCP file (the docs show only ~/.hermes/config.yaml mcp_servers) and the launch-time MCP door: no flag exists, so [headless].mcp_flag is ABSENT; HR-lane-mcp-inject injects a config.yaml into a lane-private HERMES_HOME",
-  "MCP clientInfo.name (detect.client_names); probe: a recorded MCP initialize from a hermes run",
+  "version tested: 0.23.3 (build caafe5389ae5, git install at the v0.23.3 tag) in a throwaway container on 2026-11-24 (HR-probes, operator consent 2026-11-24); only the facts marked verified were run, the rest are documented-only; no model turn was run (no key), so stream-json success-path events, usage and cost, cwd behaviour and tool-call behaviour stay unverified; pre-1.0",
+  "a project-level MCP file (the docs show only ~/.hermes/config.yaml mcp_servers) and the launch-time MCP door: no flag exists, so [headless].mcp_flag is ABSENT and a lane gets a config.yaml in a lane-private HERMES_HOME (HR-lane-mcp-inject, tested with a fake binary only); probe: a recorded hermes run reading that file and listing the ddflow tools",
+  "A11 secondary facts, d = 2026-11-17, source: the Hermes masterclass review (docs/ddflow/research/hermes-probes.md#a11), UNVERIFIED unless the line says PROBED: delegate_task runs up to 10 concurrent children at 250 iterations each; AGENTS.md, skills and memory stores always need approval to write, also under yolo, with ~/.ssh ~/.aws ~/.kube ~/.netrc /etc/sudoers hard-blocked (the source has a protected-path layer, agent/file_safety.py: grep only); agent.max_turns is unlimited by default (PROBED 2026-11-24: --max-turns default unlimited, config max_turns None: a lane must pass --max-turns); the importer command is `hermes migrate <agent>` and `hermes import-agent` left core for the agent-importers plugin (PROBED 2026-11-24, p12-migrate)",
+  "MCP clientInfo.name: PROBED 2026-11-24: hermes-agent 0.23.3, protocol 2025-11-25, capabilities sampling and elicitation (p08b); detect.client_names itself is not changed here",
   "the environment variable that carries the session id (env.session_id); the stream-json init event carries session_id",
   "environment variables only hermes sets (detect.env)",
   "the full list of shell-hook events (the hooks page defers to the plugin hook events) and which canonical prompt, stop and pre_compact events they correspond to; the hook emitter dialect; a YAML hook writer",

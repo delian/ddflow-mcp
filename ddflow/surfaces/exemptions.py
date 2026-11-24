@@ -28,26 +28,6 @@ from .registry import (
     routed_paths,
 )
 
-#: The leaves of `ddflow schedule` (and of its alias `jobs`): CLI-only until the job-authoring
-#: work (B-sched-author) gives them ONE action on an existing MCP family. No new always-listed
-#: tool (r-feature-four-ways, the tools-list budget); `ddflow_view action=cadence` serves the due
-#: passes meanwhile.
-_SCHEDULE_LEAVES = (
-    ("list",),
-    ("show",),
-    ("search",),
-    ("due",),
-    ("tick",),
-    ("preview",),
-    ("trigger", "list"),
-    ("trigger", "show"),
-    ("trigger", "evaluate"),
-)
-_SCHEDULE_REASON = (
-    "read verb of the schedule command, CLI-only until B-sched-author adds ONE action on an "
-    "existing MCP family (no new always-listed tool); `jobs` is the alias of `schedule`"
-)
-
 #: Declarations about commands whose two surfaces differ on purpose. A tool-only entry
 #: (`path=()`) says something about an MCP tool whose CLI twin is declared elsewhere.
 EXEMPTIONS: tuple[Command, ...] = (
@@ -80,12 +60,6 @@ EXEMPTIONS: tuple[Command, ...] = (
         reason="a person's act (P-remote-approvals): `approve`, `deny` and `revoke` are refused under "
         "any agent identity, so no tool carries them; an agent asks through its refusals and "
         "`request`, and reads with `list`/`show` (a ddflow_session action later, RA-mcp)",
-    ),
-    *(Command(path=(word,), reason=_SCHEDULE_REASON) for word in ("schedule", "jobs")),
-    *(
-        Command(path=(word, *leaf), reason=_SCHEDULE_REASON)
-        for word in ("schedule", "jobs")
-        for leaf in _SCHEDULE_LEAVES
     ),
     Command(
         path=("plan",),

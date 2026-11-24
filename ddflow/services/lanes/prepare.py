@@ -48,6 +48,7 @@ from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import endpoint as E
+from . import home_config as HC
 from . import opencode as OC
 
 #: The private files of a generic lane, under ``<home>/<PRIVATE_DIR>``.
@@ -162,10 +163,13 @@ def why_not(harness: str, root: Path | None = None) -> str:
             "its [headless] names no autonomy profile: an unattended lane would stall at the "
             f"first permission prompt; set autonomy to a profile id of [autonomy].profiles in {over}"
         )
-    if not (hl.mcp_flag or "{mcp_config}" in hl.argv):
+    if h.mcp.config_file:  # the door is a config file in the lane's own home (HR-lane-mcp-inject)
+        return ""
+    if not has_mcp_flag(hl):
         return (
-            "its [headless] has no mcp_flag (and no {mcp_config} in argv): the lane could not "
-            f"reach the ddflow MCP server; add mcp_flag to {over}"
+            "its [headless] has no mcp_flag (and no {mcp_config} in argv) and its [mcp] has no "
+            "config_file: the lane could not reach the ddflow MCP server; add mcp_flag to "
+            f"[headless], or config_file, config_format, config_key and home_env to [mcp], in {over}"
         )
     if h.mcp.shape not in JSON_SHAPES:
         return (
@@ -173,6 +177,11 @@ def why_not(harness: str, root: Path | None = None) -> str:
             f"set [mcp].shape to one of {list(JSON_SHAPES)} in {over}"
         )
     return ""
+
+
+def has_mcp_flag(hl: Any) -> bool:
+    """True when the agent is given its MCP config at launch: a flag, or a ``{mcp_config}`` slot."""
+    return bool(hl.mcp_flag or "{mcp_config}" in hl.argv)
 
 
 def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
@@ -305,6 +314,29 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
     return target
 
 
+def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
+    """The agent's own home with ddflow's MCP entry in its config file, as the one variable that
+    points the agent there (``{}`` for an agent given its MCP config at launch). The directory is
+    inside the lane's private files, so ``cleanup`` removes it with the lane."""
+    if not mcp.config_file:
+        return {}
+    argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
+    entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry))}
+
+
+def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
+    """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
+    that points the agent at its private home)``. An agent given its MCP config at launch gets the
+    file and no variable; one with a home config door gets the variable and no file."""
+    mcp_file = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
+    try:
+        agent_home = _home_config(r, h.mcp, home)
+    except HC.HomeConfigError as e:
+        return unavailable(str(e))
+    return str(mcp_file or ""), agent_home
+
+
 def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
     inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
@@ -341,7 +373,10 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:
         return unavailable(str(e))
-    mcp_path = _mcp_file(r, h.mcp.shape, home)
+    door = _mcp_door(r, h, home)
+    if isinstance(door, Result):
+        return door
+    mcp_config, agent_home = door
     text = instructions(r.agent, r.item, r.worktree)
     OC.write_instructions(home, text)
     t = r.template
@@ -360,12 +395,12 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         model=ep.model,
         effort=getattr(t, "effort", ""),
         max_turns=getattr(t, "max_turns", 0),
-        mcp_config=str(mcp_path),
+        mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
         env=E.launch_env(ep, key),
         secret_env=E.secret_env(ep, key),
-        fixed_env={**hooks.env, **tmp_env},
+        fixed_env={**hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),

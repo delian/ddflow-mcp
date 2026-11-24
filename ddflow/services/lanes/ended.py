@@ -40,6 +40,9 @@ LEASE_LOST = "lease_lost"
 BUDGET_STOPPED = "budget_stopped"
 PERMISSION_STALL = "permission_stall"
 OPERATOR_STOPPED = "operator_stopped"
+TRANSIENT = (
+    "transient"  #: exit 75 (EX_TEMPFAIL), a descriptor's transient code, or a recorded restart
+)
 NO_RESULT = "no_result"  #: exit 0 but no settled event: not a success (Bda514554ae)
 UNCHECKED = "unchecked"  #: the end could not be read (still running, unknown state)
 
@@ -61,6 +64,7 @@ CLASSES = (
     NO_RESULT,
     REFUSED,
     UNCHECKED,
+    TRANSIENT,
 )
 
 #: What each class means for the next move (``ddflow lanes advise``): the sentence and the call.
@@ -112,6 +116,11 @@ MOVES: dict[str, tuple[str, str]] = {
         "an operator stopped it: resume only when that stop is lifted",
         "ddflow lanes brief {lane}",
     ),
+    TRANSIENT: (
+        "it ended on a transient cause (exit 75 or a recorded restart): its lease is released and "
+        "the item is ready again, and the claim is not counted as a failure: resume it",
+        "ddflow lanes brief {lane}",
+    ),
     NO_RESULT: (
         "it exited 0 without a result: treat the run as unfinished and resume",
         "ddflow lanes brief {lane}",
@@ -130,8 +139,14 @@ SIGNAL_ORDER = (
     ("budget_stopped", BUDGET_STOPPED),
     ("lease_lost", LEASE_LOST),
     ("permission_stall", PERMISSION_STALL),
+    ("transient", TRANSIENT),
     ("idle_timeout", IDLE_TIMEOUT),
 )
+#: sysexits EX_TEMPFAIL: "temporary failure, try again". The convention Hermes uses to say "requeue
+#: me, this was not a failure"; the knob ``[lanes].transient_exit_code`` changes it, 0 turns it off.
+TRANSIENT_EXIT_CODE = 75
+#: What a descriptor's ``[headless].exit_codes`` calls such an exit.
+TRANSIENT_MEANING = "transient"
 SIGNALS = tuple(s for s, _ in SIGNAL_ORDER)
 
 
@@ -191,6 +206,7 @@ def classify(
     *,
     usage: Usage | None = None,
     signals: Iterable[str] = (),
+    transient_code: int = TRANSIENT_EXIT_CODE,
 ) -> str:
     """The class of a run that ended with ``status`` (a ``LaneStatus``).
 
@@ -198,9 +214,10 @@ def classify(
     an operator stopped it, the budget stop fired, the lease was lost, a permission stalled it,
     the idle bound passed); one of them decides first, in ``SIGNAL_ORDER``. Otherwise the
     status speaks: a limit or a ``limit`` exit meaning is ``quota_limit``; an ``auth`` meaning,
-    ``auth``; an error event that reads like a missing model, ``model_unavailable``; exit 0
-    without a settled event, ``no_result``; exit 0, ``ok``; any other end, ``crash``. A state
-    that is not an end, or an own exit whose code was not read, is ``unchecked``."""
+    ``auth``; an error event that reads like a missing model, ``model_unavailable``; an exit with
+    the descriptor's ``transient`` meaning or the code ``transient_code`` (75, never 0),
+    ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``; any other end,
+    ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
     sig = set(signals)
     unknown = sig - set(SIGNALS)
     if unknown:
@@ -208,6 +225,11 @@ def classify(
     for name, klass in SIGNAL_ORDER:
         if name in sig:
             return klass
+    return _status_class(status, usage, transient_code)
+
+
+def _status_class(status: Any, usage: Usage | None, transient_code: int) -> str:
+    """The class a run's own status speaks, once no supervisor signal decided it."""
     state = getattr(status, "state", "")
     if state not in ("exited", "failed", "stopped"):
         return UNCHECKED
@@ -218,9 +240,11 @@ def classify(
         return AUTH
     if (usage is not None and usage.model_error) or meaning in ("model", "model_unavailable"):
         return MODEL_UNAVAILABLE
+    code = getattr(status, "exit_code", None)
+    if meaning == TRANSIENT_MEANING or (transient_code and code == transient_code):
+        return TRANSIENT
     if getattr(status, "detail", "") == NO_RESULT_DETAIL:
         return NO_RESULT
-    code = getattr(status, "exit_code", None)
     if state == "exited" and code is None:
         return UNCHECKED  # it ended by itself but its exit code was not read
     if state == "exited" and code == 0:
@@ -239,6 +263,7 @@ def build(
     usage: Usage | None = None,
     signals: Iterable[str] = (),
     detail: str = "",
+    transient_code: int = TRANSIENT_EXIT_CODE,
 ) -> dict[str, Any]:
     """The ``lane.ended`` payload. Every field is always present; ``cost_usd``, ``tokens`` and
     ``exit_code`` are null when unavailable (never 0)."""
@@ -249,7 +274,7 @@ def build(
         "harness": harness,
         "model": model,
         "route": route,
-        "class": classify(status, usage=use, signals=signals),
+        "class": classify(status, usage=use, signals=signals, transient_code=transient_code),
         "exit_code": getattr(status, "exit_code", None),
         "exit_meaning": getattr(status, "exit_meaning", "") or "",
         "limit": getattr(status, "limit", "") or "",
@@ -278,7 +303,13 @@ def record(
     payload, or None when ``[lanes] end_record`` is off (nothing is written)."""
     if not cfg.lanes.end_record:
         return None
-    data = build(lane=lane, item=item, status=status, **kw)
+    data = build(
+        lane=lane,
+        item=item,
+        status=status,
+        transient_code=int(cfg.lanes.transient_exit_code),
+        **kw,
+    )
     append(EVENT, item, data)
     return data
 

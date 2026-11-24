@@ -121,6 +121,22 @@ def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outco
     return marker, None
 
 
+def review_in_flight(repo: Path, item: str) -> O.Outcome | None:
+    """The refusal `_claim_or_refuse_twin` would give, asked without claiming anything: a live
+    review of ``item`` on this host, or None. `review --detach` asks it before it detaches, so a
+    review that would only be refused in its job log is refused to the caller (B6fc5db6a69)."""
+    twin = RUN.live_run_any(repo, item, _REVIEW_LOCK_GATE) if item else None
+    if twin is None:
+        return None
+    return O.nothing(
+        "review",
+        f"this item's gates are already being reviewed (pid {twin.pid}, since {twin.at}); wait "
+        f"for it -- a second review would only race it for the one outcome and pay the reviewer "
+        f"twice. A review can start once the first ends.",
+        id=item,
+    )
+
+
 def _unknown_item(repo: Path, item: str, agent: str, gate: str) -> O.Outcome | None:
     """A refusal for an `item` the queue does not hold, else None.
 

@@ -1,0 +1,19 @@
+{
+ "probe": "p05-config-keys",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; grep -n -E 'memory_enabled|user_profile_enabled|background_review|write_approval|curator|enabled' /root/.hermes/hermes-agent/hermes_cli/config_defaults.py | head -40"
+ ],
+ "rc": 0,
+ "secs": 0.18,
+ "stdout": "138:            \"enabled\": True,  # False = legacy fixed 3 retries unconditionally\n192:        # toolset to the lean coding set (+ enabled MCP servers) + demote non-coding skill\n403:        \"cache_enabled\": True,\n485:    # enabled=True (most users never use /rollback). Single shared shadow store with real pruning.\n487:        \"enabled\": False,\n546:        \"warnings_enabled\": True,\n547:        \"hard_stop_enabled\": False,\n550:        \"non_interactive_hard_stop_enabled\": True,\n565:        \"enabled\": True,\n687:    # oneshot, webhook, kanban, api_server, tool, batch, curator); falsy (\"off\", null, ...) disables caching.\n700:            \"enabled\": True,           # auto-discover models via ListFoundationModels\n710:            \"trace\": \"disabled\",         # \"enabled\" | \"disabled\" | \"enabled_full\"\n760:            \"enabled\": True,\n761:            \"model_upgrade_enabled\": True,  # False = keep the instant derived title, never call a model\n784:        \"curator\": _aux(600),\n788:        # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps\n796:        \"background_review\": {\"enabled\": True, **_aux(120)},\n818:        \"busy_steer_ack_enabled\": True,\n924:        # \"separate\" one message per tool (noisier). Needs tool_progress enabled. Per-platform:\n943:        # streaming.enabled master switch still gates everything.\n954:            \"enabled\": False,\n972:            \"enabled\": False,\n983:    \"webapp\": {\"enabled\": False, \"host\": \"127.0.0.1\", \"port\": 9120, \"public_url\": \"\"},  # gateway/webapp_listener.py\n1040:        \"session_token_auth\": {\"enabled\": True},  # session_token plugin: a provisioned HERMES_DASHBOARD_SESSION_TOKEN (literal or file:<path>) authorizes the gated dashboard; enabled: false opts out\n1141:        \"enabled\": True,\n1213:        \"enabled\": False,\n1228:        # sherpa only: listen for every wake-enabled profile's phrase and route to it\n1254:            \"enabled\": True,\n1262:        \"memory_enabled\": True,\n1263:        \"user_profile_enabled\": True,\n1264:        \"prefetch_spill_enabled\": False,  # External recall opt-in to hooks.output_spill.\n1267:        # pending|approve <id>|reject <id>). To disable memory: memory_enabled.\n1268:        \"write_approval\": False,\n1331:        \"orchestrator_enabled\": True,  # kill switch for role=\"orchestrator\"\n1392:                \"enabled\": True,\n1432:        \"write_approval\": False,\n1433:        # Audit ledger: every skill mutation appends to ~/.hermes/skills/.curator_ledger.jsonl with\n1434:        # before/after hashes (blobs under ~/.hermes/.curator_backups/blobs/); powers `hermes\n1435:        # curator ledger` / `rollback <entry-id>`. Never a gate \u2014 failures can't block.\n1447:    # daemon. `hermes curator status` shows the last run.\n",
+ "stderr": "",
+ "truncated": false
+}

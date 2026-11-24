@@ -1,0 +1,19 @@
+{
+ "probe": "p12-migrate",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes migrate --help; echo rc=$?; hermes import --help | head -8; hermes import-agent --help; echo import-agent-rc=$?"
+ ],
+ "rc": 0,
+ "secs": 5.57,
+ "stdout": "usage: hermes migrate [-h]\n                      {xai,relay,openclaw,claude-code,codex,cursor,grok-bot,openbot} ...\n\nWith no type: find another agent's setup on this computer (OpenClaw, Claude\nCode, Codex CLI, Cursor, Grok Bot, OpenBot) and offer to import it. Name an\nagent to import from it; xai and relay rewrite deprecated settings in the\nactive config.yaml.\n\npositional arguments:\n  {xai,relay,openclaw,claude-code,codex,cursor,grok-bot,openbot}\n    xai                 Migrate xAI models scheduled for retirement on May 15,\n                        2026\n    relay               Convert legacy HERMES_NEMO_RELAY_ATIF_*/ATOF_*\n                        exporter vars into relay-plugins.toml\n    openclaw            Import your OpenClaw setup into Hermes\n    claude-code         Import your Claude Code setup into Hermes\n    codex               Import your Codex CLI setup into Hermes\n    cursor              Import your Cursor setup into Hermes\n    grok-bot            Import your Grok Bot setup into Hermes\n    openbot             Import your OpenBot setup into Hermes\n\noptions:\n  -h, --help            show this help message and exit\nrc=0\nusage: hermes import [-h] [--force] [--keep-host] [--messaging-off] zipfile\n\nExtract a previously created Hermes backup into your Hermes home directory,\nrestoring configuration, skills, sessions, and data\n\npositional arguments:\n  zipfile          Path to the backup zip file\n\nimport-agent-rc=2\n",
+ "stderr": "hermes: 'import-agent' is not a `hermes` command.\n`hermes import-agent` moved out of core into the 'agent-importers' plugin, which is not loaded. Install it with: `hermes plugins install agent-importers`.\nRun `hermes --help` to see all commands.\n",
+ "truncated": false
+}

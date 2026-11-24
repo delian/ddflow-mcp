@@ -28,6 +28,7 @@ from ..core.model import SCHEDULE_FIELDS, Schedule, fold
 from ..services import cadence as CAD
 from ..services import jobdue as JD
 from ..services import schedule as SV
+from ..services import schedule_doctor as SD
 from ..services import schedule_spec as SP
 from ..services import triggers as TR
 from ..services.items import TaskDraft, add_task
@@ -42,14 +43,27 @@ def _defs(repo: Path, agent: str = ""):
     return log, cfg, st, SV.definitions(repo, cfg, st)
 
 
+def _observed(cfg, st, defs, now: float | None) -> dict[str, dict[str, Any]]:
+    """Last run, next run, late-by, failures in a row, the paused flag and the history of every job
+    (`services.schedule_doctor.observe`): a pure read, `now` the Clock port's reading unless given."""
+    return SD.observe(cfg, st, defs, CLOCK.wall() if now is None else now)
+
+
 def schedule_list(
-    repo: Path, *, tag: str = "", enabled_only: bool = False, agent: str = ""
+    repo: Path,
+    *,
+    tag: str = "",
+    enabled_only: bool = False,
+    agent: str = "",
+    now: float | None = None,
 ) -> O.Outcome:
-    """Every job, by id, with where it is defined. Exit 2 when there is none; the
-    definition problems found on the way are carried, never hidden."""
-    _log, _cfg, _st, defs = _defs(repo, agent)
+    """Every job, by id, with where it is defined and what it last did and does next (`observed`,
+    without the history: `show` has that). Exit 2 when there is none; the definition problems found
+    on the way are carried, never hidden. Appends nothing."""
+    _log, cfg, st, defs = _defs(repo, agent)
+    seen = _observed(cfg, st, defs, now)
     rows = [
-        d.row()
+        {**d.row(), "observed": _compact(seen.get(_jid, {}))}
         for _jid, d in sorted(defs.jobs.items())
         if (not tag or tag in d.job.tags) and (d.job.enabled or not enabled_only)
     ]
@@ -128,9 +142,18 @@ def schedule_preview(
     return O.ok("schedule.preview", form=form, text=text, **shown)
 
 
-def schedule_show(repo: Path, jid: str, *, agent: str = "") -> O.Outcome:
+def _compact(observed: dict[str, Any]) -> dict[str, Any]:
+    """A job's observed row for the list: everything but the history, which is counted."""
+    return {
+        **{k: v for k, v in observed.items() if k != "history"},
+        "history_count": len(observed.get("history", [])),
+    }
+
+
+def schedule_show(repo: Path, jid: str, *, agent: str = "", now: float | None = None) -> O.Outcome:
     """One job: its definition and source, what it needs and what needs it, the enabled
-    jobs it may not run beside, and its runs (`cadence.ran` under its id)."""
+    jobs it may not run beside, its runs (`cadence.ran` under its id) and what it last did and does
+    next (`observed`, with the bounded history). Appends nothing."""
     _log, cfg, st, defs = _defs(repo, agent)
     d = defs.jobs.get(jid)
     if d is None:
@@ -143,6 +166,7 @@ def schedule_show(repo: Path, jid: str, *, agent: str = "") -> O.Outcome:
         needed_by=sorted(i for i, o in defs.jobs.items() if jid in o.job.needs),
         conflicts=SV.conflicts_of(defs, jid, cfg),
         runs=list(st.cadences.get(jid, [])),
+        observed=_observed(cfg, st, defs, now).get(jid, {}),
         errors=[e for e in defs.errors if SV.concerns(e, jid)],
     )
 
@@ -176,10 +200,12 @@ def _graph_refusal(kind: str, jid: str, defs, job) -> O.Outcome | None:
     return None
 
 
-def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = "") -> O.Outcome:
+def schedule_define(
+    repo: Path, jid: str, spec: dict[str, Any], *, agent: str = "", author: str = "person"
+) -> O.Outcome:
     """Record a WHOLE job definition (`schedule.defined`). A field `spec` leaves out takes
     its default, so defining an existing id replaces it; a removed id comes back."""
-    job, errors = SV.build(jid, dict(spec))
+    job, errors = SV.build(jid, dict(spec), author=author)
     if job is None:
         return O.failed("schedule.defined", f"{jid}: " + "; ".join(errors), id=jid, errors=errors)
     log, _cfg, _st, defs = _defs(repo, agent)
@@ -187,6 +213,8 @@ def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = 
     if refusal is not None:
         return refusal
     data = {name: getattr(job, name) for name in SCHEDULE_FIELDS if name in spec}
+    if author == "agent":
+        data["enabled"] = False  # an agent proposes; a person enables (SJ-fields)
     log.append("schedule.defined", jid, data)
     shadowed = defs.jobs.get(jid)
     return O.ok(
@@ -198,7 +226,9 @@ def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = 
     )
 
 
-def schedule_update(repo: Path, jid: str, fields: dict[str, Any], *, agent: str = "") -> O.Outcome:
+def schedule_update(
+    repo: Path, jid: str, fields: dict[str, Any], *, agent: str = "", author: str = "person"
+) -> O.Outcome:
     """Change some fields of a RECORDED job (`schedule.updated`). A job defined only by a
     file or by `[cadence]` is changed where it is defined, not here."""
     log, _cfg, st, defs = _defs(repo, agent)
@@ -207,7 +237,7 @@ def schedule_update(repo: Path, jid: str, fields: dict[str, Any], *, agent: str 
         d = defs.jobs.get(jid)
         where = f" -- it is defined by {d.source}; change it there" if d is not None else ""
         return O.failed("schedule.updated", f"no recorded job {jid!r}{where}", id=jid)
-    clean, errors = SV.normalize(dict(fields), partial=True)
+    clean, errors = SV.normalize(dict(fields), partial=True, author=author)
     if not errors and jid in clean.get("needs", []):
         errors.append(f"{jid} cannot need itself")
     if errors:

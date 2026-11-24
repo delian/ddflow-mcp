@@ -1,0 +1,19 @@
+{
+ "probe": "p01-z-nokey",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/probe/h1; hermes -z 'reply ok'; echo rc=$?"
+ ],
+ "rc": 0,
+ "secs": 1.88,
+ "stdout": "\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n  Run:  hermes setup\n\n\n\u2624 Hermes Setup \u2014 Non-interactive mode\n\n  No interactive TTY detected for the first-run setup prompt.\n  The interactive wizard cannot be used here.\n\n  Configure Hermes using environment variables or config commands:\n    hermes config set model.provider custom\n    hermes config set model.base_url http://localhost:8080/v1\n    hermes config set model.default your-model-name\n\n  Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.\n  Run 'hermes setup' in an interactive terminal to use the full wizard.\n\nrc=1\n",
+ "stderr": "",
+ "truncated": false
+}

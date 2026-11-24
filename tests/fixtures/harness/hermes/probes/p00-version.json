@@ -1,0 +1,19 @@
+{
+ "probe": "p00-version",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes --version"
+ ],
+ "rc": 0,
+ "secs": 1.26,
+ "stdout": "Hermes Agent v0.23.3 (2026.9.24) \u00b7 stable \u00b7 local caafe5389ae5\nInstall directory: /root/.hermes/hermes-agent\nInstall method: git\nPython: 3.14.9\nOpenAI SDK: 2.54.0\nUpdate available \u2014 run 'hermes update'\n",
+ "stderr": "",
+ "truncated": false
+}

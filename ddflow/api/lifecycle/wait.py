@@ -15,6 +15,7 @@ from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S  # noqa: F401  (re-exported 
 from ...services import inbox as IB
 from ...services import waits as WT
 from ...services import watch as WK
+from ...services.leases import expired_overlap as EO
 from .._base import _load
 from ._common import _require
 from .ready import DEFAULT_NEXT_KIND
@@ -43,7 +44,8 @@ from .wait_judge import (  # noqa: F401  (the names this module's callers and te
 def _ready_advice(v: dict[str, Any], lease: str) -> str:
     """What to do on waking: claim the item, or (waiting on a lease) go on."""
     if lease:
-        return f"{lease} is free of other agents' leases: claim what you need now."
+        free = f"{lease} is free of other agents' live leases: claim what you need now."
+        return f"{free} {EO.advice(v['expired'])}" if v.get("expired") else free
     ready = v["ready"][0]
     if v.get("note"):
         # A named claim of an offer-overlapped item still succeeds (it ignores the plan's
@@ -312,6 +314,8 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             "blocked": v["blocked"],
             "waited_s": round(waited),
         }
+        if v.get("expired"):
+            data["expired_leases"] = v["expired"]  # only when there is something to say
         got, data["wake"] = _wake_data(repo, me, cfg, v, resume)
         return _finish(st, cfg, v, data, bool(got), lease, waited)
 

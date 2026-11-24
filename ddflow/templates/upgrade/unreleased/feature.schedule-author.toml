@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "schedule.author"
+why = "Scheduled jobs could be read (`ddflow schedule list|show|search|due`) but not managed: nothing could add, edit, remove, enable or run one except hand-written events (B-sched-author)."
+effect = "Nothing to change. `ddflow schedule add|edit|remove|enable|disable|pause|append|run|preview` (alias `jobs`) manage jobs with validation from the schema and the time grammar, an add-time duplicate and conflict check and the next five fire times echoed; an agent's new job starts disabled and only a person enables it. The MCP twin is ONE action of an existing family, `ddflow_task action=schedule`; the CLI-only exemptions for the schedule verbs are gone."
+impact = "additive"

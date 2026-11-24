@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "loops.max_transient_per_item"
+new = "10"
+why = "HR-exit75: transient lane ends are not counted by loops.max_claims_per_item; this bounds a loop of them."
+impact = "additive"

@@ -1,0 +1,19 @@
+{
+ "probe": "p08b-config-yaml-mcp",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/probe/h8b; mkdir -p $HERMES_HOME; rm -f /probe/stub-mcp-log.jsonl; printf 'mcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > $HERMES_HOME/config.yaml; cat $HERMES_HOME/config.yaml; hermes mcp list; echo list-rc=$?; hermes mcp test stub; echo test-rc=$?; echo ---log; cat /probe/stub-mcp-log.jsonl 2>&1 | head -12"
+ ],
+ "rc": 0,
+ "secs": 19.69,
+ "stdout": "mcp_servers:\n  stub:\n    command: python3\n    args: [/probe/stubmcp.py]\n    env:\n      DDFLOW_AGENT: lane-probe\n\n  MCP Servers:\n\n  Name             Transport                      Tools        Status    \n  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  stub             python3 /probe/stubmcp.py      all          \u2713 enabled\n\nlist-rc=0\n\n  Testing 'stub'...\n  Transport: stdio \u2192 python3\n  Auth: none\n  \u2713 Connected (913ms)\n  \u2713 Tools discovered: 1\n\n    echo                                 echo\n\ntest-rc=0\n---log\n{\"kind\": \"start\", \"argv\": [\"/probe/stubmcp.py\"], \"cwd\": \"/probe\", \"ddflow_agent\": \"lane-probe\", \"env_keys\": [\"HERMES_HOME\"]}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {\"sampling\": {}, \"elicitation\": {\"form\": {}, \"url\": {}}}, \"clientInfo\": {\"name\": \"hermes-agent\", \"version\": \"0.23.3\"}}}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}}\n",
+ "stderr": "hermes: preparing dependencies for this data root (the checkout's updates belong to /root/.hermes)...\nPreparing the isolated Hermes runtime\u2026\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n",
+ "truncated": false
+}

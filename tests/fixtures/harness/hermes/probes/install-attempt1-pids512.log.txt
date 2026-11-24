@@ -1,0 +1,50 @@
+
+┌─────────────────────────────────────────────────────────┐
+│             ☤ Hermes Agent Installer                    │
+├─────────────────────────────────────────────────────────┤
+│  An open source AI agent by Nous Research.              │
+└─────────────────────────────────────────────────────────┘
+
+✓ prerequisites ok (git, curl)
+→ Cloning https://github.com/NousResearch/hermes-agent.git (main) into /root/.hermes/hermes-agent
+Cloning into '/root/.hermes/.hermes-clone-Z7UJf1/tree'...
+→ Checking out caafe5389ae585ef77387a962aee05b1bcf17029 (attempt 1 of 2)
+HEAD is now at caafe5389a plugin-catalog: re-pin claude-subscription-directsdk (0.4.0) and bubblewrap (1.5.2)
+✓ Hermes Agent cloned
+→ Downloading uv 0.13.5 (linux-x64)
+✓ uv ready (uv 0.13.5 (x86_64-unknown-linux-gnu))
+→ Downloading Python 3.14
+Downloading cpython-3.14.9-linux-x86_64-gnu (download) (35.0MiB)
+ Downloaded cpython-3.14.9-linux-x86_64-gnu (download)
+Installed Python 3.14.9 in 1.88s
+ + cpython-3.14.9-linux-x86_64-gnu
+✓ bootstrap Python ready; PM prepares the dependency environment
+✓ uv ready (uv 0.13.5 (x86_64-unknown-linux-gnu))
+→ Installing dependencies (hash-verified via uv.lock)
+Preparing the isolated Hermes runtime…
+  → Installing Python dependencies…
+  ✗ Installing Python dependencies failed; last 10 lines of output:
+      Resolved 5 packages in 6ms
+      Prepared 4 packages in 133ms
+      Installed 4 packages in 50ms
+      thread 'uv-compile' (3131) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+      OS can't spawn worker thread: Resource temporarily unavailable (os error 11)
+      note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+      thread 'uv-compile' (3239) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+      OS can't spawn worker thread: Resource temporarily unavailable (os error 11)
+      thread 'uv-compile' (3184) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+      OS can't spawn worker thread: Resource temporarily unavailable (os error 11)
+✗ venv: uv sync exited -6: s in 133ms
+Installed 4 packages in 50ms
+
+thread 'uv-compile' (3131) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+OS can't spawn worker thread: Resource temporarily unavailable (os error 11)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'uv-compile' (3239) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+OS can't spawn worker thread: Resource temporarily unavailable (os error 11)
+
+thread 'uv-compile' (3184) panicked at registry/tokio-1.53.1/src/fs/mod.rs:317:11:
+OS can't spawn worker thread: Resource temporarily unavailable (os error 11) — retry, or run `hermes pm doctor`
+✗ pm install failed
+install-rc=1

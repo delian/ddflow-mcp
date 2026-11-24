@@ -73,6 +73,9 @@ class Attempt:
     gates_run: int = 0
     gates_passed: int = 0
     gates_failed: int = 0
+    #: The lane that held this claim ended TRANSIENT (`lane.ended` class `transient`): exit 75 or a
+    #: recorded restart. Such an attempt is not a failed claim and does not count as thrashing.
+    transient: bool = False
 
     @property
     def seconds(self) -> float:

@@ -1,0 +1,256 @@
+
+┌─────────────────────────────────────────────────────────┐
+│             ☤ Hermes Agent Installer                    │
+├─────────────────────────────────────────────────────────┤
+│  An open source AI agent by Nous Research.              │
+└─────────────────────────────────────────────────────────┘
+
+✓ prerequisites ok (git, curl)
+→ Cloning https://github.com/NousResearch/hermes-agent.git (main) into /root/.hermes/hermes-agent
+Cloning into '/root/.hermes/.hermes-clone-5q6RtW/tree'...
+→ Checking out caafe5389ae585ef77387a962aee05b1bcf17029 (attempt 1 of 2)
+HEAD is now at caafe5389a plugin-catalog: re-pin claude-subscription-directsdk (0.4.0) and bubblewrap (1.5.2)
+✓ Hermes Agent cloned
+→ Downloading uv 0.13.5 (linux-x64)
+✓ uv ready (uv 0.13.5 (x86_64-unknown-linux-gnu))
+→ Downloading Python 3.14
+Downloading cpython-3.14.9-linux-x86_64-gnu (download) (35.0MiB)
+ Downloaded cpython-3.14.9-linux-x86_64-gnu (download)
+Installed Python 3.14.9 in 1.84s
+ + cpython-3.14.9-linux-x86_64-gnu
+✓ bootstrap Python ready; PM prepares the dependency environment
+✓ uv ready (uv 0.13.5 (x86_64-unknown-linux-gnu))
+→ Installing dependencies (hash-verified via uv.lock)
+Preparing the isolated Hermes runtime…
+  → Installing Python dependencies…
+  ✓ Installing Python dependencies
+  ffmpeg:   3.3%  4.0 MiB / 120.7 MiB
+  ffmpeg:   6.6%  8.0 MiB / 120.7 MiB
+  ffmpeg:   9.9%  12.0 MiB / 120.7 MiB
+  ffmpeg:  13.3%  16.0 MiB / 120.7 MiB
+  ffmpeg:  16.6%  20.1 MiB / 120.7 MiB
+  ffmpeg:  20.0%  24.1 MiB / 120.7 MiB
+  ffmpeg:  23.3%  28.1 MiB / 120.7 MiB
+  ffmpeg:  26.6%  32.1 MiB / 120.7 MiB
+  ffmpeg:  29.9%  36.1 MiB / 120.7 MiB
+  ffmpeg:  33.2%  40.1 MiB / 120.7 MiB
+  ffmpeg:  36.5%  44.1 MiB / 120.7 MiB
+  ffmpeg:  39.8%  48.1 MiB / 120.7 MiB
+  ffmpeg:  43.1%  52.1 MiB / 120.7 MiB
+  ffmpeg:  46.5%  56.1 MiB / 120.7 MiB
+  ffmpeg:  49.8%  60.1 MiB / 120.7 MiB
+  ffmpeg:  53.1%  64.1 MiB / 120.7 MiB
+  ffmpeg:  56.5%  68.2 MiB / 120.7 MiB
+  ffmpeg:  59.8%  72.2 MiB / 120.7 MiB
+  ffmpeg:  63.1%  76.2 MiB / 120.7 MiB
+  ffmpeg:  66.4%  80.2 MiB / 120.7 MiB
+  ffmpeg:  69.7%  84.2 MiB / 120.7 MiB
+  ffmpeg:  73.0%  88.2 MiB / 120.7 MiB
+  ffmpeg:  76.4%  92.2 MiB / 120.7 MiB
+  ffmpeg:  79.7%  96.3 MiB / 120.7 MiB
+  ffmpeg:  83.1%  100.4 MiB / 120.7 MiB
+  ffmpeg:  86.4%  104.4 MiB / 120.7 MiB
+  ffmpeg:  89.8%  108.5 MiB / 120.7 MiB
+  ffmpeg:  93.1%  112.5 MiB / 120.7 MiB
+  ffmpeg:  96.5%  116.6 MiB / 120.7 MiB
+  ffmpeg:  99.9%  120.6 MiB / 120.7 MiB
+  ffmpeg: 100.0%  120.7 MiB / 120.7 MiB
+  ffmpeg: 100.0%  120.7 MiB / 120.7 MiB
+  ffmpeg: unpacking
+✓ ffmpeg
+  node:  12.3%  4.0 MiB / 32.5 MiB
+  node:  24.6%  8.0 MiB / 32.5 MiB
+  node:  37.3%  12.1 MiB / 32.5 MiB
+  node:  49.6%  16.1 MiB / 32.5 MiB
+  node:  62.1%  20.2 MiB / 32.5 MiB
+  node:  74.8%  24.3 MiB / 32.5 MiB
+  node:  87.5%  28.5 MiB / 32.5 MiB
+  node:  99.8%  32.5 MiB / 32.5 MiB
+  node: 100.0%  32.5 MiB / 32.5 MiB
+  node: 100.0%  32.5 MiB / 32.5 MiB
+  node: unpacking
+→ Node needs libatomic.so.1; trying non-interactive apt-get install -y libatomic1
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  gcc-12-base libgcc-s1 libstdc++6
+The following NEW packages will be installed:
+  libatomic1
+The following packages will be upgraded:
+  gcc-12-base libgcc-s1 libstdc++6
+3 upgraded, 1 newly installed, 0 to remove and 42 not upgraded.
+Need to get 979 kB of archives.
+After this operation, 46.1 kB of additional disk space will be used.
+Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gcc-12-base amd64 12.3.0-1ubuntu1~22.04.3 [216 kB]
+Get:2 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libstdc++6 amd64 12.3.0-1ubuntu1~22.04.3 [699 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libgcc-s1 amd64 12.3.0-1ubuntu1~22.04.3 [53.9 kB]
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libatomic1 amd64 12.3.0-1ubuntu1~22.04.3 [10.5 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 979 kB in 0s (8061 kB/s)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7944 files and directories currently installed.)
+Preparing to unpack .../gcc-12-base_12.3.0-1ubuntu1~22.04.3_amd64.deb ...
+Unpacking gcc-12-base:amd64 (12.3.0-1ubuntu1~22.04.3) over (12.3.0-1ubuntu1~22.04.2) ...
+Setting up gcc-12-base:amd64 (12.3.0-1ubuntu1~22.04.3) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7944 files and directories currently installed.)
+Preparing to unpack .../libstdc++6_12.3.0-1ubuntu1~22.04.3_amd64.deb ...
+Unpacking libstdc++6:amd64 (12.3.0-1ubuntu1~22.04.3) over (12.3.0-1ubuntu1~22.04.2) ...
+Setting up libstdc++6:amd64 (12.3.0-1ubuntu1~22.04.3) ...
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7944 files and directories currently installed.)
+Preparing to unpack .../libgcc-s1_12.3.0-1ubuntu1~22.04.3_amd64.deb ...
+Unpacking libgcc-s1:amd64 (12.3.0-1ubuntu1~22.04.3) over (12.3.0-1ubuntu1~22.04.2) ...
+Setting up libgcc-s1:amd64 (12.3.0-1ubuntu1~22.04.3) ...
+Selecting previously unselected package libatomic1:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7944 files and directories currently installed.)
+Preparing to unpack .../libatomic1_12.3.0-1ubuntu1~22.04.3_amd64.deb ...
+Unpacking libatomic1:amd64 (12.3.0-1ubuntu1~22.04.3) ...
+Setting up libatomic1:amd64 (12.3.0-1ubuntu1~22.04.3) ...
+Processing triggers for libc-bin (2.35-0ubuntu3.13) ...
+✓ node
+  npm: 100.0%  2.9 MiB / 2.9 MiB
+  npm: 100.0%  2.9 MiB / 2.9 MiB
+  npm: unpacking
+✓ npm
+  pnpm:  20.0%  5.0 MiB / 24.9 MiB
+  pnpm:  40.1%  10.0 MiB / 24.9 MiB
+  pnpm:  60.0%  14.9 MiB / 24.9 MiB
+  pnpm:  80.0%  19.9 MiB / 24.9 MiB
+  pnpm:  98.0%  24.4 MiB / 24.9 MiB
+  pnpm: 100.0%  24.9 MiB / 24.9 MiB
+  pnpm: 100.0%  24.9 MiB / 24.9 MiB
+  pnpm: unpacking 1/2
+  pnpm: unpacking 2/2
+✓ pnpm
+  python:   5.5%  4.0 MiB / 72.7 MiB
+  python:  11.0%  8.0 MiB / 72.7 MiB
+  python:  16.5%  12.0 MiB / 72.7 MiB
+  python:  22.0%  16.0 MiB / 72.7 MiB
+  python:  27.6%  20.1 MiB / 72.7 MiB
+  python:  33.1%  24.1 MiB / 72.7 MiB
+  python:  38.6%  28.1 MiB / 72.7 MiB
+  python:  44.1%  32.1 MiB / 72.7 MiB
+  python:  49.6%  36.1 MiB / 72.7 MiB
+  python:  55.1%  40.1 MiB / 72.7 MiB
+  python:  60.6%  44.1 MiB / 72.7 MiB
+  python:  66.1%  48.1 MiB / 72.7 MiB
+  python:  71.9%  52.3 MiB / 72.7 MiB
+  python:  77.4%  56.3 MiB / 72.7 MiB
+  python:  83.0%  60.4 MiB / 72.7 MiB
+  python:  88.6%  64.5 MiB / 72.7 MiB
+  python:  94.2%  68.6 MiB / 72.7 MiB
+  python:  99.9%  72.6 MiB / 72.7 MiB
+  python: 100.0%  72.7 MiB / 72.7 MiB
+  python: 100.0%  72.7 MiB / 72.7 MiB
+  python: unpacking
+✓ python
+  ripgrep: 100.0%  2.2 MiB / 2.2 MiB
+  ripgrep: 100.0%  2.2 MiB / 2.2 MiB
+  ripgrep: unpacking
+✓ ripgrep
+  → Installing Python dependencies…
+  ✓ Installing Python dependencies
+✓ venv
+  chromium:   2.1%  4.0 MiB / 192.0 MiB
+  chromium:   4.2%  8.0 MiB / 192.0 MiB
+  chromium:   6.2%  12.0 MiB / 192.0 MiB
+  chromium:   8.3%  16.0 MiB / 192.0 MiB
+  chromium:  10.4%  20.0 MiB / 192.0 MiB
+  chromium:  12.5%  24.0 MiB / 192.0 MiB
+  chromium:  14.6%  28.0 MiB / 192.0 MiB
+  chromium:  16.7%  32.0 MiB / 192.0 MiB
+  chromium:  18.7%  36.0 MiB / 192.0 MiB
+  chromium:  20.8%  40.0 MiB / 192.0 MiB
+  chromium:  22.9%  44.0 MiB / 192.0 MiB
+  chromium:  25.0%  48.0 MiB / 192.0 MiB
+  chromium:  27.1%  52.0 MiB / 192.0 MiB
+  chromium:  29.2%  56.0 MiB / 192.0 MiB
+  chromium:  31.2%  60.0 MiB / 192.0 MiB
+  chromium:  33.3%  64.0 MiB / 192.0 MiB
+  chromium:  35.4%  68.0 MiB / 192.0 MiB
+  chromium:  37.5%  72.0 MiB / 192.0 MiB
+  chromium:  39.6%  76.0 MiB / 192.0 MiB
+  chromium:  41.7%  80.0 MiB / 192.0 MiB
+  chromium:  43.7%  84.0 MiB / 192.0 MiB
+  chromium:  45.8%  88.0 MiB / 192.0 MiB
+  chromium:  47.9%  92.0 MiB / 192.0 MiB
+  chromium:  50.0%  96.0 MiB / 192.0 MiB
+  chromium:  52.1%  100.0 MiB / 192.0 MiB
+  chromium:  54.2%  104.0 MiB / 192.0 MiB
+  chromium:  56.2%  108.0 MiB / 192.0 MiB
+  chromium:  58.3%  112.0 MiB / 192.0 MiB
+  chromium:  60.4%  116.0 MiB / 192.0 MiB
+  chromium:  62.5%  120.0 MiB / 192.0 MiB
+  chromium:  64.6%  124.0 MiB / 192.0 MiB
+  chromium:  66.7%  128.0 MiB / 192.0 MiB
+  chromium:  68.7%  132.0 MiB / 192.0 MiB
+  chromium:  70.8%  136.0 MiB / 192.0 MiB
+  chromium:  72.9%  140.0 MiB / 192.0 MiB
+  chromium:  75.0%  144.0 MiB / 192.0 MiB
+  chromium:  77.1%  148.0 MiB / 192.0 MiB
+  chromium:  79.2%  152.0 MiB / 192.0 MiB
+  chromium:  81.2%  156.0 MiB / 192.0 MiB
+  chromium:  83.3%  160.0 MiB / 192.0 MiB
+  chromium:  85.4%  164.0 MiB / 192.0 MiB
+  chromium:  87.5%  168.0 MiB / 192.0 MiB
+  chromium:  89.6%  172.0 MiB / 192.0 MiB
+  chromium:  91.7%  176.0 MiB / 192.0 MiB
+  chromium:  93.7%  180.0 MiB / 192.0 MiB
+  chromium:  95.8%  184.0 MiB / 192.0 MiB
+  chromium:  97.9%  188.0 MiB / 192.0 MiB
+  chromium: 100.0%  192.0 MiB / 192.0 MiB
+  chromium: 100.0%  192.0 MiB / 192.0 MiB
+  chromium: 100.0%  192.0 MiB / 192.0 MiB
+  chromium: unpacking
+✓ chromium
+  cua-driver:  14.0%  4.0 MiB / 28.7 MiB
+  cua-driver:  29.9%  8.6 MiB / 28.7 MiB
+  cua-driver:  43.9%  12.6 MiB / 28.7 MiB
+  cua-driver:  59.9%  17.2 MiB / 28.7 MiB
+  cua-driver:  74.4%  21.3 MiB / 28.7 MiB
+  cua-driver:  90.4%  25.9 MiB / 28.7 MiB
+  cua-driver: 100.0%  28.7 MiB / 28.7 MiB
+  cua-driver: 100.0%  28.7 MiB / 28.7 MiB
+  cua-driver: unpacking
+✗ cua-driver: staged entry failed verification: /root/.hermes/tools/.staging-l15rbs2a/tree/cua-driver --version exited 127: /root/.hermes/tools/.staging-l15rbs2a/tree/cua-driver: error while loading shared libraries: libX11.so.6: cannot open shared object file: No such file or directory — retry, or run `hermes pm doctor`
+⚠ optional cua-driver was not installed; its tools stay unavailable until `hermes pm install cua-driver` succeeds
+✓ dependencies installed
+✓ config prepared in /root/.hermes
+✓ uv ready (uv 0.13.5 (x86_64-unknown-linux-gnu))
+→ Building the hermes command and apps
+Preparing the isolated Hermes runtime…
+  → Installing Python dependencies…
+  ✓ Installing Python dependencies
+  → Preparing Node dependencies…
+  ✓ Preparing Node dependencies
+  → Building the TUI…
+  ✓ Building the TUI
+  → Building the web UI…
+  ✓ Building the web UI
+  ✓ Model catalog cache refreshed from checkout
+
+→ Syncing bundled skills...
+  + 44 new: xurl, simplify-code, requesting-code-review, systematic-debugging, dogfood, github, spike, codebase-inspection, test-driven-development, hermes-agent, computer-use, claude-code, codex, youtube-content, arxiv, grounded-citations, competitor-news-monitor, sdlc-review, ascii-video, claude-design, songwriting-and-ai-music, baoyu-infographic, humanizer, popular-web-designs, manim-video, architecture-diagram, p5js, obsidian, blocked-page-recovery, imessage, apple-reminders, findmy, apple-notes, microsoft-office, weekly-review-planning, pdf, google-workspace, document-to-action-items, product-price-monitor, teams-meeting-pipeline, meeting-action-items, maps, himalaya, email-inbox-triage
+
+→ Syncing bundled skills to all profiles...
+  default: up to date
+
+→ Checking configuration for new options...
+  ✓ Configuration is up to date
+
+✓ Install complete! [detached @ caafe5389a]
+
+ℹ Skill curator
+  Background skill maintenance is enabled. First pass is deferred ~7d after installation; only agent-created skills are in scope and nothing is ever auto-deleted (archive is recoverable).
+  Preview now:  hermes curator run --dry-run
+  Pause it:     hermes curator pause
+  Docs:         https://hermes-agent.nousresearch.com/docs/user-guide/features/curator
+
+→ Installing cua-driver (default tool; opt out with `hermes pm install --without cua-driver`)...
+  ⚠ cua-driver was not installed: cua-driver: staged entry failed verification: /root/.hermes/tools/.staging-0vn8ymqz/tree/cua-driver --version exited 127: /root/.hermes/tools/.staging-0vn8ymqz/tree/cua-driver: error while loading shared libraries: libX11.so.6: cannot open shared object file: No such file or directory — retry, or run `hermes pm doctor`
+    Retry with: hermes pm install cua-driver
+✓ added ~/.local/bin to PATH in /root/.bashrc
+✓ added ~/.local/bin to PATH in /root/.profile
+✓ app products and hermes command ready
+✓ Hermes Agent install complete. Run: hermes
+→ Reload your shell to use hermes: open a new terminal, or run: source ~/.bashrc
+install-rc=0

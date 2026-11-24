@@ -16,6 +16,10 @@ from ddflow.services import startcost as SC
 from ddflow.surfaces import mcp
 from ddflow.surfaces.startcost_texts import start_texts
 
+#: A contract test of generated or shared content (the session-start token ceiling): a change to files no import reaches
+#: can break it, so every selected ci runs it (GM-guard-tier).
+ALWAYS = True
+
 #: Tokens ddflow itself spends on a fresh adopted project at the default `[mcp].tools = all`
 #: (chars / 4). Raise only with a reason in the commit; lowering is welcome. Raised 33000 -> 33200 on
 #: 2026-11-21 by the operator (D-start-cost-ceiling-33200-2026-11-21); 33200 -> 33600 on 2026-11-22

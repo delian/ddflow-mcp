@@ -3877,6 +3877,22 @@
   },
   "array_schema": null
  },
+ "ddflow_schedule": {
+  "command": "schedule",
+  "schema": "schedule@1",
+  "shape": "object",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "schedule@1"
+    },
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_spawn": {
   "command": "spawn",
   "schema": "spawn@1",

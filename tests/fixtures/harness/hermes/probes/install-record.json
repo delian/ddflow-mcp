@@ -1,0 +1,16 @@
+{
+ "date": "2026-11-24",
+ "script_url": "https://hermes-agent.nousresearch.com/install.sh",
+ "script_sha256": "c73dad4dcf7c9ecadb98578e28cc763d23d7be3fa1b513545319038795493214",
+ "script_bytes": 68015,
+ "script_lines": 1320,
+ "read_before_running": "stage list, arguments, every curl/git/sudo/rm site and the telemetry receipt were read; it clones https://github.com/NousResearch/hermes-agent.git, fetches a pinned uv from a lock file, writes a local install receipt under HERMES_HOME/telemetry/shared_metrics/pending_installs, appends ~/.local/bin to ~/.bashrc and ~/.profile, and uses sudo -n only for libatomic when not root",
+ "command": "bash install.sh --non-interactive --commit caafe5389ae585ef77387a962aee05b1bcf17029",
+ "why_a_commit": "the script's default channel 'stable' is the latest published release: on 2026-11-24 that is v0.23.4 (tag commit 8fc0374447313e276f6b9a2764bfc750190c966a), not the consented 0.23.3 (tag commit caafe5389ae585ef77387a962aee05b1bcf17029)",
+ "installed": "Hermes Agent v0.23.3 (2026.9.24) stable, build caafe5389ae5, Python 3.14.9, OpenAI SDK 2.54.0",
+ "install_seconds": 147,
+ "install_receipt": {"installer": "install_sh", "outcome": "success", "failed_stage": "none"},
+ "pypi_latest_hermes_agent": "0.19.0",
+ "container": {"image": "ubuntu:22.04 (already local, left in place)", "name": "ddflow-hermes-probe-20261124b", "mounts": ["<fresh probe dir>:/probe"], "env": [], "limits": "memory 8g, pids 8192 (512 failed: uv could not start worker threads, see install-attempt1-pids512.log.txt), cap-drop ALL plus CHOWN DAC_OVERRIDE FOWNER SETUID SETGID, no-new-privileges"},
+ "disk": {"hermes_install_and_home": "3.0G", "each_new_HERMES_HOME": "486M"}
+}

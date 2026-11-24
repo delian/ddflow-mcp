@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/leases/expired_overlap.py:MAX_NAMED" = 'a bound on how many expired leases one wait or update answer measures and names (one git call each); a larger list is a recovery job, `ddflow recover` lists them all, so it is an output cap and not a workload setting'

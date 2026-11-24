@@ -37,6 +37,7 @@ def h_fire_claimed(st: State, ev: Event) -> None:
             "ttl_s": float(d.get("ttl_s", 0) or 0),
             "via": str(d.get("via", "")),
             "session": str(d.get("session", "")),
+            "digest": str(d.get("digest", "")),
             "by": ev.agent,
             "at": ev.ts,
             "claims": 1,

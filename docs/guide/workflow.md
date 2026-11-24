@@ -547,7 +547,7 @@ graph is perfectly acyclic and the work still never finishes:
 | Detector | Catches |
 |---|---|
 | `dependency_cycle` | A needs B needs C needs A — always blocking |
-| `repeat_claims` | claimed and given up N times without completing (crash-expiries excluded: that is a different problem) |
+| `repeat_claims` | claimed and given up N times without completing (crash-expiries excluded: that is a different problem; so are lanes that ended `transient`, exit 75 or a recorded restart, which release their lease and are not failures, unless there are `[loops].max_transient_per_item` of them) |
 | `gate_flapping` | a gate whose verdict keeps flipping — flaky, or measuring a moving target |
 | `repeated_failure` | one gate failing N times in a row (default 3, `max_repeated_failures`) with the same output digest — the same failing patch re-applied, which never flips the verdict so `gate_flapping` misses it; a pass in between resets it, reviewer gates (`rubber_duck`, `critic`) are never counted |
 | `reopened` | work that will not stay done, usually because the acceptance criteria are not in the item |
@@ -1018,6 +1018,31 @@ it on the record with `ddflow cadence --ran <name> --note "skipped: <reason>"`.
 Task-counted passes stay advisory, and completing a task never asks. `--force` overrides
 (recorded), and every completion path, including a merged pull request, applies the check.
 The driver's phase close runs `ddflow cadence` first.
+
+### A new project's first runs are spread over the first interval
+
+A built-in **calendar** pass (`[cadence] every_days`, and the roadmap reviews) that has never run does not
+fall due the moment it is first seen, and the passes of a new project do not all fall due at once. Each
+makes its FIRST real run at
+
+    first known + an offset,   0 <= offset < one interval,
+
+where the offset is a stable hash of the pass name and the project (never random: a replay and a second
+machine agree), so a fresh project gets its maintenance passes one at a time over the first interval, none
+skipped and none later than one interval. *First known* is the time of the earliest event in the project's
+log. `ddflow cadence` lists the waiting ones with their offset, and `ddflow schedule due --all` shows the same
+instant as `next due`; both use ONE function, so they agree:
+
+```console
+$ ddflow cadence
+No cadence due (0 tasks, 0 phases completed).
+WAITING: bug_hunt — first run 2026-11-25T09:25:51Z (offset 0.8 of 7 days; run it sooner: do it, then `ddflow cadence --ran bug_hunt`)
+```
+
+To run one **immediately**, do the pass and record it: `ddflow cadence --ran <name>`; it then follows its
+period as usual. A project that has existed longer than a pass's interval is unaffected (its first event is
+long past, so the pass is due as it always was), and so is a log with no event yet (there is no *first known*
+to count from). Count passes (`every_tasks`, `every_phases`) already wait for work and are unchanged.
 
 ### Scheduled jobs
 

@@ -1,0 +1,19 @@
+{
+ "probe": "p04-model-needed",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "echo NEEDS_MODEL a real turn needs a model endpoint or key, not run"
+ ],
+ "rc": 0,
+ "secs": 0.23,
+ "stdout": "NEEDS_MODEL a real turn needs a model endpoint or key, not run\n",
+ "stderr": "",
+ "truncated": false
+}

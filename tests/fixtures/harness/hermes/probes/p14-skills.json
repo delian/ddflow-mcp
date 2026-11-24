@@ -1,0 +1,19 @@
+{
+ "probe": "p14-skills",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes skills --help | head -30; grep -rn -E 'skill_manage' /root/.hermes/hermes-agent --include=*.py -l | head -5; grep -rn -E '\\.agents/skills' /root/.hermes/hermes-agent --include=*.py -l | head -5; hermes curator lock --help; echo rc=$?"
+ ],
+ "rc": 0,
+ "secs": 2.95,
+ "stdout": "usage: hermes skills [-h]\n                     {trust,untrust,browse,search,install,inspect,list,check,update,audit,uninstall,reset,list-modified,diff,opt-out,opt-in,repair-official,publish,snapshot,tap,config} ...\n\nSearch, install, inspect, audit, configure, and manage skills from skills.sh,\nwell-known agent skill endpoints, GitHub, ClawHub, and other registries.\n\npositional arguments:\n  {trust,untrust,browse,search,install,inspect,list,check,update,audit,uninstall,reset,list-modified,diff,opt-out,opt-in,repair-official,publish,snapshot,tap,config}\n    trust               Trust a project so its repo-local skills\n                        (./.hermes/skills, ./.agents/skills) load\n    untrust             Revoke project-skill trust for a repo\n    browse              Browse all available skills (paginated)\n    search              Search skill registries\n    install             Install a skill\n    inspect             Preview a skill without installing\n    list                List installed skills\n    check               Check installed hub skills for updates\n    update              Update installed hub skills\n    audit               Re-scan installed hub skills\n    uninstall           Remove a hub-installed skill\n    reset               Reset a bundled skill \u2014 clears 'user-modified'\n                        tracking so updates work again\n    list-modified       List bundled skills you've edited (which `hermes\n                        update` keeps)\n    diff                Show how your copy of a bundled skill differs from the\n                        stock version\n    opt-out             Stop bundled skills from being seeded into this\n                        profile\n    opt-in              Re-enable bundled-skill seeding (undo opt-out)\n    repair-official     Backfill or restore official optional skills from repo\n/root/.hermes/hermes-agent/agent/system_prompt.py\n/root/.hermes/hermes-agent/agent/review_signals.py\n/root/.hermes/hermes-agent/agent/background_review.py\n/root/.hermes/hermes-agent/agent/turn_summary.py\n/root/.hermes/hermes-agent/agent/codex_runtime.py\n/root/.hermes/hermes-agent/agent/skill_utils.py\n/root/.hermes/hermes-agent/scripts/build_skills_index.py\n/root/.hermes/hermes-agent/tools/skills_hub_skillssh.py\n/root/.hermes/hermes-agent/tools/skills_hub_github.py\n/root/.hermes/hermes-agent/tests/scripts/test_build_skills_index_resolve.py\nusage: hermes curator lock [-h] skill\n\npositional arguments:\n  skill       Skill name\n\noptions:\n  -h, --help  show this help message and exit\nrc=0\n",
+ "stderr": "",
+ "truncated": false
+}

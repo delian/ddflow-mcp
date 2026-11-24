@@ -66,8 +66,8 @@ exempt = "the trigger evaluator's own record of a run, a fire or a suppression: 
 [[kind]]
 name = "schedule.fire.claimed"
 doc = "A control session claimed one occurrence of a scheduled job (job + scheduled instant) BEFORE anything ran it, so a second session or tick never fires it again."
-fields = { "job" = ["str"], "key" = ["str"], "now" = ["float"], "scheduled" = ["str"], "session" = ["str"], "ttl_s" = ["int"], "via" = ["str"] }
-lookup = { "scheduled" = "the occurrence's scheduled UTC instant, compared with the clock", "job" = "a job id", "key" = "the run key: job id and scheduled instant, the idempotency key", "now" = "the epoch second the claim was made at (the tick's Clock port reading), compared with the ttl", "session" = "the claiming control session's id", "ttl_s" = "seconds after which an unfinished claim is taken as interrupted", "via" = "the call site: tick, brief, session_start, merge, complete" }
+fields = { "digest" = ["str"], "job" = ["str"], "key" = ["str"], "now" = ["float"], "scheduled" = ["str"], "session" = ["str"], "ttl_s" = ["int"], "via" = ["str"] }
+lookup = { "digest" = "the job definition's digest, compared with the current one so a failure streak belongs to one definition", "scheduled" = "the occurrence's scheduled UTC instant, compared with the clock", "job" = "a job id", "key" = "the run key: job id and scheduled instant, the idempotency key", "now" = "the epoch second the claim was made at (the tick's Clock port reading), compared with the ttl", "session" = "the claiming control session's id", "ttl_s" = "seconds after which an unfinished claim is taken as interrupted", "via" = "the call site: tick, brief, session_start, merge, complete" }
 exempt = "a machine record of a fire claim: ids, an instant and a ttl, no authored text"
 
 [[kind]]

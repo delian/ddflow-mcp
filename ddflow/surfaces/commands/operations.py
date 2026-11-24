@@ -67,16 +67,32 @@ def cmd_cadence(a, c: Ctx) -> int:
     if c.json:
         emit_json(out.body("due"))
         return out.exit
+    waiting = out.data.get("first_runs", [])
     if out.exit == NOTHING:
         print(out.reason)
+        _print_first_runs(waiting)
         return NOTHING
     for d in out.data["due"]:
         runs = f" -- runs {d['runs']}" if d.get("runs") else ""
         print(
             f"DUE: {d['cadence']} — {d['since']} {d['unit']} since last (every {d['every']}){runs}"
         )
+    _print_first_runs(waiting)
     print("\nRecord one with: ddflow cadence --ran <name>")
     return OK
+
+
+def _print_first_runs(rows: list[dict]) -> None:
+    """The never-run calendar passes whose first run is still ahead, each at its own offset into the
+    first interval (a fresh project's passes are spread, not all due at once). Running one earlier
+    is just doing it and recording `ddflow cadence --ran <name>`."""
+    for r in rows:
+        days = r["interval_s"] / 86400
+        print(
+            f"WAITING: {r['cadence']} — first run {r['first_run_at']} "
+            f"(offset {r['offset_s'] / 86400:.1f} of {days:g} days; run it sooner: "
+            f"do it, then `ddflow cadence --ran {r['cadence']}`)"
+        )
 
 
 def _import_verify(c: Ctx) -> int:

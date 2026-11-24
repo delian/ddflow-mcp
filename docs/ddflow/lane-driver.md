@@ -109,8 +109,23 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   prompt), refuses.
 - **MCP entry:** the ddflow server (spawned in the lane's worktree, with the lane's `DDFLOW_AGENT`)
   is written in the descriptor's `[mcp].shape` (a JSON shape) to `<home>/ddflow-lane/mcp.json`
-  (0600) and handed over by `[headless].mcp_flag` (or a `{mcp_config}` argv element). No flag, no
-  launch: the lane could not reach the queue.
+  (0600) and handed over by `[headless].mcp_flag` (or a `{mcp_config}` argv element). No flag and no
+  home config (below), no launch: the lane could not reach the queue.
+- **MCP through a config file in the agent's home** (HR-lane-mcp-inject): an agent with no MCP
+  launch flag that reads its servers from a config file in its own home (Hermes: `config.yaml`,
+  key `mcp_servers`, moved by `HERMES_HOME`) is launchable when `[mcp]` carries `config_file`,
+  `config_format` (`yaml`, `toml` or `json`), `config_key` (the dotted key of the servers table)
+  and `home_env` (the variable that points the agent at its home). `prepare()` writes ddflow's ONE
+  entry (the same command and lane identity as above) to `<home>/ddflow-lane/home/<config_file>`
+  (file 0600, directory 0700), plus the descriptor's `config_settings` allowlist (dotted key to
+  scalar literal: `true`/`false` are booleans, plain digits an integer, anything else text) and
+  nothing else: no secret is ever written there (a key reaches the agent through the process
+  environment), and the operator's real home and profile are never read or written. The variable
+  is exported to the lane only. `cleanup` removes it with the lane's private files. A descriptor
+  with both a flag and a home config gets both. YAML is written through the `YamlIo` port
+  ([adapters/yamlio.md](adapters/yamlio.md)), TOML through `TomlIo`. The tests use a fake binary
+  (`tests/test_lane_mcp_home_config.py`); that a real agent reads the file is a fact its
+  descriptor lists as not verified until a probe records it.
 - **private HOME and provider:** the lane runs under its own `HOME`; the template's route supplies
   the served model and the key's environment NAME (the value is read live, never written to a
   file). No provider block is written for a generic harness; one that needs it registers an

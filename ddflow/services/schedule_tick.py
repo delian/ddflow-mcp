@@ -38,7 +38,7 @@ later wake-up delivery and bound moments) register in `STAGES`: ONE dispatch, no
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -207,6 +207,11 @@ def fireable(d: SV.Defined) -> bool:
     )
 
 
+def digest_of(job: Schedule) -> str:
+    """The digest of a job's current definition (what a fire records, what a pause is judged against)."""
+    return SF.definition_digest(asdict(job))
+
+
 def has_fireable(defs: SV.Definitions) -> bool:
     return any(fireable(d) for d in defs.jobs.values())
 
@@ -226,7 +231,7 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
     return False
 
 
-def _state(log: EventLog) -> State | None:
+def read_state(log: EventLog) -> State | None:
     """The state as read now; None when the log holds what this ddflow cannot read (a newer
     kind, a damaged line): deciding without it could fire an occurrence twice."""
     events = log.read_all()
@@ -250,12 +255,12 @@ def _trigger_fires_in_hour(st: State, now: float) -> int:
 # -- the writes -----------------------------------------------------------------------------------
 
 
-def _claim(env: TickEnv, job: str, key: str, scheduled: str, now: float) -> bool:
+def _claim(env: TickEnv, job: str, key: str, scheduled: str, now: float, digest: str = "") -> bool:
     """Claim ``key`` for this session, or say another already did. The decision is re-made under
     the append lock whenever the log moved, so two callers cannot both win."""
 
     def free() -> bool:
-        st = _state(env.log)
+        st = read_state(env.log)
         return st is not None and key not in SF.claimed_keys(st.schedule_fires.get(job, ()))
 
     with env.log.decide_then_append(free) as is_free:
@@ -272,6 +277,7 @@ def _claim(env: TickEnv, job: str, key: str, scheduled: str, now: float) -> bool
                 "ttl_s": int(env.cfg.scheduler.claim_ttl_s),
                 "via": env.via,
                 "session": env.log.agent_id,
+                "digest": digest,
             },
         )
     return True
@@ -379,7 +385,7 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
         p.claimed += 1
         return
     scheduled = clock.iso_at(v.scheduled) if v.scheduled is not None else ""
-    if not _claim(env, d.job.id, key, scheduled, p.now):
+    if not _claim(env, d.job.id, key, scheduled, p.now, digest_of(d.job)):
         p.rep.rows.append(Row(d.job.id, key, BLOCKED, "another session claimed this occurrence"))
         return
     p.claimed += 1
@@ -400,6 +406,23 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     p.rep.rows.append(Row(d.job.id, key, outcome, reason))
 
 
+def fire_now(
+    env: TickEnv, d: SV.Defined, st: State, defs: SV.Definitions, runner: FireRunner
+) -> Row:
+    """Run ONE job now, due or not (`schedule run`): the same claim-before-fire, the same outcome
+    records, under a key of its own (`<job>@manual-<instant>`), so a manual run is never an
+    occurrence of the schedule and the next scheduled one stays due. `env.dry_run` says `would-fire`
+    and writes nothing. The caller has judged who may run it and that a runner exists."""
+    now = env.clock.wall()
+    key = f"{d.job.id}@manual-{clock.iso_at(now)}"
+    verdict = JD.Verdict(
+        job=d.job.id, due=True, state="due", reason="run now, by request", run_key=key
+    )
+    rep = TickReport(now, env.via, env.dry_run)
+    _fire(_Pass(env, rep, st, defs, now), d, verdict, runner)
+    return rep.rows[-1]
+
+
 def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     """Handle one due verdict; False when the pass must stop (budget, caps)."""
     if (stop := p.cap_reason()) and not p.env.dry_run:
@@ -417,6 +440,18 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
             Row(v.job, v.run_key, NO_RUNNER, f"no runner for the {kind!r} action yet")
         )
         return True
+    streak, why = SF.paused(
+        p.st.schedule_fires.get(v.job, ()),
+        digest_of(d.job),
+        p.env.cfg.scheduler.pause_after_failures,
+    )
+    if streak:
+        _record_skip(
+            p,
+            v,
+            f"paused after {streak} failed fire(s) in a row, last: {why or 'no reason recorded'}",
+        )
+        return True
     held_by = _overlap(p, d)
     if held_by:
         if d.job.overlap == "queue_one":
@@ -431,7 +466,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
 
 def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     """Recover dead claims, then claim and run every due occurrence inside the caps."""
-    st = _state(env.log)
+    st = read_state(env.log)
     if st is None:
         rep.stopped = (
             "unreadable: the log holds what this ddflow cannot read (upgrade, or `ddflow doctor`)"
