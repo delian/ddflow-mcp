@@ -213,27 +213,29 @@ def _cwd_under(pid: int, root: Path) -> bool:
         return False
 
 
-def leaked_roborev(home: Path, *, by_cwd: bool = True) -> list[int]:
+def leaked_roborev(home: Path, *, under: Path | None = None) -> list[int]:
     """Pids of the live roborev daemons of this suite: ones that carry ``home`` as their ``HOME`` (a
-    daemon inherits the scratch HOME) or stand in the run's temp folder (a test that set its own HOME
-    still ran its daemon in a tmp project). Nothing may leave one behind."""
+    daemon inherits the scratch HOME) or, with ``under`` (the run's pytest base temp), stand inside it
+    (a test that set its own HOME still ran its daemon in a tmp project). Not the whole system temp:
+    the daemons of other runs live there too. Nothing may leave one behind."""
     want = f"HOME={home}".encode()
-    tmp = Path(tempfile.gettempdir())
     found = []
     for pid in roborev_processes():
         try:
             env = (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0")
         except OSError:
             continue
-        if (want in env or (by_cwd and _cwd_under(pid, tmp))) and _is_roborev_daemon(pid):
+        if (want in env or (under is not None and _cwd_under(pid, under))) and _is_roborev_daemon(
+            pid
+        ):
             found.append(pid)
     return found
 
 
-def leak_verdict(home: Path, exitstatus: int) -> tuple[int, str]:
+def leak_verdict(home: Path, exitstatus: int, under: Path | None = None) -> tuple[int, str]:
     """``(exit status, message)`` of a finished run: a roborev process of this suite still alive
     makes the run fail (status 1) and names the pids; otherwise the status is unchanged."""
-    pids = leaked_roborev(home)
+    pids = leaked_roborev(home, under=under)
     if pids:
         return 1, "a roborev process of the suite is still alive: pids " + ", ".join(map(str, pids))
     return int(exitstatus), ""

@@ -347,8 +347,10 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if not hasattr(config, "workerinput") and os.environ.get("DDFLOW_SUITE_HOME"):
         import _isolation
 
+        factory = getattr(config, "_tmp_path_factory", None)
+        base = Path(factory.getbasetemp()) if factory is not None else None
         status, why = _isolation.leak_verdict(
-            Path(os.environ["DDFLOW_SUITE_HOME"]), int(exitstatus)
+            Path(os.environ["DDFLOW_SUITE_HOME"]), int(exitstatus), under=base
         )
         if why:
             _isolation.terminate_suite_daemons(

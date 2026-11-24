@@ -36,14 +36,12 @@ def test_the_suites_roborev_is_the_stub_first_on_path():
 
 
 def test_the_stub_answers_version_and_an_empty_job_list_and_starts_nothing():
-    before = ISO.leaked_roborev(_suite_home(), by_cwd=False)
+    before = ISO.leaked_roborev(_suite_home())
     v = subprocess.run(["roborev", "version"], capture_output=True, text=True, timeout=20)
     got = subprocess.run(["roborev", "list", "--json"], capture_output=True, text=True, timeout=20)
     assert v.returncode == 0 and "roborev" in v.stdout
     assert got.returncode == 0 and json.loads(got.stdout) == []
-    assert (
-        ISO.leaked_roborev(_suite_home(), by_cwd=False) == before
-    )  # no daemon was auto-started by asking
+    assert ISO.leaked_roborev(_suite_home()) == before  # no daemon was auto-started by asking
 
 
 def test_the_stubs_daemon_writes_the_pidfile_the_isolation_looks_for(tmp_path):
@@ -80,7 +78,7 @@ def test_a_process_with_another_home_is_not_a_leak_of_this_suite(tmp_path):
 
 def test_the_run_fails_when_a_roborev_process_of_the_suite_is_left(monkeypatch):
     """The session-finish guard: a leak turns a green run red and names the pids."""
-    monkeypatch.setattr(ISO, "leaked_roborev", lambda home: [4242])
+    monkeypatch.setattr(ISO, "leaked_roborev", lambda home, **kw: [4242])
     assert ISO.leak_verdict(Path("/h"), exitstatus=0) == (
         1,
         "a roborev process of the suite is still alive: pids 4242",
@@ -89,7 +87,7 @@ def test_the_run_fails_when_a_roborev_process_of_the_suite_is_left(monkeypatch):
         1,
         "a roborev process of the suite is still alive: pids 4242",
     )
-    monkeypatch.setattr(ISO, "leaked_roborev", lambda home: [])
+    monkeypatch.setattr(ISO, "leaked_roborev", lambda home, **kw: [])
     assert ISO.leak_verdict(Path("/h"), exitstatus=0) == (0, "")
     assert ISO.leak_verdict(Path("/h"), exitstatus=1) == (1, "")
 
@@ -101,10 +99,10 @@ def test_no_test_starts_a_real_daemon_by_asking_for_the_job_list(tmp_path):
 
     repo = tmp_path / "p"
     repo.mkdir()
-    before = ISO.leaked_roborev(_suite_home(), by_cwd=False)
+    before = ISO.leaked_roborev(_suite_home())
     review, note = RR.review_of(repo, "0" * 40)
     assert review is None and note
-    assert ISO.leaked_roborev(_suite_home(), by_cwd=False) == before
+    assert ISO.leaked_roborev(_suite_home()) == before
 
 
 @pytest.mark.skipif(shutil.which("roborev") is None, reason="no roborev at all")
@@ -128,7 +126,9 @@ def test_a_daemon_with_another_home_but_in_the_runs_temp_folder_is_a_leak_too(tm
                 and time.monotonic() < deadline
             ):
                 time.sleep(0.05)
-            assert ISO.leaked_roborev(_suite_home()) != []  # not by HOME: by the cwd
+            assert proc.pid in ISO.leaked_roborev(
+                Path("/nonexistent-home"), under=cwd
+            )  # by the cwd only
         finally:
             ISO.terminate_suite_daemons(home)
             proc.kill()
