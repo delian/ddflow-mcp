@@ -95,6 +95,7 @@ from .gate import (
     _say_selection,
     _terminated,
     _unknown_item,
+    review_in_flight,
 )
 from .records import (
     PROGRESS_EVERY_S,
@@ -295,6 +296,7 @@ __all__ = [
     "diff_for",
     "probe_problem",
     "review",
+    "review_in_flight",
     "reviewed_other_tree",
     "reviewer_block",
     "reviewers_add",
