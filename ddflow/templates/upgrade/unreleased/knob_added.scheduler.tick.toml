@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.tick"
+new = "\"lazy\""
+why = "Whether due scheduled jobs and event triggers are evaluated on their own at brief, session start, merge and complete ('lazy') or only by `ddflow schedule tick` ('off'). (SJ-tick, D-schedule-semantics-2026-11-23.)"
+impact = "additive"

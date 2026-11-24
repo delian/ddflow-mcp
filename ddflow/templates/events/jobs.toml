@@ -62,3 +62,18 @@ fields = { "detail" = ["str"], "events" = ["list"], "key" = ["str"], "reason" = 
 text = ["detail", "reason"]
 lookup = { "events" = "event ids", "key" = "a dedupe key" }
 exempt = "the trigger evaluator's own record of a run, a fire or a suppression: no authored text"
+
+[[kind]]
+name = "schedule.fire.claimed"
+doc = "A control session claimed one occurrence of a scheduled job (job + scheduled instant) BEFORE anything ran it, so a second session or tick never fires it again."
+fields = { "job" = ["str"], "key" = ["str"], "now" = ["float"], "scheduled" = ["str"], "session" = ["str"], "ttl_s" = ["int"], "via" = ["str"] }
+lookup = { "job" = "a job id", "key" = "the run key: job id and scheduled instant, the idempotency key", "now" = "the epoch second the claim was made at (the tick's Clock port reading), compared with the ttl", "session" = "the claiming control session's id", "ttl_s" = "seconds after which an unfinished claim is taken as interrupted", "via" = "the call site: tick, brief, session_start, merge, complete" }
+exempt = "a machine record of a fire claim: ids, an instant and a ttl, no authored text"
+
+[[kind]]
+name = "schedule.fire.finished"
+doc = "What became of a claimed occurrence of a scheduled job: ran, failed, skipped (misfire or overlap), interrupted (the claimant died) or awaiting approval."
+fields = { "job" = ["str"], "key" = ["str"], "now" = ["float"], "outcome" = ["str"], "reason" = ["str"], "took_s" = ["float"], "via" = ["str"] }
+text = ["reason"]
+lookup = { "job" = "a job id", "key" = "the run key the claim was made under", "now" = "the epoch second the outcome was decided at", "outcome" = "a word of the closed outcome vocabulary", "via" = "the call site" }
+exempt = "a machine record of a fire outcome: ids, a closed outcome word and a reason line built by ddflow, no authored text"

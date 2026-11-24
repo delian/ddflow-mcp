@@ -47,6 +47,7 @@ from .. import resume_lanes as RL
 from .._base import _load, events_of
 from ..reporting import new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
+from ..schedule_tick import lazy as _schedule_tick
 from .heartbeat import _waiters
 from .planning import plan_for
 from .ready import DEFAULT_CHECK_RECOVERY, _unknown_phase
@@ -453,6 +454,8 @@ def brief(
     st = store.ensure(
         log, folded=loaded if clean else None, folded_from=events_of(loaded) if clean else None
     )
+    # lazy, never raises; a dry-run probe over the brief must not write
+    _schedule_tick(repo, via="brief", agent=agent, loaded=(log, cfg, loaded), dry_run=dry_run)
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     unknown = _unknown_phase(st, phase)
     if unknown:  # as `next` refuses it (Bc2acd426f4)

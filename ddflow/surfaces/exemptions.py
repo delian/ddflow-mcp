@@ -37,6 +37,7 @@ _SCHEDULE_LEAVES = (
     ("show",),
     ("search",),
     ("due",),
+    ("tick",),
     ("trigger", "list"),
     ("trigger", "show"),
     ("trigger", "evaluate"),

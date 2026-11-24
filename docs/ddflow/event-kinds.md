@@ -54,6 +54,13 @@ scope_globs, mode, budget ...) a definition may carry `triggers`, `when`, `actio
 and `owner` (SJ-fields; [schedule-fields.md](schedule-fields.md)). `layer`, `locked`, `origin` and
 `definition_hash` are derived and never in an event: the fold copies only the declared fields.
 
+## Fire records
+
+`schedule.fire.claimed` and `schedule.fire.finished` (owner `jobs`, fold in
+`core/handlers/schedule_fires.py`, writer `services/schedule_tick.py`) are the ledger of one occurrence
+of a scheduled job: claimed BEFORE it runs, finished with an outcome. See
+[schedule-tick.md](schedule-tick.md).
+
 ## Lane run records
 
 `ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
