@@ -199,11 +199,14 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
 
 def _streak(st: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """``(failed streak newest first, the newest passed main result)``: the streak is the
-    failures since the last pass (empty when the latest main result passed)."""
+    failures since the last pass (empty when the latest main result passed). A result that
+    says ``unavailable`` is neither: the check could not run."""
     streak: list[dict[str, Any]] = []
     for r in reversed(st.ci_results):
         if r.get("stage") not in MAIN_STAGES:
             continue
+        if r.get("status") == "unavailable":
+            continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
         if r.get("ok"):
             return streak, r
         streak.append(r)
