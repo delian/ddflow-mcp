@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "schedule.fire.finished"
+why = "What became of a claimed occurrence of a scheduled job: ran, failed, skipped (misfire or overlap), interrupted (the claimant died) or awaiting approval."
+impact = "additive"

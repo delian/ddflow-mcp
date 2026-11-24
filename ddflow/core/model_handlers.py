@@ -113,6 +113,7 @@ from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.queue import QUEUE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
+from .handlers.schedule_fires import SCHEDULE_FIRE_HANDLERS
 from .handlers.sessions import (
     _h_ci_result,
     _h_ddflow_capabilities,
@@ -242,6 +243,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **LANE_HANDLERS,
     **LANERELEASE_HANDLERS,
     **PAUSE_HANDLERS,
+    # first writer: services/schedule_tick.py (the lazy tick claims, then runs, a due job)
+    **SCHEDULE_FIRE_HANDLERS,
     # first writer: services/parking.py (a lease that ends with work attached, `lanes park`)
     **PARKING_HANDLERS,
     **WAKE_HANDLERS,

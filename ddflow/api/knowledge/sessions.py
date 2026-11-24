@@ -12,13 +12,16 @@ from ...services import handoff_pack as HP
 from ...services import inbox as IB
 from ...services import sessions as S
 from .._base import _load
+from ..schedule_tick import lazy as _schedule_tick
 from .self_assessment import auto_file
 
 
 def session_start(repo: Path, *, model: str = "", tool: str = "", agent: str = "") -> O.Outcome:
 
     log, cfg, _st = _load(repo, agent)
-    return O.ok("session.started", session=S.start(log, cfg, model=model, agent_tool=tool))
+    started = S.start(log, cfg, model=model, agent_tool=tool)
+    _schedule_tick(repo, via="session_start", agent=agent)  # lazy, never raises
+    return O.ok("session.started", session=started)
 
 
 #: Why an empty session record is refused rather than written.

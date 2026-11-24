@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.clock_skew_s"
+new = "300"
+why = "How far the clock may read behind the newest recorded fire before the tick fires nothing. (SJ-tick.)"
+impact = "additive"
