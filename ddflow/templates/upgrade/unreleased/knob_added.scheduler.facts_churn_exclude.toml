@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.facts_churn_exclude"
+new = "[\"**/*.lock\", \"**/package-lock.json\", \"**/pnpm-lock.yaml\", \"**/go.sum\", \"**/*.min.js\", \"**/__snapshots__/**\", \"tests/golden/**\", \"dist/**\", \"build/**\", \".ddflow/**\"]"
+why = "The path globs the churn_lines fact leaves out (lockfiles, generated output, snapshots, ddflow state). (SJ-facts.)"
+impact = "additive"
