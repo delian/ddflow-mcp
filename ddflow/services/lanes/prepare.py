@@ -38,6 +38,7 @@ from ...infra import fsio
 from .. import harnessreg as HR
 from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
+from .. import streams as ST
 from .. import tmproot as TR
 from ..engines import stream_map
 from ..engines.safety import EngineError
@@ -282,19 +283,24 @@ def stream_rules(
     harness: str, repo: Path, cfg: Config
 ) -> tuple[tuple[stream_map.Rule, ...], str] | Result:
     """``(rules, note)`` from the project's ``<[lanes].stream_rules_dir>/<harness>.toml``
-    (``[[rule]]`` tables), or an ``unavailable`` Result naming the file when it cannot be read.
-    No file is no rules and a note that says so."""
+    (``[[rule]]`` tables), else the harness's PACKAGED file (``services/streams``), or an
+    ``unavailable`` Result naming the file when it cannot be read. No file is no rules and a note
+    that says so."""
     if not _ID.fullmatch(harness):
         return unavailable(f"harness id {harness!r} cannot name a stream rules file")
     file = Path(repo) / cfg.lanes.stream_rules_dir / f"{harness}.toml"
-    if not file.is_file():
-        return (), f"stream rules: none ({file} does not exist), so the lane reports no events"
+    packaged = False
+    if not file.is_file():  # a project file replaces the packaged one; none of either is no rules
+        shipped = ST.packaged_path(harness)
+        if shipped is None:
+            return (), f"stream rules: none ({file} does not exist), so the lane reports no events"
+        file, packaged = shipped, True
     try:
-        doc = TOML.DEFAULT.read(file)
+        doc = ST.read(file)
         rules = stream_map.parse_rules(doc.get("rule", []))
     except (OSError, UnicodeDecodeError, TOML.TomlError, EngineError) as e:
         return unavailable(f"stream rules {file}: {e}")
-    return rules, f"stream rules: {len(rules)} from {file.name}"
+    return rules, f"stream rules: {len(rules)} from {'packaged ' if packaged else ''}{file.name}"
 
 
 def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
