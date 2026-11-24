@@ -305,7 +305,7 @@ def _item_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> tuple[li
         return em.rows, "down"
     em.walk(opts.item, 0, "", lambda i: ix.live[i].needs, frozenset())
     if opts.down:  # both: what it waits for, then what waits for it (its own walk, so nothing below
-        # a node reached both ways is hidden; a node already printed above is only marked)
+        # a node reached both ways is hidden; a node already printed above is marked `see above` but its own dependents are still listed)
         seen = {r.id for r in em.rows}
         down = _Emit(ix, status, opts)
         down.walk(opts.item, 0, "", lambda i: ix.dependents.get(i, ()), frozenset())

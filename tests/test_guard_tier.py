@@ -132,7 +132,7 @@ def test_declared_guards_using_the_whole_budget_leave_one_message_not_one_per_ca
     assert [p for p, _ in got.left_out] == ["(automatic joiners)"]
 
 
-def test_the_cost_is_the_cheapest_recorded_run_a_loaded_host_does_not_inflate_it(tmp_path):
+def test_the_cost_is_the_median_of_the_recorded_runs_one_spike_does_not_inflate_it(tmp_path):
     reader = _reader(tmp_path, "test_reader")
     store = tmp_path / ".ddflow" / "local" / "durations.json"
     store.parent.mkdir(parents=True)
@@ -148,7 +148,7 @@ def test_the_cost_is_the_cheapest_recorded_run_a_loaded_host_does_not_inflate_it
         )
     )
     got = GD.tier(_cfg(), tmp_path)
-    assert [g.path for g in got.guards] == [reader] and got.serial_s == 0.2
+    assert [g.path for g in got.guards] == [reader] and got.serial_s == 0.3
 
 
 def test_a_declared_guard_no_run_measured_is_named_unmeasured_and_listed(tmp_path):
