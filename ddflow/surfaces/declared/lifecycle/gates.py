@@ -152,7 +152,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "full",
                 type="boolean",
-                cli_only=True,
+                help="ci gate: whole suite.",
                 cli_help="ci gate only: run the whole suite (`ddflow ci run --full`) and record the outcome as this gate's",
             ),
             Param(
