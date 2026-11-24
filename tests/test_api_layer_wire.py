@@ -23,6 +23,10 @@ from conftest import run_cli
 
 from ddflow.surfaces.mcp import TOOLS
 
+#: A contract test of generated or shared content (a new typed tool without its wire-shape row): a change to files no import reaches
+#: can break it, so every selected ci runs it (GM-guard-tier).
+ALWAYS = True
+
 #: How far apart the CLI's and the MCP call's readings of one clock age may be (seconds):
 #: they run one after the other, so a loaded host gives seconds, never minutes.
 MAX_AGE_SKEW_S = 60

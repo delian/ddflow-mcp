@@ -685,7 +685,7 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [{run,status,record,failed-first,log}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--list-guards] [{run,status,record,failed-first,log}]
   
   positional arguments:
     {run,status,record,failed-first,log}
@@ -707,6 +707,8 @@
     --sha SHA             record: the commit that was checked
     --timeout TIMEOUT     run: seconds this run may take instead of [ci].timeout_s (at most
                           [gates].max_run_timeout_s)
+    --list-guards         print the guard tier a selected run takes for every item: each test file,
+                          what it cost, why it is in, and what the budget left out
   
   Taking the WHOLE suite instead of the tests a change reaches (the default,
   [ci].tests_scope = selected), safest first:

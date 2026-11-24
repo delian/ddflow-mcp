@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.pause_after_failures"
+new = "3"
+why = "How many fires of one job in a row may fail before the schedule tick pauses it (skipping its occurrences with the reason) until it is edited. (SJ-doctor.)"
+impact = "additive"
