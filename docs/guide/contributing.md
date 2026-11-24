@@ -372,6 +372,7 @@ only for a finding whose text is identical (decision D-review-triage). Over MCP 
 `ddflow_review_triage`; `--chunk` is an argument of `ddflow_review`. The `triage` verb is
 required: `--finding`/`--refuted`/`--confirmed`/`--probe` on a plain `review` are refused
 (exit 1) before any reviewer is contacted, as is `--chunk` on `review triage`.
+A settled finding keeps its verdict: a second triage with another verdict or probe is refused, naming the first verdict and its probe (the same verdict and probe again is a no-op), and a `--confirmed` probe must name a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19).
 Finding numbers are per gate, so `--gate` is never defaulted on `review triage`: omitted, it is
 refused (exit 1) naming the gates that have findings when several do, and resolved to that gate
 (the output names it) when exactly one does. `ddflow_review_triage`'s `gate` works the same.

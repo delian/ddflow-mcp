@@ -116,8 +116,14 @@ def _checkable(probe: str) -> bool:
     )
 
 
-def _probe_refusal(repo: Path, it, probe: str) -> str:
-    """`probe_problem` over the item's worktree and the repo, as a refusal sentence or ""."""
+def _probe_refusal(repo: Path, it, probe: str, verdict: str = "") -> str:
+    """`probe_problem` over the item's worktree and the repo, as a refusal sentence or "";
+    a confirmation's probe must also be checkable (`_checkable`)."""
+    if verdict == "confirmed" and not _checkable(probe):
+        return (
+            "--confirmed needs a probe that can be checked: a test (tests/test_x.py::test_y), "
+            "a file path, a commit sha or the command that was run -- not a bare word"
+        )
     roots = [r for r in (W.load_path(repo, it.worktree) if it.worktree else None, repo) if r]
     problem = probe_problem(roots, probe)
     return (
@@ -126,6 +132,48 @@ def _probe_refusal(repo: Path, it, probe: str) -> str:
         f"run (pytest -k expr, ./script)"
         if problem
         else ""
+    )
+
+
+def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
+    """(the gate to triage, "") -- the named one, else the only gate holding numbered findings --
+    or ("", why not): finding numbers are per gate, so none is ever defaulted (Bca71987363)."""
+    if gate:
+        return gate, ""
+    withf = sorted(g for g, r in it.gates.items() if (r.evidence or {}).get("chunk_findings"))
+    if len(withf) > 1:
+        return "", (
+            f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
+            "per gate: say which with --gate"
+        )
+    if not withf:
+        return "", f"{item} has no `ddflow review` with numbered findings on any gate to triage"
+    return withf[0], ""
+
+
+def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
+    """None when the finding is unsettled; otherwise the answer to a second triage of it: the
+    same verdict and probe again is harmless, anything else is refused with the first verdict and
+    its probe in view (B9ce0128a19: a probe ``x`` rewrote four refuted findings as confirmed)."""
+    prior = it.triage.get(gate, {}).get(digest)
+    if not prior or prior.get("verdict") not in ("refuted", "confirmed"):
+        return None
+    if prior["verdict"] == verdict and prior.get("probe") == probe:
+        return O.ok(
+            "review.triage",
+            id=item,
+            gate=gate,
+            finding=finding,
+            verdict=verdict,
+            counts=GD.triage_counts(it, gate) or {},
+            mirrored=[],
+            text=f"{item}.{gate} finding #{finding} is already {verdict} with this probe",
+            passed_on_refutation=False,
+        )
+    return bad(
+        f"{item}.{gate} finding #{finding} is already {prior['verdict']} (by "
+        f"{prior.get('by', '?')}, probe: {prior.get('probe', '')}); a settled verdict is not "
+        f"rewritten. A changed finding is judged afresh by `ddflow review {item} --gate {gate}`."
     )
 
 
@@ -174,25 +222,11 @@ def triage(
             "--probe is required: for --refuted the run that shows the finding false, for "
             "--confirmed the fix or test that answers it"
         )
-    if problem := _probe_refusal(repo, it, probe):
+    if problem := _probe_refusal(repo, it, probe, verdict):
         return bad(problem)
-    if verdict == "confirmed" and not _checkable(probe):
-        return bad(
-            "--confirmed needs a probe that can be checked: a test (tests/test_x.py::test_y), "
-            "a file path, a commit sha or the command that was run -- not a bare word"
-        )
-    if not gate:
-        withf = sorted(g for g, r in it.gates.items() if (r.evidence or {}).get("chunk_findings"))
-        if len(withf) > 1:
-            return bad(
-                f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
-                "per gate: say which with --gate"
-            )
-        if not withf:
-            return bad(
-                f"{item} has no `ddflow review` with numbered findings on any gate to triage"
-            )
-        gate = withf[0]
+    gate, unresolved = _resolve_gate(it, item, gate)
+    if unresolved:
+        return bad(unresolved)
     rec = it.gates.get(gate)
     found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
     if isinstance(found, B.Unavailable):
@@ -208,25 +242,9 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
-    prior = it.triage.get(gate, {}).get(f["digest"])
-    if prior and prior.get("verdict") in ("refuted", "confirmed"):
-        if prior["verdict"] == verdict and prior.get("probe") == probe.strip():
-            return O.ok(
-                "review.triage",
-                id=item,
-                gate=gate,
-                finding=finding,
-                verdict=verdict,
-                counts=GD.triage_counts(it, gate) or {},
-                mirrored=[],
-                text=f"{item}.{gate} finding #{finding} is already {verdict} with this probe",
-                passed_on_refutation=False,
-            )
-        return bad(
-            f"{item}.{gate} finding #{finding} is already {prior['verdict']} (by "
-            f"{prior.get('by', '?')}, probe: {prior.get('probe', '')}); a settled verdict is not "
-            f"rewritten. A changed finding is judged afresh by `ddflow review {item} --gate {gate}`."
-        )
+    settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
+    if settled is not None:
+        return settled
     log.append(
         "review.triaged",
         item,

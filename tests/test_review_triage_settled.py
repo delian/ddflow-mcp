@@ -29,7 +29,7 @@ def _triage(repo, verdict, probe, gate="critic"):
 def test_a_settled_finding_is_not_rewritten_by_a_second_triage(repo, tmp_path):
     _setup(repo, tmp_path, gates=("critic",))
     assert _triage(repo, "refuted", "ran pytest tests/test_a.py -k one: it passes").exit == 0
-    out = _triage(repo, "confirmed", "fixed in commit 4f2a9c1 and tests/test_review_triage_gate.py::test_explicit_gate_is_unchanged")
+    out = _triage(repo, "confirmed", "fixed in commit 4f2a9c1")
     assert out.exit == FAIL, out
     assert "already" in out.reason and "refuted" in out.reason, out.reason
     assert "ran pytest" in out.reason  # the first verdict's probe stays visible
