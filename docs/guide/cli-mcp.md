@@ -386,6 +386,25 @@ jobs due together by a deterministic offset. The **run key** is the job plus the
 instant (`j@2026-12-01T09:00:00.000000Z`) or the count milestone (`j#15`): a run recorded under it
 makes that occurrence done. Nothing here reads a clock: `--now` names the instant.
 
+A job's **time triggers** (`triggers = [{kind = "time", <form> = "<text>"}]`, one form each) use a
+closed grammar, hand-written and pure; natural language stays outside ddflow (the calling model
+translates, and a write echoes the next five fire times, in the job's zone and in UTC, to confirm):
+
+| form | text | fires |
+|---|---|---|
+| `at` | `2026-12-01T09:00 Europe/Sofia`, `...Z`, `...+02:00` | once |
+| `in` | `15m`, `2h30m`, `1d` (from the job's creation) | once |
+| `every` | `15m`, `6h` (elapsed); `3d`, `3w` (calendar steps, the wall time holds across DST); `... from <anchor>` | every N units from an anchor |
+| `cron` | `30 4 * * mon` (five fields; both day fields set = OR, and the preview warns) | on the calendar |
+| `calendar` | `daily 09:00`, `weekly mon,thu 18:30`, `monthly last 23:00`, `monthly 3rd fri 09:00`, `yearly 01-01` | on the calendar |
+
+Any form may end with an IANA zone; otherwise the job's `tz` applies (the machine's zone when unset). A
+wall time in a spring-forward gap runs at the first valid instant after it (`on_gap = shift`, or
+`skip`), one repeated by a fall-back runs once, at its first occurrence (`on_fold = first`, or `last`).
+A host with no tz database, or a zone it lacks, makes the trigger `unavailable`: never UTC. A one-shot
+that ran is `done` and switches itself off (`enabled = false`, its runs stay); a recurring job's run key
+is its scheduled instant, so a clock that jumps back never fires an occurrence twice.
+
 Every one of these is reachable over MCP, and a test enforces it. One tool goes the
 other way and has **no CLI equivalent**, because it has nothing to mean there:
 
