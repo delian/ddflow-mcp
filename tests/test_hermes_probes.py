@@ -16,7 +16,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"))
 import runner as R
 
-
 #: A placeholder, not a credential (kept low-entropy so a secret scanner does not mistake it for one).
 SECRET = "placeholder-value-for-the-test"
 
