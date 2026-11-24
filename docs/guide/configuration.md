@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1001 knobs across 97 sections, every one documented in place and listed, with its default
+1009 knobs across 97 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=d5b33087cb1a -->
-<details><summary>All 1001 knobs across 97 sections</summary>
+<!-- ddflow:begin README/knobs sha=2e27042732b9 -->
+<details><summary>All 1009 knobs across 97 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -259,6 +259,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.covering_run_max` | `20` |  |
+| `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
@@ -514,6 +516,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
 | `lanes.end_record` | `true` |  |
+| `lanes.transient_exit_code` | `75` |  |
 | `lanes.end_model_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.watch_interval_s` | `5` |  |
 | `lanes.advise_max` | `10` |  |
@@ -618,6 +621,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `log.evidence_blob_keys` | (long: see `ddflow config --explain`) |  |
 | `log.evidence_blob_min_bytes` | `256` |  |
 | `loops.max_claims_per_item` | `3` |  |
+| `loops.max_transient_per_item` | `10` |  |
 | `loops.max_gate_flaps` | `4` |  |
 | `loops.max_reopens` | `2` |  |
 | `loops.max_repeated_failures` | `3` |  |
@@ -850,6 +854,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `release.manifest_lint` | `"block"` | `block` \| `warn` \| `off` |
 | `restart.window_s` | `3600` |  |
 | `restart.lanes_max` | `10` |  |
+| `restart.settle_lanes` | `true` |  |
 | `resultcache.enabled` | `true` |  |
 | `resultcache.keep_days` | `14` |  |
 | `resultcache.max_mb` | `64` |  |
@@ -940,6 +945,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `scheduler.max_fires_per_tick` | `5` |  |
 | `scheduler.claim_ttl_s` | `3600` |  |
 | `scheduler.clock_skew_s` | `300` |  |
+| `scheduler.pause_after_failures` | `3` |  |
+| `scheduler.facts_max_git_calls` | `6` |  |
+| `scheduler.facts_churn_exclude` | (long: see `ddflow config --explain`) |  |
 | `self_assessment.auto_file` | `true` |  |
 | `sensitivity.scan_at_write` | `true` |  |
 | `sensitivity.model_allowed` | `[]` |  |
