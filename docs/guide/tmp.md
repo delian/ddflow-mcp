@@ -17,10 +17,11 @@ one folder per lane, and never in the system temp directory unless you opt in.
 * Every child ddflow starts: `TMPDIR` and pytest's `PYTEST_DEBUG_TEMPROOT` are set to the lane folder,
   so git and uv write there too. A launched lane gets ITS OWN folder, never the launcher's, whatever
   `[lanes].pass_env` lets through. The exception is the TEST command of a gate or ci run: it keeps the
-  `TMPDIR` the caller had unless `[tmp].tests_in_project` is on (below).
+  `TMPDIR` the caller had only when `[tmp].tests_in_project` is turned off (below).
 * ci scratch clones and their venvs are made in the lane folder of the run that makes them.
-* With `[tmp].cache_in_project = true`, `UV_CACHE_DIR` and `XDG_CACHE_HOME` move to `<root>/cache` too
-  (off by default: your own caches stay warm and a cold cache needs the network).
+* With `[tmp].cache_in_project` (on), `UV_CACHE_DIR` and `XDG_CACHE_HOME` move to `<root>/cache` too. That
+  folder is bounded by `[tmp].cache_max_bytes`: past it, it is emptied before the next ci run or lane
+  launch (a cache is regenerable, so it is never a reason to refuse work; the next run is cold once).
 
 ## Knobs
 
@@ -29,17 +30,30 @@ one folder per lane, and never in the system temp directory unless you opt in.
 | `tmp.root` | `""` | the folder (empty: `.ddflow/local/tmp`); relative is inside the project, absolute is an explicit opt-in to keep it elsewhere |
 | `tmp.allow_system` | `false` | `true` with an empty `root` restores the system temp directory |
 | `tmp.max_bytes` | `5368709120` | most bytes one lane folder may hold; a ci run or lane launch past it is refused, naming the largest subfolders |
-| `tmp.cache_in_project` | `false` | package caches inside the project too |
-| `tmp.tests_in_project` | `false` | the test command of a gate or ci run (pytest's `tmp_path`, xdist workers) makes its temp files in the lane folder too |
+| `tmp.cache_in_project` | `true` | package caches (`UV_CACHE_DIR`, `XDG_CACHE_HOME`) inside the project too |
+| `tmp.cache_max_bytes` | `10737418240` | most bytes `<root>/cache` may hold before it is emptied |
+| `tmp.tests_in_project` | `true` | the test command of a gate or ci run (pytest's `tmp_path`, xdist workers) makes its temp files in the lane folder |
+| `tmp.pytest_keep` | `1` | pytest run directories that stay after a run, newest first (a green run's is always removed at once; 0 removes a red run's too) |
+| `tmp.keep_failed_hours` | `24` | hours a red run's directory is kept, within those slots |
 
-Why `tests_in_project` is off for now: a suite whose fixtures build projects or git repositories
-assumes its temp directory is outside any git work tree, outside a home directory and beside no
-`pyproject.toml`. The project's temp folder is none of those, and ddflow's own suite measured it: 50
-failing tests with pytest's base temp in the lane folder (git finding the enclosing repository,
-pytest finding the enclosing `pyproject.toml` and root `conftest.py`, paths under `/home` redacted in
-the log, long paths cut), 0 with it off. The fixes that make the suite independent of it landed with
-this change (`tests/conftest.py`, the root `conftest.py`); turning the knob on by default is the job
-of TMP-pytest-retention, which also bounds what pytest keeps.
+## What a test run leaves
+
+Pytest's base temp is `<lane>/pytest-of-<user>/pytest-<N>`. When a run ends, `tests/conftest.py` prints one line,
+
+    tmp: pytest-12 holds 38.4 MiB in 4120 files (green, removed)
+
+removes a green run's directory at once, and keeps a red run's within `pytest_keep` and
+`keep_failed_hours` (the older run directories go; only `pytest-<N>` folders below the project's temp
+root are ever touched, a base temp in the system temp is only measured). A lane folder is also bounded
+as a whole by `max_bytes`.
+
+The suite holds up with its temp folder inside the project because it no longer assumes otherwise:
+git's upward search stops at the temp root (`GIT_CEILING_DIRECTORIES`, set by `tests/conftest.py`;
+`ddflow onboard` honours it too), a pytest nested in a fixture does not load the project's root
+`conftest.py` (the root `conftest.py` skips the real-repository watcher below `.ddflow/`), the scratch
+`HOME` of the suite is one folder up so a Unix socket path stays short, and the tests that compared
+paths now allow for the log redacting a path under a home directory.
+
 Four ways, as for every knob:
 
     ddflow config tmp.root .ddflow/local/tmp          (the file: .ddflow/config.toml; add --local for this machine)
@@ -61,5 +75,5 @@ cannot hold a socket, and the remedy is a shorter `[tmp].root` (`ddflow config t
 ## Not here yet
 
 The folder's lifecycle (removed when the lane closes, a failed run's data kept for a bounded time, a
-sweep of dead lanes), pytest's "keep the last N runs" with `tests_in_project` on, and moving what is
-already in `/tmp` are later tasks (TMP-lane-lifecycle, TMP-pytest-retention, TMP-adopt-existing).
+sweep of dead lanes) and moving what is already in `/tmp` are later tasks (TMP-lane-lifecycle,
+TMP-adopt-existing).

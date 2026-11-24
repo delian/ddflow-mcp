@@ -1125,8 +1125,11 @@ relevant_commits = 1
 root = ""
 allow_system = false
 max_bytes = 5368709120
-cache_in_project = false
-tests_in_project = false
+cache_in_project = true
+cache_max_bytes = 10737418240
+tests_in_project = true
+pytest_keep = 1
+keep_failed_hours = 24
 
 [triggers]
 max_fires_per_hour = 10
