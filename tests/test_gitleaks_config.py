@@ -9,28 +9,19 @@ binary when pre-commit has installed one.
 
 from __future__ import annotations
 
-import glob
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from _gitleaks import find as _gitleaks
+from _gitleaks import skip_reason
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _gitleaks() -> str | None:
-    found = shutil.which("gitleaks")
-    if found:
-        return found
-    cache = Path(os.environ.get("PRE_COMMIT_HOME", Path.home() / ".cache" / "pre-commit"))
-    hits = sorted(glob.glob(str(cache / "*" / "golangenv-*" / "bin" / "gitleaks")))
-    return hits[0] if hits else None
-
-
-pytestmark = pytest.mark.skipif(_gitleaks() is None, reason="gitleaks is not installed")
+pytestmark = pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())
 
 
 def _scan(tmp_path: Path, text: str) -> int:
