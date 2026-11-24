@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tree.depth"
+new = "3"
+why = "Dependency trees of the queue were only readable one item at a time (show) or as a static board; ddflow tree reads them on demand."
+effect = "--depth and --max-rows bound the tree: [tree].depth (3 by default)."
+impact = "additive"

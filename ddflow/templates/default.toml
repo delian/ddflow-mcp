@@ -1131,6 +1131,10 @@ tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
 
+[tree]
+depth = 3
+max_rows = 0
+
 [triggers]
 max_fires_per_hour = 10
 
