@@ -150,4 +150,23 @@ def overlap(a: str, b: str) -> bool:
     pb = _literal_prefix(b)
     if not pa or not pb:
         return True  # a leading wildcard (`*`, `?`, or `[`) has no literal anchor: assume overlap
-    return pa.startswith(pb) or pb.startswith(pa)
+    if not (pa.startswith(pb) or pb.startswith(pa)):
+        return False
+    return not _name_disjoint(a, b) and not _name_disjoint(b, a)
+
+
+def _name_disjoint(lit: str, pat: str) -> bool:
+    """Is ``lit`` a literal file name beside ``pat``, a pattern with a wildcard in its file name
+    only (same directory), that the pattern cannot match?
+
+    Only then is the prefix rule's "same directory, so maybe one file" exact: both readings of
+    `*` (git's, which stops at `/`, and `inside`'s `fnmatch`) agree on a name with no `/`, and a
+    trailing `/` names a directory, which the prefix rule keeps. `.../*lane_io*` and a new
+    `.../feature.main-state.toml` share a directory and no file (Bc7c00293d8)."""
+    ldir, _, lname = lit.rpartition("/")
+    pdir, _, pname = pat.rpartition("/")
+    if ldir != pdir or not lname or not pname or any(w in lit for w in "*?["):
+        return False
+    if not any(w in pname for w in "*?[") or any(w in pdir for w in "*?["):
+        return False
+    return not match(lname, pname)
