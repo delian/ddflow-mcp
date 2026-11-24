@@ -87,7 +87,7 @@ class DockerExec:
             return ExecResult(full, 124, out, f"timeout after {timeout}s", time.monotonic() - t0)
 
 
-RATE_LIMITED = ("HTTP 429", "RESOURCE_EXHAUSTED", "Rate limit exceeded", "Too Many Requests")
+RATE_LIMITED = ("HTTP 429", "RESOURCE_EXHAUSTED")  # the wire words, not prose a model might write
 
 
 def rate_limited(res: ExecResult) -> bool:

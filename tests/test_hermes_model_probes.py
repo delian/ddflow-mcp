@@ -66,7 +66,7 @@ def test_no_env_names_means_no_e_flag():
 
 
 def test_a_429_is_retried_with_backoff_then_succeeds():
-    seq = [res(1, err="429 Too Many Requests"), res(1, out="RESOURCE_EXHAUSTED"), res(0, out="ok")]
+    seq = [res(1, err="Gemini HTTP 429"), res(1, out="RESOURCE_EXHAUSTED"), res(0, out="ok")]
     slept, now = [], [0.0]
     ex = R.FakeExec(seq)
     out = R.backoff_run(
@@ -79,7 +79,7 @@ def test_a_429_is_retried_with_backoff_then_succeeds():
 
 def test_the_retry_budget_is_bounded_and_the_last_429_is_returned():
     now = [0.0]
-    ex = R.FakeExec([res(1, err="429")] * 50)
+    ex = R.FakeExec([res(1, err="HTTP 429")] * 50)
     out = R.backoff_run(
         ex, ["hermes"], timeout=30, budget_s=600,
         sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0],
@@ -92,6 +92,7 @@ def test_a_bare_429_in_a_model_answer_or_a_duration_is_not_a_rate_limit():
     assert not R.rate_limited(res(1, out="the answer is 429", err="failed after 14295ms"))
     assert R.rate_limited(res(1, err="Gemini HTTP 429 (too_many_requests)"))
     assert not R.rate_limited(res(0, out="HTTP 429"))  # a run that succeeded is not rate limited
+    assert not R.rate_limited(res(124, out="a model said: Too Many Requests, Rate limit exceeded"))
 
 
 def test_the_batch_stops_at_the_first_rate_limit_and_tries_nothing_else(tmp_path):
