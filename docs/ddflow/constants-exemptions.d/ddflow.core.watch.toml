@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/core/watch.py:MAX_ARGV" = 'the most argv words of a command watch: a limit of the definition format (r-bounded-everything)'
+"ddflow/core/watch.py:MAX_TEXT" = 'the longest one-line text of a watch definition field: a limit of the format'
+"ddflow/core/watch.py:MAX_LINE" = 'the highest line number a line:N read may name: a limit of the format'

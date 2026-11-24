@@ -1,0 +1,131 @@
+"""HR-streams: a harness ships its own stream rules in the package (data), a project's file
+overrides them, and the Hermes mapping carries ONLY what the probes verified.
+
+The falsifier: before this item `prepare.stream_rules("hermes", ...)` found no file in a project
+without `.ddflow/streams.d/hermes.toml` and the lane reported no events. The Hermes shapes come
+from the 2026-11-24 probe fixture (v0.23.3, the no-provider failure path: a `system`/`init` line
+and a `result` line with `exit_code` 1 and an `error`). Tool-call and usage events of a
+successful turn were NOT probed: no rule invents them.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.infra import paths
+from ddflow.services import harnessreg as HR
+from ddflow.services import streams as ST
+from ddflow.services.engines import stream_map as SM
+from ddflow.services.lanes import prepare as PR
+
+PROBE = (
+    Path(__file__).parent / "fixtures" / "harness" / "hermes" / "probes" / "p01-oneshot-nokey.json"
+)
+
+
+def _probe_lines() -> list[str]:
+    """The cold run's stdout of the probe: its JSON lines, as Hermes printed them."""
+    out = json.loads(PROBE.read_text())["stdout"]
+    cold = out.split("--cold-out\n", 1)[1].split("--cold-err", 1)[0]
+    return [ln for ln in cold.splitlines() if ln.startswith("{")]
+
+
+def _rules(repo: Path, harness: str = "hermes"):
+    got = PR.stream_rules(harness, repo, Config())
+    assert isinstance(got, tuple), got
+    return got
+
+
+def test_a_project_with_no_stream_file_gets_the_packaged_hermes_rules(tmp_path):
+    rules, note = _rules(tmp_path)
+    assert len(rules) >= 2 and "packaged" in note and "hermes.toml" in note
+
+
+def test_the_probe_stream_maps_to_started_then_an_error(tmp_path):
+    rules, _ = _rules(tmp_path)
+    lines = _probe_lines()
+    assert len(lines) == 2, lines
+    got = [SM.map_line(ln, rules) for ln in lines]
+    assert [e.event for e in got if e] == ["started", "error"]
+    assert got[1].fields["message"] == "credentials or agent init failed"
+    assert got[1].fields["exit_code"] == 1
+
+
+def test_the_init_line_carries_the_session_and_the_model(tmp_path):
+    rules, _ = _rules(tmp_path)
+    ev = SM.map_line('{"type":"system","subtype":"init","model":"m-1","session_id":"s-9"}', rules)
+    assert ev.event == "started" and ev.fields == {"session": "s-9", "model": "m-1"}
+
+
+def test_a_result_without_an_error_settles_the_turn(tmp_path):
+    """A result line with no `error` is the turn's end: the shape is the verified one, the text
+    and token fields come from the same line."""
+    rules, _ = _rules(tmp_path)
+    ev = SM.map_line(
+        '{"type":"result","exit_code":0,"text":"ok","tokens":{"total":7},"duration_ms":5}', rules
+    )
+    assert ev.event == "settled" and ev.fields["text"] == "ok"
+
+
+def test_an_unknown_event_is_ignored_not_fatal(tmp_path):
+    rules, _ = _rules(tmp_path)
+    for line in (
+        '{"type":"tool_use","name":"terminal"}',
+        '{"type":"brand-new","x":1}',
+        "not json at all",
+        "",
+        "[1, 2]",
+    ):
+        assert SM.map_line(line, rules) is None
+
+
+def test_no_rule_invents_what_was_not_probed(tmp_path):
+    """Tool calls and usage of a SUCCESSFUL turn are unverified (they needed a model call):
+    the packaged file maps neither, and says so with its date."""
+    rules, _ = _rules(tmp_path)
+    assert {r.emit for r in rules} <= {"started", "settled", "error"}
+    text = (paths.package_dir() / "templates" / "streams.d" / "hermes.toml").read_text()
+    assert "unverified" in text.lower() and "2026-11-24" in text and "v0.23.3" in text
+
+
+def test_the_descriptor_lists_the_unverified_stream_events():
+    h = HR.get("hermes")
+    assert any("stream" in u and "tool" in u for u in h.verified.unverified)
+
+
+def test_a_project_file_overrides_the_packaged_one(tmp_path):
+    d = tmp_path / Config().lanes.stream_rules_dir
+    d.mkdir(parents=True)
+    (d / "hermes.toml").write_text(
+        '[[rule]]\nemit = "error"\nwhen = { path = "type", equals = "boom" }\nfields = {}\n'
+    )
+    rules, note = _rules(tmp_path)
+    assert [r.emit for r in rules] == ["error"] and "packaged" not in note
+
+
+def test_a_harness_with_no_packaged_file_and_no_project_file_still_has_none(tmp_path):
+    rules, note = _rules(tmp_path, "claude")
+    assert rules == () and "none" in note
+
+
+def test_the_packaged_lookup_names_the_file_and_refuses_a_bad_id():
+    assert ST.packaged_path("hermes").name == "hermes.toml" and ST.packaged_path("hermes").is_file()
+    assert ST.packaged_path("../x") is None and ST.packaged_path("nonesuch") is None
+
+
+def test_every_packaged_file_parses_and_names_a_shipped_harness():
+    shipped = {h.id for h in HR.load()}
+    files = sorted((paths.package_dir() / "templates" / "streams.d").glob("*.toml"))
+    assert files
+    for f in files:
+        assert f.stem in shipped, f"{f.name} names no shipped harness"
+        assert SM.parse_rules(ST.read(f).get("rule", [])), f.name
+
+
+@pytest.mark.parametrize("bad", ["", "a/b", "..", "x y"])
+def test_a_bad_harness_id_has_no_packaged_file(bad):
+    assert ST.packaged_path(bad) is None
