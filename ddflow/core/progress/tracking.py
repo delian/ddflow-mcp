@@ -9,6 +9,18 @@ from ..model import GATE_OUTCOMES, State
 from .models import Attempt, ItemWork, _epoch
 
 
+def _mark_transient(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
+    """A `lane.ended` of class `transient` (exit 75, a recorded restart) marks the claim it
+    ended: the open one, else the newest (the lane's end can be written just after the release).
+    Any other class marks nothing."""
+    if ev.data.get("class") != "transient":
+        return
+    r = rec(ev.subject)
+    att = open_attempt.get(ev.subject) or (r.attempts[-1] if r.attempts else None)
+    if att:
+        att.transient = True
+
+
 def _absorb(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
     """Fold one event into the work record.
 
@@ -44,13 +56,8 @@ def _absorb(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
             att.ended_at = att.ended_at or _epoch(ev.ts)
             att.ended_by = "released" if kind.endswith("released") else "expired"
         rec(subj).last_touched = ev.ts
-    elif kind == "lane.ended" and d.get("class") == "transient":
-        # the lane's end is written while its claim is open, or just after the release: either
-        # way it marks the claim it ended (the open one, else the newest)
-        r = rec(subj)
-        att = open_attempt.get(subj) or (r.attempts[-1] if r.attempts else None)
-        if att:
-            att.transient = True
+    elif kind == "lane.ended":
+        _mark_transient(ev, rec, open_attempt)
     elif kind == "gate.started":
         rec(subj).open_gate_round(str(d.get("gate") or "?"))
     elif kind.startswith("gate.") and kind.split(".", 1)[1] in GATE_OUTCOMES:

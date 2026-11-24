@@ -217,8 +217,7 @@ def classify(
     ``auth``; an error event that reads like a missing model, ``model_unavailable``; an exit with
     the descriptor's ``transient`` meaning or the code ``transient_code`` (75, never 0),
     ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``; any other end,
-    ``crash``. A state
-    that is not an end, or an own exit whose code was not read, is ``unchecked``."""
+    ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
     sig = set(signals)
     unknown = sig - set(SIGNALS)
     if unknown:
@@ -226,6 +225,11 @@ def classify(
     for name, klass in SIGNAL_ORDER:
         if name in sig:
             return klass
+    return _status_class(status, usage, transient_code)
+
+
+def _status_class(status: Any, usage: Usage | None, transient_code: int) -> str:
+    """The class a run's own status speaks, once no supervisor signal decided it."""
     state = getattr(status, "state", "")
     if state not in ("exited", "failed", "stopped"):
         return UNCHECKED
