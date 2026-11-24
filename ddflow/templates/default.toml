@@ -943,6 +943,8 @@ max_fires_per_tick = 5
 claim_ttl_s = 3600
 clock_skew_s = 300
 pause_after_failures = 3
+facts_max_git_calls = 6
+facts_churn_exclude = ["**/*.lock", "**/package-lock.json", "**/pnpm-lock.yaml", "**/go.sum", "**/*.min.js", "**/__snapshots__/**", "tests/golden/**", "dist/**", "build/**", ".ddflow/**"]
 
 [self_assessment]
 auto_file = true

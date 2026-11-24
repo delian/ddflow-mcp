@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.facts_max_git_calls"
+new = "6"
+why = "How many git calls one evaluation of the derived job facts may make; past it a fact is unavailable. (SJ-facts.)"
+impact = "additive"
