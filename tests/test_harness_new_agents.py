@@ -40,7 +40,14 @@ def test_hermes_is_a_shipped_descriptor_with_a_unique_rank_and_its_delta_note():
 
 def test_the_instruction_files_are_the_one_first_match_order_and_ddflows_block_can_be_shadowed():
     i = _h().instructions
-    assert i.reads == (".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENTS.md", "CLAUDE.md", ".cursorrules")
+    assert i.reads == (
+        ".hermes.md",
+        "HERMES.md",
+        "AGENTS.override.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".cursorrules",
+    )
     assert (i.agents_md, i.claude_md) == ("conditional", "fallback")
     assert not i.native_path  # a .hermes.md of ddflow's would itself shadow the project's AGENTS.md
     note = _h().facts["instructions.reads"]["note"]
@@ -97,10 +104,16 @@ def test_every_fact_value_has_a_source_a_date_and_a_version_range_and_unknowns_s
     assert h.facts, "no [facts] overlay"
     for key, fact in h.facts.items():
         assert not FX.problems(f"facts.{key}", fact), (key, fact)
-        assert fact["s"] in ("documented", "unverified", "none"), key  # nothing was run: never `verified`
-        assert fact["src"].startswith(("https://hermes-agent.nousresearch.com/", "https://github.com/NousResearch/")), key
+        assert fact["s"] in ("documented", "unverified", "none"), (
+            key
+        )  # nothing was run: never `verified`
+        assert fact["src"].startswith(
+            ("https://hermes-agent.nousresearch.com/", "https://github.com/NousResearch/")
+        ), key
         assert date.fromisoformat(fact["d"]) <= date.today(), key
-        assert fact.get("ver") == "0.23.3" and fact.get("versions", "").startswith("<"), key  # pre-1.0: pinned
+        assert fact.get("ver") == "0.23.3" and fact.get("versions", "").startswith("<"), (
+            key
+        )  # pre-1.0: pinned
     assert any(f["s"] == "unverified" for f in h.facts.values())
 
 
@@ -108,9 +121,19 @@ def test_what_was_not_checked_is_listed_never_credited():
     h = _h()
     assert h.plugin is None and h.commands is None and h.worktrees is None and h.subagents is None
     assert h.env is None or not h.env.session_id  # no documented session-id variable
-    assert h.detect.client_names == () and h.detect.env == () and h.detect.process_names == ("hermes",)
+    assert (
+        h.detect.client_names == () and h.detect.env == () and h.detect.process_names == ("hermes",)
+    )
     text = " ".join(h.verified.unverified)
-    for needle in ("clientInfo", "session id", "version", "config.yaml", "--in", "effort", "state.db"):
+    for needle in (
+        "clientInfo",
+        "session id",
+        "version",
+        "config.yaml",
+        "--in",
+        "effort",
+        "state.db",
+    ):
         assert needle in text, needle
     assert h.verified.date == "2026-11-24" and any(s.startswith(DOCS) for s in h.verified.sources)
 
@@ -141,7 +164,9 @@ def test_a_fixture_per_hook_event_round_trips_and_says_it_was_written_from_the_d
     got = hookio.normalize(plan.normalizer, event, "hermes", json.dumps(fx["stdin"]))
     assert not got.malformed
     assert {k: getattr(got, k) for k in fx["expect"]} == fx["expect"]
-    assert fx["stdin"]["hook_event_name"] == _h().hooks.events[event]  # the native name the docs give
+    assert (
+        fx["stdin"]["hook_event_name"] == _h().hooks.events[event]
+    )  # the native name the docs give
 
 
 def test_hermes_is_in_the_readme_table_of_supported_agents():
@@ -149,7 +174,9 @@ def test_hermes_is_in_the_readme_table_of_supported_agents():
     assert "| Hermes Agent (Nous Research) | `hermes` |" in readme
 
 
-def test_adopt_writes_the_rules_into_the_one_file_hermes_reads_and_installs_no_mcp_or_hook_file(repo):
+def test_adopt_writes_the_rules_into_the_one_file_hermes_reads_and_installs_no_mcp_or_hook_file(
+    repo,
+):
     from conftest import run_cli
 
     assert run_cli(repo, "adopt", "--agents", "hermes")[0] == 0
