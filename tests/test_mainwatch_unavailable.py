@@ -34,3 +34,19 @@ def test_a_real_failure_still_counts_and_an_unavailable_one_after_it_does_not_hi
     failed = _r(status="failed", sha="b", checks=[{"id": "ruff", "ok": False}])
     chk = MW._check_evidence(_st(failed, _r(status="unavailable", sha="c")), None)
     assert chk.ids == ("ruff",)
+
+
+def _eval(st, head):
+    cfg = SimpleNamespace(
+        baseline=SimpleNamespace(max_behind=0), ci=SimpleNamespace(on_merge="full")
+    )
+    return MW.evaluate(st, cfg, head=head, history=[head], load=lambda _sha: None)
+
+
+def test_main_reads_unknown_not_red_and_not_green_after_an_unavailable_merge_check():
+    """A pass at an OLDER sha does not make head green, and the unavailable check at head does
+    not make it red: the state is unknown."""
+    st = _st(_r(ok=True, status="passed", sha="a"), _r(status="unavailable", sha="b"))
+    assert _eval(st, "b").state == MW.UNKNOWN
+    only = _st(_r(status="unavailable", sha="b"))
+    assert _eval(only, "b").state == MW.UNKNOWN
