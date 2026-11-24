@@ -142,7 +142,11 @@ is pending -- record that gate `partial`, merge, and read the result later. `hea
 before the merge is deliberately not a command: the next agent would edit files whose
 unmerged changes then conflict at merge.
 
-Renew during long work: `ddflow heartbeat <ID>` (interval: `lease.heartbeat_s`).
+Renew during long work of your own (reading, editing): `ddflow heartbeat <ID>` (interval:
+`lease.heartbeat_s`). `gate run`, `merge`, `review`, `ci run` and `pins regenerate` renew your
+lease themselves while they run, so never write a shell heartbeat loop: it dies at the harness
+time limit anyway, and a heartbeat for a finished or released item renews nothing
+(`ddflow doctor` lists such loops with their pids).
 
 `claim` prints the globs it recorded -- check them. `--globs` takes a comma list, a
 JSON array, or several flags; the claim's globs become the item's.

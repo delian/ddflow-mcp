@@ -95,10 +95,18 @@ _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 #: subcommands only READ it; the entry refuses the writing verbs alone (B-hook-blocks-read-only-stash-list).
 _STASH_READONLY = frozenset({"list", "show"})
 
+#: A stale heartbeat loop needs no killing by name: `ddflow doctor` lists the ones whose item is
+#: finished, with pids (LK-auto-heartbeat-2).
+_KILL_HINT = (
+    "kill only a process you started, by its pid (`kill <pid>`), or stop your own background "
+    "job; a heartbeat loop needs no killing by name -- `ddflow doctor` lists the ones whose "
+    "item is finished, with pids"
+)
+
 #: What to do instead, by the entry's first words.
 _INSTEAD = {
-    "pkill": "kill only a process you started, by its pid (`kill <pid>`), or stop your own background job",
-    "killall": "kill only a process you started, by its pid (`kill <pid>`), or stop your own background job",
+    "pkill": _KILL_HINT,
+    "killall": _KILL_HINT,
     "git stash": "the stash stack is shared by every worktree: set work aside in a temporary WIP commit",
     "git push": "do not push: `ddflow merge` lands the work, and the operator pushes",
     "git reset": "never reset the primary checkout: work in your item's worktree, or make a WIP commit",

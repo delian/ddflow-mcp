@@ -8,7 +8,6 @@ definition before it is written, and the conflict rules two jobs are serialised 
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -25,7 +24,6 @@ from ddflow.core.model import HANDLERS, Schedule, fold
 from ddflow.infra.log import EventLog
 from ddflow.services import schedule as SV
 from ddflow.surfaces import cli
-from ddflow.surfaces.commands.schedule import add_schedule_parser
 from ddflow.surfaces.context import Ctx
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
@@ -416,11 +414,8 @@ def test_list_filters_and_search_needs_every_word(proj):
 
 
 def _cli(repo: Path, *argv: str, capsys) -> tuple[int, str, str]:
-    """The `schedule` verbs through the real global parser, mounted the one way the CLI
-    module will mount them."""
+    """The `schedule` verbs through the real global parser (mounted by the CLI itself)."""
     p = cli.build_parser()
-    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
-    add_schedule_parser(sub)
     args = p.parse_args(["--repo", str(repo), *argv])
     code = int(args.fn(args, Ctx(args)))
     cap = capsys.readouterr()
@@ -482,8 +477,6 @@ def test_search_carries_the_definition_problems(proj):
 
 def test_list_defaults_are_the_same_with_or_without_the_verb():
     p = cli.build_parser()
-    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
-    add_schedule_parser(sub)
     for argv in (["schedule"], ["schedule", "list"]):
         a = p.parse_args(argv)
         assert (a.tag, a.enabled) == ("", False), argv

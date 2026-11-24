@@ -262,3 +262,131 @@ def test_a_missing_base_sha_records_an_unknown_reconcile_fail_closed(repo):
     st = _state(repo)
     assert st.items["T1"].reconciled["unknown"] is True
     assert "src/x.py" in st.items["T1"].reconciled["files"]
+
+
+def _git(repo, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit_file(repo, rel: str, text: str, msg: str) -> str:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _reconciled_then_gate(repo, merge_sha: str, run_sha: str) -> list[str]:
+    """Record a reconcile landing at ``merge_sha`` and a unit_tests pass whose `tree_sha` names
+    ``run_sha``; the blockers that name the reconcile."""
+    EventLog(repo).append(
+        "merge.reconciled", "T1", {"files": ["src/x.py"], "base": merge_sha, "main": merge_sha}
+    )
+    EventLog(repo).append(
+        "gate.passed",
+        "T1",
+        {"gate": "unit_tests", "evidence": {"tree_sha": run_sha[:12] + "+clean"}},
+    )
+    v = CM.verdict(_state(repo), Config.load(repo), "T1", repo=repo, model="claude-sonnet-5-5")
+    return [b for b in v.blockers if "reconciled" in b]
+
+
+def test_a_gate_run_after_the_events_commit_that_follows_the_merge_clears_the_guard(repo):
+    # Bc4493be9c1: merge records main=M, then ddflow commits `events: merge <item>` on top, so
+    # a `gate run` records that LATER commit; it is the reconciled tree plus event shards only.
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    run = _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events: merge T1")
+    assert not _reconciled_then_gate(repo, merge, run)
+
+
+def test_a_gate_run_on_a_descendant_that_changed_source_stays_blocked(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events: merge T1")
+    run = _commit_file(repo, "src/y.py", "y\n", "more work")
+    assert _reconciled_then_gate(repo, merge, run)
+
+
+def test_a_gate_run_on_a_commit_that_does_not_descend_from_the_merge_stays_blocked(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    old = _commit_file(repo, ".ddflow/events/alpha.jsonl", '{"k":1}\n', "events before")
+    merge = _commit_file(repo, "src/x.py", "x\n", "merge T1")
+    assert _reconciled_then_gate(repo, merge, old)
+
+
+def _fork_scenario(repo, item_files: dict[str, str], main_files: dict[str, str]):
+    """A fork commit, an item branch changing ``item_files`` and `main` moving on over
+    ``main_files``; returns (fork, landed_before, branch_head) with `main` checked out."""
+    _git(repo, "add", "-A")  # the project's own log first, so a checkout never drops it
+    _git(repo, "commit", "-qm", "project state", "--allow-empty")
+    _git(repo, "checkout", "-q", "-b", "main-line")
+    fork = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "item")
+    for rel, text in item_files.items():
+        _commit_file(repo, rel, text, f"item: {rel}")
+    branch_head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main-line")
+    for rel, text in main_files.items():
+        _commit_file(repo, rel, text, f"main: {rel}")
+    return fork, _git(repo, "rev-parse", "HEAD"), branch_head
+
+
+def _record(repo, fork: str, landed_before: str, branch_head: str):
+    from ddflow.api.lifecycle.merge import _record_reconciled
+
+    class It:
+        base_sha = fork
+
+    _record_reconciled(
+        repo,
+        Config.load(repo),
+        EventLog(repo),
+        It(),
+        "T1",
+        landed_before,
+        landed_before,
+        branch_head,
+    )
+    return _state(repo).items["T1"].reconciled
+
+
+def test_event_shards_and_blobs_alone_are_not_a_reconcile(repo):
+    # B111590cbc4: every parallel landing appends to its own shard and adds content-addressed
+    # blobs; the log layer is union-merged and no test covers it, so it is not owed a run.
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    log_layer = {".ddflow/events/other-agent.jsonl": "a\n", ".ddflow/blobs/ab/abcd.json": "{}\n"}
+    fork, before, head = _fork_scenario(
+        repo,
+        log_layer | {"src/mine.py": "m\n"},
+        {
+            ".ddflow/events/other-agent.jsonl": "b\n",
+            ".ddflow/blobs/ab/abcd.json": "[]\n",
+            "src/o.py": "o\n",
+        },
+    )
+    assert not _record(repo, fork, before, head)
+
+
+def test_a_reconcile_names_only_the_source_files_not_the_log_layer(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/x.py")
+    fork, before, head = _fork_scenario(
+        repo,
+        {"src/x.py": "mine\n", ".ddflow/events/other-agent.jsonl": "a\n"},
+        {
+            "src/x.py": "theirs\n",
+            ".ddflow/events/other-agent.jsonl": "b\n",
+            ".ddflow/blobs/ab/c.json": "{}\n",
+        },
+    )
+    assert _record(repo, fork, before, head)["files"] == ["src/x.py"]

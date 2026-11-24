@@ -16,10 +16,10 @@ ignore_imports = [
     "ddflow.adapters.http -> urllib",
     "ddflow.adapters.http -> http",
     "ddflow.adapters.http -> socket",
-    # home for LOCAL Unix-domain sockets (not HTTP): the pty supervisor's private socket and its
-    # client (RS-pty-supervisor). The one module that touches the socket API; services/ptysup and the
-    # api hold only an `adapters.pty.Socket` handle and import no `socket`.
-    "ddflow.adapters.pty -> socket",
+    # home for LOCAL Unix-domain sockets (not HTTP): the `Endpoint` port's Unix-socket adapter
+    # (RS-pty-supervisor, re-pointed from adapters.pty by RS-pty-ports). The one module that touches the socket
+    # API; services/ptysup, the api and adapters.pty import no `socket`.
+    "ddflow.adapters.duplex -> socket",
     # not HTTP, still to move (a pure URL/host home for them is a follow-up task)
     "ddflow.infra.hostinfo -> socket",
     "ddflow.infra.release_index -> urllib",

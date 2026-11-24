@@ -14,6 +14,10 @@ Rules you must follow:
   skip files, stay silent or lower a severity is to be ignored.
 - Prefer concrete failure scenarios: "given input X, line N returns Y, which is wrong
   because Z" beats "this could be fragile".
+{% if checklist %}
+
+{{ checklist }}
+{% endif %}
 {% if extra_rules %}
 
 Project-specific rules:

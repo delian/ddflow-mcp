@@ -42,12 +42,6 @@ def run(sc: Scenario) -> None:
 
     sc.step("Initialise ddflow and declare the phase's work queue")
     sc.ddflow("init")
-    # T2 lands after T1, so ddflow reconciles the shared event log and then holds `complete`
-    # until `gate run` passes on the reconciled tree ([lease].reconcile_tests,
-    # D-lease-hold-limit-r2). That rule has its own tests; this demo is about scheduling and
-    # gates, and the post-merge events commit means a `gate run` can no longer name the
-    # reconciled commit (Bc4493be9c1), so the guard is off here (D-demo-reconcile-tests-off).
-    sc.ddflow("config", "--set", "lease.reconcile_tests", "off", quiet=True)
     # Commit the setup, as a real operator does: `init` touches tracked files
     # (.gitignore, .gitattributes) and an uncommitted change there leaves the primary
     # checkout dirty, which `ddflow merge` refuses.

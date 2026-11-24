@@ -45,6 +45,15 @@ The contract is pinned by `tests/test_event_kind_discovery.py`: the fixture, the
 and the classification regenerate from the declarations byte-identically, and a throwaway kind in a
 temp dir is discovered without editing the former shared files.
 
+## Scheduled job records
+
+`schedule.defined`, `schedule.updated` and `schedule.removed` (owner `jobs`, `templates/events/jobs.toml`,
+fold in `core/handlers/jobs.py`) carry a job's definition. Besides the legacy fields (cadence, needs,
+scope_globs, mode, budget ...) a definition may carry `triggers`, `when`, `action`, `tz`, `on_gap`,
+`on_fold`, `misfire`, `grace_s`, `overlap`, `retry`, `timeout_s`, `expires_at`, `max_runs`, `limits`
+and `owner` (SJ-fields; [schedule-fields.md](schedule-fields.md)). `layer`, `locked`, `origin` and
+`definition_hash` are derived and never in an event: the fold copies only the declared fields.
+
 ## Lane run records
 
 `ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
