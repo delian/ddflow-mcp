@@ -19,8 +19,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..adapters import clock as CLOCK
 from ..adapters import lanes as L
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..infra import worktree as W
 from . import leases
@@ -57,7 +57,7 @@ def settle(repo: Path, log: Any, cfg: Config, *, now: float | None = None) -> li
     if not rec:
         return []
     boot_time = _num(rec.get("boot_time"))
-    at = CLOCK.DEFAULT.wall() if now is None else now
+    at = CLOCK.wall() if now is None else now
     dead = died_with_boot(REG.entries(repo), boot_time) if boot_time else []
     if str(rec["boot_id"]) not in evented_boots(log.read_all()):
         log.append(
