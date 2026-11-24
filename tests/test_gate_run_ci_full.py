@@ -38,3 +38,27 @@ def test_the_cli_takes_full_on_gate_run(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
     code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests", "--full")
     assert code == 3 and "--full" in out + err, (code, out, err)
+
+
+def test_gate_run_ci_with_full_executes_the_whole_suite_command(repo, monkeypatch):
+    """The wiring: `full=True` reaches the command `_execute` runs, `--timeout` kept."""
+    import ddflow.api.gates._run as RUNMOD
+    from ddflow.api import gates as AG
+
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "config.toml").write_text("[worktree]\nenabled = false\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
+    run_cli(repo, "claim", "T1", "--no-worktree")
+    seen: list[str] = []
+
+    def fake_execute(log, cfg, repo_, agent, it, item, gate, **run):
+        seen.append(run["gdef"].command)
+        return "passed", {"note": "fake"}, ""
+
+    monkeypatch.setattr(RUNMOD, "_execute", fake_execute)
+    out = AG.run(repo, "T1", "ci", agent="agent-a", timeout_s=120, full=True)
+    assert out.exit == O.OK, out
+    assert seen == ["ddflow ci run --full --timeout 120"], seen
+    seen.clear()
+    AG.run(repo, "T1", "ci", agent="agent-a")
+    assert seen and "--full" not in seen[0], seen
