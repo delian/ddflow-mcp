@@ -162,6 +162,15 @@ def _probe_hook(origin: Path, extra_env: dict[str, str] | None = None) -> tuple[
     )
 
 
+def test_the_hook_leaves_nothing_of_its_own_in_the_system_temp_directory(origin):
+    import tempfile
+
+    sys_tmp = Path(tempfile.gettempdir())
+    before = {p.name for p in sys_tmp.glob("ddflow-prepush*")}
+    _probe_hook(origin, {"TMPDIR": str(sys_tmp)})  # the caller's TMPDIR is the system one
+    assert {p.name for p in sys_tmp.glob("ddflow-prepush*")} == before
+
+
 def test_the_scratch_worktree_and_temp_dirs_are_under_the_project_temp_root(origin):
     tmpdir, pytest_root, cwd = _probe_hook(origin)[0]
     root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
@@ -199,7 +208,7 @@ _SYSTEM_TMP_BY_DESIGN = {"scripts/ci/compat-matrix"}
 
 
 def test_no_ci_script_or_hook_config_names_the_system_temp_directory():
-    files = [*sorted((ROOT / "scripts" / "ci").glob("*")), ROOT / ".pre-commit-config.yaml"]
+    files = [*sorted((ROOT / "scripts").rglob("*")), ROOT / ".pre-commit-config.yaml"]
     offenders = []
     for f in files:
         rel = f.relative_to(ROOT).as_posix()
