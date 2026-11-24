@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -87,13 +88,24 @@ time.sleep(300)
 """.strip()
 
 
-def test_teardown_kills_a_daemon_the_suite_spawned_under_its_scratch_home(tmp_path: Path) -> None:
+@pytest.fixture
+def short_home():
+    """A scratch ``HOME`` with a SHORT path: roborev's Unix socket lives in it, a socket path is at
+    most 107 bytes and pytest's ``tmp_path`` (inside the project's temp folder) is longer."""
+    home = Path(tempfile.mkdtemp(prefix="rb-", dir=ISO._short_parent()))
+    home.chmod(0o700)  # roborev refuses a group/world-accessible unix-socket dir
+    yield home
+    if home.exists():
+        ISO.terminate_suite_daemons(home)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_teardown_kills_a_daemon_the_suite_spawned_under_its_scratch_home(short_home: Path) -> None:
     """The teardown that deletes the scratch ``HOME`` also kills the daemon the suite spawned
     there, so none is orphaned holding its address over the deleted database (B7d61f8c094)."""
     if shutil.which("roborev") is None:
         pytest.skip("roborev is not installed")
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)  # roborev refuses a group/world-accessible unix-socket dir
+    home = short_home
     proc = _spawn(home)
     try:
         pid = _pid_under(home, time.monotonic() + 15)
@@ -110,13 +122,12 @@ def test_teardown_kills_a_daemon_the_suite_spawned_under_its_scratch_home(tmp_pa
         proc.wait()
 
 
-def test_a_daemon_does_not_outlive_a_spawner_that_dies_without_teardown(tmp_path: Path) -> None:
+def test_a_daemon_does_not_outlive_a_spawner_that_dies_without_teardown(short_home: Path) -> None:
     """A pytest worker killed between ``_spawn`` and the teardown must take the daemon with it,
     not orphan it to init holding its unix socket over a deleted database (B2d2c474d47)."""
     if shutil.which("roborev") is None:
         pytest.skip("roborev is not installed")
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)  # roborev refuses a group/world-accessible unix-socket dir
+    home = short_home
     spawner = subprocess.Popen(
         [sys.executable, "-c", _DAEMON_SPAWNER, str(Path(__file__).resolve()), str(home)],
         stdout=subprocess.DEVNULL,
