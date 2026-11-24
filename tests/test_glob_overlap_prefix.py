@@ -9,7 +9,7 @@ from fnmatch import fnmatch
 import pytest
 
 from ddflow.core import globs
-from ddflow.core.globs import _literal_prefix, overlap
+from ddflow.core.globs import _literal_prefix, _name_disjoint, overlap
 
 
 def _with_fnmatch(a: str, b: str) -> bool:
@@ -20,6 +20,10 @@ def _with_fnmatch(a: str, b: str) -> bool:
     pa, pb = _literal_prefix(a), _literal_prefix(b)
     if not pa or not pb:
         return True
+    # The one refinement of the prefix rule (Bc7c00293d8): a literal name beside a pattern
+    # that cannot match it, in the same directory, share no file.
+    if _name_disjoint(a, b) or _name_disjoint(b, a):
+        return False
     return pa.startswith(pb) or pb.startswith(pa)
 
 
