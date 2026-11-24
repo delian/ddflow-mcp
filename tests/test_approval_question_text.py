@@ -55,7 +55,19 @@ def test_the_marker_cannot_add_a_line_through_the_item_name(proj):  # noqa: F811
     assert text.count("evidence (from ddflow's state") == 1, text
 
 
-def test_an_empty_kept_part_leaves_no_stray_space_or_doubled_parens():
+def test_a_bare_comma_is_an_item_boundary_too():
+    assert EV.clip("id1,id2,id3,id4", 10)[0] == "id1,id2"
+    assert EV.clip("aaa, bbb, ccc", 9)[0] == "aaa, bbb"  # the cap lands on a comma: bbb fits
+    assert EV.clip("aaa, bbb, ccc", 8)[0] == "aaa, bbb"  # the limit falls between two items
+
+
+def test_an_empty_kept_part_renders_one_marker_and_no_stray_space(proj):  # noqa: F811
     kept, marker = EV.clip("," * 50, 40)
     assert kept == "" and marker.startswith("(+50 more characters")
-    assert not EV._flat("x " * 40, 0).startswith(" ")
+    st = _gates(proj, unit_tests=("partial", "," * 50, {}))
+    line = next(
+        ln for ln in "\n".join(EV.lines(st, _canon(), 40)).splitlines() if "unit_tests:" in ln
+    )
+    assert line.count("(+") == 2 and "  " not in line.strip(), (
+        line
+    )  # the gate's own parens + marker

@@ -37,7 +37,10 @@ def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[st
         return one, ""
     where = " ".join(CONTROL.sub(" ", where).split())[:120]
     window = one[: max(limit, 0)]
-    at = max(window.rfind(", "), window.rfind(" "))
+    if one[len(window)] in ", ":  # the limit falls exactly between two items: all of them fit
+        at = len(window)
+    else:
+        at = max(window.rfind(","), window.rfind(" "))
     kept = (window[:at] if at > 0 else window).rstrip(" ,")
     return kept, f"(+{len(one) - len(kept)} more characters; {where})"
 
