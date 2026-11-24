@@ -6437,25 +6437,45 @@
           it. 0 refuses everything that needs scratch space. Change it for the project
           (`ddflow config tmp.max_bytes 1073741824`), for this machine (add --local),
           per run (DDFLOW_TMP_MAX_BYTES), or over MCP with `ddflow_configure`.
-      tmp.cache_in_project = False   [default]
+      tmp.cache_in_project = True   [default]
           Also point the package caches (`UV_CACHE_DIR`, `XDG_CACHE_HOME`) of every
-          child at `<root>/cache`, inside the project (default false: the user's own
-          caches stay warm and a cold cache needs the network). Turn it on for a
-          sandbox that must not write outside the project. Change it for the project
-          (`ddflow config tmp.cache_in_project true`), for this machine (add --local),
-          per run (DDFLOW_TMP_CACHE_IN_PROJECT), or over MCP with `ddflow_configure`.
-      tmp.tests_in_project = False   [default]
+          child at `<root>/cache`, inside the project (default true: nothing ddflow
+          makes is outside the project). The cache is bounded by `cache_max_bytes` and
+          emptied, never refused, when it grows past it; a cold cache needs the
+          network once. Turn it off to keep using your own caches. Change it for the
+          project (`ddflow config tmp.cache_in_project false`), for this machine (add
+          --local), per run (DDFLOW_TMP_CACHE_IN_PROJECT), or over MCP with
+          `ddflow_configure`.
+      tmp.cache_max_bytes = 10737418240   [default]
+          Most bytes `<root>/cache` (the package caches `cache_in_project` moves in)
+          may hold (default 10 GiB). Past it the cache is emptied before the next ci
+          run or lane launch: it is regenerable, so it is never a reason to refuse
+          work. 0 empties it every time. Change it for the project (`ddflow config
+          tmp.cache_max_bytes 2147483648`), for this machine (add --local), per run
+          (DDFLOW_TMP_CACHE_MAX_BYTES), or over MCP with `ddflow_configure`.
+      tmp.tests_in_project = True   [default]
           Let a gate or ci TEST command (what `[gate.<id>].command` and `[ci]` run)
           make its temporary files in the lane folder too, i.e. keep pytest's
-          `tmp_path` and base temp there (default false: the test command keeps the
-          `TMPDIR` the caller had). A suite whose fixtures build projects or git
-          repositories assumes its temp directory is NOT inside a git work tree, under
-          a home directory or beside a `pyproject.toml`; the project's temp folder is
-          all three. Turn it on once the suite holds up there (ddflow's own: TMP-
-          pytest-retention); scratch trees, venvs and lane homes are in the project
-          either way. Change it for the project (`ddflow config tmp.tests_in_project
-          true`), for this machine (add --local), per run
-          (DDFLOW_TMP_TESTS_IN_PROJECT), or over MCP with `ddflow_configure`.
+          `tmp_path` and base temp there (default true: nothing ddflow runs writes
+          outside the project). False keeps the `TMPDIR` the caller had for the test
+          command. A run's directory is bounded: a green run's is removed at once, a
+          red run's is kept by `pytest_keep` and `keep_failed_hours`. Change it for
+          the project (`ddflow config tmp.tests_in_project false`), for this machine
+          (add --local), per run (DDFLOW_TMP_TESTS_IN_PROJECT), or over MCP with
+          `ddflow_configure`.
+      tmp.pytest_keep = 1   [default]
+          How many pytest run directories stay in the lane folder after a run ends,
+          newest first (default 1). A GREEN run's own directory is always removed at
+          once; the slots are for red or interrupted runs, so the last failure can be
+          looked at. 0 removes a red run's directory at once too. Change it for the
+          project (`ddflow config tmp.pytest_keep 3`), for this machine (add --local),
+          per run (DDFLOW_TMP_PYTEST_KEEP), or over MCP with `ddflow_configure`.
+      tmp.keep_failed_hours = 24   [default]
+          Hours a red pytest run's directory is kept (default 24), within the
+          `pytest_keep` slots: an older one goes when the next run ends. 0 keeps none.
+          Change it for the project (`ddflow config tmp.keep_failed_hours 72`), for
+          this machine (add --local), per run (DDFLOW_TMP_KEEP_FAILED_HOURS), or over
+          MCP with `ddflow_configure`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as
