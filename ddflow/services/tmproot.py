@@ -141,6 +141,13 @@ def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
         yield path
         return
     shared = shared_root(repo, cfg)
+    try:  # made now, not at first use: the folder is exported to every child (PYTEST_DEBUG_TEMPROOT
+        make_private(path)  # is a root pytest makes `pytest-of-<user>` in WITHOUT parents)
+    except OSError as e:
+        raise TmpError(
+            f"cannot make the temp folder {path}: {e.strerror or e}; set [tmp].root to a "
+            "folder that can be made (`ddflow config tmp.root <folder>`) or [tmp].allow_system"
+        ) from e
     _OPEN.append((path, int(cfg.tmp.max_bytes)))
     try:
         with fsio.temp_scope(
