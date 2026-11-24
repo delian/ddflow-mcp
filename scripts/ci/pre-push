@@ -48,6 +48,35 @@ if ! command -v pre-commit >/dev/null 2>&1; then
     exit 1
 fi
 
+# WHERE the scratch worktree and the checks' temp data live: ddflow's project temp root, never the system
+# temp directory (decision D-project-local-tmp-2026-11-23): `[tmp].root` (relative to the project) when set,
+# else <project>/.ddflow/local/tmp; the system temp only when the operator opted in (`[tmp].allow_system`).
+# The hook's own lane folder is `prepush`: a scratch worktree named ddflow-prepush.* directly below
+# <root>/<lane>/ is what ddflow's foreign-launch guard knows as its own scratch tree, and the root is
+# git-ignored, so the pushing checkout never shows it.
+root="$primary/.ddflow/local/tmp"
+system_ok=no
+if command -v ddflow >/dev/null 2>&1; then
+    cfg=$(cd "$primary" && ddflow config --filter tmp. </dev/null 2>/dev/null || true)
+    r=$(printf '%s\n' "$cfg" | awk '/^tmp\.root / {print $3}' | tr -d "'\"" | head -n1 || true)
+    a=$(printf '%s\n' "$cfg" | awk '/^tmp\.allow_system / {print $3}' | head -n1 || true)
+    if [ -n "$r" ]; then
+        case "$r" in /*) root=$r ;; *) root="$primary/$r" ;; esac
+    elif [ "$a" = "True" ]; then
+        system_ok=yes
+    fi
+fi
+if [ "$system_ok" = yes ]; then
+    scratch=$(mktemp -d)  # the operator's opt-in: whatever TMPDIR says
+else
+    scratch="$root/prepush"
+    mkdir -p "$scratch"
+    chmod 700 "$root" "$scratch" 2>/dev/null || true
+    [ -e "$root/.gitignore" ] || printf '*\n' > "$root/.gitignore"  # an explicit root inside the project is never committed
+fi
+# the checks' own temp data (pytest's basetemp included) goes the same way
+export TMPDIR="$scratch" PYTEST_DEBUG_TEMPROOT="$scratch"
+
 tree=""
 cleanup() { [ -n "$tree" ] && git worktree remove --force "$tree" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -75,10 +104,10 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
         fi
     fi
 
-    tree=$(mktemp -d "${TMPDIR:-/tmp}/ddflow-prepush.XXXXXX")
+    tree=$(mktemp -d "$scratch/ddflow-prepush.XXXXXX")
     git worktree add --quiet --detach "$tree" "$local_sha" </dev/null
     echo "pre-push: checking $local_ref at ${local_sha:0:12} in a scratch worktree"
-    report=$(mktemp "${TMPDIR:-/tmp}/ddflow-prepush-report.XXXXXX")
+    report=$(mktemp "$scratch/ddflow-prepush-report.XXXXXX")
     result=passed
     set +e
     (cd "$tree" && pre-commit run --hook-stage pre-push "${range[@]}" </dev/null 2>&1) | tee "$report"
