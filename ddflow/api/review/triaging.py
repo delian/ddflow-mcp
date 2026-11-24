@@ -97,6 +97,25 @@ def _bare_problem(roots: list[Path], name: str) -> str:
     )
 
 
+_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+_CHECKABLE_WORDS = 3  # a described run ("ran pytest -k expr, it passes") is a command's account
+
+
+def _checkable(probe: str) -> bool:
+    """Can a confirmation's probe be looked at later: it names a test, a file path or a commit
+    sha, or says what was run in at least a few words (B9ce0128a19: ``x`` confirmed four
+    findings)."""
+    text = probe.strip()
+    return bool(
+        _NODE.search(text)
+        or _BARE_TEST.search(text)
+        or _PY_PATH.search(text)
+        or _SHA.search(text)
+        or "/" in text
+        or len(text.split()) >= _CHECKABLE_WORDS
+    )
+
+
 def _probe_refusal(repo: Path, it, probe: str) -> str:
     """`probe_problem` over the item's worktree and the repo, as a refusal sentence or ""."""
     roots = [r for r in (W.load_path(repo, it.worktree) if it.worktree else None, repo) if r]
@@ -157,6 +176,11 @@ def triage(
         )
     if problem := _probe_refusal(repo, it, probe):
         return bad(problem)
+    if verdict == "confirmed" and not _checkable(probe):
+        return bad(
+            "--confirmed needs a probe that can be checked: a test (tests/test_x.py::test_y), "
+            "a file path, a commit sha or the command that was run -- not a bare word"
+        )
     if not gate:
         withf = sorted(g for g, r in it.gates.items() if (r.evidence or {}).get("chunk_findings"))
         if len(withf) > 1:
@@ -184,6 +208,25 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
+    prior = it.triage.get(gate, {}).get(f["digest"])
+    if prior and prior.get("verdict") in ("refuted", "confirmed"):
+        if prior["verdict"] == verdict and prior.get("probe") == probe.strip():
+            return O.ok(
+                "review.triage",
+                id=item,
+                gate=gate,
+                finding=finding,
+                verdict=verdict,
+                counts=GD.triage_counts(it, gate) or {},
+                mirrored=[],
+                text=f"{item}.{gate} finding #{finding} is already {verdict} with this probe",
+                passed_on_refutation=False,
+            )
+        return bad(
+            f"{item}.{gate} finding #{finding} is already {prior['verdict']} (by "
+            f"{prior.get('by', '?')}, probe: {prior.get('probe', '')}); a settled verdict is not "
+            f"rewritten. A changed finding is judged afresh by `ddflow review {item} --gate {gate}`."
+        )
     log.append(
         "review.triaged",
         item,
