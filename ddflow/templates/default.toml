@@ -838,6 +838,7 @@ manifest_lint = "block"
 [restart]
 window_s = 3600
 lanes_max = 10
+settle_lanes = true
 
 [resultcache]
 enabled = true
