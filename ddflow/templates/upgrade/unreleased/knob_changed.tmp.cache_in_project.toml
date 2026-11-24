@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_changed"
+key = "tmp.cache_in_project"
+old = "false"
+new = "true"
+why = "Nothing ddflow makes should be outside the project: UV_CACHE_DIR and XDG_CACHE_HOME of every child now point at <root>/cache, bounded by tmp.cache_max_bytes."
+effect = "The package caches ddflow's children use move into .ddflow/local/tmp/cache (one cold start needs the network); set tmp.cache_in_project = false to keep using your own."

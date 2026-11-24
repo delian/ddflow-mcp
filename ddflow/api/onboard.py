@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core import outcome as O
 from ..services import adopt as AD
@@ -266,10 +267,20 @@ def _not_a_repository(repo: Path) -> bool:
     open (dubious ownership, a permissions error) HAS a ``.git``, so it is not told to
     `git init`: the stage runs and reports what its probes find."""
     here = repo.resolve()
+    # git does not look in or above a GIT_CEILING_DIRECTORIES entry; neither does this (the
+    # project's temp folder is one, so a fixture below it is not "in" the project's repository)
+    ceilings = {
+        str(Path(c).resolve()) for c in (ENV.get("GIT_CEILING_DIRECTORIES") or "").split(":") if c
+    }
+    seen = []
+    for d in (here, *here.parents):
+        if str(d) in ceilings:
+            break
+        seen.append(d)
     return not any(
         (d / ".git").exists()
         or ((d / "HEAD").is_file() and (d / "objects").is_dir() and (d / "refs").is_dir())
-        for d in (here, *here.parents)
+        for d in seen
     )
 
 

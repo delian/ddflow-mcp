@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.pytest_keep"
+new = '1'
+why = "How many pytest run directories stay in the lane folder after a run ends (a green run's is removed at once; the slots are for red runs)."
+impact = "additive"
