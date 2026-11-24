@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.cache_max_bytes"
+new = '10737418240'
+why = "Most bytes the package caches in the project's temp root may hold; past it they are emptied before the next ci run or lane launch."
+impact = "additive"

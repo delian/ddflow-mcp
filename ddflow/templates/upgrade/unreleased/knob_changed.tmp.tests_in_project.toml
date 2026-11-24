@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_changed"
+key = "tmp.tests_in_project"
+old = "false"
+new = "true"
+why = "ddflow's own suite now holds up with pytest's temp folder inside the project, and a run's directory is bounded (green removed at once, red kept by pytest_keep and keep_failed_hours)."
+effect = "A gate or ci test command now makes its temporary files (pytest's tmp_path) in the lane folder under .ddflow/local/tmp instead of the system temp; set tmp.tests_in_project = false to keep the old place."

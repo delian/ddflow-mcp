@@ -6498,25 +6498,45 @@
           it. 0 refuses everything that needs scratch space. Change it for the project
           (`ddflow config tmp.max_bytes 1073741824`), for this machine (add --local),
           per run (DDFLOW_TMP_MAX_BYTES), or over MCP with `ddflow_configure`.
-      tmp.cache_in_project = False   [default]
+      tmp.cache_in_project = True   [default]
           Also point the package caches (`UV_CACHE_DIR`, `XDG_CACHE_HOME`) of every
-          child at `<root>/cache`, inside the project (default false: the user's own
-          caches stay warm and a cold cache needs the network). Turn it on for a
-          sandbox that must not write outside the project. Change it for the project
-          (`ddflow config tmp.cache_in_project true`), for this machine (add --local),
-          per run (DDFLOW_TMP_CACHE_IN_PROJECT), or over MCP with `ddflow_configure`.
-      tmp.tests_in_project = False   [default]
+          child at `<root>/cache`, inside the project (default true: nothing ddflow
+          makes is outside the project). The cache is bounded by `cache_max_bytes` and
+          emptied, never refused, when it grows past it; a cold cache needs the
+          network once. Turn it off to keep using your own caches. Change it for the
+          project (`ddflow config tmp.cache_in_project false`), for this machine (add
+          --local), per run (DDFLOW_TMP_CACHE_IN_PROJECT), or over MCP with
+          `ddflow_configure`.
+      tmp.cache_max_bytes = 10737418240   [default]
+          Most bytes `<root>/cache` (the package caches `cache_in_project` moves in)
+          may hold (default 10 GiB). Past it the cache is emptied before the next ci
+          run or lane launch: it is regenerable, so it is never a reason to refuse
+          work. 0 empties it every time. Change it for the project (`ddflow config
+          tmp.cache_max_bytes 2147483648`), for this machine (add --local), per run
+          (DDFLOW_TMP_CACHE_MAX_BYTES), or over MCP with `ddflow_configure`.
+      tmp.tests_in_project = True   [default]
           Let a gate or ci TEST command (what `[gate.<id>].command` and `[ci]` run)
           make its temporary files in the lane folder too, i.e. keep pytest's
-          `tmp_path` and base temp there (default false: the test command keeps the
-          `TMPDIR` the caller had). A suite whose fixtures build projects or git
-          repositories assumes its temp directory is NOT inside a git work tree, under
-          a home directory or beside a `pyproject.toml`; the project's temp folder is
-          all three. Turn it on once the suite holds up there (ddflow's own: TMP-
-          pytest-retention); scratch trees, venvs and lane homes are in the project
-          either way. Change it for the project (`ddflow config tmp.tests_in_project
-          true`), for this machine (add --local), per run
-          (DDFLOW_TMP_TESTS_IN_PROJECT), or over MCP with `ddflow_configure`.
+          `tmp_path` and base temp there (default true: nothing ddflow runs writes
+          outside the project). False keeps the `TMPDIR` the caller had for the test
+          command. A run's directory is bounded: a green run's is removed at once, a
+          red run's is kept by `pytest_keep` and `keep_failed_hours`. Change it for
+          the project (`ddflow config tmp.tests_in_project false`), for this machine
+          (add --local), per run (DDFLOW_TMP_TESTS_IN_PROJECT), or over MCP with
+          `ddflow_configure`.
+      tmp.pytest_keep = 1   [default]
+          How many pytest run directories stay in the lane folder after a run ends,
+          newest first (default 1). A GREEN run's own directory is always removed at
+          once; the slots are for red or interrupted runs, so the last failure can be
+          looked at. 0 removes a red run's directory at once too. Change it for the
+          project (`ddflow config tmp.pytest_keep 3`), for this machine (add --local),
+          per run (DDFLOW_TMP_PYTEST_KEEP), or over MCP with `ddflow_configure`.
+      tmp.keep_failed_hours = 24   [default]
+          Hours a red pytest run's directory is kept (default 24), within the
+          `pytest_keep` slots: an older one goes when the next run ends. 0 keeps none.
+          Change it for the project (`ddflow config tmp.keep_failed_hours 72`), for
+          this machine (add --local), per run (DDFLOW_TMP_KEEP_FAILED_HOURS), or over
+          MCP with `ddflow_configure`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as
@@ -6794,6 +6814,33 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      watch.allowed_hosts = []   [default]
+          Host names an `http` watch may fetch from (exact names, e.g. `pypi.org`,
+          `api.github.com`). Empty (the default): no http watch reads anything and
+          each reports `unavailable`. Operator-only: a committed project file cannot
+          widen it, so a cloned project cannot make ddflow call out.
+      watch.allowed_commands = []   [default]
+          Program names a `command` watch may run (bare names found on PATH, e.g.
+          `git`, `npm`; run as an argv, never through a shell). Empty (the default):
+          no command watch runs and each reports `unavailable`. Operator-only, like
+          `allowed_hosts`.
+      watch.timeout_s = 10   [default]
+          Seconds one watch source may take (an http request, a command) before it is
+          `unavailable`. An integer from 1 to 120.
+      watch.max_bytes = 200000   [default]
+          The most bytes read from one source (an http body, command output, a file);
+          a source that is larger is read up to this and the cut is said. An integer
+          from 1024 to 5000000.
+      watch.max_value_chars = 512   [default]
+          The longest value a watch records and shows in a proposal (a longer one is
+          cut, with its digest kept for comparison). An integer from 16 to 4096.
+      watch.max_per_tick = 10   [default]
+          How many due watches one schedule tick may read; the rest wait for the next
+          tick. An integer from 0 to 200; 0 stops every watch without disabling any.
+      watch.min_interval_s = 3600   [default]
+          The shortest time between two reads of one watch, whatever its own
+          `interval_s` says (a floor against hammering a source). An integer from 60
+          to 2592000.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current

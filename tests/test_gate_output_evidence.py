@@ -91,7 +91,9 @@ def test_gate_record_keeps_the_output_file_it_digests(repo, tmp_path, monkeypatc
     )  # fmt: skip
     assert code == OK, out + err
     ev = _evidence(repo)
-    assert ev["output_file"] == str(out_file)
+    # recorded as written, unless the log redacts it (a path under a home directory is)
+    home = str(out_file).startswith(("/home/", "/Users/"))
+    assert ev["output_file"] == ("[REDACTED:path]" if home else str(out_file))
     assert any("2 failed" in line for line in ev["summary"]), ev
 
 

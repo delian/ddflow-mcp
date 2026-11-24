@@ -25,6 +25,7 @@ from . import inbox as IB
 from . import jobs as J
 from . import mergequeue as MQ
 from .completion import changed_paths
+from .redact_report import redactor
 
 EVENT = "lane.released_for_gate"
 
@@ -161,10 +162,15 @@ def integrator_command(repo: Path) -> str:
 
 def live_jobs(repo: Path, st) -> list:
     """The integrator jobs still running on this machine. Recognised by the END of the
-    command: the log stores the interpreter's path redacted, never the arguments."""
+    command: the log stores the interpreter's path redacted, never the arguments, and the
+    repository's own path too when it is under a home directory (a project there is the usual
+    case): the tail is compared as written AND as the log writes it."""
     tail = shlex.join(shlex.split(integrator_command(repo))[3:])
+    logged = redactor("log").text(tail).text
     return [
-        j for j in st.jobs.values() if j.command.endswith(tail) and J.status(j).state == "running"
+        j
+        for j in st.jobs.values()
+        if j.command.endswith((tail, logged)) and J.status(j).state == "running"
     ]
 
 

@@ -1,0 +1,28 @@
+# Stream rules for `hermes chat --oneshot -Q --format stream-json` and `hermes -z` (Hermes Agent v0.23.3).
+# Shipped with the package; a project's own `<[lanes].stream_rules_dir>/hermes.toml` replaces this file.
+#
+# VERIFIED (probe 2026-11-24, v0.23.3, tests/fixtures/harness/hermes/probes/p01-oneshot-nokey.json): the
+# failure path (no provider configured) prints a `system`/`init` line, then a `result` line with
+# `exit_code`, `text`, `tokens`, `duration_ms` and an `error`; the process exits 1.
+#
+# UNVERIFIED (needed a model call, 2026-11-24, v0.23.3): tool-call events, usage events and the final
+# message of a SUCCESSFUL turn. No rule below invents them: a line this file does not match is skipped,
+# never fatal. The `settled` rule reads the verified `result` line shape and applies to a result with no
+# `error`; that such a line is the success shape is unverified. Add the tool/usage rules from a probe.
+
+[[rule]]
+emit = "started"
+when = { path = "type", equals = "system" }
+fields = { session = "session_id", model = "model" }
+
+# a result line that carries an error: the verified failure shape
+[[rule]]
+emit = "error"
+when = { path = "error", exists = true }
+fields = { message = "error", exit_code = "exit_code" }
+
+# a result line without one: the turn's end (shape unverified for a successful turn)
+[[rule]]
+emit = "settled"
+when = { path = "type", equals = "result" }
+fields = { text = "text", tokens = "tokens.total", exit_code = "exit_code" }

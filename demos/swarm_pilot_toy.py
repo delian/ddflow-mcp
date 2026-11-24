@@ -40,7 +40,9 @@ VERBS = frozenset(
 #: The git verbs the harness uses: `config` is not one, so nothing can repoint the repository.
 GIT_VERBS = frozenset({"add", "commit", "remote", "rev-parse"})
 COMMITTER = ("swarm pilot sandbox", "toy@sandbox.invalid")
-PASSED_ENV = ("LANG", "LC_ALL")
+#: GIT_CEILING_DIRECTORIES is no redirect: it only stops git looking above a directory, which is how a
+#: sandbox inside the project's temp folder is "outside any other work tree" (TMP-pytest-retention).
+PASSED_ENV = ("LANG", "LC_ALL", "GIT_CEILING_DIRECTORIES")
 
 
 class Refused(Exception):

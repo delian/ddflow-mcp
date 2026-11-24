@@ -130,6 +130,7 @@ from .handlers.suggestions import SUGGESTION_HANDLERS
 from .handlers.tokens import TOKEN_HANDLERS
 from .handlers.waiting import WAITING_HANDLERS
 from .handlers.wake import WAKE_HANDLERS
+from .handlers.watch_events import WATCH_HANDLERS
 from .records import (
     ABANDONED,
     BLOCKED,
@@ -245,6 +246,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **PAUSE_HANDLERS,
     # first writer: services/schedule_tick.py (the lazy tick claims, then runs, a due job)
     **SCHEDULE_FIRE_HANDLERS,
+    # first writer: services/watch (the schedule tick's `watch` stage)
+    **WATCH_HANDLERS,
     # first writer: services/parking.py (a lease that ends with work attached, `lanes park`)
     **PARKING_HANDLERS,
     **WAKE_HANDLERS,

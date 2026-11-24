@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 from collections import namedtuple
+from pathlib import Path
 
 import pytest
 
@@ -299,7 +300,7 @@ def test_a_mapped_host_sample_reaches_the_controller():
 
 def test_zero_disk_total_is_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(total=0, used=0, free=0))
-    src = S.HostSignals(root=tmp_path)
+    src = S.HostSignals(root=Path("/"))  # a short path: the reason is cut, and tmp_path is long
     out = src.sample()
     assert out["disk_free_bytes"] is None and out["disk_free_frac"] is None
     assert "total of 0" in src.reasons["disk_free_frac"]
