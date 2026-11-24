@@ -56,8 +56,6 @@ def _absorb(ev: Event, rec, open_attempt: dict[str, Attempt]) -> None:
             att.ended_at = att.ended_at or _epoch(ev.ts)
             att.ended_by = "released" if kind.endswith("released") else "expired"
         rec(subj).last_touched = ev.ts
-    elif kind == "lane.ended":
-        _mark_transient(ev, rec, open_attempt)
     elif kind == "gate.started":
         rec(subj).open_gate_round(str(d.get("gate") or "?"))
     elif kind.startswith("gate.") and kind.split(".", 1)[1] in GATE_OUTCOMES:
@@ -149,6 +147,8 @@ def _work(events: list[Event], state: State) -> dict[str, ItemWork]:
 
     for ev in events:
         _absorb(ev, rec, open_attempt)
+        if ev.kind == "lane.ended":
+            _mark_transient(ev, rec, open_attempt)
 
     for item_id, r in out.items():
         it = state.items.get(item_id)

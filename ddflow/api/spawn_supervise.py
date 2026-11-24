@@ -117,6 +117,19 @@ def _wait_exit(driver: Any, handle: Any, grace_s: float) -> Any:
     return driver.status(handle)
 
 
+def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> None:
+    """A transient end (exit 75, a recorded restart) is not a failure: the claim is given back, so
+    the item is ready again and the next lane does not wait for the lease to run out."""
+    if (data or {}).get("class") != EN.TRANSIENT:
+        return
+    release(
+        repo,
+        e.item,
+        note=f"spawn {lane} ended transient (exit {data.get('exit_code')})",
+        agent=e.holder or lane,
+    )
+
+
 def supervise(repo: Path, lane: str) -> int:
     repo = Path(repo)
     e = REG.read(repo, lane)
@@ -203,13 +216,7 @@ def supervise(repo: Path, lane: str) -> int:
         events=tee.seen,
         signals=tuple(dict.fromkeys(signals)),
     )
-    if (data or {}).get("class") == EN.TRANSIENT:
-        # a transient end (exit 75, a recorded restart) is not a failure: the claim is given back,
-        # so the item is ready again and the next lane does not wait for the lease to run out
-        release(
-            repo, e.item, note=f"spawn {lane} ended transient (exit {data.get('exit_code')})",
-            agent=e.holder or lane,
-        )  # fmt: skip
+    _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
     ext = PR.resolve(t.harness, repo)
     if not isinstance(ext, Result):

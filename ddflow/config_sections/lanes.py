@@ -17,6 +17,15 @@ def _whole(v: object) -> str:
     return "" if ok else "a whole number of zero or more"
 
 
+#: The largest value a process exit code can have.
+MAX_EXIT_CODE = 255
+
+
+def _exit_code(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_EXIT_CODE
+    return "" if ok else f"must be a whole number from 0 to {MAX_EXIT_CODE}"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -77,11 +86,7 @@ class LanesConfig:
     transient_exit_code: int = knob(
         75,
         doc="An exit code that ends a lane as `transient` (`lane.ended` class `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention Hermes uses for 'requeue me, this was not a failure'. A transient end releases the lane's lease so the item is ready again, and the claim does not count toward the `[loops].max_claims_per_item` thrashing threshold (a loop of them is still bounded by `[loops].max_transient_per_item`). A descriptor can name more codes with `transient` in its `[headless].exit_codes`. 0 turns the code off; an exit of 0 is never transient.",
-        check=lambda v: (
-            ""
-            if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255
-            else "must be a whole number from 0 to 255"
-        ),
+        check=_exit_code,
     )
     end_model_patterns: list[str] = knob(
         factory=lambda: [
