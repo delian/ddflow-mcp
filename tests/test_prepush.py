@@ -13,6 +13,7 @@ the push starts from, which is exactly what a concurrent writer looks like to pr
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -122,3 +123,133 @@ def test_a_failing_check_refuses_the_push_and_still_cleans_up(origin):
     assert r.returncode == 1, f"{r.stdout}\n{r.stderr}"
     assert "Failed" in r.stdout
     assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+
+
+# -- B e9782f0bfc: the hook's scratch space is ddflow's project temp root, not /tmp ---------------
+
+_PROBE = """\
+default_stages: [pre-push, manual]
+repos:
+  - repo: local
+    hooks:
+      - id: where-am-i
+        name: record where the hook runs and where its temp data goes
+        entry: sh -c 'printf "%s\\n%s\\n%s\\n" "$TMPDIR" "$PYTEST_DEBUG_TEMPROOT" "$PWD" > "$SEEN"'
+        language: system
+        always_run: true
+        pass_filenames: false
+"""
+
+
+def _probe_hook(origin: Path, extra_env: dict[str, str] | None = None) -> tuple[list[str], str]:
+    (origin / ".pre-commit-config.yaml").write_text(_PROBE)
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "probe")
+    seen = origin.parent / "seen.txt"
+    env = {**_env(origin), "SEEN": str(seen), **(extra_env or {})}
+    r = subprocess.run(
+        ["bash", str(HOOK), "origin", "https://example.invalid/repo.git"],
+        cwd=origin,
+        input=_push_line(origin),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+    return seen.read_text().splitlines(), _git(
+        origin, "status", "--porcelain", "--untracked-files=all"
+    )
+
+
+def test_the_hook_leaves_nothing_of_its_own_in_the_system_temp_directory(origin):
+    import tempfile
+
+    sys_tmp = Path(tempfile.gettempdir())
+    before = {p.name for p in sys_tmp.glob("ddflow-prepush*")}
+    _probe_hook(origin, {"TMPDIR": str(sys_tmp)})  # the caller's TMPDIR is the system one
+    assert {p.name for p in sys_tmp.glob("ddflow-prepush*")} == before
+
+
+def test_the_scratch_worktree_and_temp_dirs_are_under_the_project_temp_root(origin):
+    tmpdir, pytest_root, cwd = _probe_hook(origin)[0]
+    root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
+    assert Path(tmpdir).resolve() == root and Path(pytest_root).resolve() == root
+    assert Path(cwd).resolve().parent == root and Path(cwd).name.startswith("ddflow-prepush.")
+    # and its place and name are what ddflow's foreign-launch guard knows as its own scratch tree
+    from ddflow.services import install_info as II
+
+    assert II._in_project_tmp(Path(cwd).resolve()) and Path(cwd).name.startswith(
+        II.SCRATCH_PREFIXES
+    )
+
+
+def test_the_scratch_area_never_shows_in_the_checkout_and_is_private(origin):
+    (_lines, status) = _probe_hook(origin)
+    # the pushing checkout does not see the scratch area (ddflow's own shard writes are not ours)
+    assert ".ddflow/local/tmp" not in status and "prepush" not in status
+    area = origin / ".ddflow" / "local" / "tmp" / "prepush"
+    assert area.is_dir() and (area.stat().st_mode & 0o077) == 0
+    assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+
+
+def test_an_explicit_tmp_root_in_the_config_is_honoured(origin):
+    (origin / ".ddflow").mkdir()
+    (origin / ".ddflow" / "config.toml").write_text('[tmp]\nroot = "scratch-here"\n')
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "config")
+    tmpdir = _probe_hook(origin)[0][0]
+    assert Path(tmpdir).resolve() == (origin / "scratch-here" / "prepush").resolve()
+
+
+# the one fixed system path in scripts/ci is the compatibility matrix's NEUTRAL build directory,
+# fixed on purpose so a committed fixture names neither the machine nor the person (its docstring)
+_SYSTEM_TMP_BY_DESIGN = {"scripts/ci/compat-matrix"}
+
+
+def test_no_ci_script_or_hook_config_names_the_system_temp_directory():
+    files = [*sorted((ROOT / "scripts").rglob("*")), ROOT / ".pre-commit-config.yaml"]
+    offenders = []
+    for f in files:
+        rel = f.relative_to(ROOT).as_posix()
+        if rel in _SYSTEM_TMP_BY_DESIGN or not f.is_file() or "__pycache__" in f.parts:
+            continue
+        for n, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if re.search(r"(?<![\w.])/tmp(?!\w)", code):
+                offenders.append(f"{rel}:{n}: {line.strip()}")
+    assert not offenders, (
+        "temp data goes under the project temp root (D-project-local-tmp-2026-11-23):\n"
+        + "\n".join(offenders)
+    )
+
+
+def test_a_real_pytest_run_in_the_hook_puts_its_basetemp_under_the_project_temp_root(origin):
+    """The failure that was reported: pytest's basetemp was /tmp/pytest-of-<user>/pytest-N. Here the hook
+    runs a real pytest whose test records its tmp_path."""
+    import sys
+
+    (origin / "test_probe.py").write_text(
+        "import os\n\ndef test_where(tmp_path):\n    open(os.environ['SEEN'], 'w').write(str(tmp_path))\n"
+    )
+    (origin / ".pre-commit-config.yaml").write_text(
+        "default_stages: [pre-push, manual]\nrepos:\n  - repo: local\n    hooks:\n"
+        "      - id: pytest-probe\n        name: pytest records its basetemp\n"
+        f"        entry: {sys.executable} -m pytest -q -p no:cacheprovider test_probe.py\n"
+        "        language: system\n        always_run: true\n        pass_filenames: false\n"
+    )
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "pytest probe")
+    seen = origin.parent / "seen.txt"
+    r = subprocess.run(
+        ["bash", str(HOOK), "origin", "https://example.invalid/repo.git"],
+        cwd=origin,
+        input=_push_line(origin),
+        env={**_env(origin), "SEEN": str(seen), "PYTEST_ADDOPTS": ""},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+    root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
+    assert Path(seen.read_text()).resolve().is_relative_to(root)
