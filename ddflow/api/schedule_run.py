@@ -15,19 +15,10 @@ from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
-from ..core.model import Schedule
 from ..services import jobdue as JD
 from ..services import schedule as SV
 from ..services import schedule_spec as SP
 from ._base import _load
-
-ONE_SHOT_FORMS = ("at", "in")
-
-
-def is_one_shot(job: Schedule) -> bool:
-    """Time triggers `at` / `in` only, and no cadence: a job that fires once."""
-    forms = [form for form, _text in SP.triggers_of(job)]
-    return bool(forms) and not job.cadence and all(f in ONE_SHOT_FORMS for f in forms)
 
 
 def record_run(repo: Path, jid: str, *, note: str = "", agent: str = "") -> O.Outcome | None:
@@ -41,8 +32,5 @@ def record_run(repo: Path, jid: str, *, note: str = "", agent: str = "") -> O.Ou
     verdict = next((v for v in JD.evaluate(cfg, st, defs, CLOCK.wall()) if v.job == jid), None)
     key = verdict.run_key if verdict is not None and verdict.due else ""
     log.append("cadence.ran", jid, {"result": "", "evidence": {"note": note, "key": key}})
-    disabled = False
-    if is_one_shot(d.job) and d.source == SV.SOURCE_LOG and d.job.enabled:
-        log.append("schedule.updated", jid, {"enabled": False})
-        disabled = True
+    disabled = SP.switch_off_if_one_shot(log, d)
     return O.ok("cadence.ran", cadence=jid, run_key=key, disabled=disabled, due=[])

@@ -20,10 +20,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..adapters.env import DEFAULT as ENV
 from ..core import schedule_spec as SS
 from ..core.model import Schedule
+from . import schedule as SV
 
 LOCALTIME = Path("/etc/localtime")
 #: How many fire times a write echoes (D-schedule-semantics-2026-11-23: the next five).
 ECHO_COUNT = 5
+ONE_SHOT_FORMS = ("at", "in")
 
 
 @lru_cache(maxsize=64)
@@ -85,6 +87,24 @@ def triggers_of(job: Schedule) -> tuple[tuple[str, str], ...]:
             if form:
                 out.append((form, str(t[form])))
     return tuple(out)
+
+
+def is_one_shot(job: Schedule) -> bool:
+    """Time triggers `at` / `in` only, and no cadence: a job that fires once."""
+    forms = [form for form, _text in triggers_of(job)]
+    return bool(forms) and not job.cadence and all(f in ONE_SHOT_FORMS for f in forms)
+
+
+def switch_off_if_one_shot(log: Any, defined: Any) -> bool:
+    """After a one-shot's run is recorded (by `cadence --ran` or by the tick): `enabled = false`, its
+    runs kept. Only a job DEFINED IN THE LOG is rewritten: an update event on a file or `[cadence]`
+    job would replace its whole definition, and the evaluator calls a one-shot that ran `done` anyway.
+    Returns whether it switched the job off."""
+    job = defined.job
+    if not (is_one_shot(job) and defined.source == SV.SOURCE_LOG and job.enabled):
+        return False
+    log.append("schedule.updated", job.id, {"enabled": False})
+    return True
 
 
 def preview_job(job: Schedule, now: float, count: int = ECHO_COUNT) -> dict[str, Any]:
