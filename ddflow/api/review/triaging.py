@@ -116,14 +116,8 @@ def _checkable(probe: str) -> bool:
     )
 
 
-def _probe_refusal(repo: Path, it, probe: str, verdict: str = "") -> str:
-    """`probe_problem` over the item's worktree and the repo, as a refusal sentence or "";
-    a confirmation's probe must also be checkable (`_checkable`)."""
-    if verdict == "confirmed" and not _checkable(probe):
-        return (
-            "--confirmed needs a probe that can be checked: a test (tests/test_x.py::test_y), "
-            "a file path, a commit sha or the command that was run -- not a bare word"
-        )
+def _probe_refusal(repo: Path, it, probe: str) -> str:
+    """`probe_problem` over the item's worktree and the repo, as a refusal sentence or ""."""
     roots = [r for r in (W.load_path(repo, it.worktree) if it.worktree else None, repo) if r]
     problem = probe_problem(roots, probe)
     return (
@@ -151,29 +145,32 @@ def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
     return withf[0], ""
 
 
-def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
-    """None when the finding is unsettled; otherwise the answer to a second triage of it: the
-    same verdict and probe again is harmless, anything else is refused with the first verdict and
-    its probe in view (B9ce0128a19: a probe ``x`` rewrote four refuted findings as confirmed)."""
-    prior = it.triage.get(gate, {}).get(digest)
+def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> str:
+    """One line naming the settled verdict a re-triage replaced, so it is never silent."""
     if not prior or prior.get("verdict") not in ("refuted", "confirmed"):
+        return ""
+    if prior["verdict"] == verdict and prior.get("probe") == probe.strip():
+        return ""
+    return (
+        f"\nreplaces the earlier verdict {prior['verdict']} by {prior.get('by', '?')} "
+        f"(probe: {prior.get('probe', '')}); the log keeps both"
+    )
+
+
+def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
+    """A refusal when this triage would flip a finding settled as REFUTED to confirmed on a
+    probe that cannot be checked, else None (B9ce0128a19: a probe ``x`` rewrote four refuted
+    findings as confirmed and the gate counters went from 4/4 to 0/8). A re-triage with
+    evidence stays allowed -- `review.triaged` keeps both, and the text names what it replaced."""
+    prior = it.triage.get(gate, {}).get(digest)
+    if not prior or prior.get("verdict") != "refuted" or verdict != "confirmed":
         return None
-    if prior["verdict"] == verdict and prior.get("probe") == probe:
-        return O.ok(
-            "review.triage",
-            id=item,
-            gate=gate,
-            finding=finding,
-            verdict=verdict,
-            counts=GD.triage_counts(it, gate) or {},
-            mirrored=[],
-            text=f"{item}.{gate} finding #{finding} is already {verdict} with this probe",
-            passed_on_refutation=False,
-        )
+    if _checkable(probe):
+        return None
     return bad(
-        f"{item}.{gate} finding #{finding} is already {prior['verdict']} (by "
-        f"{prior.get('by', '?')}, probe: {prior.get('probe', '')}); a settled verdict is not "
-        f"rewritten. A changed finding is judged afresh by `ddflow review {item} --gate {gate}`."
+        f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
+        f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
+        f"test, a file path, a commit sha or a described run, not {probe!r}."
     )
 
 
@@ -222,7 +219,7 @@ def triage(
             "--probe is required: for --refuted the run that shows the finding false, for "
             "--confirmed the fix or test that answers it"
         )
-    if problem := _probe_refusal(repo, it, probe, verdict):
+    if problem := _probe_refusal(repo, it, probe):
         return bad(problem)
     gate, unresolved = _resolve_gate(it, item, gate)
     if unresolved:
@@ -245,6 +242,7 @@ def triage(
     settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
     if settled is not None:
         return settled
+    replaced = it.triage.get(gate, {}).get(f["digest"])
     log.append(
         "review.triaged",
         item,
@@ -279,6 +277,7 @@ def triage(
     )
     extra, this_refuted = _settle_chain(log, cfg, st, repo, item, gate, counts, mirrored)
     text = f"{text}\n{extra}" if extra else text
+    text += _replaced_note(replaced, verdict, probe)
     revoke = _revoke_refutation_pass(log, cfg, st, item, gate, mirrored, verdict)
     text = f"{text}\n{revoke}" if revoke else text
     return O.ok(
