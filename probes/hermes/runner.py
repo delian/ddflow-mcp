@@ -55,7 +55,7 @@ def exec_argv(container: str, argv: Sequence[str], env_names: Sequence[str] = ()
         if (
             not n.isidentifier()
         ):  # NAME=VALUE (or anything but a bare name) would put a value in an argv
-            raise Refused(f"{n!r} is not a bare environment variable name")
+            raise Refused("an env_names entry is not a bare environment variable name (not shown)")
     flags = [x for n in env_names for x in ("-e", n)]
     return ["docker", "exec", "-i", *flags, container, *argv]
 

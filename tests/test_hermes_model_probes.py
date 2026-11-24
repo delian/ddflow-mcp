@@ -57,8 +57,9 @@ def test_a_name_with_a_value_is_refused_so_no_secret_can_ride_in_an_argv():
     import pytest
 
     for bad in ("KEY=" + SECRET, "A B", "", "-x", "KEY;ls"):
-        with pytest.raises(R.Refused):
+        with pytest.raises(R.Refused) as err:
             R.exec_argv("c1", ["true"], env_names=(bad,))
+        assert SECRET not in str(err.value)  # the refusal never echoes the offending text
 
 
 def test_no_env_names_means_no_e_flag():
