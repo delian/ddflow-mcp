@@ -9,6 +9,7 @@ project that cannot load runs the call as before. It never raises.
 from __future__ import annotations
 
 import contextlib
+import sys
 from pathlib import Path
 
 from ..adapters.env import DEFAULT as ENV
@@ -21,11 +22,25 @@ DEFAULT_LANE = "ddflow"
 _SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError)
 
 
+@contextlib.contextmanager
+def _active(repo: Path, cfg: Config, lane: str):
+    """`TR.active`, except that a temp folder that cannot be made is SAID (one line on stderr) and the
+    command runs without the scope: a read-only project must still answer."""
+    stack = contextlib.ExitStack()
+    try:
+        stack.enter_context(TR.active(Path(repo), cfg, lane or DEFAULT_LANE))
+    except (TR.TmpError, OSError) as e:
+        print(f"ddflow: {e}; running without the project temp folder", file=sys.stderr)
+        stack = contextlib.ExitStack()
+    with stack:
+        yield
+
+
 def _scope(repo: Path, cfg: Config, lane: str):
     try:
         if not (Path(repo) / ".ddflow").is_dir() or TR.is_system(repo, cfg):
             return contextlib.nullcontext()
-        return TR.active(Path(repo), cfg, lane or DEFAULT_LANE)
+        return _active(repo, cfg, lane)
     except _SOFT:
         return contextlib.nullcontext()
 
