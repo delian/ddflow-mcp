@@ -34,6 +34,8 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
+from . import clock
+
 FORMS = ("at", "in", "every", "cron", "calendar")
 ON_GAP = ("shift", "skip")
 ON_FOLD = ("first", "last")
@@ -145,17 +147,16 @@ def _split_zone(text: str) -> tuple[str, str]:
 
 def _anchor(text: str) -> Anchor:
     body, zone = _split_zone(text)
-    body = body.replace("T", " ", 1) if re.match(r"\d{4}-\d\d-\d\dT", body) else body
     try:
-        if re.search(r"(Z|[+-]\d\d:?\d\d)$", body):
-            dt = datetime.fromisoformat(body.replace(" ", "T", 1).replace("Z", "+00:00"))
-            return Anchor(dt.timestamp(), None, zone)
-        dt = datetime.fromisoformat(body)
-    except ValueError as exc:
+        return Anchor(clock.parse_ts(body, naive="refuse").timestamp(), None, zone)
+    except clock.NoTimezone:  # a local wall time: its zone is the text's or the job's
+        pass
+    except clock.UNPARSEABLE as exc:
         raise SpecError(f"{text!r} is not an ISO instant or a local time: {exc}") from None
-    if dt.tzinfo is not None:
-        return Anchor(dt.timestamp(), None, zone)
-    return Anchor(None, dt, zone)
+    try:
+        return Anchor(None, clock.parse_ts(body).replace(tzinfo=None), zone)
+    except clock.UNPARSEABLE as exc:
+        raise SpecError(f"{text!r} is not an ISO instant or a local time: {exc}") from None
 
 
 def parse_duration(text: str) -> float:
