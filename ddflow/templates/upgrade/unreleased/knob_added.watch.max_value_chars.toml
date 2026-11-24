@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.max_value_chars"
+new = "512"
+why = "The longest value a watch records. (P-schedule.watch.)"
+impact = "additive"
