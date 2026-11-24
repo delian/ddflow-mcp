@@ -1,0 +1,19 @@
+{
+ "probe": "p05-curator-help",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes curator --help; echo rc=$?"
+ ],
+ "rc": 0,
+ "secs": 1.24,
+ "stdout": "usage: hermes curator [-h]\n                      {status,usage,run,pause,resume,pin,unpin,lock,unlock,list-unmanaged,adopt,restore,list-archived,archive,prune,backup,rollback,ledger,purge} ...\n\nThe curator is an auxiliary-model background task that periodically reviews\nagent-created skills, prunes stale ones, consolidates overlaps, and archives\nobsolete skills. Bundled and hub-installed skills are never touched. Archives\nare recoverable; auto-deletion never happens.\n\npositional arguments:\n  {status,usage,run,pause,resume,pin,unpin,lock,unlock,list-unmanaged,adopt,restore,list-archived,archive,prune,backup,rollback,ledger,purge}\n    status              Show curator status and skill stats\n    usage               Show usage telemetry for ALL skills (built-in, hub,\n                        agent, plugin) with provenance\n    run                 Trigger a curator review now\n    pause               Pause the curator until resumed\n    resume              Resume a paused curator\n    pin                 Pin a skill so the curator never auto-transitions it\n    unpin               Unpin a skill\n    lock                Lock a skill so the agent cannot change it\n                        (skill_manage, write_file, patch and terminal refuse;\n                        it stays readable and auto-loadable; your own edits\n                        are unaffected)\n    unlock              Lift a content lock\n    list-unmanaged      List curation-eligible skills with no provenance\n                        marker\n    adopt               Hand unmanaged skills to the curator (provenance is a\n                        user declaration)\n    restore             Restore an archived skill\n    list-archived       List archived skills\n    archive             Manually archive a skill (move to .archive/, excluded\n                        from prompt)\n    prune               Bulk-archive curator-managed skills idle for >= N days\n                        (default: curator.archive_after_days)\n    backup              Take a manual tar.gz snapshot of ~/.hermes/skills/\n                        (curator also does this automatically before every\n                        real run)\n    rollback            Restore ~/.hermes/skills/ from a curator snapshot, or\n                        a single mutation by ledger entry id (see `hermes\n                        curator ledger`)\n    ledger              List the per-mutation skill audit ledger (all actors:\n                        curator/agent/user)\n    purge               Delete archived skills older than\n                        curator.archive_ttl_days (explicit only \u2014 never\n                        automatic; recorded in the ledger)\n\noptions:\n  -h, --help            show this help message and exit\nrc=0\n",
+ "stderr": "",
+ "truncated": false
+}

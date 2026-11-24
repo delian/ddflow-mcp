@@ -1,0 +1,19 @@
+{
+ "probe": "p05-config-show",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/probe/h1; hermes config show 2>&1 | head -150"
+ ],
+ "rc": 0,
+ "secs": 1.68,
+ "stdout": "\n\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n\u2502              \u2624 Hermes Configuration                    \u2502\n\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518\n\n\u25c6 Paths\n  Config:       /probe/h1/config.yaml\n  Secrets:      /probe/h1/.env\n  Install:      /root/.hermes/hermes-agent\n\n\u25c6 API Keys\n  OpenRouter     (not set)\n  OpenAI (STT/TTS) (not set)\n  Exa            (not set)\n  Parallel       (not set)\n  Firecrawl      (not set)\n  Tavily         (not set)\n  Perplexity     (not set)\n  Browserbase    (not set)\n  Browser Use    (not set)\n  FAL            (not set)\n  Anthropic      (not set)\n\n\u25c6 Model\n  Model:        \n  Max turns:    None\n\n\u25c6 Display\n  Personality:  none\n  Reasoning:    on\n  Bell:         complete=off, prompt=off\n  User preview: first 2 line(s), last 2 line(s)\n\n\u25c6 Terminal\n  Backend:      local\n  Working dir:  .\n  Timeout:      180s\n\n\u25c6 Timezone\n  Timezone:     (server-local)\n\n\u25c6 Context Compression\n  Enabled:      yes\n  Threshold:    50%\n  Target ratio: 20% of threshold preserved\n  Protect last: 20 messages\n  Protect first: 3 non-system head messages\n  Model:        (auto)\n\n\u25c6 Messaging Platforms\n  Telegram:     not configured\n  Discord:      not configured\n\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  hermes config edit     # Edit config file\n  hermes config set <key> <value>\n  hermes setup           # Run setup wizard\n\n",
+ "stderr": "",
+ "truncated": false
+}
