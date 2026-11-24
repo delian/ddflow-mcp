@@ -100,11 +100,14 @@ def test_cadence_lists_both_by_default_and_ran_clears_one(repo):
     assert {"roadmap_review", "roadmap_full_review"} <= set(due)
     code, _o, err = run_cli(repo, "cadence", "--ran", "roadmap_review", "--note", "queue reviewed")
     assert code == 0, err
+    # the run is the project's first event, so the other pass now waits for ITS first run (a deterministic
+    # offset into its first interval, D-first-run-spread-2026-11-24) instead of being due this second
     code, out, _e = run_cli(repo, "--json", "cadence")
     body = json.loads(out)
-    rows = body["due"] if isinstance(body, dict) else body
-    assert "roadmap_review" not in _by_name(rows)
-    assert "roadmap_full_review" in _by_name(rows)
+    rows = _by_name(body["due"] if isinstance(body, dict) else body)
+    assert "roadmap_review" not in rows and "roadmap_full_review" not in rows
+    code, out, _e = run_cli(repo, "cadence")
+    assert "WAITING: roadmap_full_review" in out and "WAITING: roadmap_review " not in out
 
 
 def test_the_knobs_are_settable_by_file(repo):

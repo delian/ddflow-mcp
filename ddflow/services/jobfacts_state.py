@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core import clock
+from ..core import firstrun as FR
 from ..core import globs as GL
 from .jobfacts import (
     BOOL,
@@ -90,16 +91,11 @@ def idle_for_minutes(ctx: FactCtx, args: dict[str, Any]) -> FactValue:
     return FactValue(max(0.0, (ctx.now - newest) / MIN_S))
 
 
-def first_run_wait(interval_s: float, anchor: float, now: float) -> float:
-    """Seconds a job that never ran still waits for its FIRST real run: one full interval counted from
-    ``anchor`` (when the job, or the project, began), so a maintenance pass does not fire the moment it
-    is first seen. Pure; 0 once the interval has passed."""
-    return max(0.0, anchor + interval_s - now)
-
-
 def first_run_wait_s(ctx: FactCtx, args: dict[str, Any]) -> FactValue:
-    """The first-run grace of a calendar job (`every_days`) that has not run yet: 0 once it ran or the
-    interval is up. The anchor is the job's definition time, else the project's first event."""
+    """Seconds until a never-run calendar job (`every_days`) makes its first real run: its instant is
+    `core.firstrun.first_run_at` (first known plus a per-job offset into the first interval,
+    D-first-run-spread-2026-11-24), the SAME one `ddflow cadence` and `schedule due` use. 0 once it ran
+    or the instant has passed; unavailable when the log has no first event to count from."""
     job = ctx.job
     if job is None:
         return unavailable("first_run_wait_s needs a job")
@@ -108,12 +104,10 @@ def first_run_wait_s(ctx: FactCtx, args: dict[str, Any]) -> FactValue:
         return unavailable(f"job {job.id} has no calendar interval (every_days)")
     if ctx.st.cadences.get(job.id):
         return FactValue(0.0)
-    anchor = clock.epoch(job.at, default=0.0) or min(
-        (clock.epoch(str(e.ts), default=0.0) for e in ctx.all_events() if e.ts), default=0.0
-    )
-    if not anchor:
-        return unavailable("neither the job nor the log has a start time to count the grace from")
-    return FactValue(first_run_wait(float(days) * DAY_S, anchor, ctx.now))
+    at = FR.first_run_at(job.id, ctx.st.first_event_at, float(days) * DAY_S)
+    if at is None:
+        return unavailable("the log has no first event to count the first run from")
+    return FactValue(max(0.0, at - ctx.now))
 
 
 _GLOBS = (Arg("globs", "list", [], "path globs the count is limited to; empty is everything"),)
@@ -128,7 +122,7 @@ for _fact in (
     FactDef(
         "first_run_wait_s",
         FLOAT,
-        "seconds a calendar job that never ran still waits for its first real run (one full interval)",
+        "seconds until a never-run calendar job makes its first real run (first known plus its offset into the first interval)",
         first_run_wait_s,
     ),
     FactDef("age_days", FLOAT, "days since the job last ran, else since it was defined", age_days),

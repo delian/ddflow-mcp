@@ -63,6 +63,25 @@ def spec_of(d: SV.Defined) -> JD.JobSpec:
     )
 
 
+def _first_runs(st: State, defs: SV.Definitions) -> dict[str, float]:
+    """The first-run instant of every built-in `[cadence]` calendar pass that never ran: the SAME
+    function `ddflow cadence` uses (`schedule.first_run_of`). A job someone defined has none: it is
+    due when never run, as it always was."""
+    out: dict[str, float] = {}
+    for jid, d in defs.jobs.items():
+        days = d.job.cadence.get("every_days")
+        if (
+            d.source != SV.SOURCE_CADENCE
+            or not isinstance(days, int | float)
+            or st.cadences.get(jid)
+        ):
+            continue
+        at = SV.first_run_of(st, jid, float(days))
+        if at is not None:
+            out[jid] = at
+    return out
+
+
 def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
     tasks, phases = SV.done_counts(st)
     counted: dict[str, int] = {}
@@ -78,6 +97,7 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
         counted_at=counted,
         defined_at={jid: clock.epoch(d.job.at, default=0.0) for jid, d in defs.jobs.items()},
         zones=SP.zones_for([d.job for d in defs.jobs.values()]),
+        first_runs=_first_runs(st, defs),
     )
 
 

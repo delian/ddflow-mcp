@@ -37,6 +37,7 @@ from .events import (
     changelog_of,
     version_key,
 )
+from .firstrun import earliest_ts
 from .gcpause import paused
 from .handlers._common import (
     _item,
@@ -290,6 +291,7 @@ def fold(
     round trip uses to see a record disappear at the event that removed it.
     """
     st = State()
+    st.first_event_at = earliest_ts(events)
     # An adopted orphan lives on as the copy under its session; the id-less original
     # stays in the append-only log but is not folded, or its text would appear twice.
     adopted = {

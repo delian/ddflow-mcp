@@ -98,6 +98,10 @@ class Facts:
     counted_at: Mapping[str, int] = field(default_factory=dict)
     #: job id -> when it was defined (epoch seconds, 0 unknown): the instant a never-run job was due from.
     defined_at: Mapping[str, float] = field(default_factory=dict)
+    #: job id -> the instant a never-run BUILT-IN calendar pass makes its first real run
+    #: (`core.firstrun`): first known plus its offset into the first interval. A job absent here has no
+    #: grace and is due when never run, as before.
+    first_runs: Mapping[str, float] = field(default_factory=dict)
     #: zone name -> the `tzinfo` the CALLER resolved ("" is the job-default zone). A name missing here
     #: is a zone this host cannot supply: a trigger that needs it is `unavailable`, never UTC.
     zones: Mapping[str, tzinfo] = field(default_factory=dict)
@@ -194,6 +198,15 @@ def _every_days(value: Any, job: JobSpec, f: Facts) -> Reading:
     period = float(value)
     runs = f.runs.get(job.id, ())
     last = _newest(runs)
+    if last is None and (first_at := f.first_runs.get(job.id)) is not None and f.now < first_at:
+        return Reading(  # its first run is still ahead: not due until `first_at`
+            due=False,
+            next_at=first_at,
+            every=period,
+            unit="days",
+            period_s=period * DAY_S,
+            first=True,
+        )
     if last is None:
         return Reading(
             due=True,
