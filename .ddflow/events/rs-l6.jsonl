@@ -854,3 +854,4 @@
 {"agent":"rs-l6","data":{"exit_code":0,"note":"exited 0 (from its log); `job end` records it (collected)"},"id":"ed1b27292f37206df50feb5a9","kind":"job.ended","lamport":229920,"schema":1,"subject":"J9e8ac0abf0","ts":"2026-11-24T21:18:49.875716Z"}
 {"agent":"rs-l6","data":{"exit_code":0,"note":"exited 0 (from its log); `job end` records it (collected)"},"id":"e9338f8c20c0f65be8cfa8d7e","kind":"job.ended","lamport":229921,"schema":1,"subject":"J8d7520cfc0","ts":"2026-11-24T21:18:50.048252Z"}
 {"agent":"rs-l6","data":{"exit_code":0,"note":"exited 0 (from its log); `job end` records it (collected)"},"id":"e606853479391b53e78b896c4","kind":"job.ended","lamport":229922,"schema":1,"subject":"J46e50b82b0","ts":"2026-11-24T21:18:50.199494Z"}
+{"agent":"rs-l6","data":{"tags":["hermes","no-deps","wave:0"]},"id":"e2b5f5db354f094d2a9b4bb5c","kind":"task.updated","lamport":229923,"schema":1,"subject":"HR-probes-model-ratelimit-signal","ts":"2026-11-24T21:19:17.591293Z"}
