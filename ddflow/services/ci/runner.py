@@ -24,6 +24,7 @@ from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from . import guards as GD
 from .owner_watchdog import owner_env
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -122,7 +123,7 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     scope = None
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
-        scope = CS.plan(cfg, tree, base, requested=asked)
+        scope = CS.plan(cfg, tree, base, requested=asked, tier=GD.tier(cfg, tree, repo=repo))
     return cmd, scope
 
 

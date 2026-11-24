@@ -11,6 +11,10 @@ from readme_corpus import readme_corpus
 from ddflow.core.tier import tier_of, unknown_tiers
 from ddflow.services import adopt as AD
 
+#: A contract test of generated or shared content (the driver and README advisory text): a change to files no import reaches
+#: can break it, so every selected ci runs it (GM-guard-tier).
+ALWAYS = True
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
