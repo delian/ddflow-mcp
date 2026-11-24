@@ -1,0 +1,41 @@
+# Scheduled jobs: running, watching and trusting them
+
+Jobs are defined with `ddflow schedule` (alias `ddflow jobs`); what fires one and what it does is
+in [schedule-fields.md](../ddflow/schedule-fields.md). How a due job is run without a daemon is in
+[schedule-tick.md](../ddflow/schedule-tick.md). This page is for watching them.
+
+## What `ddflow doctor` says
+
+One bounded section of `ddflow doctor` (and nothing when the project schedules nothing). Each finding is
+one line carrying an owner, the command to run next and a dedupe key:
+
+    schedule audit: stuck: claim audit@2026-11-24T09:00:00.000000Z by lane-3 via brief has had no outcome since ... [owner operator; next: `ddflow schedule tick`; key schedule:stuck:audit@...]
+
+| Finding | Severity | Meaning | Next call |
+|---|---|---|---|
+| `stuck` | problem | a claim with no outcome past `[scheduler].claim_ttl_s`: its run never finished | `ddflow schedule tick` records it `interrupted` |
+| `interrupted` | note | the newest fire of a job died unfinished | `ddflow schedule show <job>` |
+| `orphan` | note | a claim is open for a job that is no longer defined, or is disabled | `ddflow schedule show <job>` |
+| `clock` | problem | the wall clock reads behind the newest recorded fire by more than `[scheduler].clock_skew_s`: the tick fires nothing | `ddflow schedule tick --dry-run` |
+| `paused` | problem | the job failed (or was interrupted) `[scheduler].pause_after_failures` times in a row; its occurrences are skipped, with the last reason | `ddflow schedule show <job>`; editing the job resumes it |
+| `overdue` | note | a due occurrence is later than the job's grace and nothing has run it | `ddflow schedule tick` |
+| `breaker` | note | an event trigger's circuit breaker is open | `ddflow schedule trigger show <id>` |
+| `os-timer` | note | one-shot jobs wait for the next ddflow call and no OS timer is installed: reported `unavailable`, never `ok` (CTL-os-timers does not exist yet) | `ddflow schedule tick` from cron or a systemd timer |
+
+The owner is the job's `owner`, else the agent that made the claim, else `operator`. The dedupe key is the
+same for the same fault every time.
+
+## Being told
+
+List `schedule_alert` for an agent in `[wake].subscriptions` and the schedule tick delivers each finding
+once through the selected `[wake]` sink (inbox, steer file, command, watch), with the finding's line as the
+payload; delivery is recorded as `wake.sent`, which is also the dedupe. A tick delivers at most
+`[scheduler].max_fires_per_tick` findings. Nobody subscribed: nothing is sent and nothing is recorded.
+
+    ddflow config wake.subscriptions '{lead: [schedule_alert, approval]}'
+
+## Last run, next run, history
+
+`schedule list` and `schedule show` read, and never write: state now, last run, next run, how late a due
+occurrence is, the failures in a row and whether the job is paused, and the history -- the last 20 fire
+records of the job (claimed, ran, failed, skipped, interrupted; the log holds all of them).

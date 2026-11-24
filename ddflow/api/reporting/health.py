@@ -44,6 +44,7 @@ from ...services import pins_merge as PM
 from ...services import rates as RT
 from ...services import repairs as RP
 from ...services import repo_hygiene as RH
+from ...services import schedule_doctor as SDOC
 from ...services import sessions as SS
 from ...services import shardmarks as SM
 from ...services import shared_files as SF
@@ -551,6 +552,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     ordered = wait_order(log, st, cfg, waits.cycles, notes, repo)
     notes += LBR.doctor_notes(st, cfg, events, log.root)  # yield-requested/breakable leases
     notes += cost.notes()
+    sched_problems, sched_notes = SDOC.doctor_findings(repo, cfg, st, CLOCK.wall())  # SJ-doctor
+    problems += sched_problems
+    notes += sched_notes
     table, over = _over_budget_notes(timings, cfg.health.check_budget_s)
     notes += over
     data: dict[str, Any] = {
