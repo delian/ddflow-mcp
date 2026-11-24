@@ -103,30 +103,38 @@ def _failure_and_counts(
             return "failed with no triaged findings on record", counts
         if counts["untriaged"]:
             return f"{counts['untriaged']} finding(s) without a verdict", counts
-    mine = it.triage.get(gate, {})
-    runs = it.runs_of(gate)
-    # EVERY confirmed finding the gate ever recorded, not only those the latest round carries:
-    # a later full round that merely did not raise one has not re-checked the fix.
-    seen: dict[str, str] = {}
-    for run in runs:
-        found = LB.full(run.evidence or {}).get("chunk_findings")
-        if isinstance(found, B.Unavailable):  # could not read back is not "no findings"
-            return f"findings that cannot be read back ({found})", counts
-        for f in found if is_triageable(found) else []:
-            seen.setdefault(f["digest"], str(f.get("title") or f.get("location") or "a finding"))
-    left = [
-        title
-        for digest, title in seen.items()
-        if mine.get(digest, {}).get("verdict") == "confirmed"
-        and not _cleared_after_delta(runs, digest)
-        and not _filed(str(mine[digest].get("probe") or ""), known)
-    ]
+    left = _confirmed_left(it, gate, known, is_triageable)
+    if isinstance(left, str):  # findings that cannot be read back are no "none"
+        return f"findings that cannot be read back ({left})", counts
     if not left:
         return "", counts
     return (
         f"confirmed finding(s) {', '.join(repr(t) for t in left)} have no later delta round "
         "that did not raise them"
     ), counts
+
+
+def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) -> list[str] | str:
+    """The titles of the confirmed findings of ``gate`` that are still unresolved (not cleared by
+    a later delta round, not filed), or the reason the recorded findings cannot be read back.
+    EVERY confirmed finding the gate ever recorded counts, not only those the latest round
+    carries: a later full round that merely did not raise one has not re-checked the fix."""
+    mine = it.triage.get(gate, {})
+    runs = it.runs_of(gate)
+    seen: dict[str, str] = {}
+    for run in runs:
+        found = LB.full(run.evidence or {}).get("chunk_findings")
+        if isinstance(found, B.Unavailable):
+            return str(found)
+        for f in found if is_triageable(found) else []:
+            seen.setdefault(f["digest"], str(f.get("title") or f.get("location") or "a finding"))
+    return [
+        title
+        for digest, title in seen.items()
+        if mine.get(digest, {}).get("verdict") == "confirmed"
+        and not _cleared_after_delta(runs, digest)
+        and not _filed(str(mine[digest].get("probe") or ""), known)
+    ]
 
 
 def failed_review_blockers(
