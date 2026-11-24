@@ -406,6 +406,23 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     p.rep.rows.append(Row(d.job.id, key, outcome, reason))
 
 
+def fire_now(
+    env: TickEnv, d: SV.Defined, st: State, defs: SV.Definitions, runner: FireRunner
+) -> Row:
+    """Run ONE job now, due or not (`schedule run`): the same claim-before-fire, the same outcome
+    records, under a key of its own (`<job>@manual-<instant>`), so a manual run is never an
+    occurrence of the schedule and the next scheduled one stays due. `env.dry_run` says `would-fire`
+    and writes nothing. The caller has judged who may run it and that a runner exists."""
+    now = env.clock.wall()
+    key = f"{d.job.id}@manual-{clock.iso_at(now)}"
+    verdict = JD.Verdict(
+        job=d.job.id, due=True, state="due", reason="run now, by request", run_key=key
+    )
+    rep = TickReport(now, env.via, env.dry_run)
+    _fire(_Pass(env, rep, st, defs, now), d, verdict, runner)
+    return rep.rows[-1]
+
+
 def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     """Handle one due verdict; False when the pass must stop (budget, caps)."""
     if (stop := p.cap_reason()) and not p.env.dry_run:

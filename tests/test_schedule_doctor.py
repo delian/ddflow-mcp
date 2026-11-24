@@ -328,3 +328,52 @@ def test_a_dry_run_says_what_it_would_deliver_and_writes_nothing(proj, runs, tmp
     rep = ST.run(e, stages=["alerts"])
     assert "to deliver" in rep.stages["alerts"] and len(events(proj)) == before
     assert not (tmp_path / "steer.txt").exists()
+
+
+# -- the columns of `schedule list|show` (SJ-doctor-list-show) ----------------------------------------
+
+
+def test_list_and_show_carry_the_observed_columns_and_a_paused_job_says_why(proj):
+    define(proj)
+    clk = now_clock()
+    _fail_three_times(proj, clk)
+    out = A.schedule_list(proj, now=clk.wall())
+    row = next(r for r in out.data["rows"] if r["id"] == "audit")
+    o = row["observed"]
+    assert o["paused"] is True and o["failures_in_a_row"] == 3 and "disk full" in o["last_failure"]
+    assert o["last_run"] and o["next_run"] is not None
+    assert "history" not in o and o["history_count"] == 3, "the list stays compact"
+    shown = A.schedule_show(proj, "audit", now=clk.wall()).data["observed"]
+    assert shown["paused"] is True and [h["state"] for h in shown["history"]] == ["failed"] * 3
+    assert len(shown["history"]) <= SF.FIRES_KEPT, "the history is bounded"
+    # a cadence-defined job that never fired has the columns too, calm
+    plain = next(r for r in out.data["rows"] if r["id"] == "integration_tests")["observed"]
+    assert plain["paused"] is False and plain["failures_in_a_row"] == 0 and plain["last_run"] == ""
+
+
+def test_list_and_show_append_zero_events(proj, runs):
+    define(proj)
+    tick(proj, now_clock())
+    before = len(events(proj))
+    A.schedule_list(proj)
+    A.schedule_show(proj, "audit")
+    run_cli(proj, "schedule", "list")
+    run_cli(proj, "--json", "schedule", "show", "audit")
+    assert len(events(proj)) == before
+
+
+def test_the_cli_prints_last_next_late_by_and_the_pause(proj):
+    define(proj)
+    clk = now_clock()
+    _fail_three_times(proj, clk)
+    code, out, err = run_cli(proj, "schedule", "list")
+    line = next(x for x in out.splitlines() if x.startswith("audit"))
+    assert "PAUSED" in line and "3 failed" in line, line
+    code, out, err = run_cli(proj, "schedule", "show", "audit")
+    assert code == 0, (out, err)
+    for word in ("last run", "next run", "failures in a row  3", "PAUSED", "disk full", "history"):
+        assert word in out, (word, out)
+    code, out, _ = run_cli(proj, "--json", "schedule", "show", "audit")
+    import json
+
+    assert json.loads(out)["observed"]["paused"] is True

@@ -39,6 +39,14 @@ payload; delivery is recorded as `wake.sent`, which is also the dedupe. A tick d
 `services/schedule_doctor.observe` answers, per job and without writing: state now, last run, next run,
 how late a due occurrence is, the failures in a row and whether the job is paused, and the history -- the
 last 20 fire records of the job (claimed, ran, failed, skipped, interrupted; the log holds all of them).
-It is the one source for the `schedule list` and `schedule show` columns; wiring it into those two verbs
-waits for the job-authoring work that owns their code (B-sched-author), tracked as SJ-doctor-list-show.
-Until then `ddflow schedule show <job>` lists the runs and `ddflow doctor` carries the findings.
+It is the one source for the `schedule list` and `schedule show` columns, as an `observed` object on each
+row (`--json`), and both verbs append nothing:
+
+    ddflow schedule list     one line per job: ... last 2026-11-24 09:00  next 2026-11-25 09:00  late 1.5h  3 failed  PAUSED
+    ddflow schedule show ID  state, last run, next run, late by, failures in a row, the pause and its reason,
+                             and the bounded history (newest last)
+
+The list rows carry the same fields without the history (a `history_count` instead); `show` carries the
+history. A paused job says why and that editing it resumes it; `ddflow doctor` carries the same findings.
+`ddflow schedule run ID` (a manual run, under its own key `ID@manual-<instant>`, so the next scheduled
+occurrence stays due) goes through the public `schedule_tick.fire_now`.
