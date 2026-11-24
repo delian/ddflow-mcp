@@ -5,7 +5,8 @@ confirmed finding is followed by a later delta round that did not raise it again
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Container, Mapping
 from typing import Any
 
 from ...config import Config
@@ -19,6 +20,19 @@ from .rounds import rounds_used
 #: How a blocker of `failed_review_blockers` begins; `complete` never lifts these with
 #: `--force` (decision D-failed-review-gate): only the operator's `gate skip --reason` does.
 FAILED_REVIEW_BLOCKER = "review gate(s) failed with findings not re-reviewed: "
+
+#: How the blocker for a review gate that is NOT failed begins: its recorded findings hold a CONFIRMED
+#: finding that nobody fixed, filed or waived (B5280e03da1, operator 2026-11-24).
+CONFIRMED_FINDING_BLOCKER = "confirmed review finding(s) not fixed, filed or waived: "
+
+_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{2,}")
+
+
+def _filed(probe: str, known: Container[str] | None) -> bool:
+    """Does a confirmed triage's probe name a bug or task that exists (``known``: the ids of
+    the state's bugs and items)? That is the finding FILED: it is somebody's tracked work, no
+    longer an unanswered review. None: the caller cannot say, nothing counts as filed."""
+    return known is not None and any(m in known for m in _ID.findall(probe or ""))
 
 
 def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
@@ -55,7 +69,9 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
     return cleared
 
 
-def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) -> str:
+def unresolved_review_failure(
+    it, gate: str, *, confirmed_only: bool = False, known: Container[str] | None = None
+) -> str:
     """Why ``gate``'s FAILED outcome is still unanswered, or "" (decision
     D-failed-review-gate): a gate not failed, one whose findings were all refuted, or one
     whose every confirmed finding a later delta round did not raise again, is answered.
@@ -63,21 +79,26 @@ def unresolved_review_failure(it, gate: str, *, confirmed_only: bool = False) ->
     are not: nothing re-reviewed them. ``confirmed_only`` looks at the confirmed findings
     alone: a hand PASS over findings nobody has triaged yet is an established way to settle
     them (B29667ba4b4), a hand PASS over a CONFIRMED defect nobody re-checked is not."""
-    return _failure_and_counts(it, gate, confirmed_only=confirmed_only)[0]
+    return _failure_and_counts(it, gate, confirmed_only=confirmed_only, known=known)[0]
 
 
 def _failure_and_counts(
-    it, gate: str, *, confirmed_only: bool = False
+    it,
+    gate: str,
+    *,
+    confirmed_only: bool = False,
+    known: Container[str] | None = None,
+    any_outcome: bool = False,
 ) -> tuple[str, dict[str, int] | None]:
     """`unresolved_review_failure`'s answer with the triage counts it read (None when the
     gate is not failed or reported no numbered findings), so a caller that also wants the
     counts reads them once."""
     from .outcomes import is_triageable, triage_counts  # lazy: outcomes imports us back
 
-    if it.gate_outcome(gate) != "failed":
+    if it.gate_outcome(gate) != "failed" and not any_outcome:
         return "", None
     counts = triage_counts(it, gate)
-    if not confirmed_only:
+    if not confirmed_only and not any_outcome:
         if counts is None:
             return "failed with no triaged findings on record", counts
         if counts["untriaged"]:
@@ -98,6 +119,7 @@ def _failure_and_counts(
         for digest, title in seen.items()
         if mine.get(digest, {}).get("verdict") == "confirmed"
         and not _cleared_after_delta(runs, digest)
+        and not _filed(str(mine[digest].get("probe") or ""), known)
     ]
     if not left:
         return "", counts
@@ -124,14 +146,14 @@ def failed_review_blockers(
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
-        why, counts = _failure_and_counts(it, g)
+        why, counts = _failure_and_counts(it, g, known={*state.items, *state.bugs})
         if why:
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
             if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), counts, used, cap):
                 notes.append(hint)
     if not rows:
-        return []
+        return _confirmed_blockers(state, cfg, it, defs)
     # The re-run a refusal names must be one that actually works (B-merge-refusal-says-delta-
     # is-free-of-max-rounds): `review triage` is always allowed, a true fix round is free of
     # max_rounds only when [review].fix_round_free allows it AND it addresses every finding,
@@ -151,4 +173,32 @@ def failed_review_blockers(
         f'--gate <gate> --force --reason "..."`{fix_hint}, or the OPERATOR records the reason '
         f"with `ddflow gate skip {item_id} <gate> --reason ...` (a merge/complete `--force` "
         "does not lift it)."
+    ]
+
+
+def _confirmed_blockers(
+    state: State, cfg: Config, it, defs: Mapping[str, GateDef] | None
+) -> list[str]:
+    """The blocker for a review gate that does NOT read failed (passed, partial, ...) while its
+    recorded findings still hold a confirmed one nobody fixed, filed or waived (B5280e03da1): the
+    block follows the finding, not the gate's outcome. A skipped gate is the operator's recorded
+    waiver and is never asked."""
+    known = {*state.items, *state.bugs}
+    rows: list[str] = []
+    for g in pipeline_for(it, cfg):
+        gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
+        if gd is None or not gd.reviewer or it.gate_outcome(g) in ("failed", "skipped", None):
+            continue
+        why, _ = _failure_and_counts(it, g, confirmed_only=True, known=known, any_outcome=True)
+        if why:
+            rows.append(f"{g} ({why})")
+    if not rows:
+        return []
+    return [
+        CONFIRMED_FINDING_BLOCKER
+        + "; ".join(rows)
+        + f". Fix it and re-review (`ddflow review {it.id} --gate <gate> --delta`), file it as a "
+        "bug or task and name its id in the triage probe (`ddflow review triage ... --confirmed "
+        '--probe "filed as <id>"`), or the OPERATOR waives it with `ddflow gate skip '
+        f"{it.id} <gate> --reason ...` (forcing the completion does not lift it)."
     ]
