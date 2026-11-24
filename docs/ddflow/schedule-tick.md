@@ -40,6 +40,14 @@ Per occurrence the outcomes are `ran`, `failed`, `awaiting_approval`, `unavailab
 `skipped` (late past its grace under a `skip` policy, or overlapped) and `interrupted`. A skip is
 recorded once.
 
+## Auto-pause
+
+`[scheduler].pause_after_failures` (default 3) failed or interrupted fires of one job in a row pause it: its
+next occurrences are recorded `skipped` with the reason ("paused after 3 failed fire(s) in a row, last: ...")
+and nothing is claimed. A fire records the digest of the job's definition, so the streak belongs to ONE
+definition: editing the job resumes it, as does a run that succeeds. 0 never pauses. The doctor reports a
+paused job as a problem ([the schedule guide](../guide/schedule.md)).
+
 ## Overlap, caps, budget
 
 * `overlap = skip` (default): not started while the job, or a job it conflicts with (a shared
@@ -57,7 +65,12 @@ recorded once.
 * `schedule_tick.STAGES` is the ONE dispatch: `jobs` (here), `triggers` (`api/schedule_tick`); wake-up
   delivery (CO-wake-fire-wiring) and bound moments (SJ-moments) register theirs the same way.
 
+## Alerts
+
+The `alerts` stage tells the agents subscribed to `schedule_alert` in `[wake].subscriptions` about each doctor
+finding once, through the wake sink (`services/schedule_doctor.alerts_stage`).
+
 ## Knobs
 
 `[scheduler]`: `tick` (`lazy` | `off`), `tick_budget_s`, `tick_min_interval_s`, `max_fires_per_tick`,
-`claim_ttl_s`, `clock_skew_s`. `ddflow config --set scheduler.tick off` stops the automatic tick.
+`claim_ttl_s`, `clock_skew_s`, `pause_after_failures`. `ddflow config --set scheduler.tick off` stops the automatic tick.

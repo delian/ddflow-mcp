@@ -52,6 +52,7 @@ class Plan:
     #: the always-run tests the selection did not already hold (`[ci].always_tests`)
     always: list[str] = field(default_factory=list)
     always_command: str = ""
+    guard_tier: dict = field(default_factory=dict)  #: the tier's counts and cost (`ci.guards`)
     always_s: float = 0.0  #: what they cost; set once they ran
     ok: dict[str, bool] = field(default_factory=dict)  #: stage ("selected"|"always") -> passed
     #: whether it took the suite slot and on what (`ci.admission.decide`)
@@ -74,6 +75,7 @@ class Plan:
                 always=len(self.always),
                 always_tests=self.always[:EVIDENCE_PATHS],
                 always_s=round(self.always_s, 1),
+                guard_tier=self.guard_tier,
             )
         return ev
 
@@ -150,7 +152,7 @@ def _infrastructure(changed: list[str]) -> str:
     return ""
 
 
-def _no_test_reaches(entry: str, tree: Path, always: list[str]) -> Plan:
+def _no_test_reaches(entry: str, tree: Path, always: list[str], tier=None) -> Plan:
     """The plan for a change no test reaches (a config-only change). The whole-suite hook is
     skipped by pre-commit for a diff that matches no test file, so running it proves nothing and
     the gate would be unavailable (B-ci-unavailable-config-only-change): the always-run guards run
@@ -169,10 +171,11 @@ def _no_test_reaches(entry: str, tree: Path, always: list[str]) -> Plan:
         [],
         always,
         cmd,
+        guard_tier=tier.evidence() if tier is not None else {},
     )
 
 
-def plan(cfg: Config, tree: Path, base: str, *, requested: str) -> Plan:
+def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None) -> Plan:
     """The scope of one item's run in ``tree`` (HEAD merged with ``base``): ``requested`` is
     "selected" or "full" (the knob, or `--full`). Every refusal to select says why."""
     if requested != "selected":
@@ -194,9 +197,10 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str) -> Plan:
         return Plan("full", f"{sel.full}: only the whole suite keeps recall")
     paths = [t.path for t in sel.tests]
     held = set(paths)
-    always = [t for t in always_tests(cfg, tree) if t not in held]
+    guards = tier.paths if tier is not None else always_tests(cfg, tree)  # `ci.guards.tier`
+    always = [t for t in guards if t not in held]
     if not paths:
-        return _no_test_reaches(entry, tree, always)
+        return _no_test_reaches(entry, tree, always, tier)
     cmd = run_command(entry, paths, tree)
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
@@ -209,4 +213,7 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str) -> Plan:
         why += f", {len(cut)} cut at the budget"
     if always:
         why += f", {len(always)} always-run guard file(s)"
-    return Plan("selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd)
+    return Plan(
+        "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
+        guard_tier=tier.evidence() if tier is not None else {},
+    )  # fmt: skip

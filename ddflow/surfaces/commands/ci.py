@@ -18,7 +18,22 @@ def _print_markers(d: dict) -> None:
             print(line)
 
 
+def _cmd_list_guards(c: Ctx) -> int:
+    """`ddflow ci run --list-guards`: the guard tier of the checkout the caller stands in."""
+    where = SS.caller_tree(
+        c.repo, c.called_from, bool(c.tree_owner), c.log.agent_id, c.log.read_all()
+    )
+    out = A.guards(c.repo, where=where)
+    if c.json:
+        emit_json(out.body(""))
+    else:
+        print("\n".join(out.data["lines"]))
+    return out.exit
+
+
 def cmd_ci(a, c: Ctx) -> int:
+    if getattr(a, "list_guards", False):
+        return _cmd_list_guards(c)
     if a.verb == "record":
         if not a.result:
             print("ci record needs --result passed|failed", file=sys.stderr)

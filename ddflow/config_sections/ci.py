@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, int_between, knob
+from ._docs import declare, float_between, int_between, knob
 
 #: `[ci].on_merge`'s values.
 CI_ON_MERGE_MODES = ("off", "fast", "full")
@@ -142,6 +142,16 @@ class CiConfig:
         20,
         doc="How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate run <merged item> unit_tests` examines (newest first) for one that settles the merged item without another suite (default 20, at most 500; 0 = never: every merged item runs its own). A run covers a merged item when ddflow can verify it from the log and git, never on an agent's word: its outcome is passed, `gate run` measured it (the command digest is recorded and equals this gate's command), it took the whole suite (`scope` full), exited 0, printed a pytest summary with passes and no failure, ran on a clean tree, and the item's merged commit is an ancestor of that tree's commit. The pass is recorded with scope `covered` and names the run (`covered_by`, `covering_item`, `covering_tree_sha`, `covering_output_digest`, `merged_sha`). A run that fails any check covers nothing and the gate runs as before.",
         check=int_between(0, 500),
+    )
+    guard_budget_s: int = knob(
+        1200,
+        doc="The guard tier's budget in SERIAL test seconds as the durations store measured them (`.ddflow/local/durations.json`; default 1200, about 75 s of wall clock at 48 workers; 0 = no automatic joiners and no cap). The tier is every test file a selected `ddflow ci run` takes for EVERY item: the declared guards (`always_tests`, `ALWAYS = True`) plus the cheap contract tests that join by themselves: a module that reads a generated or shared file (the README, docs, templates, goldens, fixtures) with every test at most `guard_test_max_s`, cheapest first, until this budget is used. A declared module costing more than the whole budget alone is left out with the message. `ddflow ci run --list-guards` prints the tier, what it cost and what was left out; tests/test_guard_tier.py fails when the declared tier alone outgrows the budget and names what to move to the slow tier. Change it for the project (`ddflow config ci.guard_budget_s 600`), for this machine (add --local), per run (DDFLOW_CI_GUARD_BUDGET_S), or over MCP with `ddflow_configure`.",
+        check=int_between(0, 100000),
+    )
+    guard_test_max_s: float = knob(
+        1.0,
+        doc="The longest ONE test may take (seconds, newest measured run; default 1.0) for its module to join the guard tier by itself (see `guard_budget_s`). A module with a test over it stays out and `ddflow ci run --list-guards` says it belongs to the slow tier; a module no run has measured never joins (a missing time is not a zero). Declared guards are not held to it.",
+        check=float_between(0.01, 3600.0),
     )
     always_tests: list[str] = knob(
         factory=lambda: [

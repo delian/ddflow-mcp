@@ -16,9 +16,11 @@ reads a clock, a file or the log: the caller hands `now` (the Clock port's readi
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ..adapters.digest import content_digest
 from . import clock
 
 #: Fire records kept per job in the folded state; every one stays in the log.
@@ -99,3 +101,41 @@ def blocked_by(running_jobs: Iterable[str], conflicting: Iterable[str]) -> list[
     """The jobs a due job may not run beside that are running now, sorted."""
     live = set(running_jobs)
     return sorted(j for j in conflicting if j in live)
+
+
+#: Fields of a job that are not part of its DEFINITION: who made it and when, and what the layers
+#: derive. Editing any other field is a new definition, which resumes a paused job.
+_NOT_DEFINITION = ("id", "at", "by", "removed", "layer", "locked", "origin", "definition_hash")
+
+
+def definition_digest(fields: Mapping[str, Any]) -> str:
+    """A short digest of a job's definition (a dict of its fields): the same job gives the same one,
+    any edit another. A fire records it, so a failure streak belongs to ONE definition."""
+    body = {k: v for k, v in fields.items() if k not in _NOT_DEFINITION}
+    return content_digest(json.dumps(body, sort_keys=True, default=str), "sha256", length=16)
+
+
+def failure_streak(entries: Iterable[Mapping[str, Any]], digest: str) -> tuple[int, str]:
+    """``(how many fires in a row failed, the last reason)`` for the CURRENT definition: newest
+    first, a `failed` or `interrupted` fire counts, a skip or a live claim is passed over, and a
+    `ran` fire, or a fire of another definition, ends the streak."""
+    count, reason = 0, ""
+    for e in reversed(list(entries)):
+        state = e.get("state")
+        if state in (SKIPPED, CLAIMED, UNAVAILABLE, AWAITING_APPROVAL):
+            continue
+        if e.get("digest") and e.get("digest") != digest:
+            break
+        if state not in (FAILED, INTERRUPTED):
+            break
+        count += 1
+        reason = reason or str(e.get("reason", ""))
+    return count, reason
+
+
+def paused(entries: Iterable[Mapping[str, Any]], digest: str, limit: int) -> tuple[int, str]:
+    """``(streak, reason)`` when the streak has reached ``limit`` (0: no auto-pause), else ``(0, "")``."""
+    if limit <= 0:
+        return 0, ""
+    count, reason = failure_streak(entries, digest)
+    return (count, reason) if count >= limit else (0, "")

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.guard_test_max_s"
+new = "1.0"
+why = "A test module joins the guard tier by itself only when none of its tests is slow."
+effect = "A module with a test over this many seconds stays out of the automatic tier and is listed by `ddflow ci run --list-guards`."
+impact = "additive"

@@ -1124,6 +1124,7 @@
   },
   "schedule.fire.claimed": {
    "fields": {
+    "digest": ["str"],
     "job": ["str"],
     "key": ["str"],
     "now": ["float"],
