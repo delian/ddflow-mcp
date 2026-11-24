@@ -212,9 +212,9 @@ def test_no_ci_script_or_hook_config_names_the_system_temp_directory():
     offenders = []
     for f in files:
         rel = f.relative_to(ROOT).as_posix()
-        if rel in _SYSTEM_TMP_BY_DESIGN or not f.is_file():
+        if rel in _SYSTEM_TMP_BY_DESIGN or not f.is_file() or "__pycache__" in f.parts:
             continue
-        for n, line in enumerate(f.read_text().splitlines(), 1):
+        for n, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
             code = line.split("#", 1)[0]
             if re.search(r"(?<![\w.])/tmp(?!\w)", code):
                 offenders.append(f"{rel}:{n}: {line.strip()}")
