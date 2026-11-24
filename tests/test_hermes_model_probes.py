@@ -29,11 +29,6 @@ def test_the_default_route_is_the_consented_lan_endpoint_and_carries_no_key():
     assert "api-key" not in MP.PROVIDER_FLAGS and MP.KEY_ENV == ""  # no key at all
 
 
-def test_the_gemini_route_stays_available_by_name_only():
-    assert MP.gemini_flags().startswith("--provider gemini -m ")
-    assert MP.gemini_key_env() == "GEMINI_API_KEY"
-
-
 def test_the_batch_is_at_most_ten_prompts_and_uses_only_the_named_key():
     assert 0 < len(MP.PROBES) <= 10
     for p in MP.PROBES:

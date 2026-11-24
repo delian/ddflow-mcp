@@ -1,16 +1,15 @@
-"""The Hermes probes that need a MODEL CALL (HR-probes-model): one small batch, at most ten tiny
-prompts, through the provider route above (the LAN endpoint, no key; or Gemini with the key by NAME only).
+"""The Hermes probes that need a MODEL CALL: one small batch, at most ten tiny prompts.
 
-Operator consent 2026-11-24 (AskUserQuestion, 'Use the Gemini key'): about ten tiny prompts in the
-throwaway container (the empty probe directory the only mount), never the operator's home, keys or
-checkout. Every command runs inside the container; the key is in the exec's environment (`docker
-exec -e GEMINI_API_KEY`) and is never in a command line. One provider (`--provider gemini`) and a
-turn cap on every call: nothing here switches key or provider.
+Consents (operator, 2026-11-24, AskUserQuestion): first 'Use the Gemini key' (HR-probes-model: key by
+environment variable NAME, stopped at the first 429 of the free-tier daily quota), then 'Use the LAN
+DeepSeek endpoint' (this module's route: the operator's OpenAI-compatible endpoint, NO key). Both: the
+throwaway container, the empty probe directory the only mount, never the operator's home, keys or
+checkout. One provider route and a turn cap on every call: nothing here switches key or provider.
 
 Ports and adapters: this module is DATA (shell lines for `docker exec`), not behaviour. The one
 external boundary is `runner.Exec` (adapter `DockerExec`, fake `FakeExec`); the paths below are
-inside the disposable container, whose one mount is the empty probe directory. It lives in
-`probes/`, outside the ddflow package, and is imported by no ddflow module."""
+inside the disposable container. It lives in `probes/`, outside the ddflow package, and is imported
+by no ddflow module."""
 
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ from typing import NamedTuple
 from probes import PRE, STUB
 
 #: The consented route (operator, 2026-11-24, 'Use the LAN DeepSeek endpoint'): the operator's own
-#: OpenAI-compatible endpoint, NO key. The Gemini route (key by NAME only) stays available below.
+#: OpenAI-compatible endpoint, NO key.
 LAN_URL = "http://10.220.230.242:8000/v1"
 LAN_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 #: `--reasoning high`: the endpoint answers HTTP 400 to Hermes's default effort (probed 2026-11-24: it accepts
@@ -44,14 +43,6 @@ Z_CONFIG = (
     "agent:\\n  max_turns: {turns}\\n  reasoning_effort: high\\n' > $HERMES_HOME/config.yaml; "
 )
 WARM_CMD = f"{PRE} export HERMES_HOME={HOME_DIR}; hermes chat --oneshot -Q -q hi; echo warm-rc=$?"
-
-
-def gemini_flags() -> str:
-    return "--provider gemini -m gemini-3.5-flash-lite"
-
-
-def gemini_key_env() -> str:
-    return "GEMINI_API_KEY"
 
 
 class Probe(NamedTuple):
@@ -107,7 +98,7 @@ PROBES: tuple[Probe, ...] = (
           + "; echo --find; find /probe/hwarm /probe/w9 -iname '*probe-skill*' 2>/dev/null | head", WALL_S),
     Probe("m6-mcp-prefix", "the mcp_<server>_<tool> prefix and a real tool call into a stdio MCP server from a lane-private config.yaml",
           f"{PRE} cat > /probe/stubmcp.py <<'PYEOF'\n{STUB}\nPYEOF\n"
-          "rm -f /probe/stub-mcp-log.jsonl; printf 'mcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > /probe/hwarm/config.yaml; "
+          "rm -f /probe/stub-mcp-log.jsonl; mkdir -p /probe/hwarm; printf 'mcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > /probe/hwarm/config.yaml; "
           + _chat("hm6", "/probe/w6", "Call the echo tool with the text hi, then reply done.", turns=5).removeprefix(PRE)
           + "; echo --stub-log; head -c 3000 /probe/stub-mcp-log.jsonl", WALL_S),
 )  # fmt: skip

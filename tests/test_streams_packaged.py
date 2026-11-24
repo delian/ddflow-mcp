@@ -11,6 +11,7 @@ successful turn were NOT probed: no rule invents them.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,8 @@ def test_the_success_path_of_the_lan_probe_maps_to_started_tool_settled(tmp_path
     ]
     got = [e for e in (SM.map_line(ln, rules) for ln in lines) if e]
     assert [e.event for e in got] == ["started", "tool", "settled"], got
-    assert got[1].fields == {"name": "terminal", "id": got[1].fields["id"]}
+    first_id = re.search(r'"tool_use", "name": "terminal", "tool_call_id": "([^"]+)"', fx).group(1)
+    assert got[1].fields == {"name": "terminal", "id": first_id}  # the id is the fixture's own
     assert got[2].fields["tokens"] == 20548 and got[2].fields["text"] == "/probe/w3"
 
 

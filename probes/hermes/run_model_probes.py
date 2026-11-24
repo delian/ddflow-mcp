@@ -34,14 +34,18 @@ def run(
     clock=time.monotonic,
 ) -> int:
     """Run the batch in order; STOP at the first rate limit (the run's own output or Hermes's log) and
-    return 1: never the next prompt, another key or another provider. Past ``batch_budget_s`` (45
-    minutes) it stops with 3, whatever the prompts are doing."""
+    return 1: never the next prompt, another key or another provider. The 45 minute batch budget is
+    checked before each prompt (a spent budget returns 3), and one prompt's retry budget is cut to
+    what is left of it; a single run is bounded by its own wall time (``WALL_S``)."""
     t0 = clock()
     for p in MP.PROBES:
         if clock() - t0 > batch_budget_s:
             print("batch budget spent, stopping")
             return 3
-        res = R.backoff_run(ex, ["bash", "-lc", p.cmd], timeout=p.timeout, budget_s=budget_s)
+        left = max(0.0, batch_budget_s - (clock() - t0))
+        res = R.backoff_run(
+            ex, ["bash", "-lc", p.cmd], timeout=p.timeout, budget_s=min(budget_s, left)
+        )
         R.save(out, p.id, res, version=version, date=date, secrets=secrets)
         limited = R.rate_limited(res) or bool(
             ex.run(["bash", "-lc", QUOTA_CHECK], timeout=30).stdout.strip()
