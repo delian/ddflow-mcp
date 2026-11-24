@@ -1,0 +1,11 @@
+[exempt]
+"ddflow/core/jobwhen.py:ASCII_MAX" = 'the last ASCII code point: what the tokenizer treats as outside the language, not a setting'
+"ddflow/core/jobwhen.py:MAX_ARGS" = 'the most arguments a function or fact call takes: a limit of the closed grammar format (r-bounded-everything)'
+"ddflow/core/jobwhen.py:MAX_DEPTH" = 'the deepest an expression may nest: a limit of the closed grammar format, kept below Python recursion limit'
+"ddflow/core/jobwhen.py:MAX_DIGITS" = 'the most digits a number literal has: a limit of the grammar format'
+"ddflow/core/jobwhen.py:MAX_LIST" = 'the most items in a list literal or joined by and/or: a limit of the grammar format'
+"ddflow/core/jobwhen.py:MAX_NAME" = 'the longest a name may be: a limit of the grammar format'
+"ddflow/core/jobwhen.py:MAX_NODES" = 'the most terms in one condition: a limit of the grammar format'
+"ddflow/core/jobwhen.py:MAX_SOURCE" = 'the longest condition text: a limit of the grammar format, the first thing checked so no later work is unbounded'
+"ddflow/core/jobwhen.py:MAX_STRING" = 'the longest string literal: a limit of the grammar format'
+"ddflow/core/jobwhen.py:MAX_TIMESTAMP" = 'the longest timestamp literal: a limit of the grammar format'
