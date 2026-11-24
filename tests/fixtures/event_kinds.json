@@ -492,7 +492,13 @@
    "v": 1
   },
   "host.restarted": {
-   "fields": {},
+   "fields": {
+    "boot_id": ["str"],
+    "boot_time": ["float"],
+    "detected_at": ["float"],
+    "lanes": ["list"],
+    "previous": ["str"]
+   },
    "v": 1
   },
   "item.abandoned": {

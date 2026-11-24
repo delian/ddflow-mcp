@@ -87,4 +87,4 @@ every lane the registry still shows running that started before the boot: `lane.
 `transient`, lease released, registry entry ended, nothing signalled. `ddflow lanes advise` then
 names the resume, under the same lane identity, and `repeat_claims` does not count the claim.
 `[restart] settle_lanes = false` turns it off. A user-manager stop without a reboot changes no boot
-id and is not covered; the planned `ddflow maintenance start` / `end` window is still open.
+id and is not covered; the planned maintenance window (a start and an end command) is still open.
