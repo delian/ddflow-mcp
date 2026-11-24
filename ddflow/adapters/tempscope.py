@@ -1,7 +1,7 @@
 """The temp scope: which folder is "the temporary directory" of this process (TMP-root).
 
 A command (or an MCP call) runs inside `temp_scope(shared, lane, env)`: ``tempfile`` (through the
-three hooks `fsio` binds, this module imports no `tempfile`), `temp_root()` and the environment every
+`tempfile` module `fsio` binds, this module imports none), `temp_root()` and the environment every
 child inherits follow ``lane``; all of it is restored afterwards. Scopes nest, and recompute from the
 list of open ones, so two threads that overlap and end in either order leave the process as the
 scopes still open want it, and never on the system temp. Nothing is made until a temporary path is
@@ -32,13 +32,14 @@ _SCOPES: list[_Scope] = []
 #: What the process had before the first scope: ``tempdir``, ``system`` (the system temp dir) and
 #: ``env`` (the original value, or None, of every variable a scope has set).
 _BASE: dict[str, Any] = {}
-#: `fsio` binds these: read and write ``tempfile.tempdir``, and ``tempfile.gettempdir``.
-_HOOKS: dict[str, Callable[..., Any]] = {}
+#: The `tempfile` module, bound once by `fsio` (the one home of it): read live, so a test that
+#: patches ``tempfile.gettempdir`` is seen.
+_TF: list[Any] = []
 
 
-def bind(get: Callable[[], Any], put: Callable[[Any], None], gettempdir: Callable[[], str]) -> None:
-    """Called once by `fsio`, the one home of `tempfile`."""
-    _HOOKS.update(get=get, put=put, system=gettempdir)
+def bind(tempfile_module: Any) -> None:
+    """Called once by `fsio`."""
+    _TF[:] = [tempfile_module]
 
 
 def _apply() -> None:
@@ -48,9 +49,9 @@ def _apply() -> None:
     for sc in _SCOPES:
         wanted.update(sc.env)
     if _SCOPES:
-        _HOOKS["put"](str(_SCOPES[-1].lane))
+        _TF[0].tempdir = str(_SCOPES[-1].lane)
     elif "tempdir" in _BASE:
-        _HOOKS["put"](_BASE["tempdir"])
+        _TF[0].tempdir = _BASE["tempdir"]
     for k, v in wanted.items():
         ENV.set(k, v)
     for k, orig in list(_BASE.get("env", {}).items()):
@@ -73,7 +74,7 @@ def temp_scope(
     them), ``make`` creates the lane folder when a temporary path is first asked for."""
     env = dict(env or {})
     if not _SCOPES:
-        _BASE.update(tempdir=_HOOKS["get"](), system=Path(_HOOKS["system"]()), env={})
+        _BASE.update(tempdir=_TF[0].tempdir, system=Path(_TF[0].gettempdir()), env={})
     for k in env:
         _BASE["env"].setdefault(k, ENV.get(k))
     lane = Path(lane)
@@ -98,12 +99,12 @@ def prepare_temp() -> None:
 def temp_root() -> Path:
     """The folder a fixed-name file shared between processes belongs in: the project's shared temp
     root inside a scope (every lane of the project sees it), else the system temp."""
-    return _SCOPES[-1].shared if _SCOPES else Path(_HOOKS["system"]())
+    return _SCOPES[-1].shared if _SCOPES else Path(_TF[0].gettempdir())
 
 
 def system_temp_root() -> Path:
     """The system temporary directory, whatever scope is open: the place a restart wipes."""
-    return _BASE["system"] if _SCOPES else Path(_HOOKS["system"]())
+    return _BASE["system"] if _SCOPES else Path(_TF[0].gettempdir())
 
 
 def scope_originals() -> dict[str, str | None]:
