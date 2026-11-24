@@ -115,6 +115,10 @@ def _normalise(text: str, repo: Path) -> str:
         "(created <date>, review by <date>)",
         text,
     )
+    # `ddflow cadence` lists a never-run pass's first run with its offset into the first interval: a
+    # stable hash of the project's first event time, which is "now" on every run, so the pin must not
+    # hold the number (the instant itself is already <time>).
+    text = re.sub(r"\(offset [\d.]+ of", "(offset <n> of", text)
     text = re.sub(r"\bQ[0-9a-f]{10}\b", "<ask>", text)  # an approval request id is random
     text = re.sub(
         r"\b[0-9a-f]{10,40}\b", "<hex>", text
