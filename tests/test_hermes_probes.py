@@ -17,6 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"
 import runner as R
 
 
+#: A placeholder, not a credential (kept low-entropy so a secret scanner does not mistake it for one).
+SECRET = "placeholder-value-for-the-test"
+
+
 def test_the_container_command_mounts_only_the_probe_directory(tmp_path):
     argv = R.container_argv("ddflow-hermes-probe-x", tmp_path, image="ubuntu:22.04")
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
@@ -54,18 +58,18 @@ def test_the_container_is_removed_even_when_a_probe_raises(tmp_path):
 
 
 def test_a_saved_fixture_is_dated_versioned_and_carries_no_secret(tmp_path):
-    res = R.ExecResult(["hermes", "--version"], 0, "Hermes 0.23.3 key=sk-SECRET123456789", "", 0.5)
+    res = R.ExecResult(["hermes", "--version"], 0, "Hermes 0.23.3 token " + SECRET, "", 0.5)
     path = R.save(
         tmp_path,
         "p0-version",
         res,
         version="0.23.3",
         date="2026-11-24",
-        secrets=["sk-SECRET123456789"],
+        secrets=[SECRET],
     )
     data = json.loads(path.read_text())
     assert data["version"] == "0.23.3" and data["date"] == "2026-11-24" and data["rc"] == 0
-    assert "SECRET" not in path.read_text() and "[redacted]" in data["stdout"]
+    assert SECRET not in path.read_text() and "[redacted]" in data["stdout"]
 
 
 def test_a_fake_exec_answers_in_order_and_records_calls():
