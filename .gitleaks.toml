@@ -198,3 +198,17 @@ useDefault = true
   regexTarget = "match"
   paths = ['''^\.ddflow/events/[^/]+\.jsonl$''']
   regexes = ['''^cache_key":"[0-9a-f]{16}"$''']
+
+[[allowlists]]
+  # The committed event shard rs-l6.jsonl quotes a review finding that gives ddflow's
+  # `exec_argv` the example argument `HERMES_KEY=sk-live-abc123` (a `NAME=VALUE` passed where a
+  # bare name belongs). The value is a sequential placeholder, not a credential; the
+  # generic-api-key rule reads it because of the `KEY=` prefix. History cannot be rewritten, so
+  # it is named by exact value, exactly the generic-api-key rule, exactly the event-log shard
+  # files: any other value after `HERMES_KEY=`, or this one outside the shards, still fires.
+  description = "the placeholder HERMES_KEY example quoted in a committed review finding is not a key"
+  targetRules = ["generic-api-key"]
+  condition = "AND"
+  regexTarget = "match"
+  paths = ['''^\.ddflow/events/[^/]+\.jsonl$''']
+  regexes = ['''^HERMES_KEY=sk-live-abc123'?$''']
