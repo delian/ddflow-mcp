@@ -51,6 +51,11 @@ def exec_argv(container: str, argv: Sequence[str], env_names: Sequence[str] = ()
     """``docker exec`` for ``argv`` in ``container``. A secret reaches the process ONLY as an
     environment variable NAME (``-e NAME``): docker reads the value from the caller's environment,
     so no value is ever in an argv, a log or a fixture."""
+    for n in env_names:
+        if (
+            not n.isidentifier()
+        ):  # NAME=VALUE (or anything but a bare name) would put a value in an argv
+            raise Refused(f"{n!r} is not a bare environment variable name")
     flags = [x for n in env_names for x in ("-e", n)]
     return ["docker", "exec", "-i", *flags, container, *argv]
 

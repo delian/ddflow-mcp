@@ -53,6 +53,14 @@ def test_the_key_goes_by_name_into_docker_exec_and_never_as_a_value():
     assert "=" not in argv[4]  # a bare NAME: docker reads the value from the caller's environment
 
 
+def test_a_name_with_a_value_is_refused_so_no_secret_can_ride_in_an_argv():
+    import pytest
+
+    for bad in ("KEY=" + SECRET, "A B", "", "-x", "KEY;ls"):
+        with pytest.raises(R.Refused):
+            R.exec_argv("c1", ["true"], env_names=(bad,))
+
+
 def test_no_env_names_means_no_e_flag():
     assert "-e" not in R.exec_argv("c1", ["true"])
 
