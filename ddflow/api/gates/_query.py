@@ -29,7 +29,7 @@ from ...services.review import checklist as CK
 from ...views.markdown import new_reports_line
 from .._base import _load, missing_item_hint
 from ..lifecycle.claim import _new_report_count
-from ._timeout import _with_run_timeout
+from ._timeout import _with_full, _with_run_timeout
 
 
 def _recorded_since(rec, started_at: str) -> bool:
@@ -110,7 +110,9 @@ def sweep_dead_runs(repo: Path, agent: str, item: str = "") -> list[str]:
     return swept
 
 
-def _resolve(repo: Path, item: str, gate: str, agent: str, timeout_s: int | None = None):
+def _resolve(
+    repo: Path, item: str, gate: str, agent: str, timeout_s: int | None = None, full: bool = False
+):
     """(log, cfg, state, item, gatedef) or an Outcome explaining why not.
 
     One place for the two existence checks every gate operation needs. `approve` once
@@ -133,6 +135,10 @@ def _resolve(repo: Path, item: str, gate: str, agent: str, timeout_s: int | None
     gdef = _with_run_timeout(cfg, known.get(gate), timeout_s, item, gate)
     if isinstance(gdef, O.Outcome):
         return gdef
+    if full:
+        gdef = _with_full(gdef, item, gate)
+        if isinstance(gdef, O.Outcome):
+            return gdef
     return log, cfg, st, it, gdef, known
 
 

@@ -114,9 +114,8 @@ COMMANDS: tuple[Command, ...] = (
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_GATE_RUN_EPILOG,
         tool="ddflow_gate_run",
-        description="Execute a command gate (tests, linters) and record the result "
-        "with its evidence. Agent gates cannot be run this way; they are "
-        "recorded with ddflow_gate_record.",
+        description="Execute a command gate (tests, linters) and record the result. "
+        "Agent gates are recorded with ddflow_gate_record.",
         call=lambda repo, a, agent, called_from=None: _api().gate_run(
             repo,
             a["id"],
@@ -127,6 +126,7 @@ COMMANDS: tuple[Command, ...] = (
             force=bool(a.get("force")),
             reason=a.get("reason", "") or "",
             timeout_s=a.get("timeout"),
+            full=bool(a.get("full")),
         ),
         payload=("gate", "outcome", "evidence"),
         render=L.run_text,
@@ -149,6 +149,12 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="seconds THIS run may take instead of the gate's own timeout (and, for ci, [ci].timeout_s); at most [gates].max_run_timeout_s",
             ),
             Param(
+                "full",
+                type="boolean",
+                help="ci: whole suite.",
+                cli_help="ci gate only: run the whole suite (`ddflow ci run --full`) and record the outcome as this gate's",
+            ),
+            Param(
                 "rerun_failed",
                 type="boolean",
                 cli_only=True,
@@ -157,7 +163,6 @@ COMMANDS: tuple[Command, ...] = (
         ),
         flag_exempt={
             **OVERRIDE_EXEMPT,
-            "--full": "a flag of `ddflow ci run`, named in this command's help epilog only",
             "--ref": "a flag of `ddflow ci run`, named in this command's help epilog only",
             "--rerun-failed": "a terminal-side diagnosis of a flaky failure; the gate stays FAILED either way, so an agent gains nothing from it over the evidence's failed_tests (tools/list byte budget)",
         },
