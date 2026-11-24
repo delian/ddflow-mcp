@@ -19,14 +19,15 @@ from typing import Any
 
 from ...adapters import fsio
 from ...adapters import proc as P
-from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
+from ...adapters.env import PATH_SEP
 from ...config import Config
 from .. import workdir as WD
 from ..lanes import unit as UNIT
 from . import client as CL
 from . import spec as SP
+from . import wiring
 
 _LOCK_SLACK_S = (
     1.0  #: how long past `start_timeout_s` a second start waits for the lane's start lock
@@ -82,7 +83,7 @@ def start(  # noqa: PLR0913 - the launch's own named options, all keyword-only
     """Launch the supervisor of ``lane`` running ``argv`` (a list, never a shell line)."""
     if not cfg.pty_sup.enabled:
         return Started(False, "[pty_sup] enabled is false: no pty supervisor is started")
-    if why := PT.unsupported():
+    if why := wiring.pty().unsupported() or wiring.endpoint().unsupported():
         return Started(False, why)
     if not argv or not all(isinstance(a, str) for a in argv):
         return Started(False, "a lane command is a non-empty list of strings")
@@ -126,7 +127,7 @@ def _env() -> dict[str, str]:
     code that started it, wherever that was imported from (an installed copy, a checkout)."""
     root = str(Path(__file__).resolve().parents[3])
     env = dict(ENV.snapshot())
-    env["PYTHONPATH"] = PT.path_separator().join(p for p in (root, env.get("PYTHONPATH", "")) if p)
+    env["PYTHONPATH"] = PATH_SEP.join(p for p in (root, env.get("PYTHONPATH", "")) if p)
     return env
 
 

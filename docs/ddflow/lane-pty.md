@@ -21,6 +21,28 @@ action on the existing tool, no new tool is listed. Starting and attaching are c
 The `pty` backend of the `Transport` port (`ddflow.adapters.transport.TRANSPORTS["pty"]`,
 `services/lanes/transport_pty.py`) maps start, signal, observe, copy_in, copy_out and cleanup onto it.
 
+## Ports and adapters (RS-pty-ports)
+
+The supervisor, its client and its daemon are plain logic over five ports and import no `os`,
+`socket`, `termios` or `selectors` (a test pins it; rule r-hexagonal-clean-architecture):
+
+| Port | What it is | Default adapter | Fake | Page |
+|---|---|---|---|---|
+| `Pty` (+ `PtySession`) | start a command on a pty; read, write, resize, signal, poll | `OsPty` | `FakePty` (a scripted echo child) | [adapters/pty.md](adapters/pty.md) |
+| `Terminal` | the person's terminal: typed input, screen, size, resize, raw mode | `OsTerminal` | `FakeTerminal` | [adapters/pty.md](adapters/pty.md) |
+| `Detach` | the daemon's fork, its stdio and its stop handlers | `OsDetach` | `FakeDetach` | [adapters/pty.md](adapters/pty.md) |
+| `Endpoint` (+ `Listener`, `Stream`) | a private duplex byte stream between two local processes, several adapters by name | `UnixEndpoint` (`unix`) | `FakeEndpoint` (in-memory pairs; partial send, full buffer, EOF, error) | [adapters/duplex.md](adapters/duplex.md) |
+| `Poller` | wait until a source can be read or written | `OsPoller` | `FakePoller` | [adapters/poller.md](adapters/poller.md) |
+
+`services/ptysup/wiring.py` is the one place the defaults are chosen: `daemon.serve(spec, ports=...)`
+and the client functions (`endpoint=`, `terminal=`, `poller=`) take their own. A Windows pty (ConPTY)
+is a new `Pty` adapter; a TCP, TLS, SSH-tunnel or WebSocket transport is a new `Endpoint` registered
+in `ENDPOINTS`; neither edits the supervisor, the wire protocol, the knobs or the `lanes pty` surface.
+`Supervisor.step(timeout)` is one pass of its loop, so `tests/test_pty_supervisor_fakes.py` drives a
+supervisor on fakes with no descriptor, socket or wait (a client that does not read, a partial send, the
+last output of a dying child, a takeover's order, every timer on a fake clock); the real-process
+tests in `tests/test_pty_supervisor*.py` stay as the integration check.
+
 ## What it guarantees
 
 - **The lane is never blocked by a missing viewer.** A pty nobody reads fills and blocks the child.

@@ -83,7 +83,7 @@ def test_stdlib_renderer_matches_jinja_on_the_shipped_templates():
         undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True, autoescape=False
     )
     cases = {
-        "review_system": {"extra_rules": "be terse"},
+        "review_system": {"extra_rules": "be terse", "checklist": "1. check ports"},
         "review_user": {
             "intent": "i",
             "context": "c",
