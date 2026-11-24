@@ -1,0 +1,19 @@
+{
+ "probe": "p08-mcp-help",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes mcp --help; echo rc=$?"
+ ],
+ "rc": 0,
+ "secs": 1.1,
+ "stdout": "usage: hermes mcp [-h]\n                  {add,remove,rm,list,ls,test,configure,config,login,reauth,picker,catalog,install} ...\n\nManage MCP server connections. MCP servers provide additional tools via the\nModel Context Protocol. Use 'hermes mcp add' to connect to a new server.\nRunning Hermes itself as an MCP server is the mcp-serve plugin: `hermes\nplugins install mcp-serve`.\n\npositional arguments:\n  {add,remove,rm,list,ls,test,configure,config,login,reauth,picker,catalog,install}\n    add                 Add an MCP server (discovery-first install)\n    remove (rm)         Remove an MCP server\n    list (ls)           List configured MCP servers\n    test                Test MCP server connection\n    configure (config)  Toggle tool selection\n    login               Force re-authentication for an OAuth-based MCP server\n    reauth              Re-authenticate one OAuth MCP server, or all of them\n                        (--all)\n    picker              Interactive catalog picker (also the default for\n                        `hermes mcp`)\n    catalog             List Nous-approved MCPs available for one-click\n                        install\n    install             Install a catalog MCP by name (e.g. `hermes mcp\n                        install deepwiki`)\n\noptions:\n  -h, --help            show this help message and exit\nrc=0\n",
+ "stderr": "",
+ "truncated": false
+}

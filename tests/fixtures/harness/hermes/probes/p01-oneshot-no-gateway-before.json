@@ -1,0 +1,19 @@
+{
+ "probe": "p01-oneshot-no-gateway-before",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; ps -eo pid,args | grep -i hermes | grep -v grep; echo ps-rc=$?"
+ ],
+ "rc": 0,
+ "secs": 0.21,
+ "stdout": "ps-rc=1\n",
+ "stderr": "",
+ "truncated": false
+}

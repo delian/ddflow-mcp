@@ -1,0 +1,19 @@
+{
+ "probe": "p06-reasoning",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; hermes chat --help | grep -A3 -- '--reasoning'"
+ ],
+ "rc": 0,
+ "secs": 1.1,
+ "stdout": "                   [--reasoning LEVEL] [-s SKILLS] [--provider PROVIDER]\n                   [--base-url URL] [--api-key KEY] [-v] [-Q]\n                   [--format {text,stream-json}] [--resume SESSION_ID]\n                   [--no-restore-cwd] [--in DIR] [--continue [SESSION_NAME]]\n--\n  --reasoning LEVEL     Reasoning effort for this session: none, minimal, low,\n                        medium, high, xhigh, max, or ultra. Overrides\n                        agent.reasoning_effort for this run only (same levels\n                        as the /reasoning slash command).\n",
+ "stderr": "",
+ "truncated": false
+}

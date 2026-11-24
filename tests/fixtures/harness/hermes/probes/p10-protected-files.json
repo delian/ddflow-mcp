@@ -1,0 +1,19 @@
+{
+ "probe": "p10-protected-files",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; grep -rn -i -E 'protected_files|PROTECTED_|protected file' /root/.hermes/hermes-agent --include=*.py | head -20"
+ ],
+ "rc": 0,
+ "secs": 0.44,
+ "stdout": "/root/.hermes/hermes-agent/agent/context_file_sources.py:33:    \"skipped\": (\"\u2717\", \"not loaded \u2014 resolves outside the project or to a protected file\"),\n/root/.hermes/hermes-agent/agent/prompt_builder.py:1584:            logger.warning(\"Skipping context file %s: it resolves outside %s or to a protected file\", path, root)\n/root/.hermes/hermes-agent/agent/secret_sources/base.py:145:    :meth:`protected_env_vars` so a vault holding its own access token can't\n/root/.hermes/hermes-agent/agent/secret_sources/base.py:180:    def protected_env_vars(self, cfg: dict) -> frozenset[str]:\n/root/.hermes/hermes-agent/agent/secret_sources/registry.py:406:            for var in source.protected_env_vars(cfg):\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:441:    daemon (:func:`_run_protected_sync_provider_call`) that holds the socket keeps streaming to its own\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:454:def _run_protected_sync_provider_call(callback: Callable[[dict[str, Any]], Any], kwargs: dict[str, Any]) -> Any:\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:1172:        self._protected_cancel_check = _capture_aux_cancel_check() if _aux_interrupt_protected() else None\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:1184:        check = self._protected_cancel_check\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:1231:        begin_timeout_cleanup = getattr(self._protected_cancel_check, \"begin_timeout_cleanup\", None)\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:2635:        return _run_protected_sync_provider_call(callback, kwargs)\n/root/.hermes/hermes-agent/agent/auxiliary_client.py:2643:                kwargs, lambda request: _run_protected_sync_provider_call(callback, request),\n/root/.hermes/hermes-agent/agent/turn_explainers.py:216:        Every path is backtick-wrapped via ``_neutralize_footer_paths`` so protected files cannot be\n/root/.hermes/hermes-agent/agent/file_safety.py:20:    CREDENTIAL_STORE_DIRS, HERMES_PROTECTED_SUBPATHS, HOME_ENV_FILES, SECRET_CACHE_STORES)\n/root/.hermes/hermes-agent/agent/file_safety.py:374:    from agent.runtime_self_protection import is_protected_path, split_entry\n/root/.hermes/hermes-agent/agent/file_safety.py:376:    if is_protected_path(path) or (entry and is_protected_path(path, follow=False)):\n/root/.hermes/hermes-agent/agent/file_safety.py:404:        for sub in HERMES_PROTECTED_SUBPATHS:\n/root/.hermes/hermes-agent/agent/runtime_self_protection.py:14:* :func:`is_protected_path` \u2014 is a filesystem path protected? Wired into the\n/root/.hermes/hermes-agent/agent/runtime_self_protection.py:126:def _protected_snapshot(executable: str, prefix: str) -> tuple[tuple[str, str], ...]:\n/root/.hermes/hermes-agent/agent/runtime_self_protection.py:155:    return _protected_snapshot(getattr(sys, \"executable\", \"\") or \"\", getattr(sys, \"prefix\", \"\") or \"\")\n",
+ "stderr": "",
+ "truncated": false
+}

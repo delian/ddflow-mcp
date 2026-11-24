@@ -1,0 +1,19 @@
+{
+ "probe": "p01-oneshot-nokey",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-20261124b",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/probe/hc$(date +%s); echo home=$HERMES_HOME; t0=$(date +%s%N); hermes chat --oneshot -Q --format stream-json -q 'reply ok' > /probe/h1.cold.out 2> /probe/h1.cold.err; echo cold-rc=$?; t1=$(date +%s%N); hermes chat --oneshot -Q --format stream-json -q 'reply ok' > /probe/h1.warm.out 2> /probe/h1.warm.err; echo warm-rc=$?; t2=$(date +%s.%N); echo cold-secs=$(echo \"$t1 - $t0\" | bc -l 2>/dev/null) warm-secs=$(echo \"$t2 - $t1\" | bc -l 2>/dev/null); echo --cold-out; cat /probe/h1.cold.out; echo --cold-err; cat /probe/h1.cold.err; echo --warm-out; cat /probe/h1.warm.out; echo --warm-err; cat /probe/h1.warm.err; du -sh /probe/h1; ps -eo pid,args | grep -i 'hermes.*gateway' | grep -v grep; echo gw-ps-rc=$?"
+ ],
+ "rc": 0,
+ "secs": 20.56,
+ "stdout": "home=/probe/hc1795532973\ncold-rc=1\nwarm-rc=1\ncold-secs= warm-secs=\n--cold-out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"\", \"session_id\": \"\", \"timestamp\": 1795532991000}\n{\"type\": \"result\", \"session_id\": \"\", \"exit_code\": 1, \"text\": \"\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 457, \"error\": \"credentials or agent init failed\", \"timestamp\": 1795532991457}\n--cold-err\nhermes: preparing dependencies for this data root (the checkout's updates belong to /root/.hermes)...\nPreparing the isolated Hermes runtime\u2026\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n  \u2192 Installing Python dependencies\u2026\n  \u2713 Installing Python dependencies\n\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n  Run:  hermes setup\n\n\n\u2624 Hermes Setup \u2014 Non-interactive mode\n\n  No interactive TTY detected for the first-run setup prompt.\n  The interactive wizard cannot be used here.\n\n  Configure Hermes using environment variables or config commands:\n    hermes config set model.provider custom\n    hermes config set model.base_url http://localhost:8080/v1\n    hermes config set model.default your-model-name\n\n  Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.\n  Run 'hermes setup' in an interactive terminal to use the full wizard.\n\nError: credentials or agent init failed\n\nsession_id: \n--warm-out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"\", \"session_id\": \"\", \"timestamp\": 1795532992604}\n{\"type\": \"result\", \"session_id\": \"\", \"exit_code\": 1, \"text\": \"\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 550, \"error\": \"credentials or agent init failed\", \"timestamp\": 1795532993154}\n--warm-err\n\nIt looks like Hermes isn't configured yet -- no API keys or providers found.\n\n  Run:  hermes setup\n\n\n\u2624 Hermes Setup \u2014 Non-interactive mode\n\n  No interactive TTY detected for the first-run setup prompt.\n  The interactive wizard cannot be used here.\n\n  Configure Hermes using environment variables or config commands:\n    hermes config set model.provider custom\n    hermes config set model.base_url http://localhost:8080/v1\n    hermes config set model.default your-model-name\n\n  Or set OPENROUTER_API_KEY (OpenRouter) / OPENAI_API_KEY (OpenAI) in your environment.\n  Run 'hermes setup' in an interactive terminal to use the full wizard.\n\nError: credentials or agent init failed\n\nsession_id: \n486M\t/probe/h1\ngw-ps-rc=1\n",
+ "stderr": "",
+ "truncated": false
+}
