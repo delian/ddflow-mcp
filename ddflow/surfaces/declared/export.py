@@ -515,6 +515,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="run: seconds this run may take (at most [gates].max_run_timeout_s).",
                 cli_help="run: seconds this run may take instead of [ci].timeout_s (at most [gates].max_run_timeout_s)",
             ),
+            Param(
+                "list_guards",
+                type="boolean",
+                cli_only=True,
+                cli_help="print the guard tier a selected run takes for every item: each test file, what it cost, why it is in, and what the budget left out",
+            ),
             Param("action", help="run | status (default) | failed-first | log.", mcp_only=True),
         ),
         tool_order=("action", "ref", "base", "command", "full", "timeout"),
@@ -523,6 +529,7 @@ COMMANDS: tuple[Command, ...] = (
             "--result": "`ci record`: see --stage",
             "--report": "`ci record`: see --stage",
             "--sha": "`ci record`: see --stage",
+            "--list-guards": "the guard tier is read at a terminal (tools/list byte budget); an agent reads `guard_tier` in the ci gate evidence",
         },
         call=lambda repo, a, agent, called_from=None: _api().ci_tool(
             repo,

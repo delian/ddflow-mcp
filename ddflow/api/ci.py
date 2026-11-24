@@ -8,6 +8,7 @@ from pathlib import Path
 from ..core import outcome as O
 from ..services import ci as CI
 from ..services import leasekeep as LK
+from ..services.ci import guards as GD
 from ..services.ci import outlog as OL
 from ..services.ci import owner as OW
 from ._base import _load
@@ -173,3 +174,17 @@ def status(repo: Path, *, agent: str = "") -> O.Outcome:
         "why": why or (f"{missing!r} is not installed" if missing else ""),
     }
     return O.ok("ci.status", **data)
+
+
+def guards(repo: Path, *, where: Path | None = None, agent: str = "") -> O.Outcome:
+    """`ddflow ci run --list-guards`: the guard tier of ``where`` (default ``repo``), what each
+    test file cost (the durations of ``repo``), why it is in and what the budget left out."""
+    _log, cfg, _st = _load(repo, agent)
+    got = GD.tier(cfg, Path(where or repo), repo=repo)
+    return O.ok(
+        "ci.guards",
+        lines=GD.listing(got),
+        tier=[{"path": g.path, "why": g.why, "seconds": g.seconds} for g in got.guards],
+        excluded=[{"path": p, "why": m} for p, m in got.left_out],
+        **got.evidence(),
+    )
