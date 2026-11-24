@@ -27,6 +27,7 @@ from ...services import items as IT
 from ...services import landed as LD
 from ...services import leases as L
 from ...services import waiting as WG
+from ...services.leases import expired_overlap as EO
 from ..lifecycle.claim import _worktree_held_by
 from ..record_update import item_set, update_record
 
@@ -504,11 +505,23 @@ def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False)
         globs_dropped=_dropped(it, accepted),
         globs_withheld=withheld,
         globs_overtook=overtook,
+        **_expired_fields(log, cfg, it, lease, accepted),
         needs_dropped=[n for n in it.needs if n not in fields["needs"]]
         if "needs" in fields
         else [],
         tags_dropped=[n for n in it.tags if n not in fields["tags"]] if "tags" in fields else [],
     )
+
+
+def _expired_fields(log, cfg, it, lease, accepted: list[str] | None) -> dict[str, Any]:
+    """``globs_expired`` (and the sentence to print) for files an EXPIRED lease's branch still
+    has unmerged commits to, which this update took (B-expired-lease-glob-handover); {} when
+    there are none, so the answer keeps its old shape."""
+    if lease is None or not accepted:
+        return {}
+    taken = [g for g in accepted if g not in _held_globs(it)]
+    rows = EO.expired_overlaps(log.root, cfg, L._fold(log), taken, me=lease.holder, now=time.time())
+    return {"globs_expired": rows, "globs_expired_note": EO.advice(rows)} if rows else {}
 
 
 def _withdraw_stale_wait(log, it, lease, globs: list[str] | None, withheld: list[str]) -> None:

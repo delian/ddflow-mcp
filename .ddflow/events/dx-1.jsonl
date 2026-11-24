@@ -425,3 +425,4 @@
 {"agent":"dx-1","data":{"at":1795518793.650614,"holder":"dx-1"},"id":"e626b677e4d621e437aea3b47","kind":"lease.renewed","lamport":227558,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T11:13:13.949003Z"}
 {"agent":"dx-1","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e455b438b7764f5e7007e07f6","kind":"cadence.ran","lamport":227560,"schema":1,"subject":"recall_recheck:TMP-pytest-retention","ts":"2026-11-24T11:13:18.636215Z"}
 {"agent":"dx-1","data":{"at":1795519678.328393,"holder":"dx-1"},"id":"e141aa98e6474d1600f88aa78","kind":"lease.renewed","lamport":227627,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T11:27:59.827471Z"}
+{"agent":"dx-1","data":{"at":1795519990.4592202,"holder":"dx-1"},"id":"eb4e3307b8416972763809081","kind":"lease.renewed","lamport":227647,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T11:33:10.774365Z"}

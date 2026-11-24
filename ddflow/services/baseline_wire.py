@@ -108,16 +108,33 @@ def behind(repo: Path, fork: str, tip: str) -> int:
     return int(found.out) if found.ok and found.out.isdigit() else 0
 
 
-def base_of(gate: str, repo: Path, tree: Path, base: str) -> tuple[str, str, int]:
+def merged_base(repo: Path, tip: str, tested: str) -> str:
+    """The newest commit of the base that the tested tree ``tested`` (a ci run's scratch merge,
+    `ci_run.tested_sha`) holds: ``merge-base(tip, tested)``, "" when ``tested`` is empty or git
+    cannot say (not a commit here, no common ancestor): the caller then keeps the tip."""
+    if not tested:
+        return ""
+    found = W.git(repo, "merge-base", tip, tested)
+    return found.out.strip() if found.ok and found.out.strip() else ""
+
+
+def base_of(gate: str, repo: Path, tree: Path, base: str, tested: str = "") -> tuple[str, str, int]:
     """``(sha, tip, behind)``: the commit the ``gate`` result is judged against, main's tip and
-    how far the branch's fork lags it. ``("", "", 0)`` when ``base`` does not resolve."""
+    how far the branch's fork lags it. ``("", "", 0)`` when ``base`` does not resolve.
+
+    ci is judged at the main commit its run MERGED, which is what ``tested`` (the run's tree)
+    holds, not at main's tip when the gate ends: main may have moved during a queue wait of
+    hours, and a test it fixed since would read as the branch's new failure (B48c70b6773). A run
+    without that fact is judged at the tip."""
     tip = W.rev(repo, base)
     if not tip:
         return "", "", 0
     fork = fork_point(tree, tip)
     lag = behind(repo, fork, tip)
-    sha = tip if gate == "ci" else (fork or tip)
-    return sha, tip, lag
+    if gate == "ci":
+        sha = merged_base(repo, tip, tested) or tip
+        return sha, tip, behind(repo, sha, tip) if sha != tip else lag
+    return fork or tip, tip, lag
 
 
 def judge(held: BS.Baseline, ids: list[str], before: dict[str, str] | None) -> dict[str, Any]:
@@ -178,7 +195,7 @@ def _settle_different(
     }
 
 
-def compare(
+def compare(  # noqa: PLR0913, PLR0917 -- the gate's whole question; `apply` carries the same
     repo: Path,
     cfg: Any,
     gate: str,
@@ -189,8 +206,11 @@ def compare(
     run: Callable[..., tuple],
     tree: Path,
     before: dict[str, str] | None,
+    tested: str = "",
 ) -> dict[str, Any]:
     """``on_base``'s answer for ``ids``, from the record of the item's base when there is one.
+    ``tested`` is the commit a ci run's checks ran in (`ci_run.tested_sha`), which names the
+    main commit the run merged (`base_of`).
 
     ``measure_def()`` is the gate whose UNSCOPED command measures a whole base (the unit_tests
     gate, None when there is none); the record is kept under its command. Without a record the failing ids are run on
@@ -200,7 +220,7 @@ def compare(
     source, measure, keep = settings(cfg)
     if source != "recorded":
         return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
-    sha, tip, lag = base_of(gate, repo, tree, base)
+    sha, tip, lag = base_of(gate, repo, tree, base, tested)
     if not sha:
         return BR.on_base(repo, base, probe, ids, run, ttl_s, tree, before)
     whole = measure_def()
