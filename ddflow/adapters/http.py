@@ -154,6 +154,15 @@ def _hung_up(exc: BaseException) -> bool:
     )
 
 
+def host_of(url: str) -> str:
+    """The lower-cased host name of ``url``, or "" when it has none or is not a valid address: what an
+    allow-list of hosts is checked against (the parse stays in this one urllib home)."""
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
 def require_http_url(url: str) -> None:
     """Raise `HttpSchemeError` unless ``url`` is http(s): `urlopen` follows `file:` too, and
     an address from a config file must never read a local file (bandit B310)."""

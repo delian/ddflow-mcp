@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "watch.observed"
+why = "A watch read its source: the value it saw (ok) or why it could not read it (unavailable). A change from the last ok value also filed a proposal item."
+impact = "additive"
