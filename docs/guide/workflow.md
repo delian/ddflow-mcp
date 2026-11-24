@@ -547,7 +547,7 @@ graph is perfectly acyclic and the work still never finishes:
 | Detector | Catches |
 |---|---|
 | `dependency_cycle` | A needs B needs C needs A — always blocking |
-| `repeat_claims` | claimed and given up N times without completing (crash-expiries excluded: that is a different problem) |
+| `repeat_claims` | claimed and given up N times without completing (crash-expiries excluded: that is a different problem; so are lanes that ended `transient`, exit 75 or a recorded restart, which release their lease and are not failures, unless there are `[loops].max_transient_per_item` of them) |
 | `gate_flapping` | a gate whose verdict keeps flipping — flaky, or measuring a moving target |
 | `repeated_failure` | one gate failing N times in a row (default 3, `max_repeated_failures`) with the same output digest — the same failing patch re-applied, which never flips the verdict so `gate_flapping` misses it; a pass in between resets it, reviewer gates (`rubber_duck`, `critic`) are never counted |
 | `reopened` | work that will not stay done, usually because the acceptance criteria are not in the item |
