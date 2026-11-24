@@ -30,7 +30,7 @@ def _active(repo: Path, cfg: Config, lane: str):
     try:
         stack.enter_context(TR.active(Path(repo), cfg, lane or DEFAULT_LANE))
     except (TR.TmpError, OSError) as e:
-        print(f"ddflow: {e}; running without the project temp folder", file=sys.stderr)
+        sys.stderr.write(f"ddflow: {e}; running without the project temp folder\n")
         stack = contextlib.ExitStack()
     with stack:
         yield
