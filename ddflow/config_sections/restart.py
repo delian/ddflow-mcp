@@ -22,3 +22,8 @@ class RestartConfig:
         doc="Most lanes and most vanished /tmp files the RESTARTED finding names; the rest are counted.",
         check=int_at_least(1),
     )
+    settle_lanes: bool = knob(
+        True,
+        doc="Whether the periodic health pass (`ddflow health --run`) records a machine restart as a `host.restarted` event and ends every lane the registry still shows running that started before the boot: its `lane.ended` is class `transient`, its lease is released so the item is ready again and a lane can resume under the same identity, and the claim is not counted as a failure. Nothing is signalled. Off leaves the restart a local file and the lanes 'stopped (reason unknown)' until their leases expire.",
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )

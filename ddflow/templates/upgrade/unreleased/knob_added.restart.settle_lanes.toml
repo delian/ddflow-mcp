@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "restart.settle_lanes"
+new = "true"
+why = "RS-maintenance-window: the health pass records a machine restart as host.restarted and ends the lanes that died with it as transient."
+impact = "additive"

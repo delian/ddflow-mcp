@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "host.restarted"
+why = "a recorded host restart (the boot id changed): the pair of ids, the boot time and the lanes that died with it, written once per boot by the health pass."
+impact = "additive"

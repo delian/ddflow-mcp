@@ -26,4 +26,7 @@ LANE_HANDLERS = {
     # first writer: services/resume_plan_act.py (a session start); read by the per-lane hourly cap
     # and the plan (RS-session-start-resume), folded into nothing
     "lane.resume": h_lane_record,
+    # first writer: services/restart_settle.py (the health pass after a boot id change); read by
+    # nothing yet, folded into nothing (RS-maintenance-window)
+    "host.restarted": h_lane_record,
 }

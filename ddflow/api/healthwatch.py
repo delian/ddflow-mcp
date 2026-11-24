@@ -14,6 +14,7 @@ from typing import Any
 
 from ..core import outcome as O
 from ..services import healthwatch as HW
+from ..services import restart_settle as RS
 from ._base import _load
 from .reporting.waitcycles import progress_of, wait_cycles
 
@@ -53,6 +54,9 @@ def health(
     mode = mode or cfg.health.mode
     active = HW.enabled(by_kind)
     at = time.time() if now is None else now
+    settled = RS.settle(repo, log, cfg, now=at) if run else []
+    if settled:
+        log, cfg, st = _load(repo, agent)  # the lanes it ended changed the log
     found, cycles = findings_for(log, st, cfg, repo, at, activity, alive)
     moves: list[dict[str, Any]] = []
     if run and active:
@@ -65,6 +69,7 @@ def health(
         ran=run and active,
         findings=[f.as_dict() for f in found],
         moves=moves,
+        settled=settled,
         count=len(found),
         text=render(mode, found, moves),
     )
