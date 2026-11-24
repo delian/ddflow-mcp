@@ -25,12 +25,29 @@ CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
 Flat = Callable[[Any], str]
 
 
-def _flat(text: str, limit: int) -> str:
+def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[str, str]:
+    """``(kept, marker)`` of an already flat value: when it is longer than ``limit`` it is cut at
+    the last item boundary (a comma or a space) inside the limit, never in the middle of an id,
+    and the marker says how much was left out and where the whole is (Bd468d77fb3): the person
+    decides on what the question shows, so a cut that says nothing would be a silent edit.
+    ``("", "")`` marker when nothing was cut."""
+    if len(one) <= limit:
+        return one, ""
+    window = one[: max(limit, 0)]
+    at = max(window.rfind(", "), window.rfind(" "))
+    kept = (window[:at] if at > 0 else window).rstrip(" ,")
+    return kept, f"(+{len(one) - len(kept)} more characters; {where})"
+
+
+def _flat(text: str, limit: int, where: str = "ddflow approvals show") -> str:
     """One recorded value as a control-free line: the person reads these as ddflow's words, so
     a reviewer name or reason must not be able to add a line or move the cursor. ``limit`` is
-    `[approvals].reason_chars`: the full text is in `ddflow show`."""
-    one = " ".join(CONTROL.sub(" ", "" if text is None else str(text)).split())
-    return one if len(one) <= limit else one[: max(limit - 1, 0)] + "…"
+    `[approvals].reason_chars`; a longer value ends with the `clip` marker naming where the whole
+    is (`ddflow show`)."""
+    kept, marker = clip(
+        " ".join(CONTROL.sub(" ", "" if text is None else str(text)).split()), limit, where
+    )
+    return f"{kept} {marker}" if marker else kept
 
 
 def _baseline(ev: dict[str, Any], flat: Flat) -> str:
@@ -68,7 +85,7 @@ def _gate_lines(gate: str, rec: Any, flat: Flat) -> list[str]:
 def lines(state: Any, canon: Canon, limit: int) -> list[str]:
     """The evidence lines for the item ``canon`` is about (one line saying so when none); every
     recorded value is cut to ``limit`` characters."""
-    flat: Flat = partial(_flat, limit=limit)
+    flat: Flat = partial(_flat, limit=limit, where=f"ddflow show {canon.item or '<item>'}")
     item = getattr(state, "items", {}).get(canon.item) if canon.item else None
     if item is None:
         return [f"  evidence: no record of item {flat(canon.item) or '-'} in ddflow's state"]
