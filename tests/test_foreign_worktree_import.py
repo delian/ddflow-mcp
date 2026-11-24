@@ -408,15 +408,17 @@ def test_a_sandbox_in_the_projects_temp_folder_is_outside_the_family(checkout, m
     from ddflow.core.outcome import OK
 
     primary, tree = checkout
-    box = primary / ".ddflow" / "local" / "tmp" / "lane-x" / "pytest-of-u" / "pytest-0" / "proj"
-    box.mkdir(parents=True)
-    _git(box, "init", "-q", "-b", "main")
     monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
     monkeypatch.setenv("PYTHONPATH", str(tree))
     monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: pytest.fail("reset"))
-    monkeypatch.chdir(box)
-    assert guard_foreign_launch() == OK
-    assert capsys.readouterr().err == ""
+    tail = Path(".ddflow/local/tmp/lane-x/pytest-of-u/pytest-0/proj")
+    for root in (primary, primary / ".ddflow" / "worktrees" / "lane-y"):  # the primary's, a lane's
+        box = root / tail
+        box.mkdir(parents=True)
+        _git(box, "init", "-q", "-b", "main")
+        monkeypatch.chdir(box)
+        assert guard_foreign_launch() == OK, root
+        assert capsys.readouterr().err == ""
 
 
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
@@ -429,7 +431,13 @@ def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monk
     monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
     monkeypatch.setenv("PYTHONPATH", str(tree))
     monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: False)
-    for rel in (".ddflow/local/work/x", "tmp/x", ".ddflow/tmp/x", "local/tmp/x"):
+    for rel in (
+        ".ddflow/local/work/x",
+        "tmp/x",
+        ".ddflow/tmp/x",
+        "local/tmp/x",
+        "nest/.ddflow/local/tmp/x",
+    ):
         d = primary / rel
         d.mkdir(parents=True)
         monkeypatch.chdir(d)

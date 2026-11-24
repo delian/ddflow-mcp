@@ -434,10 +434,19 @@ def named_launch_root(root: Path, env: Env = ENV) -> bool:
         return False
 
 
-def _under_project_tmp(real: Path) -> bool:
-    """Is ``real`` inside a project temp folder: some ancestor is ``.ddflow/local/tmp``?"""
+def _under_project_tmp(real: Path, primary: Path) -> bool:
+    """Is ``real`` inside the project temp folder ``.ddflow/local/tmp`` OF a checkout of this
+    family: the primary's, or a linked worktree's directly under ``<primary>/.ddflow/worktrees``?
+    A same-named folder made anywhere deeper (a lane's ``nest/.ddflow/local/tmp``) is not."""
+    lanes = primary / ".ddflow" / "worktrees"
     parts = real.parts
-    return any(parts[i : i + 3] == (".ddflow", "local", "tmp") for i in range(len(parts) - 2))
+    for i in range(len(parts) - 2):
+        if parts[i : i + 3] != (".ddflow", "local", "tmp"):
+            continue
+        base = Path(*parts[:i]) if i else Path("/")
+        if base == primary or base.parent == lanes:
+            return True
+    return False
 
 
 def in_checkout_family(start: Path, primary: Path) -> bool:
@@ -457,7 +466,7 @@ def in_checkout_family(start: Path, primary: Path) -> bool:
     try:
         want = primary.resolve()
         here = Path(start).resolve()
-        if _under_project_tmp(here):
+        if _under_project_tmp(here, want):
             return False
         for d in (here, *here.parents):
             if d == want or ((d / ".git").exists() and _paths.primary_checkout(d) == want):
