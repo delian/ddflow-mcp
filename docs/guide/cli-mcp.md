@@ -359,7 +359,16 @@ ddflow export <doc> [filters]   print one (--since --phase --status --limit --ma
 ddflow export <doc> --diff|--check|--update|--out P   compare or write (--force, --yes)
 ddflow export --all --check     act on the selected documents ([export].documents)
 ddflow cadence [--ran NAME]     which periodic passes are due  (2 = none)
-ddflow schedule list|show|search   recurring jobs (alias `jobs`)
+ddflow schedule list|show|search   scheduled jobs (alias `jobs`; `ddflow job` is detached one-off runs)
+ddflow schedule add ID --cron "30 4 * * mon" --tz Europe/Sofia --action '{"kind":"note","text":".."}'
+                                add a job (an agent's starts DISABLED; refused: a used id, an identical twin)
+ddflow schedule edit ID --set field=value ...   change fields (validated first, history kept in the log)
+ddflow schedule enable|disable|pause ID [--reason ..]   switch on (a person's act) or off
+ddflow schedule append ID triggers|needs|tags|scope_globs VALUE   add ONE entry to a list
+ddflow schedule remove ID --reason WHY    remove (kept in the log)
+ddflow schedule preview FORM TEXT [--tz Z]   the next five fire times, local and UTC
+ddflow schedule run ID [--dry-run]   run ONE job now, due or not
+ddflow schedule binding ..      bindings (moment -> action): unavailable until SJ-moments
 ddflow schedule due [--all] [--now ISO]   what is due now, judged per job (2 = nothing due; --all adds why the rest is not)
 ddflow schedule trigger list|show|evaluate [--dry-run]   event triggers: evaluate files their items
 ddflow config --explain         every knob, its value, its source and its docs
@@ -404,6 +413,12 @@ wall time in a spring-forward gap runs at the first valid instant after it (`on_
 A host with no tz database, or a zone it lacks, makes the trigger `unavailable`: never UTC. A one-shot
 that ran is `done` and switches itself off (`enabled = false`, its runs stay); a recurring job's run key
 is its scheduled instant, so a clock that jumps back never fires an occurrence twice.
+
+Every `schedule` verb is ONE MCP action, `ddflow_task action=schedule args=[VERB, words, field=value,
+@option=value]` (a member of an existing family: `tools/list` grows by one small entry, never by a
+top-level tool): `["add","nightly","cron=30 2 * * *","tz=UTC","action={\"kind\":\"note\",\"text\":\"x\"}"]`,
+`["disable","nightly","@reason=release week"]`. Over MCP the caller is an agent: its new jobs start
+disabled and only a person enables them. `ddflow_help schedule` has the plain-words examples.
 
 Every one of these is reachable over MCP, and a test enforces it. One tool goes the
 other way and has **no CLI equivalent**, because it has nothing to mean there:

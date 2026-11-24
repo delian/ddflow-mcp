@@ -118,6 +118,12 @@ CLI_VERBS: dict[tuple[str, ...], str] = {
     ("harness", "add"): "own check: a descriptor file on disk, not a log record; refused when "
     "the file already exists",
     ("job", "add"): "a long-running process an item waits on, not authored text",
+    (
+        "schedule",
+        "add",
+    ): "own check: api.schedule_author.job_add refuses an id in use and an identical "
+    "twin (same triggers or cadence, action, scope and prompt) unless told otherwise",
+    ("jobs", "add"): "the same command as `schedule add` (an alias): one handler, one check",
     ("session", "prompt"): EXEMPT["session.prompt"],
     ("session", "note"): EXEMPT["session.note"],
     ("hooks", "prompt"): "the harness hook that records the operator's prompt: "

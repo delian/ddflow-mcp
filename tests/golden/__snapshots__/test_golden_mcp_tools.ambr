@@ -997,7 +997,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason).",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1212,6 +1212,13 @@
           "type": "string",
           "description": "The new text."
          },
+         "args": {
+          "type": "array",
+          "description": "VERB words field=value",
+          "items": {
+           "type": "string"
+          }
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -1228,7 +1235,8 @@
            "rename",
            "phase_complete",
            "phase_lift",
-           "correct"
+           "correct",
+           "schedule"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
