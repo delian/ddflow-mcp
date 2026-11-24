@@ -54,6 +54,11 @@ INFRASTRUCTURE: dict[str, int] = {
     # (GR-identity); it refuses nothing a person-only rule guards, and an alias never opens a
     # person-only act (`agent_marker` never reads the alias map).
     "ddflow/surfaces/commands/identify.py:_declare_alias": 1,
+    # `schedule` authoring: `author_of` only LABELS a definition `agent` or `person`; the refusals it
+    # feeds (an agent cannot enable a job or run a disabled one; its new job starts disabled) have no
+    # approval route -- a person enables from their own terminal -- so there is no verb to digest
+    # (SJ-trust-authoring adds the trust step on top).
+    "ddflow/api/schedule_author.py:author_of": 1,
 }
 
 #: Marker calls per enclosing function ("module:function" -> number of AST `Call` nodes naming

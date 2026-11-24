@@ -176,10 +176,12 @@ def _graph_refusal(kind: str, jid: str, defs, job) -> O.Outcome | None:
     return None
 
 
-def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = "") -> O.Outcome:
+def schedule_define(
+    repo: Path, jid: str, spec: dict[str, Any], *, agent: str = "", author: str = "person"
+) -> O.Outcome:
     """Record a WHOLE job definition (`schedule.defined`). A field `spec` leaves out takes
     its default, so defining an existing id replaces it; a removed id comes back."""
-    job, errors = SV.build(jid, dict(spec))
+    job, errors = SV.build(jid, dict(spec), author=author)
     if job is None:
         return O.failed("schedule.defined", f"{jid}: " + "; ".join(errors), id=jid, errors=errors)
     log, _cfg, _st, defs = _defs(repo, agent)
@@ -187,6 +189,8 @@ def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = 
     if refusal is not None:
         return refusal
     data = {name: getattr(job, name) for name in SCHEDULE_FIELDS if name in spec}
+    if author == "agent":
+        data["enabled"] = False  # an agent proposes; a person enables (SJ-fields)
     log.append("schedule.defined", jid, data)
     shadowed = defs.jobs.get(jid)
     return O.ok(
@@ -198,7 +202,9 @@ def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = 
     )
 
 
-def schedule_update(repo: Path, jid: str, fields: dict[str, Any], *, agent: str = "") -> O.Outcome:
+def schedule_update(
+    repo: Path, jid: str, fields: dict[str, Any], *, agent: str = "", author: str = "person"
+) -> O.Outcome:
     """Change some fields of a RECORDED job (`schedule.updated`). A job defined only by a
     file or by `[cadence]` is changed where it is defined, not here."""
     log, _cfg, st, defs = _defs(repo, agent)
@@ -207,7 +213,7 @@ def schedule_update(repo: Path, jid: str, fields: dict[str, Any], *, agent: str 
         d = defs.jobs.get(jid)
         where = f" -- it is defined by {d.source}; change it there" if d is not None else ""
         return O.failed("schedule.updated", f"no recorded job {jid!r}{where}", id=jid)
-    clean, errors = SV.normalize(dict(fields), partial=True)
+    clean, errors = SV.normalize(dict(fields), partial=True, author=author)
     if not errors and jid in clean.get("needs", []):
         errors.append(f"{jid} cannot need itself")
     if errors:
