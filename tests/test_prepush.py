@@ -222,3 +222,34 @@ def test_no_ci_script_or_hook_config_names_the_system_temp_directory():
         "temp data goes under the project temp root (D-project-local-tmp-2026-11-23):\n"
         + "\n".join(offenders)
     )
+
+
+def test_a_real_pytest_run_in_the_hook_puts_its_basetemp_under_the_project_temp_root(origin):
+    """The failure that was reported: pytest's basetemp was /tmp/pytest-of-<user>/pytest-N. Here the hook
+    runs a real pytest whose test records its tmp_path."""
+    import sys
+
+    (origin / "test_probe.py").write_text(
+        "import os\n\ndef test_where(tmp_path):\n    open(os.environ['SEEN'], 'w').write(str(tmp_path))\n"
+    )
+    (origin / ".pre-commit-config.yaml").write_text(
+        "default_stages: [pre-push, manual]\nrepos:\n  - repo: local\n    hooks:\n"
+        "      - id: pytest-probe\n        name: pytest records its basetemp\n"
+        f"        entry: {sys.executable} -m pytest -q -p no:cacheprovider test_probe.py\n"
+        "        language: system\n        always_run: true\n        pass_filenames: false\n"
+    )
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-qm", "pytest probe")
+    seen = origin.parent / "seen.txt"
+    r = subprocess.run(
+        ["bash", str(HOOK), "origin", "https://example.invalid/repo.git"],
+        cwd=origin,
+        input=_push_line(origin),
+        env={**_env(origin), "SEEN": str(seen), "PYTEST_ADDOPTS": ""},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
+    root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
+    assert Path(seen.read_text()).resolve().is_relative_to(root)
