@@ -218,7 +218,7 @@ def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
     """What to say after a FAILED suite gate (Bc2afdc0431, operator 2026-11-24: failed gates keep
     blocking): the standing `complete_unavailable` rule does not cover it. An item still on its
     branch re-runs the gate; a MERGED one has no worktree to re-run in, so it first needs a
-    covering passing whole-suite run, which `gate run` then settles through."""
+    covering passing whole-suite run: for ci that run records the gate itself, for unit_tests `gate run` then settles through it."""
     head = (
         f"; {gate} FAILED, which the standing complete_unavailable rule does NOT cover (it "
         "answers unavailable, partial and skipped gates only): "

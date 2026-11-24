@@ -5,7 +5,8 @@ Operator 2026-11-24 ('No, keep failed gates blocking', D-completion-and-first-ru
 was missing was the words: an item whose branch is merged has no worktree to re-run in and looped
 through claim and release. The refusal says a failed gate is not covered by that rule and names
 the covering-run route: `ddflow ci run --ref <item> --full` on a clean tree (or the canary
-worker), then `gate run <item> <gate>` settles through that run.
+worker); for ci that run records the gate itself, for unit_tests `gate run <item> unit_tests`
+then settles through it.
 """
 
 from __future__ import annotations
