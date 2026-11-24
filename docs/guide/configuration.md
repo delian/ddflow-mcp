@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1008 knobs across 98 sections, every one documented in place and listed, with its default
+1011 knobs across 98 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=92375ea7d5b6 -->
-<details><summary>All 1008 knobs across 98 sections</summary>
+<!-- ddflow:begin README/knobs sha=831413cc8ab4 -->
+<details><summary>All 1011 knobs across 98 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1101,8 +1101,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `tmp.root` | `""` |  |
 | `tmp.allow_system` | `false` |  |
 | `tmp.max_bytes` | `5368709120` |  |
-| `tmp.cache_in_project` | `false` |  |
-| `tmp.tests_in_project` | `false` |  |
+| `tmp.cache_in_project` | `true` |  |
+| `tmp.cache_max_bytes` | `10737418240` |  |
+| `tmp.tests_in_project` | `true` |  |
+| `tmp.pytest_keep` | `1` |  |
+| `tmp.keep_failed_hours` | `24` |  |
 | `tree.depth` | `3` |  |
 | `tree.max_rows` | `0` |  |
 | `triggers.max_fires_per_hour` | `10` |  |
