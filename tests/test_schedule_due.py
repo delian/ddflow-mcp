@@ -170,3 +170,23 @@ def test_a_run_recorded_with_a_key_and_an_outcome_is_read_back_as_one(proj):
     log.append("cadence.ran", "j", {"result": "", "evidence": {"note": "plain"}})
     runs = [SJ.run_of(r) for r in _state(proj).cadences["j"]]
     assert [(r.key, r.ok) for r in runs] == [("j@k", False), ("", True)]
+
+
+def test_the_policy_in_force_follows_sj_fields_misfire_then_the_legacy_missed_then_what_the_job_does(
+    proj,
+):
+    """`misfire` wins; else `missed = once`; else by the action kind: a command coalesces, a prompt
+    (a stale prompt acts on stale assumptions) skips, and the grace is the job's `grace_s`."""
+    from ddflow.core.records.content import Schedule
+
+    def policy(**kw):
+        return SJ.policy_of(Schedule(id="j", cadence={"every_days": 1}, **kw))
+
+    assert policy(misfire="skip", missed="once") == "skip"
+    assert policy(misfire="run_once") == "once" and policy(misfire="coalesce") == "once"
+    assert policy(missed="once") == "once"
+    assert policy(action={"kind": "command", "argv": ["true"]}) == "once"
+    assert policy(action={"kind": "prompt", "template": "x"}) == "skip"
+    assert policy() == "skip"
+    d = SV.Defined(Schedule(id="j", cadence={"every_days": 1}, grace_s=90), SV.SOURCE_LOG)
+    assert SJ.spec_of(d).grace_s == 90.0

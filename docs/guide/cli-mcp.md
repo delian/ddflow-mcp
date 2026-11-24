@@ -378,8 +378,10 @@ instant: `every_days`, `every_tasks` and `every_phases` today, through a seam th
 plugs into. A job is **due** when its period elapsed (or its count was reached) since its last
 run; a job that never ran is due. **Needs** is Makefile semantics: due only once each upstream
 job's latest run succeeded since this job's last. **Missed**: `once` runs the newest missed
-occurrence, `skip` drops it when it is later than a tenth of the period (or the jitter), and
-either way many missed occurrences are ONE run, never a catch-up. **Jitter** (minutes) spreads
+occurrence (`misfire = run_once` or `coalesce`; the legacy `missed = "once"`), `skip` drops it when
+it is later than the job's `grace_s` (an hour unless set; never less than its jitter), the default
+follows what the job does (a command coalesces, a prompt skips), and either way many missed
+occurrences are ONE run, never a catch-up. A job past `expires_at` or its `max_runs` is not due. **Jitter** (minutes) spreads
 jobs due together by a deterministic offset. The **run key** is the job plus the scheduled
 instant (`j@2026-12-01T09:00:00.000000Z`) or the count milestone (`j#15`): a run recorded under it
 makes that occurrence done. Nothing here reads a clock: `--now` names the instant.

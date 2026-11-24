@@ -18,9 +18,10 @@ What it decides, per job, is one `Verdict`:
 * **jitter** -- a deterministic offset in `[0, jitter minutes)` from the job and the run key, so jobs
   due together do not all start together and a re-evaluation gives the same instant.
 * **missed policy** -- lateness is `now - (scheduled + offset)`. `skip` drops an occurrence later than
-  its grace (`max(jitter, LATE_FRACTION of the period)`) and waits for the next; `once`
-  runs it. Either way several missed occurrences are ONE run, the newest: never a catch-up of every
-  period. A job that has never run is due, never "late".
+  its grace (`grace_s`, SJ-fields: an hour unless the job says; never less than its jitter) and
+  waits for the next; `once` runs it. Either way several missed occurrences are ONE run, the newest:
+  never a catch-up of every period. A job that has never run is due, never "late".
+* **limits** -- a job past `expires_at`, or that already ran `max_runs` times, is not due.
 * **needs** -- Makefile semantics: due only when each upstream job's LATEST run succeeded since this
   job's own last run.
 """
@@ -35,10 +36,17 @@ from typing import Any
 from ..adapters.digest import content_digest
 from . import clock
 
-#: A `skip` job's occurrence may run this share of its period late; later is dropped.
-LATE_FRACTION = 0.1
 DAY_S = clock.AGE_UNITS["days"][0]
-STATES = ("due", "not-due", "skipped", "waiting", "disabled", "already-ran", "unknown-kind")
+STATES = (
+    "due",
+    "not-due",
+    "skipped",
+    "waiting",
+    "disabled",
+    "expired",
+    "already-ran",
+    "unknown-kind",
+)
 
 
 @dataclass(frozen=True)
@@ -57,9 +65,14 @@ class JobSpec:
     id: str
     cadence: Mapping[str, Any]
     needs: tuple[str, ...] = ()
-    missed: str = "skip"  # skip | once
+    missed: str = "skip"  # skip | once: the policy in force (`services.jobdue` resolves misfire)
     jitter: int = 0  # minutes
     enabled: bool = True
+    #: How late a `skip` job's occurrence may still start, in seconds.
+    grace_s: float = 3600.0
+    #: A UTC instant (epoch seconds) after which it stops firing, 0 = never; a cap on runs, 0 = none.
+    expires_at: float = 0.0
+    max_runs: int = 0
 
 
 @dataclass(frozen=True)
@@ -269,6 +282,10 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
     """Is `job` due at `f.now`, and for which occurrence?"""
     if not job.enabled:
         return _verdict(job, "disabled", "the job is disabled")
+    if job.expires_at and f.now >= job.expires_at:
+        return _verdict(job, "expired", f"expired {clock.iso_at(job.expires_at)}")
+    if job.max_runs and len(f.runs.get(job.id, ())) >= job.max_runs:
+        return _verdict(job, "expired", f"already ran its {job.max_runs} run(s)")
     kind, value = next(iter(job.cadence.items()), ("", None))
     read = _KINDS.get(kind)
     if read is None:
@@ -313,7 +330,7 @@ def _occurrence(job: JobSpec, r: Reading, f: Facts) -> Verdict:
         )
     late = max(0.0, f.now - runs_at) if runs_at is not None and not r.first else 0.0
     common["late_s"] = late
-    if job.missed == "skip" and late > max(span, LATE_FRACTION * (r.period_s or 0.0)):
+    if job.missed == "skip" and late > max(span, job.grace_s):
         nxt = None if r.period_s is None or r.scheduled is None else r.scheduled + r.period_s
         why = f"missed by {clock.fmt_age(late, 'h', places=1)} (policy skip): waits for the next"
         return _verdict(job, "skipped", why, next_at=nxt, **common)

@@ -139,6 +139,25 @@ def test_once_runs_the_newest_missed_occurrence_once_not_every_period():
     assert v.due and v.run_key == f"j@{clock.iso_at(last + 4 * 7 * DAY)}", "ONE run, the newest"
 
 
+def test_the_grace_is_the_jobs_own_grace_s():
+    last = T0 - 7 * DAY
+    strict = job(missed="skip", grace_s=60.0)
+    assert JD.evaluate(strict, facts(T0 + 30, {"j": [ran(last)]})).due
+    assert JD.evaluate(strict, facts(T0 + 120, {"j": [ran(last)]})).state == "skipped"
+    wide = job(missed="skip", grace_s=2 * DAY)
+    assert JD.evaluate(wide, facts(T0 + DAY, {"j": [ran(last)]})).due
+
+
+def test_a_job_past_expires_at_or_its_max_runs_is_not_due():
+    gone = job(expires_at=T0 - 1)
+    v = JD.evaluate(gone, facts(T0))
+    assert not v.due and v.state == "expired"
+    capped = job(max_runs=2, cadence={"every_days": 1})
+    two = {"j": [ran(T0 - 3 * DAY), ran(T0 - 2 * DAY)]}
+    assert JD.evaluate(capped, facts(T0, two)).state == "expired"
+    assert JD.evaluate(capped, facts(T0, {"j": [ran(T0 - 3 * DAY)]})).due
+
+
 def test_a_never_run_job_is_not_a_missed_occurrence():
     assert JD.evaluate(job(missed="skip"), facts(T0, defined={"j": T0 - 30 * DAY})).due
 

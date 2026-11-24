@@ -12,6 +12,7 @@ from __future__ import annotations
 from ..config import Config
 from ..core import clock
 from ..core import jobdue as JD
+from ..core import schedule_fields as SF
 from ..core.model import State
 from . import schedule as SV
 
@@ -30,6 +31,17 @@ def run_of(record: dict) -> JD.Run:
     )
 
 
+def policy_of(j) -> str:
+    """The evaluator's missed policy for a job: `skip`, or `once` (what SJ-fields calls `run_once`
+    and `coalesce`: ONE run for however many occurrences were missed). A `misfire` the job set wins;
+    else the legacy `missed = "once"`; else what the job does (`effective_misfire`)."""
+    if j.misfire:
+        return "skip" if j.misfire == "skip" else "once"
+    if j.missed == "once":
+        return "once"
+    return "skip" if SF.effective_misfire(j) == "skip" else "once"
+
+
 def spec_of(d: SV.Defined) -> JD.JobSpec:
     """The evaluator's view of a defined job. A `[cadence]` pass keeps the policy it always had."""
     j, from_config = d.job, d.source == SV.SOURCE_CADENCE
@@ -37,9 +49,12 @@ def spec_of(d: SV.Defined) -> JD.JobSpec:
         id=j.id,
         cadence=dict(j.cadence),
         needs=tuple(j.needs),
-        missed="once" if from_config else j.missed,
+        missed="once" if from_config else policy_of(j),
         jitter=0 if from_config else j.jitter,
         enabled=j.enabled,
+        grace_s=float(SF.effective_grace_s(j)),
+        expires_at=clock.epoch(j.expires_at, default=0.0) if j.expires_at else 0.0,
+        max_runs=j.max_runs,
     )
 
 
