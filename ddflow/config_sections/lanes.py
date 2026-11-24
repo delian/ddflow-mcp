@@ -17,13 +17,10 @@ def _whole(v: object) -> str:
     return "" if ok else "a whole number of zero or more"
 
 
-#: The largest value a process exit code can have.
-MAX_EXIT_CODE = 255
-
-
 def _exit_code(v: object) -> str:
-    ok = isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_EXIT_CODE
-    return "" if ok else f"must be a whole number from 0 to {MAX_EXIT_CODE}"
+    """A process exit code: a whole number 0..255 (a status byte; `range`, not a bound to tune)."""
+    ok = isinstance(v, int) and not isinstance(v, bool) and v in range(256)
+    return "" if ok else "must be a whole number from 0 to 255"
 
 
 @declare("lanes")
