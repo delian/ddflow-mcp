@@ -167,6 +167,12 @@ def test_the_scratch_worktree_and_temp_dirs_are_under_the_project_temp_root(orig
     root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
     assert Path(tmpdir).resolve() == root and Path(pytest_root).resolve() == root
     assert Path(cwd).resolve().parent == root and Path(cwd).name.startswith("ddflow-prepush.")
+    # and its place and name are what ddflow's foreign-launch guard knows as its own scratch tree
+    from ddflow.services import install_info as II
+
+    assert II._in_project_tmp(Path(cwd).resolve()) and Path(cwd).name.startswith(
+        II.SCRATCH_PREFIXES
+    )
 
 
 def test_the_scratch_area_never_shows_in_the_checkout_and_is_private(origin):
