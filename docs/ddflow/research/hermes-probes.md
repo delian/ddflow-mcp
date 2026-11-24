@@ -78,6 +78,35 @@ OpenAI-compatible endpoint (`--provider custom --base-url`, no key) covers them;
 
 `ddflow/templates/streams.d/hermes.toml` ships the verified init/result shapes (`started`, `error`, `settled`); tool-call and usage events stay unverified and unmapped until a model-call probe records them.
 
+## The model-call batch (HR-probes-model, 2026-11-24): stopped at the first 429
+
+Consent 2026-11-24 (AskUserQuestion, 'Use the Gemini key'): about ten tiny prompts, key by environment
+variable NAME (`GEMINI_API_KEY`, the reviewer's) in a fresh throwaway container (ubuntu:22.04, one empty
+mount, Hermes 0.23.3 installed at the same commit; the install script digest matched the one read
+before). Hermes took the key natively (`--provider gemini -m gemini-3.5-flash-lite`, no config needed). Three calls were
+made (m1, m2, m3), and every one hit **HTTP 429, "limit: 500 requests per day on Free Tier ... retry in
+13h"**: the account's key is on the free tier and its daily quota is spent, so waiting 30 minutes cannot
+help and the batch was STOPPED (no other key or provider tried). What the three calls still showed
+(fixtures `m0-quota-429-and-gateway`, `m1-oneshot-success`, `m2-z-success`; `m1` and `m2` end rc 124, the
+runner's timeout, because Hermes was still retrying):
+
+- **P1 corrected:** with a provider configured a one-shot AUTO-STARTS `hermes gateway run --quiet --idle-exit`
+  for its `HERMES_HOME` and runs the turn through it (`agent.log` thread `hermes-gateway_1`). The earlier
+  "no gateway" holds only for the no-provider failure path.
+- The init line carries the model (`"model": "gemini-3.5-flash-lite"`) and still an empty `session_id`.
+- **A 429 does not end the run:** Hermes retries inside (`Retrying API call in 600.0s (attempt 1/3)`), so a
+  rate-limited lane prints nothing for minutes: ddflow's own idle or wall timeout must end it.
+- There is no `--usage-file` flag on `hermes chat` in 0.23.3 (the `chat --help` lists none): P7 as worded
+  cannot be run; the token counts are in the stream-json `result` line.
+
+Still unprobed (needs working quota): tool-call and usage events of a successful turn, the cwd of a
+one-shot and of `--in`, whether `--max-turns` bounds a run, the `mcp_<server>_<tool>` prefix, which
+instruction file is read (and the `.hermes.md` shadow), a headless protected-file write, `skill_manage`.
+The runnable batch is `probes/hermes/model_probes.py` (ten prompts, `run_model_probes.py`); it needs a key
+with quota or a paid tier, or an operator-chosen local endpoint. A real `ddflow mcp` launch was not
+attempted: it needs ddflow inside the container, which means copying the checkout or installing an
+unreleased build, and the consent excluded the checkout.
+
 ## What this unblocks
 
 - HR-streams needs HR-descriptor (done) and HR-probes: the blocker is gone; its stream rules can use the

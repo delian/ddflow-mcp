@@ -1,0 +1,21 @@
+{
+ "probe": "m1-oneshot-success",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "-e",
+  "GEMINI_API_KEY",
+  "ddflow-hermes-probe-model-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w1; cd /probe/w1; export HERMES_HOME=/probe/hm1; hermes chat --oneshot -Q --format stream-json --provider gemini -m gemini-3.5-flash-lite --max-turns 3  -q 'Reply with the single word ok.' > /probe/hm1.out 2> /probe/hm1.err; echo rc=$?; echo --out; cat /probe/hm1.out; echo --err; head -c 1500 /probe/hm1.err"
+ ],
+ "rc": 124,
+ "secs": 240.07,
+ "stdout": "",
+ "stderr": "timeout after 240s",
+ "truncated": false
+}
