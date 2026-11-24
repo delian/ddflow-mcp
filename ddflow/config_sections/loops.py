@@ -18,6 +18,11 @@ class LoopsConfig:
         3,
         doc="How many times an item may be claimed and given up WITHOUT completing before it is reported as thrashing. Expiries (crash recovery) are excluded — only deliberate release/re-claim cycles count, because a crash is a different problem with a different remedy.",
     )
+    max_transient_per_item: int = knob(
+        10,
+        doc="How many times an item's lane may end `transient` (exit 75 or a recorded restart, `[lanes].transient_exit_code`) before it is reported as `repeat_claims` after all. A transient end is not counted by `max_claims_per_item`, so this is the bound that stops a loop of them: an item that keeps being restarted is not finishing. At least 1.",
+        check=int_at_least(1),
+    )
     max_gate_flaps: int = knob(
         4,
         doc="How many times a gate's verdict may flip between passed and failed on one item before it is reported as flapping. A gate that cannot decide is flaky or measuring a moving target; re-running it will not converge.",

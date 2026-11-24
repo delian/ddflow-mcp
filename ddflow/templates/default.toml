@@ -440,6 +440,7 @@ fleet_items = 5
 fleet_failed_patterns = ["\\b429\\b", "rate.?limit", "spend.?limit", "quota", "overloaded", "context (window|length|exhaust)", "max.?tokens", "crash", "\\bOOM\\b"]
 fleet_reason_chars = 120
 end_record = true
+transient_exit_code = 75
 end_model_patterns = ["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]
 watch_interval_s = 5
 advise_max = 10
@@ -554,6 +555,7 @@ evidence_blob_min_bytes = 256
 
 [loops]
 max_claims_per_item = 3
+max_transient_per_item = 10
 max_gate_flaps = 4
 max_reopens = 2
 max_repeated_failures = 3

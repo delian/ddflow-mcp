@@ -3026,6 +3026,15 @@
           shows the class instead of 'reason unknown' and `ddflow lanes advise` maps
           it to the move. When off, no end record is written and a stopped lane reads
           as before.
+      lanes.transient_exit_code = 75   [default]
+          An exit code that ends a lane as `transient` (`lane.ended` class
+          `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention
+          Hermes uses for 'requeue me, this was not a failure'. A transient end
+          releases the lane's lease so the item is ready again, and the claim does not
+          count toward the `[loops].max_claims_per_item` thrashing threshold (a loop
+          of them is still bounded by `[loops].max_transient_per_item`). A descriptor
+          can name more codes with `transient` in its `[headless].exit_codes`. 0 turns
+          the code off; an exit of 0 is never transient.
       lanes.end_model_patterns = ['\\b404\\b', 'model.{0,40}(not found|unavailable|does not exist|no longer)', 'unknown model']   [default]
           Case-insensitive regular expressions: a lane's `error` event whose message
           matches one ends the run as class `model_unavailable` (the model or route is
@@ -3710,6 +3719,12 @@
           it is reported as thrashing. Expiries (crash recovery) are excluded — only
           deliberate release/re-claim cycles count, because a crash is a different
           problem with a different remedy.
+      loops.max_transient_per_item = 10   [default]
+          How many times an item's lane may end `transient` (exit 75 or a recorded
+          restart, `[lanes].transient_exit_code`) before it is reported as
+          `repeat_claims` after all. A transient end is not counted by
+          `max_claims_per_item`, so this is the bound that stops a loop of them: an
+          item that keeps being restarted is not finishing. At least 1.
       loops.max_gate_flaps = 4   [default]
           How many times a gate's verdict may flip between passed and failed on one
           item before it is reported as flapping. A gate that cannot decide is flaky
