@@ -53,6 +53,7 @@ from ..core.model import Schedule, State, fold
 from ..infra.log import EventLog
 from . import jobdue as JDS
 from . import schedule as SV
+from . import schedule_spec as SP
 from . import ticks as TK
 
 TICK_NAME = "schedule.tick"
@@ -392,6 +393,10 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     except NONFATAL as exc:  # a runner that raises is a run that failed, never a tick that did
         outcome, reason = SF.FAILED, f"{type(exc).__name__}: {exc}"
     _finish(env, d.job.id, key, outcome, reason, env.clock.wall(), env.clock.monotonic() - began)
+    if outcome in SF.RECORDED_AS_RUN:
+        SP.switch_off_if_one_shot(
+            env.log, d
+        )  # a one-shot has run: it switches itself off (SJ-time-spec)
     p.rep.rows.append(Row(d.job.id, key, outcome, reason))
 
 

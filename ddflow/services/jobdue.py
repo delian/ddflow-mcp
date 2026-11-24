@@ -15,6 +15,7 @@ from ..core import jobdue as JD
 from ..core import schedule_fields as SF
 from ..core.model import State
 from . import schedule as SV
+from . import schedule_spec as SP
 
 #: A run whose evidence says this did not succeed (`ddflow cadence --ran X --note ...` records
 #: none: a run is a success unless its evidence names an outcome that was not).
@@ -55,6 +56,10 @@ def spec_of(d: SV.Defined) -> JD.JobSpec:
         grace_s=float(SF.effective_grace_s(j)),
         expires_at=clock.epoch(j.expires_at, default=0.0) if j.expires_at else 0.0,
         max_runs=j.max_runs,
+        triggers=SP.triggers_of(j),
+        tz=j.tz,
+        on_gap=j.on_gap,
+        on_fold=j.on_fold,
     )
 
 
@@ -72,6 +77,7 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
         phases_done=phases,
         counted_at=counted,
         defined_at={jid: clock.epoch(d.job.at, default=0.0) for jid, d in defs.jobs.items()},
+        zones=SP.zones_for([d.job for d in defs.jobs.values()]),
     )
 
 
