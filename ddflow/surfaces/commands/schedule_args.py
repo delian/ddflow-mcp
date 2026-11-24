@@ -14,21 +14,19 @@ from __future__ import annotations
 
 import json
 import math
-import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ...adapters.toml import DEFAULT as TOML
 from ...api import schedule as A
 from ...api import schedule_author as SA
 from ...api import schedule_tick as ST
 from ...core import clock
 from ...core import outcome as O
 from ...core import schedule_spec as SS
+from ..declared.schedule_words import FLAGS, READ_VERBS, VERBS, WRITE_VERBS  # noqa: F401
 
-READ_VERBS = ("list", "show", "search", "due", "preview", "tick", "trigger")
-WRITE_VERBS = ("add", "edit", "remove", "enable", "disable", "pause", "append", "run", "binding")
-VERBS = (*READ_VERBS, *WRITE_VERBS)
 #: The positional words each verb takes, in order (an MCP `args` array has no flags).
 POSITIONALS: dict[str, tuple[str, ...]] = {
     "show": ("id",),
@@ -45,34 +43,6 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
     "run": ("id",),
     "binding": ("sub",),
 }
-#: Every CLI flag of the schedule verbs: the MCP tool takes them all in `args` (`field=value` and
-#: `@option=value`), and says so once (surfaces/declared/schedule.py).
-FLAGS = (
-    "--tag",
-    "--enabled",
-    "--all",
-    "--now",
-    "--tz",
-    "--count",
-    "--dry-run",
-    "--at",
-    "--in",
-    "--every",
-    "--cron",
-    "--calendar",
-    "--every-days",
-    "--every-tasks",
-    "--every-phases",
-    "--title",
-    "--action",
-    "--needs",
-    "--scope",
-    "--tags",
-    "--set",
-    "--from-file",
-    "--allow-duplicate",
-    "--reason",
-)
 _CADENCE = ("every_days", "every_tasks", "every_phases")
 _LISTS = {"needs": "needs", "scope": "scope_globs", "scope_globs": "scope_globs", "tags": "tags"}
 _OPTIONS = ("reason", "dry_run", "allow_duplicate", "tag", "enabled", "all", "now", "count", "tz")
@@ -117,8 +87,9 @@ def load_file(path: str) -> dict[str, Any]:
     """A definition from a TOML or JSON file (the same text `.ddflow/schedules/<id>.toml` holds)."""
     p = Path(path)
     try:
-        raw = p.read_bytes()
-        return json.loads(raw) if p.suffix == ".json" else tomllib.loads(raw.decode("utf-8"))
+        if p.suffix == ".json":
+            return json.loads(p.read_bytes())
+        return TOML.read(p)
     except (OSError, ValueError) as exc:  # tomllib.TOMLDecodeError is a ValueError
         raise ValueError(f"cannot read {path} as a job definition: {exc}") from None
 
