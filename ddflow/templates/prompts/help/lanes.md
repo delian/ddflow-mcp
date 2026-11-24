@@ -78,7 +78,10 @@ Optional fields pick the permission profile, effort and turn cap:
     max_turns = 40
 
 A harness the launch cannot start is refused with the call that fixes it (for example add
-`[headless]` or `mcp_flag` to `.ddflow/harnesses.d/<id>.toml`). Stream rules for its events live in
+`[headless]` or `mcp_flag` to `.ddflow/harnesses.d/<id>.toml`). An agent with no MCP launch flag
+that reads its servers from a config file in its own home (Hermes) is launched with `[mcp]`
+`config_file`, `config_format`, `config_key` and `home_env`: the lane gets a private home holding
+ddflow's one server entry, and the variable points the agent at it. Stream rules for its events live in
 the directory `lanes.stream_rules_dir` (default `.ddflow/streams.d`, one `<harness>.toml` inside it). Example prompt: "approve the
 claude-fix lane template and show me what it would run".
 

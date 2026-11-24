@@ -28,6 +28,7 @@ when the hook style is a command-hook style.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -116,6 +117,18 @@ class Mcp:
     approve_file: str = ""
     approve_key: str = ""
     deny_key: str = ""
+    #: A config file INSIDE the agent's own home directory that registers MCP servers, for an
+    #: agent with no launch flag and no project file (Hermes: ``config.yaml``, ``mcp_servers``).
+    #: A lane of such an agent gets a private home holding ddflow's one entry there, and
+    #: ``home_env`` (the variable that moves the agent's home, e.g. ``HERMES_HOME``) points the
+    #: agent at it. The four go together; all empty = the agent has no such door / NOT VERIFIED.
+    config_file: str = ""  #: relative to the home directory, e.g. "config.yaml"
+    config_format: str = ""  #: one of HOME_CONFIG_FORMATS
+    config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
+    home_env: str = ""  #: the variable that points the agent at its home directory
+    #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
+    #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
+    config_settings: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -373,7 +386,46 @@ def _validate_spawn_launch(h: Harness, where: str) -> None:
         )
 
 
+HOME_CONFIG_FORMATS = ("yaml", "toml", "json")
+_KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
+_HOME_ENV = re.compile(r"[A-Z][A-Z0-9_]*")
+#: Variables a descriptor must not name as the agent's home: the launcher sets or relies on them.
+_NOT_A_HOME_ENV = frozenset({"HOME", "PATH", "PWD", "TMPDIR", "USER", "SHELL", "LD_PRELOAD"})
+
+
+def _validate_home_config(m: Mcp, where: str) -> None:
+    group = (m.config_file, m.config_format, m.config_key, m.home_env)
+    if any(group) != all(group):
+        raise DescriptorError(
+            f"{where}: mcp.config_file, config_format, config_key and home_env go together"
+        )
+    if not any(group):
+        if m.config_settings:
+            raise DescriptorError(f"{where}: mcp.config_settings needs mcp.config_file")
+        return
+    if m.config_format not in HOME_CONFIG_FORMATS:
+        raise DescriptorError(
+            f"{where}: mcp.config_format must be one of {list(HOME_CONFIG_FORMATS)}"
+        )
+    parts = m.config_file.split("/")
+    if m.config_file.startswith("/") or "\\" in m.config_file or {"", ".", ".."} & set(parts):
+        raise DescriptorError(
+            f"{where}: mcp.config_file must be a plain relative path inside the home directory"
+        )
+    if not _KEY_PATH.fullmatch(m.config_key):
+        raise DescriptorError(f"{where}: mcp.config_key must be a dotted key such as 'a.b'")
+    if not _HOME_ENV.fullmatch(m.home_env) or m.home_env in _NOT_A_HOME_ENV:
+        raise DescriptorError(
+            f"{where}: mcp.home_env must be an upper-case variable name other than "
+            f"{sorted(_NOT_A_HOME_ENV)}"
+        )
+    for key in m.config_settings:
+        if not _KEY_PATH.fullmatch(key):
+            raise DescriptorError(f"{where}: mcp.config_settings key {key!r} is not a dotted key")
+
+
 def _validate(h: Harness, where: str) -> None:
+    _validate_home_config(h.mcp, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
     if bool(h.mcp.approve_file) != bool(h.mcp.approve_key):

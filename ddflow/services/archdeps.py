@@ -77,6 +77,8 @@ THIRD_PARTY_HOMES: dict[str, tuple[str, ...]] = {
     # read and `tomlkit` to write (`TomlLibIo.dumps`/`document`). Until `infra.tomlcfg`
     # delegates to it (ADP-toml-unify), BOTH are the declared home for tomlkit.
     "tomlkit": ("ddflow.infra.tomlcfg", "ddflow.adapters.toml"),
+    # PyYAML is imported lazily by the one `YamlIo` adapter (HR-lane-mcp-inject).
+    "yaml": ("ddflow.adapters.yamlio",),
 }
 
 

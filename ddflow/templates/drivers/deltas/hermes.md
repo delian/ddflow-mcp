@@ -47,9 +47,16 @@ mcp_servers:
 ```
 
 Tools appear as `mcp_<server>_<tool>` (`mcp_ddflow_ddflow_brief`); a per-server `tools:` block
-takes `include` / `exclude` globs. A launched lane therefore cannot get ddflow today: a lane with
-no `[headless].mcp_flag` is refused. HR-lane-mcp-inject (the next task) writes a `config.yaml` into
-a lane-private `HERMES_HOME`.
+takes `include` / `exclude` globs.
+
+**A launched lane gets ddflow without a flag.** The descriptor's `[mcp]` names the door
+(`config_file = "config.yaml"`, `config_format = "yaml"`, `config_key = "mcp_servers"`,
+`home_env = "HERMES_HOME"`), so `lanes.launch` writes ddflow's ONE server entry (and nothing
+else; no key, no operator setting) into `<lane home>/ddflow-lane/home/config.yaml` (0600, in a
+0700 directory) and starts the agent with `HERMES_HOME` pointing at that directory. The operator's
+real `~/.hermes` is never read or written, two lanes never share a home, and the directory is
+removed with the lane. This is covered by tests with a fake binary only: no Hermes was installed
+or run, so that Hermes reads the file as the docs say is **not verified** (HR-probes).
 
 ## Hooks
 
