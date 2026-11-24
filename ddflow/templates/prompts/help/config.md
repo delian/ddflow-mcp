@@ -49,7 +49,7 @@ commit, as before.
 
 ddflow keeps its scratch space (ci clones and venvs, lane homes, pytest's base temp) in the project,
 `.ddflow/local/tmp/<lane>/`, and exports `TMPDIR` for every child; the system temp is used only when
-you opt in. A gate or ci test command keeps the caller's `TMPDIR` unless `tmp.tests_in_project` is on.
+you opt in. A gate or ci test command's pytest data is in the lane folder too, bounded (`tmp.pytest_keep`, `tmp.keep_failed_hours`).
 `ddflow work tmp` reports the folder and its size.
 
     ddflow config --set tmp.max_bytes 1073741824

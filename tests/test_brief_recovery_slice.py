@@ -154,6 +154,9 @@ def test_many_entries_keep_the_slice_bounded_and_its_cap_named(repo):
     """The slice is reserved from the budget, not from its own per-band cap."""
     log = _seed(repo, ["T1", *[f"W{i}" for i in range(7)], "T9"])
     log.append("item.started", "T1", {})
+    # each entry names its worktree by absolute path, and a project's temp folder is a long one:
+    # the budget is what makes the slice fit, not the path length
+    run_cli(repo, "config", "session.brief_max_tokens", "6000")
     for i in range(7):
         claim = LC.claim(repo, f"W{i}", agent="crashed")
         wt = Path(claim.data["worktree"])
