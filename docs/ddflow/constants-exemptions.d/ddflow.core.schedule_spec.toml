@@ -1,0 +1,5 @@
+[exempt]
+"ddflow/core/schedule_spec.py:MAX_TEXT" = "a bound of the closed grammar (a spec is a line, not a document): refusing longer text is the grammar's definition, not a tunable"
+"ddflow/core/schedule_spec.py:MAX_COUNT" = "a bound of the closed grammar: an `every` step and a duration part stay below a million, so arithmetic on them cannot overflow or run for ever"
+"ddflow/core/schedule_spec.py:MAX_SECONDS" = "a bound of the closed grammar: no duration reaches past about twenty years, so an instant stays inside what zoneinfo and datetime represent"
+"ddflow/core/schedule_spec.py:MAX_SEARCH_DAYS" = "the bounded search of an occurrence (eight years plus slack, so a Feb 29 rule is found across the 2100 gap): a rule that never matches ends as None instead of looping, r-bounded-everything"

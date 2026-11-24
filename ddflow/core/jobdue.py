@@ -31,11 +31,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import tzinfo
 from typing import Any
 
 from ..adapters.digest import content_digest
 from ..adapters.registry import Registry
 from . import clock
+from . import schedule_spec as SS
 
 DAY_S = clock.AGE_UNITS["days"][0]
 STATES = (
@@ -45,6 +47,8 @@ STATES = (
     "waiting",
     "disabled",
     "expired",
+    "done",
+    "unavailable",
     "already-ran",
     "unknown-kind",
 )
@@ -74,6 +78,12 @@ class JobSpec:
     #: A UTC instant (epoch seconds) after which it stops firing, 0 = never; a cap on runs, 0 = none.
     expires_at: float = 0.0
     max_runs: int = 0
+    #: The job's time triggers as (form, text): `at`, `in`, `every`, `cron`, `calendar` (SJ-time-spec).
+    triggers: tuple[tuple[str, str], ...] = ()
+    #: The IANA zone of a calendar trigger ("" = the machine's, resolved by the caller) and its DST policy.
+    tz: str = ""
+    on_gap: str = "shift"
+    on_fold: str = "first"
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,9 @@ class Facts:
     counted_at: Mapping[str, int] = field(default_factory=dict)
     #: job id -> when it was defined (epoch seconds, 0 unknown): the instant a never-run job was due from.
     defined_at: Mapping[str, float] = field(default_factory=dict)
+    #: zone name -> the `tzinfo` the CALLER resolved ("" is the job-default zone). A name missing here
+    #: is a zone this host cannot supply: a trigger that needs it is `unavailable`, never UTC.
+    zones: Mapping[str, tzinfo] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -106,6 +119,10 @@ class Reading:
     unit: str = ""
     period_s: float | None = None
     first: bool = False  # the job never ran
+    #: Why the kind cannot answer (an unknown zone, no creation time, text outside the grammar).
+    problem: str = ""
+    #: A one-shot that already ran: finished, never due again.
+    done: bool = False
 
 
 Kind = Callable[[Any, JobSpec, Facts], Reading]
@@ -135,8 +152,10 @@ class Verdict:
     def row(self) -> dict[str, Any]:
         """The row `ddflow cadence` prints (`cadence`, `since`, `every`, `unit`: the same
         text for the same pass) plus what the evaluation adds."""
-        if self.since is None:
-            shown: Any = "never"
+        if self.unit == "instant":
+            shown: Any = clock.iso_at(self.scheduled) if self.scheduled is not None else "-"
+        elif self.since is None:
+            shown = "never"
         elif self.unit == "days":
             shown = clock.fmt_age(float(self.since) * DAY_S, "days", places=1)
         else:
@@ -231,6 +250,70 @@ KINDS.register(_counted("tasks"), "every_tasks")
 KINDS.register(_counted("phases"), "every_phases")
 
 
+# -- the time grammar kinds (SJ-time-spec) -------------------------------------------------------------
+
+
+def _time(form: str) -> Kind:
+    def read(value: Any, job: JobSpec, f: Facts) -> Reading:
+        try:
+            spec = SS.parse(form, value)
+        except SS.SpecError as exc:
+            return Reading(due=False, problem=f"{form} {value!r}: {exc}")
+        zone = f.zones.get(spec.zone or job.tz)
+        created = f.defined_at.get(job.id) or None
+        last = _newest(f.runs.get(job.id, ()))
+        try:
+            if spec.one_shot:
+                return _one_shot(spec, job, f, zone, created, last)
+            return _recurring(spec, job, f, zone, created, last)
+        except (SS.NoZone, SS.NoCreated) as exc:
+            return Reading(due=False, problem=str(exc))
+
+    return read
+
+
+def _one_shot(
+    spec: SS.Spec,
+    job: JobSpec,
+    f: Facts,
+    zone: tzinfo | None,
+    created: float | None,
+    last: Run | None,
+) -> Reading:
+    when = SS.instant_of(spec, zone=zone, created=created, on_gap=job.on_gap, on_fold=job.on_fold)
+    if when is None:
+        return Reading(
+            due=False, done=True, unit="instant"
+        )  # a skipped DST gap: it will never fire
+    if last is not None:
+        return Reading(due=False, done=True, scheduled=when, unit="instant")
+    if f.now < when:
+        return Reading(due=False, next_at=when, unit="instant")
+    return Reading(due=True, scheduled=when, ordinal=1, unit="instant")
+
+
+def _recurring(
+    spec: SS.Spec,
+    job: JobSpec,
+    f: Facts,
+    zone: tzinfo | None,
+    created: float | None,
+    last: Run | None,
+) -> Reading:
+    kw = {"zone": zone, "created": created, "on_gap": job.on_gap, "on_fold": job.on_fold}
+    lower = max(
+        created or 0.0, last.at if last else 0.0
+    )  # an occurrence at or before this is behind us
+    newest = SS.prev_at_or_before(spec, f.now, **kw)
+    if newest is not None and newest > lower:
+        return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")
+    return Reading(due=False, next_at=SS.next_after(spec, max(f.now, lower), **kw), unit="instant")
+
+
+for _form in SS.FORMS:
+    KINDS.register(_time(_form), _form)
+
+
 # -- the evaluation ------------------------------------------------------------------------
 
 
@@ -276,17 +359,41 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
         return _verdict(job, "expired", f"expired {clock.iso_at(job.expires_at)}")
     if job.max_runs and len(f.runs.get(job.id, ())) >= job.max_runs:
         return _verdict(job, "expired", f"already ran its {job.max_runs} run(s)")
-    kind, value = next(iter(job.cadence.items()), ("", None))
-    read = KINDS.get(kind)
-    if read is None:
-        return _verdict(
-            job, "unknown-kind", f"no cadence kind {kind!r} (known: {', '.join(KINDS)})"
-        )
-    r = read(value, job, f)
+    forms = [*job.cadence.items(), *job.triggers]
+    if not forms:
+        return _verdict(job, "unknown-kind", "the job has neither a cadence nor a time trigger")
+    readings = []
+    for kind, value in forms:
+        read = KINDS.get(kind)
+        if read is None:
+            return _verdict(
+                job, "unknown-kind", f"no cadence kind {kind!r} (known: {', '.join(KINDS)})"
+            )
+        readings.append(read(value, job, f))
+    r = _combine(readings)
     return _occurrence(job, r, f) if r.due else _not_due(job, r)
 
 
+def _combine(readings: list[Reading]) -> Reading:
+    """One reading from the job's triggers: the newest occurrence reached (several due at once are ONE
+    run), else a problem, else the soonest next time, else the first (all done)."""
+    due = [r for r in readings if r.due]
+    if due:
+        return max(due, key=lambda r: (r.scheduled or 0.0, r.ordinal))
+    live = [r for r in readings if not r.problem and not r.done]
+    if live:
+        return min(live, key=lambda r: r.next_at if r.next_at is not None else float("inf"))
+    problems = [r for r in readings if r.problem]
+    if problems and len(problems) == len(readings):
+        return problems[0]
+    return next((r for r in readings if r.done), readings[0])
+
+
 def _not_due(job: JobSpec, r: Reading) -> Verdict:
+    if r.problem:
+        return _verdict(job, "unavailable", r.problem)
+    if r.done:
+        return _verdict(job, "done", "a one-shot that already ran (or can never fire)")
     why = "not yet"
     if r.next_at is not None:
         why = f"next due {clock.iso_at(r.next_at)}"
