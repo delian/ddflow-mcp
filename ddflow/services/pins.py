@@ -348,6 +348,12 @@ def _run_all(
         st = states[r.name]
         st.stale, st.output = not ok, ("" if ok else _tail(c))
         st.seconds = time.monotonic() - began
+        if c.error is None and c.returncode not in (0, 1):  # not a difference: it could not judge
+            # (pytest 2 interrupted, 3 internal error, 4 usage: its base temp could not be made)
+            st.stale, st.output = False, ""
+            st.unavailable = f"the check could not run (exit {c.returncode}): {_tail(c)}"
+            say(f"pins: {r.name}: unavailable, {st.unavailable[:200]}")
+            return False
         if c.error is not None and not c.timed_out and soft:  # the check never started
             st.stale, st.output = False, ""
             st.unavailable = f"the check could not start: {c.error}"
