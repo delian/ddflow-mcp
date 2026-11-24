@@ -197,7 +197,7 @@ def tmp_notes(cfg: Config, lanes: Iterable[tuple[str, str]], repo: Path | None =
     """One ``WORK_ONLY_IN_TMP`` line per running lane whose recorded brief path is under the
     temporary directory (a restart wipes it) and not in THIS repository's work folder (``repo``
     given), with the command that makes the durable copy. ``lanes`` is (lane, recorded brief path)."""
-    tmp = fsio.temp_root()
+    tmp = fsio.system_temp_root()  # the directory a restart wipes, not the project's temp folder
     roots = {tmp, tmp.resolve()}
     work, _why = root(repo, cfg) if repo is not None else (None, "")
     out = []

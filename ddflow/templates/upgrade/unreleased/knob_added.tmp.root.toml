@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.root"
+new = '""'
+why = "Where ddflow's temporary data lives (default empty: <project>/.ddflow/local/tmp, one folder per lane, never the system temp); TMPDIR and pytest's PYTEST_DEBUG_TEMPROOT are set to the lane folder for every child."
+impact = "additive"

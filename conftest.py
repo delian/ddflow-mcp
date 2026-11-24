@@ -2,11 +2,18 @@
 
 ``tests/_isolation.py`` must run before any test module (and in every xdist worker), and a
 ``pytest_plugins`` declaration is only allowed in a root conftest.
+
+A pytest run NESTED in a fixture below ``<root>/.ddflow/`` (the project's temp folder, where
+pytest's own ``tmp_path`` lives: TMP-root) finds this file through its ancestors: it is not the
+suite of this repository, so the plugin that watches the real repository is not loaded for it.
 """
 
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "tests"))
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE / "tests"))
 
-pytest_plugins = ["_isolation"]
+_NESTED = (_HERE / ".ddflow") in (Path.cwd().resolve(), *Path.cwd().resolve().parents)
+
+pytest_plugins = [] if _NESTED else ["_isolation"]

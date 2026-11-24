@@ -34,6 +34,7 @@ from ..api import surf_setup as SS
 from ..api.cmdlog import cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.refs import provide_upgrade_vocabulary
+from ..api.tmp_scope import scope_of as tmp_scope_of
 from ..api.waves_auto import scope_of
 from ..config_sections._layers import tolerating_conflicts
 from ..core import clock
@@ -324,7 +325,7 @@ def _run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
     # Stamping `wave:N` by default (`[waves].auto_stamp`): after a command that wrote.
-    with scope_of(ctx, getattr(args, "cmd", "")):
+    with tmp_scope_of(ctx), scope_of(ctx, getattr(args, "cmd", "")):
         with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
             return int(args.fn(args, ctx))
 

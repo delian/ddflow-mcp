@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.cache_in_project"
+new = 'false'
+why = "Also keep UV_CACHE_DIR and XDG_CACHE_HOME inside the project's temp root (default false)."
+impact = "additive"

@@ -29,11 +29,27 @@ def _list_text(out, a) -> str:
     return "\n".join(lines)
 
 
+def _tmp_text(out, a) -> str:
+    d = out.data
+    where = "the system temp directory (opted in)" if d["system"] else d["lane_dir"]
+    lines = [
+        f"temp folder of lane {d['lane']}: {where}",
+        f"  {d['bytes']}{'+' if d['truncated'] else ''} bytes in {d['files']} files, cap "
+        f"{d['cap']} ([tmp].max_bytes)" + ("  OVER CAP" if d["over"] else ""),
+    ]
+    lines += [f"  {t['name']}  {t['bytes']} bytes" for t in d["top"]]
+    return "\n".join(lines)
+
+
 def _text(out, a) -> str:
+    if "lane_dir" in out.data:
+        return _tmp_text(out, a)
     return _list_text(out, a) if "work" in out.data else _path_text(out, a)
 
 
 def _call(repo, a, agent):
+    if a.get("tmp"):
+        return _api().work_tmp(repo, agent=agent)
     if a.get("all"):
         return _api().work_list(repo, agent=agent)
     return _api().work_path(repo, a.get("item", "") or "", agent=agent)
@@ -51,7 +67,23 @@ COMMANDS: tuple[Command, ...] = (
         description="Path of a lane's or item's durable work dir (default yours), created if "
         "missing; all=true lists them.",
         call=_call,
-        payload=("name", "path", "created", "bytes", "cap", "work", "more"),
+        payload=(
+            "name",
+            "path",
+            "created",
+            "bytes",
+            "cap",
+            "work",
+            "more",
+            "lane",
+            "lane_dir",
+            "root",
+            "files",
+            "truncated",
+            "over",
+            "top",
+            "system",
+        ),
         render=_text,
         params=(
             Param(
@@ -69,7 +101,34 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="list every work directory with its size instead",
                 default=False,
             ),
+            Param(
+                "tmp",
+                type="boolean",
+                help="Temp folder.",
+                cli_help="report this lane's temporary folder and its size against [tmp].max_bytes",
+                default=False,
+            ),
         ),
+    ),
+    Command(
+        path=("work", "tmp"),
+        summary="where this lane's temporary data lives and how much it holds",
+        reason="the same report is `ddflow_session action=work tmp=true` over MCP",
+        call=lambda repo, a, agent: _api().work_tmp(repo, agent=agent),
+        payload=(
+            "lane",
+            "lane_dir",
+            "root",
+            "bytes",
+            "files",
+            "truncated",
+            "cap",
+            "over",
+            "top",
+            "system",
+        ),
+        render=_tmp_text,
+        params=(),
     ),
     Command(
         path=("work", "list"),

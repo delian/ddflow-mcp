@@ -243,11 +243,12 @@ def _owner_alive(tree: Path) -> bool | None:
 
 
 def _under_sys_tmp(path: Path) -> bool:
-    """Is ``path`` in the directory a ci scratch tree is MADE in (the system temp dir)?
+    """Is ``path`` in the directory a ci scratch tree is MADE in (the temp root, or a lane folder of it)?
     The one place a markerless ``ddflow-ci.*`` tree is known to be ci's: anywhere else the
     name is just a name, and its tree is someone's (not ci's) to remove."""
     try:
-        return path.parent.resolve() == fsio.temp_root().resolve()
+        parent, temp = path.parent.resolve(), fsio.temp_root().resolve()
+        return temp in (parent, parent.parent)  # the shared root or one lane folder of it
     except OSError:
         return False
 
