@@ -5668,6 +5668,51 @@
           external sync` reads their logs and records what it observed in this one, so
           readiness is decided from a dated fact and never by reaching into another
           repository mid-decision. An unobserved external dependency is unmet.
+      scheduler.tick = 'lazy'   [default]
+          Whether due scheduled jobs and event triggers are evaluated on their own:
+          'lazy' (default) evaluates them at `brief`, session start, `merge` and
+          `complete`, at most once per `tick_min_interval_s`, and `ddflow schedule
+          tick` always may; 'off' stops the automatic evaluation (the explicit verb
+          still works). No daemon: nothing runs between ddflow calls unless an
+          external timer calls the verb. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (no automatic evaluation, so a typo never starts an unattended run); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      scheduler.tick_budget_s = 10   [default]
+          Seconds one tick may take before it is cut: the claim it was working on
+          stays on the record unfinished and is taken as interrupted after
+          `claim_ttl_s`. An integer from 1 to 3600.
+      scheduler.tick_min_interval_s = 30   [default]
+          Seconds between two automatic ticks on this machine (the `schedule.tick` row
+          of `.ddflow/local/ticks.json`); a second command inside the interval does
+          not tick. The explicit `ddflow schedule tick` ignores it. An integer from 0
+          to 86400.
+      scheduler.max_fires_per_tick = 5   [default]
+          How many due jobs one tick may claim and run (the rest are left due for the
+          next tick, and the report says so). The hourly cap across every job and
+          trigger is `[triggers].max_fires_per_hour`. An integer from 0 to 1000; 0
+          stops every scheduled run without disabling any job. An unrecognised value
+          in a config file is warned about, reported by `doctor` and falls back to
+          '0', the strictest (no scheduled job fires); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      scheduler.claim_ttl_s = 3600   [default]
+          Seconds after which a claimed fire that never recorded an outcome is taken
+          as interrupted (its claimant died or was cut): the tick records
+          `interrupted` and never fires that occurrence again. While a claim is
+          younger than this the job counts as running, so an overlapping occurrence is
+          skipped. An integer from 60 to 604800.
+      scheduler.clock_skew_s = 300   [default]
+          How far the wall clock may read behind the newest fire recorded in the log
+          before the tick fires nothing: a clock set back would otherwise run
+          occurrences twice. The tick reports it and waits until the clock catches up.
+          An integer from 0 to 86400. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to '0', the strictest (no
+          tolerance for a clock behind the log); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       self_assessment.auto_file = True   [default]
           Whether the defensive self-assessment pass runs by default (default true):
           at session end, at phase end, before context compaction, and whenever

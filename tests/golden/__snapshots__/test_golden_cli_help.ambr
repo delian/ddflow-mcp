@@ -3447,6 +3447,17 @@
   
   '''
 # ---
+# name: test_help[ddflow schedule tick]
+  '''
+  usage: ddflow schedule tick [-h] [--now NOW] [--dry-run]
+  
+  options:
+    -h, --help  show this help message and exit
+    --now NOW   ISO timestamp to judge at (default: now)
+    --dry-run   decide and say, write nothing
+  
+  '''
+# ---
 # name: test_help[ddflow schedule trigger evaluate]
   '''
   usage: ddflow schedule trigger evaluate [-h] [--now NOW] [--dry-run]
@@ -3496,15 +3507,18 @@
 # ---
 # name: test_help[ddflow schedule]
   '''
-  usage: ddflow schedule [-h] {list,due,show,search,trigger} ...
+  usage: ddflow schedule [-h] {list,due,show,search,tick,trigger} ...
   
   positional arguments:
-    {list,due,show,search,trigger}
+    {list,due,show,search,tick,trigger}
       list                every job, merged from the log, files and [cadence]
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
       show                one job: definition, source, needs, conflicts, runs
       search              jobs matching every word of the query
+      tick                one bounded tick now: claim and run what is due, record skips, evaluate
+                          triggers (for an external cron or systemd timer; nothing runs between
+                          ddflow calls otherwise)
       trigger             event triggers: list, show, evaluate
   
   options:
@@ -4818,6 +4832,7 @@
     'ddflow schedule list',
     'ddflow schedule search',
     'ddflow schedule show',
+    'ddflow schedule tick',
     'ddflow schedule trigger',
     'ddflow schedule trigger evaluate',
     'ddflow schedule trigger list',
