@@ -82,11 +82,12 @@ class DockerExec:
             return ExecResult(full, 124, out, f"timeout after {timeout}s", time.monotonic() - t0)
 
 
-RATE_LIMITED = ("429", "RESOURCE_EXHAUSTED", "rate limit", "Too Many Requests")
+RATE_LIMITED = ("HTTP 429", "RESOURCE_EXHAUSTED", "Rate limit exceeded", "Too Many Requests")
 
 
 def rate_limited(res: ExecResult) -> bool:
-    """Did a run fail because the provider said 'slow down'? Only a failed run counts."""
+    """Did a run fail because the provider said 'slow down'? Only a failed run counts, and only the
+    provider's own wording does (a bare "429" can be a model answer or a duration in milliseconds)."""
     text = f"{res.stdout}\n{res.stderr}"
     return res.rc != 0 and any(m.lower() in text.lower() for m in RATE_LIMITED)
 

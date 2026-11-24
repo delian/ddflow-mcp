@@ -6,11 +6,13 @@ is retried with backoff inside a bounded budget, then stopped (never another key
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"))
 import model_probes as MP
+import run_model_probes as RUN
 import runner as R
 
 SECRET = "placeholder-value-for-the-test"  # a placeholder, not a credential
@@ -32,7 +34,17 @@ def test_the_batch_is_at_most_ten_prompts_and_uses_only_the_named_key():
 
 def test_every_prompt_is_bounded_by_a_turn_cap_and_a_timeout():
     for p in MP.PROBES:
-        assert "--max-turns" in p.cmd and 0 < p.timeout <= 300, p.id
+        # `-z` has no --max-turns flag (its top-level parser rejects it): its cap is agent.max_turns
+        capped = "--max-turns" in p.cmd or "max_turns:" in p.cmd
+        assert capped and 0 < p.timeout <= 300, p.id
+
+
+def test_every_working_directory_exists_before_it_is_used():
+    """`--in DIR` and `cd DIR` need DIR: each is made in the same command (a missing one would
+    read as 'the flag does not work')."""
+    for p in MP.PROBES:
+        for d in set(re.findall(r"(?:--in|cd) (/probe/\w+)", p.cmd)):
+            assert f"mkdir -p {d}" in p.cmd, (p.id, d)
 
 
 def test_the_key_goes_by_name_into_docker_exec_and_never_as_a_value():
@@ -66,6 +78,37 @@ def test_the_retry_budget_is_bounded_and_the_last_429_is_returned():
     )  # fmt: skip
     assert out.rc == 1 and "429" in out.stderr
     assert now[0] <= 600 + 1 and len(ex.calls) < 50  # it stopped when the budget ran out
+
+
+def test_a_bare_429_in_a_model_answer_or_a_duration_is_not_a_rate_limit():
+    assert not R.rate_limited(res(1, out="the answer is 429", err="failed after 14295ms"))
+    assert R.rate_limited(res(1, err="Gemini HTTP 429 (too_many_requests)"))
+    assert not R.rate_limited(res(0, out="HTTP 429"))  # a run that succeeded is not rate limited
+
+
+def test_the_batch_stops_at_the_first_rate_limit_and_tries_nothing_else(tmp_path):
+    ex = R.FakeExec([res(1, err="Gemini HTTP 429 (too_many_requests)")] * 20)
+    code = RUN.run(ex, tmp_path, "0.23.3", "2026-11-24", (SECRET,), budget_s=0.0)
+    assert code == 1
+    probe_calls = [
+        c for c in ex.calls if any(p.id in " ".join(c) or p.cmd == c[-1] for p in MP.PROBES)
+    ]
+    assert len(probe_calls) == 1  # the second prompt was never sent
+    assert [f.name for f in tmp_path.glob("*.json")] == [MP.PROBES[0].id + ".json"]
+
+
+def test_a_429_hidden_by_hermes_own_retry_still_stops_the_batch(tmp_path):
+    """Hermes retries a 429 inside (10 minutes a time): the run just times out. Its log shows it."""
+    script = [res(124, err="timeout after 240s"), res(0, out="HTTP 429")]
+    ex = R.FakeExec(script)
+    assert RUN.run(ex, tmp_path, "0.23.3", "2026-11-24", (SECRET,), budget_s=0.0) == 1
+    assert len(ex.calls) == 2  # the probe, then the log check; no third call
+
+
+def test_a_clean_batch_runs_every_prompt(tmp_path):
+    ex = R.FakeExec([res(0, out="ok"), res(0, out="")] * len(MP.PROBES))
+    assert RUN.run(ex, tmp_path, "0.23.3", "2026-11-24", (SECRET,)) == 0
+    assert len(list(tmp_path.glob("*.json"))) == len(MP.PROBES)
 
 
 def test_a_non_rate_limit_failure_is_not_retried():

@@ -1,5 +1,5 @@
 {
- "probe": "m2-z-success",
+ "probe": "m2-z-max-turns-rejected",
  "version": "0.23.3",
  "date": "2026-11-24",
  "argv": [

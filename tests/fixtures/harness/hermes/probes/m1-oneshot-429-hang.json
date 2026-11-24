@@ -1,5 +1,5 @@
 {
- "probe": "m1-oneshot-success",
+ "probe": "m1-oneshot-429-hang",
  "version": "0.23.3",
  "date": "2026-11-24",
  "argv": [

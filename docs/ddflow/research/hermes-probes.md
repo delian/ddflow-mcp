@@ -83,12 +83,11 @@ OpenAI-compatible endpoint (`--provider custom --base-url`, no key) covers them;
 Consent 2026-11-24 (AskUserQuestion, 'Use the Gemini key'): about ten tiny prompts, key by environment
 variable NAME (`GEMINI_API_KEY`, the reviewer's) in a fresh throwaway container (ubuntu:22.04, one empty
 mount, Hermes 0.23.3 installed at the same commit; the install script digest matched the one read
-before). Hermes took the key natively (`--provider gemini -m gemini-3.5-flash-lite`, no config needed). Three calls were
-made (m1, m2, m3), and every one hit **HTTP 429, "limit: 500 requests per day on Free Tier ... retry in
+before). Hermes took the key natively (`--provider gemini -m gemini-3.5-flash-lite`, no config needed). Two prompts reached the provider (m1, m3); a third (m2) never did (see below). Both that reached it hit **HTTP 429, "limit: 500 requests per day on Free Tier ... retry in
 13h"**: the account's key is on the free tier and its daily quota is spent, so waiting 30 minutes cannot
 help and the batch was STOPPED (no other key or provider tried). What the three calls still showed
-(fixtures `m0-quota-429-and-gateway`, `m1-oneshot-success`, `m2-z-success`; `m1` and `m2` end rc 124, the
-runner's timeout, because Hermes was still retrying):
+(fixtures `m0-quota-429-and-gateway` (the processes, the log lines and the stream of m1 and m3), `m1-oneshot-429-hang` (rc 124, the
+runner's timeout, because Hermes was still retrying) and `m2-z-max-turns-rejected`):
 
 - **P1 corrected:** with a provider configured a one-shot AUTO-STARTS `hermes gateway run --quiet --idle-exit`
   for its `HERMES_HOME` and runs the turn through it (`agent.log` thread `hermes-gateway_1`). The earlier
@@ -96,6 +95,7 @@ runner's timeout, because Hermes was still retrying):
 - The init line carries the model (`"model": "gemini-3.5-flash-lite"`) and still an empty `session_id`.
 - **A 429 does not end the run:** Hermes retries inside (`Retrying API call in 600.0s (attempt 1/3)`), so a
   rate-limited lane prints nothing for minutes: ddflow's own idle or wall timeout must end it.
+- **`hermes -z` takes no `--max-turns`:** its top-level parser read the `3` as a subcommand ("'3' is not a `hermes` command", exit 2; `m2-z-max-turns-rejected`): the cap of a `-z` lane goes through `agent.max_turns` in its config (the batch now does that).
 - There is no `--usage-file` flag on `hermes chat` in 0.23.3 (the `chat --help` lists none): P7 as worded
   cannot be run; the token counts are in the stream-json `result` line.
 

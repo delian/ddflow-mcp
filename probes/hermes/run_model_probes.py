@@ -15,6 +15,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_probes as MP
 import runner as R
 
+#: Hermes retries a 429 inside itself (10 minutes a time), so the run may show nothing but a timeout:
+#: its own log is the proof, and any line of it ends the batch.
+QUOTA_CHECK = (
+    "grep -rhoE 'HTTP 429|RESOURCE_EXHAUSTED' /probe --include=agent.log 2>/dev/null | head -1"
+)
+
+
+def run(ex: R.Exec, out: Path, version: str, date: str, secrets, budget_s: float = 1800.0) -> int:
+    """Run the batch in order; STOP at the first rate limit (the run's own output or Hermes's log) and
+    return 1: never the next prompt, another key or another provider."""
+    for p in MP.PROBES:
+        res = R.backoff_run(ex, ["bash", "-lc", p.cmd], timeout=p.timeout, budget_s=budget_s)
+        R.save(out, p.id, res, version=version, date=date, secrets=secrets)
+        limited = R.rate_limited(res) or bool(
+            ex.run(["bash", "-lc", QUOTA_CHECK], timeout=30).stdout.strip()
+        )
+        print(f"{p.id}: rc={res.rc} {res.secs:.1f}s{' RATE-LIMITED, stopping' if limited else ''}")
+        if limited:
+            return 1
+    return 0
+
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
@@ -29,15 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"{MP.KEY_ENV} is not set in the environment\n")
         return 2
     ex = R.DockerExec(a.container, env_names=(MP.KEY_ENV,))
-    bad = 0
-    for p in MP.PROBES:
-        res = R.backoff_run(ex, ["bash", "-lc", p.cmd], timeout=p.timeout, budget_s=a.budget_s)
-        R.save(Path(a.out), p.id, res, version=a.version, date=a.date, secrets=(value,))
-        print(
-            f"{p.id}: rc={res.rc} {res.secs:.1f}s{' RATE-LIMITED' if R.rate_limited(res) else ''}"
-        )
-        bad += 1 if R.rate_limited(res) else 0
-    return 0 if bad == 0 else 1
+    return run(ex, Path(a.out), a.version, a.date, (value,), a.budget_s)
 
 
 if __name__ == "__main__":
