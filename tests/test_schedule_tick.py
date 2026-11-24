@@ -421,3 +421,52 @@ def test_the_triggers_stage_is_quiet_when_nothing_is_met(proj):
     rep = tick(proj, now_clock(), dry_run=False)
     assert "trigger.evaluated" not in kinds(proj)[before:]
     assert not rep.notes, rep.notes
+
+
+# -- time-spec jobs through the tick (SJ-time-spec) -----------------------------------------------------------
+
+
+def _one_shot(repo: Path, jid: str, instant: str) -> None:
+    out = A.schedule_define(
+        repo,
+        jid,
+        {"triggers": [{"kind": "time", "at": instant}], "action": NOTE, "misfire": "run_once"},
+    )
+    assert out.exit == 0, out.reason
+
+
+def _enabled(repo: Path, jid: str) -> bool:
+    return fold(events(repo), strict=False).schedules[jid].enabled
+
+
+def test_a_one_shot_fires_once_through_the_tick_and_switches_itself_off(proj, runs):
+    clk = now_clock()
+    when = clk.wall() - 60  # a minute ago
+    _one_shot(proj, "once", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)))
+    rep = tick(proj, clk)
+    assert [r.state for r in rep.rows] == ["ran"] and len(runs) == 1
+    assert _enabled(proj, "once") is False, (
+        "a one-shot is off after its run; its runs stay in the log"
+    )
+    assert "cadence.ran" in kinds(proj)
+    clk.advance(7 * DAY)
+    assert tick(proj, clk).rows == [] and len(runs) == 1, "never again"
+
+
+def test_a_one_shot_in_the_future_waits_and_a_recurring_job_stays_enabled(proj, runs):
+    clk = now_clock()
+    _one_shot(proj, "later", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clk.wall() + 3600)))
+    out = A.schedule_define(
+        proj,
+        "daily",
+        {
+            "triggers": [{"kind": "time", "cron": "* * * * *"}],
+            "action": NOTE,
+            "misfire": "run_once",
+        },
+    )
+    assert out.exit == 0, out.reason
+    clk.advance(120)  # a cron minute boundary falls after the job was defined
+    rep = tick(proj, clk)
+    assert {r.job for r in rep.rows} == {"daily"} and len(runs) == 1
+    assert _enabled(proj, "later") is True and _enabled(proj, "daily") is True
