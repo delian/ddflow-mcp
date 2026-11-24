@@ -107,6 +107,38 @@ with quota or a paid tier, or an operator-chosen local endpoint. A real `ddflow 
 attempted: it needs ddflow inside the container, which means copying the checkout or installing an
 unreleased build, and the consent excluded the checkout.
 
+## The model-call batch through the LAN DeepSeek endpoint (HR-probes-lan, 2026-11-24)
+
+Consent 2026-11-24 (AskUserQuestion, 'Use the LAN DeepSeek endpoint'): Hermes 0.23.3 in a fresh throwaway
+container (ubuntu:22.04, install script digest unchanged, ONE mount: the empty probe directory; no home,
+keys or checkout) pointed at `http://<lan-host>:8000/v1`, model `deepseek-ai/DeepSeek-V4.1-Flash-1017`,
+no key. **Network used:** the default bridge, then an in-container firewall (`iptables`, `NET_ADMIN`
+added for it) set AFTER the one warm-up that needs PyPI: output dropped except loopback, established
+connections and TCP 8000 to that one host (checked: PyPI unreachable, the model host answered). That is
+a firewall the probe could undo (it ran as root with `NET_ADMIN`), not an enforced boundary; the container
+and probe directory were removed afterwards (the ubuntu:22.04 base image predates the batch and stays).
+Per-prompt wall time 600 s and a 45 minute batch budget (the answers took 2 to 25 s). Fixtures:
+`tests/fixtures/harness/hermes/probes/lan/`. **Every fact below is verified on this provider through the
+generic OpenAI route (`--provider custom`); it may differ on Gemini, OpenRouter or any other.**
+
+| probe | result |
+|---|---|
+| m1 success path (P4/P7) | stream: `system`/`init` (model filled, session_id empty), `text`, `result` `{session_id, exit_code 0, text, tokens {input 10217, output 3, total 10220, cache_*}, duration_ms}`. Usage is the `result` line's `tokens`; there is no separate usage event and no `--usage-file` flag |
+| m3 tool and cwd (P4/P2) | `tool_use` `{name "terminal", tool_call_id, input {command}}`, `tool_result` `{name, tool_call_id, output, duration_ms, is_error}`; the one-shot ran in its process cwd (`/probe/w3`) |
+| m4 `--in` (P2) | `--in /probe/w4` made it run in `/probe/w4` |
+| m5 `--max-turns 1` (P15) | bounded: one tool call, then `result` exit_code **1** with a "tool-call limit" text |
+| m7a/m7b instruction file | AGENTS.md and CLAUDE.md present: **AGENTS.md** read (codeword AGENTS-A); with `.hermes.md` added: **.hermes.md read, both others shadowed** (HERMES-H): the shadow warning is verified |
+| m8 protected write (P10) | the agent read AGENTS.md, tried `patch`, and the run ended `Input required; detached without cancelling`, exit **3**; the file was unchanged: a headless write to it is not done and not asked |
+| m9 `skill_manage` (P14) | created `HERMES_HOME/skills/probe-skill/SKILL.md` (success, advisory lint only): in the LANE home, not the project's `.agents/skills` |
+| m2 `-z` | needs config (route, cap, effort): its top level takes none of those flags (an earlier run proved it); with config it answered `ok` |
+| m6 MCP prefix | NOT reached: the stub in `config.yaml` is listed enabled and the gateway log says "registered 1 tool(s)", yet the one-shot's `tool_search` knew only 7 built-in toolsets, the model said no echo tool exists, and the stub never logged a start: the `mcp_<server>_<tool>` prefix and a real MCP tool call stay unverified, and **a lane cannot assume config.yaml MCP reaches a `--oneshot` run** |
+
+Other findings: the endpoint answers HTTP 400 to Hermes's default reasoning effort ("must be low, high,
+xhigh, max, or an integer within [1, 100]"), so `--reasoning high` is always passed for it; a new
+`HERMES_HOME` needs PyPI once and a copied home is refused (absolute paths in its environment), so a
+network-less lane needs a warmed home. A real `ddflow mcp` launch stayed out (the checkout in the
+container was not consented).
+
 ## What this unblocks
 
 - HR-streams needs HR-descriptor (done) and HR-probes: the blocker is gone; its stream rules can use the
