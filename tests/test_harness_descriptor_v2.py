@@ -30,7 +30,7 @@ def p(extra: str = ""):
 V2_DECLARED = {"grok", "vibe", "claude", "kilo", "opencode", "hermes"}
 
 #: Shipped descriptors that fill the reserved [acp] section (XA-headless-facts-claude-kilo).
-ACP_DECLARED = {"claude", "kilo"}
+ACP_DECLARED = {"claude", "kilo", "hermes"}
 
 
 def test_shipped_descriptors_still_load_with_v2_not_verified():
