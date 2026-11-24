@@ -203,6 +203,13 @@ def supervise(repo: Path, lane: str) -> int:
         events=tee.seen,
         signals=tuple(dict.fromkeys(signals)),
     )
+    if (data or {}).get("class") == EN.TRANSIENT:
+        # a transient end (exit 75, a recorded restart) is not a failure: the claim is given back,
+        # so the item is ready again and the next lane does not wait for the lease to run out
+        release(
+            repo, e.item, note=f"spawn {lane} ended transient (exit {data.get('exit_code')})",
+            agent=e.holder or lane,
+        )  # fmt: skip
     driver.stop(handle)  # reaps and removes the private files
     ext = PR.resolve(t.harness, repo)
     if not isinstance(ext, Result):

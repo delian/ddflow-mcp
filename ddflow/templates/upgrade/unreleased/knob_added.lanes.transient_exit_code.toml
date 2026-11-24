@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.transient_exit_code"
+new = "75"
+why = "HR-exit75: a lane that exits 75 (sysexits EX_TEMPFAIL, the convention Hermes uses) ends as class transient, releases its lease and is not counted as a failed claim."
+impact = "additive"

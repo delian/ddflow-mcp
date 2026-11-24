@@ -80,8 +80,13 @@ The `class` is a closed vocabulary (`ended.CLASSES`): `ok`, `launch_failed` (bin
 missing), `refused` (admission said no), `auth`, `quota_limit` (limit and reset text kept),
 `model_unavailable` (an error event matching `[lanes] end_model_patterns`, e.g. a 404), `crash`,
 `idle_timeout`, `lease_lost`, `budget_stopped`, `permission_stall`, `operator_stopped`,
-`no_result` (exit 0 with no settled event) and `unchecked` (the end could not be read). The
-supervisor-only classes arrive as `signals` to `ended.classify`; the rest come from the status.
+`no_result` (exit 0 with no settled event), `unchecked` (the end could not be read) and
+`transient` (exit 75, sysexits EX_TEMPFAIL, the convention Hermes uses for "requeue me": the
+code is `[lanes].transient_exit_code`, a descriptor can add more with `transient` in its
+`[headless].exit_codes`, and a supervisor that knows a recorded restart killed the lane passes the
+`transient` signal). A transient end releases the lane's lease so the item is ready again, and
+`repeat_claims` does not count that claim as a failure; `[loops].max_transient_per_item` still
+bounds a loop of them. The supervisor-only classes arrive as `signals` to `ended.classify`; the rest come from the status.
 `ddflow lanes` shows `stopped (<class>)` instead of "reason unknown" and `ddflow lanes advise`
 maps the class to the move; `ddflow lanes ended` (MCP `ddflow_lanes`, `view=ended`) lists the
 records, newest first.
