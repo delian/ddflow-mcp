@@ -314,6 +314,21 @@ class RunEnd:
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
 
 
+#: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
+RUN_MARK = ".run-"
+
+
+def run_in_progress(run_dir: Path) -> bool:
+    """True when a pytest that is still alive owns ``run_dir`` (a ``.run-<pid>`` marker of a live
+    process, read from /proc; where /proc is absent every marker counts as alive: nothing a
+    concurrent run uses is ever removed, the collision of B4bb3c23c45)."""
+    for mark in Path(run_dir).glob(RUN_MARK + "*"):
+        pid = mark.name[len(RUN_MARK) :]
+        if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
+            return True
+    return False
+
+
 def _under(path: Path, root: Path) -> bool:
     try:
         return Path(path).resolve().is_relative_to(Path(root).resolve())
@@ -346,6 +361,8 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     kept: list[str] = []
     removed: list[str] = []
     for is_old, neg_mtime, _name, d in sorted(runs, key=lambda t: t[:3]):
+        if is_old and run_in_progress(d):
+            continue  # a concurrent run of this lane: its directory is not ours to judge
         fresh = (not is_old) or -neg_mtime >= horizon  # the run that just ended is never "stale"
         stays = fresh and len(kept) < keep and not (not is_old and green)
         if stays:

@@ -99,6 +99,21 @@ def test_only_pytest_run_directories_under_the_project_temp_are_ever_removed(tmp
     assert outside.exists() and got.removed == () and got.skipped
 
 
+def test_a_run_of_the_same_lane_that_is_still_going_is_never_removed(lane):
+    """The collision of B4bb3c23c45: a run that ends first must not remove the directory a
+    concurrent run of the lane is still using (the pin recipes run at once)."""
+    repo, base = lane
+    other = _run_dir(base, 3, age_h=1)
+    (other / f"{TR.RUN_MARK}{os.getpid()}").write_text("")  # a live process: this one
+    gone = _run_dir(base, 2, age_h=2)
+    (gone / f"{TR.RUN_MARK}999999999").write_text("")  # a process that is not there
+    cur = _run_dir(base, 4)
+    got = TR.finish_pytest_run(repo, _cfg(pytest_keep=0), cur, green=True, now=1e9)
+    assert other.exists() and not gone.exists() and not cur.exists()
+    assert "pytest-3" not in got.removed and TR.run_in_progress(other)
+    assert not TR.run_in_progress(gone)
+
+
 def test_the_run_prints_one_line_with_what_it_holds(lane):
     repo, base = lane
     cur = _run_dir(base, 2, size=2048)

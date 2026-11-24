@@ -325,6 +325,21 @@ def _project_of(base: Path) -> Path | None:
     return None
 
 
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """TMP-pytest-retention: mark this run's base temp as in use (``.run-<pid>``), so a run of the
+    same lane that ends first never removes the directory of one still going."""
+    config = session.config
+    factory = getattr(config, "_tmp_path_factory", None)
+    if hasattr(config, "workerinput") or factory is None:
+        return
+    try:
+        base = Path(factory.getbasetemp())
+        if _project_of(base.resolve()) is not None:
+            (base / f".run-{os.getpid()}").write_text("")
+    except OSError:
+        return
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """TMP-pytest-retention: when pytest's base temp is in the project's temp folder, the run says
     what it holds, a green run removes its directory at once, a red run's is kept within
@@ -341,6 +356,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         from ddflow.services import tmproot
 
         cfg = Config.load(project)
+        (base / f".run-{os.getpid()}").unlink(missing_ok=True)  # this run is over
         green = exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED)
         end = tmproot.finish_pytest_run(project, cfg, base, green=green, now=time.time())
         reporter = config.pluginmanager.get_plugin("terminalreporter")
