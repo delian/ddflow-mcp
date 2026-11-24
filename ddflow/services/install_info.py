@@ -438,13 +438,18 @@ def in_checkout_family(start: Path, primary: Path) -> bool:
     """Whether ``start`` lies in the ``primary`` checkout or one of its linked worktrees.
 
     EVERY enclosing directory is asked, not just the nearest git tree: a directory (even a
-    forged empty ``.git``) made inside a lane does not take the caller out of that lane. A
+    forged empty ``.git``) made inside a lane does not take the caller out of that lane; the
+    project's own temp folder (``.ddflow/local/tmp``) is no lane's tree and is outside it. A
     start with no enclosing tree of the family answers False; a path that cannot be read
     answers True (refuse, never excuse, on a doubt).
     """
     try:
         want = primary.resolve()
         here = Path(start).resolve()
+        if here.is_relative_to(want / ".ddflow" / "local" / "tmp"):
+            # ddflow's own scratch space (a test's fixture project, a sandbox): a place a launcher
+            # makes for a run, no lane's tree. A pytest run's `tmp_path` is here now (TMP-root).
+            return False
         for d in (here, *here.parents):
             if d == want or ((d / ".git").exists() and _paths.primary_checkout(d) == want):
                 return True

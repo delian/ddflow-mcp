@@ -1,0 +1,337 @@
+id = "hermes"
+rank = 25
+family = "hermes"
+title = "Hermes Agent (Nous Research)"
+delta = "hermes.md"
+
+[mcp]
+path = ""
+shape = "none"
+note = "MCP servers are registered ONLY in the user's ~/.hermes/config.yaml under mcp_servers (or `hermes mcp add`); HERMES_HOME moves it. The docs name no project-level file, so ddflow has none to write (the Goose precedent: a user-level YAML) and no launch flag exists: a lane needs a private HERMES_HOME with a config.yaml (HR-lane-mcp-inject). Tools appear as mcp_<server>_<tool>."
+
+[instructions]
+reads = [".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENTS.md", "CLAUDE.md", ".cursorrules"]
+agents_md = "conditional"
+claude_md = "fallback"
+
+[hooks]
+style = "claude"
+file = "~/.hermes/config.yaml"
+emitter = "silent"
+block = "exit2"
+session_id = "session_id"
+inject = []
+
+# No [hooks.fields]: the documented stdin keys (session_id, cwd, tool_name) are the shared
+# default dialect, so Hermes reuses the common normalizer and needs no per-agent Python.
+# Documented stdin keys (hooks page, 2026-11-24): hook_event_name, tool_name (null for non-tool
+# events), tool_input (null likewise), session_id, cwd, profile, extra.
+
+[hooks.events]
+session_start = "on_session_start"
+pre_tool = "pre_tool_call"
+post_tool = "post_tool_call"
+session_end = "on_session_end"
+
+[skills]
+dir = ".agents/skills"
+
+[detect]
+process_names = ["hermes"]
+
+[headless]
+argv = ["hermes", "chat", "--oneshot", "-Q", "--query-file", "{prompt_file}"]
+model_flag = "-m"
+output_flag = "--format"
+output_format = "stream-json"
+resume_flag = "--resume"
+max_turns_flag = "--max-turns"
+autonomy = "default"
+exit_codes = { "0" = "the turn completed", "1" = "the turn failed, stopped partway, hit the iteration budget or never ran", "130" = "interrupted" }
+
+[autonomy]
+profiles = { default = "" }
+
+[caps]
+subagent_depth = 1
+
+[acp]
+command = "hermes acp"
+
+[spawn]
+"native.tool" = "delegate_task"
+"native.blocking" = "yes"
+"native.depth" = "1"
+"process.launch" = "headless"
+
+[facts."instructions.reads"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/context-files"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "Only ONE project context type is loaded per session, first match wins: .hermes.md (HERMES.md listed beside it, its exact position not stated) > AGENTS.override.md > AGENTS.md > CLAUDE.md > .cursorrules. SHADOW WARNING: a repository with .hermes.md, HERMES.md or AGENTS.override.md hides the ddflow block in AGENTS.md and CLAUDE.md from Hermes; ddflow cannot tell today. AGENTS.md is merged git root to cwd, deeper wins; files are scanned for prompt injection and a hit blocks the file; limits are in characters, not bytes."
+
+[facts."instructions.agents_md"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/context-files"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "conditional: read only when no .hermes.md/HERMES.md/AGENTS.override.md exists; AGENTS.override.md next to AGENTS.md is loaded instead of it"
+
+[facts."instructions.claude_md"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/context-files"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "fallback: read only when none of the files above it exists"
+
+[facts."hooks.style"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "shell hooks get a Claude-shaped JSON payload on stdin (hook_event_name, tool_name, tool_input, session_id, cwd, profile, extra) but are configured in YAML (config.yaml hooks:) with Hermes event names; `claude` here names the payload dialect only"
+
+[facts."hooks.file"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "hooks: block in the profile config.yaml (HERMES_HOME/config.yaml); a YAML file, so ddflow's JSON hook writers install nothing (hookwriters.unsupported)"
+
+[facts."hooks.events"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "shell hook events are the plugin hook events; documented names used here: on_session_start, on_session_end, pre_tool_call, post_tool_call. pre_llm_call/post_llm_call/subagent_start/subagent_stop/pre_verify exist but map to no canonical event; the full list is not given on the page"
+
+[facts."hooks.block"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "exit code 2 blocks a pre_tool_call even with no stdout; for other events exit 2 is only a warning; fail_closed (pre_tool_call only) also blocks on spawn failure, timeout or non-JSON output; each (event, command) asks for consent once in a foreground `hermes chat` (--accept-hooks, HERMES_ACCEPT_HOOKS=1 or hooks_auto_accept: true skip it)"
+
+[facts."hooks.inject"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "empty: only a pre_llm_call hook can add context (returned {\"context\": ...} is appended to the turn's user message, never the system prompt) and pre_llm_call is not a canonical event"
+
+[facts."hooks.session_id"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "the stdin object carries session_id"
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "silent: Hermes reads {\"decision\": \"block\"|\"modify\", ...} or {\"action\": ...} and treats empty output as a no-op; ddflow's `plain` dialect emits Claude's permissionDecision JSON, which Hermes does not document, so none is emitted"
+
+[facts."skills.dir"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "project-local .agents/skills (and .hermes/skills) are read after `hermes skills trust`; user skills in ~/.hermes/skills (research rh-ext A3, 2026-11-22)"
+
+[facts."detect.process_names"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "the binary is `hermes` (hermes --version prints the version)"
+
+[facts."headless.argv"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "`hermes chat --oneshot -Q` with the prompt from -q \"<text>\" or --query-file PATH; here --query-file {prompt_file} (the lane driver writes the prompt to a private file); `hermes -z <prompt>` is the other one-shot form. The stdin form `--query-file -` is NOT confirmed on this page"
+
+[facts."headless.model_flag"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "-m / --model; --provider names the provider, --base-url/--api-key a custom endpoint"
+
+[facts."headless.output_flag"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "--format"
+
+[facts."headless.output_format"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "--format stream-json (JSONL events: system/init, text, tool_use, tool_result, result) per the research report; the event schema is not re-read here"
+
+[facts."headless.resume_flag"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "--resume <session> / -r; --continue [name] / -c"
+
+[facts."headless.max_turns_flag"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "--max-turns <N>; --run-budget, named by the research report, is NOT listed on this page"
+
+[facts."headless.autonomy"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "default: unattended runs (chat -q, cron, webhook, API) DENY dangerous commands by default; --yolo allows them and is deliberately not a profile here (an unsafe choice for the operator)"
+
+[facts."headless.exit_codes"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "hermes chat -q/-Q/--oneshot: 0 turn completed, 1 failed/partial/iteration budget/never ran, 130 interrupted; 75 only for a Kanban worker (HERMES_KANBAN_TASK set) on a transient provider failure. hermes -z differs: 0 ok, 1 no text, 2 failed/usage error, 130"
+
+[facts."autonomy.profiles"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "no flag = Hermes's own default (deny dangerous commands unattended); approvals.mode and --yolo are the other doors"
+
+[facts."caps.subagent_depth"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "delegate_task is flat by default (max_spawn_depth 1; role=orchestrator allows deeper trees); the research report (rh-ext A5, 2026-11-22)"
+
+[facts."acp.command"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "`hermes acp` serves ACP over stdio (research rh-ext A10, 2026-11-22); the per-session cwd is set in session/new, no cwd flag"
+
+[facts."spawn.native.tool"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "delegate_task spawns a child AIAgent (research rh-ext A5, 2026-11-22)"
+
+[facts."spawn.native.blocking"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "fresh child context; only the summary returns to the parent"
+
+[facts."spawn.native.depth"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "max_spawn_depth 1 by default"
+
+[facts."spawn.process.launch"]
+s = "documented"
+src = "https://hermes-agent.nousresearch.com/docs/reference/cli-commands"
+d = "2026-11-24"
+ver = "0.23.3"
+versions = "<0.24"
+expires = "2027-02-24"
+note = "the one-shot headless command in [headless]"
+
+[verified]
+date = "2026-11-24"
+sources = [
+  "https://hermes-agent.nousresearch.com/docs/llms-full.txt",
+  "https://hermes-agent.nousresearch.com/docs/reference/cli-commands",
+  "https://hermes-agent.nousresearch.com/docs/user-guide/features/context-files",
+  "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp",
+  "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks",
+  "https://github.com/NousResearch/hermes-agent",
+]
+record = "R-hr-descriptor-facts"
+unverified = [
+  "version tested: none (Hermes is not installed, no install without a separate consent per D-hermes-and-memory-answers-2026-11-24; every fact is read from the v0.23.3 docs of 2026-11-20..24, pre-1.0 with breaking changes in most releases); probe: hermes --version (HR-probes)",
+  "a project-level MCP file (the docs show only ~/.hermes/config.yaml mcp_servers) and the launch-time MCP door: no flag exists, so [headless].mcp_flag is ABSENT; HR-lane-mcp-inject injects a config.yaml into a lane-private HERMES_HOME",
+  "MCP clientInfo.name (detect.client_names); probe: a recorded MCP initialize from a hermes run",
+  "the environment variable that carries the session id (env.session_id); the stream-json init event carries session_id",
+  "environment variables only hermes sets (detect.env)",
+  "the full list of shell-hook events (the hooks page defers to the plugin hook events) and which canonical prompt, stop and pre_compact events they correspond to; the hook emitter dialect; a YAML hook writer",
+  "headless working directory: the global --in <dir> is documented, whether chat --oneshot and -z honour it is not; whether a one-shot run auto-starts the per-profile gateway (P1, P2)",
+  "the reasoning-effort flag for chat (documented for cron jobs only), --run-budget and --accept-hooks (not on the cli-commands page), the stdin form of --query-file",
+  "stream-json event schema and ordering, token and cost parity with --usage-file (P4, P7)",
+  "autonomy beyond the default profile (--yolo is unsafe: the operator decides), limit-detection strings",
+  "lane-state isolation: whether memory, skill and curator writes can be switched off for a worker (P5); -p <profile> / HERMES_HOME per lane",
+  "plugin (Python plugins exist; ddflow ships none), commands, worktrees (--worktree exists, local backend only), subagent definition files (delegate_task is a tool)",
+  "transcripts: ~/.hermes/state.db is SQLite (FTS5), not a transcript directory; no ddflow reader exists",
+  "telemetry (otel), meters (context and quota sources), continuation mechanism, orchestration loop",
+  "instruction size budget in bytes (the docs give characters: context_file_max_chars scales with the context window, 20,000 to 500,000)",
+]
