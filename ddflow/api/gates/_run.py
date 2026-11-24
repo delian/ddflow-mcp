@@ -242,6 +242,7 @@ def run(
     force: bool = False,
     reason: str = "",
     timeout_s: int | None = None,
+    full: bool = False,
 ) -> O.Outcome:
     """Execute a command gate and record what it said.
 
@@ -255,7 +256,7 @@ def run(
     A worktree gate runs where the item's work is (`item_tree`).
     """
 
-    resolved = _resolve(repo, item, gate, agent, timeout_s)
+    resolved = _resolve(repo, item, gate, agent, timeout_s, full)
     if isinstance(resolved, O.Outcome):
         return resolved
     log, cfg, st, it, gdef, gates = resolved
