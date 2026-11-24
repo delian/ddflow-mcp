@@ -105,6 +105,15 @@ def _no_real_job_units(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_suite_scopes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[ci].suite_scope`` (default auto) runs every ci / unit_tests suite in a transient systemd
+    USER scope; a test that calls `CI.run` started a REAL one on the host (B48e41da237). Off for
+    every test, as `[lanes].job_unit` is, and inherited by `run_cli` subprocesses; the tests of the
+    scope itself (tests/test_ci_suite_scope.py) turn it on with a fake `systemd-run`."""
+    monkeypatch.setenv("DDFLOW_CI_SUITE_SCOPE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_host_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[health].host_checks`` (default on) makes `ddflow doctor` read the HOST's systemd user
     manager and units; the suite's doctor tests must not depend on the machine they run on, and
