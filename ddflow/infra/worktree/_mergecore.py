@@ -80,7 +80,52 @@ def _overwritten(r: G.GitResult) -> bool:
     return False
 
 
+#: Intent-to-add entries set aside around one merge (B79ad221d27); beyond this the merge is
+#: attempted as it is and git's own refusal stands.
+MAX_INTENT_TO_ADD = 500
+
+
+def _intent_to_add(tree: Path) -> list[str]:
+    """The paths ``git add -N`` left in ``tree``'s index: new in the work tree against the
+    index, which only an intent-to-add entry is (an untracked file is not listed at all)."""
+    r = _W.git(tree, "diff", "--name-only", "--diff-filter=A", "-z")
+    paths = [p for p in r.out.split("\0") if p] if r.ok else []
+    return paths if len(paths) <= MAX_INTENT_TO_ADD else []
+
+
+def _restore_intent_to_add(tree: Path, paths: list[str]) -> str:
+    """Put ``paths`` back as intent-to-add entries unless the merge brought them in; "" or the
+    reason some could not be restored."""
+    gone = [
+        p
+        for p in paths
+        if (tree / p).exists() and not _W.git(tree, "ls-files", "--error-unmatch", "--", p).ok
+    ]
+    if not gone:
+        return ""
+    r = _W.git(tree, "add", "-N", "--", *gone)
+    return "" if r.ok else f"could not restore the intent-to-add entries {gone}: {r.err or r.out}"
+
+
 def _merge_retrying_stash(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
+    """`_merge_attempt`, with the tree's intent-to-add entries set aside around a merge.
+
+    git saves the dirty tree before a real merge and dies on an entry with no content
+    (`Entry 'x' not uptodate ... fatal: stash failed`), which no retry clears; another agent's
+    `git add -N` in the shared primary blocked every landing (B79ad221d27). The entries hold no
+    content, so dropping them from the index for the attempt and re-adding them loses nothing."""
+    ita = _intent_to_add(tree) if args and args[0] == "merge" else []
+    if ita and not _W.git(tree, "rm", "--cached", "--quiet", "--", *ita).ok:
+        ita = []
+    r = _merge_attempt(tree, args, cfg)
+    if ita:
+        problem = _restore_intent_to_add(tree, ita)
+        if problem:
+            r = G.GitResult(r.code, r.out, f"{r.err or r.out}\n\n{problem}", attempted=r.attempted)
+    return r
+
+
+def _merge_attempt(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
     """`git <args>`, retried only while git reports a transient pre-merge failure that
     merged nothing (`stash failed` or a lost `MERGE_MSG` read). When it never clears, the
     error names the cause and says nothing was merged."""
