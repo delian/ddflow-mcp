@@ -114,9 +114,8 @@ COMMANDS: tuple[Command, ...] = (
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_GATE_RUN_EPILOG,
         tool="ddflow_gate_run",
-        description="Execute a command gate (tests, linters) and record the result "
-        "with its evidence. Agent gates cannot be run this way; they are "
-        "recorded with ddflow_gate_record.",
+        description="Execute a command gate (tests, linters) and record the result. "
+        "Agent gates are recorded with ddflow_gate_record.",
         call=lambda repo, a, agent, called_from=None: _api().gate_run(
             repo,
             a["id"],
@@ -152,7 +151,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "full",
                 type="boolean",
-                help="ci gate: whole suite.",
+                help="ci: whole suite.",
                 cli_help="ci gate only: run the whole suite (`ddflow ci run --full`) and record the outcome as this gate's",
             ),
             Param(
