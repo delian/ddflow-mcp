@@ -5703,7 +5703,7 @@
           as interrupted (its claimant died or was cut): the tick records
           `interrupted` and never fires that occurrence again. While a claim is
           younger than this the job counts as running, so an overlapping occurrence is
-          skipped. An integer from 60 to 604800.
+          skipped. An integer from 60 to 604800 (a week).
       scheduler.clock_skew_s = 300   [default]
           How far the wall clock may read behind the newest fire recorded in the log
           before the tick fires nothing: a clock set back would otherwise run
