@@ -216,21 +216,21 @@ SUITE_GATES = ("ci", "unit_tests")
 
 def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
     """What to say after a FAILED suite gate (Bc2afdc0431, operator 2026-11-24: failed gates keep
-    blocking): the standing `complete_unavailable` rule does not cover it, so the way out is a
-    re-run, or -- for a merged item with no worktree left to re-run in -- a covering passing
-    whole-suite run that `gate run` then settles through."""
-    merged = (
-        " The branch is merged, so there is no worktree to re-run in: get a passing whole-suite "
-        f"run of it first (`ddflow ci run --ref {item_id} --full` on a clean tree, or the canary "
-        f"worker), then `ddflow gate run {item_id} {gate}` settles through that covering run."
-        if getattr(it, "merged_sha", "")
-        else ""
-    )
-    return (
+    blocking): the standing `complete_unavailable` rule does not cover it. An item still on its
+    branch re-runs the gate; a MERGED one has no worktree to re-run in, so it first needs a
+    covering passing whole-suite run, which `gate run` then settles through."""
+    head = (
         f"; {gate} FAILED, which the standing complete_unavailable rule does NOT cover (it "
-        f"answers unavailable, partial and skipped gates only): re-run it (`ddflow gate run "
-        f"{item_id} {gate}`) or have a person decide.{merged}"
+        "answers unavailable, partial and skipped gates only): "
     )
+    if getattr(it, "merged_sha", ""):
+        return (
+            head + "the branch is merged, so there is no worktree to re-run in. Get a passing "
+            f"whole-suite run of it first (`ddflow ci run --ref {item_id} --full` on a clean "
+            f"tree, or the canary worker), then `ddflow gate run {item_id} {gate}` settles "
+            "through that covering run; otherwise a person decides."
+        )
+    return head + f"re-run it (`ddflow gate run {item_id} {gate}`) or have a person decide."
 
 
 def next_step(it: Item, item_id: str, gate: str) -> str:

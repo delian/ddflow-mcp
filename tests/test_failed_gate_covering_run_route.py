@@ -36,3 +36,9 @@ def test_a_failed_suite_gate_on_a_merged_item_names_the_covering_run_route(gate)
 def test_other_outcomes_and_gates_say_nothing_new():
     assert GA.next_step(_item("passed"), "T1", "unit_tests") == ""
     assert GA.next_step(_item("failed"), "T1", "critic") == ""  # a review gate has its own blocker
+
+
+def test_a_merged_item_is_not_told_to_re_run_it():
+    said = GA.next_step(_item("failed"), "T1", "unit_tests")
+    assert "re-run it" not in said, said
+    assert "re-run it" in GA.next_step(_item("failed", merged=""), "T1", "unit_tests")
