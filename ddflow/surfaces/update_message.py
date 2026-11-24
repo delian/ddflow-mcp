@@ -29,6 +29,8 @@ def update_message(item: str, data: dict) -> str:
                 f"\n  overtook:  {overtook}  (a standing wait now waits on you for a glob "
                 f"this just granted; finish and merge, or `ddflow release` it)"
             )
+    if data.get("globs_expired_note"):
+        msg += "\n  expired:   " + data["globs_expired_note"]
     for name in ("needs", "tags"):
         if data.get(f"{name}_dropped"):
             msg += (
