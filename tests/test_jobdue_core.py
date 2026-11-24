@@ -192,7 +192,7 @@ def test_a_jittered_job_is_not_due_before_its_offset_and_is_after_it():
 
 
 def test_a_registered_kind_plugs_into_the_same_evaluator():
-    """What SJ-time-spec does: a new cadence kind is a function from (value, job, facts) to a
+    """What SJ-time-spec did for `at`, `in`, `every`, `cron` and `calendar`: a new cadence kind is a function from (value, job, facts) to a
     reading; policy, needs, jitter and run keys then apply to it unchanged."""
 
     def at(value, spec, f):
@@ -201,18 +201,18 @@ def test_a_registered_kind_plugs_into_the_same_evaluator():
             return JD.Reading(due=False, next_at=when, every=0, unit="instant")
         return JD.Reading(due=True, scheduled=when, ordinal=1, every=0, unit="instant")
 
-    JD.KINDS.register(at, "at")
+    JD.KINDS.register(at, "instant")
     try:
-        one = job("once", cadence={"at": clock.iso_at(T0)}, missed="once")
+        one = job("once", cadence={"instant": clock.iso_at(T0)}, missed="once")
         assert not JD.evaluate(one, facts(T0 - 1)).due
         v = JD.evaluate(one, facts(T0 + 5))
         assert v.due and v.run_key == f"once@{clock.iso_at(T0)}"
         done = facts(T0 + 5, {"once": [ran(T0 + 1, key=v.run_key)]})
         assert JD.evaluate(one, done).state == "already-ran"
         with pytest.raises(ValueError):
-            JD.KINDS.register(at, "at")
+            JD.KINDS.register(at, "instant")
     finally:
-        JD.KINDS.unregister("at")
+        JD.KINDS.unregister("instant")
 
 
 def test_an_unknown_kind_is_reported_not_raised():
@@ -232,3 +232,134 @@ def test_a_row_keeps_the_shape_ddflow_cadence_prints():
     row = JD.evaluate(job(), facts(T0)).row()
     assert {"cadence", "since", "every", "unit"} <= set(row)
     assert row["cadence"] == "j" and row["since"] == "never"
+
+
+# -- the time grammar through the evaluator (SJ-time-spec) ---------------------------------------------------
+
+
+def _zones():
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        return {
+            "": zoneinfo.ZoneInfo("Europe/Sofia"),
+            "Europe/Sofia": zoneinfo.ZoneInfo("Europe/Sofia"),
+        }
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip("no tz database on this host")
+
+
+def _at(y, mo, d, h=0, mi=0, s=0):
+    from datetime import UTC, datetime
+
+    return datetime(y, mo, d, h, mi, s, tzinfo=UTC).timestamp()
+
+
+def tjob(jid="t", *triggers, **kw):
+    kw.setdefault("cadence", {})
+    return JD.JobSpec(id=jid, triggers=tuple(triggers), **kw)
+
+
+def tfacts(now, runs=None, *, created=None, zones=None, jid="t"):
+    return JD.Facts(
+        now=now,
+        runs={k: tuple(v) for k, v in (runs or {}).items()},
+        defined_at={jid: created} if created else {},
+        zones=_zones() if zones is None else zones,
+    )
+
+
+def test_a_sofia_one_shot_is_due_once_then_done():
+    job1 = tjob("t", ("at", "2026-12-01T09:00 Europe/Sofia"), missed="once")
+    when = _at(2026, 12, 1, 7, 0)
+    assert JD.evaluate(job1, tfacts(when - 1)).state == "not-due"
+    v = JD.evaluate(job1, tfacts(when + 5))
+    assert v.due and v.run_key == f"t@{clock.iso_at(when)}"
+    done = tfacts(when + 60, {"t": [ran(when + 6)]})
+    assert JD.evaluate(job1, done).state == "done"
+    assert JD.evaluate(job1, tfacts(when + 10 * DAY, {"t": [ran(when + 6)]})).state == "done"
+
+
+def test_a_missed_one_shot_runs_once_and_a_late_prompt_skips():
+    when = _at(2026, 12, 1, 7, 0)
+    once = tjob("t", ("at", "2026-12-01T09:00 Europe/Sofia"), missed="once")
+    assert JD.evaluate(once, tfacts(when + 3 * 3600)).due, "a one-shot runs when late"
+    late_prompt = tjob("t", ("at", "2026-12-01T09:00 Europe/Sofia"), missed="skip", grace_s=900.0)
+    v = JD.evaluate(late_prompt, tfacts(when + 3 * 3600))
+    assert v.state == "skipped" and v.next_at is None
+
+
+def test_a_cron_job_fires_each_occurrence_once_across_many_ticks():
+    job1 = tjob("t", ("cron", "30 2 * * *"), missed="once")
+    created = _at(2026, 3, 27, 12, 0)
+    now, runs, fired = created, [], []
+    end = _at(2026, 4, 3, 12, 0)
+    while now < end:  # a lazy tick every 20 minutes over the 2026 spring-forward week
+        v = JD.evaluate(job1, tfacts(now, {"t": runs}, created=created))
+        if v.due:
+            fired.append(v.run_key)
+            runs.append(ran(now, key=v.run_key))
+        now += 1200
+    assert len(fired) == len(set(fired)) == 7, fired
+
+
+def test_yearly_01_01_fires_once_a_year_on_a_fake_clock():
+    job1 = tjob("t", ("calendar", "yearly 01-01"), missed="once")
+    created = _at(2026, 6, 1)
+    now, runs, fired = created, [], []
+    while now < _at(2029, 6, 1):
+        v = JD.evaluate(job1, tfacts(now, {"t": runs}, created=created))
+        if v.due:
+            fired.append(clock.iso_at(v.scheduled)[:10])
+            runs.append(ran(now, key=v.run_key))
+        now += 6 * 3600
+    assert fired == ["2026-12-31", "2027-12-31", "2028-12-31"], (
+        "Sofia midnight is the evening before in UTC"
+    )
+
+
+def test_a_clock_jump_back_does_not_fire_an_occurrence_twice():
+    job1 = tjob("t", ("cron", "0 10 * * *"), missed="once")
+    created = _at(2026, 6, 1)
+    occurrence = _at(2026, 6, 2, 7, 0)  # 10:00 Sofia
+    first = JD.evaluate(job1, tfacts(occurrence + 5, created=created))
+    assert first.due
+    recorded = {"t": [ran(occurrence + 5, key=first.run_key)]}
+    for now in (occurrence + 6, occurrence - 600, occurrence + 1, occurrence + 3600):
+        assert not JD.evaluate(job1, tfacts(now, recorded, created=created)).due, now
+
+
+def test_an_in_trigger_counts_from_creation_and_says_so_without_one():
+    job1 = tjob("t", ("in", "15m"), missed="once")
+    created = _at(2026, 6, 1, 10, 0)
+    assert not JD.evaluate(job1, tfacts(created + 600, created=created)).due
+    assert JD.evaluate(job1, tfacts(created + 901, created=created)).due
+    v = JD.evaluate(job1, tfacts(created + 901))
+    assert v.state == "unavailable" and "creation" in v.reason
+
+
+def test_a_zone_the_host_cannot_supply_makes_the_trigger_unavailable_never_utc():
+    job1 = tjob("t", ("cron", "0 9 * * *"), tz="Europe/Sofia", missed="once")
+    v = JD.evaluate(job1, tfacts(_at(2026, 6, 1), zones={}))
+    assert v.state == "unavailable" and "zone" in v.reason and not v.due
+    absolute = tjob("t", ("at", "2026-06-01T00:00:00Z"), missed="once")
+    assert JD.evaluate(absolute, tfacts(_at(2026, 6, 1, 1, 0), zones={})).due, (
+        "an instant needs no zone"
+    )
+    elapsed = tjob("t", ("every", "15m from 2026-06-01T00:00:00Z"), missed="once")
+    assert JD.evaluate(elapsed, tfacts(_at(2026, 6, 1, 1, 0), zones={})).due
+
+
+def test_several_triggers_are_one_run_and_text_outside_the_grammar_is_unavailable():
+    both = tjob("t", ("at", "2026-06-01T00:00:00Z"), ("cron", "0 0 * * *"), missed="once")
+    created = _at(2026, 5, 31)
+    v = JD.evaluate(both, tfacts(_at(2026, 6, 1, 0, 5), created=created))
+    assert v.due, "two triggers that fire together are ONE occurrence"
+    bad = tjob("t", ("cron", "not a cron"), missed="once")
+    assert JD.evaluate(bad, tfacts(_at(2026, 6, 1))).state == "unavailable"
+
+
+def test_a_job_with_a_cadence_and_a_trigger_is_due_for_either():
+    mixed = JD.JobSpec(
+        id="t", cadence={"every_days": 7}, triggers=(("at", "2026-06-01T00:00:00Z"),), missed="once"
+    )
+    assert JD.evaluate(mixed, tfacts(_at(2026, 6, 1, 1, 0), zones={})).due

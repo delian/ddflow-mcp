@@ -190,3 +190,62 @@ def test_the_policy_in_force_follows_sj_fields_misfire_then_the_legacy_missed_th
     assert policy() == "skip"
     d = SV.Defined(Schedule(id="j", cadence={"every_days": 1}, grace_s=90), SV.SOURCE_LOG)
     assert SJ.spec_of(d).grace_s == 90.0
+
+
+# -- the time grammar end to end (SJ-time-spec) ---------------------------------------------------------------
+
+ONCE = {
+    "triggers": [{"kind": "time", "at": "2026-12-01T09:00 Europe/Sofia"}],
+    "misfire": "run_once",
+    "action": {"kind": "note", "text": "ping"},
+}
+
+
+def _due_json(proj, now):
+    code, out, err = run_cli(proj, "--json", "schedule", "due", "--all", "--now", now)
+    assert code in (0, 2), (out, err)
+    return {r["cadence"]: r for r in json.loads(out)}
+
+
+def test_a_one_shot_runs_once_is_recorded_with_its_key_and_switches_itself_off(proj):
+    pytest.importorskip("zoneinfo")
+    assert A.schedule_define(proj, "once", dict(ONCE)).exit == 0
+    before, after = "2026-12-01T06:59:00Z", "2026-12-01T07:01:00Z"
+    assert _due_json(proj, before)["once"]["state"] == "not-due"
+    row = _due_json(proj, after)["once"]
+    assert row["state"] == "due" and row["run_key"] == "once@2026-12-01T07:00:00.000000Z"
+    # the run is recorded with the key of the occurrence it answered
+    code, out, err = run_cli(proj, "cadence", "--ran", "once")
+    assert code == 0, (out, err)
+    st = _state(proj)
+    assert SJ.run_of(st.cadences["once"][-1]).at > 0
+    assert st.schedules["once"].enabled is False, "a one-shot switches itself off after its run"
+    assert [r["evidence"].get("key", "") for r in st.cadences["once"]] in (
+        [""],  # run before the instant on this machine's clock: no key
+        ["once@2026-12-01T07:00:00.000000Z"],
+    )
+
+
+def test_a_one_shot_that_ran_is_done_whatever_the_clock_says(proj):
+    pytest.importorskip("zoneinfo")
+    assert A.schedule_define(proj, "once", dict(ONCE)).exit == 0
+    assert run_cli(proj, "cadence", "--ran", "once")[0] == 0
+    for now in ("2026-12-01T07:01:00Z", "2030-01-01T00:00:00Z", "2020-01-01T00:00:00Z"):
+        assert _due_json(proj, now)["once"]["state"] in ("done", "disabled"), now
+
+
+def test_cadence_still_refuses_a_name_that_is_no_job_and_no_pass(proj):
+    code, _out, err = run_cli(proj, "cadence", "--ran", "no_such_pass_anywhere")
+    assert code == 1 and "unknown cadence name" in err + _out
+
+
+def test_a_trigger_outside_the_grammar_is_refused_at_the_write(proj):
+    out = A.schedule_define(
+        proj,
+        "bad",
+        {
+            "triggers": [{"kind": "time", "cron": "not a cron"}],
+            "action": {"kind": "note", "text": "x"},
+        },
+    )
+    assert out.exit != 0 and "cron" in out.reason

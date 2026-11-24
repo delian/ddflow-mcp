@@ -39,6 +39,7 @@ from typing import Any
 
 from . import clock as CK
 from . import fieldcheck as FC
+from . import schedule_spec as SS
 from .records import Schedule
 
 #: Where a definition lives, from lowest precedence to highest (D-config-layer-order, D-user-highest-
@@ -171,7 +172,16 @@ def _time_trigger(t: dict[str, Any], errors: list[str]) -> dict[str, Any]:
         return {}
     form = forms[0]
     spec = _text(f"trigger.{form}", t[form], errors, cap=MAX_SPEC)
-    return {"kind": "time", form: spec} if spec else {}
+    if not spec:
+        return {}
+    try:
+        SS.parse(
+            form, spec
+        )  # the closed grammar of SJ-time-spec: a spec outside it is refused here
+    except SS.SpecError as exc:
+        errors.append(f"trigger.{form} {spec!r}: {exc}")
+        return {}
+    return {"kind": "time", form: spec}
 
 
 def _event_trigger(t: dict[str, Any], errors: list[str]) -> dict[str, Any]:
