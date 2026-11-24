@@ -61,6 +61,7 @@ def apply(  # noqa: PLR0913, PLR0917
         rerun,
         cwd or repo,
         BR._failure_sigs(seen),
+        tested=str((ev.get("ci_run") or {}).get("tested_sha") or "") if gate == "ci" else "",
     )
     ev["baseline"] = found
     if not found["red"]:
