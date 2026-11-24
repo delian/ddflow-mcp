@@ -23,6 +23,7 @@ from ..services import schedule_doctor as SDOC  # noqa: F401 -- registers the al
 from ..services import schedule_tick as ST
 from ..services import ticks as TK
 from ..services import triggers as TR
+from ..services import watches as _watch  # registers the watch stage
 from ._base import _load
 from .schedule import trigger_evaluate
 
@@ -76,7 +77,11 @@ def schedule_tick(
 
 
 def _worth_ticking(repo: Path, cfg: Config, st: State) -> bool:
-    return _has_triggers(repo) or ST.pending(repo, cfg, st, CLOCK.wall())
+    return (
+        _has_triggers(repo)
+        or (Path(repo) / _watch.WATCHES_DIR).is_dir()
+        or ST.pending(repo, cfg, st, CLOCK.wall())
+    )
 
 
 def lazy(
