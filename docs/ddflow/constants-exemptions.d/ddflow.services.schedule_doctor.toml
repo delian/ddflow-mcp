@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/schedule_doctor.py:REASON_CHARS" = 'how many characters of a failure reason one report row shows (a display cut, not a workload setting; the full reason stays in the log)'

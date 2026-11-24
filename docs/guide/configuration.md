@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-998 knobs across 97 sections, every one documented in place and listed, with its default
+1001 knobs across 97 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=42154b3d79b9 -->
-<details><summary>All 998 knobs across 97 sections</summary>
+<!-- ddflow:begin README/knobs sha=3bc058b6e9f6 -->
+<details><summary>All 1001 knobs across 97 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -259,6 +259,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.covering_run_max` | `20` |  |
+| `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
@@ -940,6 +942,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `scheduler.max_fires_per_tick` | `5` |  |
 | `scheduler.claim_ttl_s` | `3600` |  |
 | `scheduler.clock_skew_s` | `300` |  |
+| `scheduler.pause_after_failures` | `3` |  |
 | `self_assessment.auto_file` | `true` |  |
 | `sensitivity.scan_at_write` | `true` |  |
 | `sensitivity.model_allowed` | `[]` |  |

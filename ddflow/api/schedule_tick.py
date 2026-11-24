@@ -19,6 +19,7 @@ from ..core import clock
 from ..core import outcome as O
 from ..core.model import State
 from ..infra.log import EventLog
+from ..services import schedule_doctor as SDOC  # noqa: F401 -- registers the alerts stage
 from ..services import schedule_tick as ST
 from ..services import ticks as TK
 from ..services import triggers as TR

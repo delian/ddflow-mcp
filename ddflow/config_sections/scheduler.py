@@ -54,3 +54,8 @@ class SchedulerConfig:
         doc="How far the wall clock may read behind the newest fire recorded in the log before the tick fires nothing: a clock set back would otherwise run occurrences twice. The tick reports it and waits until the clock catches up. An integer from 0 to 86400.",
         check=int_between(0, 86_400),
     )
+    pause_after_failures: int = knob(
+        3,
+        doc="How many fires of one job in a row may fail (or be interrupted) before the tick pauses it: the next occurrences are recorded `skipped` with the reason and the doctor reports the job as paused, with its last failure. Editing the job (any field) is a new definition and resumes it, as does a run that succeeds. An integer from 0 to 100; 0 never pauses a failing job.",
+        check=int_between(0, 100),
+    )
