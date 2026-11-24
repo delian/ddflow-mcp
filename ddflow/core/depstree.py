@@ -251,27 +251,32 @@ def _phase_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> list[Ro
     return em.rows
 
 
-def _chain(ix: _Index, status: Mapping[str, Status], root: str) -> list[str]:
-    """The longest chain of open work upward from ``root`` (or anywhere when "" ): sink first."""
-    open_ids = [i for i, it in ix.live.items() if it.is_work and not it.terminal]
-    openset = set(open_ids)
-    needs = {i: [n for n in ix.live[i].needs if n in openset] for i in open_ids}
-    indeg = {i: len(needs[i]) for i in open_ids}
+def _drain(needs: dict[str, list[str]]) -> list[str]:
+    """Kahn's order, leaves first, of the open items by their open needs; an item in a cycle (or
+    needing one) never reaches indegree 0 and is left out."""
+    indeg = {i: len(ns) for i, ns in needs.items()}
     users: dict[str, list[str]] = {}
     for i, ns in needs.items():
         for n in ns:
             users.setdefault(n, []).append(i)
     order: list[str] = []
-    queue = deque(i for i in open_ids if indeg[i] == 0)
-    while queue:  # Kahn: leaves first; a cycle never reaches indegree 0, so it is left out
+    queue = deque(i for i, d in indeg.items() if d == 0)
+    while queue:
         cur = queue.popleft()
         order.append(cur)
         for u in users.get(cur, ()):
             indeg[u] -= 1
             if indeg[u] == 0:
                 queue.append(u)
+    return order
+
+
+def _chain(ix: _Index, status: Mapping[str, Status], root: str) -> list[str]:
+    """The longest chain of open work upward from ``root`` (or anywhere when "" ): sink first."""
+    openset = {i for i, it in ix.live.items() if it.is_work and not it.terminal}
+    needs = {i: [n for n in ix.live[i].needs if n in openset] for i in openset}
     best: dict[str, tuple[int, str]] = {}
-    for i in order:  # best[i] = (chain length down from i, its first need)
+    for i in _drain(needs):  # best[i] = (chain length down from i, its first need)
         pick = max(((best[n][0], n) for n in needs[i] if n in best), default=(0, ""))
         best[i] = (pick[0] + 1, pick[1])
     if root and root not in best:  # not open work, or caught in a cycle: its own row, no stand-in
