@@ -13,13 +13,17 @@ by no ddflow module."""
 
 from __future__ import annotations
 
+import os
 from typing import NamedTuple
 
 from probes import PRE, STUB
 
 #: The consented route (operator, 2026-11-24, 'Use the LAN DeepSeek endpoint'): the operator's own
 #: OpenAI-compatible endpoint, NO key.
-LAN_URL = "http://10.220.230.242:8000/v1"
+#: The endpoint is the operator's own host and is NOT committed (the repository ships generic,
+#: tests/test_repo_is_generic.py): the runner takes it from `DDFLOW_PROBE_LAN_URL`; the default is a
+#: placeholder that resolves nowhere.
+LAN_URL = os.environ.get("DDFLOW_PROBE_LAN_URL", "http://lan-host.invalid:8000/v1")
 LAN_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 #: `--reasoning high`: the endpoint answers HTTP 400 to Hermes's default effort (probed 2026-11-24: it accepts
 #: low, high, xhigh, max or 1..100), so the effort is always given.

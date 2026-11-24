@@ -24,7 +24,7 @@ def res(rc=0, out="", err="") -> R.ExecResult:
 
 def test_the_default_route_is_the_consented_lan_endpoint_and_carries_no_key():
     assert MP.PROVIDER_FLAGS == (
-        "--provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high"
+        f"--provider custom --base-url {MP.LAN_URL} -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high"
     )
     assert "api-key" not in MP.PROVIDER_FLAGS and MP.KEY_ENV == ""  # no key at all
 

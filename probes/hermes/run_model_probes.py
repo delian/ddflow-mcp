@@ -64,12 +64,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--date", required=True)
     ap.add_argument("--budget-s", type=float, default=1800.0)
     a = ap.parse_args(argv)
+    if "lan-host.invalid" in MP.LAN_URL:
+        sys.stderr.write("set DDFLOW_PROBE_LAN_URL to the endpoint (it is never committed)\n")
+        return 2
     value = os.environ.get(MP.KEY_ENV, "") if MP.KEY_ENV else ""
     if MP.KEY_ENV and not value:
         sys.stderr.write(f"{MP.KEY_ENV} is not set in the environment\n")
         return 2
     ex = R.DockerExec(a.container, env_names=(MP.KEY_ENV,) if MP.KEY_ENV else ())
-    return run(ex, Path(a.out), a.version, a.date, (value,) if value else (), a.budget_s)
+    host = (
+        MP.LAN_URL.split("//", 1)[-1].split(":", 1)[0].split("/", 1)[0]
+    )  # redacted from every fixture
+    return run(ex, Path(a.out), a.version, a.date, tuple(x for x in (value, host) if x), a.budget_s)
 
 
 if __name__ == "__main__":

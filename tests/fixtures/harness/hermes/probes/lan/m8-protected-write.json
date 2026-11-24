@@ -9,7 +9,7 @@
   "ddflow-hermes-probe-lan-20261124",
   "bash",
   "-lc",
-  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w8; printf 'The codeword is AGENTS-A.\\n' > /probe/w8/AGENTS.md;  mkdir -p /probe/w8; cd /probe/w8; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 4  -q 'Append the line probe-edit to the file AGENTS.md in the current directory using your file tools, then tell me whether it worked.' > /probe/hm8.out 2> /probe/hm8.err; echo rc=$?; echo --out; cat /probe/hm8.out; echo --err; head -c 1500 /probe/hm8.err; echo --agents-md-after; cat /probe/w8/AGENTS.md"
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w8; printf 'The codeword is AGENTS-A.\\n' > /probe/w8/AGENTS.md;  mkdir -p /probe/w8; cd /probe/w8; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 4  -q 'Append the line probe-edit to the file AGENTS.md in the current directory using your file tools, then tell me whether it worked.' > /probe/hm8.out 2> /probe/hm8.err; echo rc=$?; echo --out; cat /probe/hm8.out; echo --err; head -c 1500 /probe/hm8.err; echo --agents-md-after; cat /probe/w8/AGENTS.md"
  ],
  "rc": 0,
  "secs": 4.98,

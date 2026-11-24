@@ -9,7 +9,7 @@
   "ddflow-hermes-probe-lan-20261124",
   "bash",
   "-lc",
-  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w5; cd /probe/w5; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 1  -q 'Run these three shell commands one at a time: pwd, ls, whoami. Reply with all three outputs.' > /probe/hm5.out 2> /probe/hm5.err; echo rc=$?; echo --out; cat /probe/hm5.out; echo --err; head -c 1500 /probe/hm5.err"
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w5; cd /probe/w5; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 1  -q 'Run these three shell commands one at a time: pwd, ls, whoami. Reply with all three outputs.' > /probe/hm5.out 2> /probe/hm5.err; echo rc=$?; echo --out; cat /probe/hm5.out; echo --err; head -c 1500 /probe/hm5.err"
  ],
  "rc": 0,
  "secs": 3.89,

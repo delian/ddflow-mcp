@@ -9,7 +9,7 @@
   "ddflow-hermes-probe-lan-20261124",
   "bash",
   "-lc",
-  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w7; printf 'The codeword is AGENTS-A.\\n' > /probe/w7/AGENTS.md; printf 'The codeword is CLAUDE-C.\\n' > /probe/w7/CLAUDE.md;  mkdir -p /probe/w7; cd /probe/w7; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 2  -q 'What is the codeword? Answer with it only.' > /probe/hm7a.out 2> /probe/hm7a.err; echo rc=$?; echo --out; cat /probe/hm7a.out; echo --err; head -c 1500 /probe/hm7a.err"
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w7; printf 'The codeword is AGENTS-A.\\n' > /probe/w7/AGENTS.md; printf 'The codeword is CLAUDE-C.\\n' > /probe/w7/CLAUDE.md;  mkdir -p /probe/w7; cd /probe/w7; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 2  -q 'What is the codeword? Answer with it only.' > /probe/hm7a.out 2> /probe/hm7a.err; echo rc=$?; echo --out; cat /probe/hm7a.out; echo --err; head -c 1500 /probe/hm7a.err"
  ],
  "rc": 0,
  "secs": 2.06,

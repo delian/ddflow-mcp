@@ -111,7 +111,7 @@ unreleased build, and the consent excluded the checkout.
 
 Consent 2026-11-24 (AskUserQuestion, 'Use the LAN DeepSeek endpoint'): Hermes 0.23.3 in a fresh throwaway
 container (ubuntu:22.04, install script digest unchanged, ONE mount: the empty probe directory; no home,
-keys or checkout) pointed at `http://10.220.230.242:8000/v1`, model `deepseek-ai/DeepSeek-V4.1-Flash-1017`,
+keys or checkout) pointed at `http://<lan-host>:8000/v1`, model `deepseek-ai/DeepSeek-V4.1-Flash-1017`,
 no key. **Network used:** the default bridge, then an in-container firewall (`iptables`, `NET_ADMIN`
 added for it) set AFTER the one warm-up that needs PyPI: output dropped except loopback, established
 connections and TCP 8000 to that one host (checked: PyPI unreachable, the model host answered). That is
