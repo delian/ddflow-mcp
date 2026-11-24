@@ -51,9 +51,4 @@ def _ci_measured_here(it, cwd) -> bool:
     if rec is None or rec.outcome not in ("passed", "partial"):
         return False
     measured = str(LB.full(rec.evidence or {}).get("tree_sha", ""))
-    here = G.tree_identity(cwd)
-    return (
-        bool(measured)
-        and measured.split("+", maxsplit=1)[0] == here.split("+")[0]
-        and "+clean" in measured
-    )
+    return bool(measured) and measured == G.tree_identity(cwd)

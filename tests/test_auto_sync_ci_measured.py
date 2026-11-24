@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
-from test_auto_sync_main import ME, _claimed, _land
+from test_auto_sync_main import ME, _claimed, _git, _land
 
 from ddflow.api.gates._autosync import before_gate
 from ddflow.api.lifecycle.sync import auto_sync  # noqa: F401
@@ -67,3 +67,14 @@ def test_unit_tests_syncs_when_no_ci_was_measured_here(repo):
     _land(repo, "src/a.py")
     before_gate(repo, Config.load(repo), _item(repo), "T1", "unit_tests", ME, wt)
     assert (wt / "src" / "a.py").exists()
+
+
+def test_a_ci_measured_on_a_clean_tree_does_not_hold_for_a_dirty_one(repo):
+    from ddflow.api.gates._autosync import _ci_measured_here
+
+    wt = _claimed(repo)
+    _record_ci(repo, wt, "partial")
+    assert _ci_measured_here(_item(repo), wt)
+    (wt / "stray.txt").write_text("x\n")
+    _git(wt, "add", "stray.txt")
+    assert not _ci_measured_here(_item(repo), wt)
