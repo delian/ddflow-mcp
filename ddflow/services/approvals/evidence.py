@@ -27,12 +27,15 @@ Flat = Callable[[Any], str]
 
 def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[str, str]:
     """``(kept, marker)`` of an already flat value: when it is longer than ``limit`` it is cut at
-    the last item boundary (a comma or a space) inside the limit, never in the middle of an id,
-    and the marker says how much was left out and where the whole is (Bd468d77fb3): the person
-    decides on what the question shows, so a cut that says nothing would be a silent edit.
-    ``("", "")`` marker when nothing was cut."""
+    the last item boundary (a comma or a space) inside the limit, or at the limit itself when
+    the window holds no boundary (one unbroken word), and the marker says how much was left out
+    and where the whole is (Bd468d77fb3): the person decides on what the question shows, so a
+    cut that says nothing would be a silent edit. ``where`` is data of the caller's (an item id
+    the agent named): it is flattened like every recorded value, so it cannot add a line.
+    ``(value, "")`` when nothing was cut."""
     if len(one) <= limit:
         return one, ""
+    where = " ".join(CONTROL.sub(" ", where).split())[:120]
     window = one[: max(limit, 0)]
     at = max(window.rfind(", "), window.rfind(" "))
     kept = (window[:at] if at > 0 else window).rstrip(" ,")
@@ -47,7 +50,7 @@ def _flat(text: str, limit: int, where: str = "ddflow approvals show") -> str:
     kept, marker = clip(
         " ".join(CONTROL.sub(" ", "" if text is None else str(text)).split()), limit, where
     )
-    return f"{kept} {marker}" if marker else kept
+    return f"{kept} {marker}".lstrip() if marker else kept
 
 
 def _baseline(ev: dict[str, Any], flat: Flat) -> str:
