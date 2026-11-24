@@ -14,6 +14,7 @@ from typing import Any
 from ..config_sections._docs import DECLARED, KNOB_DOCS, declared_tables
 from ..config_sections.ids import ID_KINDS
 from ..config_sections.schedule import SIGNALS, default_signals, strictest_signals
+from ..config_sections.scheduler import SCHEDULER_STRICTEST_NUMBER
 from ..config_sections.triggers import TRIGGERS_STRICTEST_NUMBER
 
 #: Every ENUM knob and the values it may hold (bug Beea0744a7b). Each entry gets its check
@@ -55,7 +56,10 @@ KNOB_OUTWARD: dict[str, frozenset[str]] = {
 
 #: Numeric knobs whose bad FILE value takes the strictest value (D-trigger-cap-knob): as
 #: `KNOB_STRICTEST`, kept apart because that table must match `KNOB_CHOICES`.
-KNOB_STRICTEST_NUMBER: dict[str, tuple[int, str]] = {**TRIGGERS_STRICTEST_NUMBER}
+KNOB_STRICTEST_NUMBER: dict[str, tuple[int, str]] = {
+    **TRIGGERS_STRICTEST_NUMBER,
+    **SCHEDULER_STRICTEST_NUMBER,
+}
 
 for _key, (_value, _why) in {**KNOB_STRICTEST, **KNOB_STRICTEST_NUMBER}.items():
     KNOB_DOCS[_key] = (

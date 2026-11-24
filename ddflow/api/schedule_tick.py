@@ -1,0 +1,111 @@
+"""`ddflow schedule tick` and the lazy call sites of the schedule tick (SJ-tick).
+
+`schedule_tick` is the explicit verb (an external cron or systemd timer, a person, a test): one
+bounded tick that ignores the per-machine throttle. `lazy` is what brief, session start, merge and
+complete call: it never raises, costs nothing on a repository with no job that has an action and no
+trigger, and otherwise runs the tick through `services.ticks` (throttled by
+`[scheduler] tick_min_interval_s`, budgeted by `tick_budget_s`, one at a time per machine).
+
+The stages of a tick -- the jobs (`services.schedule_tick`), the event triggers (here) -- share ONE
+dispatch (`STAGES`); wake-up delivery and bound moments register theirs the same way."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
+from ..core import clock
+from ..core import outcome as O
+from ..core.model import State
+from ..infra.log import EventLog
+from ..services import schedule_tick as ST
+from ..services import ticks as TK
+from ..services import triggers as TR
+from ._base import _load
+from .schedule import trigger_evaluate
+
+
+def _has_triggers(repo: Path) -> bool:
+    d = Path(repo) / TR.TRIGGERS_DIR
+    return d.is_dir() and any(d.glob("*.toml"))
+
+
+def triggers_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
+    """Evaluate the event triggers (`trigger.fired` files their items). Quiet when nothing is met."""
+    if not _has_triggers(env.repo):
+        return
+    out = trigger_evaluate(
+        env.repo,
+        now=clock.iso_at(rep.now),
+        dry_run=env.dry_run,
+        quiet_idle=True,
+        agent=env.log.agent_id,
+    )
+    if out.exit == O.FAIL:
+        rep.notes.append(f"triggers: {out.reason}")
+        return
+    rep.stages["triggers"] = (
+        f"{out.data.get('fired', 0)} fired" if out.data.get("decisions") else ""
+    )
+
+
+ST.STAGES.register(triggers_stage, "triggers")
+
+
+def schedule_tick(
+    repo: Path,
+    *,
+    now: float | None = None,
+    dry_run: bool = False,
+    via: str = "cli",
+    agent: str = "",
+) -> O.Outcome:
+    """One tick, now: claim and run what is due, record what was skipped or interrupted, evaluate
+    the event triggers. `dry_run` decides and writes nothing; `now` is the instant to judge at (the
+    Clock port's reading by default). Exit 2 when there was nothing to do."""
+    log, cfg, _st = _load(repo, agent)
+    base = CLOCK if now is None else ST.AtClock(CLOCK, now)
+    env = ST.TickEnv(Path(repo), cfg, log, base, via=via, dry_run=dry_run, force=True)
+    rep = ST.run(env)
+    data = rep.data()
+    if rep.rows or any(rep.stages.values()) or rep.stopped or rep.notes:
+        return O.ok("schedule.tick", **data)
+    return O.nothing("schedule.tick", "nothing is due", **data)
+
+
+def _worth_ticking(repo: Path, cfg: Config, st: State) -> bool:
+    return _has_triggers(repo) or ST.pending(repo, cfg, st, CLOCK.wall())
+
+
+def lazy(
+    repo: Path,
+    *,
+    via: str,
+    agent: str = "",
+    loaded: tuple[EventLog, Config, State] | None = None,
+    dry_run: bool = False,
+) -> None:
+    """The automatic call: tick if `[scheduler].tick = lazy`, a tick could do something and this
+    machine's throttle allows it (never on a ``dry_run``). Never raises; a caller that holds its (log, config, state) passes
+    them so nothing is folded again."""
+    try:
+        if dry_run or not (Path(repo) / ".ddflow").is_dir():
+            return
+        log, cfg, st = loaded or _load(repo, agent)
+        if cfg.scheduler.tick != "lazy" or not _worth_ticking(Path(repo), cfg, st):
+            return
+        env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via)
+
+        def target(_ctx: TK.TickCtx) -> str | None:
+            rep = ST.run(env)
+            return f"{len(rep.rows)} row(s)" + (f"; stopped: {rep.stopped}" if rep.stopped else "")
+
+        TK.run_due(
+            TK.TickCtx(Path(repo), cfg, st, log.read_all),
+            ticks=[ST.lazy_tick(cfg, target)],
+            clock=CLOCK.wall,
+            mono=CLOCK.monotonic,
+        )
+    except ST.NONFATAL:
+        return

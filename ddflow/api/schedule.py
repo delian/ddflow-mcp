@@ -264,7 +264,7 @@ class _Unreadable(Exception):
 
 
 def trigger_evaluate(
-    repo: Path, *, now: str = "", dry_run: bool = False, agent: str = ""
+    repo: Path, *, now: str = "", dry_run: bool = False, quiet_idle: bool = False, agent: str = ""
 ) -> O.Outcome:
     """Evaluate every trigger against the log NOW and act: a met condition files its
     remediation items (`trigger.fired` + `task.added`) or is recorded as suppressed with
@@ -279,7 +279,10 @@ def trigger_evaluate(
     and decided again -- with NOW taken again -- before anything is written. A dry run
     takes no lock: its answer is what a run would decide from the log as it was read, except
     that a fire the item checks refuse (`item_refused`) is only found out when a run applies
-    it."""
+    it.
+
+    ``quiet_idle`` is the lazy tick's: a pass that decided nothing records no `trigger.evaluated`,
+    so evaluating at every brief does not grow the log."""
     log, cfg, _st = _load(repo, agent)
     given = TR.ts(now) if now else None
     if now and given is None:
@@ -308,7 +311,8 @@ def trigger_evaluate(
         else:
             with log.decide_then_append(decide) as decided:
                 at, st, defs, trigs, errors, decisions = decided
-                _apply(log, cfg, st, defs, trigs, decisions, at, errors)
+                if decisions or not quiet_idle:
+                    _apply(log, cfg, st, defs, trigs, decisions, at, errors)
     except _Unreadable as exc:  # raised before anything is written
         return O.failed(
             "trigger.evaluated",
