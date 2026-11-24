@@ -6814,6 +6814,33 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      watch.allowed_hosts = []   [default]
+          Host names an `http` watch may fetch from (exact names, e.g. `pypi.org`,
+          `api.github.com`). Empty (the default): no http watch reads anything and
+          each reports `unavailable`. Operator-only: a committed project file cannot
+          widen it, so a cloned project cannot make ddflow call out.
+      watch.allowed_commands = []   [default]
+          Program names a `command` watch may run (bare names found on PATH, e.g.
+          `git`, `npm`; run as an argv, never through a shell). Empty (the default):
+          no command watch runs and each reports `unavailable`. Operator-only, like
+          `allowed_hosts`.
+      watch.timeout_s = 10   [default]
+          Seconds one watch source may take (an http request, a command) before it is
+          `unavailable`. An integer from 1 to 120.
+      watch.max_bytes = 200000   [default]
+          The most bytes read from one source (an http body, command output, a file);
+          a source that is larger is read up to this and the cut is said. An integer
+          from 1024 to 5000000.
+      watch.max_value_chars = 512   [default]
+          The longest value a watch records and shows in a proposal (a longer one is
+          cut, with its digest kept for comparison). An integer from 16 to 4096.
+      watch.max_per_tick = 10   [default]
+          How many due watches one schedule tick may read; the rest wait for the next
+          tick. An integer from 0 to 200; 0 stops every watch without disabling any.
+      watch.min_interval_s = 3600   [default]
+          The shortest time between two reads of one watch, whatever its own
+          `interval_s` says (a floor against hammering a source). An integer from 60
+          to 2592000.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current
