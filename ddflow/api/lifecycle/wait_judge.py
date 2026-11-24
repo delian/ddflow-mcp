@@ -13,6 +13,7 @@ from ...core.plain import plain
 from ...core.schedule import Blocked, plan
 from ...infra.log import EventLog
 from ...services import leases as L
+from ...services.leases import expired_overlap as EO
 from .planning import plan_for
 from .reservations import (
     WAITABLE,
@@ -202,7 +203,12 @@ def _judge(st, cfg, me: str, item: str, phase: str, kind: str, want, repo, lease
             "blocked": [],
         }
     live = st.active_leases(now, cfg.lease.grace_s)
-    return _judge_lease(st, cfg, lease, {i: lz for i, lz in live.items() if lz.holder != me})
+    v = _judge_lease(st, cfg, lease, {i: lz for i, lz in live.items() if lz.holder != me})
+    if v["status"] == "ready" and repo is not None:
+        # Ready means no LIVE lease covers it; an expired lease's branch may still hold
+        # unmerged commits to it, and handing the file over says so (B-expired-lease-glob-handover).
+        v["expired"] = EO.expired_overlaps(repo, cfg, st, [lease], me=me, now=now)
+    return v
 
 
 def _judge_lease(st, cfg, target: str, others: dict[str, Any]) -> dict[str, Any]:
