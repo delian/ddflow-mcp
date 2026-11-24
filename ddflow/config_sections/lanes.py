@@ -17,6 +17,12 @@ def _whole(v: object) -> str:
     return "" if ok else "a whole number of zero or more"
 
 
+def _exit_code(v: object) -> str:
+    """A process exit code: a whole number 0..255 (a status byte; `range`, not a bound to tune)."""
+    ok = isinstance(v, int) and not isinstance(v, bool) and v in range(256)
+    return "" if ok else "must be a whole number from 0 to 255"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -73,6 +79,11 @@ class LanesConfig:
         True,
         doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    transient_exit_code: int = knob(
+        75,
+        doc="An exit code that ends a lane as `transient` (`lane.ended` class `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention Hermes uses for 'requeue me, this was not a failure'. A transient end releases the lane's lease so the item is ready again, and the claim does not count toward the `[loops].max_claims_per_item` thrashing threshold (a loop of them is still bounded by `[loops].max_transient_per_item`). A descriptor can name more codes with `transient` in its `[headless].exit_codes`. 0 turns the code off; an exit of 0 is never transient.",
+        check=_exit_code,
     )
     end_model_patterns: list[str] = knob(
         factory=lambda: [

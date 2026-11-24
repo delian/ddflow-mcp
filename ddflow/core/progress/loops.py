@@ -74,7 +74,12 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
     for r in tracked.values():
         if r.state in (DONE, ABANDONED):
             continue
-        unfinished = [a for a in r.attempts if a.ended_by != "completed"]
+        transient = [a for a in r.attempts if a.transient and a.ended_by != "completed"]
+        if len(transient) >= lc.max_transient_per_item:
+            out.append(_transient_loop(r, transient, lc, sev))
+        # A transient end (exit 75, a recorded restart) is not a failed claim: it is never
+        # counted below, so three of them do not raise RUNAWAY; the cap above bounds a loop of them.
+        unfinished = [a for a in r.attempts if a.ended_by != "completed" and not a.transient]
         if len(unfinished) < lc.max_claims_per_item:
             continue
         # Expiries are crash recovery, not thrashing -- a crashed agent is a different
@@ -101,6 +106,23 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
             )
         )
     return out
+
+
+def _transient_loop(r: ItemWork, transient: list, lc, sev: str) -> LoopFinding:
+    """An item whose lanes keep ending transient: not thrashing, but not finishing either."""
+    return LoopFinding(
+        kind="repeat_claims",
+        item=r.item,
+        count=len(transient),
+        threshold=lc.max_transient_per_item,
+        severity=sev,
+        detail=(
+            f"its lane ended transient (exit 75 or a recorded restart) {len(transient)} times "
+            f"without completing; transient ends are not counted as failures, but this many is "
+            f"a loop (`[loops].max_transient_per_item`). Find what keeps restarting it, or "
+            f"`ddflow abandon {r.item} --reason ...`."
+        ),
+    )
 
 
 def _gate_flapping(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFinding]:
