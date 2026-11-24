@@ -69,3 +69,8 @@ def test_an_empty_kept_part_renders_one_marker_and_no_stray_space(proj):  # noqa
         ln for ln in "\n".join(EV.lines(st, _canon(), 40)).splitlines() if "unit_tests:" in ln
     )
     assert line.count("(+") == 1 and "  " not in line.strip(), line
+
+
+def test_a_negative_limit_is_no_limit_to_index_with():
+    assert EV.clip("", -1) == ("", "")
+    assert EV.clip("abc", -5)[0] == "" and EV.clip("abc", -5)[1].startswith("(+3 more")

@@ -33,10 +33,11 @@ def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[st
     cut that says nothing would be a silent edit. ``where`` is data of the caller's (an item id
     the agent named): it is flattened like every recorded value, so it cannot add a line.
     ``(value, "")`` when nothing was cut."""
+    limit = max(limit, 0)  # a configured limit below zero is none: never an index into nothing
     if len(one) <= limit:
         return one, ""
     where = " ".join(CONTROL.sub(" ", where).split())[:120]
-    window = one[: max(limit, 0)]
+    window = one[:limit]
     if one[len(window)] in ", ":  # the limit falls exactly between two items: all of them fit
         at = len(window)
     else:
