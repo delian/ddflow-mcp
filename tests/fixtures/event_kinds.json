@@ -491,6 +491,10 @@
    },
    "v": 1
   },
+  "host.restarted": {
+   "fields": {},
+   "v": 1
+  },
   "item.abandoned": {
    "fields": {
     "kind": ["str"],
