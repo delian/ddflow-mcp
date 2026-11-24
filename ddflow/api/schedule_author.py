@@ -25,8 +25,6 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.registry import Registry
-from ..core import clock
-from ..core import jobdue as JD
 from ..core import outcome as O
 from ..core.model import Schedule
 from ..services import identity as ID
@@ -229,36 +227,20 @@ def run_now(
             f"{jid} is disabled: a person enables it before an agent runs it",
             id=jid,
         )
-    now = CLOCK.wall()
     kind = (d.job.action or {}).get("kind", "")
     if not kind:
         return O.nothing("schedule.run", f"{jid} has no action to run (a reminder)", id=jid)
     env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via="run", dry_run=dry_run, force=True)
-    verdict = _manual_verdict(jid, now)
-    rep = ST.TickReport(now, "run", dry_run)
     runner = ST.RUNNERS.get(kind)
     if runner is None:
         return O.nothing(
             "schedule.run",
             f"no runner is registered for the action kind {kind!r}: nothing ran",
             id=jid,
-            rows=[ST.Row(jid, verdict.run_key, ST.NO_RUNNER, "no runner").data()],
+            rows=[ST.Row(jid, "", ST.NO_RUNNER, "no runner").data()],
         )
-    ST._fire(ST._Pass(env, rep, st, defs, now), d, verdict, runner)
-    rows = [r.data() for r in rep.rows]
-    return O.ok("schedule.run", id=jid, dry_run=dry_run, rows=rows, state=rows[-1]["state"])
-
-
-def _manual_verdict(jid: str, now: float):
-    """The verdict a manual run is judged under: due now, with its own run key (never an occurrence
-    of the schedule, so it does not make the next scheduled one done)."""
-    return JD.Verdict(
-        job=jid,
-        due=True,
-        state="due",
-        reason="run now, by request",
-        run_key=f"{jid}@manual-{clock.iso_at(now)}",
-    )
+    row = ST.fire_now(env, d, st, defs, runner)
+    return O.ok("schedule.run", id=jid, dry_run=dry_run, rows=[row.data()], state=row.state)
 
 
 def binding(repo: Path, verb: str, *, agent: str = "") -> O.Outcome:
