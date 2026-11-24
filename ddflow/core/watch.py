@@ -1,6 +1,6 @@
 """An upstream-change watch: its definition, how a value is read out of a source's text, how two values
 compare, and the proposal a change files (P-schedule.watch). PURE: text in, values out; nothing here
-fetches, runs, reads a file or a clock (`services/watch` does, through ports with fakes).
+fetches, runs, reads a file or a clock (`services/watches` does, through ports with fakes).
 
 A watch is a definition (`.ddflow/watches/<id>.toml`):
 

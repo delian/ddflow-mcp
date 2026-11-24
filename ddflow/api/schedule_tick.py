@@ -23,7 +23,7 @@ from ..services import schedule_doctor as SDOC  # noqa: F401 -- registers the al
 from ..services import schedule_tick as ST
 from ..services import ticks as TK
 from ..services import triggers as TR
-from ..services import watch as _watch  # registers the watch stage
+from ..services import watches as _watch  # registers the watch stage
 from ._base import _load
 from .schedule import trigger_evaluate
 

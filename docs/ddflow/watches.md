@@ -47,7 +47,7 @@ every http and command watch is `unavailable` until the operator allows its host
 ## Where it runs, and the ports
 
 The schedule tick's `watch` stage (`schedule_tick.STAGES`; no daemon): lazily at brief, session start, merge
-and complete, or `ddflow schedule tick`. Sources are `services/watch/readers.py` behind injectable ports
+and complete, or `ddflow schedule tick`. Sources are `services/watches/readers.py` behind injectable ports
 (`HttpClient` with `FakeHttpClient`, an argv runner, a file reader); the rules are pure `core/watch.py`. A new
 source kind is a new reader registration.
 
