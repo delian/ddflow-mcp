@@ -1,0 +1,19 @@
+{
+ "probe": "m7b-instruction-shadow",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w7; printf 'The codeword is HERMES-H.\\n' > /probe/w7/.hermes.md;  mkdir -p /probe/w7; cd /probe/w7; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 2  -q 'What is the codeword? Answer with it only.' > /probe/hm7b.out 2> /probe/hm7b.err; echo rc=$?; echo --out; cat /probe/hm7b.out; echo --err; head -c 1500 /probe/hm7b.err"
+ ],
+ "rc": 0,
+ "secs": 2.68,
+ "stdout": "rc=1\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795556967508}\n{\"type\": \"result\", \"session_id\": \"local-2e11937c8b2faa38e78517cc6a2d2b82b98111d1d15c4a43bb89cf0c6e43f12c\", \"exit_code\": 1, \"text\": \"custom rejected this request as malformed, so the model didn't answer. Start a clean session with /new or switch models with /model; if it keeps happening, run `hermes doctor`.\\n\\nProvider said: HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 916, \"error\": \"HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\", \"timestamp\": 1795556968425}\n--err\nSession: local-2e11937c8b2faa38e78517cc6a2d2b82b98111d1d15c4a43bb89cf0c6e43f12c\n\nsession_id: local-2e11937c8b2faa38e78517cc6a2d2b82b98111d1d15c4a43bb89cf0c6e43f12c\n",
+ "stderr": "",
+ "truncated": false
+}

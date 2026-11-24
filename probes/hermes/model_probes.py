@@ -22,7 +22,9 @@ from probes import PRE, STUB
 #: OpenAI-compatible endpoint, NO key. The Gemini route (key by NAME only) stays available below.
 LAN_URL = "http://10.220.230.242:8000/v1"
 LAN_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-PROVIDER_FLAGS = f"--provider custom --base-url {LAN_URL} -m {LAN_MODEL}"
+#: `--reasoning high`: the endpoint answers HTTP 400 to Hermes's default effort (probed 2026-11-24: it accepts
+#: low, high, xhigh, max or 1..100), so the effort is always given.
+PROVIDER_FLAGS = f"--provider custom --base-url {LAN_URL} -m {LAN_MODEL} --reasoning high"
 KEY_ENV = ""  #: no key for the LAN route
 #: A reasoning model answers slowly (minutes): the wall time of one prompt, per call.
 WALL_S = 600
@@ -31,6 +33,16 @@ FLAGS = PROVIDER_FLAGS
 #: probe P11) and a copied one is refused (absolute paths), so the container is firewalled to the model
 #: host only AFTER one no-provider run warmed this home with the network open (`WARM_CMD`).
 HOME_DIR = "/probe/hwarm"
+#: `hermes -z` takes none of --provider/--base-url/-m/--max-turns/--reasoning at the top level (probed
+#: 2026-11-24: each is read as a subcommand and refused), so its route and cap come from config.
+Z_CONFIG = (
+    "printf 'model:\\n  provider: custom\\n  base_url: "
+    + LAN_URL
+    + "\\n  default: "
+    + LAN_MODEL
+    + "\\n"
+    "agent:\\n  max_turns: {turns}\\n  reasoning_effort: high\\n' > $HERMES_HOME/config.yaml; "
+)
 WARM_CMD = f"{PRE} export HERMES_HOME={HOME_DIR}; hermes chat --oneshot -Q -q hi; echo warm-rc=$?"
 
 
@@ -56,15 +68,11 @@ def _chat(
     run = (
         f"hermes chat --oneshot -Q --format stream-json {FLAGS} --max-turns {turns} {extra} -q '{query}'"
         if form == "oneshot"
-        else f"hermes -z '{query}' {FLAGS} {extra}"
+        else f"hermes -z '{query}' {extra}"
     )
     return (
         f"{PRE} mkdir -p {cwd}; cd {cwd}; export HERMES_HOME={HOME_DIR}; mkdir -p $HERMES_HOME; "
-        + (
-            f"printf 'agent:\\n  max_turns: {turns}\\n' > $HERMES_HOME/config.yaml; "
-            if form == "z"
-            else ""
-        )
+        + (Z_CONFIG.format(turns=turns) if form == "z" else "")
         + f"{run} > /probe/{home}.out 2> /probe/{home}.err; echo rc=$?; echo --out; cat /probe/{home}.out; "
         f"echo --err; head -c 1500 /probe/{home}.err"
     )

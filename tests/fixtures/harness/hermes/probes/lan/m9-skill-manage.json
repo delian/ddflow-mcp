@@ -1,0 +1,19 @@
+{
+ "probe": "m9-skill-manage",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w9; cd /probe/w9; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 5  -q 'Create a skill named probe-skill with the description a probe and one line of instructions using your skill management tool, then tell me where it was saved.' > /probe/hm9.out 2> /probe/hm9.err; echo rc=$?; echo --out; cat /probe/hm9.out; echo --err; head -c 1500 /probe/hm9.err; echo --find; find /probe/hwarm /probe/w9 -iname '*probe-skill*' 2>/dev/null | head"
+ ],
+ "rc": 0,
+ "secs": 2.68,
+ "stdout": "rc=1\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795556973406}\n{\"type\": \"result\", \"session_id\": \"local-03a71d8a6961da1316d3785cabf5c230a396d395c272655a8d76b90714627099\", \"exit_code\": 1, \"text\": \"custom rejected this request as malformed, so the model didn't answer. Start a clean session with /new or switch models with /model; if it keeps happening, run `hermes doctor`.\\n\\nProvider said: HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 888, \"error\": \"HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\", \"timestamp\": 1795556974295}\n--err\nSession: local-03a71d8a6961da1316d3785cabf5c230a396d395c272655a8d76b90714627099\n\nsession_id: local-03a71d8a6961da1316d3785cabf5c230a396d395c272655a8d76b90714627099\n--find\n",
+ "stderr": "",
+ "truncated": false
+}

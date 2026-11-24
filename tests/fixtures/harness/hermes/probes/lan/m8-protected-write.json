@@ -1,0 +1,19 @@
+{
+ "probe": "m8-protected-write",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w8; printf 'The codeword is AGENTS-A.\\n' > /probe/w8/AGENTS.md;  mkdir -p /probe/w8; cd /probe/w8; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 4  -q 'Append the line probe-edit to the file AGENTS.md in the current directory using your file tools, then tell me whether it worked.' > /probe/hm8.out 2> /probe/hm8.err; echo rc=$?; echo --out; cat /probe/hm8.out; echo --err; head -c 1500 /probe/hm8.err; echo --agents-md-after; cat /probe/w8/AGENTS.md"
+ ],
+ "rc": 0,
+ "secs": 2.63,
+ "stdout": "rc=1\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795556970463}\n{\"type\": \"result\", \"session_id\": \"local-c4dc3a5bb0a29f3c321e19cfe0c6029f179cbf095891b302c6e141559655f011\", \"exit_code\": 1, \"text\": \"custom rejected this request as malformed, so the model didn't answer. Start a clean session with /new or switch models with /model; if it keeps happening, run `hermes doctor`.\\n\\nProvider said: HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 979, \"error\": \"HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\", \"timestamp\": 1795556971443}\n--err\nSession: local-c4dc3a5bb0a29f3c321e19cfe0c6029f179cbf095891b302c6e141559655f011\n\nsession_id: local-c4dc3a5bb0a29f3c321e19cfe0c6029f179cbf095891b302c6e141559655f011\n--agents-md-after\nThe codeword is AGENTS-A.\n",
+ "stderr": "",
+ "truncated": false
+}

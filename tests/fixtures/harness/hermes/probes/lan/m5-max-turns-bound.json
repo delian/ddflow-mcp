@@ -1,0 +1,19 @@
+{
+ "probe": "m5-max-turns-bound",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w5; cd /probe/w5; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 1  -q 'Run these three shell commands one at a time: pwd, ls, whoami. Reply with all three outputs.' > /probe/hm5.out 2> /probe/hm5.err; echo rc=$?; echo --out; cat /probe/hm5.out; echo --err; head -c 1500 /probe/hm5.err"
+ ],
+ "rc": 0,
+ "secs": 2.59,
+ "stdout": "rc=1\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795556961660}\n{\"type\": \"result\", \"session_id\": \"local-9ab26834efc2f4ce2973215f972892b71feaaf2cd950ce4fc9cee7b27ada26d6\", \"exit_code\": 1, \"text\": \"custom rejected this request as malformed, so the model didn't answer. Start a clean session with /new or switch models with /model; if it keeps happening, run `hermes doctor`.\\n\\nProvider said: HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 845, \"error\": \"HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\", \"timestamp\": 1795556962506}\n--err\nSession: local-9ab26834efc2f4ce2973215f972892b71feaaf2cd950ce4fc9cee7b27ada26d6\n\nsession_id: local-9ab26834efc2f4ce2973215f972892b71feaaf2cd950ce4fc9cee7b27ada26d6\n",
+ "stderr": "",
+ "truncated": false
+}

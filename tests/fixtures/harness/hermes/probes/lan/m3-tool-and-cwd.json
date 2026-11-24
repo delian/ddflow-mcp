@@ -1,0 +1,19 @@
+{
+ "probe": "m3-tool-and-cwd",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w3; cd /probe/w3; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 4  -q 'Run the shell command pwd with your terminal tool and reply with only its output.' > /probe/hm3.out 2> /probe/hm3.err; echo rc=$?; echo --out; cat /probe/hm3.out; echo --err; head -c 1500 /probe/hm3.err"
+ ],
+ "rc": 0,
+ "secs": 2.5,
+ "stdout": "rc=1\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795556955719}\n{\"type\": \"result\", \"session_id\": \"local-bb4323be67eb26eb2fe35e91e9d2373c90eca0d8093617bc160373e3002b5b62\", \"exit_code\": 1, \"text\": \"custom rejected this request as malformed, so the model didn't answer. Start a clean session with /new or switch models with /model; if it keeps happening, run `hermes doctor`.\\n\\nProvider said: HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 985, \"error\": \"HTTP 400: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100] in chat_template_kwargs\", \"timestamp\": 1795556956705}\n--err\nSession: local-bb4323be67eb26eb2fe35e91e9d2373c90eca0d8093617bc160373e3002b5b62\n\nsession_id: local-bb4323be67eb26eb2fe35e91e9d2373c90eca0d8093617bc160373e3002b5b62\n",
+ "stderr": "",
+ "truncated": false
+}

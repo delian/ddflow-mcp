@@ -24,7 +24,7 @@ def res(rc=0, out="", err="") -> R.ExecResult:
 
 def test_the_default_route_is_the_consented_lan_endpoint_and_carries_no_key():
     assert MP.PROVIDER_FLAGS == (
-        "--provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017"
+        "--provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high"
     )
     assert "api-key" not in MP.PROVIDER_FLAGS and MP.KEY_ENV == ""  # no key at all
 
@@ -40,9 +40,9 @@ def test_the_batch_is_at_most_ten_prompts_and_uses_only_the_named_key():
         assert (
             "GEMINI_API_KEY" not in p.cmd and "--api-key" not in p.cmd
         )  # never inline, never a flag
-        assert (
-            "--provider" in p.cmd and MP.PROVIDER_FLAGS in p.cmd
-        )  # ONE provider route, no other tried
+        # ONE route: flags for `chat`, config for `-z` (its top level takes none of them); never another
+        routed = MP.PROVIDER_FLAGS in p.cmd or ("provider: custom" in p.cmd and MP.LAN_URL in p.cmd)
+        assert routed and "gemini" not in p.cmd, p.id
 
 
 def test_every_prompt_is_bounded_by_a_turn_cap_and_a_timeout():
