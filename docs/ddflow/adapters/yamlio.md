@@ -18,7 +18,8 @@ person's own YAML file (comments and layout to keep) is `ManagedFile`'s job, not
 - **Fake:** `FakeYamlIo`, over JSON (which is YAML): `dumps` writes a JSON document, `loads` reads
   one; block-style YAML is outside its subset and raises `YamlError`.
 - **Conformance cases:** `tests/test_adapter_yamlio.py`.
-- **Home:** `ddflow.adapters.yamlio` is the only importer of `yaml` (`ddflow/services/archdeps.py`
-  `THIRD_PARTY_HOMES`, checked by `tests/test_arch_deps.py`).
+- **Home:** `ddflow.adapters.yamlio` is the only module that loads `yaml`; because it uses
+  `importlib` the architecture census cannot see the family, so
+  `tests/test_adapter_yamlio.py::test_no_other_module_imports_pyyaml` is its guard.
 
 The pattern is in [README.md](README.md).

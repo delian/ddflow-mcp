@@ -313,7 +313,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
     "radon": (),
     "rapidfuzz": (),
     "tomlkit": (),
-    "yaml": (),
 }
 
 
