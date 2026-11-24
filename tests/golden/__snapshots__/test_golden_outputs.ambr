@@ -1223,6 +1223,28 @@
           `covering_item`, `covering_tree_sha`, `covering_output_digest`,
           `merged_sha`). A run that fails any check covers nothing and the gate runs
           as before.
+      ci.guard_budget_s = 1200   [default]
+          The guard tier's budget in SERIAL test seconds as the durations store
+          measured them (`.ddflow/local/durations.json`; default 1200, about 75 s of
+          wall clock at 48 workers; 0 = no automatic joiners and no cap). The tier is
+          every test file a selected `ddflow ci run` takes for EVERY item: the
+          declared guards (`always_tests`, `ALWAYS = True`) plus the cheap contract
+          tests that join by themselves: a module that reads a generated or shared
+          file (the README, docs, templates, goldens, fixtures) with every test at
+          most `guard_test_max_s`, cheapest first, until this budget is used. A
+          declared module costing more than the whole budget alone is left out with
+          the message. `ddflow ci run --list-guards` prints the tier, what it cost and
+          what was left out; tests/test_guard_tier.py fails when the declared tier
+          alone outgrows the budget and names what to move to the slow tier. Change it
+          for the project (`ddflow config ci.guard_budget_s 600`), for this machine
+          (add --local), per run (DDFLOW_CI_GUARD_BUDGET_S), or over MCP with
+          `ddflow_configure`.
+      ci.guard_test_max_s = 1.0   [default]
+          The longest ONE test may take (seconds, newest measured run; default 1.0)
+          for its module to join the guard tier by itself (see `guard_budget_s`). A
+          module with a test over it stays out and `ddflow ci run --list-guards` says
+          it belongs to the slow tier; a module no run has measured never joins (a
+          missing time is not a zero). Declared guards are not held to it.
       ci.always_tests = ['tests/test_constants_ratchet.py', 'tests/test_layering*.py', 'tests/golden/**', 'tests/test_uc_surf_setup_ops_transcript.py', 'tests/test_uc_surf_loop_transcript.py', 'tests/test_readme_*.py', 'tests/test_mcp_tool_budget.py', 'tests/test_mcp_parity.py']   [default]
           Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for
           EVERY item in addition to the tests its change reaches, plus any test file
