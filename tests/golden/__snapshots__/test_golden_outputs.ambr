@@ -6517,6 +6517,19 @@
           either way. Change it for the project (`ddflow config tmp.tests_in_project
           true`), for this machine (add --local), per run
           (DDFLOW_TMP_TESTS_IN_PROJECT), or over MCP with `ddflow_configure`.
+      tree.depth = 3   [default]
+          How many levels of needs `ddflow tree --item ID` walks up or down (default
+          3); a row at the cut says how many more lie below it and the flag that
+          raises it. Change it for the project (`ddflow config tree.depth 5`), for
+          this machine (add --local), per run (DDFLOW_TREE_DEPTH, or `--depth N`), or
+          over MCP with `ddflow_configure`.
+      tree.max_rows = 0   [default]
+          Most rows `ddflow tree` prints (default 0 = `[output].max_rows`, itself 0 =
+          no cap): the rest is counted and the last line names the flag that narrows
+          the view (`--phase`, `--item`, `--state`, `--depth`) or raises `--max-rows`.
+          Change it for the project (`ddflow config tree.max_rows 200`), for this
+          machine (add --local), per run (DDFLOW_TREE_MAX_ROWS, or `--max-rows N`), or
+          over MCP with `ddflow_configure`.
       triggers.max_fires_per_hour = 10   [default]
           How many times triggers may fire, counted across EVERY trigger, in any
           rolling hour (default 10). A met condition past it is recorded as

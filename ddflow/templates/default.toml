@@ -1128,6 +1128,10 @@ max_bytes = 5368709120
 cache_in_project = false
 tests_in_project = false
 
+[tree]
+depth = 3
+max_rows = 0
+
 [triggers]
 max_fires_per_hour = 10
 

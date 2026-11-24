@@ -512,8 +512,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=999ed5c3cd64 -->
-<details><summary>All 121 commands</summary>
+<!-- ddflow:begin README/commands sha=9ca77834f670 -->
+<details><summary>All 123 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -634,6 +634,8 @@ needs a line written by hand here.
 | `ddflow stacks` | show the stack this repository resolves to and its build, smoke, lock-check and test commands |
 | `ddflow submodules` | git submodules: which exist, which are unusable in a tree, which an item's globs cross |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
+| `ddflow tree` | the dependency tree of phases, tasks and bugs: --item ID --up\|--down, --critical, --phase P; text, --json or… |
+| `ddflow deps` | alias of `ddflow tree`: the dependency tree of phases, tasks and bugs |
 | `ddflow verify-filed` | check what a report says was filed: ids or a manifest (kind, phase, needs, tags) against the state; OK… |
 | `ddflow watch` | wait for a job, a file line, a process or a gate, renewing your leases; exit 2 = not yet (resume with the… |
 | `ddflow waves` | print the dependency waves; --stamp writes the derived wave:N tags, --check exits 1 when they are stale |
