@@ -98,7 +98,10 @@ def write(mcp: Any, base: Path, entry: dict[str, Any], server: str = SERVER) -> 
     home = Path(base) / HOME_DIR
     target = home / mcp.config_file
     target.parent.mkdir(parents=True, exist_ok=True)
-    for d in (home, target.parent):
-        d.chmod(0o700)
+    down = home
+    down.chmod(0o700)
+    for part in target.parent.relative_to(home).parts:  # every directory down to the file
+        down = down / part
+        down.chmod(0o700)
     fsio.atomic_write(target, text, mode=0o600)
     return home

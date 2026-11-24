@@ -11,6 +11,7 @@ records what it saw at launch. Nothing is installed, no real agent and no model 
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -277,3 +278,17 @@ def test_a_result_is_never_returned_for_a_good_descriptor(tree):
     repo, _, _ = tree
     descriptor(repo, NO_FLAG)
     assert not isinstance(PR.resolve("claude", repo), Result)
+
+
+def test_every_directory_down_to_a_nested_config_file_is_private(tmp_path):
+    """A `config_file` in a subdirectory (`conf/agent/x.yaml`): the directories between the home
+    and the file are made 0700 too, not left at the umask."""
+    mcp = _mcp(config_file="conf/agent/x.yaml")
+    old = os.umask(0o022)
+    try:
+        home = HC.write(mcp, tmp_path / "base", ENTRY)
+    finally:
+        os.umask(old)
+    dirs = [home, home / "conf", home / "conf" / "agent"]
+    assert [stat.S_IMODE(d.stat().st_mode) for d in dirs] == [0o700] * 3
+    assert stat.S_IMODE((home / "conf/agent/x.yaml").stat().st_mode) == 0o600
