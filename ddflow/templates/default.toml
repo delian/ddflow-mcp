@@ -1105,6 +1105,13 @@ remote_detail_chars = 200
 notify = "relevant"
 relevant_commits = 1
 
+[tmp]
+root = ""
+allow_system = false
+max_bytes = 5368709120
+cache_in_project = false
+tests_in_project = false
+
 [triggers]
 max_fires_per_hour = 10
 

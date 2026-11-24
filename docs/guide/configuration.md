@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-987 knobs across 95 sections, every one documented in place and listed, with its default
+992 knobs across 96 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -143,8 +143,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=1aaf321691aa -->
-<details><summary>All 987 knobs across 95 sections</summary>
+<!-- ddflow:begin README/knobs sha=62d74542038d -->
+<details><summary>All 992 knobs across 96 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1078,6 +1078,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `swarm.remote_detail_chars` | `200` |  |
 | `sync.notify` | `"relevant"` | `off` \| `relevant` \| `all` |
 | `sync.relevant_commits` | `1` |  |
+| `tmp.root` | `""` |  |
+| `tmp.allow_system` | `false` |  |
+| `tmp.max_bytes` | `5368709120` |  |
+| `tmp.cache_in_project` | `false` |  |
+| `tmp.tests_in_project` | `false` |  |
 | `triggers.max_fires_per_hour` | `10` |  |
 | `upgrade.skew` | `"refuse"` | `refuse` \| `warn` \| `off` |
 | `upgrade.skew_notice` | `"once"` | `once` \| `always` \| `off` |

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.allow_system"
+new = 'false'
+why = "Opt in to the system temp directory when tmp.root is empty (default false: ddflow never picks /tmp itself)."
+impact = "additive"
