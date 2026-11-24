@@ -5713,6 +5713,12 @@
           tolerance for a clock behind the log); `config --set`, `ddflow_configure`
           and the environment refuse it, and so does loading ddflow's own source tree,
           where the file and the code are one commit.
+      scheduler.pause_after_failures = 3   [default]
+          How many fires of one job in a row may fail (or be interrupted) before the
+          tick pauses it: the next occurrences are recorded `skipped` with the reason
+          and the doctor reports the job as paused, with its last failure. Editing the
+          job (any field) is a new definition and resumes it, as does a run that
+          succeeds. An integer from 0 to 100; 0 never pauses a failing job.
       self_assessment.auto_file = True   [default]
           Whether the defensive self-assessment pass runs by default (default true):
           at session end, at phase end, before context compaction, and whenever
@@ -6729,9 +6735,10 @@
       wake.subscriptions = {}   [default]
           Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the
           event keys are `gate_end`, `approval`, `main_red`, `lease_released`,
-          `suite_finished`. Empty (the default) wakes nobody: set it with `ddflow
-          config wake.subscriptions '{coordinator: [approval, main_red, gate_end],
-          agent: [gate_end, lease_released]}'`.
+          `suite_finished`, and `schedule_alert` (a finding of the schedule doctor,
+          delivered once by the schedule tick). Empty (the default) wakes nobody: set
+          it with `ddflow config wake.subscriptions '{coordinator: [approval,
+          main_red, gate_end], agent: [gate_end, lease_released]}'`.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current
