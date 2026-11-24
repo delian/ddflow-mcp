@@ -358,7 +358,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             if reporter is not None:
                 reporter.write_line(f"ERROR: {why}", red=True)
             session.exitstatus = status
-    _retention(session, exitstatus)
+    _retention(session, int(session.exitstatus))  # the status the run exits with, a leak included
 
 
 def _retention(session: pytest.Session, exitstatus: int) -> None:

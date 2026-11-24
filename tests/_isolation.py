@@ -206,17 +206,26 @@ def roborev_processes() -> list[int]:
     return sorted(out)
 
 
-def leaked_roborev(home: Path) -> list[int]:
-    """Pids of the live roborev daemons that carry ``home`` as their ``HOME``: ones this suite
-    started (a daemon inherits the scratch HOME), which nothing may leave behind."""
+def _cwd_under(pid: int, root: Path) -> bool:
+    try:
+        return (Path("/proc") / str(pid) / "cwd").resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
+
+
+def leaked_roborev(home: Path, *, by_cwd: bool = True) -> list[int]:
+    """Pids of the live roborev daemons of this suite: ones that carry ``home`` as their ``HOME`` (a
+    daemon inherits the scratch HOME) or stand in the run's temp folder (a test that set its own HOME
+    still ran its daemon in a tmp project). Nothing may leave one behind."""
     want = f"HOME={home}".encode()
+    tmp = Path(tempfile.gettempdir())
     found = []
     for pid in roborev_processes():
         try:
             env = (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0")
         except OSError:
             continue
-        if want in env and _is_roborev_daemon(pid):
+        if (want in env or (by_cwd and _cwd_under(pid, tmp))) and _is_roborev_daemon(pid):
             found.append(pid)
     return found
 

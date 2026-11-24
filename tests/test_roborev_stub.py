@@ -36,12 +36,14 @@ def test_the_suites_roborev_is_the_stub_first_on_path():
 
 
 def test_the_stub_answers_version_and_an_empty_job_list_and_starts_nothing():
-    before = ISO.roborev_processes()
+    before = ISO.leaked_roborev(_suite_home(), by_cwd=False)
     v = subprocess.run(["roborev", "version"], capture_output=True, text=True, timeout=20)
     got = subprocess.run(["roborev", "list", "--json"], capture_output=True, text=True, timeout=20)
     assert v.returncode == 0 and "roborev" in v.stdout
     assert got.returncode == 0 and json.loads(got.stdout) == []
-    assert ISO.roborev_processes() == before  # no daemon was auto-started by asking
+    assert (
+        ISO.leaked_roborev(_suite_home(), by_cwd=False) == before
+    )  # no daemon was auto-started by asking
 
 
 def test_the_stubs_daemon_writes_the_pidfile_the_isolation_looks_for(tmp_path):
@@ -99,12 +101,38 @@ def test_no_test_starts_a_real_daemon_by_asking_for_the_job_list(tmp_path):
 
     repo = tmp_path / "p"
     repo.mkdir()
-    before = ISO.roborev_processes()
+    before = ISO.leaked_roborev(_suite_home(), by_cwd=False)
     review, note = RR.review_of(repo, "0" * 40)
     assert review is None and note
-    assert ISO.roborev_processes() == before
+    assert ISO.leaked_roborev(_suite_home(), by_cwd=False) == before
 
 
 @pytest.mark.skipif(shutil.which("roborev") is None, reason="no roborev at all")
 def test_the_stub_is_not_the_operators_real_binary():
     assert "stub" in subprocess.run(["roborev", "version"], capture_output=True, text=True).stdout
+
+
+def test_a_daemon_with_another_home_but_in_the_runs_temp_folder_is_a_leak_too(tmp_path):
+    """A test that set its own HOME still ran its daemon in a tmp project: found by where it stands."""
+    home = Path(ISO.tempfile.mkdtemp(prefix="rc-", dir=ISO._short_parent()))
+    cwd = Path(ISO.tempfile.mkdtemp(prefix="cw-"))  # in the run's temp folder
+    try:
+        proc = subprocess.Popen(
+            ["roborev", "daemon", "run"], cwd=cwd, env=dict(os.environ, HOME=str(home)),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        )  # fmt: skip
+        try:
+            deadline = time.monotonic() + 15
+            while (
+                not list((home / ISO.ROBOREV_RUNTIME).glob("daemon.*.json"))
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.05)
+            assert ISO.leaked_roborev(_suite_home()) != []  # not by HOME: by the cwd
+        finally:
+            ISO.terminate_suite_daemons(home)
+            proc.kill()
+            proc.wait()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(cwd, ignore_errors=True)
