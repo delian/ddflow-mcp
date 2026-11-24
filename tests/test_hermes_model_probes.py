@@ -22,21 +22,34 @@ def res(rc=0, out="", err="") -> R.ExecResult:
     return R.ExecResult(["x"], rc, out, err, 0.1)
 
 
+def test_the_default_route_is_the_consented_lan_endpoint_and_carries_no_key():
+    assert MP.PROVIDER_FLAGS == (
+        "--provider custom --base-url http://10.220.230.242:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    )
+    assert "api-key" not in MP.PROVIDER_FLAGS and MP.KEY_ENV == ""  # no key at all
+
+
+def test_the_gemini_route_stays_available_by_name_only():
+    assert MP.gemini_flags().startswith("--provider gemini -m ")
+    assert MP.gemini_key_env() == "GEMINI_API_KEY"
+
+
 def test_the_batch_is_at_most_ten_prompts_and_uses_only_the_named_key():
     assert 0 < len(MP.PROBES) <= 10
     for p in MP.PROBES:
-        assert MP.KEY_ENV == "GEMINI_API_KEY"
         assert (
             "GEMINI_API_KEY" not in p.cmd and "--api-key" not in p.cmd
         )  # never inline, never a flag
-        assert "--provider gemini" in p.cmd  # the one provider: no other is tried
+        assert (
+            "--provider" in p.cmd and MP.PROVIDER_FLAGS in p.cmd
+        )  # ONE provider route, no other tried
 
 
 def test_every_prompt_is_bounded_by_a_turn_cap_and_a_timeout():
     for p in MP.PROBES:
         # `-z` has no --max-turns flag (its top-level parser rejects it): its cap is agent.max_turns
         capped = "--max-turns" in p.cmd or "max_turns:" in p.cmd
-        assert capped and 0 < p.timeout <= 300, p.id
+        assert capped and 0 < p.timeout <= MP.WALL_S, p.id
 
 
 def test_every_working_directory_exists_before_it_is_used():
@@ -136,3 +149,20 @@ def test_a_saved_model_fixture_never_carries_the_key(tmp_path):
     text = path.read_text()
     assert SECRET not in text and "[redacted]" in text
     assert json.loads(text)["version"] == "0.23.3"
+
+
+def test_the_batch_budget_stops_the_run_when_it_is_spent(tmp_path):
+    now = [0.0]
+    ex = R.FakeExec([res(0, out="ok"), res(0, out="")] * len(MP.PROBES))
+    clock = lambda: now[0]  # noqa: E731
+
+    class Slow(R.FakeExec):
+        def run(self, argv, *, timeout, stdin=None):
+            now[0] += 700.0  # each prompt takes 700 s of the 2700 s budget
+            return super().run(argv, timeout=timeout, stdin=stdin)
+
+    slow = Slow([res(0, out="ok"), res(0, out="")] * 20)
+    code = RUN.run(slow, tmp_path, "0.23.3", "2026-11-24", (), batch_budget_s=2700.0, clock=clock)
+    assert code == 3  # budget spent, not rate limited
+    assert 1 <= len(list(tmp_path.glob("*.json"))) < len(MP.PROBES)
+    del ex

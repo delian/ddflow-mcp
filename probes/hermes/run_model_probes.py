@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,10 +23,24 @@ QUOTA_CHECK = (
 )
 
 
-def run(ex: R.Exec, out: Path, version: str, date: str, secrets, budget_s: float = 1800.0) -> int:
+def run(
+    ex: R.Exec,
+    out: Path,
+    version: str,
+    date: str,
+    secrets,
+    budget_s: float = 1800.0,
+    batch_budget_s: float = 2700.0,
+    clock=time.monotonic,
+) -> int:
     """Run the batch in order; STOP at the first rate limit (the run's own output or Hermes's log) and
-    return 1: never the next prompt, another key or another provider."""
+    return 1: never the next prompt, another key or another provider. Past ``batch_budget_s`` (45
+    minutes) it stops with 3, whatever the prompts are doing."""
+    t0 = clock()
     for p in MP.PROBES:
+        if clock() - t0 > batch_budget_s:
+            print("batch budget spent, stopping")
+            return 3
         res = R.backoff_run(ex, ["bash", "-lc", p.cmd], timeout=p.timeout, budget_s=budget_s)
         R.save(out, p.id, res, version=version, date=date, secrets=secrets)
         limited = R.rate_limited(res) or bool(
@@ -45,12 +60,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--date", required=True)
     ap.add_argument("--budget-s", type=float, default=1800.0)
     a = ap.parse_args(argv)
-    value = os.environ.get(MP.KEY_ENV, "")
-    if not value:
+    value = os.environ.get(MP.KEY_ENV, "") if MP.KEY_ENV else ""
+    if MP.KEY_ENV and not value:
         sys.stderr.write(f"{MP.KEY_ENV} is not set in the environment\n")
         return 2
-    ex = R.DockerExec(a.container, env_names=(MP.KEY_ENV,))
-    return run(ex, Path(a.out), a.version, a.date, (value,), a.budget_s)
+    ex = R.DockerExec(a.container, env_names=(MP.KEY_ENV,) if MP.KEY_ENV else ())
+    return run(ex, Path(a.out), a.version, a.date, (value,) if value else (), a.budget_s)
 
 
 if __name__ == "__main__":
