@@ -189,3 +189,56 @@ def test_the_core_reads_nothing_and_changes_nothing():
     before = {k: (tuple(v.needs), v.state) for k, v in st.items.items()}
     DT.build(st, STATUS, DT.Opts(item="D", up=True, down=True))
     assert before == {k: (tuple(v.needs), v.state) for k, v in st.items.items()}
+
+
+def test_a_node_cut_at_the_depth_is_not_marked_as_printed_above():
+    st = State()
+    for iid, needs in (
+        ("R", ["A", "B"]),
+        ("A", ["C"]),
+        ("C", ["W"]),
+        ("B", ["W"]),
+        ("W", ["V"]),
+        ("V", []),
+    ):
+        _item(st, iid, needs=needs)
+    rows = DT.build(st, {}, DT.Opts(item="R", up=True, depth=3)).rows
+    w = [r for r in rows if r.id == "W"]
+    assert w[0].mark == "+1" and w[1].mark == ""  # cut first, then reached nearer: expanded
+    assert "V" in [r.id for r in rows]  # not hidden behind a "see above"
+
+
+def test_the_phase_headline_counts_a_task_labelled_open_once():
+    st = State()
+    _item(st, "P", "phase")
+    _item(st, "T", parent="P")
+    row = DT.build(st, {}, DT.Opts()).rows[0]
+    assert "open 1" in row.note and "open 2" not in row.note
+
+
+def test_critical_of_an_item_in_a_cycle_or_not_open_is_its_own_row_never_another_chain():
+    st = State()
+    for iid, needs in (
+        ("A", ["B"]),
+        ("B", ["A"]),
+        ("C", ["A"]),
+        ("D", ["E"]),
+        ("E", ["F"]),
+        ("F", []),
+    ):
+        _item(st, iid, needs=needs)
+    assert [r.id for r in DT.build(st, {}, DT.Opts(item="C", critical=True)).rows] == ["C"]
+    assert [r.id for r in DT.build(st, {}, DT.Opts(item="D", critical=True)).rows] == [
+        "D",
+        "E",
+        "F",
+    ]
+
+
+def test_up_and_down_together_print_a_node_reached_both_ways_once():
+    st = State()
+    _item(st, "A", needs=["B"])
+    _item(st, "B", needs=["A"])
+    tree = DT.build(st, {}, DT.Opts(item="A", up=True, down=True))
+    assert tree.direction == "both"
+    assert [r.id for r in tree.rows if r.mark == ""] == ["A", "B"]

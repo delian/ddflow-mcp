@@ -35,8 +35,11 @@ pays is the fold of the log, which every command pays.
 
 ## Over MCP
 
-`ddflow tree` is CLI only for now: an action on `ddflow_view` costs about 170 session-start tokens
-and the ceiling (33600) has no room for it. An agent with a shell runs `ddflow tree --json`.
+`tree` is an action of `ddflow_view` (`action=tree`, also callable as `ddflow_tree`), with `item`,
+`phase`, `state`, `tag` and `depth`, and `view=up|down|critical|mermaid`. The result carries the
+rows (`id`, `kind`, `title`, `state`, `status`, `depth`, `waiting_on`, `mark`, `note`), `truncated`
+and the narrowing `hint`, plus the rendered `text`. It cost about 170 session-start tokens; the
+operator raised the ceiling for it (33600 to 33800, 2026-11-24).
 
 Prompt examples: "show me the dependency tree of P-schedule" is `ddflow tree --phase P-schedule`;
 "what blocks SJ-moments" is `ddflow tree --item SJ-moments --up`; "what waits for HR-probes" is

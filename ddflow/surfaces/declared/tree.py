@@ -1,7 +1,9 @@
 """`ddflow tree` (alias `deps`): the dependency tree of phases, tasks and bugs (DX-tree-command).
 
-CLI only (`tree`, alias `deps`): the ddflow_view action costs about 170 session-start tokens (measured
-with `tool="ddflow_tree", family="ddflow_view", action="tree"`) and the ceiling has none to spare. The work is `api/tree.py`, the pure core `core/depstree.py`, the renderers `services/tree_render.py`.
+Declared once as an ACTION of the existing `ddflow_view` tool (no new always-listed MCP tool): its alias entry
+in the full tool list costs about 170 session-start tokens, which the operator accepted by raising the
+ceiling to 33800 (D-start-cost-ceiling-33800-2026-11-24). The work is `api/tree.py`, the pure core
+`core/depstree.py`, the renderers `services/tree_render.py`.
 """
 
 from __future__ import annotations
@@ -92,10 +94,13 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("tree",),
         summary="the dependency tree of phases, tasks and bugs: --item ID --up|--down, --critical, --phase P; text, --json or --mermaid",
+        description="Dependency tree: item+view=up|down|critical, or phase; depth, state, tag bound it.",
+        tool="ddflow_tree",
         family="ddflow_view",
         action="tree",
-        description="Dependency tree: item+view=up|down|critical, or phase; depth, state, tag bound it.",
-        reason="CLI only for now: an MCP entry costs about 170 session-start tokens and the ceiling (33600) has none to spare; an agent runs `ddflow tree --json` in a shell",
+        tier="all",
+        help_group="Reading the queue",
+        wire_shape=((["tree"], {})),
         call=_call,
         payload=_PAYLOAD,
         render=_text,
@@ -106,7 +111,8 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("deps",),
         summary="alias of `ddflow tree`: the dependency tree of phases, tasks and bugs",
-        reason="an alias of `ddflow tree`, CLI only",
+        reason="an alias of `ddflow tree`: ddflow_tree serves both",
+        via=("ddflow_tree",),
         call=_call,
         payload=_PAYLOAD,
         render=_text,

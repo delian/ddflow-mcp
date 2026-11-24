@@ -20,11 +20,11 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from .model import ABANDONED, DONE, RUNNING, State
+from .model import RUNNING, State
 from .records import Item
 
-DONE_LIKE = (DONE, ABANDONED)
 SEE_ABOVE, CYCLE, MISSING = "see above", "cycle", "missing"
+OPEN_TOTAL = "(open)"  #: the phase counts' not-done total; never a status label
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,7 @@ def statuses(plan) -> dict[str, Status]:
 
 
 def _status(it: Item, status: Mapping[str, Status]) -> tuple[str, Status | None]:
-    if it.state in DONE_LIKE:
+    if it.terminal:
         return "done", None
     if it.kind == "phase":
         return "phase", status.get(it.id)
@@ -185,10 +185,10 @@ class _Emit:
         if iid in self.expanded:
             self.row(iid, depth, parent, SEE_ABOVE)
             return
-        self.expanded.add(iid)
         if iid in self.index.live and depth >= self.opts.depth and nxt:
-            self.row(iid, depth, parent, f"+{len(nxt)}")
+            self.row(iid, depth, parent, f"+{len(nxt)}")  # cut here: not expanded, so not "above"
             return
+        self.expanded.add(iid)
         self.row(iid, depth, parent)
         for n in nxt:
             self.walk(n, depth + 1, iid, edges, path | {iid})
@@ -203,7 +203,7 @@ def _phase_counts(ix: _Index, status: Mapping[str, Status]) -> dict[str, dict[st
         label, _ = _status(it, status)
         bucket = counts.setdefault(ix.phase_of(it, memo), {})
         if label != "done":
-            bucket["open"] = bucket.get("open", 0) + 1
+            bucket[OPEN_TOTAL] = bucket.get(OPEN_TOTAL, 0) + 1
         bucket[label] = bucket.get(label, 0) + 1
     return counts
 
@@ -219,13 +219,12 @@ def _phases_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> list[R
             continue
         c = counts.get(iid, {})
         bits = [
-            f"{k} {c[k]}"
-            for k in ("open", "ready", "blocked", "running", "review", "done")
+            f"{'open' if k == OPEN_TOTAL else k} {c[k]}"
+            for k in (OPEN_TOTAL, "ready", "blocked", "running", "review", "done")
             if c.get(k)
         ]
         needs = [
-            n + (" (open)" if n in ix.live and ix.live[n].state not in DONE_LIKE else "")
-            for n in it.needs
+            n + (" (open)" if n in ix.live and not ix.live[n].terminal else "") for n in it.needs
         ]
         note = " · ".join(bits) + (f"  needs {', '.join(needs)}" if needs else "")
         out.append(
@@ -254,7 +253,7 @@ def _phase_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> list[Ro
 
 def _chain(ix: _Index, status: Mapping[str, Status], root: str) -> list[str]:
     """The longest chain of open work upward from ``root`` (or anywhere when "" ): sink first."""
-    open_ids = [i for i, it in ix.live.items() if it.is_work and it.state not in DONE_LIKE]
+    open_ids = [i for i, it in ix.live.items() if it.is_work and not it.terminal]
     openset = set(open_ids)
     needs = {i: [n for n in ix.live[i].needs if n in openset] for i in open_ids}
     indeg = {i: len(needs[i]) for i in open_ids}
@@ -275,7 +274,9 @@ def _chain(ix: _Index, status: Mapping[str, Status], root: str) -> list[str]:
     for i in order:  # best[i] = (chain length down from i, its first need)
         pick = max(((best[n][0], n) for n in needs[i] if n in best), default=(0, ""))
         best[i] = (pick[0] + 1, pick[1])
-    start = root if root in best else max(best, key=lambda i: (best[i][0], i), default="")
+    if root and root not in best:  # not open work, or caught in a cycle: its own row, no stand-in
+        return [root] if root in ix.live else []
+    start = root or max(best, key=lambda i: (best[i][0], i), default="")
     chain: list[str] = []
     while start:
         chain.append(start)
@@ -298,10 +299,10 @@ def _item_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> tuple[li
         em.walk(opts.item, 0, "", lambda i: ix.dependents.get(i, ()), frozenset())
         return em.rows, "down"
     em.walk(opts.item, 0, "", lambda i: ix.live[i].needs, frozenset())
-    if opts.down:  # both: what it waits for, then what waits for it (its own expanded set)
-        down = _Emit(ix, status, opts)
-        down.walk(opts.item, 0, "", lambda i: ix.dependents.get(i, ()), frozenset())
-        em.rows += list(down.rows[1:])
+    if opts.down:  # both: what it waits for, then what waits for it, one shared "seen" set
+        for n in ix.dependents.get(opts.item, ()):
+            em.walk(n, 1, opts.item, lambda i: ix.dependents.get(i, ()), frozenset({opts.item}))
+        return em.rows, "both"
     return em.rows, "up"
 
 
