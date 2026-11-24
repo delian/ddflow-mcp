@@ -175,7 +175,9 @@ def _time_trigger(t: dict[str, Any], errors: list[str]) -> dict[str, Any]:
     if not spec:
         return {}
     try:
-        SS.parse(form, spec)  # the closed grammar of SJ-time-spec: a spec outside it is refused here
+        SS.parse(
+            form, spec
+        )  # the closed grammar of SJ-time-spec: a spec outside it is refused here
     except SS.SpecError as exc:
         errors.append(f"trigger.{form} {spec!r}: {exc}")
         return {}
