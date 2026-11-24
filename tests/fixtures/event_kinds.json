@@ -1122,6 +1122,30 @@
    },
    "v": 1
   },
+  "schedule.fire.claimed": {
+   "fields": {
+    "job": ["str"],
+    "key": ["str"],
+    "now": ["float"],
+    "scheduled": ["str"],
+    "session": ["str"],
+    "ttl_s": ["int"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
+  "schedule.fire.finished": {
+   "fields": {
+    "job": ["str"],
+    "key": ["str"],
+    "now": ["float"],
+    "outcome": ["str"],
+    "reason": ["str"],
+    "took_s": ["float"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
   "schedule.removed": {
    "fields": {
     "reason": ["str"]

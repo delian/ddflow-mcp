@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "schedule.fire.claimed"
+why = "A control session claimed one occurrence of a scheduled job (job + scheduled instant) BEFORE anything ran it, so a second session or tick never fires it again."
+impact = "additive"

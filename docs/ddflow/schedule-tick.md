@@ -1,0 +1,63 @@
+# The schedule tick (SJ-tick)
+
+ddflow has no daemon (D-sched-no-daemon-r2). A scheduled job that is due is acted on by the NEXT
+ddflow call, or by an external timer that calls `ddflow schedule tick`. One entry,
+`services/schedule_tick.run`, serves both; `core/jobdue` does the due arithmetic
+(D-schedule-semantics-2026-11-23), this module decides what to do with a due occurrence.
+
+## Where it runs
+
+| Call site | `via` | Notes |
+|---|---|---|
+| `ddflow brief` (not `--dry-run`) | `brief` | the SessionStart hook runs the brief, so this is the session-start path too |
+| `ddflow session start` | `session_start` | |
+| `ddflow merge` | `merge` | before the events are committed, so the claims ride the merge commit |
+| `ddflow complete` | `complete` | likewise |
+| `ddflow schedule tick [--now ISO] [--dry-run]` | `cli` | an external cron or systemd timer; ignores the throttle and `[scheduler].tick = off` |
+
+The automatic call sites (`api/schedule_tick.lazy`) never raise, cost nothing on a repository with no
+job that has an action and no trigger, and otherwise go through the `schedule.tick` row of
+`.ddflow/local/ticks.json` (`services/ticks`): one tick per machine at a time, at most one per
+`[scheduler].tick_min_interval_s`, cut after `tick_budget_s`. Read verbs (`schedule list|due|show`)
+append nothing.
+
+## What one tick does
+
+1. **Recover.** A claim with no outcome past `claim_ttl_s` becomes `schedule.fire.finished
+   outcome=interrupted`; its occurrence is done and is never fired again.
+2. **Check the clock.** A wall clock reading more than `clock_skew_s` behind the newest recorded fire
+   fires nothing and says so. A jump forward is one coalesced run per job.
+3. **Evaluate** every job that has an action (a `[cadence]` pass is a reminder for `ddflow cadence`,
+   not a job to fire): calendar and counted kinds, run key, jitter, missed policy, needs.
+4. **Claim, run, finish.** For each due occurrence: `schedule.fire.claimed` (keyed on job + scheduled
+   instant) is appended under the log's append lock BEFORE anything runs; a second session finds the
+   key taken. The runner for the job's action kind runs; `schedule.fire.finished` records its outcome
+   and a `ran` or `failed` run also writes `cadence.ran` under the same key.
+5. **Event triggers** are evaluated in the same tick (`trigger.fired` files their items); a pass that
+   decides nothing records nothing.
+
+Per occurrence the outcomes are `ran`, `failed`, `awaiting_approval`, `unavailable` (a runner's),
+`skipped` (late past its grace under a `skip` policy, or overlapped) and `interrupted`. A skip is
+recorded once.
+
+## Overlap, caps, budget
+
+* `overlap = skip` (default): not started while the job, or a job it conflicts with (a shared
+  `concurrency_group` or overlapping `scope_globs`), has a live claim. `queue_one` leaves the
+  occurrence due for a later tick; `replace` needs a runner that can cancel and skips; `allow` ignores.
+* `[scheduler].max_fires_per_tick` and the hourly cap `[triggers].max_fires_per_hour` (job claims and
+  trigger fires count together) stop the pass; the report's `stopped` names which. The rest stay due.
+* The tick has a time budget (`tick_budget_s`); a runner is told how much is left.
+
+## Runners and stages (the seams)
+
+* `schedule_tick.RUNNERS` maps an action kind to a runner `(FireCtx) -> FireResult`. SJ-actions
+  registers them. With no runner for a job's action the tick claims nothing and reports `no-runner`,
+  so an occurrence is never consumed by a tick that could not run it.
+* `schedule_tick.STAGES` is the ONE dispatch: `jobs` (here), `triggers` (`api/schedule_tick`); wake-up
+  delivery (CO-wake-fire-wiring) and bound moments (SJ-moments) register theirs the same way.
+
+## Knobs
+
+`[scheduler]`: `tick` (`lazy` | `off`), `tick_budget_s`, `tick_min_interval_s`, `max_fires_per_tick`,
+`claim_ttl_s`, `clock_skew_s`. `ddflow config --set scheduler.tick off` stops the automatic tick.

@@ -2,7 +2,8 @@
 human surface for `api.schedule`; `ddflow jobs` is the same command under its other name.
 
 The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`;
-the authoring verbs and the MCP action come with the job-authoring work.
+the authoring verbs and the MCP action come with the job-authoring work. `schedule tick` is the one
+entry an external timer calls (SJ-tick).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import sys
 from typing import Any
 
 from ...api import schedule as A
+from ...api import schedule_tick as ST
 from ...core import clock
 from ...core.outcome import FAIL
 from ..context import Ctx
@@ -48,6 +50,13 @@ def add_schedule_parser(sub) -> None:
     sh.add_argument("id")
     se = verbs.add_parser("search", help="jobs matching every word of the query")
     se.add_argument("query")
+    tk = verbs.add_parser(
+        "tick",
+        help="one bounded tick now: claim and run what is due, record skips, evaluate triggers "
+        "(for an external cron or systemd timer; nothing runs between ddflow calls otherwise)",
+    )
+    tk.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
+    tk.add_argument("--dry-run", action="store_true", help="decide and say, write nothing")
     tr = verbs.add_parser("trigger", help="event triggers: list, show, evaluate")
     tr_s = tr.add_subparsers(dest="trigger_cmd")
     tr_s.add_parser("list", help="every trigger in .ddflow/triggers/")
@@ -208,8 +217,34 @@ def _print(verb: str, out) -> None:
         print(out.reason)
 
 
+def _tick_lines(data: dict[str, Any]) -> list[str]:
+    lines = [
+        f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in data.get("rows", [])
+    ]
+    lines += [f"{name}: {note}" for name, note in data.get("stages", {}).items() if note]
+    if data.get("stopped"):
+        lines.append(f"stopped: {data['stopped']}")
+    lines += [f"problem: {n}" for n in data.get("notes", [])]
+    return lines
+
+
+def cmd_tick(a, c: Ctx) -> int:
+    at = clock.epoch(a.now, default=float("nan")) if a.now else None
+    if at is not None and math.isnan(at):
+        print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
+        return FAIL
+    out = ST.schedule_tick(c.repo, now=at, dry_run=a.dry_run, via="cli", agent=c.requested_agent)
+    if c.json:
+        emit_json(out.body(""))
+        return out.exit
+    print("\n".join(_tick_lines(out.data)) or out.reason)
+    return out.exit
+
+
 def cmd_schedule(a, c: Ctx) -> int:
     verb = a.schedule_cmd or "list"
+    if verb == "tick":
+        return cmd_tick(a, c)
     if verb == "trigger":
         return cmd_trigger(a, c)
     out = _outcome(verb, a, c)

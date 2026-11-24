@@ -1,0 +1,1 @@
+{"ids":["tests/test_layering.py::test_no_mutually_importing_pair_has_a_module_level_edge","tests/test_architecture_guards.py::test_ratchet[unreferenced_functions]","tests/test_mcp_family_route.py::test_the_legacy_names_and_the_self_named_tools_still_answer_as_before"],"sha":"a97c4839d22dac6ff3b1996dd448fe10932b45ae"}

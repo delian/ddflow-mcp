@@ -22,6 +22,7 @@ from ....services.gates import skip_followup as SF
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
+from ...schedule_tick import lazy as _schedule_tick
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
     _author_event_identity,
@@ -336,6 +337,9 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     # A split task "completes when its children do" (B651a63e574): the last sub-task's
     # completion completes its umbrella, and that one's, up the chain.
     extra.update(_complete_umbrellas_above(repo, log, cfg, item, agent))
+    _schedule_tick(
+        repo, via="complete", agent=agent
+    )  # lazy, never raises; its events ride the commit
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     return O.ok("item.completed", forced=forced, woke=waiting, **base, **extra)
