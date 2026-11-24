@@ -4297,7 +4297,7 @@
 # ---
 # name: test_help[ddflow work path]
   '''
-  usage: ddflow work path [-h] [--all] [item]
+  usage: ddflow work path [-h] [--all] [--tmp] [item]
   
   positional arguments:
     item        the lane or item name (default: your own lane)
@@ -4305,20 +4305,32 @@
   options:
     -h, --help  show this help message and exit
     --all       list every work directory with its size instead
+    --tmp       report this lane's temporary folder and its size against [tmp].max_bytes
+  
+  '''
+# ---
+# name: test_help[ddflow work tmp]
+  '''
+  usage: ddflow work tmp [-h]
+  
+  options:
+    -h, --help  show this help message and exit
   
   '''
 # ---
 # name: test_help[ddflow work]
   '''
-  usage: ddflow work [-h] {path,list} ...
+  usage: ddflow work [-h] {path,tmp,list} ...
   
   positional arguments:
-    {path,list}
-      path       print (and create) the durable work directory of a lane or item; --all lists them
-      list       list the durable work directories with size and cap
+    {path,tmp,list}
+      path           print (and create) the durable work directory of a lane or item; --all lists
+                     them
+      tmp            where this lane's temporary data lives and how much it holds
+      list           list the durable work directories with size and cap
   
   options:
-    -h, --help   show this help message and exit
+    -h, --help       show this help message and exit
   
   '''
 # ---
@@ -4857,6 +4869,7 @@
     'ddflow work',
     'ddflow work list',
     'ddflow work path',
+    'ddflow work tmp',
     'ddflow workflow',
     'ddflow workflow drop',
     'ddflow workflow gate',

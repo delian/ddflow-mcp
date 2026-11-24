@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "tmp.max_bytes"
+new = '5368709120'
+why = "Most bytes one lane's temporary folder may hold (5 GiB); a ci run or a lane launch past it is refused with the largest subfolders named."
+impact = "additive"

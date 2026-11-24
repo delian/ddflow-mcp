@@ -45,6 +45,18 @@ commit, as before.
     DDFLOW_WORKTREE_BEHIND_IGNORE_GLOBS='[".ddflow/"]'                       (environment)
     prompt: "do not count docs/generated/ as being behind main" -> the agent runs the first line.
 
+## Where temporary data goes
+
+ddflow keeps its scratch space (ci clones and venvs, lane homes, pytest's base temp) in the project,
+`.ddflow/local/tmp/<lane>/`, and exports `TMPDIR` for every child; the system temp is used only when
+you opt in. A gate or ci test command keeps the caller's `TMPDIR` unless `tmp.tests_in_project` is on.
+`ddflow work tmp` reports the folder and its size.
+
+    ddflow config --set tmp.max_bytes 1073741824
+    ddflow_configure set=tmp.allow_system value=true                          (MCP; local=true for this machine)
+    DDFLOW_TMP_ROOT=/srv/ddflow-tmp                                           (environment)
+    prompt: "keep ddflow's scratch space under 1 GB per lane" -> the agent runs the first line.
+
 ## Prompts are configuration too
 
 Every prompt this tool sends to a model, and every help page you are reading, is a

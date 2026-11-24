@@ -50,7 +50,9 @@ def test_applying_hooks_installs_them_backs_up_and_records(old: Path) -> None:
     assert ".ddflow/backups" in out["backup"] and "git diff" in out["text"]
     recorded = upgrades(old)
     assert len(recorded) == 1 and recorded[0]["categories"] == ["hooks"]
-    assert recorded[0]["backup"] == out["backup"]
+    # the log redacts a path under a home directory, and the project's temp folder is under one
+    home = out["backup"].startswith(("/home/", "/Users/"))
+    assert recorded[0]["backup"] == ("[REDACTED:path]" if home else out["backup"])
 
 
 def test_the_backup_directory_is_git_ignored_and_holds_the_original_bytes(old: Path) -> None:
