@@ -1,19 +1,30 @@
 # Stream rules for `hermes chat --oneshot -Q --format stream-json` and `hermes -z` (Hermes Agent v0.23.3).
 # Shipped with the package; a project's own `<[lanes].stream_rules_dir>/hermes.toml` replaces this file.
 #
-# VERIFIED (probe 2026-11-24, v0.23.3, tests/fixtures/harness/hermes/probes/p01-oneshot-nokey.json): the
-# failure path (no provider configured) prints a `system`/`init` line, then a `result` line with
-# `exit_code`, `text`, `tokens`, `duration_ms` and an `error`; the process exits 1.
+# VERIFIED (probes 2026-11-24, v0.23.3; fixtures under tests/fixtures/harness/hermes/probes/):
+#  - the failure path (no provider): a `system`/`init` line, then a `result` line with `exit_code`, `text`,
+#    `tokens`, `duration_ms` and an `error`; exit 1 (p01-oneshot-nokey).
+#  - the success path, probed through the LAN DeepSeek endpoint (`--provider custom`, the generic OpenAI
+#    route; a fact verified there may differ on another provider; lan/m1, m3, m5, m8): `system`/`init`
+#    (model filled, session_id empty), `text` chunks, `tool_use` {name, tool_call_id, input},
+#    `tool_result` {name, tool_call_id, output, duration_ms, is_error}, then `result` {session_id,
+#    exit_code, text, tokens {input, output, total, cache_read, cache_write}, duration_ms}. Tokens ride on
+#    the `result` line, so ddflow's `settled` carries them (one event per line: no separate usage event).
+#    A turn stopped by --max-turns or by a blocked approval ends with a `result` whose exit_code is 1 or 3.
 #
-# UNVERIFIED (needed a model call, 2026-11-24, v0.23.3): tool-call events, usage events and the final
-# message of a SUCCESSFUL turn. No rule below invents them: a line this file does not match is skipped,
-# never fatal. The `settled` rule reads the verified `result` line shape and applies to a result with no
-# `error`; that such a line is the success shape is unverified. Add the tool/usage rules from a probe.
+# NOT MAPPED: `text` chunks and `tool_result` lines (no canonical event); skipped, never fatal. Never probed:
+# a Gemini or any other provider's success path (the key was out of daily quota). Add rules from a probe.
 
 [[rule]]
 emit = "started"
 when = { path = "type", equals = "system" }
 fields = { session = "session_id", model = "model" }
+
+# a tool call (verified on the DeepSeek route; the input is the agent's, ddflow records the name and id)
+[[rule]]
+emit = "tool"
+when = { path = "type", equals = "tool_use" }
+fields = { name = "name", id = "tool_call_id" }
 
 # a result line that carries an error: the verified failure shape
 [[rule]]
@@ -21,7 +32,7 @@ emit = "error"
 when = { path = "error", exists = true }
 fields = { message = "error", exit_code = "exit_code" }
 
-# a result line without one: the turn's end (shape unverified for a successful turn)
+# a result line without one: the turn's end, tokens included (verified on the DeepSeek route)
 [[rule]]
 emit = "settled"
 when = { path = "type", equals = "result" }
