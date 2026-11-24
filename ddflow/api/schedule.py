@@ -20,14 +20,19 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
 from ..core.model import SCHEDULE_FIELDS, Schedule, fold
+from ..services import cadence as CAD
+from ..services import jobdue as JD
 from ..services import schedule as SV
 from ..services import triggers as TR
 from ..services.items import TaskDraft, add_task
 from ._base import _load
-from .operations import due_cadences
+
+#: The registered due evaluators whose passes are jobs now (judged by `core.jobdue`).
+JOB_EVALUATORS = frozenset({"count", "calendar"})
 
 
 def _defs(repo: Path, agent: str = ""):
@@ -51,19 +56,42 @@ def schedule_list(
     return O.ok("schedule.list", rows=rows, count=len(rows), errors=defs.errors)
 
 
-def schedule_due(repo: Path, *, agent: str = "") -> O.Outcome:
-    """The periodic passes due now: today's count and calendar cadences (`ddflow cadence`'s
-    answer under the schedule name, the data B-sched-due will extend). Derived from the log;
-    exit 2 when nothing is due, 1 when a cadence knob cannot be read."""
+def schedule_due(
+    repo: Path, *, now: float | None = None, show_all: bool = False, agent: str = ""
+) -> O.Outcome:
+    """What is due now. Every defined job -- the `[cadence]` passes included -- is judged by
+    `core.jobdue` (calendar, task and phase counters, needs, missed policy, jitter, run key);
+    the other periodic passes (lessons growth, stale exports, unproven phases, health, roadmap
+    review) are the registered evaluators' rows, as `ddflow cadence` lists them. `now` is the
+    Clock port's reading unless a caller (a test, `--now`) names an instant. `show_all` adds the
+    jobs that are not due, with the reason (waiting, skipped, disabled, already ran, next due).
+    Exit 2 when nothing is due, 1 when a cadence knob cannot be read."""
     _log, cfg, st = _load(repo, agent)
     try:
         calendar = SV.calendar(cfg)
     except ValueError as exc:
         return O.failed("schedule.due", str(exc), due=[])
-    due = due_cadences(repo, cfg, st, calendar=calendar)
+    at = CLOCK.wall() if now is None else now
+    defs = SV.definitions(repo, cfg, st)
+    verdicts = JD.evaluate(cfg, st, defs, at)
+    others = [
+        row
+        for name, evaluate in CAD.evaluators().items()
+        if name not in JOB_EVALUATORS  # the jobs above already cover the count and calendar passes
+        for row in evaluate(CAD.DueContext(repo, cfg, st, calendar, at))
+    ]
+    due = [v.row() for v in verdicts if v.due] + others
+    data: dict[str, Any] = {
+        "due": due,
+        "count": len(due),
+        "now": clock.iso_at(at),
+        "errors": defs.errors,
+    }
+    if show_all:
+        data["jobs"] = [v.row() for v in verdicts]
     if not due:
-        return O.nothing("schedule.due", "no scheduled pass is due", due=[], count=0)
-    return O.ok("schedule.due", due=due, count=len(due))
+        return O.nothing("schedule.due", "no scheduled pass is due", **data)
+    return O.ok("schedule.due", **data)
 
 
 def schedule_show(repo: Path, jid: str, *, agent: str = "") -> O.Outcome:

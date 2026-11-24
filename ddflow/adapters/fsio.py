@@ -1,10 +1,9 @@
 """The `Fsio` port and its default adapter: atomic writes, temporary files and locks.
 
-`tempfile` and `fcntl` are imported here and nowhere else once the call sites move in
-(ADP-migrate-homes); the `fsio-home` import contract only lets the sites that still import
-them shrink. Atomic text writes, temporary files and locks are the Fsio family; the doc-region
-`Managed`/`Region` stamping and the JSON/path helpers stay in `ddflow.infra.fsio`, which
-re-exports this module's names.
+`tempfile` and `fcntl` are imported here and nowhere else (the `fsio-home` import contract).
+Atomic text writes, temporary files and locks are the Fsio family; the doc-region `Managed`/
+`Region` stamping and the JSON/path helpers stay in `ddflow.infra.fsio`, which re-exports this
+module's names. The temp scope (which folder is "the temp dir") is `adapters.tempscope`.
 """
 
 from __future__ import annotations
@@ -21,10 +20,19 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from . import tempscope as _ts
 from .ports import port
+from .tempscope import prepare_temp, scope_originals, system_temp_root, temp_root, temp_scope  # noqa: F401
 
-#: Re-exported so the fake (`fakes.fsio`) needs only import this module, not `tempfile`.
-TemporaryDirectory = tempfile.TemporaryDirectory
+_ts.bind(tempfile)
+
+
+class TemporaryDirectory(tempfile.TemporaryDirectory):  # type: ignore[type-arg]
+    """`tempfile.TemporaryDirectory` made in the open temp scope's lane folder (re-exported)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        prepare_temp()
+        super().__init__(*args, **kwargs)
 
 
 @port
@@ -67,10 +75,8 @@ def _temp_beside(path: Path, perm: int) -> tuple[int, Path]:
     """A new, uniquely named file in `path`'s directory, open for writing, created with
     `perm` (less the umask): 0600 where the caller sets the final mode itself. The name is unique per call: a FIXED name is
     shared by concurrent writers, and one renames the other's half-written file into place."""
-    # `perm` is 0600 when the caller sets the final mode itself (private until chmod'd), and
-    # 0666 when it wants what `write_text` gives a new file: 0666 less the umask. Clamping
-    # it to 0600 here would hand every new file owner-only bits (a regression the mode
-    # tests pin); the umask is the user's own choice of how open a new file may be.
+    # `perm`: 0600 when the caller sets the final mode itself (private until chmod'd), else
+    # 0666 less the umask, what `write_text` gives a new file (clamping would regress the mode tests).
     while True:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
@@ -136,9 +142,8 @@ def atomic_write(
     if want is None and not exclusive:
         with contextlib.suppress(FileNotFoundError):
             want = stat.S_IMODE(path.stat().st_mode)
-    # With no mode to keep or set, 0666 less the umask: what `write_text` gives a new file
-    # (`tempfile.mkstemp` makes 0600, and the rename would hand that to the real file).
-    # With one, 0600 until the data is in, so a private file is never briefly readable.
+    # No mode to keep or set: 0666 less the umask, as `write_text` (`mkstemp` makes 0600 and the
+    # rename would hand that over). With one: 0600 until the data is in.
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -256,8 +261,7 @@ def write_in_place(path: Path | str, text: str, *, fsync: bool = False) -> None:
 
 
 def _write_in_place(path: Path, text: str, *, fsync: bool) -> None:
-    """What `path.write_text(text, "utf-8")` does (truncate, write: same inode, owner,
-    links), plus the flush to disk `fsync` asks for."""
+    """`path.write_text(text, "utf-8")` (same inode, owner, links) plus the `fsync` asked for."""
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
         if fsync:
@@ -441,6 +445,7 @@ def scratch_dir(
     prefix: str | None = None, *, ignore_cleanup_errors: bool = False
 ) -> Iterator[Path]:
     """A temporary directory, removed (with what is in it) when the block ends."""
+    prepare_temp()
     with tempfile.TemporaryDirectory(
         prefix=prefix, ignore_cleanup_errors=ignore_cleanup_errors
     ) as d:
@@ -451,6 +456,7 @@ def scratch_dir(
 def scratch_file() -> Iterator[Any]:
     """An anonymous temporary file open for binary reading and writing, gone when the
     block ends."""
+    prepare_temp()
     with tempfile.TemporaryFile() as fh:
         yield fh
 
@@ -459,6 +465,7 @@ def scratch_file() -> Iterator[Any]:
 def temp_text(text: str, suffix: str = "") -> Iterator[Path]:
     """A temporary file holding ``text``, for a program that wants a path; unlinked when
     the block ends, by an exception too."""
+    prepare_temp()
     with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False) as fh:
         fh.write(text)
         path = Path(fh.name)
@@ -468,15 +475,10 @@ def temp_text(text: str, suffix: str = "") -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
-def temp_root() -> Path:
-    """The system temporary directory, for a fixed-name file shared between processes."""
-    return Path(tempfile.gettempdir())
-
-
 def unused_dir(prefix: str, under: Path | None = None) -> Path:
-    """A path in ``under`` (the system temp directory by default) that is free now: its
-    name was reserved and the directory removed again, for a tool that wants to create
-    it itself (`git worktree add`)."""
+    """A path in ``under`` (default: the process's temp directory) that is free now: its name was
+    reserved and the directory removed again, for a tool that wants to create it itself."""
+    prepare_temp()
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=under))
     path.rmdir()
     return path

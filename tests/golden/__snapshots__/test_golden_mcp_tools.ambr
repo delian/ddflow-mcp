@@ -935,6 +935,10 @@
           "type": "string",
           "description": "The receiving agent (lane) id."
          },
+         "tmp": {
+          "type": "boolean",
+          "description": "Temp folder."
+         },
          "action": {
           "type": "string",
           "enum": [

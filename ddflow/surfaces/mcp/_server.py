@@ -14,6 +14,7 @@ from typing import Any
 
 from ddflow.core import agentname as AN
 
+from ...api import tmp_scope
 from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
@@ -222,11 +223,15 @@ class Server(_Handlers):
         return per_call or self.agent, per_call, args, bad
 
     def _invoke(self, spec, args, agent, per_call, params):
-        with _identity().via_mcp(), self._stamped(agent):
+        with _identity().via_mcp(), self._stamped(agent), self._tmp(agent):
             result = self._invoke_marked(spec, args, agent, per_call, params)
         if spec.get("lifecycle"):
             _lifecycle.arm(self, spec["lifecycle"])
         return result
+
+    def _tmp(self, agent):
+        """The project-local temp folder of this lane for the call (TMP-root)."""
+        return tmp_scope.scope_for(self.repo, agent)
 
     def _stamped(self, agent):
         """Stamping `wave:N` by default (`[waves].auto_stamp`) after a call that wrote."""
