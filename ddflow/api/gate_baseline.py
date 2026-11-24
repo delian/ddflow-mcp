@@ -61,6 +61,7 @@ def apply(  # noqa: PLR0913, PLR0917
         rerun,
         cwd or repo,
         BR._failure_sigs(seen),
+        tested=_tested_sha(gate, ev),
     )
     ev["baseline"] = found
     if not found["red"]:
@@ -81,6 +82,12 @@ def apply(  # noqa: PLR0913, PLR0917
     if why:
         ev["reason"] = reason  # the headline names the base, not the superseded "NOT a pass"
     return "partial", reason
+
+
+def _tested_sha(gate: str, ev: dict[str, Any]) -> str:
+    """The commit a ci run's checks ran in (`ci_run.tested_sha`), "" for any other gate or a run
+    that did not record it: it names the main commit the run merged (B48c70b6773)."""
+    return str((ev.get("ci_run") or {}).get("tested_sha") or "") if gate == "ci" else ""
 
 
 def _split_note(ev: dict[str, Any]) -> str:
