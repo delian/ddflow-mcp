@@ -325,6 +325,18 @@ def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry))}
 
 
+def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
+    """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
+    that points the agent at its private home)``. An agent given its MCP config at launch gets the
+    file and no variable; one with a home config door gets the variable and no file."""
+    mcp_file = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
+    try:
+        agent_home = _home_config(r, h.mcp, home)
+    except HC.HomeConfigError as e:
+        return unavailable(str(e))
+    return str(mcp_file or ""), agent_home
+
+
 def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
     inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
@@ -361,11 +373,10 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:
         return unavailable(str(e))
-    mcp_path = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
-    try:
-        agent_home = _home_config(r, h.mcp, home)
-    except HC.HomeConfigError as e:
-        return unavailable(str(e))
+    door = _mcp_door(r, h, home)
+    if isinstance(door, Result):
+        return door
+    mcp_config, agent_home = door
     text = instructions(r.agent, r.item, r.worktree)
     OC.write_instructions(home, text)
     t = r.template
@@ -384,7 +395,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         model=ep.model,
         effort=getattr(t, "effort", ""),
         max_turns=getattr(t, "max_turns", 0),
-        mcp_config=str(mcp_path or ""),
+        mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
         env=E.launch_env(ep, key),
