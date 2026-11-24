@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/core/schedule_fire.py:FIRES_KEPT" = 'the fold keeps a bounded tail of the fire records of each job (r-bounded-everything); every record stays in the log, and the dedupe reads only keys that can still recur'
