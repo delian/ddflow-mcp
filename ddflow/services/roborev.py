@@ -87,6 +87,20 @@ def _covers(git_ref: str, sha: str) -> bool:
     )
 
 
+_CAUSE_CHARS = 200
+
+
+def _route_cause(rec: dict) -> str:
+    """`` (route kilo/<model>; cause: <the job's own error, one bounded line>)`` for a job that
+    ended without a review, "" when the record names neither (B7b2a87d547): a dead reviewer route
+    is told with the route to repoint and what it answered, not just 'ended failed'."""
+    agent, model = str(rec.get("agent") or ""), str(rec.get("model") or "")
+    route = "/".join(x for x in (agent, model) if x)
+    err = " ".join(str(rec.get("error") or "").split())[:_CAUSE_CHARS]
+    parts = [f"route {route}"] * bool(route) + [f"cause: {err}"] * bool(err)
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
 def _unfinished_note(jobs: list, sha: str) -> str:
     """Why a covering review job is not a review: still queued/running (wait for it), or
     ended failed/canceled (re-run it). '' when no review job covers ``sha``."""
@@ -104,8 +118,8 @@ def _unfinished_note(jobs: list, sha: str) -> str:
     j = max(pool, key=lambda x: _job_id(x) or 0)
     if not live:
         return (
-            f"roborev job {_job_id(j)} for {sha[:10]} ended {j.get('status') or 'unfinished'}, "
-            f"so it holds no review of it: re-run `roborev review {sha[:10]}`; "
+            f"roborev job {_job_id(j)} for {sha[:10]} ended {j.get('status') or 'unfinished'}"
+            f"{_route_cause(j)}, so it holds no review of it: re-run `roborev review {sha[:10]}`; "
             "the reviewer is unchecked"
         )
     return (
@@ -216,7 +230,8 @@ def _ended(rec: dict, job: int, where: str) -> WaitResult | None:
         return None
     return WaitResult(
         note=(
-            f"roborev job {job} ended {status}: it will never carry a review; re-run "
+            f"roborev job {job} ended {status}{_route_cause(rec)}: it will never carry a review; "
+            "re-run "
             f"{_rerun(where)}; the reviewer is unchecked"
         )
     )
