@@ -82,3 +82,21 @@ def _with_run_timeout(cfg, gdef, timeout_s: int | None, item: str, gate: str):
     if _CI_VERB.match(command):
         command = _ci_command_with_timeout(command, timeout_s)
     return replace(gdef, timeout_s=timeout_s, command=command)
+
+
+def _with_full(gdef, item: str, gate: str):
+    """``gdef`` whose `ddflow ci run` command runs the whole suite (`--full`), or the refusal
+    when the gate is no ci run (B8a7795d6f9): `--full` has no meaning for any other command."""
+    command = (gdef.command if gdef is not None else "") or ""
+    if not _CI_VERB.match(command):
+        return O.refused(
+            "gate.run",
+            f"--full is a flag of the ci gate (`ddflow ci run --full`); gate {gate!r} runs "
+            f"{command or 'no command'}, which has no whole-suite switch",
+            id=item,
+            gate=gate,
+            outcome="",
+        )
+    if re.search(r"(?:\s|\\\n)--full(?=\s|$)", command):
+        return gdef
+    return replace(gdef, command=_CI_VERB.sub(r"\1 --full", command, count=1))
