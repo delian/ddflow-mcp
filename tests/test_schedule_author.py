@@ -266,3 +266,113 @@ def test_an_agent_identity_on_the_cli_proposes_and_cannot_enable(proj):
     assert code == 0, (out, err)
     assert json.loads(out)["proposed"] is True and _state(proj).schedules["idea"].enabled is False
     assert run_cli(proj, "--agent", "worker-9", "schedule", "enable", "idea")[0] == 3
+
+
+# -- the one MCP action ----------------------------------------------------------------------------------------------------
+
+
+def _tool(repo: Path, **arguments):
+    """(failed, body, text): `ddflow_task action=schedule`, as an MCP client calls it. A refusal or
+    a failure comes back with its reason as a second text item (and a `refusal` key for exit 3)."""
+    from ddflow.surfaces.mcp import Server
+
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_task", "arguments": {"action": "schedule", **arguments}},
+        }
+    )
+    res = reply["result"]
+    items = [c["text"] for c in res["content"]]
+    body = json.loads(items[0])
+    failed = bool(res.get("isError")) or "refusal" in body or len(items) > 1
+    return failed, body, " ".join(items[1:])
+
+
+def test_the_mcp_action_adds_as_an_agent_so_the_job_is_proposed_disabled(proj):
+    err, body, text = _tool(
+        proj, args=["add", "idea", "cron=0 9 * * mon", "tz=UTC", f"action={json.dumps(NOTE)}"]
+    )
+    assert not err, body
+    assert body["proposed"] is True and body["enabled"] is False and len(body["next_fires"]) == 5
+    assert _state(proj).schedules["idea"].enabled is False
+    err, body, text = _tool(proj, args=["enable", "idea"])
+    assert err, "an agent over MCP cannot enable"
+    assert "a person does" in text
+
+
+def test_the_mcp_action_reads_edits_and_removes_with_options(proj):
+    assert SA.job_add(proj, "j", dict(DAILY)).exit == 0
+    err, body, text = _tool(proj, args=["list"])
+    assert (
+        not err
+        and [r["id"] for r in body["rows"]] == ["j"]
+        or any(r["id"] == "j" for r in body["rows"])
+    )
+    err, body, text = _tool(proj, args=["edit", "j", "title=tightened", "jitter=4"])
+    assert not err and sorted(body["changed"]) == ["jitter", "title"]
+    err, body, text = _tool(proj, args=["disable", "j", "@reason=release week"])
+    assert not err and _state(proj).schedules["j"].enabled is False
+    err, body, text = _tool(proj, args=["remove", "j"])
+    assert err, "a reason is required"
+    err, body, text = _tool(proj, args=["remove", "j", "@reason=done"])
+    assert not err and _state(proj).schedules["j"].removed == "done"
+
+
+def test_the_mcp_action_previews_and_refuses_what_the_grammar_refuses(proj):
+    err, body, text = _tool(
+        proj, args=["preview", "calendar", "monthly 3rd fri 09:00", "@tz=UTC", "@count=3"]
+    )
+    assert not err and len(body["next_fires"]) == 3
+    err, body, text = _tool(proj, args=["preview", "cron", "not a cron"])
+    assert err
+    err, body, text = _tool(proj, args=["fly"])
+    assert err and "unknown schedule verb" in text
+    err, body, text = _tool(proj, args=[])
+    assert err
+
+
+def test_the_mcp_action_is_a_member_of_an_existing_family_not_a_new_top_level_tool(proj):
+    from ddflow.surfaces.tools import families
+
+    assert families.FAMILIES["ddflow_task"].members["schedule"] == "ddflow_schedule"
+    assert "ddflow_schedule" not in families.FAMILY_TOOLS
+    assert "ddflow_schedule" not in families.HOT_SINGLES
+
+
+def test_the_cli_only_exemptions_for_the_schedule_verbs_are_gone():
+    from ddflow.surfaces import exemptions as X
+
+    assert not [p for p in X.EXEMPT_PATHS if p and p[0] in ("schedule", "jobs")]
+    assert not {"schedule", "jobs"} & set(X.EXEMPT_WORDS)
+    assert X.ROUTED_PATHS[("schedule", "add")][0] == "ddflow_schedule"
+    assert X.ROUTED_PATHS[("jobs", "trigger", "evaluate")][0] == "ddflow_schedule"
+
+
+def test_the_flag_list_the_parser_takes_is_the_list_the_tool_exempts():
+    from ddflow.surfaces import mcp
+    from ddflow.surfaces.commands import schedule_args as SX
+    from ddflow.surfaces.declared import schedule as D
+
+    assert SX.FLAGS == D.FLAGS
+    # and the parser really has each of them (a flag the tool exempts that no verb takes is a stale entry)
+    import argparse
+
+    from ddflow.surfaces import cli
+
+    p = cli.build_parser()
+    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+    seen: set[str] = set()
+
+    def walk(parser):
+        seen.update(o for a in parser._actions for o in a.option_strings)
+        for a in parser._actions:
+            if isinstance(a, argparse._SubParsersAction):
+                for child in a.choices.values():
+                    walk(child)
+
+    walk(sub.choices["schedule"])
+    assert set(SX.FLAGS) <= seen, sorted(set(SX.FLAGS) - seen)
+    assert mcp.TOOLS["ddflow_schedule"]
