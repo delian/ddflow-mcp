@@ -434,6 +434,12 @@ def named_launch_root(root: Path, env: Env = ENV) -> bool:
         return False
 
 
+def _under_project_tmp(real: Path) -> bool:
+    """Is ``real`` inside a project temp folder: some ancestor is ``.ddflow/local/tmp``?"""
+    parts = real.parts
+    return any(parts[i : i + 3] == (".ddflow", "local", "tmp") for i in range(len(parts) - 2))
+
+
 def in_checkout_family(start: Path, primary: Path) -> bool:
     """Whether ``start`` lies in the ``primary`` checkout or one of its linked worktrees.
 
@@ -441,10 +447,18 @@ def in_checkout_family(start: Path, primary: Path) -> bool:
     forged empty ``.git``) made inside a lane does not take the caller out of that lane. A
     start with no enclosing tree of the family answers False; a path that cannot be read
     answers True (refuse, never excuse, on a doubt).
+
+    The project's temp folder (``.ddflow/local/tmp``, where each lane's TMPDIR and so every
+    pytest sandbox lives) is scratch space INSIDE the checkout, not a lane of it: standing there
+    is standing outside the family, which is how a test's ``ddflow init`` child runs the tree
+    its launcher named (B585df26eb1). Only that one folder; every other path in the checkout,
+    a forged ``.git`` included, stays in the family.
     """
     try:
         want = primary.resolve()
         here = Path(start).resolve()
+        if _under_project_tmp(here):
+            return False
         for d in (here, *here.parents):
             if d == want or ((d / ".git").exists() and _paths.primary_checkout(d) == want):
                 return True

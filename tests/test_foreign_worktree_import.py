@@ -396,3 +396,62 @@ def test_a_forged_git_directory_inside_a_lane_does_not_leave_the_family(
     monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: False)
     monkeypatch.chdir(nest)
     assert guard_foreign_launch() == FAIL
+
+
+def test_a_sandbox_in_the_projects_temp_folder_is_outside_the_family(checkout, monkeypatch, capsys):
+    """B585df26eb1: the lane temp folder lives at `<primary>/.ddflow/local/tmp/<lane>`, so a
+    pytest sandbox (and the `ddflow init` child it runs) stands INSIDE the primary checkout.
+    That is scratch space, not a lane: the tree a launcher named on PYTHONPATH there is the
+    deliberate code under test (pins regenerate from a linked worktree), not a foreign launch,
+    and must not be refused as one nor reset the shared install."""
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import OK
+
+    primary, tree = checkout
+    box = primary / ".ddflow" / "local" / "tmp" / "lane-x" / "pytest-of-u" / "pytest-0" / "proj"
+    box.mkdir(parents=True)
+    _git(box, "init", "-q", "-b", "main")
+    monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
+    monkeypatch.setenv("PYTHONPATH", str(tree))
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: pytest.fail("reset"))
+    monkeypatch.chdir(box)
+    assert guard_foreign_launch() == OK
+    assert capsys.readouterr().err == ""
+
+
+def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
+    """Only the temp folder is scratch: a directory elsewhere under `.ddflow/local` (or a
+    folder merely NAMED tmp elsewhere in the checkout) is still the checkout's own."""
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import FAIL
+
+    primary, tree = checkout
+    monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
+    monkeypatch.setenv("PYTHONPATH", str(tree))
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: False)
+    for rel in (".ddflow/local/work/x", "tmp/x", ".ddflow/tmp/x", "local/tmp/x"):
+        d = primary / rel
+        d.mkdir(parents=True)
+        monkeypatch.chdir(d)
+        assert guard_foreign_launch() == FAIL, rel
+
+
+def test_the_refusal_says_the_install_was_reset_only_when_it_was(checkout, monkeypatch, capsys):
+    """B585df26eb1: 'the shared editable install was reset' on a call that changed nothing
+    sent lanes hunting a rewrite that never happened. It is said when files were rewritten;
+    otherwise the refusal names what to do instead."""
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import FAIL
+
+    primary, tree = checkout
+    monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.chdir(primary)
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: False)
+    assert guard_foreign_launch() == FAIL
+    quiet = capsys.readouterr().err
+    assert "imported from the linked worktree" in quiet
+    assert "was reset" not in quiet
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: True)
+    assert guard_foreign_launch() == FAIL
+    assert "was reset" in capsys.readouterr().err
