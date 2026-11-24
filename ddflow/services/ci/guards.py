@@ -78,20 +78,23 @@ class Tier:
 
 
 def _seconds(data: dict, path: str) -> float | None:
-    """The file's newest measured total (``None`` when no run measured it)."""
+    """The file's cost: its cheapest recorded run (``None`` when no run measured it). The least of
+    the kept runs, not the newest: a loaded host inflates one run, and the budget is about the
+    tests' own cost."""
     row = (data.get("files") or {}).get(path)
     samples = row.get("s") if isinstance(row, dict) else None
-    return float(samples[-1]) if samples else None
+    return float(min(samples)) if samples else None
 
 
 def _worst_test(data: dict, path: str) -> float | None:
-    """The slowest single test of ``path`` in its newest run (``None`` when none was measured)."""
+    """The slowest single test of ``path``, each by its cheapest recorded run (``None`` when none
+    was measured)."""
     prefix = path.removesuffix(".py").replace("/", ".") + "."
     worst: float | None = None
     for key, row in (data.get("tests") or {}).items():
         samples = row.get("s") if isinstance(row, dict) else None
         if key.startswith(prefix) and samples:
-            worst = max(worst or 0.0, float(samples[-1]))
+            worst = max(worst or 0.0, float(min(samples)))
     return worst
 
 

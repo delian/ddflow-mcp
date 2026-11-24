@@ -132,6 +132,25 @@ def test_declared_guards_using_the_whole_budget_leave_one_message_not_one_per_ca
     assert [p for p, _ in got.left_out] == ["(automatic joiners)"]
 
 
+def test_the_cost_is_the_cheapest_recorded_run_a_loaded_host_does_not_inflate_it(tmp_path):
+    reader = _reader(tmp_path, "test_reader")
+    store = tmp_path / ".ddflow" / "local" / "durations.json"
+    store.parent.mkdir(parents=True)
+    module = reader.removesuffix(".py").replace("/", ".")
+    store.write_text(
+        json.dumps(
+            {
+                "schema": "durations@1",
+                "run": 3,
+                "tests": {f"{module}.test_a": {"s": [0.2, 4.0, 0.3], "at": 3}},
+                "files": {reader: {"s": [0.2, 4.0, 0.3], "at": 3}},
+            }
+        )
+    )
+    got = GD.tier(_cfg(), tmp_path)
+    assert [g.path for g in got.guards] == [reader] and got.serial_s == 0.2
+
+
 def test_a_declared_guard_no_run_measured_is_named_unmeasured_and_listed(tmp_path):
     fresh = _write(tmp_path, "tests/test_fresh.py", "ALWAYS = True\ndef test_a():\n    pass\n")
     got = GD.tier(_cfg(), tmp_path)

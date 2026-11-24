@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .model import RUNNING, State
 from .records import Item
@@ -304,9 +304,14 @@ def _item_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> tuple[li
         em.walk(opts.item, 0, "", lambda i: ix.dependents.get(i, ()), frozenset())
         return em.rows, "down"
     em.walk(opts.item, 0, "", lambda i: ix.live[i].needs, frozenset())
-    if opts.down:  # both: what it waits for, then what waits for it, one shared "seen" set
-        for n in ix.dependents.get(opts.item, ()):
-            em.walk(n, 1, opts.item, lambda i: ix.dependents.get(i, ()), frozenset({opts.item}))
+    if opts.down:  # both: what it waits for, then what waits for it (its own walk, so nothing below
+        # a node reached both ways is hidden; a node already printed above is only marked)
+        seen = {r.id for r in em.rows}
+        down = _Emit(ix, status, opts)
+        down.walk(opts.item, 0, "", lambda i: ix.dependents.get(i, ()), frozenset())
+        em.rows += [
+            replace(r, mark=SEE_ABOVE) if r.id in seen and not r.mark else r for r in down.rows[1:]
+        ]
         return em.rows, "both"
     return em.rows, "up"
 

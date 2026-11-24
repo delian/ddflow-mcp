@@ -242,3 +242,12 @@ def test_up_and_down_together_print_a_node_reached_both_ways_once():
     tree = DT.build(st, {}, DT.Opts(item="A", up=True, down=True))
     assert tree.direction == "both"
     assert [r.id for r in tree.rows if r.mark == ""] == ["A", "B"]
+
+
+def test_up_and_down_together_hide_nothing_below_a_node_on_a_cycle():
+    st = State()
+    _item(st, "R", needs=["X"])
+    _item(st, "X", needs=["R"])
+    _item(st, "Y", needs=["X"])
+    ids = [r.id for r in DT.build(st, {}, DT.Opts(item="R", up=True, down=True)).rows]
+    assert "Y" in ids
