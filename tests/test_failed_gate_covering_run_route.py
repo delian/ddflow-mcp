@@ -30,7 +30,7 @@ def test_a_failed_suite_gate_on_a_merged_item_names_the_covering_run_route(gate)
     said = GA.next_step(_item("failed"), "T1", gate)
     assert "complete_unavailable" in said and "NOT cover" in said, said
     assert "ddflow ci run --ref T1 --full" in said and "canary" in said, said
-    assert f"gate run T1 {gate}" in said, said
+    assert gate == "ci" or f"gate run T1 {gate}" in said, said
 
 
 def test_other_outcomes_and_gates_say_nothing_new():
@@ -42,3 +42,8 @@ def test_a_merged_item_is_not_told_to_re_run_it():
     said = GA.next_step(_item("failed"), "T1", "unit_tests")
     assert "re-run it" not in said, said
     assert "re-run it" in GA.next_step(_item("failed", merged=""), "T1", "unit_tests")
+
+
+def test_a_merged_items_ci_is_settled_by_the_run_itself_not_by_a_gate_run():
+    said = GA.next_step(_item("failed"), "T1", "ci")
+    assert "records the ci gate itself" in said and "settles through" not in said, said

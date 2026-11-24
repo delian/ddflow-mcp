@@ -224,11 +224,14 @@ def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
         "answers unavailable, partial and skipped gates only): "
     )
     if getattr(it, "merged_sha", ""):
+        run = f"`ddflow ci run --ref {item_id} --full` on a clean tree, or the canary worker"
+        if gate == "ci":  # that run records the item's own ci gate directly
+            then = "a passing run records the ci gate itself"
+        else:
+            then = f"then `ddflow gate run {item_id} {gate}` settles through that covering run"
         return (
             head + "the branch is merged, so there is no worktree to re-run in. Get a passing "
-            f"whole-suite run of it first (`ddflow ci run --ref {item_id} --full` on a clean "
-            f"tree, or the canary worker), then `ddflow gate run {item_id} {gate}` settles "
-            "through that covering run; otherwise a person decides."
+            f"whole-suite run of it first ({run}); {then}; otherwise a person decides."
         )
     return head + f"re-run it (`ddflow gate run {item_id} {gate}`) or have a person decide."
 
