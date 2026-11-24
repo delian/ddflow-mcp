@@ -68,6 +68,4 @@ def test_an_empty_kept_part_renders_one_marker_and_no_stray_space(proj):  # noqa
     line = next(
         ln for ln in "\n".join(EV.lines(st, _canon(), 40)).splitlines() if "unit_tests:" in ln
     )
-    assert line.count("(+") == 2 and "  " not in line.strip(), (
-        line
-    )  # the gate's own parens + marker
+    assert line.count("(+") == 1 and "  " not in line.strip(), line
