@@ -23,10 +23,12 @@ from typing import Any
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
+from ..core import schedule_spec as SS
 from ..core.model import SCHEDULE_FIELDS, Schedule, fold
 from ..services import cadence as CAD
 from ..services import jobdue as JD
 from ..services import schedule as SV
+from ..services import schedule_spec as SP
 from ..services import triggers as TR
 from ..services.items import TaskDraft, add_task
 from ._base import _load
@@ -92,6 +94,38 @@ def schedule_due(
     if not due:
         return O.nothing("schedule.due", "no scheduled pass is due", **data)
     return O.ok("schedule.due", **data)
+
+
+def schedule_preview(
+    form: str,
+    text: str,
+    *,
+    tz: str = "",
+    count: int = SP.ECHO_COUNT,
+    on_gap: str = "shift",
+    on_fold: str = "first",
+) -> O.Outcome:
+    """The next fire times of a time spec, local to its zone and in UTC, and the grammar's warnings,
+    writing nothing (a pure read: what a write echoes, available before the write)."""
+    if form not in SS.FORMS:
+        return O.failed(
+            "schedule.preview", f"a time spec is one of {', '.join(SS.FORMS)}, got {form!r}"
+        )
+    try:
+        SS.parse(form, text)
+    except SS.SpecError as exc:
+        return O.failed("schedule.preview", f"{form} {text!r}: {exc}")
+    if tz and SP.zone(tz) is None:
+        return O.failed(
+            "schedule.preview", f"tz {tz!r} is not a time zone this host knows (unavailable)"
+        )
+    job = Schedule(
+        id="preview", triggers=[{"kind": "time", form: text}], tz=tz, on_gap=on_gap, on_fold=on_fold
+    )
+    shown = SP.preview_job(job, CLOCK.wall(), count)
+    if shown.get("problems"):
+        return O.failed("schedule.preview", "; ".join(shown["problems"]), **shown)
+    return O.ok("schedule.preview", form=form, text=text, **shown)
 
 
 def schedule_show(repo: Path, jid: str, *, agent: str = "") -> O.Outcome:
@@ -160,6 +194,7 @@ def schedule_define(repo: Path, jid: str, spec: dict[str, Any], *, agent: str = 
         id=jid,
         replaced=bool(shadowed and shadowed.source == SV.SOURCE_LOG),
         shadows=[shadowed.source] if shadowed and shadowed.source != SV.SOURCE_LOG else [],
+        **SP.preview_job(job, CLOCK.wall()),  # the next fire times in the job zone and UTC
     )
 
 
@@ -185,7 +220,9 @@ def schedule_update(repo: Path, jid: str, fields: dict[str, Any], *, agent: str 
     if refusal is not None:
         return refusal
     log.append("schedule.updated", jid, changed)
-    return O.ok("schedule.updated", id=jid, changed=sorted(changed))
+    return O.ok(
+        "schedule.updated", id=jid, changed=sorted(changed), **SP.preview_job(job, CLOCK.wall())
+    )
 
 
 def schedule_remove(repo: Path, jid: str, *, reason: str, agent: str = "") -> O.Outcome:
@@ -264,7 +301,7 @@ class _Unreadable(Exception):
 
 
 def trigger_evaluate(
-    repo: Path, *, now: str = "", dry_run: bool = False, agent: str = ""
+    repo: Path, *, now: str = "", dry_run: bool = False, quiet_idle: bool = False, agent: str = ""
 ) -> O.Outcome:
     """Evaluate every trigger against the log NOW and act: a met condition files its
     remediation items (`trigger.fired` + `task.added`) or is recorded as suppressed with
@@ -279,7 +316,10 @@ def trigger_evaluate(
     and decided again -- with NOW taken again -- before anything is written. A dry run
     takes no lock: its answer is what a run would decide from the log as it was read, except
     that a fire the item checks refuse (`item_refused`) is only found out when a run applies
-    it."""
+    it.
+
+    ``quiet_idle`` is the lazy tick's: a pass that decided nothing records no `trigger.evaluated`,
+    so evaluating at every brief does not grow the log."""
     log, cfg, _st = _load(repo, agent)
     given = TR.ts(now) if now else None
     if now and given is None:
@@ -308,7 +348,8 @@ def trigger_evaluate(
         else:
             with log.decide_then_append(decide) as decided:
                 at, st, defs, trigs, errors, decisions = decided
-                _apply(log, cfg, st, defs, trigs, decisions, at, errors)
+                if decisions or not quiet_idle:
+                    _apply(log, cfg, st, defs, trigs, decisions, at, errors)
     except _Unreadable as exc:  # raised before anything is written
         return O.failed(
             "trigger.evaluated",

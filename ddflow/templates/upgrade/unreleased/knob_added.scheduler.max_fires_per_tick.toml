@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "scheduler.max_fires_per_tick"
+new = "5"
+why = "How many due jobs one schedule tick may claim and run; the rest stay due for the next tick. (SJ-tick.)"
+impact = "additive"

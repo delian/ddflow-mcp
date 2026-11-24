@@ -2,7 +2,8 @@
 human surface for `api.schedule`; `ddflow jobs` is the same command under its other name.
 
 The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`;
-the authoring verbs and the MCP action come with the job-authoring work.
+the authoring verbs and the MCP action come with the job-authoring work. `schedule tick` is the one
+entry an external timer calls (SJ-tick).
 """
 
 from __future__ import annotations
@@ -12,12 +13,14 @@ import sys
 from typing import Any
 
 from ...api import schedule as A
+from ...api import schedule_tick as ST
 from ...core import clock
+from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
 from ..context import Ctx
 from ..render import emit_json
 
-_PAYLOADS = {"list": "rows", "search": "rows", "show": "", "due": "due"}
+_PAYLOADS = {"list": "rows", "search": "rows", "show": "", "due": "due", "preview": "next_fires"}
 
 
 def add_schedule_parser(sub) -> None:
@@ -44,10 +47,25 @@ def add_schedule_parser(sub) -> None:
         help="also the jobs that are not due, with why (waiting, skipped, disabled, already ran, next due)",
     )
     du.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
+    pv = verbs.add_parser(
+        "preview",
+        help="the next fire times of a time spec in its zone and UTC, with the grammar's warnings; writes nothing",
+    )
+    pv.add_argument("form", choices=SS.FORMS, help="at | in | every | cron | calendar")
+    pv.add_argument("text", help='the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"')
+    pv.add_argument("--tz", default="", help="IANA zone (default: the machine's)")
+    pv.add_argument("--count", type=int, default=5, help="how many fire times (1-50)")
     sh = verbs.add_parser("show", help="one job: definition, source, needs, conflicts, runs")
     sh.add_argument("id")
     se = verbs.add_parser("search", help="jobs matching every word of the query")
     se.add_argument("query")
+    tk = verbs.add_parser(
+        "tick",
+        help="one bounded tick now: claim and run what is due, record skips, evaluate triggers "
+        "(for an external cron or systemd timer; nothing runs between ddflow calls otherwise)",
+    )
+    tk.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
+    tk.add_argument("--dry-run", action="store_true", help="decide and say, write nothing")
     tr = verbs.add_parser("trigger", help="event triggers: list, show, evaluate")
     tr_s = tr.add_subparsers(dest="trigger_cmd")
     tr_s.add_parser("list", help="every trigger in .ddflow/triggers/")
@@ -60,7 +78,7 @@ def add_schedule_parser(sub) -> None:
     tr_ev.add_argument("--dry-run", action="store_true", help="decide, write nothing")
     tr.set_defaults(trigger_cmd="list", now="", dry_run=False)
     # `ddflow schedule` with no verb lists: its options need defaults on the group too.
-    sc.set_defaults(fn=cmd_schedule, tag="", enabled=False, due_all=False, now="")
+    sc.set_defaults(fn=cmd_schedule, tag="", enabled=False, due_all=False, now="", tz="", count=5)
 
 
 def _cadence(c: dict[str, Any]) -> str:
@@ -158,6 +176,12 @@ def _due_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _preview_lines(data: dict[str, Any]) -> list[str]:
+    lines = [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
+    lines += [f"warning: {w}" for w in data.get("warnings", [])]
+    return lines or ["no fire time ahead"]
+
+
 def cmd_trigger(a, c: Ctx) -> int:
     verb = a.trigger_cmd or "list"
     if verb == "show":
@@ -194,12 +218,16 @@ def _outcome(verb: str, a, c: Ctx):
         return A.schedule_search(c.repo, a.query)
     if verb == "due":
         return _due(a, c)
+    if verb == "preview":
+        return A.schedule_preview(a.form, a.text, tz=a.tz, count=a.count)
     return A.schedule_list(c.repo, tag=a.tag, enabled_only=a.enabled)
 
 
 def _print(verb: str, out) -> None:
     if verb == "show":
         print(_show(out.data))
+    elif verb == "preview":
+        print("\n".join(_preview_lines(out.data)))
     elif verb == "due" and (out.data.get("due") or out.data.get("jobs")):
         print("\n".join(_due_lines(out.data)))
     elif out.data.get("rows"):
@@ -208,8 +236,34 @@ def _print(verb: str, out) -> None:
         print(out.reason)
 
 
+def _tick_lines(data: dict[str, Any]) -> list[str]:
+    lines = [
+        f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in data.get("rows", [])
+    ]
+    lines += [f"{name}: {note}" for name, note in data.get("stages", {}).items() if note]
+    if data.get("stopped"):
+        lines.append(f"stopped: {data['stopped']}")
+    lines += [f"problem: {n}" for n in data.get("notes", [])]
+    return lines
+
+
+def cmd_tick(a, c: Ctx) -> int:
+    at = clock.epoch(a.now, default=float("nan")) if a.now else None
+    if at is not None and math.isnan(at):
+        print(f"--now {a.now!r} is not an ISO timestamp", file=sys.stderr)
+        return FAIL
+    out = ST.schedule_tick(c.repo, now=at, dry_run=a.dry_run, via="cli", agent=c.requested_agent)
+    if c.json:
+        emit_json(out.body(""))
+        return out.exit
+    print("\n".join(_tick_lines(out.data)) or out.reason)
+    return out.exit
+
+
 def cmd_schedule(a, c: Ctx) -> int:
     verb = a.schedule_cmd or "list"
+    if verb == "tick":
+        return cmd_tick(a, c)
     if verb == "trigger":
         return cmd_trigger(a, c)
     out = _outcome(verb, a, c)

@@ -97,3 +97,5 @@ note = "unknown"
 note = "unknown; see copilot for the Copilot extension"
 [harness.vibe]
 note = "unknown"
+[harness.hermes]
+note = "unknown"

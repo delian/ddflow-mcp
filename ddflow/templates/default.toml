@@ -935,6 +935,14 @@ dx_id_prefix = "DX-"
 resources = []
 repos = []
 
+[scheduler]
+tick = "lazy"
+tick_budget_s = 10
+tick_min_interval_s = 30
+max_fires_per_tick = 5
+claim_ttl_s = 3600
+clock_skew_s = 300
+
 [self_assessment]
 auto_file = true
 

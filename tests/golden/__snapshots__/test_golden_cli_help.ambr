@@ -29,7 +29,8 @@
     -h, --help            show this help message and exit
     --agents AGENTS       comma-separated: claude,gemini,codex,copilot,vscode,kilo,cursor,kimi,openc
                           ode,qwen,antigravity,devin,qodo,tabnine,aider,cline,windsurf,replit,openha
-                          nds,goose,cody,dsh,grok,vibe (suspended, skipped: glm) (default: all)
+                          nds,goose,cody,dsh,grok,vibe,hermes (suspended, skipped: glm) (default:
+                          all)
     --docs DOCS           where to write the drivers
     --launch {auto,uvx,docker,python}
                           how agents spawn the MCP server: 'auto' prefers uvx for an install from a
@@ -3425,6 +3426,22 @@
   
   '''
 # ---
+# name: test_help[ddflow schedule preview]
+  '''
+  usage: ddflow schedule preview [-h] [--tz TZ] [--count COUNT] {at,in,every,cron,calendar} text
+  
+  positional arguments:
+    {at,in,every,cron,calendar}
+                          at | in | every | cron | calendar
+    text                  the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"
+  
+  options:
+    -h, --help            show this help message and exit
+    --tz TZ               IANA zone (default: the machine's)
+    --count COUNT         how many fire times (1-50)
+  
+  '''
+# ---
 # name: test_help[ddflow schedule search]
   '''
   usage: ddflow schedule search [-h] query
@@ -3446,6 +3463,17 @@
   
   options:
     -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule tick]
+  '''
+  usage: ddflow schedule tick [-h] [--now NOW] [--dry-run]
+  
+  options:
+    -h, --help  show this help message and exit
+    --now NOW   ISO timestamp to judge at (default: now)
+    --dry-run   decide and say, write nothing
   
   '''
 # ---
@@ -3498,15 +3526,20 @@
 # ---
 # name: test_help[ddflow schedule]
   '''
-  usage: ddflow schedule [-h] {list,due,show,search,trigger} ...
+  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,trigger} ...
   
   positional arguments:
-    {list,due,show,search,trigger}
+    {list,due,preview,show,search,tick,trigger}
       list                every job, merged from the log, files and [cadence]
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
+      preview             the next fire times of a time spec in its zone and UTC, with the grammar's
+                          warnings; writes nothing
       show                one job: definition, source, needs, conflicts, runs
       search              jobs matching every word of the query
+      tick                one bounded tick now: claim and run what is due, record skips, evaluate
+                          triggers (for an external cron or systemd timer; nothing runs between
+                          ddflow calls otherwise)
       trigger             event triggers: list, show, evaluate
   
   options:
@@ -4818,8 +4851,10 @@
     'ddflow schedule',
     'ddflow schedule due',
     'ddflow schedule list',
+    'ddflow schedule preview',
     'ddflow schedule search',
     'ddflow schedule show',
+    'ddflow schedule tick',
     'ddflow schedule trigger',
     'ddflow schedule trigger evaluate',
     'ddflow schedule trigger list',

@@ -76,6 +76,9 @@ class State:
     #: item id -> the fire that filed it: {"trigger", "key", "hop"}. How a trigger knows
     #: its own output (never a source) and how deep a remediation chain has gone.
     trigger_items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: job id -> its last `schedule_fire.FIRES_KEPT` fires (`schedule.fire.claimed` / `.finished`):
+    #: {"key", "state", "scheduled", "claimed_now", "ttl_s", "finished_now", "reason", "claims", ...}.
+    schedule_fires: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: `trigger.evaluated`: the last TRIGGER_RUNS_KEPT evaluator runs, oldest first.
     trigger_runs: list[dict[str, Any]] = field(default_factory=list)
     #: `repo:ID` -> what `ddflow external sync` last OBSERVED of an item in a sibling

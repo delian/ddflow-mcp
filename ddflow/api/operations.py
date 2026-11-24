@@ -48,6 +48,7 @@ from ..services.schedule import calendar as schedule_calendar
 from ._base import _load
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
+from .schedule_run import record_run
 
 
 def cleanup(repo: Path, *, apply: bool = False, agent: str = "") -> O.Outcome:
@@ -109,6 +110,9 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
             | {"lessons_compression"}
         )
         if ran not in known:
+            defined = record_run(repo, ran, note=note, agent=agent)  # a job someone defined
+            if defined is not None:
+                return defined
             return O.failed(
                 "cadence",
                 f"unknown cadence name {ran!r}: not a configured pass. Known: "
