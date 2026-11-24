@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "recorded": false,
+    "synthetic": true,
+    "source": "docs: https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks (shell hooks, stdin fields)",
+    "version": "unversioned",
+    "date": "2026-11-24",
+    "note": "written from the documented stdin keys, not recorded from a run (Hermes is not installed); the values are made up"
+  },
+  "stdin": {
+    "hook_event_name": "pre_tool_call",
+    "tool_name": "terminal",
+    "tool_input": {
+      "command": "echo PONG"
+    },
+    "session_id": "s-1",
+    "cwd": "/w",
+    "profile": "default",
+    "extra": {
+      "task_id": "t-1",
+      "tool_call_id": "c-1"
+    }
+  },
+  "expect": {
+    "session_id": "s-1",
+    "cwd": "/w",
+    "tool": "terminal"
+  }
+}
