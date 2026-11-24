@@ -8,7 +8,7 @@ r-hexagonal-clean-architecture: nothing in `core` reads the wall clock.
 What it decides, per job, is one `Verdict`:
 
 * **kinds** -- `cadence` holds exactly one `{kind: value}`. A kind is a function
-  `(value, job, facts) -> Reading` in the registry (`register_kind`): `every_days`, `every_tasks`
+  `(value, job, facts) -> Reading` in the registry (`KINDS`): `every_days`, `every_tasks`
   and `every_phases` are built in and read exactly as `ddflow cadence` always read them; the closed
   time grammar of SJ-time-spec (one-shot, in N minutes, cron5, every N units from an anchor, a zone)
   registers more kinds into the SAME seam, and everything below then applies to them unchanged.
@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..adapters.digest import content_digest
+from ..adapters.registry import Registry
 from . import clock
 
 DAY_S = clock.AGE_UNITS["days"][0]
@@ -108,19 +109,8 @@ class Reading:
 
 
 Kind = Callable[[Any, JobSpec, Facts], Reading]
-_KINDS: dict[str, Kind] = {}
-
-
-def register_kind(name: str, read: Kind) -> Kind:
-    """Add a cadence kind. Refused (ValueError) for a name already registered."""
-    if name in _KINDS:
-        raise ValueError(f"a cadence kind named {name!r} is already registered")
-    _KINDS[name] = read
-    return read
-
-
-def kinds() -> tuple[str, ...]:
-    return tuple(_KINDS)
+#: The cadence kinds, in registration order. SJ-time-spec adds its kinds with `KINDS.register(fn, name)`.
+KINDS: Registry[Kind] = Registry("cadence kind", order="registered")
 
 
 @dataclass(frozen=True)
@@ -236,9 +226,9 @@ def _counted(unit: str) -> Kind:
     return read
 
 
-register_kind("every_days", _every_days)
-register_kind("every_tasks", _counted("tasks"))
-register_kind("every_phases", _counted("phases"))
+KINDS.register(_every_days, "every_days")
+KINDS.register(_counted("tasks"), "every_tasks")
+KINDS.register(_counted("phases"), "every_phases")
 
 
 # -- the evaluation ------------------------------------------------------------------------
@@ -287,10 +277,10 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
     if job.max_runs and len(f.runs.get(job.id, ())) >= job.max_runs:
         return _verdict(job, "expired", f"already ran its {job.max_runs} run(s)")
     kind, value = next(iter(job.cadence.items()), ("", None))
-    read = _KINDS.get(kind)
+    read = KINDS.get(kind)
     if read is None:
         return _verdict(
-            job, "unknown-kind", f"no cadence kind {kind!r} (known: {', '.join(_KINDS)})"
+            job, "unknown-kind", f"no cadence kind {kind!r} (known: {', '.join(KINDS)})"
         )
     r = read(value, job, f)
     return _occurrence(job, r, f) if r.due else _not_due(job, r)

@@ -201,7 +201,7 @@ def test_a_registered_kind_plugs_into_the_same_evaluator():
             return JD.Reading(due=False, next_at=when, every=0, unit="instant")
         return JD.Reading(due=True, scheduled=when, ordinal=1, every=0, unit="instant")
 
-    JD.register_kind("at", at)
+    JD.KINDS.register(at, "at")
     try:
         one = job("once", cadence={"at": clock.iso_at(T0)}, missed="once")
         assert not JD.evaluate(one, facts(T0 - 1)).due
@@ -210,9 +210,9 @@ def test_a_registered_kind_plugs_into_the_same_evaluator():
         done = facts(T0 + 5, {"once": [ran(T0 + 1, key=v.run_key)]})
         assert JD.evaluate(one, done).state == "already-ran"
         with pytest.raises(ValueError):
-            JD.register_kind("at", at)
+            JD.KINDS.register(at, "at")
     finally:
-        JD._KINDS.pop("at", None)
+        JD.KINDS.unregister("at")
 
 
 def test_an_unknown_kind_is_reported_not_raised():
