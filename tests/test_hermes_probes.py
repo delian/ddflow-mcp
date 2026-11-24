@@ -24,7 +24,9 @@ def test_the_container_command_mounts_only_the_probe_directory(tmp_path):
     argv = R.container_argv("ddflow-hermes-probe-x", tmp_path, image="ubuntu:22.04")
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
     assert mounts == [f"{tmp_path}:/probe"]
-    joined = " ".join(argv).replace(str(tmp_path), "<probe-dir>")  # its own path may sit under /home
+    joined = " ".join(argv).replace(
+        str(tmp_path), "<probe-dir>"
+    )  # its own path may sit under /home
     for forbidden in (
         "/home",
         "SSH_AUTH_SOCK",
