@@ -433,3 +433,6 @@
 {"agent":"dx-1","data":{"at":1795522388.6151843,"holder":"dx-1"},"id":"ea622057c12ea72463c0ab381","kind":"lease.renewed","lamport":227812,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:13:08.930566Z"}
 {"agent":"dx-1","data":{"at":1795523300.3512113,"holder":"dx-1"},"id":"e6c6b16c4d7561c0149adffed","kind":"lease.renewed","lamport":227865,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:28:20.509225Z"}
 {"agent":"dx-1","data":{"at":1795523584.0476947,"holder":"dx-1"},"id":"e6789c2e35e616577025d9098","kind":"lease.renewed","lamport":227883,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:33:04.500442Z"}
+{"agent":"dx-1","data":{"at":1795524205.8170176,"holder":"dx-1"},"id":"ef2dd6d986e68df9dd9618eca","kind":"lease.renewed","lamport":227958,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:43:26.051207Z"}
+{"agent":"dx-1","data":{"at":1795524704.1795647,"holder":"dx-1"},"id":"eda67a7084039f052465afeb1","kind":"lease.renewed","lamport":227992,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:51:44.732068Z"}
+{"agent":"dx-1","data":{"at":1795525111.7484741,"holder":"dx-1"},"id":"eeda3862575ea5935b10b832f","kind":"lease.renewed","lamport":228010,"schema":1,"subject":"TMP-pytest-retention","ts":"2026-11-24T12:58:32.034669Z"}
