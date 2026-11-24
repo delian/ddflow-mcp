@@ -24,11 +24,7 @@ from . import tempscope as _ts
 from .ports import port
 from .tempscope import prepare_temp, scope_originals, system_temp_root, temp_root, temp_scope  # noqa: F401
 
-_ts.bind(
-    lambda: tempfile.tempdir,
-    lambda v: setattr(tempfile, "tempdir", v),
-    lambda: tempfile.gettempdir(),
-)
+_ts.bind(tempfile)
 
 
 class TemporaryDirectory(tempfile.TemporaryDirectory):  # type: ignore[type-arg]

@@ -474,3 +474,6 @@
 {"agent":"gm-1","data":{"gate":"unit_tests"},"id":"e3609999e31ada9a51cda7e7e","kind":"gate.started","lamport":226437,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:09:43.213994Z"}
 {"agent":"gm-1","data":{"at":1795505087.4605303,"holder":"gm-1"},"id":"e4844283ffe6ed9e10396b20b","kind":"lease.renewed","lamport":226480,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:24:47.610649Z"}
 {"agent":"gm-1","data":{"at":1795505507.042481,"holder":"gm-1"},"id":"ee47e67b39a2ded8317949904","kind":"lease.renewed","lamport":226503,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:31:47.236989Z"}
+{"agent":"gm-1","data":{"at":1795505997.8253164,"holder":"gm-1"},"id":"e7b78f9c7655eea4dd93dbd79","kind":"lease.renewed","lamport":226538,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:39:58.241154Z"}
+{"agent":"gm-1","data":{"at":1795506735.2846684,"holder":"gm-1"},"id":"e214d49e892b0c1c5b611499d","kind":"lease.renewed","lamport":226596,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:52:15.504199Z"}
+{"agent":"gm-1","data":{"at":1795506902.3069131,"holder":"gm-1"},"id":"e6b5d31526cd283660c956a14","kind":"lease.renewed","lamport":226609,"schema":1,"subject":"GM-guard-tier","ts":"2026-11-24T07:55:03.690791Z"}
