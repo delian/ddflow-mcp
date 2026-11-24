@@ -74,6 +74,10 @@ that `--max-turns` bounds a run, the `mcp_<server>_<tool>` prefix, which instruc
 real `ddflow mcp` launch. One cheap call through a key NAME (never the value in a log) or a local
 OpenAI-compatible endpoint (`--provider custom --base-url`, no key) covers them; the operator decides.
 
+## HR-streams (2026-11-24)
+
+`ddflow/templates/streams.d/hermes.toml` ships the verified init/result shapes (`started`, `error`, `settled`); tool-call and usage events stay unverified and unmapped until a model-call probe records them.
+
 ## What this unblocks
 
 - HR-streams needs HR-descriptor (done) and HR-probes: the blocker is gone; its stream rules can use the

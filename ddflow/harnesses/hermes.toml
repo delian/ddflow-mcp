@@ -349,6 +349,7 @@ unverified = [
   "headless working directory: the global --in <dir> is documented, whether chat --oneshot and -z honour it is not; whether a one-shot run auto-starts the per-profile gateway (P1, P2)",
   "the reasoning-effort flag for chat (documented for cron jobs only), --run-budget and --accept-hooks (not on the cli-commands page), the stdin form of --query-file",
   "stream-json event schema and ordering, token and cost parity with --usage-file (P4, P7)",
+  "stream tool-call, usage and final-message events of a SUCCESSFUL turn (2026-11-24, v0.23.3: only the failure-path init and result lines are probed); the packaged rules ddflow/templates/streams.d/hermes.toml map started, error and settled only and invent no tool or usage rule",
   "autonomy beyond the default profile (--yolo is unsafe: the operator decides), limit-detection strings",
   "lane-state isolation: whether memory, skill and curator writes can be switched off for a worker (P5); -p <profile> / HERMES_HOME per lane",
   "plugin (Python plugins exist; ddflow ships none), commands, worktrees (--worktree exists, local backend only), subagent definition files (delegate_task is a tool)",
