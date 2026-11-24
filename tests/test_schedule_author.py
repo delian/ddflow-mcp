@@ -306,18 +306,14 @@ def test_the_mcp_action_adds_as_an_agent_so_the_job_is_proposed_disabled(proj):
 def test_the_mcp_action_reads_edits_and_removes_with_options(proj):
     assert SA.job_add(proj, "j", dict(DAILY)).exit == 0
     err, body, text = _tool(proj, args=["list"])
-    assert (
-        not err
-        and [r["id"] for r in body["rows"]] == ["j"]
-        or any(r["id"] == "j" for r in body["rows"])
-    )
+    assert not err and [r["id"] for r in body["rows"]] == ["j"]
     err, body, text = _tool(proj, args=["edit", "j", "title=tightened", "jitter=4"])
     assert not err and sorted(body["changed"]) == ["jitter", "title"]
     err, body, text = _tool(proj, args=["disable", "j", "@reason=release week"])
     assert not err and _state(proj).schedules["j"].enabled is False
     err, body, text = _tool(proj, args=["remove", "j"])
     assert err, "a reason is required"
-    err, body, text = _tool(proj, args=["remove", "j", "@reason=done"])
+    err, body, _text = _tool(proj, args=["remove", "j", "@reason=done"])
     assert not err and _state(proj).schedules["j"].removed == "done"
 
 
