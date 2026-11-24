@@ -185,7 +185,7 @@ def _cadence(c: dict[str, Any]) -> str:
 
 
 def _minute(iso: str) -> str:
-    return iso[:16].replace("T", " ") if iso else "-"
+    return clock.fmt_minute(iso) if iso else "-"
 
 
 def _tail(o: dict[str, Any]) -> str:
