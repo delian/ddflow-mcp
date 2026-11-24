@@ -32,7 +32,7 @@ def stage_env(cfg: Config) -> dict[str, str]:
     a whole-suite ci gate -- and the run has consumed it. Handed on, it changed the project's
     own tests that assert the defaults (41 spurious failures, Bdee1274a70). `[ci].keep_env`
     keeps the ones a project's tests want to see; a name no knob reads is the project's own."""
-    keep = set(cfg.ci.keep_env)
+    keep = set(getattr(cfg.ci, "keep_env", ()))  # a bare test double has no such field
     own = own_setting_names()
     return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
 
