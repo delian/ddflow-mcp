@@ -71,7 +71,8 @@ def test_definition_time_refusals_name_the_position_the_path_and_the_nearest():
     assert "column 7" in line and "main_red" in line
     (line,) = G.check({"all": [{"fact": "nope", "op": "==", "value": 1}]})
     assert "when.all[0].fact" in line
-    assert G.check(42)
+    (bad_type,) = G.check(42)
+    assert "text or a table" in bad_type
     with pytest.raises(WhenError):
         G.compile_when({"expr": 3})
 
