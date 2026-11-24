@@ -30,7 +30,7 @@ COMMANDS: tuple[Command, ...] = (
         family="ddflow_task",
         action="schedule",
         help_group="Shaping the work",
-        description="Scheduled jobs: args = VERB, words, field=value, @opt=value (ddflow_help schedule)",
+        description="Scheduled jobs. args: VERB words field=value @opt=value (ddflow_help schedule)",
         flag_exempt=dict.fromkeys(
             FLAGS,
             "the tool takes it in `args`: a field=value item (`cron=30 4 * * mon`, `title=...`) or an @option=value item (`@reason=...`, `@dry_run=true`)",
@@ -43,7 +43,7 @@ COMMANDS: tuple[Command, ...] = (
                 "args",
                 type="array",
                 repeat=True,
-                help="",
+                help="VERB words field=value",
                 mcp_only=True,
             ),
         ),

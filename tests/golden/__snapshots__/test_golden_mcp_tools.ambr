@@ -1214,7 +1214,7 @@
          },
          "args": {
           "type": "array",
-          "description": "",
+          "description": "VERB words field=value",
           "items": {
            "type": "string"
           }

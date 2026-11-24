@@ -702,7 +702,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=fb64872960ff -->
+<!-- ddflow:begin README/tools sha=4cccb15d41fb -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -774,7 +774,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Shaping the work | `ddflow_update` | core | Change a record's fields; id may be kind:id. |
 | Shaping the work | `ddflow_batch` | all | Apply many field edits in ONE locked transaction: a JSON array of {id, needs, add_needs, remove_needs, tags… |
 | Shaping the work | `ddflow_rename` | all | Re-file the unclaimed task `old` as `new` (under `parent` when given): title, body, globs, resources, tags… |
-| Shaping the work | `ddflow_schedule` | all | Scheduled jobs: args = VERB, words, field=value, @opt=value (ddflow_help schedule) |
+| Shaping the work | `ddflow_schedule` | all | Scheduled jobs. |
 | Doing the work | `ddflow_abandon` | standard | Stop work on an item without completing it, with a reason. |
 | Doing the work | `ddflow_block` | standard | Mark an item blocked on something outside the queue — a decision, an upstream outage, an operator question. |
 | Doing the work | `ddflow_claim` | core | Lease an item and create its isolated git worktree. |
