@@ -8,6 +8,7 @@ fall-back repeat fires once; plus properties over generated specs and instants."
 
 from __future__ import annotations
 
+import itertools
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -132,7 +133,7 @@ def test_in_counts_from_creation_and_without_one_it_says_so():
 def test_every_minutes_and_hours_are_elapsed_and_ignore_the_zone():
     base = at(2026, 3, 28, 0, 0)  # the night before a DST change in Sofia
     got = seq("every", "6h from 2026-03-28T00:00:00Z", base - 1, 6, tz=None)
-    assert [b - a for a, b in zip(got, got[1:], strict=False)] == [6 * 3600] * 5
+    assert [b - a for a, b in itertools.pairwise(got)] == [6 * 3600] * 5
     assert got[0] == base
     s = SS.parse("every", "15m from 2026-01-01T00:00:00Z")
     assert SS.next_after(s, at(2026, 1, 1, 0, 14), zone=None) == at(2026, 1, 1, 0, 15)
@@ -369,7 +370,7 @@ def test_next_and_previous_agree_and_never_repeat(spec, zone, x, gap, fold):
 @given(st.sampled_from(ZONES), INSTANTS)
 def test_a_daily_wall_time_drifts_by_at_most_the_dst_step(zone, x):
     got = SS.preview(SS.parse("cron", "0 9 * * *"), 5, after=float(x), zone=zone)
-    gaps = [b - a for a, b in zip(got, got[1:], strict=False)]
+    gaps = [b - a for a, b in itertools.pairwise(got)]
     assert all(
         timedelta(hours=23).total_seconds() <= g <= timedelta(hours=25).total_seconds()
         for g in gaps

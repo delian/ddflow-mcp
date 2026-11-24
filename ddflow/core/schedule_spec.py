@@ -260,57 +260,68 @@ def _dow_list(text: str) -> frozenset[int]:
     return frozenset(out)
 
 
+def _time_of_day(rest: list[str]) -> tuple[int, int]:
+    """Take a trailing ``[at] HH:MM`` off ``rest`` (no time of day is midnight)."""
+    if rest and _HM.fullmatch(rest[-1]):
+        when = _hm(rest.pop())
+        if rest and rest[-1] == "at":
+            rest.pop()
+        return when
+    if len(rest) == NTH_WORDS and rest[0] == "at":
+        when = _hm(rest[1])
+        rest.clear()
+        return when
+    return (0, 0)
+
+
+def _monthly(text: str, zone: str, rest: list[str], when: tuple[int, int]) -> Spec | None:
+    if len(rest) == 1 and (rest[0].isdigit() or rest[0] == "last"):
+        day = -1 if rest[0] == "last" else int(rest[0])
+        if day != -1 and not 1 <= day <= MAX_DOM:
+            raise SpecError(f"monthly day {rest[0]!r} must be 1-{MAX_DOM} or last")
+        return Spec("calendar", text, zone, days=DayRule(dom=frozenset({day})), times=(when,))
+    if len(rest) == NTH_WORDS and rest[0] in _NTH:
+        wd = _dow_list(rest[1])
+        if len(wd) != 1:
+            raise SpecError("monthly <nth> takes ONE weekday")
+        rule = DayRule(nth=((_NTH[rest[0]], next(iter(wd))),))
+        return Spec("calendar", text, zone, days=rule, times=(when,))
+    return None
+
+
+def _yearly(text: str, zone: str, rest: list[str], when: tuple[int, int]) -> Spec | None:
+    if len(rest) != 1 or not re.fullmatch(r"\d\d-\d\d", rest[0]):
+        return None
+    month, day = int(rest[0][:2]), int(rest[0][3:])
+    try:
+        date(2024, month, day)  # a leap year: 02-29 is a real yearly date (it skips common years)
+    except ValueError:
+        raise SpecError(f"yearly {rest[0]!r} is not a MM-DD date") from None
+    rule = DayRule(months=frozenset({month}), dom=frozenset({day}))
+    return Spec("calendar", text, zone, days=rule, times=(when,))
+
+
 def _parse_calendar(text: str, zone: str) -> Spec:
     words = text.lower().split()
     if not words:
         raise SpecError("calendar needs daily, weekly, monthly or yearly")
     atom, rest = words[0], words[1:]
-    when = (0, 0)
-    if rest and _HM.fullmatch(rest[-1]):
-        when = _hm(rest.pop())
-        if rest and rest[-1] == "at":
-            rest.pop()
-    elif rest and rest[0] == "at" and len(rest) == NTH_WORDS:
-        when, rest = _hm(rest[1]), []
+    when = _time_of_day(rest)
+    spec: Spec | None = None
     if atom == "daily" and not rest:
-        return Spec("calendar", text, zone, days=DayRule(), times=(when,))
-    if atom == "weekly" and len(rest) == 1:
-        return Spec("calendar", text, zone, days=DayRule(dow=_dow_list(rest[0])), times=(when,))
-    if atom == "monthly" and len(rest) == 1 and (rest[0].isdigit() or rest[0] == "last"):
-        day = -1 if rest[0] == "last" else int(rest[0])
-        if day != -1 and not 1 <= day <= MAX_DOM:
-            raise SpecError(f"monthly day {rest[0]!r} must be 1-31 or last")
-        return Spec("calendar", text, zone, days=DayRule(dom=frozenset({day})), times=(when,))
-    if atom == "monthly" and len(rest) == NTH_WORDS and rest[0] in _NTH:
-        wd = _dow_list(rest[1])
-        if len(wd) != 1:
-            raise SpecError("monthly <nth> takes ONE weekday")
-        return Spec(
-            "calendar",
-            text,
-            zone,
-            days=DayRule(nth=((_NTH[rest[0]], next(iter(wd))),)),
-            times=(when,),
+        spec = Spec("calendar", text, zone, days=DayRule(), times=(when,))
+    elif atom == "weekly" and len(rest) == 1:
+        spec = Spec("calendar", text, zone, days=DayRule(dow=_dow_list(rest[0])), times=(when,))
+    elif atom == "monthly":
+        spec = _monthly(text, zone, rest, when)
+    elif atom == "yearly":
+        spec = _yearly(text, zone, rest, when)
+    if spec is None:
+        raise SpecError(
+            f"calendar {text!r}: use daily HH:MM, weekly mon,thu HH:MM, monthly 1|last HH:MM, "
+            "monthly 3rd fri HH:MM or yearly 01-01 [HH:MM]"
         )
-    if atom == "yearly" and len(rest) == 1 and re.fullmatch(r"\d\d-\d\d", rest[0]):
-        month, day = int(rest[0][:2]), int(rest[0][3:])
-        try:
-            date(
-                2024, month, day
-            )  # a leap year: 02-29 is a real yearly date (it skips common years)
-        except ValueError:
-            raise SpecError(f"yearly {rest[0]!r} is not a MM-DD date") from None
-        return Spec(
-            "calendar",
-            text,
-            zone,
-            days=DayRule(months=frozenset({month}), dom=frozenset({day})),
-            times=(when,),
-        )
-    raise SpecError(
-        f"calendar {text!r}: use daily HH:MM, weekly mon,thu HH:MM, monthly 1|last HH:MM, "
-        "monthly 3rd fri HH:MM or yearly 01-01 [HH:MM]"
-    )
+    return spec
 
 
 def _parse_every(text: str, zone: str) -> Spec:
