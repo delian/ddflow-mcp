@@ -94,6 +94,10 @@ def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> 
     env["GIT_CONFIG_GLOBAL"] = str(home / "gitconfig")
     env["GIT_CONFIG_SYSTEM"] = os.devnull
     env["GIT_CONFIG_NOSYSTEM"] = "1"
+    # no test starts a real roborev daemon: the stub answers, nothing real starts (B3476f0e0df)
+    import _roborev_stub as stub
+
+    stub.first_on_path(env, stub.install(home))
     return home
 
 
@@ -186,6 +190,44 @@ def terminate_suite_daemons(home: Path, grace_s: float = 2.0) -> int:
         except (ProcessLookupError, PermissionError, OverflowError):
             pass
     return signaled
+
+
+def roborev_processes() -> list[int]:
+    """Pids of the live processes whose command is roborev (argv[0] says so): what a test run
+    must not add to."""
+    out = []
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            argv0 = (p / "cmdline").read_bytes().split(b"\0")[0]
+        except OSError:
+            continue
+        if b"roborev" in argv0:
+            out.append(int(p.name))
+    return sorted(out)
+
+
+def leaked_roborev(home: Path) -> list[int]:
+    """Pids of the live roborev daemons that carry ``home`` as their ``HOME``: ones this suite
+    started (a daemon inherits the scratch HOME), which nothing may leave behind."""
+    want = f"HOME={home}".encode()
+    found = []
+    for pid in roborev_processes():
+        try:
+            env = (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if want in env and _is_roborev_daemon(pid):
+            found.append(pid)
+    return found
+
+
+def leak_verdict(home: Path, exitstatus: int) -> tuple[int, str]:
+    """``(exit status, message)`` of a finished run: a roborev process of this suite still alive
+    makes the run fail (status 1) and names the pids; otherwise the status is unchanged."""
+    pids = leaked_roborev(home)
+    if pids:
+        return 1, "a roborev process of the suite is still alive: pids " + ", ".join(map(str, pids))
+    return int(exitstatus), ""
 
 
 def _teardown(home: Path) -> None:
