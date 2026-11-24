@@ -16,12 +16,25 @@ from .. import durations as DU
 from .. import workers as WK
 from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
-from ..gateenv import child_env
+from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
 
 TESTS_FAILED = 1  #: pytest's exit when its tests ran to the end and some failed
+
+
+def stage_env(cfg: Config) -> dict[str, str]:
+    """The environment of a ci stage (the hooks, the selected and the always tests): the gate's
+    child environment without the variables a declared knob reads (`DDFLOW_<SECTION>_<KNOB>`).
+
+    Such a variable is a setting of THIS run -- `DDFLOW_CI_TESTS_SCOPE=full` is the only way to
+    a whole-suite ci gate -- and the run has consumed it. Handed on, it changed the project's
+    own tests that assert the defaults (41 spurious failures, Bdee1274a70). `[ci].keep_env`
+    keeps the ones a project's tests want to see; a name no knob reads is the project's own."""
+    keep = set(getattr(cfg.ci, "keep_env", ()))  # a bare test double has no such field
+    own = own_setting_names()
+    return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
 
 
 def _killed(p) -> bool:
@@ -164,7 +177,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         Declared(cmd, "[ci].command"),
         cwd=tree,
         env={
-            **child_env(cfg, ci=True),
+            **stage_env(cfg),
             **(env_extra or {}),
             **({"SKIP": scope.skip} if selected else {}),
             **DU.stage_env(),
@@ -229,7 +242,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env={**child_env(cfg, ci=True), **(env_extra or {}), **DU.stage_env()},
+            env={**stage_env(cfg), **(env_extra or {}), **DU.stage_env()},
             timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,

@@ -102,7 +102,12 @@ def _mark_or_refuse_twin(repo, item, gate, started_on, expected_s=0):
     marker, twin = RUN.claim_started(repo, item, gate, started_on, expected_s=expected_s)
     if not twin:
         return marker, None
-    return None, O.nothing(
+    return None, _twin_refusal(item, gate, started_on, twin)
+
+
+def _twin_refusal(item, gate, started_on, twin):
+    """What a second run of ``gate`` is told while ``twin`` is alive on the same tree."""
+    return O.nothing(
         "gate.run",
         f"{gate} is already running on {G.head_of(started_on)} (pid {twin.pid}, since "
         f"{twin.at}); wait for it (`ddflow gate status {item}`) -- a second run would only "
@@ -146,9 +151,26 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
     return None, _no_tree_reason(repo, it, item, gate, held, force)
 
 
+def _refuse_live_twin(repo, item, gate, cwd):
+    """The refusal for a run of ``gate`` already live on the tree as the caller left it, else None.
+
+    Asked BEFORE the auto-sync: the sync merges main into the lane and so gives the tree a new
+    identity, after which the same-commit twin check saw "a run on a newer commit" and let a second
+    live run through (B005fb45f81). This read marks nothing; `_start_marker_and_record` still takes
+    the one authoritative claim after the sync."""
+    if cwd is None:
+        return None
+    here = G.tree_identity(cwd)
+    twin = RUN.live_run(repo, item, gate, here)
+    return None if twin is None else _twin_refusal(item, gate, here, twin)
+
+
 def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool):
-    """What stops a gate before it starts: a sync conflict (`synced`: the tree is the item's own
-    live one) or a repeated failure of the same tree; None to go on."""
+    """What stops a gate before it starts: a live twin of the run, a sync conflict (`synced`: the
+    tree is the item's own live one) or a repeated failure of the same tree; None to go on."""
+    twin = _refuse_live_twin(repo, it.id, gate, cwd)
+    if twin is not None:
+        return twin
     stop = before_gate(repo, cfg, it, it.id, gate, agent, cwd) if synced else None
     return stop if stop is not None else _refuse_repeated_failure(log, cfg, st, it.id, gate, cwd)
 

@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/infra/worktree/_mergecore.py:MAX_INTENT_TO_ADD" = 'a safety bound on how many intent-to-add index entries one merge sets aside and restores; past it the merge is attempted as it is and git refuses with its own message, so it is a guard against an unbounded path list on one command line, not a workload setting'
