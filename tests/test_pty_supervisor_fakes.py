@@ -1,0 +1,362 @@
+"""The pty supervisor's logic on fakes (RS-pty-ports): a scripted child, in-memory streams, a poller
+that waits on nothing and a clock that moves only when told. Every case is deterministic and
+instant, so the hard-to-reach ones (a client that does not read, a partial send, the last output
+of a dying child, the order of a takeover, a timer) are plain assertions. The real-process tests in
+tests/test_pty_supervisor*.py stay as the integration check that the same logic works on a real pty
+and a real socket."""
+
+from __future__ import annotations
+
+import signal
+from dataclasses import replace
+from pathlib import Path
+
+from ddflow.adapters.fakes.clock import FakeClock
+from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
+from ddflow.adapters.fakes.poller import FakePoller
+from ddflow.adapters.fakes.pty import FakePty, FakePtySession
+from ddflow.config import Config
+from ddflow.services.ptysup import spec as SP
+from ddflow.services.ptysup import wire as W
+from ddflow.services.ptysup.server import Supervisor
+
+ADDR = "fake://lane"
+
+
+class FakeLog:
+    """What the supervisor needs of an io log, recording the order of what it was given."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+        self.failed = ""
+
+    def feed(self, direction, kind, text) -> None:
+        self.events.append(("feed", direction, kind, text))
+
+    def frame(self, direction, kind, text) -> int:
+        self.events.append(("frame", kind, text))
+        return len(self.events)
+
+    def flush(self) -> None:
+        self.events.append(("flush",))
+
+    def finish(self, text) -> bool:
+        self.events.append(("finish", text))
+        return True
+
+    def head(self) -> tuple[int, str]:
+        return len(self.events), "h"
+
+
+class Rig:
+    """A supervisor on fakes, and clients that speak its protocol."""
+
+    def __init__(self, tmp: Path, *, owner: str = "", epoch: int = 0, log=None, **knobs) -> None:
+        cfg = Config()
+        cfg = replace(cfg, pty_sup=replace(cfg.pty_sup, **knobs))
+        self.clock = FakeClock()
+        self.pty = FakePty()
+        self.session: FakePtySession = self.pty.spawn(["lane"], cwd=None, env={}, rows=10, cols=20)  # type: ignore[assignment]
+        self.endpoint = FakeEndpoint(**self.stream_kw(knobs))
+        self.poller = FakePoller(self.clock)
+        self.listener = self.endpoint.listen(ADDR)
+        self.log = log
+        self.states = 0
+        spec = SP.Spec(lane="l", repo=str(tmp), argv=["lane"], owner=owner, epoch=epoch)
+        self.sup = Supervisor(
+            spec=spec,
+            cfg=cfg,
+            work_dir=tmp,
+            session=self.session,
+            listener=self.listener,
+            poller=self.poller,
+            clock=self.clock,
+            io=log,
+            on_state=lambda s: setattr(self, "states", self.states + 1),
+        )
+        self.dec: dict[int, W.Decoder] = {}
+
+    @staticmethod
+    def stream_kw(knobs) -> dict:
+        return {}
+
+    def step(self, n: int = 1, timeout: float = 0.0) -> bool:
+        done = False
+        for _ in range(n):
+            done = self.sup.step(timeout)
+        return done
+
+    def connect(self, **hello) -> FakeStream:
+        client = self.endpoint.connect(ADDR, 1.0)
+        assert isinstance(client, FakeStream)
+        if hello:
+            body = {"v": W.PROTOCOL, "mode": "ro", "owner": "", "epoch": 0, "client": "c", **hello}
+            client.send_all(W.pack_json(W.HELLO, body))
+        self.step(4)  # accept, read the hello, answer it, flush the answer
+        return client
+
+    def packets(self, client: FakeStream) -> list[tuple[bytes, bytes]]:
+        dec = self.dec.setdefault(id(client), W.Decoder(1 << 24))
+        out: list[tuple[bytes, bytes]] = []
+        while (data := client.recv(1 << 20)) not in (None, b""):
+            out += dec.feed(data)
+        return out
+
+
+def kinds(packets) -> list[bytes]:
+    return [k for k, _ in packets]
+
+
+def refusals(packets) -> list[str]:
+    return [W.unjson(p).get("reason", "") for k, p in packets if k == W.REFUSE]
+
+
+def outputs(packets) -> bytes:
+    return b"".join(p for k, p in packets if k == W.OUTPUT)
+
+
+# -- never blocked by a viewer -------------------------------------------------------------------
+
+
+def test_a_client_that_does_not_read_is_dropped_while_the_lane_is_drained(tmp_path):
+    rig = Rig(tmp_path, client_buffer_bytes=4096)
+    rig.endpoint.stream_kw = {"capacity": 128}  # a deaf client: 128 bytes of room, never read
+    deaf = rig.connect(mode="ro", replay=0)
+    for _ in range(40):
+        rig.session.emit(b"x" * 1000)
+        rig.step()
+    assert rig.session.out == b""  # every byte was read from the pty: the child is never blocked
+    assert rig.sup.status()["clients"] == [] and deaf.eof is True  # dropped: its end was closed
+    assert rig.sup.out_bytes == 40_000
+
+
+def test_a_partial_send_is_finished_in_order_across_steps(tmp_path):
+    rig = Rig(tmp_path)
+    rig.endpoint.stream_kw = {"chunk": 7}  # the stream takes seven bytes at a time
+    client = rig.connect(mode="ro", replay=0)
+    rig.session.emit(b"abcdefghijklmnopqrstuvwxyz")
+    rig.step(200)
+    got = rig.packets(client)
+    assert (
+        outputs(got) == b"abcdefghijklmnopqrstuvwxyz"
+    )  # whole, in order, reassembled by the decoder
+    assert kinds(got)[0] == W.ACCEPT
+
+
+def test_the_replay_is_the_tail_of_the_ring_and_no_more_than_asked(tmp_path):
+    rig = Rig(tmp_path, ring_bytes=10, replay_bytes=6)
+    rig.session.emit(b"0123456789ABCDEF")
+    rig.step()
+    first = rig.connect(mode="ro")
+    assert outputs(rig.packets(first)) == b"ABCDEF"  # the knob's 6 of the ring's last 10
+    second = rig.connect(mode="ro", replay=2)
+    assert outputs(rig.packets(second)) == b"EF"
+    third = rig.connect(mode="ro", replay=0)
+    assert outputs(rig.packets(third)) == b""
+
+
+# -- the end of the lane ------------------------------------------------------------------------
+
+
+def test_the_last_output_of_a_dying_child_is_read_before_its_exit_is_told(tmp_path):
+    log = FakeLog()
+    rig = Rig(tmp_path, log=log)
+    client = rig.connect(mode="ro", replay=0)
+    rig.packets(client)
+    rig.session.emit(b"goodbye\r\n")
+    rig.session.finish(7)  # printed and exited in the same instant
+    rig.step(3)
+    got = rig.packets(client)
+    assert kinds(got)[-2:] == [W.OUTPUT, W.EXIT] and outputs(got) == b"goodbye\r\n"
+    assert W.unjson(got[-1][1])["code"] == 7
+    fed = [e for e in log.events if e[0] == "feed"]
+    assert fed and "goodbye" in fed[0][3]
+    assert (
+        log.events[-1][0] == "finish" and "exit 7" in log.events[-1][1]
+    )  # the exit frame comes last
+    assert [e[0] for e in log.events].index("feed") < [e[0] for e in log.events].index("finish")
+
+
+def test_the_supervisor_lingers_for_the_attached_then_ends_on_the_clock(tmp_path):
+    rig = Rig(tmp_path, exit_linger_s=30.0)
+    rig.session.finish(0)
+    assert rig.step() is False  # ended, but a client may still want the tail
+    rig.clock.advance(29)
+    assert rig.step() is False
+    rig.clock.advance(2)
+    assert rig.step() is True
+
+
+def test_it_ends_at_once_when_every_client_that_saw_the_exit_has_left(tmp_path):
+    rig = Rig(tmp_path, exit_linger_s=30.0)
+    client = rig.connect(mode="ro")
+    rig.session.finish(0)
+    assert rig.step() is False
+    client.close()
+    assert rig.step(2) is True  # no one left to read it: no waiting out the linger
+
+
+def test_a_stop_asks_then_kills_after_the_grace_on_the_clock(tmp_path):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    rig.session.ignores.add(signal.SIGTERM)
+    rig.sup.note_stop("operator")  # from a signal handler: only a flag
+    assert rig.session.signals == []
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM] and rig.session.poll() is None
+    rig.clock.advance(9)
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM]
+    rig.clock.advance(2)
+    rig.step()
+    assert (
+        rig.session.signals == [signal.SIGTERM, signal.SIGKILL]
+        and rig.session.poll() == -signal.SIGKILL
+    )
+
+
+# -- who may attach, in what order ---------------------------------------------------------------
+
+
+def test_a_takeover_evicts_the_old_writer_with_a_reason_before_the_new_one_writes(tmp_path):
+    rig = Rig(tmp_path, owner="old", epoch=1)
+    old = rig.connect(mode="rw", owner="old", epoch=1, client="old-agent")
+    assert rig.sup.status()["writer"] == "old-agent"
+    rig.packets(old)
+    new = rig.connect(mode="rw", owner="new", epoch=2, client="new-agent")
+    assert rig.sup.status()["writer"] == "new-agent" and rig.sup.epoch == 2
+    assert any("fenced" in r for r in refusals(rig.packets(old)))  # told why, then closed
+    assert old.eof or old.closed or rig.sup.status()["clients"][0]["name"] == "new-agent"
+    late = rig.connect(mode="ro", owner="old", epoch=1, client="late")
+    assert any("stale epoch" in r for r in refusals(rig.packets(late)))
+    assert rig.sup.epoch == 2 and kinds(rig.packets(new))[0] == W.ACCEPT
+
+
+def test_a_refused_adoption_changes_nothing(tmp_path):
+    rig = Rig(tmp_path, owner="a", epoch=5)
+    person = rig.connect(mode="rw", client="person")  # epoch 0: not judged, holds the lease
+    adopter = rig.connect(mode="rw", owner="b", epoch=6, client="adopter")
+    assert any("writer lease is held by person" in r for r in refusals(rig.packets(adopter)))
+    assert (rig.sup.owner, rig.sup.epoch) == ("a", 5) and rig.sup.status()["writer"] == "person"
+    assert person.closed is False
+
+
+def test_a_second_writer_and_the_client_cap_are_refused_with_reasons(tmp_path):
+    rig = Rig(tmp_path, max_clients=2)
+    rig.connect(mode="rw", client="first")
+    second = rig.connect(mode="rw", client="second")
+    assert any("writer lease is held by first" in r for r in refusals(rig.packets(second)))
+    rig.connect(mode="ro", client="reader")
+    third = rig.connect(mode="ro", client="third")
+    assert any("the cap" in r for r in refusals(rig.packets(third)))
+
+
+def test_a_connection_that_never_speaks_is_dropped_exactly_at_the_hello_timeout(tmp_path):
+    rig = Rig(tmp_path, hello_timeout_s=5.0)
+    silent = rig.connect()
+    rig.clock.advance(4.9)
+    rig.step()
+    assert silent.eof is False and not silent.closed
+    rig.clock.advance(0.2)
+    rig.step()
+    assert rig.sup.clients == {}
+
+
+def test_a_peer_that_is_not_this_user_gets_no_slot_and_no_reply(tmp_path):
+    rig = Rig(tmp_path)
+    rig.endpoint.stream_kw = {"trusted": False}
+    stranger = rig.connect(mode="rw")
+    assert rig.sup.clients == {} and rig.packets(stranger) == []
+
+
+# -- input ---------------------------------------------------------------------------------------
+
+
+def test_input_reaches_the_child_only_from_the_writer_and_is_capped(tmp_path):
+    rig = Rig(tmp_path, input_buffer_bytes=1024)
+    writer = rig.connect(mode="rw", client="w")
+    reader = rig.connect(mode="ro", client="r")
+    reader.send_all(W.pack(W.INPUT, b"nope"))
+    writer.send_all(W.pack(W.INPUT, b"yes\n"))
+    rig.step(3)
+    assert bytes(rig.session.written) == b"yes\n"
+    assert any("writer lease" in r for r in refusals(rig.packets(reader)))
+    rig.session.stall_input()  # the child stops reading
+    writer.send(W.pack(W.INPUT, b"a" * 1000))
+    writer.send(W.pack(W.INPUT, b"b" * 1000))
+    rig.step(4)
+    assert any(
+        "input refused" in r for r in refusals(rig.packets(writer))
+    )  # said, not silently dropped
+    assert len(rig.sup.pending_in) <= 1024
+
+
+def test_a_resize_by_the_writer_reaches_the_pty_and_a_reader_cannot(tmp_path):
+    rig = Rig(tmp_path)
+    writer = rig.connect(mode="rw", rows=40, cols=100)
+    assert rig.session.sizes[-1] == (40, 100)
+    assert signal.SIGWINCH in rig.session.signals  # an attach asks the lane to repaint
+    reader = rig.connect(mode="ro")
+    reader.send(W.pack_json(W.RESIZE, {"rows": 5, "cols": 5}))
+    rig.step(2)
+    assert rig.session.sizes[-1] == (40, 100)
+    assert any("resize needs" in r for r in refusals(rig.packets(reader)))
+    assert writer is not None
+
+
+def test_a_broken_client_stream_is_dropped_quietly_and_the_lane_goes_on(tmp_path):
+    rig = Rig(tmp_path)
+    client = rig.connect(mode="rw")
+    client.peer.error = "reset"  # type: ignore[union-attr]
+    rig.session.emit(b"still running")
+    rig.step(3)
+    assert rig.sup.clients == {} and rig.session.poll() is None
+    assert rig.sup.out_bytes == len(b"still running")
+
+
+def test_the_supervisor_package_imports_no_operating_system_module():
+    """r-hexagonal-clean-architecture: ptysup reaches the OS only through ports (adapters.pty,
+    adapters.duplex, adapters.poller, adapters.proc, adapters.clock, adapters.fsio), so none of the
+    modules below may be imported by a module of the package."""
+    import ast
+
+    banned = {"os", "socket", "termios", "tty", "selectors", "select", "fcntl", "pty", "subprocess"}
+    root = Path(__file__).resolve().parents[1] / "ddflow" / "services" / "ptysup"
+    found = []
+    for path in sorted(root.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            names = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom) and not node.level
+                else []
+            )
+            found += [f"{path.name}: {n}" for n in names if n.split(".")[0] in banned]
+    assert not found, found
+
+
+def test_a_backend_is_swapped_by_passing_ports_not_by_editing_the_supervisor(tmp_path):
+    """The daemon takes its ports as an argument: a fake pty, endpoint, poller and detach run a whole
+    lane with no real descriptor (the wiring module only chooses the defaults)."""
+    import os
+
+    from ddflow.adapters.fakes.pty import FakeDetach
+    from ddflow.services.ptysup import daemon as DM
+    from ddflow.services.ptysup import wiring
+
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    work = repo / ".ddflow" / "local" / "work" / "lane-x"
+    folder = SP.ensure_folder(work)
+    assert not isinstance(folder, str)
+    SP.write_spec(work, SP.Spec(lane="lane-x", repo=str(repo), argv=["echo-child"]))
+    pty = FakePty(script=lambda s: (s.emit(b"hello\r\n"), s.finish(0)))
+    detach = FakeDetach()
+    clock = FakeClock()
+    ports = wiring.Ports(pty, FakeEndpoint(), FakePoller(clock), detach, clock)
+    os.environ.pop("DDFLOW_AGENT", None)
+    code = DM.serve(folder / SP.SPEC, daemonize=False, ports=ports)
+    assert code == 0 and len(pty.sessions) == 1
+    state = SP.read_state(work)
+    assert state is not None and state["status"] == "exited" and state["exit_code"] == 0
+    assert ("handle_stop",) in detach.calls  # the stop handlers went through the port

@@ -1,0 +1,205 @@
+"""The `Endpoint` port: the same cases against `UnixEndpoint` (a real socket) and `FakeEndpoint`
+(in memory), then what only the real adapter and only the fake can show."""
+
+from __future__ import annotations
+
+import stat
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import duplex as D
+from ddflow.adapters.duplex import ENDPOINTS, Endpoint, Listener, Stream, StreamError, UnixEndpoint
+from ddflow.adapters.fakes import FAKES
+from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
+
+
+def _address(ep: Endpoint) -> str:
+    if isinstance(ep, FakeEndpoint):
+        return "fake://one"
+    return str(Path(tempfile.mkdtemp(prefix="dx")) / "s.sock")
+
+
+def _accept(listener: Listener) -> Stream:
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        got = listener.accept()
+        if got is not None:
+            return got
+        time.sleep(0.01)
+    raise AssertionError("no client was accepted")
+
+
+def _recv(stream: Stream, want: int) -> bytes:
+    """Read until ``want`` bytes are in (a real socket may deliver in pieces)."""
+    out = b""
+    end = time.monotonic() + 5
+    while len(out) < want and time.monotonic() < end:
+        got = stream.recv(want - len(out), 0.05)
+        if got == b"":
+            break
+        out += got or b""
+    return out
+
+
+def endpoint_conformance(ep: Endpoint) -> None:
+    """What every Endpoint does, real or fake."""
+    assert ep.unsupported() == ""
+    address = _address(ep)
+    listener = ep.listen(address)
+    assert listener.accept() is None  # nobody has connected: None, not a wait
+    client = ep.connect(address, 2.0)
+    server = _accept(listener)
+    assert server.peer_is_me() and client.peer_is_me()
+    assert client.recv(10, 0.0) is None  # nothing sent: None
+    assert client.send(b"hello") == 5 and server.send(b"world!") == 6
+    assert _recv(server, 5) == b"hello" and _recv(client, 6) == b"world!"
+    client.send_all(b"all of this", 2.0)
+    assert _recv(server, 11) == b"all of this"
+    assert isinstance(client.fileno(), int) and isinstance(listener.fileno(), int)
+    client.close()
+    client.close()  # closing twice is harmless
+    assert _recv(server, 1) == b""  # the peer closed: the end, not an error
+    server.close()
+    with pytest.raises(StreamError):
+        ep.listen(address)  # a live listener already serves it
+    listener.close()
+    listener.close()
+    with pytest.raises(StreamError):
+        ep.connect(address, 0.5)  # nothing answers any more
+
+
+CONFORMANCE = {
+    "Endpoint": {"real": lambda monkeypatch: UnixEndpoint(), "cases": endpoint_conformance}
+}
+
+
+def test_the_adapter_and_the_fake_satisfy_the_port():
+    assert Endpoint in FakeEndpoint.__mro__ and FAKES["Endpoint"] is FakeEndpoint
+    assert ENDPOINTS["unix"] is UnixEndpoint and UnixEndpoint.name == "unix"
+    assert isinstance(FakeStream(), Stream)
+
+
+# -- the unix adapter ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sock_dir(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir(mode=0o700)
+    return d
+
+
+def test_the_socket_is_private_and_a_stale_file_is_replaced_but_a_live_one_is_not(sock_dir):
+    ep = UnixEndpoint()
+    path = sock_dir / "p.sock"
+    listener = ep.listen(str(path))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with pytest.raises(StreamError, match="live"):
+        ep.listen(str(path))
+    listener.close()
+    assert not path.exists()  # closing a listener removes its socket file
+    path.write_text("stale")  # a dead server's leftover
+    D.listen_unix(path).close()
+
+
+def test_a_symlink_is_never_followed(sock_dir):
+    target = sock_dir / "real"
+    target.write_text("x")
+    link = sock_dir / "l.sock"
+    link.symlink_to(target)
+    with pytest.raises(StreamError, match="symlink"):
+        UnixEndpoint().listen(str(link))
+
+
+def test_a_path_longer_than_a_socket_address_still_binds(tmp_path):
+    deep = tmp_path / ("d" * 60) / ("e" * 60)
+    deep.mkdir(parents=True)
+    ep = UnixEndpoint()
+    listener = ep.listen(str(deep / "pty.sock"))
+    client = ep.connect(str(deep / "pty.sock"), 2.0)
+    assert _accept(listener).peer_is_me()
+    client.close()
+    listener.close()
+
+
+def test_a_broken_stream_raises_stream_error_and_would_block_answers_zero(sock_dir):
+    ep = UnixEndpoint()
+    listener = ep.listen(str(sock_dir / "b.sock"))
+    client = ep.connect(str(sock_dir / "b.sock"), 2.0)
+    server = _accept(listener)
+    sent = 0
+    while (n := client.send(b"x" * 65536)) > 0:  # nobody reads: the buffer fills, send says 0
+        sent += n
+        assert sent < 1 << 28, "send never reported a full buffer"
+    server.close()
+    with pytest.raises(StreamError):
+        for _ in range(50):
+            client.send(b"y")
+    client.close()
+    listener.close()
+
+
+def test_a_send_all_that_cannot_fit_in_time_fails_instead_of_hanging(sock_dir):
+    ep = UnixEndpoint()
+    listener = ep.listen(str(sock_dir / "t.sock"))
+    client = ep.connect(str(sock_dir / "t.sock"), 2.0)
+    _accept(listener)
+    start = time.monotonic()
+    with pytest.raises(StreamError):
+        client.send_all(b"z" * (1 << 26), 0.3)
+    assert time.monotonic() - start < 5
+    client.close()
+    listener.close()
+
+
+def test_connecting_to_nothing_is_a_stream_error(sock_dir):
+    with pytest.raises(StreamError):
+        UnixEndpoint().connect(str(sock_dir / "none.sock"), 0.5)
+    assert UnixEndpoint().unsupported() == ""
+
+
+# -- the fake -------------------------------------------------------------------------------------
+
+
+def test_the_fake_makes_a_slow_peer_a_partial_send_and_a_full_buffer_visible():
+    a, b = FakeStream.pair(capacity=10, chunk=4)
+    assert a.send(b"0123456789") == 4  # one send takes at most `chunk`
+    assert (
+        a.send(b"456789ABCD") == 4 and a.send(b"89ABCD") == 2
+    )  # then the peer's room (10) is full
+    assert a.send(b"more") == 0  # a peer that does not read: 0, not a wait
+    assert b.recv(100) == b"01234567" + b"89"
+    assert a.send(b"more") == 4  # room again
+
+
+def test_the_fake_scripts_eof_error_and_an_untrusted_peer():
+    a, b = FakeStream.pair(trusted=False)
+    assert not a.peer_is_me()
+    a.send(b"tail")
+    a.close()
+    assert (
+        b.recv(2) == b"ta" and b.recv(10) == b"il" and b.recv(10) == b""
+    )  # data first, then the end
+    c, d = FakeStream.pair()
+    d.error = "reset"
+    with pytest.raises(StreamError):
+        d.recv(1)
+    with pytest.raises(StreamError):
+        d.send(b"x")
+    d.error = ""
+    c.close()
+    with pytest.raises(StreamError):
+        c.recv(1)  # a closed stream raises on use
+
+
+def test_the_fake_endpoint_refuses_what_a_real_one_would():
+    ep = FakeEndpoint()
+    with pytest.raises(StreamError):
+        ep.connect("nowhere", 1.0)
+    ep.listen("a")
+    with pytest.raises(StreamError):
+        ep.listen("a")
+    assert len(ep.clients) == 0

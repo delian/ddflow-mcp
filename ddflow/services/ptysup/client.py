@@ -7,16 +7,17 @@ not answer is `unreachable`, which the caller reads against the state file (`spe
 
 from __future__ import annotations
 
-import selectors
-import signal
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters import proc as P
-from ...adapters import pty as PT
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.duplex import Endpoint, Stream, StreamError
+from ...adapters.poller import READ, Poller
+from ...adapters.pty import Terminal
 from . import wire as W
+from . import wiring
 
 _CHUNK = 65_536  #: bytes of one socket or terminal read
 _TICK_S = 0.25  #: how often an attach looks for a terminal resize while the terminal and the socket are quiet
@@ -63,15 +64,16 @@ class Reply:
 
 
 class Link:
-    """One connected socket with a packet reader."""
+    """One connected stream with a packet reader."""
 
-    def __init__(self, sock: PT.Socket) -> None:
+    def __init__(self, sock: Stream, send_timeout: float = 5.0) -> None:
         self.sock = sock
+        self.send_timeout = send_timeout  #: the longest a send waits for room: the call's timeout
         self.dec = W.Decoder(_MAX_PACKET)
         self.queue: list[tuple[bytes, bytes]] = []
 
     def send(self, packet: bytes) -> None:
-        self.sock.sendall(packet)
+        self.sock.send_all(packet, self.send_timeout)
 
     def packet(self, timeout: float) -> tuple[bytes, bytes] | None:
         """The next packet, None at timeout or when the supervisor closed the connection."""
@@ -80,11 +82,12 @@ class Link:
             left = end - CLOCK.monotonic()
             if left <= 0:
                 return None
-            self.sock.settimeout(left)
             try:
-                data = self.sock.recv(_CHUNK)
-            except (TimeoutError, OSError):
+                data = self.sock.recv(_CHUNK, left)
+            except StreamError:
                 return None
+            if data is None:
+                continue  # nothing yet: the loop's own deadline ends the wait
             if not data:
                 return None
             self.queue.extend(self.dec.feed(data))
@@ -94,10 +97,15 @@ class Link:
         self.sock.close()
 
 
-def connect(path: Path, timeout: float) -> Link | str:
+def _ends(endpoint: Endpoint | None) -> Endpoint:
+    """``endpoint``, or the default transport (`wiring.endpoint`)."""
+    return endpoint if endpoint is not None else wiring.endpoint()
+
+
+def connect(path: Path, timeout: float, *, endpoint: Endpoint | None = None) -> Link | str:
     """A link to the supervisor at ``path``, or why none (it is not running, or not ours)."""
     try:
-        return Link(PT.connect_unix(path, timeout))
+        return Link(_ends(endpoint).connect(str(path), timeout), timeout)
     except OSError as exc:
         return f"no supervisor answers at {path}: {exc.strerror or exc}"
 
@@ -133,9 +141,9 @@ def _hello(link: Link, hello: Hello, timeout: float) -> Reply:
     return Reply(True, status=status, output=bytes(out))
 
 
-def status(path: Path, timeout: float) -> Reply:
+def status(path: Path, timeout: float, *, endpoint: Endpoint | None = None) -> Reply:
     """The supervisor's state without attaching (no hello, no fence: it only reads)."""
-    link = connect(path, timeout)
+    link = connect(path, timeout, endpoint=endpoint)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
     try:
@@ -150,9 +158,11 @@ def status(path: Path, timeout: float) -> Reply:
         link.close()
 
 
-def _session(path: Path, hello: Hello, timeout: float, *packets: bytes) -> Reply:
+def _session(
+    path: Path, hello: Hello, timeout: float, *packets: bytes, endpoint: Endpoint | None = None
+) -> Reply:
     """Hello, then ``packets``, then detach; the reply carries what the supervisor refused, if anything."""
-    link = connect(path, timeout)
+    link = connect(path, timeout, endpoint=endpoint)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
     try:
@@ -178,29 +188,42 @@ def _session(path: Path, hello: Hello, timeout: float, *packets: bytes) -> Reply
         link.close()
 
 
-def send(path: Path, hello: Hello, data: bytes, timeout: float) -> Reply:
+def send(
+    path: Path, hello: Hello, data: bytes, timeout: float, *, endpoint: Endpoint | None = None
+) -> Reply:
     """Write ``data`` to the lane (takes the writer lease for the moment; refused while another holds it)."""
     return _session(
         path,
         replace(hello, mode="rw"),
         timeout,
         *(W.pack(W.INPUT, data[i : i + 65_536]) for i in range(0, len(data), 65_536)),
+        endpoint=endpoint,
     )
 
 
-def signal_lane(path: Path, hello: Hello, sig: str, timeout: float) -> Reply:
+def signal_lane(
+    path: Path, hello: Hello, sig: str, timeout: float, *, endpoint: Endpoint | None = None
+) -> Reply:
     """Signal the lane's process group (``STOP`` = TERM, then KILL after the grace), without a writer lease."""
-    return _session(path, replace(hello, mode="ctl"), timeout, W.pack_json(W.SIGNAL, {"sig": sig}))
+    return _session(
+        path,
+        replace(hello, mode="ctl"),
+        timeout,
+        W.pack_json(W.SIGNAL, {"sig": sig}),
+        endpoint=endpoint,
+    )
 
 
-def redraw(path: Path, hello: Hello, timeout: float) -> Reply:
-    return _session(path, replace(hello, mode="ctl"), timeout, W.pack(W.REDRAW))
+def redraw(path: Path, hello: Hello, timeout: float, *, endpoint: Endpoint | None = None) -> Reply:
+    return _session(path, replace(hello, mode="ctl"), timeout, W.pack(W.REDRAW), endpoint=endpoint)
 
 
-def tail(path: Path, hello: Hello, replay: int, timeout: float) -> Reply:
+def tail(
+    path: Path, hello: Hello, replay: int, timeout: float, *, endpoint: Endpoint | None = None
+) -> Reply:
     """Attach read-only just long enough to read the replayed tail (``replay`` bytes at most)."""
     hello = replace(hello, mode="ro", replay=replay)
-    link = connect(path, timeout)
+    link = connect(path, timeout, endpoint=endpoint)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
     try:
@@ -215,22 +238,35 @@ def tail(path: Path, hello: Hello, replay: int, timeout: float) -> Reply:
 
 
 def attach(
-    path: Path, hello: Hello, *, stdin: int, stdout: int, detach_key: str, timeout: float
+    path: Path,
+    hello: Hello,
+    *,
+    stdin: int = 0,
+    stdout: int = 1,
+    detach_key: str,
+    timeout: float,
+    endpoint: Endpoint | None = None,
+    terminal: Terminal | None = None,
+    poller: Poller | None = None,
 ) -> Reply:
-    """Interactive attach: terminal in raw mode, output to ``stdout``, input from ``stdin`` until
-    ``detach_key`` (never sent), the lane's exit or the supervisor closing. Resizes follow SIGWINCH."""
-    link = connect(path, timeout)
+    """Interactive attach: terminal in raw mode, output to the screen, input from the keyboard until
+    ``detach_key`` (never sent), the lane's exit or the supervisor closing. Resizes follow the
+    window. ``stdin`` and ``stdout`` name the terminal's descriptors unless a ``terminal`` is given."""
+    link = connect(path, timeout, endpoint=endpoint)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
+    term = terminal if terminal is not None else wiring.terminal(stdin, stdout)
     try:
-        size = PT.terminal_size(stdout)
+        size = term.size()
         if size:
             hello = replace(hello, rows=size[0], cols=size[1])
         got = _hello(link, hello, timeout)
         if not got.ok:
             return got
-        P.write_fd(stdout, got.output)
-        why = _pump(link, hello, stdin, stdout, detach_key)
+        term.write(got.output)
+        why = _pump(
+            link, hello, term, detach_key, poller if poller is not None else wiring.poller()
+        )
         return Reply(True, reason=why, status=got.status)
     except OSError as exc:
         return Reply(False, f"{exc.strerror or exc}", unreachable=True)
@@ -238,37 +274,30 @@ def attach(
         link.close()
 
 
-def _pump(link: Link, hello: Hello, stdin: int, stdout: int, detach_key: str) -> str:
-    """Move bytes between the terminal and the socket until something ends the session; why it ended."""
-    sel = selectors.DefaultSelector()
-    sel.register(link.sock, selectors.EVENT_READ, "sock")
-    sel.register(stdin, selectors.EVENT_READ, "tty")
-    resized: list[int] = []
-    old = signal.signal(signal.SIGWINCH, lambda *_: resized.append(1))
-    link.sock.setblocking(True)
+def _pump(link: Link, hello: Hello, term: Terminal, detach_key: str, poller: Poller) -> str:
+    """Move bytes between the terminal and the stream until something ends the session; why it ended."""
+    poller.register(link.sock, READ, "sock")
+    poller.register(term, READ, "tty")
     try:
-        with PT.raw_mode(stdin):
+        with term.interactive():
             while True:
-                for k, _ in sel.select(timeout=_TICK_S):
+                for tag, _ in poller.wait(_TICK_S):
                     why = (
-                        _from_tty(link, hello, stdin, detach_key)
-                        if k.data == "tty"
-                        else _from_socket(link, stdout)
+                        _from_tty(link, hello, term, detach_key)
+                        if tag == "tty"
+                        else _from_socket(link, term)
                     )
                     if why:
                         return why
-                if resized and hello.mode == "rw":
-                    resized.clear()
-                    if size := PT.terminal_size(stdout):
-                        link.send(W.pack_json(W.RESIZE, {"rows": size[0], "cols": size[1]}))
+                if hello.mode == "rw" and term.resized() and (size := term.size()):
+                    link.send(W.pack_json(W.RESIZE, {"rows": size[0], "cols": size[1]}))
     finally:
-        signal.signal(signal.SIGWINCH, old)
-        sel.close()
+        poller.close()
 
 
-def _from_tty(link: Link, hello: Hello, stdin: int, detach_key: str) -> str:
+def _from_tty(link: Link, hello: Hello, term: Terminal, detach_key: str) -> str:
     """Input from the terminal to the lane (a reader sends none); the detach key ends the session."""
-    data = PT.read_fd(stdin, _CHUNK)
+    data = term.read(_CHUNK)
     if not data:
         return "input closed"
     key = detach_key.encode()
@@ -283,17 +312,19 @@ def _from_tty(link: Link, hello: Hello, stdin: int, detach_key: str) -> str:
     return ""
 
 
-def _from_socket(link: Link, stdout: int) -> str:
+def _from_socket(link: Link, term: Terminal) -> str:
     """Output from the lane to the terminal; why the session ended, '' to go on."""
     try:
-        raw = link.sock.recv(_CHUNK)
-    except OSError:
+        raw = link.sock.recv(_CHUNK, 0.0)
+    except StreamError:
         return "connection lost"
+    if raw is None:
+        return ""
     if not raw:
         return "the supervisor closed the connection"
     for kind, payload in link.dec.feed(raw):
         if kind == W.OUTPUT:
-            P.write_fd(stdout, payload)
+            term.write(payload)
         elif kind == W.EXIT:
             return f"the lane ended: {W.unjson(payload)}"
         elif kind == W.REFUSE:
