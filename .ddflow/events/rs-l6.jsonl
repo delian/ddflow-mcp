@@ -806,3 +806,4 @@
 {"agent":"rs-l6","data":{"at":1795549118.3091607,"holder":"rs-l6"},"id":"e87bfeca2bcd572e51795066c","kind":"lease.renewed","lamport":229546,"schema":1,"subject":"HR-probes-model","ts":"2026-11-24T19:38:38.448108Z"}
 {"agent":"rs-l6","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e34c86fa35b4664d6a3a271e4","kind":"cadence.ran","lamport":229548,"schema":1,"subject":"recall_recheck:HR-probes-model","ts":"2026-11-24T19:38:53.518322Z"}
 {"agent":"rs-l6","data":{"at":1795549755.4141772,"holder":"rs-l6"},"id":"e1a5d6b84d63439ae4f863316","kind":"lease.renewed","lamport":229603,"schema":1,"subject":"HR-probes-model","ts":"2026-11-24T19:49:15.574478Z"}
+{"agent":"rs-l6","data":{"at":1795550409.5487769,"holder":"rs-l6"},"id":"e552de58e88bc24c01e444533","kind":"lease.renewed","lamport":229692,"schema":1,"subject":"HR-probes-model","ts":"2026-11-24T20:00:10.243122Z"}
