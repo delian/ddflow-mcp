@@ -41,8 +41,8 @@ def _cfg(**knobs) -> Config:
 def test_the_knobs_are_declared_with_the_safe_defaults():
     t = Config().tmp
     assert t.root == "" and t.allow_system is False
-    assert t.max_bytes == 5 * 1024**3 and t.cache_in_project is False
-    assert t.tests_in_project is False
+    assert t.max_bytes == 5 * 1024**3 and t.cache_in_project is True
+    assert t.tests_in_project is True  # flipped by TMP-pytest-retention (was off in TMP-root)
 
 
 # -- resolving the root -------------------------------------------------------------------
@@ -157,26 +157,27 @@ def test_the_system_opt_in_leaves_the_process_temp_untouched(tmp_path):
 def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
     repo = tmp_path / "proj"
     monkeypatch.setenv("TMPDIR", "/launcher/tmp")
-    env = TR.env_for(repo, _cfg(), "lane-7", create=True)
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7", create=True)
     lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
     assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
     assert lane.is_dir()
     assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
 
 
-def test_the_caches_move_into_the_project_only_when_asked(tmp_path):
+def test_the_caches_move_into_the_project_unless_turned_off(tmp_path):
     repo = tmp_path / "proj"
-    env = TR.env_for(repo, _cfg(cache_in_project=True), "lane-7")
+    assert "UV_CACHE_DIR" not in TR.env_for(repo, _cfg(cache_in_project=False), "lane-7")
+    env = TR.env_for(repo, _cfg(), "lane-7")
     shared = repo / ".ddflow" / "local" / "tmp"
     assert env["UV_CACHE_DIR"] == str(shared / "cache" / "uv")
     assert env["XDG_CACHE_HOME"] == str(shared / "cache" / "xdg")
 
 
-def test_a_gate_or_ci_test_command_keeps_the_callers_temp_unless_the_knob_says_otherwise(
+def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherwise(
     tmp_path, monkeypatch
 ):
-    """The test command is project code whose fixtures may assume a temp directory outside any git
-    work tree and home directory: the lane folder is for it only with `[tmp].tests_in_project`."""
+    """The test command makes its temporary files in the lane folder (`[tmp].tests_in_project`, on
+    by default); turned off it keeps the caller's."""
     from ddflow.services import gateenv
 
     repo = tmp_path / "proj"
@@ -185,11 +186,11 @@ def test_a_gate_or_ci_test_command_keeps_the_callers_temp_unless_the_knob_says_o
     lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
         assert os.environ["TMPDIR"] == str(lane)  # ddflow itself and its other children
-        env = gateenv.child_env(Config(), ci=True)
+        off = Config()
+        off.tmp.tests_in_project = False
+        env = gateenv.child_env(off, ci=True)
         assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
-        on = Config()
-        on.tmp.tests_in_project = True
-        env = gateenv.child_env(on, ci=True)
+        env = gateenv.child_env(Config(), ci=True)  # the default: the project's folder
         assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
         assert lane.is_dir()  # made for the child that inherits it
 
@@ -200,7 +201,9 @@ def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, mon
     monkeypatch.delenv("TMPDIR", raising=False)
     with TR.active(tmp_path / "proj", _cfg(), "me"):
         assert "TMPDIR" in os.environ
-        assert "TMPDIR" not in gateenv.child_env(Config(), ci=True)
+        off = Config()
+        off.tmp.tests_in_project = False
+        assert "TMPDIR" not in gateenv.child_env(off, ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):

@@ -69,7 +69,9 @@ _HOSTILE = "x$(touch {m}1); touch {m}2 `touch {m}3`\ntouch {m}4 ' \" \\ ${{IFS}}
 def test_hostile_wake_data_is_data_never_a_command(repo, tmp_path):
     """Bb3db52beba: target, reason and payload reach the command as data in its environment;
     the shell never parses them, however they are quoted in the operator's template."""
-    m = str(tmp_path / "pwned")
+    # a relative marker: the data is redacted before it is handed over, and an absolute path under a
+    # home directory (where the project's temp folder is) would not survive that as written
+    m = "pwned"
     got = tmp_path / "got"
     hostile = _HOSTILE.format(m=m)
     template = (
@@ -79,7 +81,9 @@ def test_hostile_wake_data_is_data_never_a_command(repo, tmp_path):
     cfg = _cfg(repo, command=template)
     out = WS.wake(EventLog(repo, "agent"), cfg, repo, hostile, hostile, hostile)
     assert out.exit == 0, out.reason
-    assert not list(tmp_path.glob("pwned*")), "a hostile value was executed"
+    assert not list(tmp_path.glob("pwned*")) and not list(repo.glob("pwned*")), (
+        "a hostile value was executed"
+    )
     assert got.read_text() == f"{hostile}|{hostile}|{hostile}"
     assert Path(f"{got}.env").read_text() == hostile
 

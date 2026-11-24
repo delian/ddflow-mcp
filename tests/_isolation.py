@@ -68,6 +68,15 @@ _VOLATILE = ("branch.", "remote.", "submodule.", "worktree.")
 ROBOREV_RUNTIME = Path(".roborev") / "runtime"
 
 
+def _short_parent() -> Path:
+    """Where the scratch HOME is made. roborev keeps a Unix socket under ``HOME`` and a socket path
+    is at most 107 bytes: in the project's temp folder (``<root>/<lane>``) the folder all lanes share
+    (``<root>``) is one level shorter, and the lane name is a long one."""
+    tmp = Path(tempfile.gettempdir())
+    inside = tmp.parent.name == "tmp" and tmp.parent.parent.name == "local"
+    return tmp.parent if inside and tmp.parent.is_dir() else tmp
+
+
 def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
     """Strip ``REPO_VARS`` and point git's global/system configuration and ``HOME`` at a
     scratch directory (one per suite run: xdist workers inherit it). Returns that directory."""
@@ -76,7 +85,7 @@ def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> 
     named = env.get(HOME_ENV, "")
     home = Path(named)
     if not named or not home.is_dir():
-        home = Path(tempfile.mkdtemp(prefix="ddflow-suite-home-"))
+        home = Path(tempfile.mkdtemp(prefix="sh-", dir=_short_parent()))
         env[HOME_ENV] = str(home)
         atexit.register(_teardown, home)
     (home / "gitconfig").write_text(GLOBAL_CONFIG)

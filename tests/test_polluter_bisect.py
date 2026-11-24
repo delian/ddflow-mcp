@@ -397,6 +397,7 @@ def test_candidate_order_follows_pytests_real_collection_order(tmp_path):
     which a whole-path string sort gets backwards ('.' < '/')."""
     t = tmp_path / "tests"
     (t / "test_a").mkdir(parents=True)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")  # its own root: not the project's above it
     for rel in ("test_a.py", "test_a/test_x.py", "test_a/test_y.py", "test_b.py", "test_a_b.py"):
         (t / rel).write_text("def test_t():\n    pass\n")
     order = _collected_files(tmp_path)

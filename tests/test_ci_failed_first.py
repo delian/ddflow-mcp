@@ -294,6 +294,8 @@ def test_a_rerun_of_an_item_is_handed_the_ids_its_last_ci_run_failed(repo, monke
     suite = tmp_path / "suite"
     suite.mkdir()
     (suite / "test_x.py").write_text("def test_a(): pass\ndef test_b(): pass\n")
+    # its own pytest root: below the project's temp folder pytest would find the project's
+    (suite / "pytest.ini").write_text("[pytest]\n")
     cfg = repo / ".ddflow" / "config.toml"
     pipeline = '[gates]\ntask_pipeline = ["implement", "ci", "merge"]\n'
     fail = "echo FAILED test_x.py::test_b - boom; false"
