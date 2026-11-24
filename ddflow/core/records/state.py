@@ -76,6 +76,10 @@ class State:
     #: item id -> the fire that filed it: {"trigger", "key", "hop"}. How a trigger knows
     #: its own output (never a source) and how deep a remediation chain has gone.
     trigger_items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The earliest event timestamp in the log ("" for an empty one): when ddflow first knew this
+    #: project. The anchor of a built-in pass's first run (`core.firstrun`); the minimum, so every
+    #: clone folds the same value whatever order its shards were read in.
+    first_event_at: str = ""
     #: job id -> its last `schedule_fire.FIRES_KEPT` fires (`schedule.fire.claimed` / `.finished`):
     #: {"key", "state", "scheduled", "claimed_now", "ttl_s", "finished_now", "reason", "claims", ...}.
     schedule_fires: dict[str, list[dict[str, Any]]] = field(default_factory=dict)

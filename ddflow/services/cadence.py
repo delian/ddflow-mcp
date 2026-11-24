@@ -30,6 +30,7 @@ from .schedule import (
     calendar_due,
     count_at_last_run,
     count_passes,
+    first_runs_waiting,
 )
 
 
@@ -201,6 +202,15 @@ def due_all(ctx: DueContext) -> list[dict[str, Any]]:
     for evaluate in _EVALUATORS.values():
         due += evaluate(ctx)
     return due
+
+
+def first_runs(ctx: DueContext) -> list[dict[str, Any]]:
+    """The built-in calendar passes -- `[cadence] every_days` and the roadmap reviews -- that never
+    ran and whose first run (D-first-run-spread-2026-11-24) is still ahead, soonest first. What
+    `ddflow cadence` shows beside the due ones; the SAME function (`schedule.first_run_of`) decided
+    that they are not due yet."""
+    mine = {n: d for n, d in roadmap_due.periods(ctx.cfg).items() if n not in ctx.calendar}
+    return first_runs_waiting(ctx.st, {**ctx.calendar, **mine}, ctx.now)
 
 
 def unproven_phases(ctx: DueContext) -> list[dict[str, Any]]:

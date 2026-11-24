@@ -288,7 +288,11 @@ def _due(repo, now: float) -> set[str]:
 def test_the_deterministic_pass_is_due_after_seven_days_and_the_full_review_after_twenty_one(repo):
     build(repo)
     t0 = time.time()
-    assert {"roadmap_review", "roadmap_full_review"} <= _due(repo, t0)  # never run: due now
+    # never run: each waits for its first run (first known + its offset into its first interval,
+    # D-first-run-spread-2026-11-24), none later than one interval
+    assert not {"roadmap_review", "roadmap_full_review"} & _due(repo, t0 - 3600)
+    assert "roadmap_review" in _due(repo, t0 + 8 * DAY)
+    assert "roadmap_full_review" in _due(repo, t0 + 22 * DAY)
     _api(repo, "run")
     EventLog(repo, "x").append("cadence.ran", RN.FULL, {"result": "r", "evidence": {"run": "r1"}})
     ran = time.time()

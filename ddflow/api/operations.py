@@ -40,7 +40,7 @@ from ..services import prosepin as PP
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services import workers as WK
-from ..services.cadence import DueContext, due_all
+from ..services.cadence import DueContext, due_all, first_runs
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, count_unit, done_counts
@@ -137,7 +137,13 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
     ) in due:  # D-test-economy-r2: an item's gates run the affected tests, so this is the full run
         if d["cadence"] == "integration_tests":
             d["runs"] = "the full test suite (`ddflow ci run --full`)"
-    data: dict[str, Any] = {"due": due, "tasks_done": done_tasks, "phases_done": done_phases}
+    data: dict[str, Any] = {
+        "due": due,
+        "tasks_done": done_tasks,
+        "phases_done": done_phases,
+        # never-run calendar passes whose first run is still ahead (D-first-run-spread-2026-11-24)
+        "first_runs": first_runs(DueContext(repo, cfg, st, calendar)),
+    }
     if not due:
         return O.nothing(
             "cadence",

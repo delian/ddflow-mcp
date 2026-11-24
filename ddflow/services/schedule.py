@@ -20,15 +20,16 @@ from __future__ import annotations
 
 import math
 import re
-import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import clock
 from ..core import fieldcheck as FC
+from ..core import firstrun as FR
 from ..core import schedule as CS
 from ..core.model import SCHEDULE_FIELDS, Schedule, State
 from ..core.schedule_fields import (
@@ -213,16 +214,28 @@ def last_run_epoch(st: State, name: str) -> float:
     )
 
 
+def first_run_of(st: State, name: str, days: float) -> float | None:
+    """When the never-run calendar pass ``name`` (every ``days`` days) makes its first real run, or
+    None when it has no grace (no readable first event: a legacy log). The ONE function `ddflow
+    cadence` (`calendar_due`) and `schedule due` (`services.jobdue`) both call (`core.firstrun`)."""
+    return FR.first_run_at(name, st.first_event_at, days * 86400)
+
+
 def calendar_due(
     st: State, days: Mapping[str, float], now: float | None = None
 ) -> list[dict[str, Any]]:
-    """Calendar passes (name -> period in days) not recorded as run within their period --
-    or ever, so a weekly pass that has never run is due now rather than silently never."""
-    now = time.time() if now is None else now
+    """Calendar passes (name -> period in days) not recorded as run within their period -- or, for
+    one that never ran, once its FIRST run is reached: first known plus a per-pass offset spread
+    over the first interval (D-first-run-spread-2026-11-24), so a fresh project gets its passes one
+    at a time, none at once, none skipped. A legacy log with no first event is due as it always was."""
+    now = CLOCK.wall() if now is None else now
     due = []
     for name, period in days.items():
         last = last_run_epoch(st, name)
         age_days = (now - last) / 86400 if last else None
+        first = None if last else first_run_of(st, name, period)
+        if first is not None and now < first:
+            continue  # its first run is still ahead: `first_runs_waiting` lists it
         if age_days is None or age_days >= period:
             due.append(
                 {
@@ -235,6 +248,29 @@ def calendar_due(
                 }
             )
     return due
+
+
+def first_runs_waiting(
+    st: State, days: Mapping[str, float], now: float | None = None
+) -> list[dict[str, Any]]:
+    """The never-run calendar passes whose first run is still ahead, soonest first: when, the
+    offset into the first interval and the interval -- what `ddflow cadence` shows beside the due
+    ones, so a quiet fresh project is explained."""
+    now = CLOCK.wall() if now is None else now
+    rows = []
+    for name, period in days.items():
+        first = None if last_run_epoch(st, name) else first_run_of(st, name, period)
+        if first is not None and now < first:
+            known = clock.epoch(st.first_event_at, default=0.0)
+            rows.append(
+                {
+                    "cadence": name,
+                    "first_run_at": clock.iso_at(first),
+                    "offset_s": round(first - known, 1),
+                    "interval_s": period * 86400,
+                }
+            )
+    return sorted(rows, key=lambda r: (r["first_run_at"], r["cadence"]))
 
 
 # -- one definition ------------------------------------------------------------------------
