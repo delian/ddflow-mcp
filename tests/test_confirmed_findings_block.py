@@ -85,3 +85,15 @@ def test_a_refuted_finding_never_blocks(repo, tmp_path):
     assert t.exit == 0, t.reason
     _passed_over_it(repo)
     assert BLOCKER not in _complete(repo)[1]
+
+
+def test_filed_is_read_from_a_probe_by_whole_id_tokens():
+    """A short id (`T1`) and an id closing a sentence (`filed as B123.`) are filings; a prefix of
+    a known id, or an id nobody has, is not."""
+    from ddflow.services.gates.failed_review import _filed
+
+    known = {"T1", "B123456789a", "fix-x.y"}
+    assert _filed("filed as T1", known) and _filed("filed as B123456789a.", known)
+    assert _filed("tracked in (fix-x.y), see it", known) and _filed("T1: fixed later", known)
+    assert not _filed("filed as B1234", known) and not _filed("filed as T10", known)
+    assert not _filed("filed as nothing", known) and not _filed("filed as T1", None)

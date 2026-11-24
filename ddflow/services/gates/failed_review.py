@@ -1,7 +1,11 @@
 """A failed review gate is not a finished one (decision D-failed-review-gate, bug B85841c0846).
 
 `merge` and `complete` refuse a review gate whose latest outcome is failed unless every
-confirmed finding is followed by a later delta round that did not raise it again."""
+confirmed finding is followed by a later delta round that did not raise it again. Since
+B5280e03da1 (decision D-review-triage-r3) the block follows the confirmed FINDING, not the gate's
+outcome: a review gate that reads passed or partial while a confirmed finding is neither fixed
+(a later delta round), filed (the triage probe names an existing bug or task) nor waived (the
+operator's `gate skip`) holds them back too (`_confirmed_blockers`)."""
 
 from __future__ import annotations
 
@@ -25,14 +29,17 @@ FAILED_REVIEW_BLOCKER = "review gate(s) failed with findings not re-reviewed: "
 #: finding that nobody fixed, filed or waived (B5280e03da1, operator 2026-11-24).
 CONFIRMED_FINDING_BLOCKER = "confirmed review finding(s) not fixed, filed or waived: "
 
-_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{2,}")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def _filed(probe: str, known: Container[str] | None) -> bool:
     """Does a confirmed triage's probe name a bug or task that exists (``known``: the ids of
     the state's bugs and items)? That is the finding FILED: it is somebody's tracked work, no
     longer an unanswered review. None: the caller cannot say, nothing counts as filed."""
-    return known is not None and any(m in known for m in _ID.findall(probe or ""))
+    if known is None:
+        return False
+    # a token may close a sentence ("filed as B123.") or sit in brackets: trailing marks are not the id
+    return any(m.rstrip("._-") in known for m in _ID.findall(probe or ""))
 
 
 def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
@@ -144,7 +151,9 @@ def failed_review_blockers(
     defs: Mapping[str, GateDef] | None,
 ) -> list[str]:
     """One blocker for the review gates (any gate with a `reviewer`) of ``item_id``'s
-    pipeline that are FAILED and unanswered (`unresolved_review_failure`). The operator's way past is `gate skip --reason`."""
+    pipeline that are FAILED and unanswered (`unresolved_review_failure`); with none failed, the
+    blocker for a gate in any other outcome that still holds a confirmed finding nobody fixed,
+    filed or waived (`_confirmed_blockers`). The operator's way past is `gate skip --reason`."""
     it = state.items.get(item_id)
     if it is None:
         return []
