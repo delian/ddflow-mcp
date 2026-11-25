@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from conftest import run_cli
 from helpers import git as _git
 from helpers import state as _state
@@ -163,6 +164,44 @@ def test_b38f45faabc_project_config_composes_the_manual_slow_tier():
     for hook in ("compat-slow", "scenarios-slow", "mcp-conformance-slow"):
         assert f"pre-commit run {hook} --hook-stage manual --all-files" in command
     assert command.startswith(f"{CI.DEFAULT_COMMAND} && ")
+
+    parsed = yaml.safe_load((root / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    configured = {
+        hook["id"]: hook
+        for remote in parsed["repos"]
+        for hook in remote.get("hooks", [])
+        if "id" in hook
+    }
+    expected = {
+        "compat-slow": "pytest tests/compat -m slow",
+        "scenarios-slow": "pytest tests/test_scenarios.py -m slow",
+        "mcp-conformance-slow": "scripts/ci/mcp-conformance run --fetch",
+    }
+    for hook, entry in expected.items():
+        assert configured[hook]["stages"] == ["manual"]
+        assert entry in configured[hook]["entry"]
+
+
+def test_b38f45faabc_default_manual_stage_selects_only_the_slow_hook(repo):
+    _project(repo)
+    (repo / ".pre-commit-config.yaml").write_text(
+        "default_stages: [manual]\n"
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: ordinary\n"
+        "        name: ordinary\n"
+        "        entry: ruff check .\n"
+        "        language: system\n"
+        "        stages: [pre-push]\n"
+        "      - id: compat-slow\n"
+        "        name: compat slow\n"
+        "        entry: pytest tests/compat -m slow\n"
+        "        language: system\n"
+    )
+    command = CI.with_slow_tier(repo, Config.load(repo), CI.DEFAULT_COMMAND)
+    assert "pre-commit run compat-slow --hook-stage manual --all-files" in command
+    assert "pre-commit run ordinary --hook-stage manual" not in command
 
 
 def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():

@@ -118,11 +118,13 @@ def _manual_hook_ids(tree: Path) -> list[str]:
         lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
+    default = _stage_list(lines, "default_stages", top=True) or []
     found: list[str] = []
     for body in _hook_blocks(lines):
-        stages = _stage_list(body, "stages", top=False) or []
+        own = _stage_list(body, "stages", top=False)
+        stages = default if own is None else own
         ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
-        if ident and "manual" in stages:
+        if ident and "manual" in stages and "pre-push" not in stages:
             found.append(ident)
     return found
 
