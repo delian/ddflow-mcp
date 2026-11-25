@@ -45,6 +45,16 @@ commit, as before.
     DDFLOW_WORKTREE_BEHIND_IGNORE_GLOBS='[".ddflow/"]'                       (environment)
     prompt: "do not count docs/generated/ as being behind main" -> the agent runs the first line.
 
+## Releasing after phases
+
+    ddflow config --set flow.release_on_phase true
+    ddflow_configure set=flow.release_on_phase value=true  (MCP; disabled by default)
+    prompt: "cut a local version tag whenever a phase completes"
+
+The safe default is off. The direct-flow release never pushes; PR integration skips with a
+reason. If the server cannot cut in its checkout, completion still succeeds and the result
+contains a bounded `local_action` for the local agent and its `ddflow_session` note route.
+
 ## Where temporary data goes
 
 ddflow keeps its scratch space (ci clones and venvs, lane homes, pytest's base temp) in the project,
