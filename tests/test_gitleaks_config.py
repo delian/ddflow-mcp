@@ -348,3 +348,9 @@ def test_the_hermes_key_example_inside_longer_event_text_scans_clean(tmp_path):
 def test_this_test_file_itself_scans_clean(tmp_path):
     text = Path(__file__).read_text("utf-8")
     assert _scan_committed(tmp_path / "self", "tests/test_gitleaks_config.py", text) == 0
+
+
+def test_a_real_key_that_merely_begins_with_the_placeholder_still_fires(tmp_path):
+    real = _HERMES_EXAMPLE + "Q7fZ0pLm4Xn9"
+    line = '{"text":"rotated ' + real + ' yesterday"}\n'
+    assert _scan_committed(tmp_path / "prefix", ".ddflow/events/bf-3.jsonl", line) != 0
