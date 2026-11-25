@@ -111,8 +111,8 @@ CLI_VERBS: dict[tuple[str, ...], str] = {
     ("rule", "add"): "own check: rules are files, not log records, and are compared with "
     "each other by api.rules.rule_dedup_check -- and with every other kind by "
     "api._dedupe.check_add, through api.rules._cross_kind (D-rule-dedupe-everywhere)",
-    ("rule", "edit"): "own check: a new title or content runs api._dedupe.check_add through "
-    "api.rules._cross_kind (D-rule-dedupe-everywhere)",
+    ("rule", "edit"): "an existing record named by id, not a new definition; the add-time "
+    "duplicate check does not apply (B2721904749)",
     ("split",): WRITERS_EXEMPT["api/items/_split.py:split"],
     ("import",): WRITERS_EXEMPT["services/importer/_apply.py:apply_import"],
     ("promote", "add"): WRITERS_EXEMPT["services/promotions.py:add"],
@@ -558,9 +558,8 @@ def test_a_rule_answered_related_is_filed_and_says_so(proj):
     assert missing.exit == 1 and "not found" in missing.reason
 
 
-def test_rule_add_and_edit_run_the_shared_check():
-    """D-rule-dedupe-everywhere: the classification above is true -- both paths reach
-    `check_add` (through `_cross_kind`), and `rule` is a checked kind by default."""
+def test_rule_add_and_dry_run_run_the_shared_check():
+    """D-rule-dedupe-everywhere: add and dry-run reach `check_add` through `_cross_kind`."""
     import inspect
 
     from ddflow.config_sections.dedupe import DedupeConfig
@@ -574,7 +573,6 @@ def test_rule_add_and_edit_run_the_shared_check():
         R._add_checked_against_others: ("_cross_kind",),
         R._answer_other_kind: ("_cross_kind",),
         R.rule_update: ("_check_edit",),
-        R._check_edit: ("_cross_kind",),
         R.rule_dedup_check_dry_run: ("_cross_kind",),
     }
     for fn, callees in calls.items():

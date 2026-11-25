@@ -312,9 +312,10 @@ prompt or note — runs the same check against the log **before it writes**, wit
   the decision as the candidate. `--new` files it; `--related D` files it and reports
   `related`; `--extends D` / `--duplicate-of D` put the rule's text on that record while it
   is open (`record.extended`, no rule filed) and otherwise file the rule naming it;
-  `--check` lists both. `rule edit` (`ddflow_rule_edit`) runs it on a new title or
-  content and takes `--new` / `--related ID` (`new` / `related` over MCP; `ID` may be
-  another rule); an edit cannot be folded into another record. When the check cannot run
+  `--check` lists both. `rule edit` (`ddflow_rule_edit`) does not run this add-only check:
+  its id already names the existing record. An explicitly supplied `--related ID` is still
+  validated and reported, but no dedupe answer is required; an edit cannot be folded into
+  another record. When an add's check cannot run
   (an index that will not open), the rule is still filed and the result says so:
   `dedupe_unavailable` in `--json` and over MCP, `filed UNCHECKED` on the CLI line; records
   it merely resembles are listed after the line (`It reads like: ...`).
