@@ -32,11 +32,11 @@ def _config(url: str) -> str:
 
 def _chat(label: str, url: str, query: str, *, extra: str = "") -> str:
     return (
-        f"{PRE} export HERMES_HOME={HOME}; mkdir -p /probe/w; cd /probe/w; "
+        f"{PRE} export HERMES_HOME={HOME}; mkdir -p /probe/w; cd /probe/w; : > /probe/stub-mcp-log.jsonl; "
         f"hermes chat --oneshot -Q --format stream-json --provider custom --base-url {url} -m {LAN_MODEL} "
         f"--max-turns 5 --reasoning high {extra} -q '{query}' > /probe/{label}.out 2> /probe/{label}.err; "
         f"echo rc=$?; echo --out; cat /probe/{label}.out; echo --err; head -c 1200 /probe/{label}.err; "
-        "echo --stub-log; head -c 2500 /probe/stub-mcp-log.jsonl 2>&1"
+        "echo --stub-log; tail -c 2500 /probe/stub-mcp-log.jsonl 2>&1"
     )
 
 
@@ -62,16 +62,16 @@ def build(url: str) -> tuple[Probe, ...]:
             WALL_S,
         ),
         Probe(
-            "q3-oneshot-gateway-running-list",
-            "the same list after a gateway is already running for this home",
-            f"{PRE} export HERMES_HOME={HOME}; (nohup hermes gateway run --quiet > /probe/gw.out 2>&1 &); sleep 12; ps -eo pid,args | grep -i 'gateway run' | grep -v grep | cut -c1-120; "
-            + _chat("q3", url, _LIST).removeprefix(PRE),
-            WALL_S,
-        ),
-        Probe(
             "q4-z-list",
             "hermes -z: does it offer the stub's tool (route and caps from config)",
             f"{PRE} export HERMES_HOME={HOME}; mkdir -p /probe/w; cd /probe/w; hermes -z '{_LIST}' > /probe/q4.out 2> /probe/q4.err; echo rc=$?; echo --out; cat /probe/q4.out; echo --err; head -c 800 /probe/q4.err",
+            WALL_S,
+        ),
+        Probe(
+            "q3-oneshot-gateway-running-list",
+            "the same list after a gateway is already running for this home",
+            f"{PRE} export HERMES_HOME={HOME}; (nohup hermes gateway run --quiet > /probe/gw.out 2>&1 &); sleep 12; pgrep -af 'hermes_cli.main.*gateway' | cut -c1-120; echo gw-pgrep-rc=$?; head -c 300 /probe/gw.out; "
+            + _chat("q3", url, _LIST).removeprefix(PRE),
             WALL_S,
         ),
         Probe(

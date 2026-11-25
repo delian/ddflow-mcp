@@ -1,4 +1,7 @@
-"""Run the MCP probes (HR-probes-mcp): build the image, make an internal network, forward ONE host and port to
+"""Run the MCP probes (HR-probes-mcp). An operator-run script in `probes/`, outside the ddflow package and
+its layering rules (nothing in ddflow imports it); the docker boundary is `runner.Exec`, its sockets `isolated.py`.
+
+Run the MCP probes: build the image, make an internal network, forward ONE host and port to
 the container, run the batch as a non-root user, save dated fixtures, then remove every artifact.
 
     DDFLOW_PROBE_LAN_URL=http://HOST:PORT/v1 python probes/hermes/run_mcp_probes.py --out DIR --version 0.23.3 --date 2026-11-25
@@ -19,6 +22,7 @@ import isolated as ISO
 import mcp_probes as MCP
 import runner as R
 
+VERSION = "0.23.3"
 COMMIT = "caafe5389ae585ef77387a962aee05b1bcf17029"  # the v0.23.3 tag
 INSTALL_URL = "https://hermes-agent.nousresearch.com/install.sh"
 INSTALL_SHA256 = "c73dad4dcf7c9ecadb98578e28cc763d23d7be3fa1b513545319038795493214"
@@ -39,6 +43,11 @@ def main(argv: list[str] | None = None) -> int:
     if not (parts.hostname and parts.port):
         sys.stderr.write("set DDFLOW_PROBE_LAN_URL to http://HOST:PORT/v1 (never committed)\n")
         return 2
+    if a.version != VERSION:
+        sys.stderr.write(
+            f"this runner installs Hermes {VERSION}; --version {a.version} would mislabel the fixtures\n"
+        )
+        return 2
     tag, net, name = (
         "ddflow-hermes-probe-mcp:tmp",
         "ddflow-probe-int-mcp",
@@ -50,7 +59,20 @@ def main(argv: list[str] | None = None) -> int:
     fw = None
     try:
         script = ctx / "install.sh"
-        sh("curl", "-sS", "-o", str(script), INSTALL_URL)
+        dl = sh(
+            "curl",
+            "-sS",
+            "--fail",
+            "--location",
+            "--max-time",
+            "120",
+            "-o",
+            str(script),
+            INSTALL_URL,
+        )
+        if dl.returncode:
+            sys.stderr.write(f"download failed: {dl.stderr[-200:]}\n")
+            return 1
         import hashlib
 
         if hashlib.sha256(script.read_bytes()).hexdigest() != INSTALL_SHA256:
@@ -68,7 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         fw = ISO.Forwarder(gw, 0, parts.hostname, parts.port)
         fw.start()
         url = f"http://{gw}:{fw.port}/v1"
-        sh(*ISO.run_argv(name, pdir, image=tag, network=net))
+        started = sh(*ISO.run_argv(name, pdir, image=tag, network=net))
+        if started.returncode:
+            sys.stderr.write(f"container start failed: {started.stderr[-200:]}\n")
+            return 1
         ex = R.DockerExec(name)
         secrets = (parts.hostname, gw)
         bad = 0

@@ -90,6 +90,25 @@ def test_the_batch_is_a_few_prompts_each_bounded_and_on_the_one_route():
         assert "gemini" not in p.cmd.lower() and "10.220" not in p.cmd, p.id
 
 
+def test_the_z_probe_runs_before_any_gateway_is_started():
+    ids = [p.id for p in MCP.build(URL)]
+    z, gw = (next(i for i, n in enumerate(ids) if k in n) for k in ("-z-", "gateway"))
+    assert z < gw  # a gateway-free -z measurement, not one confounded by q3's live gateway
+
+
+def test_each_chat_probe_starts_with_an_empty_stub_log():
+    for p in MCP.build(URL):
+        if "hermes chat" in p.cmd:
+            assert ": > /probe/stub-mcp-log.jsonl" in p.cmd, p.id
+
+
+def test_the_forwarder_clears_the_connect_timeout_after_connecting():
+    import inspect
+
+    src = "".join(inspect.getsource(ISO.Forwarder._carry).split())
+    assert "settimeout(None)" in src
+
+
 def test_the_batch_asks_the_four_questions():
     text = " ".join(p.id for p in MCP.build(URL))
     for needle in ("default", "toolset", "gateway", "-z", "call"):

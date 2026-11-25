@@ -88,6 +88,9 @@ class Forwarder:
     def _carry(self, client: socket.socket) -> None:
         try:
             up = socket.create_connection(self.target, timeout=30)
+            up.settimeout(
+                None
+            )  # the 30 s bounds the CONNECT only: a reasoning model may be silent far longer
         except OSError:
             client.close()
             return
