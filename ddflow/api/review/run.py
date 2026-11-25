@@ -9,7 +9,6 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import gates as GD
-from ...services import identity as ID
 from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
@@ -218,7 +217,6 @@ def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
     it = st.items.get(item)
     if (
         not item
-        or not ID.agent_marker(args["agent"])
         or not args["force"]
         or (approval and approval != "request")
         or cfg.review.on_exceed == "warn"
