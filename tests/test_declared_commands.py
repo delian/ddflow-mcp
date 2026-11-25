@@ -31,12 +31,18 @@ from ddflow.surfaces.declared import (
     setup,
 )
 from ddflow.surfaces.declared.answer import ANSWER_PARAMS
+from ddflow.surfaces.registry import Param
 from ddflow.surfaces.tools import ADD_TOOLS, TOOLS
 
 FAMILIES = (
     knowledge, records, queue, lifecycle, rules, review, setup, reporting, hooks, flow, memory, export, cadence,
 )  # fmt: skip
 DECLARED = [c for f in FAMILIES for c in f.COMMANDS]
+
+
+def test_additional_flags_are_refused_on_positionals():
+    with pytest.raises(ValueError, match="additional CLI flags"):
+        Param("item", positional=True, additional_flags=("--item",))
 
 
 @pytest.mark.parametrize(

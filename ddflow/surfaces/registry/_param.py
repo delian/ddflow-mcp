@@ -102,6 +102,8 @@ class Param:
     def __post_init__(self) -> None:
         if self.positional and any(a.startswith("-") for a in self.aliases):
             raise ValueError(f"param {self.name!r}: a positional has no flag to alias")
+        if self.positional and self.additional_flags:
+            raise ValueError(f"param {self.name!r}: a positional has no additional CLI flags")
         _check_aliases(
             f"param {self.name!r}",
             self.aliases,
