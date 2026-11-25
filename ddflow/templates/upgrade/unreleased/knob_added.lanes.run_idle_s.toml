@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.run_idle_s"
+new = "900"
+why = "HR-lane-driver: a spawned lane silent for this many seconds is stopped and recorded idle_timeout (Hermes hides a 429 retry inside itself for minutes)."
+impact = "additive"
