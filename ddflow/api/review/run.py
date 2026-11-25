@@ -66,7 +66,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _review_force, _scope
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -332,12 +332,61 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
+def _one_forced_round(asked: list[str], args: dict[str, Any]) -> dict[str, Any] | O.Outcome:
+    """Authorize a separated multi-gate forced round once, for the whole call.
+
+    Past its own cap each gate otherwise constructs a different ``review.force`` approval:
+    filing the request twice, and spending the first gate's single-use answer before the
+    second gate starts. Spend one approval bound to the gate list and the round counts now;
+    ``approved_force`` tells those gates the budget exception is already recorded.
+    """
+    item = args["item"]
+    if not args["force"] or not args["approval"]:
+        return args
+    log, cfg, st = _load(args["repo"], args["agent"])
+    it = st.items.get(item)
+    if it is None or cfg.review.max_rounds <= 0:
+        return args
+    rounds = {g: _rounds_used(it, g) for g in asked}
+    if not any(done >= cfg.review.max_rounds for done in rounds.values()):
+        return args
+    gates = ",".join(asked)
+    why, forced = _review_force(
+        cfg,
+        item,
+        gates,
+        max(rounds.values()),
+        cfg.review.max_rounds,
+        args["reason"],
+        lambda _line: None,
+        log,
+        args["agent"],
+        args["approval"],
+        round_counts=rounds,
+    )
+    if why:
+        return O.refused(
+            "review",
+            why,
+            id=item,
+            gate=gates,
+            gates=asked,
+            outcome="",
+            findings=[],
+            text=why,
+        )
+    return {**args, "approval": "", "approved_force": forced}
+
+
 def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     """One review per gate, one after the other: the event log's read caches and its
     transaction guard are per process and unlocked, so two reviews in threads could fold
     an event twice or append outside the lock (why MCP offloads to a PROCESS). Each review
     already sends its chunks at once."""
-    outs = [_review_gate(**{**args, "gate": g}) for g in asked]
+    prepared = _one_forced_round(asked, args)
+    if isinstance(prepared, O.Outcome):
+        return prepared
+    outs = [_review_gate(**{**prepared, "gate": g}) for g in asked]
     worst = max(outs, key=lambda o: (o.exit != O.OK, o.exit))
     text = "\n\n".join(
         f"== {g}\n{o.data.get('text', o.reason)}" for g, o in zip(asked, outs, strict=True)
@@ -369,6 +418,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     force: bool = False,
     reason: str = "",
     approval: str = "",
+    approved_force: str = "",
     full: bool = False,
     exclude: str = "",
     include_pinned: bool = False,
@@ -494,6 +544,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "reason": reason,
         "agent": agent,
         "approval": approval,
+        "approved_force": approved_force,
         "full": full,
     }
     kind, done, forced, diff, how, why, rerun = _scope(
