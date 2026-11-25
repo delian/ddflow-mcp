@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from .safety import DEFAULT, EngineError, Limits
 
 PLACEHOLDERS = frozenset(
-    {"model", "session", "prompt_file", "dir", "effort", "max_turns", "mcp_config"}
+    {"model", "session", "prompt_file", "dir", "effort", "max_turns", "mcp_config", "base_url"}
 )
 SHELLS = frozenset(
     {

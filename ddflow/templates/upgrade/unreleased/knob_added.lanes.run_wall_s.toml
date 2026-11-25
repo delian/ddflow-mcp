@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.run_wall_s"
+new = "0"
+why = "HR-lane-driver: an optional wall bound for a spawned lane (0 = none); a lane past it is stopped and recorded idle_timeout."
+impact = "additive"

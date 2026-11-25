@@ -85,6 +85,16 @@ class LanesConfig:
         doc="An exit code that ends a lane as `transient` (`lane.ended` class `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention Hermes uses for 'requeue me, this was not a failure'. A transient end releases the lane's lease so the item is ready again, and the claim does not count toward the `[loops].max_claims_per_item` thrashing threshold (a loop of them is still bounded by `[loops].max_transient_per_item`). A descriptor can name more codes with `transient` in its `[headless].exit_codes`. 0 turns the code off; an exit of 0 is never transient.",
         check=_exit_code,
     )
+    run_idle_s: int = knob(
+        900,
+        doc="Seconds a spawned lane may be SILENT (no event on its stream) before its supervisor stops it and records `lane.ended` class `idle_timeout`. An agent can hide a rate-limit retry inside itself for minutes (some agents retry a rate limit for ten minutes a time), so its own stream cannot be trusted to end; the first run of a new agent home can also be quiet for a while. 0 turns the bound off. The stop is the interrupt first, then `stop_grace_s`.",
+        check=_whole,
+    )
+    run_wall_s: int = knob(
+        0,
+        doc="Seconds a spawned lane may run in total before its supervisor stops it and records `lane.ended` class `idle_timeout` (events do not extend it). 0, the default, sets no wall bound: the budget stop and `run_idle_s` bound a lane today; set it to cap a lane that keeps chattering without finishing.",
+        check=_whole,
+    )
     end_model_patterns: list[str] = knob(
         factory=lambda: [
             r"\b404\b",
