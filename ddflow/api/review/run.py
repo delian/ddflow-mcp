@@ -164,8 +164,9 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
     approved forced round stays combined even over the line threshold: separating it would
     spend one single-use approval per gate (Bea2c015b5e). Every out-of-budget gate without
-    that explicit approval runs gate by gate. The change is measured as the changed lines
-    of the diff a full review would send.
+    that explicit approval runs gate by gate, including a terminal person's reason-forced
+    call, so each gate keeps its own forcing evidence. The change is measured as the changed
+    lines of the diff a full review would send.
     """
     repo, item = args["repo"], args["item"]
     log, cfg, st = _load(repo, args["agent"])

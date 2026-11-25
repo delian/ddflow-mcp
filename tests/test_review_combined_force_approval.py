@@ -209,7 +209,6 @@ def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
         delta=True,
         force=True,
         reason="explicit delta scope",
-        approval="a-person-does-not-need-an-approval",
     )
 
     assert out.exit == 0, out.reason
