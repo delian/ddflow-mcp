@@ -110,8 +110,12 @@ def check_after_merge(
     cmd, _why = CI.main_command(repo, cfg)
     if not cmd:
         return {}  # no CI command in this project: nothing to check, nothing to claim
+    default_full = mode == "full" and not cfg.ci.command.strip()
     res = CI.run(
-        repo, cfg, ref=sha or "HEAD", command=cmd, changed_from=since,
+        repo, cfg, ref=sha or "HEAD",
+        # Re-resolve a default full command against the scratch tree CI.run actually tests;
+        # main_command's checkout-specific composition belongs to status/pre-push only.
+        command="" if default_full else cmd, changed_from=since, full=default_full,
         tick=lease_tick(log, cfg, st, item),
     )  # fmt: skip
     kept = (

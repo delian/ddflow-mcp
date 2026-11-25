@@ -315,6 +315,33 @@ def test_b38f45faabc_failed_github_run_for_the_main_head_is_red(repo: Path, monk
     assert got.head == head and got.checks == ("github ci",)
 
 
+def test_b38f45faabc_passed_github_run_of_the_head_is_green(repo: Path, monkeypatch) -> None:
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(
+        MW.CI,
+        "remote_result",
+        lambda *_a, **_k: CI.Result("passed", checks=[CI.Check("github ci", True)], sha=head),
+        raising=False,
+    )
+    cfg = Config.load(repo)
+    cfg.ci.on_merge = "off"  # The successful remote run itself supplies test evidence.
+    got = MW.current(repo, cfg, _state(repo))
+    assert got.state == MW.GREEN and got.evidence == "check" and got.verified == head
+
+
+def test_b38f45faabc_remote_result_for_another_sha_is_ignored(repo: Path, monkeypatch) -> None:
+    _init(repo)
+    monkeypatch.setattr(
+        MW.CI,
+        "remote_result",
+        lambda *_a, **_k: CI.Result("passed", checks=[CI.Check("github ci", True)], sha="f" * 40),
+        raising=False,
+    )
+    got = MW.current(repo, Config.load(repo), _state(repo))
+    assert got.state == MW.UNKNOWN and not got.verified
+
+
 def test_a_repository_with_nothing_recorded_is_unknown(repo: Path, monkeypatch) -> None:
     _init(repo)
     monkeypatch.setattr(MW.CI, "remote_result", lambda *_a, **_k: None, raising=False)

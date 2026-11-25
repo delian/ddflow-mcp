@@ -336,6 +336,22 @@ def test_a_failed_check_keeps_the_hooks_output_tail(repo, tmp_path):
     assert [c["id"] for c in checks if not c["ok"]] == ["gitleaks"]
 
 
+def test_b38f45faabc_default_full_canary_re_resolves_on_the_tested_tree(repo, monkeypatch):
+    sha = _project(repo)
+    (repo / ".ddflow" / "config.toml").write_text('[ci]\non_merge = "full"\n')
+    seen = {}
+
+    def run(_repo, _cfg, **kwargs):
+        seen.update(kwargs)
+        return CI.Result("passed", sha=sha)
+
+    monkeypatch.setattr(CI, "run", run)
+    out = A.check_after_merge(repo, sha=sha)
+    assert out["status"] == "passed"
+    assert seen["command"] == ""  # CI.run resolves against its scratch worktree, not repo.
+    assert seen["full"] is True
+
+
 def test_the_merge_verb_reports_the_base_health(repo, fake_precommit):
     _project(repo, bad=True)
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "w.txt")
