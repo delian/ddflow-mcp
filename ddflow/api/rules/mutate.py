@@ -15,7 +15,6 @@ from .write import _record_in_log, _retire_in_log, _update_manifest
 def _check_edit(
     repo: Path,
     rule_id: str,
-    fields: dict[str, Any],
     answer: RuleDedupAnswer | None,
     agent: str,
 ) -> tuple[O.Outcome | None, dict[str, Any]]:
@@ -82,7 +81,7 @@ def rule_update(
             id=rule_id,
         )
     storage = RulesStorage(repo)
-    stop, extra = _check_edit(repo, rule_id, fields, dedup_answer, agent)
+    stop, extra = _check_edit(repo, rule_id, dedup_answer, agent)
     if stop is not None:
         return stop
 

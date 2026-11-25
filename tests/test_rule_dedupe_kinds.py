@@ -149,6 +149,16 @@ def test_an_edit_still_refuses_fold_answers(proj):
     assert R.RulesStorage(proj).get("r-x").content == UNRELATED
 
 
+def test_an_edit_accepts_an_existing_log_record_related_id(proj):
+    _add_unrelated_rule(proj)
+    code, out, err = run_cli(
+        proj, "rule", "edit", "r-x", "--content", RESTATED, "--related", "D-mig"
+    )
+    assert code == 0, (code, out, err)
+    assert "related to D-mig" in out
+    assert R.RulesStorage(proj).get("r-x").content == RESTATED
+
+
 def test_an_edit_rejects_an_unknown_related_id(proj):
     _add_unrelated_rule(proj)
     out = R.rule_update(
