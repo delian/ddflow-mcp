@@ -15,6 +15,7 @@ from ...services import review as RV
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
+from ...services.gates.failed_review import _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
@@ -579,10 +580,10 @@ def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
         or not evidence.get("reviewed_head")
     ):
         return []
-    carried: set[str] = set()
-    found = LB.full(evidence).get("chunk_findings")
-    if GD.is_triageable(found):
-        carried = {f["digest"] for f in found}
+    found = _findings_payload(evidence)
+    if found is None:
+        return []  # no readable verdict payload is not an explicit clean review
+    carried = {f["digest"] for f in found}
     dropped = [(d, fam) for d, fam in unrechecked if d not in carried]
     return dropped if len(dropped) == len(unrechecked) else []
 

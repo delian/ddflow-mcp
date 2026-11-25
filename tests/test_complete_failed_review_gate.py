@@ -396,6 +396,45 @@ def test_an_unchanged_delta_does_not_settle_an_unavailable_review(repo, tmp_path
     assert CONFIRMED_BLOCKER in _complete(repo)[1]
 
 
+def test_unchanged_delta_with_null_full_findings_creates_no_resolution(repo, tmp_path):
+    """A missing clean verdict is not an explicit empty findings list and never settles a defect."""
+    _clean_pass_after_the_fix(repo, tmp_path)
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = {**state.items["T1"].gates["critic"].evidence, "chunk_findings": None}
+    EventLog(repo).append(
+        "gate.passed", "T1", {"gate": "critic", "outcome": "passed", "evidence": evidence}
+    )
+
+    out = api.review(repo, gate="critic", item="T1", branch="feat", delta=True)
+
+    assert out.exit == 3 and "stays passed" in out.reason, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    assert "unchanged_delta_fixed" not in state.items["T1"].gates["critic"].evidence
+    assert CONFIRMED_BLOCKER in _complete(repo)[1]
+
+
+@pytest.mark.parametrize("shape", ["null", "absent", "malformed", "unreadable"])
+def test_unchanged_delta_clearance_requires_readable_full_findings(shape):
+    """The merge-side corroboration independently rejects missing or unreadable verdict payloads."""
+    from ddflow.core import blobref as B
+    from ddflow.services.gates.failed_review import _cleared_by_unchanged_delta
+
+    evidence = {
+        "review_kind": "full",
+        "status": "REVIEWED",
+        "reviewed_head": "a" * 40,
+        "unchanged_delta_fixed": {"reviewed_head": "a" * 40, "digests": ["finding-digest"]},
+    }
+    if shape == "null":
+        evidence["chunk_findings"] = None
+    elif shape == "malformed":
+        evidence["chunk_findings"] = {"not": "a findings list"}
+    elif shape == "unreadable":
+        evidence["chunk_findings"] = B.Unavailable("abc123", "blob is missing")
+
+    assert not _cleared_by_unchanged_delta(evidence, "finding-digest")
+
+
 def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_path):
     """The merge guard refuses a digest resolution bound to another tree, not just its claim."""
     _clean_pass_after_the_fix(repo, tmp_path)

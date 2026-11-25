@@ -42,13 +42,24 @@ def _filed(probe: str, known: Container[str] | None) -> bool:
     return any(m.rstrip("._-") in known for m in _ID.findall(probe or ""))
 
 
-def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
-    from .outcomes import is_triageable  # lazy: outcomes imports us back (see below)
+def _findings_payload(evidence: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The readable numbered-findings payload, including an explicit clean ``[]`` verdict.
 
+    Null, absent, blob-unavailable, malformed and mixed payloads return None: they cannot prove
+    that a reviewer dropped a finding. This deliberately differs from ``is_triageable``, whose
+    non-empty-list meaning answers whether there are findings left to triage.
+    """
     found = LB.full(evidence or {}).get("chunk_findings")
-    if not is_triageable(found):
-        return set()
-    return {f["digest"] for f in found}
+    if not isinstance(found, list) or not all(
+        isinstance(f, dict) and isinstance(f.get("digest"), str) and f["digest"] for f in found
+    ):
+        return None
+    return found
+
+
+def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
+    found = _findings_payload(evidence)
+    return set() if found is None else {f["digest"] for f in found}
 
 
 def _is_delta_round(ev: Mapping[str, Any]) -> bool:
@@ -68,6 +79,9 @@ def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
     """
     resolution = ev.get("unchanged_delta_fixed")
     if not isinstance(resolution, Mapping):
+        return False
+    found = _findings_payload(ev)
+    if found is None:
         return False
     digests = resolution.get("digests")
     return bool(
