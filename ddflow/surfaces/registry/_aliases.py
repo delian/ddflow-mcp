@@ -158,100 +158,26 @@ def _hide_from_abbreviation(parser: argparse.ArgumentParser) -> None:
     parser._get_option_tuples = visible  # type: ignore[method-assign]
 
 
-def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) -> set[int]:
-    """Indices consumed as option arguments, which cannot be command words."""
-    positions = set()
-    for index, token in enumerate(tokens):
-        if token == "--":
-            break
-        parsed_option = parser._parse_optional(token)
-        action = parsed_option[0] if parsed_option else None
-        if action is None:
-            continue
-        if parsed_option[2] is not None and action.nargs != argparse.REMAINDER:
-            continue
-        if action.nargs is None or isinstance(action.nargs, int):
-            count = 1 if action.nargs is None else action.nargs
-            positions.update(range(index + 1, min(len(tokens), index + 1 + count)))
-            continue
-        if action.nargs == argparse.REMAINDER:
-            positions.update(range(index + 1, len(tokens)))
-            continue
-        limit = min(len(tokens), index + 2) if action.nargs == "?" else len(tokens)
-        for value_at in range(index + 1, limit):
-            if tokens[value_at] == "--":
-                break
-            next_option = parser._parse_optional(tokens[value_at])
-            if next_option is not None and next_option[0] is not None:
-                break
-            positions.add(value_at)
-    return positions
-
-
-def _flags_in_scope(
-    index: int,
-    root_flags: dict[str, Alias],
-    command_flags: list[tuple[int, dict[str, Alias]]],
-    flags: dict[str, Alias],
-    positions_known: bool,
-) -> dict[str, Alias]:
-    """The deepest flag scope entered before ``index`` (legacy merged scope as fallback)."""
-    if not positions_known:
-        return flags
-    scoped = root_flags
-    for command_at, command_scoped in command_flags:
-        if index <= command_at:
-            break
-        scoped = command_scoped
-    return scoped
-
-
 def used_aliases(
     parser: argparse.ArgumentParser, args: argparse.Namespace, argv: Iterable[str] = ()
 ) -> list[Alias]:
-    """Aliases typed: commands, global flags before them, and local flags after the last.
-
-    Position matters when the same spelling has two meanings. For example the canonical global
-    ``--agent ID history`` is not history's deprecated ``--agent`` shard-filter alias.
-    """
-    tokens = list(argv)
-    out = []
+    """The aliases a parsed command line went through: the command words typed (from the
+    namespace the subparsers filled) and the flags typed (from ``argv``, up to ``--``)."""
+    out: list[Alias] = []
     node = parser
-    root_flags: dict[str, Alias] = dict(getattr(node, "_compat_flags", {}))
-    flags = dict(root_flags)
-    command_flags: list[tuple[int, dict[str, Alias]]] = []
-    search_from = 0
-    positions_known = True
-    value_positions: set[int] = set()
+    flags: dict[str, Alias] = dict(getattr(node, "_compat_flags", {}))
     while True:
         sub = next((a for a in node._actions if isinstance(a, argparse._SubParsersAction)), None)
         typed = getattr(args, sub.dest, None) if sub is not None else None
         if sub is None or typed is None or typed not in sub.choices:
             break
-        value_positions.update(_option_value_positions(node, tokens))
-        command_at = next(
-            (
-                index
-                for index in range(search_from, len(tokens))
-                if tokens[index] == typed and index not in value_positions
-            ),
-            None,
-        )
-        if command_at is not None:
-            search_from = command_at + 1
-        else:
-            # Older callers supply parsed commands in args but only flags (or nothing) in argv.
-            positions_known = False
         if hit := getattr(sub, "_compat", {}).get(typed):
             out.append(hit)
         node = sub.choices[typed]
         flags.update(getattr(node, "_compat_flags", {}))
-        if command_at is not None:
-            command_flags.append((command_at, dict(flags)))
-    for index, token in enumerate(tokens):
+    for token in argv:
         if token == "--":
             break
-        candidates = _flags_in_scope(index, root_flags, command_flags, flags, positions_known)
-        if (hit := candidates.get(token.split("=", 1)[0])) and hit not in out:
+        if (hit := flags.get(token.split("=", 1)[0])) and hit not in out:
             out.append(hit)
     return out
