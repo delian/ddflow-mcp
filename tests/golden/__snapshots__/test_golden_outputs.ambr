@@ -1342,9 +1342,10 @@
           Record kinds checked on add, and offered as candidates -- across kinds, so a
           new bug is shown the open task that fixes it. Default: bug, task, phase,
           lesson, decision, research, memory, rule. A rule (a file, not a log record)
-          is checked on `rule add` and on a `rule edit` of its title or content
-          against every other kind, and compared with the other rules by its own
-          check; it is never offered as a candidate.
+          is checked on `rule add` against every other kind, and compared with the
+          other rules by its own check; `rule edit` does not run the add-only check
+          because its id already names the record. Rules are never offered as
+          candidates.
       digest.escalate_after = '1h, 24h'   [default]
           Two ages, comma separated. An operator-queue entry is a 'nudge' when it
           appears, 'needs' once it has waited the first age and 'urgent' once it has
