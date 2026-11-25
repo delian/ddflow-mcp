@@ -127,6 +127,25 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path,
     assert _calls(seen) == calls_before + 1
 
 
+def test_zero_text_line_forced_round_spends_one_approval(repo, tmp_path, monkeypatch):
+    """A measured zero-line change still needs one combined approval, not one per gate."""
+    seen = _setup(repo, tmp_path)
+    first = api.review(repo, gate=GATES, item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    monkeypatch.setattr(api.run, "_changed_lines", lambda *_args: 0)
+    _git(repo, "mv", "x.py", "renamed.py")
+    _git(repo, "commit", "-qm", "pure rename")
+    approval = _approval(repo)
+    calls_before = _calls(seen)
+
+    out = _forced_review(repo, "approved pure-rename verification", approval)
+
+    assert out.exit == 0, out.reason
+    assert _calls(seen) == calls_before + 1
+    for gate in GATES.split(","):
+        assert set(_item(repo).gates[gate].evidence["combined_gates"]) == set(GATES.split(","))
+
+
 def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     """An in-budget first gate must not repeatedly authorize its capped sibling."""
     seen = _setup(repo, tmp_path)
@@ -226,7 +245,7 @@ def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
         assert "combined_gates" not in evidence
 
 
-@pytest.mark.parametrize("exclusion", ["pin", "glob"])
+@pytest.mark.parametrize("exclusion", ["pin", "pin-untouched", "glob"])
 def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exclusion):
     """Bea2c015b5e: excluded content was never review-covered; real source changes stale it."""
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)  # isolated fixture repo is safe
@@ -241,12 +260,14 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
         f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
         'model = "gemini-2.5-pro"\ngates = ["critic"]\n'
     )
-    if exclusion == "pin":
+    if exclusion.startswith("pin"):
         (repo / ".ddflow" / "pins.toml").write_text(
             '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
             'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
             'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
         )
+    if exclusion == "pin-untouched":
+        (repo / "default.toml").write_text("value = 0\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "add own.py", "--globs", "own.py")
@@ -254,18 +275,23 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
     assert claimed.ok, claimed.reason
     it = _item(repo)
     tree = worktrees.load_path(repo, it.worktree)
-    (tree / "default.toml").write_text("value = 0\n")
+    if exclusion != "pin-untouched":
+        (tree / "default.toml").write_text("value = 0\n")
     (tree / "own.py").write_text("x = 1\n")
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "T1: item work and pin setup")
     first = api.review(repo, gate="critic", item="T1", called_from=tree)
     assert first.exit == 0, first.reason
     evidence = _item(repo).gates["critic"].evidence
-    assert "default.toml" in evidence["reviewed_paths"]  # measured, but excluded from input
-    assert "default.toml" in evidence.get("excluded_paths", []), sorted(evidence)
+    if exclusion == "pin-untouched":
+        assert "own.py" in evidence["reviewed_paths"]
+        assert evidence["excluded_paths"] == []  # no pin appeared in the item's own diff
+    else:
+        assert "default.toml" in evidence["reviewed_paths"]  # measured, but excluded from input
+        assert "default.toml" in evidence.get("excluded_paths", []), sorted(evidence)
 
     _git(repo, "merge", "-q", "--no-edit", it.branch)
-    if exclusion == "pin":
+    if exclusion.startswith("pin"):
         code, out, err = run_cli(repo, "pins", "regenerate", "--only", "default")
         assert code == 0, out + err
     else:

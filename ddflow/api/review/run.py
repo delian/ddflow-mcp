@@ -128,14 +128,14 @@ _LENSES = {
 }
 
 
-def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> int:
-    """Plain diff size when ordinary or approved-forced combination can use it."""
+def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:
+    """Diff size and whether this scope is eligible to combine; zero is a real size."""
     if not (plain and alike):
-        return 0
+        return 0, False
     under = int(cfg.review.combined_under_lines or 0)
     if under > 0 or (args["force"] and args["approval"]):
-        return _changed_lines(cfg, st, args)
-    return 0
+        return _changed_lines(cfg, st, args), True
+    return 0, False
 
 
 def _any_gate_over_cap(it, gates: list[str], cap: int) -> bool:
@@ -144,7 +144,7 @@ def _any_gate_over_cap(it, gates: list[str], cap: int) -> bool:
 
 
 def _approved_forced_order(
-    cfg, it, args: dict[str, Any], asked: list[str], lines: int, unjustified: bool
+    cfg, it, args: dict[str, Any], asked: list[str], eligible: bool, unjustified: bool
 ) -> list[str] | None:
     """The gate order for one approved forced combined round, or None for normal routing.
 
@@ -152,7 +152,7 @@ def _approved_forced_order(
     combining under that in-budget gate could license its capped sibling forever. Name
     breaks equal-round ties, so gate order cannot change the binding.
     """
-    if unjustified or lines <= 0 or not (args["force"] and args["approval"]):
+    if unjustified or not eligible or not (args["force"] and args["approval"]):
         return None
     cap = cfg.review.max_rounds
     if not _any_gate_over_cap(it, asked, cap):
@@ -178,11 +178,13 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
-    lines = _combined_change_lines(cfg, st, args, plain, alike)
+    lines, eligible = _combined_change_lines(cfg, st, args, plain, alike)
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
-    primary_first = _approved_forced_order(cfg, st.items.get(item), args, asked, lines, unjustified)
+    primary_first = _approved_forced_order(
+        cfg, st.items.get(item), args, asked, eligible, unjustified
+    )
     if primary_first:
         return _review_combined(primary_first, args, lines, under, log, cfg)
     if (
