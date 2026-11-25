@@ -90,6 +90,9 @@ def test_used_aliases_keeps_namespace_only_and_flags_only_callers():
     assert used_aliases(parser, parsed) == []
     only_flags = used_aliases(parser, parsed, ["--agent", "alpha"])
     assert [alias.old for alias in only_flags] == ["--agent"]
+    collision = parser.parse_args(["history", "--agent", "history"])
+    collision_flags = used_aliases(parser, collision, ["--agent", "history"])
+    assert [alias.old for alias in collision_flags] == ["--agent"]
 
 
 def test_tail_is_last_n_oldest_first(repo):

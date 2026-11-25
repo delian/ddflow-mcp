@@ -158,6 +158,15 @@ def _hide_from_abbreviation(parser: argparse.ArgumentParser) -> None:
     parser._get_option_tuples = visible  # type: ignore[method-assign]
 
 
+def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) -> set[int]:
+    """Indices consumed as one-value option arguments, which cannot be command words."""
+    return {
+        index + 1
+        for index, token in enumerate(tokens[:-1])
+        if (action := parser._option_string_actions.get(token)) is not None and action.nargs is None
+    }
+
+
 def used_aliases(
     parser: argparse.ArgumentParser, args: argparse.Namespace, argv: Iterable[str] = ()
 ) -> list[Alias]:
@@ -175,13 +184,22 @@ def used_aliases(
     last_command = -1
     search_from = 0
     positions_known = True
+    value_positions: set[int] = set()
     while True:
         sub = next((a for a in node._actions if isinstance(a, argparse._SubParsersAction)), None)
         typed = getattr(args, sub.dest, None) if sub is not None else None
         if sub is None or typed is None or typed not in sub.choices:
             break
-        if typed in tokens[search_from:]:
-            command_at = tokens.index(typed, search_from)
+        value_positions.update(_option_value_positions(node, tokens))
+        command_at = next(
+            (
+                index
+                for index in range(search_from, len(tokens))
+                if tokens[index] == typed and index not in value_positions
+            ),
+            None,
+        )
+        if command_at is not None:
             first_command = min(first_command, command_at)
             last_command = command_at
             search_from = command_at + 1
