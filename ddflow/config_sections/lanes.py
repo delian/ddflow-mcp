@@ -87,7 +87,7 @@ class LanesConfig:
     )
     run_idle_s: int = knob(
         900,
-        doc="Seconds a spawned lane may be SILENT (no event on its stream) before its supervisor stops it and records `lane.ended` class `idle_timeout`. An agent can hide a rate-limit retry inside itself for minutes (Hermes retries a 429 for ten minutes a time), so its own stream cannot be trusted to end; the first run of a new agent home can also be quiet for a while. 0 turns the bound off. The stop is the interrupt first, then `stop_grace_s`.",
+        doc="Seconds a spawned lane may be SILENT (no event on its stream) before its supervisor stops it and records `lane.ended` class `idle_timeout`. An agent can hide a rate-limit retry inside itself for minutes (some agents retry a rate limit for ten minutes a time), so its own stream cannot be trusted to end; the first run of a new agent home can also be quiet for a while. 0 turns the bound off. The stop is the interrupt first, then `stop_grace_s`.",
         check=_whole,
     )
     run_wall_s: int = knob(
