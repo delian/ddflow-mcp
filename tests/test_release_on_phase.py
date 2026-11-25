@@ -190,6 +190,52 @@ def test_b175_an_unexpected_cut_error_does_not_undo_phase_completion(
     assert _tags(repo) == ["v1.0.0"]
 
 
+def test_b175_generic_complete_exception_action_uses_the_phase_id_and_serializes(
+    phase_repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _bare = phase_repo
+    _enable(repo)
+    pass_pipeline(repo, "P9")
+    from ddflow import api
+    from ddflow.services import phase_release as PR
+
+    def fail_cut(*_args, **_kwargs):
+        raise RuntimeError("simulated tag failure")
+
+    monkeypatch.setattr(PR.FS, "cut", fail_cut)
+
+    result = api.complete(repo, "P9", model="claude-opus-5")
+
+    assert result.exit == 0, result.reason
+    arguments = result.data["release"]["local_action"]["record"]["call"]["arguments"]
+    assert arguments["item"] == "P9"
+    assert json.dumps(result.data)
+
+
+def test_b175_a_non_ok_cut_refusal_gets_the_local_fallback(
+    phase_repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    repo, _bare = phase_repo
+    _enable(repo)
+    from ddflow.services import phase_complete as PC
+    from ddflow.services import phase_release as PR
+
+    monkeypatch.setattr(
+        PR.FS,
+        "cut",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            ok=False, nothing=False, reason="simulated cut refusal"
+        ),
+    )
+    result = PC.complete(EventLog(repo, "operator"), Config.load(repo), "P9")
+
+    release = result.data["release"]
+    assert release["skipped"] == "simulated cut refusal"
+    assert release["local_action"]["record"]["call"]["arguments"]["item"] == "P9"
+
+
 def test_b175_cli_config_enables_the_existing_knob(phase_repo) -> None:
     repo, _bare = phase_repo
 

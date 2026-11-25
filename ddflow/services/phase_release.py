@@ -74,6 +74,7 @@ def release_after_phase(repo: Path, cfg: Config, log: EventLog, phase_id: str) -
             "release": {
                 "skipped": cut.reason or "nothing was cut",
                 "pushed": False,
+                **({} if cut.nothing else {"local_action": _local_action(phase_id)}),
             }
         }
     return {
