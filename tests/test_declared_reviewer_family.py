@@ -72,6 +72,38 @@ def test_a_manual_record_is_still_judged_by_its_model_name(log, cfg, gd):
     assert ok and "google" in why, why
 
 
+def _config_with_named_reviewer(repo, name: str, family: str):
+    from ddflow.config import Config
+
+    (repo / ".ddflow").mkdir()
+    (repo / ".ddflow" / "reviewers.toml").write_text(
+        f'[[reviewer]]\nname = "{name}"\nmodel = "{name}"\n'
+        f'family = "{family}"\ngates = ["critic"]\n'
+    )
+    return Config.load(repo)
+
+
+def test_configured_reviewer_name_uses_its_declared_family(repo, log):
+    """B187e21162d: --reviewer-model <config name> is not an unknown model."""
+    name = "fictional-cross-family-reviewer"
+    cfg = _config_with_named_reviewer(repo, name, "deepseek")
+    _item(log)
+    G.record(log, cfg, "T1", "critic", "passed", evidence={"model": name})
+    ok, why = G.reviewer_independence(fold(log.read_all()), cfg, "T1", "claude-opus-5")
+    assert ok and "deepseek" in why, why
+
+
+def test_configured_name_in_author_family_is_not_independent(repo, log):
+    """Name resolution must never turn a same-family reviewer into another family."""
+    name = "fictional-same-family-reviewer"
+    cfg = _config_with_named_reviewer(repo, name, "anthropic")
+    cfg.agent.reviewer_independence = "family"
+    _item(log)
+    G.record(log, cfg, "T1", "critic", "passed", evidence={"model": name})
+    ok, why = G.reviewer_independence(fold(log.read_all()), cfg, "T1", "claude-opus-5")
+    assert not ok and "same as the author" in why, why
+
+
 @pytest.mark.parametrize("family", ["", "unknown", "UNKNOWN"])
 def test_an_undeclared_family_falls_back_to_the_name(log, cfg, gd, family):
     _item(log)

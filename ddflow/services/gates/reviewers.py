@@ -108,6 +108,24 @@ def reviewer_ran(state: State, item_id: str, gates: Mapping[str, GateDef] | None
     return False
 
 
+def _configured_reviewer_family(model: str, cfg: Config) -> str:
+    """The declared family when ``model`` is exactly one configured reviewer's name.
+
+    Manual ``--reviewer-model`` evidence lacks the ``reviewer`` provenance that unlocks
+    ``_declared_family``. It still names that reviewer directly, so resolving the name through
+    the same loader honours its operator entry without guessing a family from the name.
+    """
+    if not model or cfg.root is None:
+        return ""
+    from .. import review as RV  # keep services.review's gates import direction acyclic
+
+    named = [r for r in RV.load_reviewers(cfg.root) if r.name == model]
+    if len(named) != 1:
+        return ""
+    fam = str(named[0].resolved_family()).strip().lower()
+    return "" if fam == "unknown" else fam
+
+
 def _reviewer_fams(
     state: State, it, gates: Mapping[str, GateDef] | None, cfg: Config
 ) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
@@ -128,6 +146,7 @@ def _reviewer_fams(
         fam = (
             (
                 _declared_family(rec.evidence)
+                or _configured_reviewer_family(m, cfg)
                 or family_name_of(m, cfg.agent.families)
                 or family_of(m, cfg).strip().lower()
             )
