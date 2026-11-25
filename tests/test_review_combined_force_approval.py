@@ -172,7 +172,7 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
 
 
 def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
-    """An in-budget first gate must never authorize its capped sibling without approval."""
+    """c52b846203c92017: an unapproved mixed-budget attempt is atomic."""
     seen = _setup(repo, tmp_path, under=150)
     first = api.review(repo, gate="critic", item="T1", branch="feat")
     assert first.exit == 0, first.reason
@@ -182,8 +182,10 @@ def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
     out = _forced_review(repo, "agent has no operator approval")
 
     assert out.exit == 3
-    assert _calls(seen) == calls_before + 1
-    assert _item(repo).gates["critic"].evidence["rounds"] == 1
+    assert _calls(seen) == calls_before, (out.reason, out.data)
+    it = _item(repo)
+    assert it.gates["critic"].evidence["rounds"] == 1
+    assert "rubber_duck" not in it.gates
 
 
 def test_warn_mode_keeps_combining_past_cap(repo, tmp_path):

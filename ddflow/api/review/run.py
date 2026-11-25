@@ -9,6 +9,7 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import gates as GD
+from ...services import identity as ID
 from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
@@ -66,7 +67,13 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _cite_grant, _justification, _mark_partial_retry, _scope
+from .scope import (
+    _budget_on_grants,
+    _cite_grant,
+    _justification,
+    _mark_partial_retry,
+    _scope,
+)
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -168,10 +175,11 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
     reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
     approved forced round stays combined even over the line threshold: separating it would
-    spend one single-use approval per gate (Bea2c015b5e). Every out-of-budget gate without
-    that explicit approval runs gate by gate, including a terminal person's reason-forced
-    call, so each gate keeps its own forcing evidence. The change is measured as the changed
-    lines of the diff a full review would send.
+    spend one single-use approval per gate (Bea2c015b5e). An agent's unapproved forced call
+    is preflighted against every capped sibling before any gate runs; a terminal person's
+    reason-forced call, or one fully covered by standing grants, runs gate by gate so each
+    gate keeps its own forcing evidence. The change is measured as the changed lines of the
+    diff a full review would send.
     """
     repo, item = args["repo"], args["item"]
     log, cfg, st = _load(repo, args["agent"])
@@ -193,7 +201,56 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
         and not _any_out_of_rounds(cfg, st.items.get(item), asked, args)
     ):
         return _review_combined(asked, args, lines, under, log, cfg)
+    refused = _unapproved_forced_preflight(log, cfg, st, args, asked)
+    if refused is not None:  # a refusal is falsy
+        return refused
     return _review_each(asked, args)
+
+
+def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
+    """Refuse an unapproved mixed-budget attempt before any sibling can run.
+
+    The regular per-gate budget route owns approval requests and standing grants. Asking it
+    here for every capped gate preserves those semantics without letting an earlier in-budget
+    gate launch a reviewer or record a result first (c52b846203c92017).
+    """
+    item, approval = args["item"], args["approval"]
+    it = st.items.get(item)
+    if (
+        not item
+        or not ID.agent_marker(args["agent"])
+        or not args["force"]
+        or (approval and approval != "request")
+        or cfg.review.on_exceed == "warn"
+        or not _any_gate_over_cap(it, asked, cfg.review.max_rounds)
+    ):
+        return None
+    for gate in sorted(asked, key=lambda g: (-_rounds_used(it, g), g)):
+        used = _rounds_used(it, gate)
+        if used < cfg.review.max_rounds:
+            continue
+        said: list[str] = []
+        why, _forced = _budget_on_grants(
+            log, args["repo"], cfg, st, it, {**args, "gate": gate}, used, said.append
+        )
+        if not why:
+            continue
+        text = "\n".join([*said, why])
+        if args["on_progress"]:
+            for line in [*said, why]:
+                args["on_progress"](line)
+        return O.refused(
+            "review",
+            why,
+            id=item,
+            gate=gate,
+            gates=asked,
+            outcome="",
+            findings=[],
+            how="",
+            text=text,
+        )
+    return None
 
 
 def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
