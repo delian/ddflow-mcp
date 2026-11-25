@@ -8,8 +8,8 @@ from typing import Any
 
 from ...core import blobref as B
 from ...services import gates as GD
-from ...services import logblobs as LB
 from ...services import review as RV
+from ...services.gates.outcomes import review_evidence, review_gate_ids
 from ..review_supersede import carry
 from .delta import _last_head
 from .records import _prior_evidence
@@ -21,12 +21,11 @@ def _finding_listing(it, gate: str) -> str:
     gates = (
         [gate]
         if gate
-        else sorted(g for g, r in it.gates.items() if (r.evidence or {}).get("chunk_findings"))
+        else [g for g in review_gate_ids(it) if review_evidence(it, g).get("chunk_findings")]
     )
     lines = []
     for g in gates:
-        rec = it.gates.get(g)
-        found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
+        found = review_evidence(it, g).get("chunk_findings")
         if not GD.is_triageable(found):
             continue
         mine = it.triage.get(g, {})
@@ -171,12 +170,11 @@ def _mirror_sibling_gates(
     point = _design_point(location)
     claim = _claim_text({"detail": detail, "title": title})
     mirrored: list[str] = []
-    for g2 in sorted(it.gates or {}):
+    for g2 in review_gate_ids(it):
         if g2 == gate:
             continue
         mine = it.triage.get(g2, {})
-        rec = it.gates.get(g2)
-        found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
+        found = review_evidence(it, g2).get("chunk_findings")
         if not GD.is_triageable(found):
             continue
         n = _match_sibling(found, digest, point, claim)
