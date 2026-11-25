@@ -131,6 +131,14 @@ def test_option_value_positions_include_explicit_integer_arities():
     trailing_optional = ["history", "--optional"]
     assert _option_value_positions(parser, trailing_optional) == set()
 
+    variable = argparse.ArgumentParser()
+    variable.add_argument("--files", nargs="+")
+    variable.add_argument("--by-agent")
+    abbreviated = ["--files", "a", "--by", "x", "history"]
+    assert _option_value_positions(variable, abbreviated) == {1, 3}
+    attached = ["--files", "a", "--by=x", "history"]
+    assert _option_value_positions(variable, attached) == {1}
+
 
 def test_variable_option_values_do_not_capture_a_command_word():
     import argparse
