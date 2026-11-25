@@ -2,8 +2,9 @@
 
 Both completion doors use this one service. It has no harness, forge or network dependency:
 direct flows use the existing version cutter with ``push=False``; pull-request flows return a
-structured skip. A cut failure is data in the successful phase-completion result, never an
-exception that makes that completed phase look unfinished.
+structured skip. An operational cut failure (I/O, git or decode) is data in the successful
+phase-completion result; a cut programming error propagates. Neither undoes the completion
+recorded before the cut runs.
 """
 
 from __future__ import annotations
