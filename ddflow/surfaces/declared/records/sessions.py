@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+import argparse
+
 from ._shared import (
     Command,
     Param,
     _api,
 )
+
+_WAKE_REASONS = ("message", "ready", "merge_offer", "yield")
+
+
+def _wake_reason(value: str) -> str:
+    if value not in _WAKE_REASONS:
+        raise argparse.ArgumentTypeError(
+            f"invalid choice: {value!r}; free text goes in --text"
+        ) from None
+    return value
+
 
 COMMANDS: tuple[Command, ...] = (
     Command(
@@ -89,10 +102,11 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "reason",
-                help="Why it wakes the receiver.",
-                cli_help="",
+                help="Why it wakes the receiver; free text goes in --text.",
+                cli_help="the wake kind; free text goes in --text",
+                cli_type=_wake_reason,
                 default="message",
-                choices=("message", "ready", "merge_offer", "yield"),
+                choices=_WAKE_REASONS,
             ),
             Param("item", help="Item it concerns.", cli_help="", default=""),
         ),
