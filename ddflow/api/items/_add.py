@@ -299,6 +299,15 @@ class TaskDraft:
     allow_unknown_needs: bool = False
 
 
+def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
+    """Normalize the legacy item/keyword call through the one input record."""
+    if isinstance(draft, str):
+        return TaskDraft(draft, **legacy)
+    if legacy:
+        raise TypeError("task_add takes a TaskDraft, not TaskDraft plus keyword fields")
+    return draft
+
+
 def task_add(
     repo: Path,
     draft: TaskDraft | str,
@@ -329,11 +338,7 @@ def task_add(
     ``answer`` is one bundled parameter, not three (BACKLOG B179).
     """
 
-    if isinstance(draft, str):
-        # Compatibility for the old item/keyword call shape; the fields meet in one record.
-        draft = TaskDraft(draft, **legacy)
-    elif legacy:
-        raise TypeError("task_add takes a TaskDraft, not TaskDraft plus keyword fields")
+    draft = _task_draft(draft, legacy)
     item = draft.id
     base = IT.TaskDraft(
         item,
