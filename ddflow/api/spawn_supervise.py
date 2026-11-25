@@ -148,6 +148,33 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
         ).start()
 
 
+def _drain(tee, handle, driver, cfg, t, log, e, signals, done):
+    """Read the lane's stream to its end under the budget stop. Returns the timer that stops a lane
+    the budget only INTERRUPTED (the caller cancels it), or None. The watchdog is stood down in a
+    finally: it never outlives the run, also when reading it raised."""
+    escalate = None
+    try:
+        verdict = BS.enforce(
+            tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
+            record=lambda kind, data: log.append(kind, e.item, data),
+        )  # fmt: skip
+        if verdict.outcome == BS.STOPPED:
+            signals.append("budget_stopped")
+            if (
+                verdict.interrupts
+            ):  # the adapter was only INTERRUPTED: stop it for good after the grace
+                escalate = threading.Timer(
+                    BS.Params.from_config(cfg).stop_grace_s, _stop_if_running, (driver, handle, cfg)
+                )
+                escalate.daemon = True
+                escalate.start()
+        for _ in tee.events(handle):  # whatever the budget stop did not read
+            pass
+    finally:
+        done.set()
+    return escalate
+
+
 def supervise(repo: Path, lane: str) -> int:
     repo = Path(repo)
     e = REG.read(repo, lane)
@@ -224,26 +251,7 @@ def supervise(repo: Path, lane: str) -> int:
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes, lambda: wd.touch(CLOCK.monotonic()))
     done = threading.Event()
     _start_watchdog(wd, stop, done)
-    escalate = None
-    try:
-        verdict = BS.enforce(
-            tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
-            record=lambda kind, data: log.append(kind, e.item, data),
-        )  # fmt: skip
-        if verdict.outcome == BS.STOPPED:
-            signals.append("budget_stopped")
-            if (
-                verdict.interrupts
-            ):  # the adapter was only INTERRUPTED: stop it for good after the grace
-                escalate = threading.Timer(
-                    BS.Params.from_config(cfg).stop_grace_s, _stop_if_running, (driver, handle, cfg)
-                )
-                escalate.daemon = True
-                escalate.start()
-        for _ in tee.events(handle):  # whatever the budget stop did not read
-            pass
-    finally:
-        done.set()  # the watchdog never outlives the run, also when reading it raised
+    escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
