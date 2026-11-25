@@ -20,6 +20,28 @@ def skipped_after_failure(it, gate: str) -> bool:
     return False
 
 
+def skip_after_failure_note(it, gate: str) -> str:
+    """Describe an approved skip with the approval and its failed run's counts."""
+    if not skipped_after_failure(it, gate):
+        return ""
+    approval = (it.gates[gate].evidence.get("approval") or {}).get("ask", "")
+    if not approval:
+        return "skipped after a failed run"
+    for run in reversed(it.runs_of(gate)):
+        if run.outcome == "skipped":
+            continue
+        if run.outcome != "failed":
+            break
+        evidence = run.evidence or {}
+        failed = len(evidence.get("failed_tests") or ()) + int(
+            evidence.get("failed_tests_more") or 0
+        )
+        baseline = evidence.get("baseline") or {}
+        known_red = len(baseline.get("still_failing") or baseline.get("ids") or ())
+        return f"skipped under approval {approval} ({failed} failed, {known_red} known red)"
+    return "skipped after a failed run"
+
+
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
     """Blockers for each `[gates].merge_blocked_by_failed` gate (default ci) that is FAILED
     or skipped over a failure: landing that is main going red (B23bd81462d). The way past is
