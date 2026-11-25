@@ -76,6 +76,29 @@ develop, merges it into production, tags it and merges the tag back into develop
 mode it opens the release request instead, and `pr sync` tags the merge commit once a
 person merges it and opens the back-merge request.
 
+**Optional release when a phase completes.** `[flow].release_on_phase` is **disabled by default**.
+When enabled, both `phase complete P` and `complete P` use the same core to
+attempt `version cut` with pushing disabled and add `{version, tag, sha, pushed:false}` to
+the result. This local operation works offline and uses no harness-specific path; publish
+remains the operator's separate decision. It never pushes a tag. With `integration = "pr"`
+it does not cut or open a request: the result instead explains that the automatic release
+was skipped. A cut refusal, including nothing new to release, or an unexpected cut failure
+is reported without changing the successful phase completion. Parallel phase completions
+use the cutter's existing version/tag conflict checks; one best-effort attempt runs per
+completion with no retries or background work. Remote/container agents receive the same
+structured result from their configured ddflow server; no extra prompt or local filesystem
+fallback is introduced.
+
+```sh
+# Explicitly opt in through the ordinary file/CLI/MCP configuration machinery.
+ddflow config --set flow.release_on_phase true
+# Equivalent file setting:
+# [flow]
+# release_on_phase = true
+# Equivalent existing MCP action:
+# ddflow_configure set=flow.release_on_phase value=true
+```
+
 **A hotfix's back-merge is tracked.** Under gitflow + pull requests the hotfix item
 completes once production has the fix, but the production → develop request it opens is
 recorded (`pr status` lists it under `back_merges`) and every later `pr sync` re-asks the
