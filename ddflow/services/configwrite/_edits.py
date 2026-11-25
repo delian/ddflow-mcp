@@ -26,7 +26,14 @@ class Spelled(str):
 
 
 def _literal(value: object) -> str:
-    return TC.literal(value) if isinstance(value, Spelled) else TC.value(value)
+    if not isinstance(value, Spelled):
+        return TC.value(value)
+    literal = TC.literal(value)
+    try:
+        tomllib.loads(f"v = {literal}")
+    except tomllib.TOMLDecodeError:
+        return TC.value(str(value))
+    return literal
 
 
 @dataclass(frozen=True)
