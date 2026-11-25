@@ -143,3 +143,23 @@ def test_b2fdc79eed6_unavailable_blob_does_not_fabricate_a_zero_count(repo):
         assert f"skipped under approval {approval} (1 failed, known-red count unavailable)" in (
             text
         ), text
+
+
+def test_b2fdc79eed6_unavailable_approval_is_not_rendered_as_absent(repo):
+    _approved_skip(repo, {"failed_tests": ["tests/a.py::test_a"]})
+    EventLog(repo, "probe").append(
+        "gate.skipped",
+        "T1",
+        {
+            "gate": "critic",
+            "by": "bot",
+            "reason": "replacement skip",
+            "evidence": {
+                "approval": {B.KEY: f"sha256:{'0' * 64}", "bytes": 1},
+            },
+        },
+    )
+
+    for text in _status_texts(repo):
+        assert "skipped under an approval (record unavailable)" in text, text
+        assert "skipped under approval Q" not in text, text

@@ -61,6 +61,8 @@ def _skip_after_failure_note(it, gate: str) -> str:
     if failed_run is None:
         return ""
     approval_value = LB.value(it.gates[gate].evidence or {}, "approval")
+    if isinstance(approval_value, B.Unavailable):
+        return "skipped under an approval (record unavailable)"
     approval = approval_value.get("ask", "") if isinstance(approval_value, dict) else ""
     if not approval:
         return "skipped after a failed run"
