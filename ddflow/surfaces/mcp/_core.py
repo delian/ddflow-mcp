@@ -206,6 +206,11 @@ _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings
 _OPTIONAL_KEYS_BY_COMMAND = {"complete": ("release",), "phase_complete": ("release",)}
 
 
+def _optional_keys_for(command: str) -> tuple[str, ...]:
+    """The optional fields advertised and projected for one registry command."""
+    return (*_OPTIONAL_KEYS, *_OPTIONAL_KEYS_BY_COMMAND.get(command, ()))
+
+
 #: The first protocol revision with `outputSchema` and `structuredContent`.
 _STRUCTURED_SINCE = "2025-06-18"
 

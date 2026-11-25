@@ -12,8 +12,8 @@ from ..registry import CliPolicy, Command, Param, by_tool
 from ..tools._common import _api
 from . import queue_cli as L
 
-# B175's optional `release` is supplied through `mcp._OPTIONAL_KEYS` without
-# making this legacy object schema dynamic.
+# B175's optional `release` is supplied through `mcp._OPTIONAL_KEYS_BY_COMMAND`
+# without making this legacy object schema dynamic.
 PHASE_COMPLETE_PAYLOAD = ("id", "evidence", "tasks", "done", "abandoned")
 
 

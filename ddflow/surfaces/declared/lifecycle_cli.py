@@ -510,7 +510,7 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
 
 
 # Declared MCP compatibility fields. B175's conditional `release` belongs to
-# `mcp._OPTIONAL_KEYS`; a callable declaration would erase this schema entirely.
+# `mcp._OPTIONAL_KEYS_BY_COMMAND["complete"]`; a callable declaration would erase this schema.
 COMPLETE_MCP_PAYLOAD = (
     *COMPLETE_BODY[:10],
     "wake",
