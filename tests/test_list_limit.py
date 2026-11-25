@@ -141,7 +141,7 @@ def test_ba0b65a05cb_mcp_real_cap_reports_asked_limit_and_next_offset(real_cap_p
 
 
 def test_ba0b65a05cb_state_all_without_tasks_stays_empty(repo):
-    """The documented state=all filter is not an alias for all task states."""
+    """A no-task store keeps the documented state=all empty result."""
     run_cli(repo, "init")
     asked = R.LIST_MAX_LIMIT * 3
 
