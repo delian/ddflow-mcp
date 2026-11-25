@@ -50,6 +50,8 @@ def _rows(done: Any) -> list[dict[str, Any]]:
         return []
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return []
+    if not all(type(row.get("databaseId", 0)) is int for row in rows):
+        return []
     return rows
 
 
