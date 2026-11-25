@@ -152,17 +152,15 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
     supersedes = csv_list(draft.supersedes)
     for target in supersedes:
         if target == did:
-            return O.failed(
-                "decision.recorded", "a decision cannot replace itself", id=did, by=target
-            )
+            return O.failed("decision.recorded", "a decision cannot replace itself", id=did, by=did)
         if target not in st.decisions:
-            return O.failed("decision.recorded", f"no such decision {target!r}", id=did, by=target)
+            return O.failed("decision.recorded", f"no such decision {target!r}", id=did, by=did)
         if _creates_supersession_cycle(st, target, did):
             return O.failed(
                 "decision.recorded",
                 f"superseding {target!r} by {did!r} would create a supersession cycle",
                 id=did,
-                by=target,
+                by=did,
             )
     fields: dict[str, Any] = {
         "title": draft.title,

@@ -171,7 +171,34 @@ def test_b5e511ff249_decision_add_refuses_a_nonexistent_target(repo):
 
     assert refused.exit == FAIL, refused
     assert "no such decision 'D-missing'" in refused.reason
+    assert refused.data["by"] == "D-new"
     assert api.decision_show(repo, "D-new").exit == FAIL
+
+
+def test_b5e511ff249_decision_add_extension_does_not_bypass_validation(repo):
+    """B5e511ff249: an extension must not accept and drop an invalid edge."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D-old", "--title", "old", "--decision", "a")
+
+    code, out, err = run_cli(
+        repo,
+        "decision",
+        "add",
+        "--id",
+        "D-new",
+        "--title",
+        "extended",
+        "--decision",
+        "more detail",
+        "--supersedes",
+        "D-missing",
+        "--extends",
+        "D-old",
+    )
+
+    assert code == FAIL, (out, err)
+    assert "no such decision 'D-missing'" in err
 
 
 def test_b5e511ff249_decision_add_refuses_a_supersession_cycle(repo):
@@ -195,6 +222,7 @@ def test_b5e511ff249_decision_add_refuses_a_supersession_cycle(repo):
 
     assert refused.exit == FAIL, refused
     assert "supersession cycle" in refused.reason
+    assert refused.data["by"] == "D1"
     assert api.decision_show(repo, "D2").data["decision"]["status"] == "accepted"
 
 
