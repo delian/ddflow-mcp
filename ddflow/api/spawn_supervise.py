@@ -185,15 +185,17 @@ def supervise(repo: Path, lane: str) -> int:
     )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
     signals: list[str] = []
     stopped: list[str] = []
+    stop_lock = threading.Lock()  # the watchdog thread and the SIGTERM handler may both ask to stop
 
     def stop(why: str, sig: str = "operator_stopped") -> None:
         """A stop: the interrupt first (the Lane contract), the stop after the grace when the agent
         is still running; an adapter without an interrupt is stopped at once. ``sig`` is the end
         class's signal: an operator's stop by default, `idle_timeout` from the watchdog."""
-        if stopped:
-            return
-        stopped.append(why)
-        signals.append(sig)
+        with stop_lock:  # check-and-record is one step: the FIRST stop's reason and signal win
+            if stopped:
+                return
+            stopped.append(why)
+            signals.append(sig)
         caps = getattr(handle, "capabilities", frozenset())
         if "interrupt" in caps and callable(getattr(driver, "interrupt", None)):
             try:
