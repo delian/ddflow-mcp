@@ -122,7 +122,7 @@ def test_b38f45faabc_full_default_command_runs_the_manual_slow_tier_once(repo):
     """The full canary includes the configured slow tier; fast and selected runs do not."""
     _project(repo)
     (repo / ".pre-commit-config.yaml").write_text(
-        "default_stages: [pre-push]\n"
+        "default_stages: [pre-push, manual]\n"
         "repos:\n"
         "  - repo: local\n"
         "    hooks:\n"
@@ -139,7 +139,9 @@ def test_b38f45faabc_full_default_command_runs_the_manual_slow_tier_once(repo):
     cfg = Config.load(repo)
     cfg.ci.on_merge = "full"
     command, _ = CI.main_command(repo, cfg)
-    assert command.count("pre-commit run --hook-stage manual --all-files") == 1
+    assert command.count("--hook-stage manual --all-files") == 1
+    assert "pre-commit run compat-slow --hook-stage manual --all-files" in command
+    assert "pre-commit run tests --hook-stage manual" not in command
     cfg.ci.on_merge = "fast"
     fast, _ = CI.main_command(repo, cfg)
     assert "--hook-stage manual" not in fast
@@ -149,14 +151,21 @@ def test_b38f45faabc_project_config_composes_the_manual_slow_tier():
     root = Path(__file__).resolve().parents[1]
     cfg = Config.load(root)
     command = CI.with_slow_tier(root, cfg, CI.DEFAULT_COMMAND)
-    assert command.count(CI.MANUAL_COMMAND) == 1
+    assert command.count("--hook-stage manual --all-files") == 1
+    assert "pre-commit run compat-slow scenarios-slow mcp-conformance-slow" in command
     assert command.startswith(f"{CI.DEFAULT_COMMAND} && ")
 
 
 def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():
     head = "a" * 40
     rows = [
-        {"workflowName": "ci", "headSha": "b" * 40, "status": "completed", "conclusion": "failure"},
+        {
+            "workflowName": "ci",
+            "headSha": "b" * 40,
+            "status": "completed",
+            "conclusion": "success",
+            "updatedAt": "2026-11-25T12:00:00Z",
+        },
         {"workflowName": "ci", "headSha": head, "status": "in_progress", "conclusion": ""},
         {
             "workflowName": "ci",
@@ -181,6 +190,44 @@ def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():
     got = remote(Path("/repo"), Config(), head=head, branch="main", fetch=fetch)
     assert got is not None and got.status == "failed" and got.sha == head
     assert [c.id for c in got.checks if not c.ok] == ["github ci"]
+
+
+def test_b38f45faabc_unfinished_remote_workflow_is_not_a_green_main():
+    head = "a" * 40
+    rows = [
+        {"workflowName": "tests", "headSha": head, "status": "completed", "conclusion": "success"},
+        {
+            "workflowName": "compat",
+            "headSha": head,
+            "status": "completed",
+            "conclusion": "success",
+            "updatedAt": "2026-11-25T10:00:00Z",
+        },
+        {"workflowName": "compat", "headSha": head, "status": "in_progress", "conclusion": ""},
+    ]
+
+    def fetch(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+
+    assert CI.remote_result(Path("/repo"), Config(), head=head, branch="main", fetch=fetch) is None
+
+
+def test_b38f45faabc_github_startup_failure_is_red():
+    head = "a" * 40
+    rows = [
+        {
+            "workflowName": "ci",
+            "headSha": head,
+            "status": "completed",
+            "conclusion": "startup_failure",
+        }
+    ]
+
+    def fetch(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+
+    got = CI.remote_result(Path("/repo"), Config(), head=head, branch="main", fetch=fetch)
+    assert got is not None and got.status == "failed"
 
 
 def test_b38f45faabc_malformed_remote_run_ids_are_no_evidence_not_an_exception():

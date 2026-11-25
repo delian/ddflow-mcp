@@ -126,7 +126,8 @@ def test_b38f45faabc_lane_full_run_also_runs_the_manual_slow_tier(project, stubs
     )
     res = CI.run(project, Config.load(project), base="main", for_item=True, full=True)
     assert res.ok and res.scope["scope"] == "full"
-    assert res.command.count("pre-commit run --hook-stage manual --all-files") == 1
+    assert res.command.count("--hook-stage manual --all-files") == 1
+    assert "pre-commit run compat-slow --hook-stage manual --all-files" in res.command
     assert len(_calls(stubs, "precommit")) == 2
 
 

@@ -35,7 +35,6 @@ _SUBMODULE_OF = {
     "Result": "types",
     # precommit
     "DEFAULT_COMMAND": "precommit",
-    "MANUAL_COMMAND": "precommit",
     "PRE_COMMIT_CONFIG": "precommit",
     "PRE_PUSH_RUN": "precommit",
     "_FAIL_LANGUAGE": "precommit",

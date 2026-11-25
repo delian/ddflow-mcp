@@ -19,7 +19,7 @@ from .types import Check, Result
 
 _FIELDS = "databaseId,workflowName,headSha,status,conclusion,updatedAt,url"
 _LIMIT = 50
-_FAILURES = {"failure", "timed_out"}
+_FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 
 
 def _latest_completed(rows: list[dict[str, Any]], head: str) -> dict[str, dict[str, Any]]:
@@ -59,6 +59,12 @@ def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
     latest = _latest_completed(rows, head)
     if not latest:
         return None
+    failed = any(row.get("conclusion") in _FAILURES for row in latest.values())
+    # A completed failure stays red during a rerun; otherwise pending work is no verdict.
+    if not failed and any(
+        row.get("headSha") == head and row.get("status") != "completed" for row in rows
+    ):
+        return None
     checks = [
         Check(
             f"github {name}",
@@ -67,7 +73,7 @@ def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
         )
         for name, row in sorted(latest.items())
     ]
-    if any(row.get("conclusion") in _FAILURES for row in latest.values()):
+    if failed:
         return Result("failed", checks=checks, sha=head)
     if all(row.get("conclusion") == "success" for row in latest.values()):
         return Result("passed", checks=checks, sha=head)
