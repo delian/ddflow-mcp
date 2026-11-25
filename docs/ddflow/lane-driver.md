@@ -130,6 +130,15 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   the served model and the key's environment NAME (the value is read live, never written to a
   file). No provider block is written for a generic harness; one that needs it registers an
   extension.
+- **route on the command line, a turn cap always, a silent lane stopped** (HR-lane-driver): an agent that
+  takes its provider as flags (Hermes: `--provider custom --base-url ... -m ...`) names `[headless]
+  base_url_flag`; the lane route's endpoint URL fills it (only then: an agent without the key is not
+  handed one). `[headless] max_turns_default` is the cap every lane gets when its template names none
+  (needs `max_turns_flag`): an agent whose own default is unlimited must never run a lane uncapped.
+  The supervisor also stops a lane SILENT for `[lanes] run_idle_s` seconds (default 900) or running past
+  `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
+  which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
+  be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
 - **hooks:** `swarm.lanehooks` installs what the descriptor can host (a `--settings` file for a
   settings-arg harness, else the worktree's lease-checking git hook: level `detect`) and the
   template's `min_hooks` is judged on it.

@@ -76,8 +76,8 @@ def test_headless_is_what_the_cli_reference_documents_and_nothing_more():
     assert (hl.resume_flag, hl.max_turns_flag) == ("--resume", "--max-turns")
     assert hl.exit_codes["0"] and hl.exit_codes["130"] and hl.exit_codes["1"]
     assert "75" not in hl.exit_codes  # 75 is for a kanban worker only, not a lane
-    assert hl.effort_flag == ""  # documented for cron jobs only: not guessed for chat
-    assert "headless.effort_flag" not in _h().given
+    # the effort flag WAS documented for cron jobs only, then probed for chat (p06-reasoning, 2026-11-24)
+    assert hl.effort_flag == "--reasoning" and _h().facts["headless.effort_flag"]["s"] == "verified"
 
 
 def test_hooks_are_the_documented_shell_hooks_not_installed_by_ddflow():

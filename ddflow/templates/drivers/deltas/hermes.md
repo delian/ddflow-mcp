@@ -71,3 +71,35 @@ set `HERMES_ACCEPT_HOOKS=1`.
 
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.
+
+## Hermes as a worker lane (HR-lane-driver)
+
+`ddflow spawn --run` launches Hermes through the generic path, from the descriptor alone (no Hermes-specific
+code). What a lane is handed, all from `[headless]` and `[mcp]`:
+
+- `hermes chat --oneshot -Q --query-file <prompt file> --provider custom --base-url <route endpoint> -m <served
+  model> --max-turns <cap> --reasoning <effort> -t terminal,file,code_execution,todo,ddflow --format
+  stream-json`, started in the lane's WORKTREE (a one-shot runs in its process cwd: probed 2026-11-24).
+- **A turn cap every time** (`max_turns_default = 40`, or the template's `max_turns`): Hermes's own
+  `agent.max_turns` is unlimited by default (probed), and `--max-turns` does bound a run (probed on the LAN
+  DeepSeek endpoint: one tool call, then exit 1).
+- **Toolsets without kanban** (A9), and without delegation, memory and web on purpose: `delegation` runs up to
+  10 children at 250 iterations each that ddflow's caps cannot see (ORC-subagent-attribution); `memory` writes
+  unattended. `ddflow` is the lane's MCP server toolset. The exact combination was never run in one command.
+- `--reasoning` comes from the template's `effort`; the LAN DeepSeek endpoint refuses Hermes's default
+  (HTTP 400), so a template for it sets `effort = "high"`.
+- A **lane-private `HERMES_HOME`** under the lane's private files with ONE `config.yaml` holding ddflow's MCP
+  entry (HR-lane-mcp-inject); a one-shot reaches it as `mcp__ddflow__<tool>` (probed 2026-11-25). The first run
+  of a new home prepares its runtime from PyPI (about 20 s and 480 MB, probed): the idle bound
+  (`[lanes] run_idle_s`, default 900) tolerates it. A copied home is refused (absolute paths) and a lane
+  without network needs a pre-warmed one (warming a home is not something ddflow does).
+- Stream: `started`, `tool` (also MCP calls) and `settled` with the tokens (`templates/streams.d/hermes.toml`).
+  A silent lane (a 429 retried inside Hermes for ten minutes a time) is stopped by `run_idle_s` and recorded
+  `idle_timeout`; exit 75 is `transient` (HR-exit75); stop is SIGINT, then the stop after `stop_grace_s`.
+
+**What the sandbox does not confine.** A Hermes terminal backend (local, Docker, SSH, ...) confines only the
+terminal and file tools' commands: the agent process, its MCP servers and hooks run on the HOST, so the
+lane's worktree, lease and ddflow's guards stay the boundary. Hermes's own subagents are flat (depth 1) and
+invisible to ddflow's caps and budget (gap: ORC-subagent-attribution, PRF-budget-spine). A lane's credentials:
+a single-use rotating refresh token is never copied into a lane home, and `~/.ssh`, `~/.aws`, `~/.kube` and
+`~/.netrc` are not given to lanes (the owner of that default is P-safeguards.defaults: not built here).
