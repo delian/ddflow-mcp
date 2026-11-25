@@ -192,6 +192,8 @@ def decision_supersede(
             "it is replaced by one that says what is true now.",
             id=item,
         )
+    if by not in st.decisions:
+        return O.failed("decision.superseded", f"no such decision {by!r}", id=item, by=by)
     log.append("decision.superseded", item, {"by": by, "reason": reason})
     # Built directly: `reason` is a WIRE field here (why the decision was replaced) and
     # also the Outcome's own, and the helpers refuse to guess which one you meant.
