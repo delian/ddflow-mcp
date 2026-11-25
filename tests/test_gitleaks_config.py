@@ -316,10 +316,10 @@ def test_a_16hex_value_under_another_field_in_an_event_shard_still_fires(tmp_pat
     assert _scan_committed(tmp_path / "real", ".ddflow/events/a.jsonl", line) != 0
 
 
-# The review finding quoted in the committed event shard rs-l6.jsonl gives `exec_argv` an example
-# argument `HERMES_KEY=sk-live-abc123`: a sequential placeholder, not a credential. Built from
-# pieces so this file does not carry the literal. Named by exact value, the generic-api-key rule
-# and the event-log shard files only.
+# A review finding quoted in committed event shards gives `exec_argv` a placeholder
+# `HERMES_KEY=` example whose value is a sequential filler, not a credential. The literal is built
+# from pieces below and never spelled in prose, so this file scans clean itself. Named by exact
+# value, the generic-api-key rule and the event-log shard files only.
 _HERMES_EXAMPLE = "HERMES_KEY=" + "sk-" + "live-" + "abc" + "123"
 
 
@@ -337,3 +337,14 @@ def test_another_hermes_key_value_in_an_event_shard_still_fires(tmp_path):
 def test_the_hermes_key_example_outside_the_event_logs_still_fires(tmp_path):
     line = "such as env_names=['" + _HERMES_EXAMPLE + "'] returns\n"
     assert _scan_committed(tmp_path / "elsewhere", "docs/x.md", line) != 0
+
+
+def test_the_hermes_key_example_inside_longer_event_text_scans_clean(tmp_path):
+    # the shape of an event record that quotes the example mid-sentence
+    line = '{"text":"the example ' + _HERMES_EXAMPLE + ' is a placeholder, not a key"}\n'
+    assert _scan_committed(tmp_path / "long", ".ddflow/events/bf-2.jsonl", line) == 0
+
+
+def test_this_test_file_itself_scans_clean(tmp_path):
+    text = Path(__file__).read_text("utf-8")
+    assert _scan_committed(tmp_path / "self", "tests/test_gitleaks_config.py", text) == 0
