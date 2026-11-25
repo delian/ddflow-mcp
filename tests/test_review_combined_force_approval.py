@@ -20,6 +20,18 @@ from ddflow.infra.log import EventLog
 GATES = "rubber_duck,critic"
 
 
+def _calls(seen: Path) -> int:
+    return seen.read_text().count("call")
+
+
+def _fake_reviewer(tmp_path: Path, seen: Path | None = None) -> Path:
+    reviewer = tmp_path / "fake-reviewer"
+    logging = f"printf 'call\\n' >> '{seen}'\n" if seen is not None else ""
+    reviewer.write_text(f"#!/bin/sh\ncat >/dev/null\n{logging}echo 'STATUS: NO FINDINGS'\n")
+    reviewer.chmod(reviewer.stat().st_mode | stat.S_IXUSR)
+    return reviewer
+
+
 def _advance_x(repo: Path, message: str) -> None:
     (repo / "x.py").write_text("x = 1\ny = 3\n")
     _git(repo, "add", "x.py")
@@ -34,11 +46,7 @@ def _commit_main_and_merge(repo: Path, tree: Path, path: str, message: str) -> N
 
 def _setup(repo: Path, tmp_path: Path, under: int = 1) -> Path:
     seen = tmp_path / "reviewer-calls"
-    reviewer = tmp_path / "fake-reviewer"
-    reviewer.write_text(
-        f"#!/bin/sh\ncat >/dev/null\nprintf 'call\\n' >> '{seen}'\necho 'STATUS: NO FINDINGS'\n"
-    )
-    reviewer.chmod(reviewer.stat().st_mode | stat.S_IXUSR)
+    reviewer = _fake_reviewer(tmp_path, seen)
     run_cli(repo, "init")
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
@@ -60,17 +68,22 @@ def _item(repo: Path):
     return fold(EventLog(repo, "probe").read_all(), strict=False).items["T1"]
 
 
-def _approval(repo: Path) -> str:
-    out = api.review(
+def _forced_review(repo: Path, reason: str, approval: str = "", agent: str = "bot", **extra):
+    return api.review(
         repo,
         gate=GATES,
         item="T1",
         branch="feat",
         force=True,
-        reason="combined re-review after main moved",
-        approval="request",
-        agent="bot",
+        reason=reason,
+        approval=approval,
+        agent=agent,
+        **extra,
     )
+
+
+def _approval(repo: Path) -> str:
+    out = _forced_review(repo, "combined re-review after main moved", approval="request")
     assert out.exit == 3, out.reason
     code, pending, err = run_cli(repo, "--json", "approvals", "pending")
     assert code == 0, err
@@ -94,21 +107,12 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path,
         assert _item(repo).gates[gate].evidence["excluded_paths"] == []
     _advance_x(repo, "new work")
     approval = _approval(repo)
-    calls_before = seen.read_text().count("call")
+    calls_before = _calls(seen)
 
-    out = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        force=True,
-        reason="combined re-review after main moved",
-        approval=approval,
-        agent="bot",
-    )
+    out = _forced_review(repo, "combined re-review after main moved", approval)
 
     assert out.exit == 0, out.reason
-    assert seen.read_text().count("call") == calls_before + 1
+    assert _calls(seen) == calls_before + 1
     it = _item(repo)
     for gate in GATES.split(","):
         evidence = it.gates[gate].evidence
@@ -116,19 +120,10 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path,
         assert set(evidence["combined_gates"]) == set(GATES.split(","))
         assert approval in evidence["budget_forced"]
 
-    replay = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        force=True,
-        reason="an unapproved extra round",
-        approval=approval,
-        agent="bot",
-    )
+    replay = _forced_review(repo, "an unapproved extra round", approval)
     assert replay.exit == 3
     assert "request a new approval" in replay.reason
-    assert seen.read_text().count("call") == calls_before + 1
+    assert _calls(seen) == calls_before + 1
 
 
 def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
@@ -138,21 +133,12 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     assert first.exit == 0, first.reason
     _advance_x(repo, "new work for mixed rounds")
     approval = _approval(repo)
-    calls_before = seen.read_text().count("call")
+    calls_before = _calls(seen)
 
-    out = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        force=True,
-        reason="one capped gate, one in-budget gate",
-        approval=approval,
-        agent="bot",
-    )
+    out = _forced_review(repo, "one capped gate, one in-budget gate", approval)
 
     assert out.exit == 0, out.reason
-    assert seen.read_text().count("call") == calls_before + 1
+    assert _calls(seen) == calls_before + 1
     it = _item(repo)
     rubber = it.gates["rubber_duck"].evidence
     critic = it.gates["critic"].evidence
@@ -160,18 +146,9 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     assert approval in rubber["budget_forced"]
     assert approval in critic["budget_forced"]
 
-    replay = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        force=True,
-        reason="one capped gate, one in-budget gate",
-        approval=approval,
-        agent="bot",
-    )
+    replay = _forced_review(repo, "one capped gate, one in-budget gate", approval)
     assert replay.exit == 3
-    assert seen.read_text().count("call") == calls_before + 1
+    assert _calls(seen) == calls_before + 1
 
 
 def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
@@ -180,20 +157,12 @@ def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
     first = api.review(repo, gate="critic", item="T1", branch="feat")
     assert first.exit == 0, first.reason
     _advance_x(repo, "new work for the unapproved force")
-    calls_before = seen.read_text().count("call")
+    calls_before = _calls(seen)
 
-    out = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        force=True,
-        reason="agent has no operator approval",
-        agent="bot",
-    )
+    out = _forced_review(repo, "agent has no operator approval")
 
     assert out.exit == 3
-    assert seen.read_text().count("call") == calls_before + 1
+    assert _calls(seen) == calls_before + 1
     assert _item(repo).gates["critic"].evidence["rounds"] == 1
 
 
@@ -203,20 +172,12 @@ def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
     first = api.review(repo, gate=GATES, item="T1", branch="feat")
     assert first.exit == 0, first.reason
     _advance_x(repo, "new work for the delta")
-    calls_before = seen.read_text().count("call")
+    calls_before = _calls(seen)
 
-    out = api.review(
-        repo,
-        gate=GATES,
-        item="T1",
-        branch="feat",
-        delta=True,
-        force=True,
-        reason="explicit delta scope",
-    )
+    out = _forced_review(repo, "explicit delta scope", agent="", delta=True)
 
     assert out.exit == 0, out.reason
-    assert seen.read_text().count("call") == calls_before + 2
+    assert _calls(seen) == calls_before + 2
     it = _item(repo)
     for gate in GATES.split(","):
         evidence = it.gates[gate].evidence
@@ -231,9 +192,7 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
     from ddflow.api import lifecycle
     from ddflow.infra import worktree as worktrees
 
-    reviewer = tmp_path / "fake-reviewer"
-    reviewer.write_text("#!/bin/sh\ncat >/dev/null\necho 'STATUS: NO FINDINGS'\n")
-    reviewer.chmod(reviewer.stat().st_mode | stat.S_IXUSR)
+    reviewer = _fake_reviewer(tmp_path)
     run_cli(repo, "init")
     exclude_globs = 'exclude_globs = ["default.toml"]\n' if exclusion == "glob" else ""
     (repo / ".ddflow" / "config.toml").write_text(
