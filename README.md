@@ -662,7 +662,9 @@ Kilo follows that same path for every lane: start the standard `implement` MCP p
 BACKGROUND `task` subagent, never as a foreground session goal in the operator's main
 chat. The prompt performs the claimed item's work and continues to the next item. Parallel
 work is multiple ordinary `implement` workers bounded by ddflow's scheduler and lane cap;
-adoption installs no separate Kilo orchestrator agent or command.
+adoption installs no separate Kilo orchestrator agent or command. On upgrade from an
+earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
+`.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
 
 <!-- ddflow:begin README/agents sha=aa8a45aad081 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |

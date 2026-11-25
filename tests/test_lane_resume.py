@@ -6,8 +6,9 @@ lapses and the item becomes INTERRUPTED. The loop primitive keeps the lane alive
 is ``self-paced-command`` or ``second-window``. A completable loop instead names an
 ``orchestration.keepalive`` record.
 
-Kilo now starts ordinary ``implement`` workers and declares no dedicated orchestration
-loop. opencode retains its ``subtask`` loop and is the shipped session-goal example.
+Kilo retains the factual ``background-subagents``/``session-goal`` mechanism for ordinary
+``implement`` lanes, but no longer emits a dedicated orchestrator. opencode retains its
+``subtask`` loop as the other shipped session-goal example.
 """
 
 from __future__ import annotations
@@ -74,10 +75,11 @@ wait = "background process + ddflow wait"
 """
             )
 
-    def test_the_shipped_opencode_names_session_goal(self):
+    def test_the_shipped_kilo_and_opencode_name_session_goal(self):
         shipped = {h.id: h for h in harnessreg.load()}
-        assert shipped["opencode"].orchestration.keepalive == "session-goal"
-        assert shipped["opencode"].orchestration.loop == "subtask"
+        for aid, loop in (("kilo", "background-subagents"), ("opencode", "subtask")):
+            assert shipped[aid].orchestration.keepalive == "session-goal"
+            assert shipped[aid].orchestration.loop == loop
 
 
 class TestHeartbeatHeldClaimIsNotInterrupted:

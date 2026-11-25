@@ -109,7 +109,10 @@ def test_kilo_registers_no_dedicated_wave_orchestrator():
 
     assert kilo.commands is not None and kilo.commands.files == {}
     assert kilo.subagents is not None and kilo.subagents.files == {}
-    assert kilo.orchestration is not None and kilo.orchestration.none is True
+    assert kilo.orchestration is not None and kilo.orchestration.none is False
+    assert kilo.orchestration.loop == "background-subagents"
+    assert kilo.orchestration.keepalive == "session-goal"
+    assert not kilo.orchestration.dispatch and not kilo.orchestration.persist
 
 
 def test_every_descriptor_loads_and_has_its_delta_doc():

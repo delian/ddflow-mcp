@@ -19,8 +19,9 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    stay isolated and ddflow's existing scheduler/optimizer and lane cap bound the fan-out.
    Do not add a custom fan-out loop. On a runtime with no `task`-subagent run (Roo), the
    same `implement` invocation does ONE item directly and prints `ddflow next` and
-   `ddflow cadence` as the handoff for its next invocation. Kilo's descriptor records
-   `[orchestration] none = true`: `ddflow adopt` emits no dedicated command or agent.
+   `ddflow cadence` as the handoff for its next invocation. The descriptor retains only
+   the factual standard-lane loop and keepalive, not the dedicated dispatch or persistence
+   records: `ddflow adopt` emits no dedicated command or agent.
 2. **Subagents.** Use `task` only to start an ordinary `implement` worker, with worktree
    isolation where supported.
 3. **Asking the operator.** The `question` tool.

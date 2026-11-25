@@ -49,7 +49,10 @@ dir = ".kilo/agent"
 dir = ".kilo/worktrees"
 
 [orchestration]
-none = true
+loop = "background-subagents"
+keepalive = "session-goal"
+wait = "background process + ddflow wait"
+stop = "question tool / operator approval"
 
 [detect]
 process_names = ["kilo"]
