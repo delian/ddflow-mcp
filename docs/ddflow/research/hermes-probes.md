@@ -154,7 +154,7 @@ that needed PyPI); the container, the network, the image and the probe directory
 | question | answer |
 |---|---|
 | does `chat --oneshot` start a config.yaml MCP server | **yes**: the stub logged `initialize` (protocol 2025-11-25, `clientInfo` hermes-agent 0.23.3), `tools/list`, and its `env:` (DDFLOW_AGENT) arrived |
-| and `-z` | **yes**: its tool list includes `mcp__stub__echo` (route and caps came from config) |
+| and `-z` | its tool list includes `mcp__stub__echo` (route and caps came from config), but the stub's own log shows NO new start during that run: a gateway was already serving the home (started by the first one-shot), and the already-running server answered. So whether `-z` starts a server itself, without a gateway, is not separated |
 | the tool-name prefix | `mcp__<server>__<tool>` with DOUBLE underscores (`mcp__stub__echo`); the earlier note `mcp_<server>_<tool>` was wrong |
 | flags or toolsets | none needed: the default toolsets offer it; `-t terminal,stub` makes the model call it directly (otherwise it may `tool_describe` it first) |
 | gateway already running | cannot be separated: a one-shot AUTO-STARTS the gateway for its home (q3's explicit `gateway run` printed 'The host gateway already serves profile default'), so every run after the first had one; MCP worked in all of them |
