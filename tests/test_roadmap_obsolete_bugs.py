@@ -1,0 +1,102 @@
+"""B1f7c53e77e: passing baseline-red regressions become proposals, never automatic closes."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+
+from ddflow.services.roadmap_review import classes as C
+
+
+def _module():
+    spec = importlib.util.find_spec("ddflow.services.roadmap_review.obsolete")
+    assert spec is not None, "B1f7c53e77e: the baseline-red detector is missing"
+    return importlib.import_module("ddflow.services.roadmap_review.obsolete")
+
+
+def _bug(bug_id="B-red", **changes):
+    bug = {
+        "id": bug_id,
+        "state": "open",
+        "tags": ["baseline-red"],
+        "regression_tests": ["tests/test_red.py::test_still_red"],
+    }
+    bug.update(changes)
+    return bug
+
+
+def test_a_passing_recorded_red_is_an_evidence_backed_proposal():
+    OBS = _module()
+    calls = []
+
+    def passing(bug_id, test_id):
+        calls.append((bug_id, test_id))
+        return OBS.Recheck("passed", commit="a61e45e5d6f1")
+
+    report = OBS.baseline_red([_bug()], passing)
+
+    assert calls == [("B-red", "tests/test_red.py::test_still_red")]
+    (finding,) = report.findings
+    assert finding.kind == "obsolete_baseline_red"
+    assert finding.cls == C.CLS_PROPOSAL
+    assert finding.ids == ("B-red",)
+    assert finding.op is None, "closing a bug requires the operator's approval route"
+    assert "a61e45e5d6f1" in finding.evidence
+    assert "no longer reproduces" in finding.detail
+    assert report.notes == []
+
+
+def test_a_test_that_still_fails_is_not_obsolete():
+    OBS = _module()
+
+    report = OBS.baseline_red(
+        [_bug()], lambda _bug, _test: OBS.Recheck("failed", commit="a61e45e5d6f1")
+    )
+
+    assert report.findings == []
+    assert report.notes == []
+
+
+def test_an_unavailable_recheck_is_never_a_pass_and_is_reported():
+    OBS = _module()
+
+    report = OBS.baseline_red(
+        [_bug()], lambda _bug, _test: OBS.Recheck("unavailable", detail="runner missing")
+    )
+
+    assert report.findings == []
+    assert len(report.notes) == 1
+    assert "B-red" in report.notes[0]
+    assert "tests/test_red.py::test_still_red" in report.notes[0]
+    assert "runner missing" in report.notes[0]
+
+
+def test_every_named_regression_must_pass_before_proposing_closure():
+    OBS = _module()
+    calls = []
+
+    def mixed(_bug, test):
+        calls.append(test)
+        return OBS.Recheck("passed" if test.endswith("one") else "failed", commit="base-sha")
+
+    bug = _bug(regression_tests=["tests/test_red.py::one", "tests/test_red.py::two"])
+    report = OBS.baseline_red([bug], mixed)
+
+    assert calls == ["tests/test_red.py::one", "tests/test_red.py::two"]
+    assert report.findings == []
+
+
+def test_only_open_baseline_red_bugs_with_regressions_are_rechecked():
+    OBS = _module()
+    calls = []
+    bugs = [
+        _bug("B-fixed", state="fixed"),
+        _bug("B-other", tags=[]),
+        _bug("B-no-test", regression_tests=[]),
+    ]
+
+    report = OBS.baseline_red(bugs, lambda *args: calls.append(args))
+
+    assert calls == []
+    assert report.findings == []
+    assert report.notes == []

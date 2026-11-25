@@ -1,0 +1,85 @@
+"""Evidence-backed obsolete-bug candidates for the periodic roadmap review.
+
+Only an open bug tagged ``baseline-red`` whose EVERY named regression test passes on the
+current base is a candidate. The recheck runner is injected: this module performs no I/O,
+and a failed or unavailable recheck can never be mistaken for a pass. Candidates remain
+PROPOSALS (``op=None``); the operator's approval and justified bug-closure route stay
+outside this detector (D-roadmap-review-modes).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import classes as C
+
+
+@dataclass(frozen=True)
+class Recheck:
+    """One runner-verified regression outcome; only ``passed`` supports obsolescence."""
+
+    status: str
+    commit: str = ""
+    detail: str = ""
+
+
+@dataclass
+class Report:
+    """Obsolete proposals and the rechecks that could not reach a verdict."""
+
+    findings: list[C.Finding] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def _tests(bug: Mapping[str, Any]) -> list[str]:
+    tests = bug.get("regression_tests") or []
+    if not tests and bug.get("regression_test"):
+        tests = [bug["regression_test"]]
+    return [str(test) for test in tests if str(test).strip()]
+
+
+def baseline_red(
+    bugs: Iterable[Mapping[str, Any]], recheck: Callable[[str, str], Recheck]
+) -> Report:
+    """Propose closing each baseline-red bug whose recorded red no longer reproduces.
+
+    ``recheck(bug_id, test_id)`` runs the named test on the current base and returns its
+    actual outcome and, when known, the commit checked. Every named test must pass; all
+    other outcomes leave the bug open. An unavailable or unrecognized outcome is explicit
+    in ``notes`` so missing evidence is never silent.
+    """
+    report = Report()
+    for bug in bugs:
+        bug_id = str(bug.get("id", ""))
+        tests = _tests(bug)
+        if (
+            bug.get("state") != "open"
+            or "baseline-red" not in (bug.get("tags") or [])
+            or not bug_id
+            or not tests
+        ):
+            continue
+        outcomes = [(test, recheck(bug_id, test)) for test in tests]
+        unavailable = [pair for pair in outcomes if pair[1].status not in ("passed", "failed")]
+        for test, outcome in unavailable:
+            report.notes.append(
+                f"{bug_id}: recheck of {test} unavailable"
+                + (f": {outcome.detail}" if outcome.detail else f" ({outcome.status})")
+            )
+        if unavailable or any(outcome.status != "passed" for _test, outcome in outcomes):
+            continue
+        commits = sorted({outcome.commit for _test, outcome in outcomes if outcome.commit})
+        where = ", ".join(commits) if commits else "current base"
+        named = ", ".join(tests)
+        report.findings.append(
+            C.Finding(
+                "obsolete_baseline_red",
+                C.classify("obsolete_baseline_red"),
+                (bug_id,),
+                f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete",
+                f"{named} passed on {where}",
+            )
+        )
+    return report
