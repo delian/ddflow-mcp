@@ -64,7 +64,7 @@ def build(url: str) -> tuple[Probe, ...]:
         Probe(
             "q4-z-list",
             "hermes -z: does it offer the stub's tool (route and caps from config)",
-            f"{PRE} export HERMES_HOME={HOME}; mkdir -p /probe/w; cd /probe/w; hermes -z '{_LIST}' > /probe/q4.out 2> /probe/q4.err; echo rc=$?; echo --out; cat /probe/q4.out; echo --err; head -c 800 /probe/q4.err",
+            f"{PRE} export HERMES_HOME={HOME}; mkdir -p /probe/w; cd /probe/w; : > /probe/stub-mcp-log.jsonl; hermes -z '{_LIST}' > /probe/q4.out 2> /probe/q4.err; echo rc=$?; echo --out; cat /probe/q4.out; echo --err; head -c 800 /probe/q4.err; echo --stub-log; tail -c 2500 /probe/stub-mcp-log.jsonl 2>&1",
             WALL_S,
         ),
         Probe(

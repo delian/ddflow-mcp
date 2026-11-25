@@ -104,8 +104,9 @@ def test_the_gateway_check_neither_matches_itself_nor_hides_the_status():
 
 def test_each_chat_probe_starts_with_an_empty_stub_log():
     for p in MCP.build(URL):
-        if "hermes chat" in p.cmd:
+        if "hermes chat" in p.cmd or "hermes -z" in p.cmd:
             assert ": > /probe/stub-mcp-log.jsonl" in p.cmd, p.id
+            assert "--stub-log" in p.cmd, p.id  # the stub's own log, not only the model's words
 
 
 def test_the_connect_timeout_does_not_cut_a_slow_reply_and_a_half_close_keeps_the_reply():
