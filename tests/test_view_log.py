@@ -80,6 +80,18 @@ def test_global_identity_agent_is_not_the_history_alias(repo):
     assert "deprecated" in alias_err and "use '--by-agent'" in alias_err
 
 
+def test_used_aliases_keeps_namespace_only_and_flags_only_callers():
+    from ddflow.surfaces.cli import build_parser
+    from ddflow.surfaces.registry import used_aliases
+
+    parser = build_parser()
+    parsed = parser.parse_args(["history", "--agent", "alpha"])
+
+    assert used_aliases(parser, parsed) == []
+    only_flags = used_aliases(parser, parsed, ["--agent", "alpha"])
+    assert [alias.old for alias in only_flags] == ["--agent"]
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")

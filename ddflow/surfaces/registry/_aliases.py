@@ -174,15 +174,20 @@ def used_aliases(
     first_command = len(tokens)
     last_command = -1
     search_from = 0
+    positions_known = True
     while True:
         sub = next((a for a in node._actions if isinstance(a, argparse._SubParsersAction)), None)
         typed = getattr(args, sub.dest, None) if sub is not None else None
         if sub is None or typed is None or typed not in sub.choices:
             break
-        command_at = tokens.index(typed, search_from)
-        first_command = min(first_command, command_at)
-        last_command = command_at
-        search_from = command_at + 1
+        if typed in tokens[search_from:]:
+            command_at = tokens.index(typed, search_from)
+            first_command = min(first_command, command_at)
+            last_command = command_at
+            search_from = command_at + 1
+        else:
+            # Older callers supply parsed commands in args but only flags (or nothing) in argv.
+            positions_known = False
         if hit := getattr(sub, "_compat", {}).get(typed):
             out.append(hit)
         node = sub.choices[typed]
@@ -190,7 +195,11 @@ def used_aliases(
     for index, token in enumerate(tokens):
         if token == "--":
             break
-        candidates = root_flags if index < first_command else flags if index > last_command else {}
+        candidates = (
+            (root_flags if index < first_command else flags if index > last_command else {})
+            if positions_known
+            else flags
+        )
         if (hit := candidates.get(token.split("=", 1)[0])) and hit not in out:
             out.append(hit)
     return out
