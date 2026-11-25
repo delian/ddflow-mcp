@@ -161,6 +161,36 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     assert seen.read_text().count("call") == calls_before + 1
 
 
+def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
+    """Approval for a forced round never turns an explicit delta into a combined full round."""
+    seen = _setup(repo, tmp_path)
+    first = api.review(repo, gate=GATES, item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    (repo / "x.py").write_text("x = 1\ny = 3\n")
+    _git(repo, "add", "x.py")
+    _git(repo, "commit", "-qm", "new work for the delta")
+    calls_before = seen.read_text().count("call")
+
+    out = api.review(
+        repo,
+        gate=GATES,
+        item="T1",
+        branch="feat",
+        delta=True,
+        force=True,
+        reason="explicit delta scope",
+        approval="a-person-does-not-need-an-approval",
+    )
+
+    assert out.exit == 0, out.reason
+    assert seen.read_text().count("call") == calls_before + 2
+    it = _item(repo)
+    for gate in GATES.split(","):
+        evidence = it.gates[gate].evidence
+        assert evidence["review_kind"] == "delta"
+        assert "combined_gates" not in evidence
+
+
 def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
     """Bea2c015b5e: a pin brought in by merging main was never review-covered content."""
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)  # isolated fixture repo is safe
