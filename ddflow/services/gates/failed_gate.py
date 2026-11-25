@@ -6,43 +6,60 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ...config import Config
+from ...core import blobref as B
 from ...core.model import State
+from .. import logblobs as LB
+
+
+def _failed_run_before_skip(it, gate: str):
+    """The failed run a latest skip replaced, or None for any other gate history."""
+    if it.gate_outcome(gate) != "skipped":
+        return None
+    for run in reversed(it.runs_of(gate)):
+        if run.outcome != "skipped":
+            return run if run.outcome == "failed" else None
+    return None
 
 
 def skipped_after_failure(it, gate: str) -> bool:
     """Is ``gate``'s latest outcome a skip that replaced a FAILED run (DX-skip-failed-gate)?
     Skips between the failure and now do not clear it; any other outcome does."""
-    if it.gate_outcome(gate) != "skipped":
-        return False
-    for run in reversed(it.runs_of(gate)):
-        if run.outcome != "skipped":
-            return run.outcome == "failed"
-    return False
+    return _failed_run_before_skip(it, gate) is not None
+
+
+def _approved_skip_note(approval: str, evidence: dict) -> str:
+    """Include only counts the failed run actually recorded, resolving evidence blobs."""
+    parts = []
+    if "failed_tests" in evidence or "failed_tests_more" in evidence:
+        failed_tests = LB.value(evidence, "failed_tests")
+        if isinstance(failed_tests, B.Unavailable):
+            parts.append("failed count unavailable")
+        else:
+            failed = len(failed_tests or ()) + int(evidence.get("failed_tests_more") or 0)
+            parts.append(f"{failed} failed")
+    if "baseline" in evidence:
+        baseline = LB.value(evidence, "baseline")
+        if isinstance(baseline, B.Unavailable):
+            parts.append("known-red count unavailable")
+        elif isinstance(baseline, dict):
+            still_failing = (
+                baseline["still_failing"] if "still_failing" in baseline else baseline.get("ids")
+            )
+            if still_failing is not None:
+                parts.append(f"{len(still_failing)} known red")
+    return f"skipped under approval {approval}" + (f" ({', '.join(parts)})" if parts else "")
 
 
 def skip_after_failure_note(it, gate: str) -> str:
     """Describe an approved skip with the approval and its failed run's counts."""
-    if not skipped_after_failure(it, gate):
+    failed_run = _failed_run_before_skip(it, gate)
+    if failed_run is None:
         return ""
-    approval = (it.gates[gate].evidence.get("approval") or {}).get("ask", "")
+    approval_value = LB.value(it.gates[gate].evidence or {}, "approval")
+    approval = approval_value.get("ask", "") if isinstance(approval_value, dict) else ""
     if not approval:
         return "skipped after a failed run"
-    for run in reversed(it.runs_of(gate)):
-        if run.outcome == "skipped":
-            continue
-        if run.outcome != "failed":
-            break
-        evidence = run.evidence or {}
-        failed = len(evidence.get("failed_tests") or ()) + int(
-            evidence.get("failed_tests_more") or 0
-        )
-        baseline = evidence.get("baseline") or {}
-        still_failing = (
-            baseline["still_failing"] if "still_failing" in baseline else baseline.get("ids") or ()
-        )
-        known_red = len(still_failing)
-        return f"skipped under approval {approval} ({failed} failed, {known_red} known red)"
-    return "skipped after a failed run"
+    return _approved_skip_note(approval, failed_run.evidence or {})
 
 
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
