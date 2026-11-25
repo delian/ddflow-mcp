@@ -134,21 +134,18 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
-def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> list[str]:
-    """Start the silence and wall bounds' thread; the returned list gets the end record's detail when
-    one fires (the lane is then stopped with the `idle_timeout` signal)."""
-    note: list[str] = []
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
+    """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
+    `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
     def fired(kind: str) -> None:
         bound = wd.wall_s if kind == "wall" else wd.idle_s
-        if stop(f"watchdog-{kind}", "idle_timeout"):  # only the stop that WON records its reason
-            note.append(WD.detail(kind, bound))
+        stop(f"watchdog-{kind}", "idle_timeout", WD.detail(kind, bound))
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
             target=WD.run, args=(wd, CLOCK.monotonic, fired, done), daemon=True
         ).start()
-    return note
 
 
 def supervise(repo: Path, lane: str) -> int:
@@ -185,11 +182,14 @@ def supervise(repo: Path, lane: str) -> int:
     )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
     signals: list[str] = []
     stopped: list[str] = []
+    details: list[
+        str
+    ] = []  # why the stop that won happened (the watchdog's sentence), for the end record
     stop_lock = (
         threading.RLock()
     )  # the watchdog thread and the SIGTERM handler (main thread: re-entrant) may both ask
 
-    def stop(why: str, sig: str = "operator_stopped") -> bool:
+    def stop(why: str, sig: str = "operator_stopped", detail: str = "") -> bool:
         """A stop: the interrupt first (the Lane contract), the stop after the grace when the agent
         is still running; an adapter without an interrupt is stopped at once. ``sig`` is the end
         class's signal: an operator's stop by default, `idle_timeout` from the watchdog."""
@@ -198,6 +198,10 @@ def supervise(repo: Path, lane: str) -> int:
                 return False
             stopped.append(why)
             signals.append(sig)
+            if (
+                detail
+            ):  # recorded BEFORE the stop below blocks: the end record may be built right after it
+                details.append(detail)
         caps = getattr(handle, "capabilities", frozenset())
         if "interrupt" in caps and callable(getattr(driver, "interrupt", None)):
             try:
@@ -219,7 +223,7 @@ def supervise(repo: Path, lane: str) -> int:
     wd = WD.Watchdog(cfg.lanes.run_idle_s, cfg.lanes.run_wall_s, CLOCK.monotonic())
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes, lambda: wd.touch(CLOCK.monotonic()))
     done = threading.Event()
-    timeout_note = _start_watchdog(wd, stop, done)
+    _start_watchdog(wd, stop, done)
     escalate = None
     try:
         verdict = BS.enforce(
@@ -250,7 +254,7 @@ def supervise(repo: Path, lane: str) -> int:
         item=e.item,
         events=tee.seen,
         signals=tuple(dict.fromkeys(signals)),
-        detail=timeout_note[0] if timeout_note else "",
+        detail=details[0] if details else "",
     )
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
