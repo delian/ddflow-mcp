@@ -23,7 +23,24 @@ def _a_person(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-def test_b2fdc79eed6_show_and_gate_status_name_the_approval_and_counts(repo):
+@pytest.mark.parametrize(
+    ("baseline", "known_red"),
+    [
+        (
+            {
+                "red": True,
+                "still_failing": ["tests/a.py::test_a", "tests/b.py::test_b"],
+            },
+            "2 known red",
+        ),
+        (
+            {"red": False, "ids": ["old-a", "old-b", "old-c"], "still_failing": []},
+            "0 known red",
+        ),
+    ],
+    ids=["two_known_red", "zero_known_red"],
+)
+def test_b2fdc79eed6_show_and_gate_status_name_the_approval_and_counts(repo, baseline, known_red):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")
     EventLog(repo, "probe").append(
@@ -36,10 +53,7 @@ def test_b2fdc79eed6_show_and_gate_status_name_the_approval_and_counts(repo):
             "evidence": {
                 "failed_tests": ["tests/a.py::test_a", "tests/b.py::test_b"],
                 "failed_tests_more": 1,
-                "baseline": {
-                    "red": True,
-                    "still_failing": ["tests/a.py::test_a", "tests/b.py::test_b"],
-                },
+                "baseline": baseline,
             },
         },
     )
@@ -59,4 +73,4 @@ def test_b2fdc79eed6_show_and_gate_status_name_the_approval_and_counts(repo):
         code, out, err = run_cli(repo, *args)
         text = out + err
         assert code == 0, text
-        assert f"skipped under approval {approval} (3 failed, 2 known red)" in text, text
+        assert f"skipped under approval {approval} (3 failed, {known_red})" in text, text

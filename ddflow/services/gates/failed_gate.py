@@ -37,7 +37,10 @@ def skip_after_failure_note(it, gate: str) -> str:
             evidence.get("failed_tests_more") or 0
         )
         baseline = evidence.get("baseline") or {}
-        known_red = len(baseline.get("still_failing") or baseline.get("ids") or ())
+        still_failing = (
+            baseline["still_failing"] if "still_failing" in baseline else baseline.get("ids") or ()
+        )
+        known_red = len(still_failing)
         return f"skipped under approval {approval} ({failed} failed, {known_red} known red)"
     return "skipped after a failed run"
 
