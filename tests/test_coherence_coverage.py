@@ -558,8 +558,8 @@ def test_a_rule_answered_related_is_filed_and_says_so(proj):
     assert missing.exit == 1 and "not found" in missing.reason
 
 
-def test_rule_add_and_dry_run_run_the_shared_check_but_edit_does_not():
-    """Add and dry-run reach `check_add`; an existing rule's edit must not (B2721904749)."""
+def test_rule_add_and_dry_run_run_the_shared_check():
+    """D-rule-dedupe-everywhere: add and dry-run reach `check_add` through `_cross_kind`."""
     import inspect
 
     from ddflow.config_sections.dedupe import DedupeConfig
@@ -578,4 +578,3 @@ def test_rule_add_and_dry_run_run_the_shared_check_but_edit_does_not():
     for fn, callees in calls.items():
         src = inspect.getsource(fn)
         assert all(f"{c}(" in src for c in callees), (fn.__name__, callees)
-    assert "_cross_kind(" not in inspect.getsource(R._check_edit)

@@ -131,6 +131,30 @@ def test_b2721904749_editing_an_existing_rule_does_not_run_add_dedupe(proj):
     assert R.RulesStorage(proj).get("r-x").content == RESTATED
 
 
+def test_an_edit_still_refuses_fold_answers(proj):
+    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    out = R.rule_update(
+        proj,
+        "r-x",
+        content=RESTATED,
+        dedup_answer=R.RuleDedupAnswer("duplicate_of", "D-mig"),
+    )
+    assert out.exit == 1 and "cannot be folded" in out.reason
+    assert R.RulesStorage(proj).get("r-x").content == UNRELATED
+
+
+def test_an_edit_rejects_an_unknown_related_id(proj):
+    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    out = R.rule_update(
+        proj,
+        "r-x",
+        content=RESTATED,
+        dedup_answer=R.RuleDedupAnswer("related", "D-missing"),
+    )
+    assert out.exit == 1 and "no such record" in out.reason
+    assert R.RulesStorage(proj).get("r-x").content == UNRELATED
+
+
 def _mcp(proj: Path, name: str, args: dict) -> dict:
     srv = Server(proj, agent="m")
     srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
