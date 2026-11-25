@@ -98,7 +98,7 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path)
     for gate in GATES.split(","):
         evidence = it.gates[gate].evidence
         assert evidence["rounds"] == 2
-        assert evidence["combined_gates"] == GATES.split(",")
+        assert set(evidence["combined_gates"]) == set(GATES.split(","))
         assert approval in evidence["budget_forced"]
 
     replay = api.review(
@@ -113,6 +113,51 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path)
     )
     assert replay.exit == 3
     assert "request a new approval" in replay.reason
+    assert seen.read_text().count("call") == calls_before + 1
+
+
+def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
+    """An in-budget first gate must not repeatedly authorize its capped sibling."""
+    seen = _setup(repo, tmp_path)
+    first = api.review(repo, gate="critic", item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    (repo / "x.py").write_text("x = 1\ny = 3\n")
+    _git(repo, "add", "x.py")
+    _git(repo, "commit", "-qm", "new work for mixed rounds")
+    approval = _approval(repo)
+    calls_before = seen.read_text().count("call")
+
+    out = api.review(
+        repo,
+        gate=GATES,
+        item="T1",
+        branch="feat",
+        force=True,
+        reason="one capped gate, one in-budget gate",
+        approval=approval,
+        agent="bot",
+    )
+
+    assert out.exit == 0, out.reason
+    assert seen.read_text().count("call") == calls_before + 1
+    it = _item(repo)
+    rubber = it.gates["rubber_duck"].evidence
+    critic = it.gates["critic"].evidence
+    assert set(rubber["combined_gates"]) == set(GATES.split(","))
+    assert approval in rubber["budget_forced"]
+    assert approval in critic["budget_forced"]
+
+    replay = api.review(
+        repo,
+        gate=GATES,
+        item="T1",
+        branch="feat",
+        force=True,
+        reason="one capped gate, one in-budget gate",
+        approval=approval,
+        agent="bot",
+    )
+    assert replay.exit == 3
     assert seen.read_text().count("call") == calls_before + 1
 
 
@@ -164,3 +209,11 @@ def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
 
     st = fold(EventLog(repo, "probe").read_all(), strict=False)
     assert api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic") == ""
+
+    (repo / "own.py").write_text("x = 2\n")
+    _git(repo, "add", "own.py")
+    _git(repo, "commit", "-qm", "change reviewed source on main")
+    _git(tree, "merge", "-q", "--no-edit", "main")
+    stale = api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic")
+    assert "own.py" in stale
+    assert "default.toml" not in stale
