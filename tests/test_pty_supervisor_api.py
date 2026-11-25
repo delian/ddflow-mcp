@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 
 import pytest
 
+from ddflow.adapters import duplex as DX
 from ddflow.adapters import pty as PT
 from ddflow.api import lanes_pty as LP
 from ddflow.core import outcome as O
+from ddflow.services.ptysup import client as CL
+from ddflow.services.ptysup import wire as W
 
 pytestmark = pytest.mark.skipif(not PT.supported(), reason="needs POSIX ptys")
 
@@ -95,3 +99,65 @@ def test_arguments_that_name_two_acts_are_refused_not_resolved_by_precedence(rep
         got = LP.lanes_pty(repo, "lane-a", args)
         assert not got.ok and "one act at a time" in got.reason, args
     assert "kind=send needs text" in LP.lanes_pty(repo, "lane-a", {"kind": "send"}).reason
+
+
+class _GoneStream:
+    """A supervisor that accepts the hello, takes the signal, then exits: the next write breaks."""
+
+    def __init__(self) -> None:
+        self.sent: list[bytes] = []
+        self._reply = W.pack_json(W.ACCEPT, {"state": "running"})
+
+    def send_all(self, data: bytes, timeout: float = 5.0) -> None:
+        self.sent.append(data)
+        if len(self.sent) > 2:  # hello, signal, then the detach finds nobody
+            raise DX.StreamError("Broken pipe")
+
+    def recv(self, n: int, timeout: float):
+        out, self._reply = self._reply, b""
+        return out
+
+    def close(self) -> None:
+        pass
+
+
+class _GoneEndpoint:
+    name = "gone"
+
+    def connect(self, address: str, timeout: float):
+        return _GoneStream()
+
+
+def test_a_stop_that_finds_the_supervisor_gone_after_the_hello_is_done_not_broken(tmp_path):
+    hello = CL.Hello(name="op")
+    got = CL.signal_lane(tmp_path / "s", hello, "STOP", 1, endpoint=_GoneEndpoint())
+    assert got.ok, got.reason
+    # a signal that is not a stop keeps the strict reading: a broken pipe is a failure
+    got = CL.signal_lane(tmp_path / "s", hello, "WINCH", 1, endpoint=_GoneEndpoint())
+    assert not got.ok and "Broken pipe" in got.reason
+
+
+def test_the_view_works_in_a_200_byte_project_path(tmp_path):
+    deep = tmp_path
+    while len(str(deep).encode()) < 200:
+        deep = deep / ("d" * 40)
+    proj = deep / "proj"
+    proj.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(proj)], check=True)
+    (proj / ".ddflow").mkdir()
+    (proj / ".ddflow" / "config.toml").write_text(
+        '[lanes]\njob_unit = "off"\n[pty_sup]\nexit_linger_s = 0.0\nidle_flush_s = 0.1\nstop_grace_s = 0.5\n'
+    )
+    script = tmp_path / "echo.py"
+    script.write_text("import sys\nprint('ready', flush=True)\nfor l in sys.stdin:\n    pass\n")
+    started = LP.lanes_pty(proj, "lane-a", {"cmd": f"{sys.executable} -u {script}"})
+    assert started.ok, started.reason
+    until(lambda: "ready" in LP.lanes_pty(proj, "lane-a").data["text"], "ready")
+    stopped = LP.lanes_pty(proj, "lane-a", {"kind": "stop"})
+    assert stopped.ok, stopped.reason
+    until(
+        lambda: (
+            LP.lanes_pty(proj, "lane-a").data["text"].startswith("the supervisor is not running")
+        ),
+        "the exit",
+    )
