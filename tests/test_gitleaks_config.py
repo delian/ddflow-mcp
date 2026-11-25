@@ -354,3 +354,8 @@ def test_a_real_key_that_merely_begins_with_the_placeholder_still_fires(tmp_path
     real = _HERMES_EXAMPLE + "Q7fZ0pLm4Xn9"
     line = '{"text":"rotated ' + real + ' yesterday"}\n'
     assert _scan_committed(tmp_path / "prefix", ".ddflow/events/bf-3.jsonl", line) != 0
+
+
+def test_a_real_key_continuing_the_placeholder_with_a_dot_still_fires(tmp_path):
+    line = '{"text":"rotated ' + _HERMES_EXAMPLE + ".Q7fZ0pLm4Xn9" + ' yesterday"}\n'
+    assert _scan_committed(tmp_path / "dot", ".ddflow/events/bf-3.jsonl", line) != 0

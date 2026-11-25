@@ -211,4 +211,4 @@ useDefault = true
   condition = "AND"
   regexTarget = "match"
   paths = ['''^\.ddflow/events/[^/]+\.jsonl$''']
-  regexes = ['''^HERMES_KEY=sk-live-abc123(?:[\s'"`,;:)\]}.].*)?$''']
+  regexes = ['''^HERMES_KEY=sk-live-abc123(?:[\s'"`,;:)\]}].*)?$''']
