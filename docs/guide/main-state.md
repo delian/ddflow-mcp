@@ -22,8 +22,9 @@ A failed run makes main **red** even when the local evidence is green or unknown
 success is independent check evidence. The read is read-only and bounded by `watch.timeout_s`.
 An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
 so local development and other forges keep their existing behavior. This fresh lookup runs when
-local evidence is not already red, including `status` and `brief`, so those commands can incur
-that bounded latency; results are deliberately not cached while remote runs can change state.
+local evidence is not already red for `ddflow main` and merge decisions; generic `status` and the
+operator-queue digest deliberately use local evidence only, keeping those read-only views offline
+and bounded. Results are deliberately not cached while remote runs can change state.
 
 `ddflow main` names the last verified sha, the failing tests, the owner item (the one merged
 between the two records when exactly one was, else a short suspect list) and the fix task of
