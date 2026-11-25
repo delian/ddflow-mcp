@@ -46,7 +46,7 @@ def build(url: str) -> tuple[Probe, ...]:
         Probe(
             "q0-config-and-mcp-test",
             "does hermes list the stub, connect to it (mcp test) and show it in `tools list`",
-            f"{PRE} export HERMES_HOME={HOME}; {cfg} hermes mcp list; echo list-rc=$?; hermes mcp test stub; echo test-rc=$?; hermes tools list 2>&1 | tail -8",
+            f"{PRE} export HERMES_HOME={HOME}; {cfg} hermes mcp list; echo list-rc=$?; hermes mcp test stub; echo test-rc=$?; hermes tools list 2>&1 | tail -8; echo --stub-log; tail -c 2500 /probe/stub-mcp-log.jsonl 2>&1",
             WALL_S,
         ),
         Probe(

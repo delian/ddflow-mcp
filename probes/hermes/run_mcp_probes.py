@@ -100,7 +100,11 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     a = _args(argv)
     parts = urllib.parse.urlparse(os.environ.get("DDFLOW_PROBE_LAN_URL", ""))
-    if not (parts.hostname and parts.port):
+    try:
+        port = parts.port  # a malformed port raises ValueError
+    except ValueError:
+        port = None
+    if not (parts.hostname and port):
         sys.stderr.write("set DDFLOW_PROBE_LAN_URL to http://HOST:PORT/v1 (never committed)\n")
         return 2
     if a.version != VERSION:
@@ -133,10 +137,12 @@ def main(argv: list[str] | None = None) -> int:
         if why:
             sys.stderr.write(why + "\n")
             return 2
-        fw = ISO.Forwarder(gw, 0, parts.hostname, parts.port)
+        fw = ISO.Forwarder(gw, 0, parts.hostname, port)
         fw.start()
         started = sh(*ISO.run_argv(name, pdir, image=tag, network=net))
-        made["ctr"] = started.returncode == 0
+        made["ctr"] = (
+            True  # `docker run` may create the container and then fail to start it: remove it either way
+        )
         if started.returncode:
             sys.stderr.write(f"container start failed: {started.stderr[-200:]}\n")
             return 1

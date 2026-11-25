@@ -30,11 +30,12 @@ def test_the_run_container_has_no_capability_no_root_no_env_and_one_mount(tmp_pa
     argv = ISO.run_argv("c1", tmp_path, image="img:1", network="ddflow-probe-x")
     joined = " ".join(argv)
     assert "--cap-drop" in argv and argv[argv.index("--cap-drop") + 1] == "ALL"
-    assert "--cap-add" not in argv and "NET_ADMIN" not in joined and "--privileged" not in joined
+    assert not any(a.startswith("--cap-add") for a in argv) and "--privileged" not in joined
+    assert "NET_ADMIN" not in joined
     user = argv[argv.index("--user") + 1]
     assert user.split(":")[0] not in ("0", "root", "")
     assert argv[argv.index("--network") + 1] == "ddflow-probe-x"
-    assert not any(a == "-e" or a.startswith(("--env", "-e=")) for a in argv)
+    assert not any(a == "-e" or a.startswith(("--env", "-e=", "--env-file")) for a in argv)
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
     assert mounts == [f"{tmp_path}:/probe"] and "no-new-privileges" in joined
 
@@ -99,7 +100,10 @@ def test_the_z_probe_runs_before_any_gateway_is_started():
 def test_the_gateway_check_neither_matches_itself_nor_hides_the_status():
     q3 = next(p for p in MCP.build(URL) if "gateway" in p.id)
     assert "[h]ermes_cli" in q3.cmd and "pgrep -af '[h]ermes_cli.main.*gateway' > " in q3.cmd
-    assert "| cut" not in q3.cmd.split("gw-pgrep-rc")[0].rsplit("pgrep", 1)[-1]
+    assert "gw-pgrep-rc" in q3.cmd  # the status marker exists...
+    assert (
+        "| cut" not in q3.cmd.split("gw-pgrep-rc")[0].rsplit("pgrep", 1)[-1]
+    )  # ...and is not a pipe's
 
 
 def test_each_chat_probe_starts_with_an_empty_stub_log():
@@ -160,3 +164,13 @@ def test_the_runner_refuses_before_touching_docker_without_an_endpoint_or_on_a_v
     monkeypatch.setenv("DDFLOW_PROBE_LAN_URL", "http://bridge.invalid:8000/v1")
     assert RUN.main([*out, "--version", "9.9.9"]) == 2
     assert "mislabel" in capsys.readouterr().err
+
+
+def test_a_malformed_endpoint_port_is_refused_with_the_message_not_a_traceback(
+    monkeypatch, tmp_path, capsys
+):
+    import run_mcp_probes as RUN
+
+    monkeypatch.setenv("DDFLOW_PROBE_LAN_URL", "http://bridge.invalid:80800/v1")
+    assert RUN.main(["--out", str(tmp_path), "--date", "2026-11-25", "--version", RUN.VERSION]) == 2
+    assert "DDFLOW_PROBE_LAN_URL" in capsys.readouterr().err
