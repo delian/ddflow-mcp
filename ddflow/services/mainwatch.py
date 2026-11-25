@@ -484,7 +484,7 @@ def merge_verdict(cfg: Any, state: MainState, item: str) -> tuple[str, str]:
 def brief_block(repo: Path, cfg: Any, st: Any) -> str:
     """The first thing an agent reads while main is RED, "" otherwise: green and unknown say
     nothing in the brief (`ddflow main`, `ddflow status`)."""
-    state = current(repo, cfg, st)
+    state = current(repo, cfg, st, live_remote=False)
     if not state.red:
         return ""
     mode = cfg.merge.when_main_red

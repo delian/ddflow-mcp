@@ -205,6 +205,28 @@ def test_b38f45faabc_default_manual_stage_selects_only_the_slow_hook(repo):
     assert "scenarios-slow" not in command and "mcp-conformance-slow" not in command
 
 
+def test_b1e45e50a6b_push_alias_hook_is_not_appended_to_the_slow_tier(repo):
+    _project(repo)
+    (repo / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: already-ordinary\n"
+        "        name: already in the ordinary tier\n"
+        "        entry: pytest tests/compat -m slow\n"
+        "        language: system\n"
+        "        stages: [manual, push]\n"
+        "      - id: manual-only\n"
+        "        name: manual only\n"
+        "        entry: pytest tests/test_scenarios.py -m slow\n"
+        "        language: system\n"
+        "        stages: [manual]\n"
+    )
+    command = CI.with_slow_tier(repo, Config.load(repo), CI.DEFAULT_COMMAND)
+    assert "pre-commit run manual-only --hook-stage manual --all-files" in command
+    assert "pre-commit run already-ordinary --hook-stage manual" not in command
+
+
 def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():
     head = "a" * 40
     rows = [

@@ -124,7 +124,7 @@ def _manual_hook_ids(tree: Path) -> list[str]:
         own = _stage_list(body, "stages", top=False)
         stages = default if own is None else own
         ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
-        if ident and "manual" in stages and "pre-push" not in stages:
+        if ident and "manual" in stages and not any(s in _PUSH_STAGES for s in stages):
             found.append(ident)
     return found
 
