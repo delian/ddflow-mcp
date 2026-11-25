@@ -6,7 +6,6 @@ import json
 import stat
 import sys
 from pathlib import Path
-from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
@@ -94,62 +93,74 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path)
     )
 
     assert out.exit == 0, out.reason
-    assert seen.read_text().count("call") == calls_before + 2
+    assert seen.read_text().count("call") == calls_before + 1
     it = _item(repo)
     for gate in GATES.split(","):
         evidence = it.gates[gate].evidence
         assert evidence["rounds"] == 2
+        assert evidence["combined_gates"] == GATES.split(",")
         assert approval in evidence["budget_forced"]
+
+    replay = api.review(
+        repo,
+        gate=GATES,
+        item="T1",
+        branch="feat",
+        force=True,
+        reason="an unapproved extra round",
+        approval=approval,
+        agent="bot",
+    )
+    assert replay.exit == 3
+    assert "request a new approval" in replay.reason
+    assert seen.read_text().count("call") == calls_before + 1
 
 
 def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
     """Bea2c015b5e: a pin brought in by merging main was never review-covered content."""
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)  # isolated fixture repo is safe
+    from ddflow.api import lifecycle
+    from ddflow.infra import worktree as worktrees
+
+    reviewer = tmp_path / "fake-reviewer"
+    reviewer.write_text("#!/bin/sh\ncat >/dev/null\necho 'STATUS: NO FINDINGS'\n")
+    reviewer.chmod(reviewer.stat().st_mode | stat.S_IXUSR)
     run_cli(repo, "init")
-    pins = repo / ".ddflow" / "pins.toml"
-    pins.write_text(
-        '[[pin]]\nname = "default"\nfiles = ["default.toml"]\ncheck = ["true"]\nregen = ["true"]\n'
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[worktree]\nenabled = true\n[review]\nmax_rounds = 1\n"
+        f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
+        'model = "gemini-2.5-pro"\ngates = ["critic"]\n'
     )
-    (repo / "default.toml").write_text("value = 0\n")
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "pin setup")
-    tree = tmp_path / "item"
-    _git(repo, "worktree", "add", "-q", "-b", "feat", str(tree))
+    _git(repo, "commit", "-qm", "ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "add own.py", "--globs", "own.py")
+    claimed = lifecycle.claim(repo, "T1", agent="test-author")
+    assert claimed.ok, claimed.reason
+    it = _item(repo)
+    tree = worktrees.load_path(repo, it.worktree)
+    (tree / ".ddflow" / "pins.toml").write_text(
+        '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
+        'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
+        'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
+    )
+    (tree / "default.toml").write_text("value = 0\n")
     (tree / "own.py").write_text("x = 1\n")
-    _git(tree, "add", "own.py")
-    _git(tree, "commit", "-qm", "item work")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "T1: item work and pin setup")
+    first = api.review(repo, gate="critic", item="T1", called_from=tree)
+    assert first.exit == 0, first.reason
+    reviewed = _item(repo).gates["critic"].evidence["reviewed_paths"]
+    assert "default.toml" in reviewed  # measured, but excluded from reviewer input
 
-    from ddflow.config import Config
-    from ddflow.services.gates import evidence as GE
-    from ddflow.services.gates.reviewed_paths import path_snapshot
-
-    rec = NS(
-        outcome="passed",
-        evidence={
-            "review_kind": "full",
-            "tree_sha": GE.tree_identity(tree),
-            "source_tree": GE.source_tree(tree),
-            "reviewed_paths": path_snapshot(tree, ["own.py"]),
-        },
-    )
-    it = NS(
-        id="T1",
-        kind="task",
-        base="main",
-        branch="feat",
-        worktree=str(tree),
-        merged_sha="",
-        landed_after="",
-        landed_before="",
-        pr=None,
-        gates={"critic": rec},
-        runs_of=lambda _gate: [rec],
-    )
-    st = NS(items={"T1": it})
-    monkeypatch.setattr(api.triaging, "item_tree", lambda *_a, **_k: (tree, ""))
-
-    (repo / "default.toml").write_text("value = 1\n")
+    _git(repo, "merge", "-q", "--no-edit", it.branch)
+    code, out, err = run_cli(repo, "pins", "regenerate", "--only", "default")
+    assert code == 0, out + err
+    assert (repo / "default.toml").read_text() == "value = 1\n"
     _git(repo, "add", "default.toml")
     _git(repo, "commit", "-qm", "regenerate pin on main")
     _git(tree, "merge", "-q", "--no-edit", "main")
 
+    from ddflow.config import Config
+
+    st = fold(EventLog(repo, "probe").read_all(), strict=False)
     assert api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic") == ""

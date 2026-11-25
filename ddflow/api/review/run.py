@@ -66,7 +66,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _review_force, _scope
+from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -134,23 +134,27 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record, and a
-    gate out of rounds must be refused on its own -- so those run gate by gate. The change
-    is measured as the changed lines of the diff a full review would send.
+    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
+    approved forced round stays combined even over the line threshold: separating it would
+    spend one single-use approval per gate (Bea2c015b5e). Every out-of-budget gate without
+    that explicit approval runs gate by gate. The change is measured as the changed lines
+    of the diff a full review would send.
     """
     repo, item = args["repo"], args["item"]
     log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
+    forced = bool(args["force"] and args["approval"])
     lines = _changed_lines(cfg, st, args) if plain and alike and under > 0 else 0
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
     if (
-        0 < lines < under
+        lines > 0
+        and (lines < under or forced)
         and not unjustified
-        and not _any_out_of_rounds(cfg, st.items.get(item), asked, args)
+        and (forced or not _any_out_of_rounds(cfg, st.items.get(item), asked, args))
     ):
         return _review_combined(asked, args, lines, under, log, cfg)
     return _review_each(asked, args)
@@ -200,7 +204,8 @@ def _any_out_of_rounds(cfg, it, gates: list[str], args: dict[str, Any]) -> bool:
     if it is None:
         return False
     # Operator grants are item.gate scoped; a combined round spans several gates, so none is
-    # consulted here: past the cap the gates are reviewed one by one, and each cites its own.
+    # consulted here: without an explicit forced approval the gates run one by one and cite
+    # their own. An approved forced round bypasses this check and combines instead.
     quiet = lambda _line: None  # noqa: E731 -- the gate's own run says it, if it comes to that
     return any(
         _budget(cfg, it.id, g, _rounds_used(it, g), args["force"], args["reason"], quiet)[0]
@@ -227,10 +232,12 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    say(
-        f"combined review {rid}: {lines} changed line(s), under [review].combined_under_lines "
-        f"= {under}, so one review stands for {names}"
+    why = (
+        f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+        if lines < under
+        else f"{lines} changed line(s) in an explicitly approved forced round"
     )
+    say(f"combined review {rid}: {why}, so one review stands for {names}")
     # A FULL round whatever `delta_default` says: the other gates copy its record, and a
     # delta's record is merged with the first gate's own earlier findings.
     out = _review_gate(
@@ -332,61 +339,12 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
-def _one_forced_round(asked: list[str], args: dict[str, Any]) -> dict[str, Any] | O.Outcome:
-    """Authorize a separated multi-gate forced round once, for the whole call.
-
-    Past its own cap each gate otherwise constructs a different ``review.force`` approval:
-    filing the request twice, and spending the first gate's single-use answer before the
-    second gate starts. Spend one approval bound to the gate list and the round counts now;
-    ``approved_force`` tells those gates the budget exception is already recorded.
-    """
-    item = args["item"]
-    if not args["force"] or not args["approval"]:
-        return args
-    log, cfg, st = _load(args["repo"], args["agent"])
-    it = st.items.get(item)
-    if it is None or cfg.review.max_rounds <= 0:
-        return args
-    rounds = {g: _rounds_used(it, g) for g in asked}
-    if not any(done >= cfg.review.max_rounds for done in rounds.values()):
-        return args
-    gates = ",".join(asked)
-    why, forced = _review_force(
-        cfg,
-        item,
-        gates,
-        max(rounds.values()),
-        cfg.review.max_rounds,
-        args["reason"],
-        lambda _line: None,
-        log,
-        args["agent"],
-        args["approval"],
-        round_counts=rounds,
-    )
-    if why:
-        return O.refused(
-            "review",
-            why,
-            id=item,
-            gate=gates,
-            gates=asked,
-            outcome="",
-            findings=[],
-            text=why,
-        )
-    return {**args, "approval": "", "approved_force": forced}
-
-
 def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     """One review per gate, one after the other: the event log's read caches and its
     transaction guard are per process and unlocked, so two reviews in threads could fold
     an event twice or append outside the lock (why MCP offloads to a PROCESS). Each review
     already sends its chunks at once."""
-    prepared = _one_forced_round(asked, args)
-    if isinstance(prepared, O.Outcome):
-        return prepared
-    outs = [_review_gate(**{**prepared, "gate": g}) for g in asked]
+    outs = [_review_gate(**{**args, "gate": g}) for g in asked]
     worst = max(outs, key=lambda o: (o.exit != O.OK, o.exit))
     text = "\n\n".join(
         f"== {g}\n{o.data.get('text', o.reason)}" for g, o in zip(asked, outs, strict=True)
@@ -418,7 +376,6 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     force: bool = False,
     reason: str = "",
     approval: str = "",
-    approved_force: str = "",
     full: bool = False,
     exclude: str = "",
     include_pinned: bool = False,
@@ -544,7 +501,6 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "reason": reason,
         "agent": agent,
         "approval": approval,
-        "approved_force": approved_force,
         "full": full,
     }
     kind, done, forced, diff, how, why, rerun = _scope(

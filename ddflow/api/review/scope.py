@@ -298,12 +298,6 @@ def _budget_on_grants(log, repo, cfg, st, it, a: dict[str, Any], used: int, say)
     the budget may cite. Says the item's grants for the gate; ``a["grant"]`` is the id the
     round ran on (set only when it did: a round the budget allows anyway spends none)."""
     item, gate = a["item"], a["gate"]
-    if a.get("approved_force") and 0 < cfg.review.max_rounds <= used:
-        say(
-            f"--force: round {used + 1} of {item}.{gate} runs past max_rounds = "
-            f"{cfg.review.max_rounds} on the combined round's operator approval."
-        )
-        return "", a["approved_force"]
     for line in GNT.lines(st, item, gate):
         say(line)
     grant = None
@@ -419,7 +413,7 @@ def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operato
     return _budget_refusal(item, gate, done, cap), ""
 
 
-def _review_force(  # noqa: PLR0913, PLR0917 -- one more optional count map for the multi-gate round
+def _review_force(
     cfg,
     item: str,
     gate: str,
@@ -430,7 +424,6 @@ def _review_force(  # noqa: PLR0913, PLR0917 -- one more optional count map for 
     log,
     agent: str,
     approval: str,
-    round_counts: dict[str, int] | None = None,
 ) -> tuple[str, str]:
     """(why refused, forced reason) for `--force` past the review-round cap.
 
@@ -438,9 +431,7 @@ def _review_force(  # noqa: PLR0913, PLR0917 -- one more optional count map for 
     operator's act, so an agent needs a `review.force` approval bound to exactly this item
     and gate, filed with `--approval request` and spent with the returned id (bug
     B6cbaeebc00) -- the same route `gate skip` and `merge` already have. The marker call is
-    inventoried as site `review.force` (`services/appance/sites`). ``round_counts`` binds a
-    multi-gate force to every gate's present count, while the single-gate call keeps its
-    original canonical state.
+    inventoried as site `review.force` (`services/appance/sites`).
     """
     if not ID.agent_marker(agent):
         if reason.strip():
@@ -453,9 +444,7 @@ def _review_force(  # noqa: PLR0913, PLR0917 -- one more optional count map for 
         item=item,
         target=gate,
         args={"round": str(done + 1)},
-        state=content_digest(
-            ";".join(f"{item}.{g}:rounds={n}" for g, n in (round_counts or {gate: done}).items())
-        ),
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
     )
     d = CN.operator_gate(log, cfg, canon, approval_id=approval, reason=reason, auto=False)
     if d.ok:

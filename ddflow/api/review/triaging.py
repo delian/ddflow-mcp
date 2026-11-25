@@ -12,6 +12,7 @@ from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import logblobs as LB
 from ...services import review as RV
+from ...services import review_exclude as REX
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
@@ -392,17 +393,23 @@ def _moved_paths(repo: Path, it, wt, recorded: dict) -> list[str] | None:
 
 
 def _filtered_moved(repo: Path, it, wt, ev: dict[str, Any], cfg) -> list[str] | None:
-    """The paths that differ from what the round saw, minus ones `reviewed_other_tree`
-    ignores (triage_ignore_globs); [] when none differ, None when they cannot be read (an
-    older round without `reviewed_paths`, or a tree gone): the caller reads None as
-    "cannot compare" and [] as "compare, none relevant differ"."""
+    """The paths that differ from what the round saw, minus ones it left out
+    (review globs, pin files, and `triage_ignore_globs`); [] when none differ, None when
+    they cannot be read (an older round without `reviewed_paths`, or a tree gone): the
+    caller reads None as "cannot compare" and [] as "compare, none relevant differ"."""
     seen = LB.value(ev, RP.REVIEWED_PATHS_FIELD)  # out of line: a stub's keys read as moved paths
     moved = _moved_paths(repo, it, wt, seen)
     if not moved:  # a test the round did not review is not new work (triage_ignore_globs)
         return moved
     ignore = cfg.review.triage_ignore_globs or []
     gone = {p for p in moved if not (wt / p).exists()} if wt is not None else set()
-    return [p for p in moved if not RP.ignorable(p, seen, ignore, cfg.review.doc_globs or [], gone)]
+    excluded, pinned = REX.patterns(cfg, wt if wt is not None else repo, tags=it.tags)
+    return [
+        p
+        for p in moved
+        if not RP.ignorable(p, seen, ignore, cfg.review.doc_globs or [], gone)
+        and not REX._hit(p, excluded, pinned)
+    ]
 
 
 def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
