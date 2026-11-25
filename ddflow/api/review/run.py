@@ -128,6 +128,23 @@ _LENSES = {
 }
 
 
+def _approved_forced_order(
+    cfg, it, args: dict[str, Any], asked: list[str], lines: int, unjustified: bool
+) -> list[str] | None:
+    """The gate order for one approved forced combined round, or None for normal routing.
+
+    The deepest gate must spend the approval, even when a shallower gate is in budget:
+    combining under that in-budget gate could license its capped sibling forever. Name
+    breaks equal-round ties, so gate order cannot change the binding.
+    """
+    if unjustified or lines <= 0 or not (args["force"] and args["approval"]):
+        return None
+    cap = cfg.review.max_rounds
+    if it is None or cap <= 0 or not any(_rounds_used(it, g) >= cap for g in asked):
+        return None
+    return sorted(asked, key=lambda g: (-_rounds_used(it, g), g))
+
+
 def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     """Several gates in one call: combined when the change is small, else one by one.
 
@@ -145,21 +162,12 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
-    it = st.items.get(item)
-    cap = cfg.review.max_rounds
-    any_past_cap = bool(
-        it is not None and cap > 0 and any(_rounds_used(it, g) >= cap for g in asked)
-    )
-    forced = bool(args["force"] and args["approval"] and any_past_cap)
     lines = _changed_lines(cfg, st, args) if plain and alike and under > 0 else 0
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
-    if forced and lines > 0 and not unjustified:
-        # The deepest gate must spend the approval, even when a shallower gate is in
-        # budget: combining under that in-budget gate could license its capped sibling
-        # forever. Name breaks equal-round ties, so gate order cannot change the binding.
-        primary_first = sorted(asked, key=lambda g: (-_rounds_used(it, g), g))
+    primary_first = _approved_forced_order(cfg, st.items.get(item), args, asked, lines, unjustified)
+    if primary_first:
         return _review_combined(primary_first, args, lines, under, log, cfg)
     if (
         0 < lines < under
