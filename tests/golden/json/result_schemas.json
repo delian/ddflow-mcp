@@ -66,7 +66,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -104,7 +103,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -150,7 +148,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -180,7 +177,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -212,7 +208,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -240,7 +235,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -360,7 +354,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -564,7 +557,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -592,7 +584,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -626,7 +617,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -660,7 +650,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -700,7 +689,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -744,7 +732,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -825,7 +812,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -899,7 +885,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -931,7 +916,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -989,7 +973,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1031,7 +1014,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1059,7 +1041,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1118,7 +1099,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1148,7 +1128,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1210,7 +1189,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1240,7 +1218,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1270,7 +1247,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1314,7 +1290,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1360,7 +1335,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1406,7 +1380,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1452,7 +1425,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1488,7 +1460,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1516,7 +1487,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1548,7 +1518,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1581,7 +1550,6 @@
     "ci": {},
     "progress": {},
     "guidance": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1617,7 +1585,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1647,7 +1614,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1673,7 +1639,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1816,7 +1781,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1926,7 +1890,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1960,7 +1923,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -1990,7 +1952,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2032,7 +1993,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2076,7 +2036,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2108,7 +2067,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2150,7 +2108,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2178,7 +2135,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2206,7 +2162,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2232,7 +2187,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2268,7 +2222,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2298,7 +2251,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2324,7 +2276,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2364,7 +2315,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2392,7 +2342,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2422,7 +2371,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2456,7 +2404,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2482,7 +2429,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2514,7 +2460,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2558,7 +2503,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2620,7 +2564,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2656,7 +2599,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2694,7 +2636,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2730,7 +2671,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2774,7 +2714,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2820,7 +2759,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2848,7 +2786,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2874,7 +2811,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2904,7 +2840,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2936,7 +2871,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -2974,7 +2908,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3010,7 +2943,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3042,7 +2974,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3074,7 +3005,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3122,7 +3052,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3160,7 +3089,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3192,7 +3120,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3218,7 +3145,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3262,7 +3188,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3318,7 +3243,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3354,7 +3278,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3386,7 +3309,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3418,7 +3340,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3448,7 +3369,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3474,7 +3394,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3542,7 +3461,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3584,7 +3502,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3620,7 +3537,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3650,7 +3566,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3686,7 +3601,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3720,7 +3634,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3754,7 +3667,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3786,7 +3698,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3814,7 +3725,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3926,7 +3836,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -3964,7 +3873,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4012,7 +3920,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4052,7 +3959,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4086,7 +3992,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4144,7 +4049,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4182,7 +4086,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4230,7 +4133,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
@@ -4284,7 +4186,6 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
-    "release": {},
     "refusal": {}
    },
    "additionalProperties": true
