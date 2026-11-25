@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...services import gates as GD
-from ...services.gates.outcomes import review_evidence
+from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 
 
@@ -113,7 +113,7 @@ def _settle_after_cap(
         "passed",
         by=rec.by if rec is not None else "",
         reason="",
-        evidence={**review_evidence(it, gate), **mark},
+        evidence={**_review_evidence(it, gate), **mark},
     )
     verdicts = (
         f"every one of the {counts['findings']} finding(s) has a verdict with its probe "

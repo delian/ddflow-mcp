@@ -116,27 +116,15 @@ def is_triageable(found) -> bool:
     )
 
 
-def review_gate_ids(it) -> list[str]:
-    """Every gate with a current record or gate history, in deterministic order."""
-    return sorted({*it.gates, *(run.gate for run in getattr(it, "gate_history", ()))})
-
-
-def review_evidence(it, gate: str) -> dict[str, Any]:
-    """The evidence whose findings triage addresses, read from the latest actual review.
-
-    A rework clears current gate rows and a later hand record can replace their evidence;
-    neither erases ``gate_history``. In that case the newest review in history still owns the
-    numbered findings and their original order. A current or historical clean review remains
-    authoritative, so its lack of findings never resurrects an older round's findings.
-    """
+def _review_evidence(it, gate: str) -> dict[str, Any]:
+    """Latest actual review evidence: a reset/hand record falls back to gate history; a clean
+    review stays authoritative, so it never resurrects an older round's findings."""
     rec = it.gates.get(gate)
     current = dict(LB.full(rec.evidence)) if rec and rec.evidence else {}
     if "review_kind" in current or "chunk_findings" in current:
         return current
     for run in reversed(getattr(it, "gate_history", ())):
-        if run.gate != gate:
-            continue
-        evidence = dict(LB.full(run.evidence or {}))
+        evidence = dict(LB.full(run.evidence or {})) if run.gate == gate else {}
         if "review_kind" in evidence or "chunk_findings" in evidence:
             return evidence
     return current
@@ -151,7 +139,7 @@ def triage_counts(it, gate: str) -> dict[str, int] | None:
     so a re-review carries a triage over only when the finding is unchanged.
     """
     rec = it.gates.get(gate)
-    found = review_evidence(it, gate).get("chunk_findings")
+    found = _review_evidence(it, gate).get("chunk_findings")
     if isinstance(found, B.Unavailable):
         # findings that cannot be read back count as one unsettled finding (the true number is unknown)
         return {"findings": 1, "refuted": 0, "confirmed": 0, "untriaged": 1, "unavailable": 1}
@@ -182,7 +170,7 @@ def _passed_over_carried(rec) -> bool:
 def untriaged_note(it, gate: str) -> str:
     """The findings of ``gate``'s recorded review that still lack a verdict, as a
     warning for a hand record that is about to follow it, or "" (bug B754cfb0c96)."""
-    found = review_evidence(it, gate).get("chunk_findings")
+    found = _review_evidence(it, gate).get("chunk_findings")
     counts = triage_counts(it, gate)
     if not found or not counts or counts.get("settled_by_pass"):
         return ""
