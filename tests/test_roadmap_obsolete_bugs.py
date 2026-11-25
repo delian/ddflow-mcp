@@ -197,6 +197,35 @@ def test_an_exact_scalar_baseline_tag_is_rechecked_once():
     assert len(report.findings) == 1
 
 
+def test_unjudgeable_bug_rows_are_notes_not_a_vacuous_clean_scan():
+    OBS = _module()
+
+    report = OBS.baseline_red(
+        [{"id": "B-thin"}, _bug("B-no-test-fields", regression_tests=None)],
+        lambda *_args: OBS.Recheck("passed", commit="base-sha"),
+    )
+
+    assert report.findings == []
+    assert len(report.notes) == 2
+    assert "B-thin" in report.notes[0] and "state" in report.notes[0]
+    assert "B-no-test-fields" in report.notes[1] and "regression" in report.notes[1]
+
+
+def test_runner_io_errors_are_contained_and_reported_per_test():
+    OBS = _module()
+
+    def flaky(bug_id, _test):
+        if bug_id == "B-error":
+            raise OSError("runner unavailable")
+        return OBS.Recheck("passed", commit="base-sha")
+
+    report = OBS.baseline_red([_bug("B-error"), _bug("B-pass")], flaky)
+
+    assert [finding.ids for finding in report.findings] == [("B-pass",)]
+    assert len(report.notes) == 1
+    assert "B-error" in report.notes[0] and "runner unavailable" in report.notes[0]
+
+
 def test_only_open_baseline_red_bugs_with_regressions_are_rechecked():
     OBS = _module()
     calls = []

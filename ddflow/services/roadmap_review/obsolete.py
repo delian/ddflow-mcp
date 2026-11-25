@@ -86,6 +86,20 @@ def _proposal(
     return finding, notes
 
 
+def _outcomes(
+    bug_id: str, tests: list[str], recheck: Callable[[str, str], Recheck]
+) -> list[tuple[str, Recheck]]:
+    """One outcome per test; runner I/O failures become explicit unavailable results."""
+    outcomes = []
+    for test in tests:
+        try:
+            outcome = recheck(bug_id, test)
+        except (OSError, TimeoutError) as exc:
+            outcome = Recheck("unavailable", detail=f"{type(exc).__name__}: {exc}")
+        outcomes.append((test, outcome))
+    return outcomes
+
+
 def baseline_red(
     bugs: Iterable[Mapping[str, Any]], recheck: Callable[[str, str], Recheck]
 ) -> Report:
@@ -100,15 +114,21 @@ def baseline_red(
     for bug in bugs:
         raw_id = bug.get("id")
         bug_id = raw_id.strip() if isinstance(raw_id, str) else ""
-        tests = _tests(bug)
-        if (
-            bug.get("state") != "open"
-            or "baseline-red" not in _strings(bug.get("tags"))
-            or not bug_id
-            or not tests
-        ):
+        if not bug_id:
             continue
-        outcomes = [(test, recheck(bug_id, test)) for test in tests]
+        missing = [field for field in ("state", "tags") if field not in bug]
+        if missing:
+            report.notes.append(f"{bug_id}: cannot judge; missing {', '.join(missing)}")
+            continue
+        if bug.get("state") != "open" or "baseline-red" not in _strings(bug.get("tags")):
+            continue
+        if bug.get("regression_tests") is None and bug.get("regression_test") is None:
+            report.notes.append(f"{bug_id}: cannot judge; no recorded regression fields")
+            continue
+        tests = _tests(bug)
+        if not tests:
+            continue
+        outcomes = _outcomes(bug_id, tests, recheck)
         finding, notes = _proposal(bug_id, tests, outcomes)
         report.notes.extend(notes)
         if finding is not None:
