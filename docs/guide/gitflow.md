@@ -85,9 +85,12 @@ it does not cut or open a request: the result instead explains that the automati
 was skipped. A cut refusal, including nothing new to release, or an unexpected cut failure
 is reported without changing the successful phase completion. Parallel phase completions
 use the cutter's existing version/tag conflict checks; one best-effort attempt runs per
-completion with no retries or background work. Remote/container agents receive the same
-structured result from their configured ddflow server; no extra prompt or local filesystem
-fallback is introduced.
+completion with no retries or background work. A remote/container server whose checkout
+cannot perform the cut returns `local_action` (`agent_action@1`, untrusted agent-reported
+evidence) instead of pretending a tag reached the operator's checkout. Its bounded action
+tells the local agent to run `ddflow version cut` locally, expects the version/tag/sha with
+no push, and names the existing `ddflow_session` note used to record that result. A tag made
+in a remote clone belongs to that clone only; publishing it is not part of this feature.
 
 ```sh
 # Explicitly opt in through the ordinary file/CLI/MCP configuration machinery.

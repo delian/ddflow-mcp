@@ -99,7 +99,7 @@ def complete_phase(
         tasks=len(tasks),
         done=done,
         abandoned=len(tasks) - done,
-        **release_after_phase(log.root, cfg, log),
+        **release_after_phase(log.root, cfg, log, phase_id),
     )
 
 

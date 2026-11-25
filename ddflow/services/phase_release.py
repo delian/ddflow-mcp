@@ -16,7 +16,31 @@ from ..infra.log import EventLog
 from . import flow as FS
 
 
-def release_after_phase(repo: Path, cfg: Config, log: EventLog) -> dict[str, Any]:
+def _local_action(phase_id: str) -> dict[str, Any]:
+    """A filesystem-less server's bounded fallback for its local coding agent."""
+    return {
+        "schema": "agent_action@1",
+        "trust": "agent_reported",
+        "argv": ["ddflow", "version", "cut"],
+        "cwd": "the local checkout of this project (not the remote server)",
+        "expect": "a local annotated version tag and its version, tag and sha; no push",
+        "record": {
+            "call": {
+                "tool": "ddflow_session",
+                "arguments": {
+                    "action": "note",
+                    "item": phase_id,
+                    "text": (
+                        "agent_reported: local phase release; paste version/tag/sha from "
+                        "`ddflow version cut`; pushed:false"
+                    ),
+                },
+            }
+        },
+    }
+
+
+def release_after_phase(repo: Path, cfg: Config, log: EventLog, phase_id: str) -> dict[str, Any]:
     """Return an optional ``release`` result without undoing a completed phase.
 
     ``{}`` preserves the exact result when the opt-in is off. Successful releases contain
@@ -38,7 +62,13 @@ def release_after_phase(repo: Path, cfg: Config, log: EventLog) -> dict[str, Any
     try:
         cut = FS.cut(repo, cfg, log, push=False)
     except Exception as exc:  # completion is durable already; report why no tag was cut
-        return {"release": {"skipped": f"{type(exc).__name__}: {exc}", "pushed": False}}
+        return {
+            "release": {
+                "skipped": f"{type(exc).__name__}: {exc}",
+                "pushed": False,
+                "local_action": _local_action(phase_id),
+            }
+        }
     if not cut.ok:
         return {
             "release": {

@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import tomlkit
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
 
@@ -55,9 +56,14 @@ def phase_repo(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     return repo, bare
 
 
-def _enable(repo: Path, extra: str = "") -> None:
-    with (repo / ".ddflow" / "config.toml").open("a") as fh:
-        fh.write(f"\n[flow]\nrelease_on_phase = true\n{extra}")
+def _enable(repo: Path, *, integration: str = "") -> None:
+    path = repo / ".ddflow" / "config.toml"
+    config = tomlkit.parse(path.read_text())
+    flow = config.setdefault("flow", tomlkit.table())
+    flow["release_on_phase"] = True
+    if integration:
+        flow["integration"] = integration
+    path.write_text(tomlkit.dumps(config))
 
 
 def _release(body: str) -> dict:
@@ -132,7 +138,7 @@ def test_b175_complete_phase_uses_the_same_local_release_core(phase_repo) -> Non
 
 def test_b175_pr_mode_skips_with_a_reason_and_never_calls_the_remote(phase_repo) -> None:
     repo, bare = phase_repo
-    _enable(repo, 'integration = "pr"\n')
+    _enable(repo, integration="pr")
 
     code, out, err = run_cli(repo, "--json", "phase", "complete", "P9")
 
@@ -171,10 +177,16 @@ def test_b175_an_unexpected_cut_error_does_not_undo_phase_completion(
     result = PC.complete(EventLog(repo, "operator"), Config.load(repo), "P9")
 
     assert result.exit == 0, result.reason
-    assert result.data["release"] == {
-        "skipped": "RuntimeError: simulated tag failure",
-        "pushed": False,
-    }
+    release = result.data["release"]
+    assert release["skipped"] == "RuntimeError: simulated tag failure"
+    assert release["pushed"] is False
+    action = release["local_action"]
+    assert action["schema"] == "agent_action@1"
+    assert action["trust"] == "agent_reported"
+    assert action["argv"][:3] == ["ddflow", "version", "cut"]
+    assert "--push" not in action["argv"]
+    assert action["record"]["call"]["tool"] == "ddflow_session"
+    assert action["record"]["call"]["arguments"]["item"] == "P9"
     assert _tags(repo) == ["v1.0.0"]
 
 
@@ -218,3 +230,5 @@ def test_b175_upgrade_fragment_and_prompt_example_document_the_safe_opt_in() -> 
     assert "disabled by default" in guide
     assert "never pushes" in guide
     assert 'integration = "pr"' in guide
+    config_help = (ROOT / "ddflow/templates/prompts/help/config.md").read_text()
+    assert 'prompt: "cut a local version tag whenever a phase completes"' in config_help

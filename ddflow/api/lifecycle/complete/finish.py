@@ -331,7 +331,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     if progress:
         extra["progress"] = progress
     if it.kind == "phase":  # [export].refresh = phase_close
-        extra.update(PR.release_after_phase(repo, cfg, log))
+        extra.update(PR.release_after_phase(repo, cfg, log, item))
         rr = RF.refresh_selected(repo, "phase_close", cfg=cfg)
         if rr.outcomes:
             extra["export_refresh"] = {**rr.data(), "summary": rr.summary()}
