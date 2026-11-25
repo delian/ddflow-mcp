@@ -138,6 +138,11 @@ def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> int:
     return 0
 
 
+def _any_gate_over_cap(it, gates: list[str], cap: int) -> bool:
+    """Any named gate already spent its capped review rounds."""
+    return it is not None and cap > 0 and any(_rounds_used(it, g) >= cap for g in gates)
+
+
 def _approved_forced_order(
     cfg, it, args: dict[str, Any], asked: list[str], lines: int, unjustified: bool
 ) -> list[str] | None:
@@ -150,7 +155,7 @@ def _approved_forced_order(
     if unjustified or lines <= 0 or not (args["force"] and args["approval"]):
         return None
     cap = cfg.review.max_rounds
-    if it is None or cap <= 0 or not any(_rounds_used(it, g) >= cap for g in asked):
+    if not _any_gate_over_cap(it, asked, cap):
         return None
     return sorted(asked, key=lambda g: (-_rounds_used(it, g), g))
 
@@ -235,9 +240,7 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     an agent's capped sibling behind an in-budget first gate. The approved forced path has
     already chosen its deepest gate before this ordinary route is considered.
     """
-    if it is None or cfg.review.max_rounds <= 0:
-        return False
-    return any(_rounds_used(it, g) >= cfg.review.max_rounds for g in gates)
+    return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:

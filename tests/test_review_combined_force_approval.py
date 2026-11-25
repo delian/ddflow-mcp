@@ -20,6 +20,18 @@ from ddflow.infra.log import EventLog
 GATES = "rubber_duck,critic"
 
 
+def _advance_x(repo: Path, message: str) -> None:
+    (repo / "x.py").write_text("x = 1\ny = 3\n")
+    _git(repo, "add", "x.py")
+    _git(repo, "commit", "-qm", message)
+
+
+def _commit_main_and_merge(repo: Path, tree: Path, path: str, message: str) -> None:
+    _git(repo, "add", path)
+    _git(repo, "commit", "-qm", message)
+    _git(tree, "merge", "-q", "--no-edit", "main")
+
+
 def _setup(repo: Path, tmp_path: Path, under: int = 1) -> Path:
     seen = tmp_path / "reviewer-calls"
     reviewer = tmp_path / "fake-reviewer"
@@ -80,9 +92,7 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path,
     assert first.exit == 0, first.reason
     for gate in GATES.split(","):
         assert _item(repo).gates[gate].evidence["excluded_paths"] == []
-    (repo / "x.py").write_text("x = 1\ny = 3\n")
-    _git(repo, "add", "x.py")
-    _git(repo, "commit", "-qm", "new work")
+    _advance_x(repo, "new work")
     approval = _approval(repo)
     calls_before = seen.read_text().count("call")
 
@@ -126,9 +136,7 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     seen = _setup(repo, tmp_path)
     first = api.review(repo, gate="critic", item="T1", branch="feat")
     assert first.exit == 0, first.reason
-    (repo / "x.py").write_text("x = 1\ny = 3\n")
-    _git(repo, "add", "x.py")
-    _git(repo, "commit", "-qm", "new work for mixed rounds")
+    _advance_x(repo, "new work for mixed rounds")
     approval = _approval(repo)
     calls_before = seen.read_text().count("call")
 
@@ -171,9 +179,7 @@ def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
     seen = _setup(repo, tmp_path, under=150)
     first = api.review(repo, gate="critic", item="T1", branch="feat")
     assert first.exit == 0, first.reason
-    (repo / "x.py").write_text("x = 1\ny = 3\n")
-    _git(repo, "add", "x.py")
-    _git(repo, "commit", "-qm", "new work for the unapproved force")
+    _advance_x(repo, "new work for the unapproved force")
     calls_before = seen.read_text().count("call")
 
     out = api.review(
@@ -196,9 +202,7 @@ def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
     seen = _setup(repo, tmp_path)
     first = api.review(repo, gate=GATES, item="T1", branch="feat")
     assert first.exit == 0, first.reason
-    (repo / "x.py").write_text("x = 1\ny = 3\n")
-    _git(repo, "add", "x.py")
-    _git(repo, "commit", "-qm", "new work for the delta")
+    _advance_x(repo, "new work for the delta")
     calls_before = seen.read_text().count("call")
 
     out = api.review(
@@ -267,9 +271,7 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
     else:
         (repo / "default.toml").write_text("value = 1\n")
     assert (repo / "default.toml").read_text() == "value = 1\n"
-    _git(repo, "add", "default.toml")
-    _git(repo, "commit", "-qm", "regenerate pin on main")
-    _git(tree, "merge", "-q", "--no-edit", "main")
+    _commit_main_and_merge(repo, tree, "default.toml", "regenerate pin on main")
 
     from ddflow.config import Config
 
@@ -284,15 +286,13 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
             '[review]\nexclude_globs = ["own.py"]\n'
         )
         (repo / "default.toml").write_text("value = 2\n")
-        _git(repo, "add", "default.toml")
-        _git(repo, "commit", "-qm", "regenerate excluded content after config drift")
-        _git(tree, "merge", "-q", "--no-edit", "main")
+        _commit_main_and_merge(
+            repo, tree, "default.toml", "regenerate excluded content after config drift"
+        )
         assert api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic") == ""
 
     (repo / "own.py").write_text("x = 2\n")
-    _git(repo, "add", "own.py")
-    _git(repo, "commit", "-qm", "change reviewed source on main")
-    _git(tree, "merge", "-q", "--no-edit", "main")
+    _commit_main_and_merge(repo, tree, "own.py", "change reviewed source on main")
     stale = api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic")
     assert "own.py" in stale
     assert "default.toml" not in stale
