@@ -5,6 +5,7 @@ that did not raise it again; `--force` does not lift it, and the override is the
 
 from __future__ import annotations
 
+import re
 import stat
 import sys
 from pathlib import Path
@@ -17,10 +18,12 @@ from conftest import run_cli
 from helpers import git as _git
 
 import ddflow.api.review as api
+from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
 BLOCKER = "failed with findings not re-reviewed"
+CONFIRMED_BLOCKER = "confirmed review finding(s) not fixed, filed or waived"
 
 
 def _setup(repo: Path, tmp_path: Path) -> None:
@@ -67,6 +70,70 @@ def _failed_and_confirmed(repo: Path) -> None:
 def _complete(repo: Path, *extra: str) -> tuple[int, str]:
     code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-4", *extra)
     return code, out + err
+
+
+def _clean_pass_after_the_fix(repo: Path, tmp_path: Path, *, confirmed: bool = True) -> None:
+    """Two rounds: a finding at R1, then a clean full review of the head carrying its fix."""
+    _setup(repo, tmp_path)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("max_rounds = 0", "max_rounds = 2"))
+    if confirmed:
+        _failed_and_confirmed(repo)
+    else:
+        assert api.review(repo, gate="critic", item="T1", branch="feat").data["outcome"] == "failed"
+    _commit(repo, "x.py", "x = 1\n")
+    out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
+    assert out.data["outcome"] == "passed", out.data
+
+
+def _answer_force_request(repo: Path, out) -> str:
+    ask_id = re.search(r"approval (Q[0-9a-f]+)", out.reason).group(1)
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    digest = asks_of(state)[ask_id]["digest"]
+    code, _out, err = run_cli(repo, "approvals", "approve", ask_id, "--digest", digest[:12])
+    assert code == 0, err
+    return ask_id
+
+
+def _approved_forced_delta(repo: Path) -> str:
+    """File and answer a real review.force request for T1.critic, then return its id.
+
+    The request needs a real delta after the no-spend fix. Restore the reviewed tree before the
+    approved call: the old path spends the approval even though that executed delta is now empty.
+    """
+    reviewed = (repo / "x.py").read_text()
+    _commit(repo, "x.py", reviewed + "pending = True\n")
+    try:
+        out = api.review(
+            repo,
+            gate="critic",
+            item="T1",
+            branch="feat",
+            delta=True,
+            force=True,
+            reason="prove unchanged-delta settlement",
+            agent="bot",
+            approval="request",
+        )
+    finally:
+        # Two commits net to the reviewed content, so the diff is empty without rewriting history.
+        _commit(repo, "x.py", reviewed)
+    assert out.exit == 3, out.reason
+    return _answer_force_request(repo, out)
+
+
+def _forced_delta(repo: Path, approval: str):
+    return api.review(
+        repo,
+        gate="critic",
+        item="T1",
+        branch="feat",
+        delta=True,
+        force=True,
+        reason="prove unchanged-delta settlement",
+        agent="bot",
+        approval=approval,
+    )
 
 
 def test_failed_gate_with_confirmed_findings_and_no_delta_round_is_refused(repo, tmp_path):
@@ -197,6 +264,79 @@ def test_a_delta_that_is_empty_because_the_fix_is_at_the_reviewed_head_settles_i
     assert BLOCKER not in _complete(repo)[1], out2.data
 
 
+def test_a_forced_empty_delta_settles_a_clean_pass_without_spending_approval(repo, tmp_path):
+    """Reopened B-tk-delta-round-empty: the real review.force route on DX's clean-pass shape.
+
+    The historical confirmed finding was dropped by R2's clean full review of the fix. An unchanged
+    delta resolves exactly that digest at R2's reviewed head; it neither runs a reviewer nor spends
+    the answered approval, and the later confirmed-finding merge guard accepts only that resolution.
+    """
+    _clean_pass_after_the_fix(repo, tmp_path)
+    assert CONFIRMED_BLOCKER in _complete(repo)[1]
+    ask_id = _approved_forced_delta(repo)
+
+    out = _forced_delta(repo, ask_id)
+
+    assert out.exit == 0, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    item = state.items["T1"]
+    evidence = item.gates["critic"].evidence
+    resolution = evidence["unchanged_delta_fixed"]
+    assert set(resolution["digests"]) == set(item.triage["critic"])
+    assert resolution["reviewed_head"] == evidence["reviewed_head"]
+    assert evidence["review_kind"] == "full" and evidence["rounds"] == 2
+    assert evidence.get("delta_rounds", 0) == 0 and "delta_raised" not in evidence
+    assert asks_of(state)[ask_id]["used"] == 0, "an unchanged delta spends no approval"
+    from ddflow.config import Config
+    from ddflow.services.gates import failed_review_blockers
+
+    assert failed_review_blockers(state, Config.load(repo), "T1", None) == []
+    assert CONFIRMED_BLOCKER not in _complete(repo)[1]
+
+
+def test_a_nonempty_forced_delta_spends_approval_and_counts_one_round(repo, tmp_path):
+    """The no-op preflight never turns a real forced reviewer round into a free one."""
+    _clean_pass_after_the_fix(repo, tmp_path)
+    _commit(repo, "z.py", "z = 1\n")
+    request = _forced_delta(repo, "request")
+    assert request.exit == 3, request.reason
+    ask_id = _answer_force_request(repo, request)
+
+    out = _forced_delta(repo, ask_id)
+
+    assert out.exit == 0, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = state.items["T1"].gates["critic"].evidence
+    assert evidence["review_kind"] == "delta" and evidence["delta_rounds"] == 1
+    assert evidence["rounds"] == 2 and evidence["delta_raised"] == []
+    from ddflow.services.gates.rounds import rounds_used
+
+    assert rounds_used(state.items["T1"], "critic") == 3
+    assert asks_of(state)[ask_id]["used"] == 1
+
+    again = _forced_delta(repo, ask_id)
+    assert again.exit == 3 and "stays passed" in again.reason, again.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = state.items["T1"].gates["critic"].evidence
+    assert evidence["delta_rounds"] == 1 and asks_of(state)[ask_id]["used"] == 1
+
+
+def test_an_untriaged_empty_delta_neither_settles_nor_spends_approval(repo, tmp_path):
+    """The unchanged-delta no-op stays fail-closed before triage and keeps the approval reusable."""
+    _clean_pass_after_the_fix(repo, tmp_path, confirmed=False)
+    ask_id = _approved_forced_delta(repo)
+
+    out = _forced_delta(repo, ask_id)
+
+    assert out.exit == 3 and "stays passed" in out.reason, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = state.items["T1"].gates["critic"].evidence
+    assert "unchanged_delta_fixed" not in evidence
+    assert evidence["review_kind"] == "full" and evidence["rounds"] == 2
+    assert evidence.get("delta_rounds", 0) == 0
+    assert asks_of(state)[ask_id]["used"] == 0
+
+
 def test_a_mix_of_one_dropped_and_one_carried_confirmed_finding_releases_nothing(repo, tmp_path):
     """The robustness the reviewers found on B-tk-delta-round-empty: `_dropped_unrechecked`
     must release the gate only when EVERY unrechecked confirmed finding was dropped by the
@@ -218,6 +358,55 @@ def test_a_mix_of_one_dropped_and_one_carried_confirmed_finding_releases_nothing
     st = fold(EventLog(repo).read_all(), strict=False)
     assert TR._dropped_unrechecked(st.items["T1"], "critic") == [], (
         "one confirmed dropped, another still carried: nothing releases"
+    )
+
+
+def test_an_unchanged_delta_does_not_settle_an_unavailable_review(repo, tmp_path):
+    """No reviewer response is no resolution evidence, even when earlier findings were confirmed."""
+    _clean_pass_after_the_fix(repo, tmp_path)
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = state.items["T1"].gates["critic"].evidence
+    EventLog(repo).append(
+        "gate.unavailable",
+        "T1",
+        {"gate": "critic", "outcome": "unavailable", "reason": "no response", "evidence": evidence},
+    )
+
+    out = api.review(repo, gate="critic", item="T1", branch="feat", delta=True)
+
+    assert out.exit == 3 and "stays unavailable" in out.reason, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    assert "unchanged_delta_fixed" not in state.items["T1"].gates["critic"].evidence
+    assert CONFIRMED_BLOCKER in _complete(repo)[1]
+
+
+def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_path):
+    """The merge guard refuses a digest resolution bound to another tree, not just its claim."""
+    _clean_pass_after_the_fix(repo, tmp_path)
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    item = state.items["T1"]
+    evidence = item.gates["critic"].evidence
+    digest = next(iter(item.triage["critic"]))
+    EventLog(repo).append(
+        "gate.passed",
+        "T1",
+        {
+            "gate": "critic",
+            "outcome": "passed",
+            "evidence": {
+                **evidence,
+                "unchanged_delta_fixed": {"reviewed_head": "0" * 40, "digests": [digest]},
+            },
+        },
+    )
+
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    from ddflow.config import Config
+    from ddflow.services.gates import failed_review_blockers
+
+    assert any(
+        CONFIRMED_BLOCKER in row
+        for row in failed_review_blockers(state, Config.load(repo), "T1", None)
     )
 
 

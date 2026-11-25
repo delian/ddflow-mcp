@@ -509,13 +509,28 @@ def _why_outcome(log, cfg, it, gate: str, how: str, why: str, sargs: dict[str, A
 
 
 def _release_settled(
-    log, cfg, it, gate: str, how: str, why: str, counts: dict[str, int]
+    log,
+    cfg,
+    it,
+    gate: str,
+    how: str,
+    why: str,
+    counts: dict[str, int],
+    resolved: list[str] | None = None,
 ) -> O.Outcome:
     """Record ``gate`` passed from settled triage (the ''held pass'' or ''confirmed-finding'' shape
     `_unchanged_delta` re-evaluates): no round was counted for the unchanged delta, and every
-    recorded finding has a verdict with its probe."""
+    recorded finding has a verdict with their probe. ``resolved`` carries only the confirmed
+    finding digests answered by this unchanged-delta adjudication at the full review's exact head;
+    it is deliberately not reviewer or delta-round evidence."""
     rec = it.gates.get(gate) if it is not None else None
+    recorded = (rec.evidence or {}) if rec is not None else {}
     mark = _settle_mark(counts, _rounds_used(it, gate), cfg.review.max_rounds)
+    if resolved:
+        mark["unchanged_delta_fixed"] = {
+            "reviewed_head": recorded.get("reviewed_head"),
+            "digests": resolved,
+        }
     GD.record(
         log,
         cfg,
@@ -523,7 +538,7 @@ def _release_settled(
         gate,
         "passed",
         reason="",
-        evidence={**((rec.evidence or {}) if rec is not None else {}), **mark},
+        evidence={**recorded, **mark},
         by=rec.by if rec is not None else "",
     )
     flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
@@ -555,8 +570,17 @@ def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
     if unreadable or not unrechecked:
         return []
     rec = it.gates.get(gate)
+    evidence = (rec.evidence or {}) if rec is not None else {}
+    if (
+        rec is None
+        or rec.outcome not in ("failed", "passed")
+        or evidence.get("review_kind") != "full"
+        or evidence.get("status") != "REVIEWED"
+        or not evidence.get("reviewed_head")
+    ):
+        return []
     carried: set[str] = set()
-    found = LB.full((rec.evidence or {}) if rec is not None else {}).get("chunk_findings")
+    found = LB.full(evidence).get("chunk_findings")
     if GD.is_triageable(found):
         carried = {f["digest"] for f in found}
     dropped = [(d, fam) for d, fam in unrechecked if d not in carried]
@@ -577,12 +601,18 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
     stays = rec.outcome if rec is not None else "unreviewed"
     counts = GD.triage_counts(it, gate) or {} if it is not None else {}
     dropped = _dropped_unrechecked(it, gate) if it is not None else []
-    # B-tk-delta-round-empty: a FAILED gate over a CONFIRMED finding whose fix is now AT the
-    # reviewed head. `_delta_scope` already said nothing changed since the reviewed head, so
-    # the reviewed head answers it; a delta round that re-checks the fix is impossible because
-    # the fix IS that head (a `--delta` re-checks only what changed since it). Untriaged
-    # findings still need `ddflow review triage`, not a round this path can settle.
-    if rec is not None and rec.outcome == "failed" and dropped and not counts.get("untriaged"):
+    # B-tk-delta-round-empty: a FAILED gate -- or a clean PASS whose historical confirmed
+    # finding still blocks merge -- over a CONFIRMED finding whose fix is now AT the reviewed
+    # head. `_delta_scope` already said nothing changed since that head, so its complete full
+    # review answers exactly the dropped digests; a delta round that re-checks the fix is
+    # impossible because the fix IS that head. Untriaged findings still need triage, and no
+    # unavailable/partial/no-response record can produce this resolution.
+    if (
+        rec is not None
+        and rec.outcome in ("failed", "passed")
+        and dropped
+        and not counts.get("untriaged")
+    ):
         fix_counts = dict(counts)
         # name the released CONFIRMED findings (the dropped list), not triage_counts' latest-
         # record count: the pass is emitted because those findings were fixed, and reading 0
@@ -590,7 +620,16 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
         fix_counts["confirmed"] = len(dropped)
         if not fix_counts.get("findings"):
             fix_counts["findings"] = len(dropped)
-        return _release_settled(log, cfg, it, gate, how, why, fix_counts)
+        return _release_settled(
+            log,
+            cfg,
+            it,
+            gate,
+            how,
+            why,
+            fix_counts,
+            resolved=[digest for digest, _family in dropped],
+        )
     tag = f"{it.id}.{gate}" if it is not None else gate
     reason = f"{why} No round was counted; {tag} stays {stays}."
     untriaged = counts.get("untriaged", 0)

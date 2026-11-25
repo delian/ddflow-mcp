@@ -58,9 +58,34 @@ def _is_delta_round(ev: Mapping[str, Any]) -> bool:
     )
 
 
+def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
+    """Did the review service resolve exactly ``digest`` at this full review's exact head?
+
+    This is adjudication evidence, not another reviewer round. The marker is valid only on a
+    complete full review, only when its head matches, and only for a finding that review no longer
+    carries. Generic triage ``findings_fixed`` flags and malformed or scope-mismatched markers do
+    not clear a confirmed finding.
+    """
+    resolution = ev.get("unchanged_delta_fixed")
+    if not isinstance(resolution, Mapping):
+        return False
+    digests = resolution.get("digests")
+    return bool(
+        ev.get("review_kind") == "full"
+        and ev.get("status") == "REVIEWED"
+        and resolution.get("reviewed_head")
+        and resolution.get("reviewed_head") == ev.get("reviewed_head")
+        and isinstance(digests, list)
+        and all(isinstance(d, str) and d for d in digests)
+        and digest in digests
+        and digest not in _digests_of(ev)
+    )
+
+
 def _cleared_after_delta(runs: list, digest: str) -> bool:
     """Is ``digest`` answered: after the LAST round that raised it, did a complete delta
-    round run that did not raise it again? A delta records the digests it raised itself
+    round run that did not raise it again, or did an unchanged-delta adjudication resolve that
+    exact digest at its full review's head? A delta records the digests it raised itself
     (`delta_raised`); any other round that carries the finding (a full round, a hand
     record) raises it afresh and undoes an earlier clearing."""
     first = next((i for i, r in enumerate(runs) if digest in _digests_of(r.evidence)), None)
@@ -69,7 +94,9 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
     cleared = False
     for run in runs[first + 1 :]:
         ev = run.evidence or {}
-        if _is_delta_round(ev):
+        if _cleared_by_unchanged_delta(ev, digest):
+            cleared = True
+        elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
         elif digest in _digests_of(ev):
             cleared = False

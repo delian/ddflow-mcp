@@ -251,17 +251,30 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     a["partial_retry"] = _is_partial_retry(it, a, kind)
     done = _full_rounds(it, gate) if item else 0
     forced, diff, how, why = "", "", "", ""
-    if kind in ("full", "delta") and item and not a["fix"] and not a["partial_retry"]:
+    unchanged = False
+    if kind == "delta":
+        # A no-op delta reaches no reviewer and spends neither a round nor its budget grant.
+        # Determine that before _budget_on_grants consumes a single-use review.force approval.
+        diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
+        unchanged = _flagged_unchanged_delta(a, why)
+    if (
+        kind in ("full", "delta")
+        and item
+        and not a["fix"]
+        and not a["partial_retry"]
+        and not unchanged
+    ):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
     if why:
         return kind, done, forced, diff, how, why, None
-    diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
+    if kind != "delta":
+        diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
     # Reported only for a round that will really run and count: an unchanged delta is
     # refused below, and saying "rounds used N+1" for it read as the round it burned.
-    if item and not _flagged_unchanged_delta(a, why):
+    if item and not unchanged:
         say(_rounds_report(cfg, it, a, why_ok))
     why, rerun = _compute_rerun(a, cfg, it, gate, revs, diff, why)
     return kind, done, forced, diff, how, why, rerun
