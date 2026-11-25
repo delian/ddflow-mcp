@@ -159,9 +159,17 @@ def status(path: Path, timeout: float, *, endpoint: Endpoint | None = None) -> R
 
 
 def _session(
-    path: Path, hello: Hello, timeout: float, *packets: bytes, endpoint: Endpoint | None = None
+    path: Path,
+    hello: Hello,
+    timeout: float,
+    *packets: bytes,
+    endpoint: Endpoint | None = None,
+    gone_ok: bool = False,
 ) -> Reply:
-    """Hello, then ``packets``, then detach; the reply carries what the supervisor refused, if anything."""
+    """Hello, then ``packets``, then detach; the reply carries what the supervisor refused, if anything.
+
+    ``gone_ok``: a stop acts on the supervisor's own life, so a peer that went away after it accepted
+    the hello (a broken pipe on the next write) did what the call asked; that is not a failure."""
     link = connect(path, timeout, endpoint=endpoint)
     if isinstance(link, str):
         return Reply(False, link, unreachable=True)
@@ -183,6 +191,8 @@ def _session(
                 break
         return got
     except OSError as exc:
+        if gone_ok and got.ok:
+            return got
         return Reply(False, f"{exc.strerror or exc}", unreachable=True)
     finally:
         link.close()
@@ -211,6 +221,7 @@ def signal_lane(
         timeout,
         W.pack_json(W.SIGNAL, {"sig": sig}),
         endpoint=endpoint,
+        gone_ok=sig == "STOP",
     )
 
 
