@@ -124,6 +124,8 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
         scope = CS.plan(cfg, tree, base, requested=asked, tier=GD.tier(cfg, tree, repo=repo))
+        if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
+            cmd = with_slow_tier(tree, cfg, cmd)
     return cmd, scope
 
 
