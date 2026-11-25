@@ -57,6 +57,29 @@ def test_by_agent_flag_matches_the_kept_agent_alias_without_a_new_warning(repo):
     assert json.loads(out)["events"] == json.loads(kept_out)["events"]
 
 
+def test_global_identity_agent_is_not_the_history_alias(repo):
+    """Global --agent stays canonical; only post-history --agent is the shard alias."""
+    _two_agents(repo)
+    code, out, err = run_cli(
+        repo,
+        "--agent",
+        "cli-identity",
+        "--json",
+        "history",
+        "--by-agent",
+        "alpha",
+        "--limit",
+        "100",
+    )
+    assert code == 0, err
+    assert err == ""
+    assert {event["agent"] for event in json.loads(out)["events"]} == {"alpha"}
+
+    alias_code, _, alias_err = run_cli(repo, "history", "--agent", "alpha", "--tail", "1")
+    assert alias_code == 0
+    assert "deprecated" in alias_err and "use '--by-agent'" in alias_err
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")

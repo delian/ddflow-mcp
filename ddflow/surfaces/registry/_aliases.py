@@ -161,23 +161,36 @@ def _hide_from_abbreviation(parser: argparse.ArgumentParser) -> None:
 def used_aliases(
     parser: argparse.ArgumentParser, args: argparse.Namespace, argv: Iterable[str] = ()
 ) -> list[Alias]:
-    """The aliases a parsed command line went through: the command words typed (from the
-    namespace the subparsers filled) and the flags typed (from ``argv``, up to ``--``)."""
-    out: list[Alias] = []
+    """Aliases typed: commands, global flags before them, and local flags after the last.
+
+    Position matters when the same spelling has two meanings. For example the canonical global
+    ``--agent ID history`` is not history's deprecated ``--agent`` shard-filter alias.
+    """
+    tokens = list(argv)
+    out = []
     node = parser
-    flags: dict[str, Alias] = dict(getattr(node, "_compat_flags", {}))
+    root_flags: dict[str, Alias] = dict(getattr(node, "_compat_flags", {}))
+    flags = dict(root_flags)
+    first_command = len(tokens)
+    last_command = -1
+    search_from = 0
     while True:
         sub = next((a for a in node._actions if isinstance(a, argparse._SubParsersAction)), None)
         typed = getattr(args, sub.dest, None) if sub is not None else None
         if sub is None or typed is None or typed not in sub.choices:
             break
+        command_at = tokens.index(typed, search_from)
+        first_command = min(first_command, command_at)
+        last_command = command_at
+        search_from = command_at + 1
         if hit := getattr(sub, "_compat", {}).get(typed):
             out.append(hit)
         node = sub.choices[typed]
         flags.update(getattr(node, "_compat_flags", {}))
-    for token in argv:
+    for index, token in enumerate(tokens):
         if token == "--":
             break
-        if (hit := flags.get(token.split("=", 1)[0])) and hit not in out:
+        candidates = root_flags if index < first_command else flags if index > last_command else {}
+        if (hit := candidates.get(token.split("=", 1)[0])) and hit not in out:
             out.append(hit)
     return out
