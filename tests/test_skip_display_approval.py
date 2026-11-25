@@ -101,20 +101,26 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
 def test_b2fdc79eed6_blobbed_counts_are_read_back(repo):
     log_cfg = LogConfig(
         evidence_blobs=True,
-        evidence_blob_keys=["failed_tests", "baseline"],
+        evidence_blob_keys=["failed_tests", "failed_tests_more", "baseline"],
         evidence_blob_min_bytes=1,
     )
     baseline = {"red": True, "still_failing": ["tests/a.py::test_a"]}
     approval, failure = _approved_skip(
         repo,
-        {"failed_tests": ["tests/a.py::test_a"], "baseline": baseline},
+        {
+            "failed_tests": ["tests/a.py::test_a"],
+            "failed_tests_more": 2,
+            "baseline": baseline,
+        },
         log_cfg=log_cfg,
     )
     evidence = failure.data["evidence"]
-    assert B.is_stub(evidence["failed_tests"]) and B.is_stub(evidence["baseline"])
+    assert all(
+        B.is_stub(evidence[key]) for key in ("failed_tests", "failed_tests_more", "baseline")
+    )
 
     for text in _status_texts(repo):
-        assert f"skipped under approval {approval} (1 failed, 1 known red)" in text, text
+        assert f"skipped under approval {approval} (3 failed, 1 known red)" in text, text
 
 
 def test_b2fdc79eed6_unavailable_blob_does_not_fabricate_a_zero_count(repo):

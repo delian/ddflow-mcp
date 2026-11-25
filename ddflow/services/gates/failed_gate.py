@@ -32,10 +32,15 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
     parts = []
     if "failed_tests" in evidence or "failed_tests_more" in evidence:
         failed_tests = LB.value(evidence, "failed_tests")
-        if isinstance(failed_tests, B.Unavailable):
+        failed_more = LB.value(evidence, "failed_tests_more")
+        if (
+            isinstance(failed_tests, B.Unavailable)
+            or isinstance(failed_more, B.Unavailable)
+            or (failed_more is not None and not isinstance(failed_more, int))
+        ):
             parts.append("failed count unavailable")
         else:
-            failed = len(failed_tests or ()) + int(evidence.get("failed_tests_more") or 0)
+            failed = len(failed_tests or ()) + (failed_more or 0)
             parts.append(f"{failed} failed")
     if "baseline" in evidence:
         baseline = LB.value(evidence, "baseline")
