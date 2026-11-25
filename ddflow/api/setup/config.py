@@ -252,7 +252,7 @@ def configure(
             # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
             done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
             return done("config", res.error, key=edit.set, value=edit.value, rows=[], text="")
-        literal = TC.literal(edit.value)
+        literal = CW._literal(CW.Spelled(edit.value))
         shadow = shadow_report(repo, edit.set, layer)
         return O.ok(
             "config",
