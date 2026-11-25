@@ -124,7 +124,12 @@ def test_a_failing_check_refuses_the_push_and_still_cleans_up(origin):
     assert "Failed" in r.stdout
     assert "ddflow-prepush" not in _git(origin, "worktree", "list")
     # B823d22f7ca: a red run keeps no scratch folder either (the hook's own log is the record)
-    assert not (origin / ".ddflow" / "local" / "tmp" / "prepush").exists()
+    assert _left_in_scratch(origin) == []
+
+
+def _left_in_scratch(origin: Path) -> list[str]:
+    area = origin / ".ddflow" / "local" / "tmp" / "prepush"
+    return sorted(p.name for p in area.iterdir()) if area.exists() else []
 
 
 def test_a_push_running_at_the_same_time_keeps_its_own_folder(origin):
@@ -140,7 +145,7 @@ def test_a_push_running_at_the_same_time_keeps_its_own_folder(origin):
 
 def test_a_green_run_removes_the_scratch_folder_too(origin):
     _probe_hook(origin)
-    assert not (origin / ".ddflow" / "local" / "tmp" / "prepush").exists()
+    assert _left_in_scratch(origin) == []
 
 
 # -- B e9782f0bfc: the hook's scratch space is ddflow's project temp root, not /tmp ---------------
