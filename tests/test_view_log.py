@@ -45,6 +45,15 @@ def test_agent_narrows_to_one_shard(repo):
     assert evs and {e["agent"] for e in evs} == {"alpha"}
 
 
+def test_by_agent_alias_narrows_to_one_shard(repo):
+    """B29c82c5a8d: the MCP by_agent spelling is accepted on the CLI too."""
+    _two_agents(repo)
+    code, out, err = run_cli(repo, "--json", "history", "--by-agent", "alpha", "--limit", "100")
+    assert code == 0, err
+    evs = json.loads(out)["events"]
+    assert evs and {e["agent"] for e in evs} == {"alpha"}
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")
