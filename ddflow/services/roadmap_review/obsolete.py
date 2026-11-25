@@ -46,6 +46,46 @@ def _tests(bug: Mapping[str, Any]) -> list[str]:
     return _strings(bug.get("regression_tests")) or _strings(bug.get("regression_test"))
 
 
+def _proposal(
+    bug_id: str, tests: list[str], outcomes: list[tuple[str, Recheck]]
+) -> tuple[C.Finding | None, list[str]]:
+    """One bug's proposal when its evidence supports it, plus every unavailable note."""
+    unavailable = [pair for pair in outcomes if pair[1].status not in ("passed", "failed")]
+    notes = [
+        f"{bug_id}: recheck of {test} unavailable"
+        + (f": {outcome.detail}" if outcome.detail else f" ({outcome.status})")
+        for test, outcome in unavailable
+    ]
+    if unavailable or any(outcome.status != "passed" for _test, outcome in outcomes):
+        return None, notes
+    missing_commit = [
+        test
+        for test, outcome in outcomes
+        if not isinstance(outcome.commit, str) or not outcome.commit.strip()
+    ]
+    if missing_commit:
+        notes.append(
+            f"{bug_id}: passing recheck has no checked commit for {', '.join(missing_commit)}"
+        )
+        return None, notes
+    commits = {outcome.commit for _test, outcome in outcomes}
+    if len(commits) != 1:
+        notes.append(
+            f"{bug_id}: passing rechecks name divergent commits {', '.join(sorted(commits))}"
+        )
+        return None, notes
+    where = next(iter(commits))
+    named = ", ".join(tests)
+    finding = C.Finding(
+        "obsolete_baseline_red",
+        C.classify("obsolete_baseline_red"),
+        (bug_id,),
+        f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete",
+        f"{named} passed on {where}",
+    )
+    return finding, notes
+
+
 def baseline_red(
     bugs: Iterable[Mapping[str, Any]], recheck: Callable[[str, str], Recheck]
 ) -> Report:
@@ -69,39 +109,8 @@ def baseline_red(
         ):
             continue
         outcomes = [(test, recheck(bug_id, test)) for test in tests]
-        unavailable = [pair for pair in outcomes if pair[1].status not in ("passed", "failed")]
-        for test, outcome in unavailable:
-            report.notes.append(
-                f"{bug_id}: recheck of {test} unavailable"
-                + (f": {outcome.detail}" if outcome.detail else f" ({outcome.status})")
-            )
-        if unavailable or any(outcome.status != "passed" for _test, outcome in outcomes):
-            continue
-        missing_commit = [
-            test
-            for test, outcome in outcomes
-            if not isinstance(outcome.commit, str) or not outcome.commit.strip()
-        ]
-        if missing_commit:
-            report.notes.append(
-                f"{bug_id}: passing recheck has no checked commit for {', '.join(missing_commit)}"
-            )
-            continue
-        commits = {outcome.commit for _test, outcome in outcomes}
-        if len(commits) != 1:
-            report.notes.append(
-                f"{bug_id}: passing rechecks name divergent commits {', '.join(sorted(commits))}"
-            )
-            continue
-        where = next(iter(commits))
-        named = ", ".join(tests)
-        report.findings.append(
-            C.Finding(
-                "obsolete_baseline_red",
-                C.classify("obsolete_baseline_red"),
-                (bug_id,),
-                f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete",
-                f"{named} passed on {where}",
-            )
-        )
+        finding, notes = _proposal(bug_id, tests, outcomes)
+        report.notes.extend(notes)
+        if finding is not None:
+            report.findings.append(finding)
     return report
