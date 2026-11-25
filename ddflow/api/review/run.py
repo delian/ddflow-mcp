@@ -150,11 +150,12 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
+    if forced and lines > 0 and not unjustified:
+        return _review_combined(asked, args, lines, under, log, cfg)
     if (
-        lines > 0
-        and (lines < under or forced)
+        0 < lines < under
         and not unjustified
-        and (forced or not _any_out_of_rounds(cfg, st.items.get(item), asked, args))
+        and not _any_out_of_rounds(cfg, st.items.get(item), asked, args)
     ):
         return _review_combined(asked, args, lines, under, log, cfg)
     return _review_each(asked, args)
