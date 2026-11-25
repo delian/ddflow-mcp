@@ -72,7 +72,6 @@ _NATIVE = [
 
 _COMMANDS = {
     "claude": {".claude/commands/implement.md": "commands/claude/implement.md"},
-    "kilo": {".kilo/command/ddflow-wave.md": "commands/kilo/ddflow-wave.md"},
 }
 
 _GOOD = """
@@ -103,6 +102,14 @@ def test_native_rules_match_the_table_they_replaced():
 
 def test_agent_commands_match_the_table_they_replaced():
     assert list(adopt.AGENT_COMMANDS.items()) == list(_COMMANDS.items())
+
+
+def test_kilo_registers_no_dedicated_wave_orchestrator():
+    kilo = harnessreg.get("kilo")
+
+    assert kilo.commands is not None and kilo.commands.files == {}
+    assert kilo.subagents is not None and kilo.subagents.files == {}
+    assert kilo.orchestration is not None and kilo.orchestration.none is True
 
 
 def test_every_descriptor_loads_and_has_its_delta_doc():

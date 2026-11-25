@@ -1,41 +1,31 @@
-<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.12 fmt=1 sha=42a968c767c3 -->
+<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.13 fmt=1 sha=24b6731b34dd -->
 # Delta: Kilo / Cline / Roo
 
 The driver is `templates/drivers/implement-phase.md`. Read and follow it in full.
 
-1. **Iteration is background subagents; the operator is the exception, not the driver.**
-   The `/ddflow-wave` slash command (`subtask: true`) runs the `ddflow-orchestrator`
-   subagent as a BACKGROUND subtask, so the wave loop runs off the operator's main chat —
-   the chat stays free and async notifications surface without `ctrl+b`. Never wrap the
-   mission in a FOREGROUND session goal in the operator's chat: `goal start` there IS the
-   loop that blocks them. The orchestrator subagent keeps its OWN session goal open (that
-   background goal is what keeps the lane alive across waits), and heartbeat-holds every
-   claimed item through every wait — a self-scheduled wakeup a subagent leaves behind is
-   dropped at turn completion, and a claim that stops heartbeating lapses to INTERRUPTED
-   (Bbc611c0165), so the lane returns its one final result only when the scope drains (the
-   DONE report at an empty scope) — a WAIT never returns one, and a question for the
-   operator comes only after the lane releases or parks its claims. The
-   orchestrator subagent is the loop and runs it as data-driven waves:
-   one read of `ddflow next --json`, claim each ready item, then fan the claimed items to
-   `task` subagents — one claimed item each — mapping the `tier:fast|balanced|deep` hints
-   to model choice, and after the merges land (or park, in the PR flow) re-read `next`
-   for the next wave. The wave position goes to Kilo memory (the same `task`-subagent
-   backdrop that keeps the waves running is the continuation; memory is only the
-   positional state) so a compaction or a restart that re-runs `/ddflow-wave` resumes at
-   the wave, never before it. Long gates (ci, unit_tests, reviews) run under background
-   monitoring — they are waits, never stops. Stop only on a `question` or operator gate, or
-   when the scope is empty; everything else — including a wait — carries the wave forward.
-   On a runtime with no `task`-subagent run (Roo) there is no background loop: a one-shot
-   invocation does ONE item directly — claim, gate, then merge or park — and prints
-   `ddflow next` and `ddflow cadence` as the handoff for the next invocation. These loop
-   facts are the `[orchestration]` record in `ddflow/harnesses/kilo.toml` (loop
-   `background-subagents`, keepalive `session-goal`); the command and
-   subagent are EMITTED from `ddflow/templates/` by `ddflow adopt`, not hand-written.
-2. **Subagents.** `task` tool, with worktree isolation where supported.
+1. **Iteration is ordinary `implement` workers, one actual worker per lane.** Start every
+   Kilo lane with the standard `implement` MCP prompt and its scope, never with a
+   Kilo-specific orchestrator or a general monitor/controller prompt. `implement` performs
+   the item work itself: `ddflow next`, claim, isolated worktree, every gate, merge and
+   complete, then the next item under the harness continuation/session-goal mechanism.
+   Keep that prompt's continuation armed across waits exactly as its contract says; long
+   gates are waits, not stops.
+   For a single continuously refilling lane, keep one `implement` worker alive until its
+   termination checklist permits a stop. For bug-only refill, give `implement` a scope
+   restricted to the current queue's bugfix work, using the existing bugfix selection and
+   bugs-first queue ordering rather than a second bug queue. For intentional parallelism,
+   start independent ordinary `implement` workers; their claims, dependencies and globs
+   stay isolated and ddflow's existing scheduler/optimizer and lane cap bound the fan-out.
+   Do not add a custom fan-out loop. On a runtime with no `task`-subagent run (Roo), the
+   same `implement` invocation does ONE item directly and prints `ddflow next` and
+   `ddflow cadence` as the handoff for its next invocation. Kilo's descriptor records
+   `[orchestration] none = true`: `ddflow adopt` emits no dedicated command or agent.
+2. **Subagents.** Use `task` only to start an ordinary `implement` worker, with worktree
+   isolation where supported.
 3. **Asking the operator.** The `question` tool.
 4. **File references.** `@path`.
-5. **Commands.** `/ddflow-wave` inlines the loop; `ddflow adopt` writes it under
-   `.kilo/command/` and the orchestrator subagent under `.kilo/agent/`.
+5. **Commands.** Invoke the standard `implement` MCP prompt. `ddflow adopt` writes no
+   Kilo-specific command or orchestrator files.
 
 MCP registration in `.kilo/kilo.json`:
 

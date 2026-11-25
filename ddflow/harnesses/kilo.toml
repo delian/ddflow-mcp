@@ -39,28 +39,17 @@ manifest = "plugin: [] in kilo.json"
 dir = ".kilo/command"
 format = "markdown"
 
-[commands.files]
-".kilo/command/ddflow-wave.md" = "commands/kilo/ddflow-wave.md"
-
 [skills]
 dir = ".kilo/skills"
 
 [subagents]
 dir = ".kilo/agent"
 
-[subagents.files]
-".kilo/agent/ddflow-orchestrator.md" = "agents/kilo/ddflow-orchestrator.md"
-
 [worktrees]
 dir = ".kilo/worktrees"
 
 [orchestration]
-loop = "background-subagents"
-keepalive = "session-goal"
-dispatch = "task (one claimed item each, model chosen by tier)"
-wait = "background process + ddflow wait"
-persist = "kilo memory (orchestrator_wave:<scope>)"
-stop = "question tool / operator approval"
+none = true
 
 [detect]
 process_names = ["kilo"]
@@ -209,7 +198,7 @@ unverified = [
 
 [facts."spawn.native.tool"]
 s = "unverified"
-src = "ddflow/harnesses/kilo.toml [orchestration].dispatch"
+src = "ddflow/templates/drivers/deltas/kilo-cline.md (Subagents)"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "not read from the binary"
