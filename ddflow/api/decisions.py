@@ -192,6 +192,10 @@ def decision_supersede(
             "it is replaced by one that says what is true now.",
             id=item,
         )
+    if by == item:
+        return O.failed(
+            "decision.superseded", "a decision cannot replace itself", id=item, by=by
+        )
     if by not in st.decisions:
         return O.failed("decision.superseded", f"no such decision {by!r}", id=item, by=by)
     log.append("decision.superseded", item, {"by": by, "reason": reason})

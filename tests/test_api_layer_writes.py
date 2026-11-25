@@ -103,6 +103,19 @@ def test_b31c0ec840e_supersede_refuses_a_nonexistent_replacement(repo):
     assert api.decision_show(repo, "D1").data["decision"]["status"] == "accepted"
 
 
+def test_b31c0ec840e_supersede_refuses_to_replace_a_decision_with_itself(repo):
+    """B31c0ec840e: a self-reference also leaves no live replacement."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D1", "--title", "old", "--decision", "a")
+
+    refused = api.decision_supersede(repo, "D1", by="D1")
+
+    assert refused.exit == FAIL, refused
+    assert "cannot replace itself" in refused.reason
+    assert api.decision_show(repo, "D1").data["decision"]["status"] == "accepted"
+
+
 def test_a_decision_must_say_what_was_DECIDED(repo):
     """The refusal that gives the record its value, probed for the first time.
 
