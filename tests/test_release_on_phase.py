@@ -190,6 +190,56 @@ def test_b175_an_unexpected_cut_error_does_not_undo_phase_completion(
     assert _tags(repo) == ["v1.0.0"]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(PermissionError("tag read-only"), id="local-io"),
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            id="non-utf8-version-file",
+        ),
+    ],
+)
+def test_b_phase_release_ble001_cut_failures_do_not_undo_phase_completion(
+    phase_repo, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    repo, _bare = phase_repo
+    _enable(repo)
+    from ddflow.services import phase_complete as PC
+    from ddflow.services import phase_release as PR
+
+    def fail_cut(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(PR.FS, "cut", fail_cut)
+
+    result = PC.complete(EventLog(repo, "operator"), Config.load(repo), "P9")
+
+    assert result.exit == 0, result.reason
+    release = result.data["release"]
+    assert release["skipped"] == f"{type(error).__name__}: {error}"
+    assert release["pushed"] is False
+    assert release["local_action"]["schema"] == "agent_action@1"
+    assert release["local_action"]["record"]["call"]["arguments"]["item"] == "P9"
+    assert _tags(repo) == ["v1.0.0"]
+
+
+def test_b_phase_release_ble001_programming_errors_are_not_skip_data(
+    phase_repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _bare = phase_repo
+    _enable(repo)
+    from ddflow.services import phase_release as PR
+
+    def fail_cut(*_args, **_kwargs):
+        raise ValueError("cut implementation bug")
+
+    monkeypatch.setattr(PR.FS, "cut", fail_cut)
+
+    with pytest.raises(ValueError, match="cut implementation bug"):
+        PR.release_after_phase(repo, Config.load(repo), EventLog(repo, "operator"), "P9")
+
+
 def test_b175_generic_complete_exception_action_uses_the_phase_id_and_serializes(
     phase_repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
