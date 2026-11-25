@@ -287,6 +287,9 @@ def test_a_forced_empty_delta_settles_a_clean_pass_without_spending_approval(rep
     assert evidence["review_kind"] == "full" and evidence["rounds"] == 2
     assert evidence.get("delta_rounds", 0) == 0 and "delta_raised" not in evidence
     assert asks_of(state)[ask_id]["used"] == 0, "an unchanged delta spends no approval"
+    from ddflow.services.gates.rounds import rounds_used
+
+    assert rounds_used(item, "critic") == 2, "an unchanged delta is not another full round"
     from ddflow.config import Config
     from ddflow.services.gates import failed_review_blockers
 

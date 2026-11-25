@@ -41,9 +41,10 @@ def kept_copy(run) -> bool:
 
 
 def settled_pass(run) -> bool:
-    """A pass `api.review._settle_after_cap` recorded: it carries the settled review's
-    evidence, `review_kind` included, but is no review round (roborev on 1e5dab6e)."""
-    return bool(run.evidence.get("passed_on_refutation"))
+    """A triage-settled pass carries the settled review's evidence but is no review round:
+    ``passed_on_refutation`` marks an all-refuted release (roborev on 1e5dab6e), while
+    ``findings_fixed`` marks confirmed-finding resolution or budget settling."""
+    return "passed_on_refutation" in run.evidence or "findings_fixed" in run.evidence
 
 
 def full_rounds(it, gate: str) -> int:
