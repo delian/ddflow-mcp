@@ -62,6 +62,16 @@ def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
     return set() if found is None else {f["digest"] for f in found}
 
 
+def _complete_full_review(ev: Mapping[str, Any]) -> bool:
+    """A complete reviewed full head with a readable verdict, shared by both adjudicators."""
+    return (
+        ev.get("review_kind") == "full"
+        and ev.get("status") == "REVIEWED"
+        and bool(ev.get("reviewed_head"))
+        and _findings_payload(ev) is not None
+    )
+
+
 def _is_delta_round(ev: Mapping[str, Any]) -> bool:
     """A delta round that reached a reviewer in full and recorded what it raised itself."""
     return (
@@ -78,16 +88,11 @@ def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
     not clear a confirmed finding.
     """
     resolution = ev.get("unchanged_delta_fixed")
-    if not isinstance(resolution, Mapping):
-        return False
-    found = _findings_payload(ev)
-    if found is None:
+    if not isinstance(resolution, Mapping) or not _complete_full_review(ev):
         return False
     digests = resolution.get("digests")
     return bool(
-        ev.get("review_kind") == "full"
-        and ev.get("status") == "REVIEWED"
-        and resolution.get("reviewed_head")
+        resolution.get("reviewed_head")
         and resolution.get("reviewed_head") == ev.get("reviewed_head")
         and isinstance(digests, list)
         and all(isinstance(d, str) and d for d in digests)
@@ -112,8 +117,10 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
             cleared = True
         elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
-        elif _findings_payload(ev) is None or digest in _digests_of(ev):
-            # An unreadable later verdict is fail-closed, not a finding-free round.
+        elif (
+            ev.get("review_kind") in ("full", "delta") and _findings_payload(ev) is None
+        ) or digest in _digests_of(ev):
+            # An unreadable review round is fail-closed; an unrelated hand record is neutral.
             cleared = False
     return cleared
 

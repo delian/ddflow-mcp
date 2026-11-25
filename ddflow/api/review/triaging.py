@@ -15,7 +15,7 @@ from ...services import review as RV
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
-from ...services.gates.failed_review import _findings_payload
+from ...services.gates.failed_review import _complete_full_review, _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
@@ -575,9 +575,7 @@ def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
     if (
         rec is None
         or rec.outcome not in ("failed", "passed")
-        or evidence.get("review_kind") != "full"
-        or evidence.get("status") != "REVIEWED"
-        or not evidence.get("reviewed_head")
+        or not _complete_full_review(evidence)
     ):
         return []
     found = _findings_payload(evidence)
