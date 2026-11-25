@@ -26,8 +26,6 @@ def _check_edit(
 
     Add-time similarity checks do not apply: an edit already names its existing record.
     """
-    if "title" not in fields and "content" not in fields:
-        return None, {}
     storage = RulesStorage(repo)
     try:
         storage.get(rule_id)

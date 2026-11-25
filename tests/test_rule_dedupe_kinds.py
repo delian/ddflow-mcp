@@ -155,6 +155,19 @@ def test_an_edit_rejects_an_unknown_related_id(proj):
     assert R.RulesStorage(proj).get("r-x").content == UNRELATED
 
 
+def test_non_text_edit_rejects_an_unknown_related_id(proj):
+    rule = R.Rule(id="r-x", title="Test names", content=UNRELATED, priority=50)
+    assert R.rule_add(proj, rule).exit == 0
+    out = R.rule_update(
+        proj,
+        "r-x",
+        priority=90,
+        dedup_answer=R.RuleDedupAnswer("related", "D-missing"),
+    )
+    assert out.exit == 1 and "no such record" in out.reason
+    assert R.RulesStorage(proj).get("r-x").priority == 50
+
+
 def _mcp(proj: Path, name: str, args: dict) -> dict:
     srv = Server(proj, agent="m")
     srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
