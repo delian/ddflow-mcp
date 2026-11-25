@@ -172,7 +172,7 @@ def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) 
         if action.nargs == argparse.REMAINDER:
             positions.update(range(index + 1, len(tokens)))
             continue
-        limit = index + 2 if action.nargs == "?" else len(tokens)
+        limit = min(len(tokens), index + 2) if action.nargs == "?" else len(tokens)
         for value_at in range(index + 1, limit):
             option = tokens[value_at].split("=", 1)[0]
             if tokens[value_at] == "--" or option in parser._option_string_actions:

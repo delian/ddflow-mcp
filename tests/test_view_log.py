@@ -124,9 +124,12 @@ def test_option_value_positions_include_explicit_integer_arities():
     parser.add_argument("--one", nargs=1)
     parser.add_argument("--two", nargs=2)
     parser.add_argument("--flag", action="store_true")
+    parser.add_argument("--optional", nargs="?")
 
     tokens = ["--one", "history", "--two", "view", "log", "--flag"]
     assert _option_value_positions(parser, tokens) == {1, 3, 4}
+    trailing_optional = ["history", "--optional"]
+    assert _option_value_positions(parser, trailing_optional) == set()
 
 
 def test_variable_option_values_do_not_capture_a_command_word():
