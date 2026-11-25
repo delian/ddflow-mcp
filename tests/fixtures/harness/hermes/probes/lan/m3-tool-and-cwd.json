@@ -1,0 +1,19 @@
+{
+ "probe": "m3-tool-and-cwd",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w3; cd /probe/w3; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 4  -q 'Run the shell command pwd with your terminal tool and reply with only its output.' > /probe/hm3.out 2> /probe/hm3.err; echo rc=$?; echo --out; cat /probe/hm3.out; echo --err; head -c 1500 /probe/hm3.err"
+ ],
+ "rc": 0,
+ "secs": 3.31,
+ "stdout": "rc=0\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795557162414}\n{\"type\": \"tool_use\", \"name\": \"terminal\", \"tool_call_id\": \"call_a0fff4c7ebfe4a76bfb6b3b9\", \"input\": {\"command\": \"pwd\"}, \"timestamp\": 1795557163146}\n{\"type\": \"tool_result\", \"name\": \"terminal\", \"tool_call_id\": \"call_a0fff4c7ebfe4a76bfb6b3b9\", \"output\": \"{\\\"output\\\": \\\"/probe/w3\\\", \\\"exit_code\\\": 0, \\\"error\\\": null}\", \"duration_ms\": 723, \"is_error\": false, \"timestamp\": 1795557163869}\n{\"type\": \"text\", \"text\": \"\\n\\n/probe/w3\", \"timestamp\": 1795557163996}\n{\"type\": \"result\", \"session_id\": \"local-b7417142841fc6bbfc47b022cfb88207da68e4f8b59075073b20356d2e15dd26\", \"exit_code\": 0, \"text\": \"/probe/w3\", \"tokens\": {\"input\": 20503, \"output\": 45, \"total\": 20548, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 1651, \"timestamp\": 1795557164066}\n--err\nSession: local-b7417142841fc6bbfc47b022cfb88207da68e4f8b59075073b20356d2e15dd26\n\nsession_id: local-b7417142841fc6bbfc47b022cfb88207da68e4f8b59075073b20356d2e15dd26\n",
+ "stderr": "",
+ "truncated": false
+}

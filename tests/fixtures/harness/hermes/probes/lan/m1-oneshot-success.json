@@ -1,0 +1,19 @@
+{
+ "probe": "m1-oneshot-success",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w1; cd /probe/w1; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 3  -q 'Reply with the single word ok.' > /probe/hm1.out 2> /probe/hm1.err; echo rc=$?; echo --out; cat /probe/hm1.out; echo --err; head -c 1500 /probe/hm1.err"
+ ],
+ "rc": 0,
+ "secs": 2.85,
+ "stdout": "rc=0\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795557156854}\n{\"type\": \"text\", \"text\": \"ok\", \"timestamp\": 1795557157830}\n{\"type\": \"result\", \"session_id\": \"local-96acf4bc7c8e1949a3c614e98647d248f98f614a3c599d4302102ae9b2745e0c\", \"exit_code\": 0, \"text\": \"ok\", \"tokens\": {\"input\": 10217, \"output\": 3, \"total\": 10220, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 1143, \"timestamp\": 1795557157998}\n--err\nSession: local-96acf4bc7c8e1949a3c614e98647d248f98f614a3c599d4302102ae9b2745e0c\n\nsession_id: local-96acf4bc7c8e1949a3c614e98647d248f98f614a3c599d4302102ae9b2745e0c\n",
+ "stderr": "",
+ "truncated": false
+}

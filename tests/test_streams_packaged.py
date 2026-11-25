@@ -11,6 +11,7 @@ successful turn were NOT probed: no rule invents them.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,8 @@ def test_a_result_without_an_error_settles_the_turn(tmp_path):
 def test_an_unknown_event_is_ignored_not_fatal(tmp_path):
     rules, _ = _rules(tmp_path)
     for line in (
-        '{"type":"tool_use","name":"terminal"}',
+        '{"type":"tool_result","name":"terminal","output":"x"}',
+        '{"type":"text","text":"hi"}',
         '{"type":"brand-new","x":1}',
         "not json at all",
         "",
@@ -83,18 +85,45 @@ def test_an_unknown_event_is_ignored_not_fatal(tmp_path):
         assert SM.map_line(line, rules) is None
 
 
-def test_no_rule_invents_what_was_not_probed(tmp_path):
-    """Tool calls and usage of a SUCCESSFUL turn are unverified (they needed a model call):
-    the packaged file maps neither, and says so with its date."""
+def test_the_success_path_of_the_lan_probe_maps_to_started_tool_settled(tmp_path):
+    """A real turn through the LAN DeepSeek endpoint (2026-11-24): init, a terminal tool call, its
+    result, text, then the result line with tokens."""
     rules, _ = _rules(tmp_path)
-    assert {r.emit for r in rules} <= {"started", "settled", "error"}
+    fx = json.loads((PROBE.parent / "lan" / "m3-tool-and-cwd.json").read_text())["stdout"]
+    lines = [
+        ln
+        for ln in fx.split("--out\n", 1)[1].split("--err", 1)[0].splitlines()
+        if ln.startswith("{")
+    ]
+    got = [e for e in (SM.map_line(ln, rules) for ln in lines) if e]
+    assert [e.event for e in got] == ["started", "tool", "settled"], got
+    first_id = re.search(r'"tool_use", "name": "terminal", "tool_call_id": "([^"]+)"', fx).group(1)
+    assert got[1].fields == {"name": "terminal", "id": first_id}  # the id is the fixture's own
+    assert got[2].fields["tokens"] == 20548 and got[2].fields["text"] == "/probe/w3"
+
+
+def test_a_max_turns_stop_settles_with_its_exit_code(tmp_path):
+    rules, _ = _rules(tmp_path)
+    fx = json.loads((PROBE.parent / "lan" / "m5-max-turns-bound.json").read_text())["stdout"]
+    last = [ln for ln in fx.splitlines() if ln.startswith('{"type": "result"')][-1]
+    ev = SM.map_line(last, rules)
+    assert ev.event == "settled" and ev.fields["exit_code"] == 1
+
+
+def test_no_rule_invents_what_was_not_probed(tmp_path):
+    """Only the probed events are mapped (started, tool, settled, error); the file says, dated, which
+    provider the success path was probed on."""
+    rules, _ = _rules(tmp_path)
+    assert {r.emit for r in rules} <= {"started", "tool", "settled", "error"}
     text = (paths.package_dir() / "templates" / "streams.d" / "hermes.toml").read_text()
-    assert "unverified" in text.lower() and "2026-11-24" in text and "v0.23.3" in text
+    assert (
+        "NOT MAPPED" in text and "2026-11-24" in text and "v0.23.3" in text and "DeepSeek" in text
+    )
 
 
 def test_the_descriptor_lists_the_unverified_stream_events():
     h = HR.get("hermes")
-    assert any("stream" in u and "tool" in u for u in h.verified.unverified)
+    assert any("stream" in u and "provider" in u for u in h.verified.unverified)
 
 
 def test_a_project_file_overrides_the_packaged_one(tmp_path):

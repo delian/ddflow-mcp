@@ -141,8 +141,8 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   A harness can also ship its own rules in the package (`ddflow/templates/streams.d/<harness>.toml`,
   HR-streams): a project file of the same name replaces it whole, and a harness with neither has none.
   Hermes ships the mapping its probes verified (2026-11-24, v0.23.3: the `system`/`init` line is
-  `started`, a `result` line with an `error` is `error`, one without is `settled`); its tool-call and
-  usage events are unverified and unmapped, and an unknown line is skipped, never fatal.
+  `started`, `tool_use` is `tool`, a `result` line with an `error` is `error`, one without is `settled` with its tokens;
+  the tool and success shapes were probed through the LAN DeepSeek endpoint only, and an unknown line is skipped, never fatal.
 
 `ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that
 execs `tests/fixtures/lane_driver/fake_agent.py`; `tests/test_lane_launch_generic.py` does so for a

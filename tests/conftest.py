@@ -105,6 +105,15 @@ def _no_real_job_units(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_suite_scopes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[ci].suite_scope`` (default auto) runs every ci / unit_tests suite in a transient systemd
+    USER scope; a test that calls `CI.run` started a REAL one on the host (B48e41da237). Off for
+    every test, as `[lanes].job_unit` is, and inherited by `run_cli` subprocesses; the tests of the
+    scope itself (tests/test_ci_suite_scope.py) turn it on with a fake `systemd-run`."""
+    monkeypatch.setenv("DDFLOW_CI_SUITE_SCOPE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_host_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[health].host_checks`` (default on) makes `ddflow doctor` read the HOST's systemd user
     manager and units; the suite's doctor tests must not depend on the machine they run on, and
@@ -341,6 +350,29 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """B3476f0e0df: a run that leaves a roborev process of the suite alive FAILS (controller only);
+    then TMP-pytest-retention's bookkeeping."""
+    config = session.config
+    if not hasattr(config, "workerinput") and os.environ.get("DDFLOW_SUITE_HOME"):
+        import _isolation
+
+        factory = getattr(config, "_tmp_path_factory", None)
+        base = Path(factory.getbasetemp()) if factory is not None else None
+        status, why = _isolation.leak_verdict(
+            Path(os.environ["DDFLOW_SUITE_HOME"]), int(exitstatus), under=base
+        )
+        if why:
+            _isolation.terminate_suite_daemons(
+                Path(os.environ["DDFLOW_SUITE_HOME"])
+            )  # then stop them
+            reporter = config.pluginmanager.get_plugin("terminalreporter")
+            if reporter is not None:
+                reporter.write_line(f"ERROR: {why}", red=True)
+            session.exitstatus = status
+    _retention(session, int(session.exitstatus))  # the status the run exits with, a leak included
+
+
+def _retention(session: pytest.Session, exitstatus: int) -> None:
     """TMP-pytest-retention: when pytest's base temp is in the project's temp folder, the run says
     what it holds, a green run removes its directory at once, a red run's is kept within
     ``[tmp].pytest_keep`` and ``[tmp].keep_failed_hours``. Controller only (xdist workers skip it)."""

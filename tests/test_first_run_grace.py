@@ -174,12 +174,14 @@ def test_a_pass_that_ran_is_judged_by_its_period_not_by_the_grace(project):
 # -- what a person sees ---------------------------------------------------------------------------
 
 
-def test_the_waiting_rows_name_the_offsets_soonest_first(project):
+def test_the_waiting_rows_name_the_offsets_in_a_stable_order(project):
     cfg = Config.load(project)
     st = fold(EventLog(project, "r").read_all(), strict=False)
     st.first_event_at = KNOWN
     rows = SV.first_runs_waiting(st, SV.calendar(cfg), KNOWN_S)
-    assert [r["first_run_at"] for r in rows] == sorted(r["first_run_at"] for r in rows)
+    assert [r["cadence"] for r in rows] == sorted(
+        r["cadence"] for r in rows
+    )  # by name, never by instant
     assert len(rows) == 10
     for r in rows:
         assert r["offset_s"] == pytest.approx(clock.epoch(r["first_run_at"]) - KNOWN_S, abs=1)
@@ -218,3 +220,29 @@ def test_the_pure_module_reads_no_clock():
     src = inspect.getsource(FR)
     for banned in ("time.time", "datetime.now", "import time", "import random", "random."):
         assert banned not in src
+
+
+def test_the_waiting_order_does_not_depend_on_the_time_based_offsets(project):
+    """B266db38d91: two projects whose first-known times swap the passes' offsets list them in the SAME
+    order (by name), so a transcript of `ddflow cadence` cannot flap with the clock."""
+    cfg = Config.load(project)
+    cal = SV.calendar(cfg)
+    a, b = "pass0", "pass1"
+    swap = None
+    for n in range(400):
+        known = f"2026-11-{1 + n % 28:02d}T{n % 24:02d}:{n % 60:02d}:00.{n:06d}Z"
+        gap = FR.first_run_at(a, known, cal[a] * DAY) - FR.first_run_at(b, known, cal[b] * DAY)
+        if swap is None:
+            swap = (known, gap > 0)
+        elif (gap > 0) != swap[1]:
+            first, second = swap[0], known
+            break
+    else:  # pragma: no cover - 400 hash draws always include both orders
+        pytest.fail("no two first-known values swap the offsets")
+    orders = []
+    for known in (first, second):
+        st = fold(EventLog(project, "r").read_all(), strict=False)
+        st.first_event_at = known
+        rows = SV.first_runs_waiting(st, cal, clock.epoch(known))
+        orders.append([r["cadence"] for r in rows])
+    assert orders[0] == orders[1] == sorted(cal)
