@@ -21,6 +21,7 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
+from ddflow.services.ci import remote as Remote
 
 
 @pytest.fixture
@@ -225,6 +226,34 @@ def test_b1e45e50a6b_push_alias_hook_is_not_appended_to_the_slow_tier(repo):
     command = CI.with_slow_tier(repo, Config.load(repo), CI.DEFAULT_COMMAND)
     assert "pre-commit run manual-only --hook-stage manual --all-files" in command
     assert "pre-commit run already-ordinary --hook-stage manual" not in command
+
+
+def test_b8ee54ac72f_declared_github_forge_uses_gh_without_a_github_url(monkeypatch):
+    cfg = Config()
+    cfg.flow.forge = "github"
+    head = "a" * 40
+
+    def fetch(*_args, **_kwargs):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                [
+                    {
+                        "databaseId": 1,
+                        "workflowName": "ci",
+                        "headSha": head,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "updatedAt": "2026-11-25T12:00:00Z",
+                    }
+                ]
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(Remote.P, "capture", fetch)
+    got = Remote.remote_result(Path("/repo"), cfg, head=head, branch="main")
+    assert got is not None and got.status == "passed"
 
 
 def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():

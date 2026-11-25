@@ -14,7 +14,7 @@ from typing import Any
 
 from ...adapters import proc as P
 from ...config import Config
-from ...infra import worktree as W
+from ...infra import forge as FG
 from .types import Check, Result
 
 _FIELDS = "databaseId,workflowName,headSha,status,conclusion,updatedAt,url"
@@ -92,8 +92,11 @@ def remote_result(
     if not head:
         return None
     if fetch is None:
-        url = W.git(repo, "remote", "get-url", cfg.flow.remote)
-        if not url.ok or "github" not in url.out.lower():
+        try:
+            forge = FG.detect(repo, cfg)
+        except FG.ForgeUnavailable:
+            return None
+        if forge.name != FG.GITHUB:
             return None
         fetch = P.capture
     done = fetch(
