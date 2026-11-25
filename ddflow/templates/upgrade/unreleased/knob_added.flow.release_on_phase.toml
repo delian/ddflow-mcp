@@ -1,0 +1,10 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "flow.release_on_phase"
+new = "false"
+why = "Opt-in local version tagging when a phase completes; direct flows only."
+effect = "When enabled, phase completions report and attempt a local tag, never push, skip with a reason in PR mode, and do not fail when the cut cannot be made."
+impact = "additive"
+enable = "ddflow config --set flow.release_on_phase true"

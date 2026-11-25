@@ -14,6 +14,7 @@ from ....services import completion as CM
 from ....services import gate_accept as GA
 from ....services import leases as L
 from ....services import ledger as LG
+from ....services import phase_release as PR
 from ....services import progress_line as PL
 from ....services import session_note_report as FNR
 from ....services import umbrella as UM
@@ -330,6 +331,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     if progress:
         extra["progress"] = progress
     if it.kind == "phase":  # [export].refresh = phase_close
+        extra.update(PR.release_after_phase(repo, cfg, log, it.id))
         rr = RF.refresh_selected(repo, "phase_close", cfg=cfg)
         if rr.outcomes:
             extra["export_refresh"] = {**rr.data(), "summary": rr.summary()}

@@ -12,6 +12,13 @@ from ..registry import CliPolicy, Command, Param, by_tool
 from ..tools._common import _api
 from . import queue_cli as L
 
+
+def _phase_complete_payload(data: dict) -> tuple[str, ...]:
+    """Project the legacy body plus B175's release only when that opt-in produced one."""
+    keys = ("id", "evidence", "tasks", "done", "abandoned")
+    return keys + (("release",) if "release" in data else ())
+
+
 LIFT = Command(
     path=("phase", "lift"),
     summary="lift one need edge of a phase or task, audited (--undo restores it)",
@@ -78,7 +85,7 @@ COMMANDS: tuple[Command, ...] = (
             approval=a.get("approval", "") or "",
             agent=agent,
         ),
-        payload=("id", "evidence", "tasks", "done", "abandoned"),
+        payload=_phase_complete_payload,
         render=L.phase_complete_text,
         cli=CliPolicy(shown=(OK,)),
         params=(
