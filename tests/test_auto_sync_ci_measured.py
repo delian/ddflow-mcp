@@ -78,3 +78,15 @@ def test_a_ci_measured_on_a_clean_tree_does_not_hold_for_a_dirty_one(repo):
     (wt / "stray.txt").write_text("x\n")
     _git(wt, "add", "stray.txt")
     assert not _ci_measured_here(_item(repo), wt)
+
+
+def test_a_ci_recorded_on_a_dirty_tree_is_never_measured_here(repo, monkeypatch):
+    """A `+dirty` identity says nothing about which uncommitted edits were tested."""
+    from types import SimpleNamespace
+
+    from ddflow.api.gates import _autosync
+
+    monkeypatch.setattr(_autosync.G, "tree_identity", lambda _cwd: "abc123+dirty")
+    rec = SimpleNamespace(outcome="partial", evidence={"tree_sha": "abc123+dirty"})
+    it = SimpleNamespace(gates={"ci": rec})
+    assert not _autosync._ci_measured_here(it, None)
