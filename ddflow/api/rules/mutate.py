@@ -5,13 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import ddflow.api._dedupe as DD
-
 from ...core import outcome as O
 from ...services.guidance.record import ENFORCEMENTS
 from ...services.rules import RulesStorage
-from .._base import _load
-from .dedup import RuleDedupAnswer, _is_rule
+from .dedup import RuleDedupAnswer, _is_rule, _no_such_record
 from .write import _record_in_log, _retire_in_log, _update_manifest
 
 
@@ -44,8 +41,7 @@ def _check_edit(
         ), {}
     related = {"related": answer.target} if answer and answer.relation == "related" else {}
     if related and not _is_rule(repo, answer.target):
-        _, _, st = _load(repo, agent)
-        if not DD.kind_of(st, answer.target):
+        if _no_such_record(repo, agent, answer.target):
             return O.failed(
                 "rule.updated", f"no such record {answer.target!r} to point at", id=rule_id
             ), {}
