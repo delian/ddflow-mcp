@@ -3035,6 +3035,18 @@
           of them is still bounded by `[loops].max_transient_per_item`). A descriptor
           can name more codes with `transient` in its `[headless].exit_codes`. 0 turns
           the code off; an exit of 0 is never transient.
+      lanes.run_idle_s = 900   [default]
+          Seconds a spawned lane may be SILENT (no event on its stream) before its
+          supervisor stops it and records `lane.ended` class `idle_timeout`. An agent
+          can hide a rate-limit retry inside itself for minutes (Hermes retries a 429
+          for ten minutes a time), so its own stream cannot be trusted to end; the
+          first run of a new agent home can also be quiet for a while. 0 turns the
+          bound off. The stop is the interrupt first, then `stop_grace_s`.
+      lanes.run_wall_s = 0   [default]
+          Seconds a spawned lane may run in total before its supervisor stops it and
+          records `lane.ended` class `idle_timeout` (events do not extend it). 0, the
+          default, sets no wall bound: the budget stop and `run_idle_s` bound a lane
+          today; set it to cap a lane that keeps chattering without finishing.
       lanes.end_model_patterns = ['\\b404\\b', 'model.{0,40}(not found|unavailable|does not exist|no longer)', 'unknown model']   [default]
           Case-insensitive regular expressions: a lane's `error` event whose message
           matches one ends the run as class `model_unavailable` (the model or route is
