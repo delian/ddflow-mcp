@@ -244,6 +244,7 @@ pr_reviewers = []
 stack = true
 on_changes_requested = "reopen"
 sync_on_next = true
+release_on_phase = false
 tag_prefix = "v"
 initial_version = "0.1.0"
 lines = {}
