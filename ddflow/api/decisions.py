@@ -94,6 +94,20 @@ def _trust_fields(st, cfg: Config, events, did: str, draft: Draft) -> dict[str, 
     return {"decided_by": PV.AGENT, "claimed_by": draft.by}
 
 
+def _creates_supersession_cycle(st, item: str, by: str) -> bool:
+    """Whether item→by closes a cycle in the replacement graph."""
+    if by not in st.decisions:
+        return False
+    replacement = st.decisions[by].superseded_by
+    seen = {by}
+    while replacement in st.decisions and replacement not in seen:
+        if replacement == item:
+            return True
+        seen.add(replacement)
+        replacement = st.decisions[replacement].superseded_by
+    return False
+
+
 def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
     """Record a decision. Refuses without a stated DECISION, not merely a discussion.
 
@@ -135,6 +149,19 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         return chk.refusal
     if chk.extension:
         return DD.extend(log, cfg, chk, "decision.recorded", st=st, globs=csv_list(draft.globs))
+    supersedes = csv_list(draft.supersedes)
+    for target in supersedes:
+        if target == did:
+            return O.failed(
+                "decision.recorded", "a decision cannot replace itself", id=did, by=target
+            )
+        if _creates_supersession_cycle(st, target, did):
+            return O.failed(
+                "decision.recorded",
+                f"superseding {target!r} by {did!r} would create a supersession cycle",
+                id=did,
+                by=target,
+            )
     fields: dict[str, Any] = {
         "title": draft.title,
         "context": draft.context,
@@ -147,7 +174,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "status": draft.status,
         **_trust_fields(st, cfg, log.read_all(), did, draft),
         "item": draft.item,
-        "supersedes": csv_list(draft.supersedes),
+        "supersedes": supersedes,
         # What this author could see (B0dcccd8594): see `Decision.saw`.
         "saw": [d.id for d in overlapping_live(st, csv_list(draft.globs), exclude=did)],
     }
@@ -196,18 +223,13 @@ def decision_supersede(
         return O.failed("decision.superseded", "a decision cannot replace itself", id=item, by=by)
     if by not in st.decisions:
         return O.failed("decision.superseded", f"no such decision {by!r}", id=item, by=by)
-    replacement = st.decisions[by].superseded_by
-    seen = {by}
-    while replacement in st.decisions and replacement not in seen:
-        if replacement == item:
-            return O.failed(
-                "decision.superseded",
-                f"superseding {item!r} by {by!r} would create a supersession cycle",
-                id=item,
-                by=by,
-            )
-        seen.add(replacement)
-        replacement = st.decisions[replacement].superseded_by
+    if _creates_supersession_cycle(st, item, by):
+        return O.failed(
+            "decision.superseded",
+            f"superseding {item!r} by {by!r} would create a supersession cycle",
+            id=item,
+            by=by,
+        )
     log.append("decision.superseded", item, {"by": by, "reason": reason})
     # Built directly: `reason` is a WIRE field here (why the decision was replaced) and
     # also the Outcome's own, and the helpers refuse to guess which one you meant.
