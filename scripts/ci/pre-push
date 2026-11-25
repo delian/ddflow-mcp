@@ -83,12 +83,8 @@ tree=""
 cleanup() { [ -n "$tree" ] && git worktree remove --force "$tree" >/dev/null 2>&1 || true; }
 # This run's folder goes when the hook ends, whatever the result: pytest's basetemp alone can hold
 # gigabytes, and the hook's own output (and `ddflow ci record`) is the record of a red run.
-# The `prepush` folder goes with it unless another push still uses it (rmdir refuses a folder
-# that is not empty); the temp root's own folder and its .gitignore stay.
-drop_scratch() {
-    [ -n "$run" ] && [ "$run" != / ] && rm -rf -- "$run"
-    [ -n "$scratch" ] && rmdir -- "$scratch" 2>/dev/null || true
-}
+# The shared `prepush` folder itself stays, empty: removing it could race a push that starts now.
+drop_scratch() { [ -n "$run" ] && [ "$run" != / ] && rm -rf -- "$run" || true; }
 finish() { cleanup; drop_scratch; }
 trap finish EXIT
 # An interrupt stops the whole hook -- not just the ref being checked, which a trap that
