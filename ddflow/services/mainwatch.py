@@ -431,9 +431,9 @@ def base_branch(repo: Path, cfg: Any) -> str:
     return cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
-def current(repo: Path, cfg: Any, st: Any) -> MainState:
+def current(repo: Path, cfg: Any, st: Any, *, live_remote: bool = True) -> MainState:
     """The state of the primary branch of ``repo``. Never raises: git or the store missing
-    reads as ``unknown``."""
+    reads as ``unknown``. Bounded read-only views disable the optional live remote lookup."""
     head = W.rev(repo, base_branch(repo, cfg))
     if not head:
         return MainState(UNKNOWN, why="the primary branch does not resolve")
@@ -448,7 +448,7 @@ def current(repo: Path, cfg: Any, st: Any) -> MainState:
         return BS.load(repo, sha, command, keep_days=keep) if sha in stored else None
 
     local = evaluate(st, cfg, head=head, history=history, load=load)
-    if local.red:
+    if local.red or not live_remote:
         return local
     remote = CI.remote_result(repo, cfg, head=head, branch=base_branch(repo, cfg))
     if remote is None:
