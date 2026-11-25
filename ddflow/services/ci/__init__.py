@@ -35,6 +35,7 @@ _SUBMODULE_OF = {
     "Result": "types",
     # precommit
     "DEFAULT_COMMAND": "precommit",
+    "MANUAL_COMMAND": "precommit",
     "PRE_COMMIT_CONFIG": "precommit",
     "PRE_PUSH_RUN": "precommit",
     "_FAIL_LANGUAGE": "precommit",
@@ -48,6 +49,9 @@ _SUBMODULE_OF = {
     "_stage_list": "precommit",
     "resolve_command": "precommit",
     "tripwire_ids": "precommit",
+    "with_slow_tier": "precommit",
+    # remote
+    "remote_result": "remote",
     # shell
     "_escaped": "shell",
     "_leading_skip": "shell",

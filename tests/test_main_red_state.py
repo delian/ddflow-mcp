@@ -301,8 +301,23 @@ def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Pat
     assert got.new == ("t::b",) and got.known_red == ("t::a",) and got.reference == first
 
 
-def test_a_repository_with_nothing_recorded_is_unknown(repo: Path) -> None:
+def test_b38f45faabc_failed_github_run_for_the_main_head_is_red(repo: Path, monkeypatch) -> None:
+    """Local green/unknown evidence must not hide a failed remote run of this exact head."""
     _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+
+    def remote(*_args, **_kwargs):
+        return CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+
+    monkeypatch.setattr(MW.CI, "remote_result", remote, raising=False)
+    got = MW.current(repo, Config.load(repo), _state(repo))
+    assert got.state == MW.RED and got.evidence == "check"
+    assert got.head == head and got.checks == ("github ci",)
+
+
+def test_a_repository_with_nothing_recorded_is_unknown(repo: Path, monkeypatch) -> None:
+    _init(repo)
+    monkeypatch.setattr(MW.CI, "remote_result", lambda *_a, **_k: None, raising=False)
     got = MW.current(repo, Config.load(repo), _state(repo))
     assert got.state == MW.UNKNOWN and got.head == _git(repo, "rev-parse", "HEAD")
 

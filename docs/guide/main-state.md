@@ -16,6 +16,13 @@ check still has an open bug. A passed post-merge check proves **green** only whe
 tests (`on_merge = "full"`); with no record that speaks for the head the answer is **unknown**,
 which is a different answer from green.
 
+When the repository has a GitHub remote and the authenticated `gh` CLI is available, the check
+also reads the newest completed GitHub push workflow run per workflow for the exact main head.
+A failed run makes main **red** even when the local evidence is green or unknown; completed
+success is independent check evidence. The read is read-only and bounded by `watch.timeout_s`.
+An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
+so local development and other forges keep their existing behavior.
+
 `ddflow main` names the last verified sha, the failing tests, the owner item (the one merged
 between the two records when exactly one was, else a short suspect list) and the fix task of
 the bug filed for the red. `ddflow status` always shows the line, the brief opens with it when

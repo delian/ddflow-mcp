@@ -37,7 +37,8 @@ RED = "red"
 UNKNOWN = "unknown"
 
 #: The `ci.result` stages that speak for main itself (a gate's or a pre-push run does not).
-MAIN_STAGES = ("merge", "schedule")
+#: "github" is the live/read-back remote workflow result for the exact main head.
+MAIN_STAGES = ("merge", "schedule", "github")
 #: What `[merge].when_main_red` may say.
 WHEN_MAIN_RED = ("hold", "warn")
 #: The suspects named for a red main: a short blame list wins (CL-failure-packet).
@@ -197,12 +198,24 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
     return [i for i in out if i]
 
 
-def _streak(st: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def _streak(st: Any, remote: Any = None) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """``(failed streak newest first, the newest passed main result)``: the streak is the
     failures since the last pass (empty when the latest main result passed). A result that
-    says ``unavailable`` is neither: the check could not run."""
+    says ``unavailable`` is neither: the check could not run. A live remote result is newest."""
+    records = list(st.ci_results)
+    if remote is not None:
+        records.append(
+            {
+                "stage": "github",
+                "ok": remote.ok,
+                "status": remote.status,
+                "sha": remote.sha,
+                "subject": "github",
+                "checks": [{"id": c.id, "ok": c.ok, "detail": c.detail} for c in remote.checks],
+            }
+        )
     streak: list[dict[str, Any]] = []
-    for r in reversed(st.ci_results):
+    for r in reversed(records):
         if r.get("stage") not in MAIN_STAGES:
             continue
         if r.get("status") == "unavailable":
@@ -293,8 +306,8 @@ class _Checks:
     last_ok: dict[str, Any] | None = None
 
 
-def _check_evidence(st: Any, cfg: Any) -> _Checks:
-    streak, last_ok = _streak(st)
+def _check_evidence(st: Any, cfg: Any, remote: Any = None) -> _Checks:
+    streak, last_ok = _streak(st, remote)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
     bugs, cleared = _bugs_of(st, cfg, ids)
     first = streak[-1] if streak else {}
@@ -374,18 +387,26 @@ def _quiet_state(
     if suite.rec is not None:
         why = f"{len(suite.known)} known red" if suite.known else ""
         return MainState(GREEN, verified=suite.rec.sha, evidence="suite", why=why, **common)
-    if chk.last_ok is not None and chk.last_ok.get("sha") == head and _runs_tests(cfg):
+    if (
+        chk.last_ok is not None
+        and chk.last_ok.get("sha") == head
+        and (_runs_tests(cfg) or chk.last_ok.get("stage") == "github")
+    ):
         return MainState(GREEN, verified=head, evidence="check", **common)
     ran = "the post-merge check passed but does not run the tests ([ci].on_merge)"
     why = ran if chk.last_ok else f"no whole-suite record within {max_behind} commit(s) of head"
     return MainState(UNKNOWN, why=why, **common)
 
 
-def evaluate(st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader) -> MainState:
-    """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
-    (a sha's baseline record or None). Pure: no git, no file."""
+def evaluate(
+    st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader, remote: Any = None
+) -> MainState:
+    """The state of main from folded/local evidence and an optional live remote CI result.
+
+    Pure: no git, no file and no network. A remote result speaks only for its exact head.
+    """
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
-    chk = _check_evidence(st, cfg)
+    chk = _check_evidence(st, cfg, remote if remote is not None and remote.sha == head else None)
     suite = _suite_evidence(st, cfg, history, load, max_behind)
     common = _common(st, head, chk, suite)
     if chk.red or suite.red:
@@ -426,7 +447,13 @@ def current(repo: Path, cfg: Any, st: Any) -> MainState:
     def load(sha: str) -> BS.Baseline | None:
         return BS.load(repo, sha, command, keep_days=keep) if sha in stored else None
 
-    return evaluate(st, cfg, head=head, history=history, load=load)
+    local = evaluate(st, cfg, head=head, history=history, load=load)
+    if local.red:
+        return local
+    remote = CI.remote_result(repo, cfg, head=head, branch=base_branch(repo, cfg))
+    if remote is None:
+        return local
+    return evaluate(st, cfg, head=head, history=history, load=load, remote=remote)
 
 
 # ---- what `merge` does with it -------------------------------------------------------------

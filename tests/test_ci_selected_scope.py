@@ -111,6 +111,25 @@ def test_full_runs_the_whole_suite_through_the_unmodified_hook(project, stubs):
     assert _calls(stubs, "precommit") == ["SKIP="] and not _calls(stubs, "pytest")
 
 
+def test_b38f45faabc_lane_full_run_also_runs_the_manual_slow_tier(project, stubs):
+    _branch(
+        project,
+        {
+            ".pre-commit-config.yaml": HOOKS
+            + "      - id: compat-slow\n"
+            + "        name: compat slow\n"
+            + "        entry: pytest tests/compat -m slow\n"
+            + "        language: system\n"
+            + "        stages: [manual]\n",
+            "pkg/mod.py": "A = 2\n",
+        },
+    )
+    res = CI.run(project, Config.load(project), base="main", for_item=True, full=True)
+    assert res.ok and res.scope["scope"] == "full"
+    assert res.command.count("pre-commit run --hook-stage manual --all-files") == 1
+    assert len(_calls(stubs, "precommit")) == 2
+
+
 def test_the_knob_full_and_a_call_not_for_an_item_run_the_whole_suite(project, stubs):
     _branch(project, {"pkg/mod.py": "A = 2\n"})
     cfg = Config.load(project)

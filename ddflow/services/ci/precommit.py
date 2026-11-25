@@ -16,6 +16,7 @@ PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
 #: only part `scope_to_diff` replaces (the configured run now checks the change, Bf333cb2f5d).
 PRE_PUSH_RUN = "pre-commit run --hook-stage pre-push"
 DEFAULT_COMMAND = f"{PRE_PUSH_RUN} --all-files"
+MANUAL_COMMAND = "pre-commit run --hook-stage manual --all-files"
 
 
 def resolve_command(repo: Path, cfg: Config) -> tuple[str, str]:
@@ -106,3 +107,34 @@ def _stage_list(lines: list[str], key: str, *, top: bool) -> list[str] | None:
             out.append(item["v"])
         return out
     return None
+
+
+def _has_manual_hooks(tree: Path) -> bool:
+    """Whether the config explicitly assigns any hook to the manual (slow) stage."""
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    default = _stage_list(lines, "default_stages", top=True) or []
+    for body in _hook_blocks(lines):
+        stages = _stage_list(body, "stages", top=False)
+        if "manual" in (default if stages is None else stages):
+            return True
+    return False
+
+
+def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
+    """Append the manually configured slow hooks to a default whole-suite command once.
+
+    A custom CI command is the operator's complete decision, and a selected/fast run stays
+    cheap: only the caller that resolved a default full command applies this composition.
+    """
+    if (
+        not command
+        or MANUAL_COMMAND in command
+        or PRE_PUSH_RUN not in command
+        or cfg.ci.command.strip()
+        or not _has_manual_hooks(repo)
+    ):
+        return command
+    return f"{command} && {MANUAL_COMMAND}"

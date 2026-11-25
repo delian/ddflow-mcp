@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
@@ -115,6 +116,78 @@ def test_fast_skips_the_test_hooks_of_the_default_command_and_full_does_not(repo
     assert CI.main_command(repo, cfg)[0].startswith("pre-commit run")
     cfg.ci.on_merge, cfg.ci.command = "fast", "make check"
     assert CI.main_command(repo, cfg)[0] == "make check"  # the operator's command, as written
+
+
+def test_b38f45faabc_full_default_command_runs_the_manual_slow_tier_once(repo):
+    """The full canary includes the configured slow tier; fast and selected runs do not."""
+    _project(repo)
+    (repo / ".pre-commit-config.yaml").write_text(
+        "default_stages: [pre-push]\n"
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: tests\n"
+        "        name: tests\n"
+        "        entry: pytest tests/ -m 'not slow'\n"
+        "        language: system\n"
+        "      - id: compat-slow\n"
+        "        name: compat slow\n"
+        "        entry: pytest tests/compat -m slow\n"
+        "        language: system\n"
+        "        stages: [manual]\n"
+    )
+    cfg = Config.load(repo)
+    cfg.ci.on_merge = "full"
+    command, _ = CI.main_command(repo, cfg)
+    assert command.count("pre-commit run --hook-stage manual --all-files") == 1
+    cfg.ci.on_merge = "fast"
+    fast, _ = CI.main_command(repo, cfg)
+    assert "--hook-stage manual" not in fast
+
+
+def test_b38f45faabc_project_config_carries_the_github_slow_jobs():
+    config = (Path(__file__).resolve().parents[1] / ".pre-commit-config.yaml").read_text()
+    for fragment in (
+        "default_stages: [pre-push]",
+        "id: compat-slow",
+        "pytest tests/compat -m slow",
+        "id: scenarios-slow",
+        "pytest tests/test_scenarios.py -m slow",
+        "id: mcp-conformance-slow",
+        "scripts/ci/mcp-conformance run --fetch",
+    ):
+        assert fragment in config
+    assert config.count("pytest tests/test_scenarios.py -m slow") == 1
+
+
+def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():
+    head = "a" * 40
+    rows = [
+        {"workflowName": "ci", "headSha": "b" * 40, "status": "completed", "conclusion": "failure"},
+        {"workflowName": "ci", "headSha": head, "status": "in_progress", "conclusion": ""},
+        {
+            "workflowName": "ci",
+            "headSha": head,
+            "status": "completed",
+            "conclusion": "success",
+            "updatedAt": "2026-11-25T10:00:00Z",
+        },
+        {
+            "workflowName": "ci",
+            "headSha": head,
+            "status": "completed",
+            "conclusion": "failure",
+            "updatedAt": "2026-11-25T11:00:00Z",
+        },
+    ]
+
+    def fetch(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+
+    remote = getattr(CI, "remote_result", lambda *_a, **_k: None)
+    got = remote(Path("/repo"), Config(), head=head, branch="main", fetch=fetch)
+    assert got is not None and got.status == "failed" and got.sha == head
+    assert [c.id for c in got.checks if not c.ok] == ["github ci"]
 
 
 def test_ci_record_writes_the_outcome_a_hook_saw_with_its_failing_checks(repo, tmp_path):
