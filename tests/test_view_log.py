@@ -115,6 +115,20 @@ def test_used_aliases_keeps_group_flags_before_leaf_commands():
     assert [alias.old for alias in aliases] == ["--old"]
 
 
+def test_option_value_positions_include_explicit_integer_arities():
+    import argparse
+
+    from ddflow.surfaces.registry._aliases import _option_value_positions
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--one", nargs=1)
+    parser.add_argument("--two", nargs=2)
+    parser.add_argument("--flag", action="store_true")
+
+    tokens = ["--one", "history", "--two", "view", "log", "--flag"]
+    assert _option_value_positions(parser, tokens) == {1, 3, 4}
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")
