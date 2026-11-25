@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,8 @@ import ddflow.api._dedupe as DD
 from ...core import outcome as O
 from ...services.guidance.record import ENFORCEMENTS
 from ...services.rules import RulesStorage
-from .dedup import RuleDedupAnswer, _cross_kind, _is_rule
+from .._base import _load
+from .dedup import RuleDedupAnswer, _is_rule
 from .write import _record_in_log, _retire_in_log, _update_manifest
 
 
@@ -22,15 +22,15 @@ def _check_edit(
     answer: RuleDedupAnswer | None,
     agent: str,
 ) -> tuple[O.Outcome | None, dict[str, Any]]:
-    """(why the edit stops -- None when it goes ahead --, what its result carries about
-    the check: `related`, `candidates`, `dedupe_unavailable`). Only a new title or content
-    is checked; an answer naming another RULE relates the two and needs no check against
-    the other kinds, as on `rule add`."""
+    """Validate an edit's explicit relation, if one was supplied.
+
+    Add-time similarity checks do not apply: an edit already names its existing record.
+    """
     if "title" not in fields and "content" not in fields:
         return None, {}
     storage = RulesStorage(repo)
     try:
-        current = storage.get(rule_id)
+        storage.get(rule_id)
     except FileNotFoundError:
         return O.failed("rule.updated", f"Rule {rule_id} not found", id=rule_id), {}
     if answer is not None and answer.problem:
@@ -45,27 +45,13 @@ def _check_edit(
             id=rule_id,
         ), {}
     related = {"related": answer.target} if answer and answer.relation == "related" else {}
-    if answer is not None and answer.target and _is_rule(repo, answer.target):
-        # A relation to another rule answers nothing about the other kinds: they are
-        # checked as if unanswered (rubber-duck, critic).
-        answer = None
-    edited = dataclasses.replace(
-        current,
-        title=fields.get("title", current.title),
-        content=fields.get("content", current.content),
-    )
-    chk = _cross_kind(
-        repo,
-        edited,
-        agent,
-        DD.Answer(answer.relation, answer.target) if answer else None,
-        event_kind="rule.updated",
-    )
-    if chk is None:
-        return None, related
-    if chk.refusal is not None:
-        return chk.refusal, {}
-    return None, {**chk.data(), **related}
+    if related and not _is_rule(repo, answer.target):
+        _, _, st = _load(repo, agent)
+        if not DD.kind_of(st, answer.target):
+            return O.failed(
+                "rule.updated", f"no such record {answer.target!r} to point at", id=rule_id
+            ), {}
+    return None, related
 
 
 def rule_update(
@@ -78,16 +64,15 @@ def rule_update(
 ) -> O.Outcome:
     """Update an existing rule.
 
-    A new title or content is checked against every other record kind first, as an add
-    is (D-rule-dedupe-everywhere): refused while it reads like a decision, lesson, task...
-    until answered ``new`` or ``related ID``. An edit cannot be folded INTO another
-    record (``extends`` / ``duplicate_of``): remove the rule and extend that record.
+    Editing an existing rule does not run the add-time duplicate check: its id already
+    identifies the record. An edit cannot be folded INTO another record (``extends`` /
+    ``duplicate_of``): remove the rule and extend that record.
 
     Args:
         repo: Path to the repository root
         rule_id: The rule ID to update
-        dedup_answer: The answer to the duplicate check (new | related ID)
-        agent: Agent ID for the duplicate check
+        dedup_answer: Optional explicit relation metadata (new | related ID)
+        agent: Agent ID for validating an explicit relation
         **fields: Fields to update
 
     Returns:

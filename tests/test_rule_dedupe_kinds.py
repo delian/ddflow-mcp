@@ -1,7 +1,8 @@
-"""D-rule-dedupe-everywhere: a rule is compared with every record kind when it is added or
-edited -- decisions, lessons, research, tasks -- with the same ask / extend / related
-answers as every other add, on the CLI and over MCP. Before, a rule was compared only with
-the other rules, so a rule restating a binding decision was filed without a word."""
+"""D-rule-dedupe-everywhere: a rule is compared with every record kind when it is added
+-- decisions, lessons, research, tasks -- with the same ask / extend / related answers as
+every other add, on the CLI and over MCP. Editing an existing rule runs no add-only check.
+Before, a rule was compared only with the other rules, so a rule restating a binding
+decision was filed without a word."""
 
 from __future__ import annotations
 
@@ -121,18 +122,13 @@ def test_check_lists_the_decision_and_writes_nothing(proj):
     assert "D-mig" in out and "r-mig" not in _rules(proj)
 
 
-def test_an_edit_that_restates_a_decision_is_refused_until_answered(proj):
+def test_b2721904749_editing_an_existing_rule_does_not_run_add_dedupe(proj):
+    """An edit names its existing record; it is not a new candidate for deduplication."""
     assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
     code, out, err = run_cli(proj, "rule", "edit", "r-x", "--content", RESTATED)
-    assert code == 3, (code, out, err)
-    assert "D-mig" in err
-    assert R.RulesStorage(proj).get("r-x").content == UNRELATED, "a refused edit changes nothing"
-    code, out, err = run_cli(
-        proj, "rule", "edit", "r-x", "--content", RESTATED, "--related", "D-mig"
-    )
     assert code == 0, (code, out, err)
+    assert "possible duplicate" not in err
     assert R.RulesStorage(proj).get("r-x").content == RESTATED
-    assert "related to D-mig" in out
 
 
 def _mcp(proj: Path, name: str, args: dict) -> dict:
@@ -159,11 +155,9 @@ def test_mcp_refuses_then_takes_the_answer(proj):
     assert "r-mig" in _rules(proj)
 
 
-def test_mcp_edit_takes_new(proj):
+def test_mcp_edit_needs_no_dedupe_answer(proj):
     assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
     body = _mcp(proj, "ddflow_rule_edit", {"id": "r-x", "content": RESTATED})
-    assert body.get("refusal"), body
-    body = _mcp(proj, "ddflow_rule_edit", {"id": "r-x", "content": RESTATED, "new": True})
     assert "refusal" not in body, body
     assert R.RulesStorage(proj).get("r-x").content == RESTATED
 
@@ -179,7 +173,7 @@ def test_edit_related_may_name_another_rule(proj):
     assert "related to r-b" in out
 
 
-def test_a_check_that_could_not_run_says_the_rule_was_filed_unchecked(proj, monkeypatch):
+def test_an_add_check_that_could_not_run_says_the_rule_was_filed_unchecked(proj, monkeypatch):
     """roborev: an index that would not open filed the rule and reported plain success."""
     from types import SimpleNamespace
 
@@ -193,7 +187,7 @@ def test_a_check_that_could_not_run_says_the_rule_was_filed_unchecked(proj, monk
     assert out.exit == 0 and "index locked" in out.data["dedupe_unavailable"]
     assert "filed UNCHECKED" in C._check_note(out)
     edit = R.rule_update(proj, "r-mig", content=UNRELATED)
-    assert "index locked" in edit.data["dedupe_unavailable"]
+    assert edit.exit == 0 and "dedupe_unavailable" not in edit.data
     assert C._check_note(SimpleNamespace(data={})) == ""
 
 
@@ -258,9 +252,8 @@ def test_mcp_refuses_two_answers_at_once(proj):
     assert "r-mig" not in _rules(proj)
 
 
-def test_an_answer_naming_a_rule_does_not_skip_the_other_kinds(proj):
-    """Rubber-duck and critic: `related <rule>` relates two rules and says nothing about
-    the decision the text restates; add and edit still check the other kinds."""
+def test_related_rule_answer_checks_add_but_not_edit(proj):
+    """A related-rule answer does not skip other kinds on add; edits run no add check."""
     other = R.Rule(id="r-lint", title="Lint", content="run the linter before every commit")
     assert R.rule_add(proj, other).exit == 0
     ans = R.RuleDedupAnswer("related", "r-lint")
@@ -268,7 +261,7 @@ def test_an_answer_naming_a_rule_does_not_skip_the_other_kinds(proj):
     assert add.exit == 3 and "D-mig" in add.reason
     assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
     edit = R.rule_update(proj, "r-x", content=RESTATED, dedup_answer=ans)
-    assert edit.exit == 3 and "D-mig" in edit.reason
+    assert edit.exit == 0 and edit.data["related"] == "r-lint"
     fine = R.rule_add(
         proj, R.Rule(id="r-y", title="Y", content="zebra quantum marmalade"), dedup_answer=ans
     )
