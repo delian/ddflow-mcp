@@ -165,8 +165,9 @@ def test_a_recorded_reason_is_cut_to_the_configured_limit(proj):
     short = "\n".join(EV.lines(st, _canon(), 40))
     wide = "\n".join(EV.lines(st, _canon(), 400))
 
-    assert "r" * 39 + "…" in short and "r" * 40 not in short
-    assert "r" * 399 + "…" in wide
+    # one unbroken word: cut at the limit, and the cut says so (Bd468d77fb3), no bare ellipsis
+    assert "r" * 40 in short and "r" * 41 not in short and "(+460 more characters" in short
+    assert "r" * 400 in wide and "(+100 more characters" in wide and "…" not in short + wide
 
 
 def test_an_absent_value_is_blank_not_the_word_none(proj):

@@ -360,6 +360,10 @@
           "type": "integer",
           "description": "run: seconds this run may take (at most [gates].max_run_timeout_s)."
          },
+         "full": {
+          "type": "boolean",
+          "description": "Whole suite (run)."
+         },
          "outcome": {
           "type": "string",
           "description": "passed | failed | unavailable | partial | skipped"
@@ -411,10 +415,6 @@
          "base": {
           "type": "string",
           "description": "Compare against this ref instead of the item's base."
-         },
-         "full": {
-          "type": "boolean",
-          "description": "Whole suite (run)."
          },
          "item": {
           "type": "string",
@@ -1251,7 +1251,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, stacks, submodules, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, stacks, submodules, tree, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1413,7 +1413,7 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention."
+          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention. tree: up|down|critical|mermaid."
          },
          "lane": {
           "type": "string",
@@ -1455,6 +1455,10 @@
           "type": "string",
           "description": "mine|others|weakening|ack."
          },
+         "depth": {
+          "type": "integer",
+          "description": "Depth."
+         },
          "stamp": {
           "type": "boolean",
           "description": "Write the derived wave:N tags."
@@ -1488,6 +1492,7 @@
            "rules_inventory",
            "stacks",
            "submodules",
+           "tree",
            "waves"
           ],
           "description": "What to do; see the tool description for each action's arguments."

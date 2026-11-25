@@ -78,6 +78,93 @@ OpenAI-compatible endpoint (`--provider custom --base-url`, no key) covers them;
 
 `ddflow/templates/streams.d/hermes.toml` ships the verified init/result shapes (`started`, `error`, `settled`); tool-call and usage events stay unverified and unmapped until a model-call probe records them.
 
+## The model-call batch (HR-probes-model, 2026-11-24): stopped at the first 429
+
+Consent 2026-11-24 (AskUserQuestion, 'Use the Gemini key'): about ten tiny prompts, key by environment
+variable NAME (`GEMINI_API_KEY`, the reviewer's) in a fresh throwaway container (ubuntu:22.04, one empty
+mount, Hermes 0.23.3 installed at the same commit; the install script digest matched the one read
+before). Hermes took the key natively (`--provider gemini -m gemini-3.5-flash-lite`, no config needed). Two prompts reached the provider (m1, m3); a third (m2) never did (see below). Both that reached it hit **HTTP 429, "limit: 500 requests per day on Free Tier ... retry in
+13h"**: the account's key is on the free tier and its daily quota is spent, so waiting 30 minutes cannot
+help and the batch was STOPPED (no other key or provider tried). What the three calls still showed
+(fixtures `m0-quota-429-and-gateway` (the processes, the log lines and the stream of m1 and m3), `m1-oneshot-429-hang` (rc 124, the
+runner's timeout, because Hermes was still retrying) and `m2-z-max-turns-rejected`):
+
+- **P1 corrected:** with a provider configured a one-shot AUTO-STARTS `hermes gateway run --quiet --idle-exit`
+  for its `HERMES_HOME` and runs the turn through it (`agent.log` thread `hermes-gateway_1`). The earlier
+  "no gateway" holds only for the no-provider failure path.
+- The init line carries the model (`"model": "gemini-3.5-flash-lite"`) and still an empty `session_id`.
+- **A 429 does not end the run:** Hermes retries inside (`Retrying API call in 600.0s (attempt 1/3)`), so a
+  rate-limited lane prints nothing for minutes: ddflow's own idle or wall timeout must end it.
+- **`hermes -z` takes no `--max-turns`:** its top-level parser read the `3` as a subcommand ("'3' is not a `hermes` command", exit 2; `m2-z-max-turns-rejected`): the cap of a `-z` lane goes through `agent.max_turns` in its config (the batch now does that).
+- There is no `--usage-file` flag on `hermes chat` in 0.23.3 (the `chat --help` lists none): P7 as worded
+  cannot be run; the token counts are in the stream-json `result` line.
+
+Still unprobed (needs working quota): tool-call and usage events of a successful turn, the cwd of a
+one-shot and of `--in`, whether `--max-turns` bounds a run, the `mcp_<server>_<tool>` prefix, which
+instruction file is read (and the `.hermes.md` shadow), a headless protected-file write, `skill_manage`.
+The runnable batch is `probes/hermes/model_probes.py` (ten prompts, `run_model_probes.py`); it needs a key
+with quota or a paid tier, or an operator-chosen local endpoint. A real `ddflow mcp` launch was not
+attempted: it needs ddflow inside the container, which means copying the checkout or installing an
+unreleased build, and the consent excluded the checkout.
+
+## The model-call batch through the LAN DeepSeek endpoint (HR-probes-lan, 2026-11-24)
+
+Consent 2026-11-24 (AskUserQuestion, 'Use the LAN DeepSeek endpoint'): Hermes 0.23.3 in a fresh throwaway
+container (ubuntu:22.04, install script digest unchanged, ONE mount: the empty probe directory; no home,
+keys or checkout) pointed at `http://<lan-host>:8000/v1`, model `deepseek-ai/DeepSeek-V4.1-Flash-1017`,
+no key. **Network used:** the default bridge, then an in-container firewall (`iptables`, `NET_ADMIN`
+added for it) set AFTER the one warm-up that needs PyPI: output dropped except loopback, established
+connections and TCP 8000 to that one host (checked: PyPI unreachable, the model host answered). That is
+a firewall the probe could undo (it ran as root with `NET_ADMIN`), not an enforced boundary; the container
+and probe directory were removed afterwards (the ubuntu:22.04 base image predates the batch and stays).
+Per-prompt wall time 600 s and a 45 minute batch budget (the answers took 2 to 25 s). Fixtures:
+`tests/fixtures/harness/hermes/probes/lan/`. **Every fact below is verified on this provider through the
+generic OpenAI route (`--provider custom`); it may differ on Gemini, OpenRouter or any other.**
+
+| probe | result |
+|---|---|
+| m1 success path (P4/P7) | stream: `system`/`init` (model filled, session_id empty), `text`, `result` `{session_id, exit_code 0, text, tokens {input 10217, output 3, total 10220, cache_*}, duration_ms}`. Usage is the `result` line's `tokens`; there is no separate usage event and no `--usage-file` flag |
+| m3 tool and cwd (P4/P2) | `tool_use` `{name "terminal", tool_call_id, input {command}}`, `tool_result` `{name, tool_call_id, output, duration_ms, is_error}`; the one-shot ran in its process cwd (`/probe/w3`) |
+| m4 `--in` (P2) | `--in /probe/w4` made it run in `/probe/w4` |
+| m5 `--max-turns 1` (P15) | bounded: one tool call, then `result` exit_code **1** with a "tool-call limit" text |
+| m7a/m7b instruction file | AGENTS.md and CLAUDE.md present: **AGENTS.md** read (codeword AGENTS-A); with `.hermes.md` added: **.hermes.md read, both others shadowed** (HERMES-H): the shadow warning is verified |
+| m8 protected write (P10) | the agent read AGENTS.md, tried `patch`, and the run ended `Input required; detached without cancelling`, exit **3**; the file was unchanged: a headless write to it is not done and not asked |
+| m9 `skill_manage` (P14) | created `HERMES_HOME/skills/probe-skill/SKILL.md` (success, advisory lint only): in the LANE home, not the project's `.agents/skills` |
+| m2 `-z` | needs config (route, cap, effort): its top level takes none of those flags (an earlier run proved it); with config it answered `ok` |
+| m6 MCP prefix | NOT reached: the stub in `config.yaml` is listed enabled and the gateway log says "registered 1 tool(s)", yet the one-shot's `tool_search` knew only 7 built-in toolsets, the model said no echo tool exists, and the stub never logged a start: the `mcp_<server>_<tool>` prefix and a real MCP tool call stay unverified, and **a lane cannot assume config.yaml MCP reaches a `--oneshot` run** |
+
+Other findings: the endpoint answers HTTP 400 to Hermes's default reasoning effort ("must be low, high,
+xhigh, max, or an integer within [1, 100]"), so `--reasoning high` is always passed for it; a new
+`HERMES_HOME` needs PyPI once and a copied home is refused (absolute paths in its environment), so a
+network-less lane needs a warmed home. A real `ddflow mcp` launch stayed out (the checkout in the
+container was not consented).
+
+## MCP in a one-shot (HR-probes-mcp, 2026-11-25): it reaches
+
+Operator decision 2026-11-25 ('Run the second probe, network limited from the host side'). The limit was
+enforced from OUTSIDE the container this time and needed no root and no sudo: a docker `--internal`
+network (no route to the internet or the LAN; checked: both "Network is unreachable"), a tiny host-side
+TCP forwarder bound to that network's bridge address and carrying bytes to the one model host and port,
+and a container with a non-root user, all capabilities dropped, no environment and one mount (the empty
+probe directory). Hermes was installed and its data root warmed in an image BUILD layer (the only step
+that needed PyPI); the container, the network, the image and the probe directory were removed afterwards
+(the `ubuntu:22.04` base image stays). A stub stdio MCP server only; nothing of ddflow inside. Fixtures:
+`tests/fixtures/harness/hermes/probes/mcp/` (DeepSeek route, generic OpenAI: may differ elsewhere).
+
+| question | answer |
+|---|---|
+| does `chat --oneshot` start a config.yaml MCP server | **yes**: the stub logged `initialize` (protocol 2025-11-25, `clientInfo` hermes-agent 0.23.3), `tools/list`, and its `env:` (DDFLOW_AGENT) arrived |
+| and `-z` | its tool list includes `mcp__stub__echo` (route and caps came from config), but the stub's own log shows NO new start during that run: a gateway was already serving the home (started by the first one-shot), and the already-running server answered. So whether `-z` starts a server itself, without a gateway, is not separated |
+| the tool-name prefix | `mcp__<server>__<tool>` with DOUBLE underscores (`mcp__stub__echo`); the earlier note `mcp_<server>_<tool>` was wrong |
+| flags or toolsets | none needed: the default toolsets offer it; `-t terminal,stub` makes the model call it directly (otherwise it may `tool_describe` it first) |
+| gateway already running | cannot be separated: a one-shot AUTO-STARTS the gateway for its home (q3's explicit `gateway run` printed 'The host gateway already serves profile default'), so every run after the first had one; MCP worked in all of them |
+| the stream for an MCP call | `tool_use` {name `mcp__stub__echo`, tool_call_id, input {text}} then `tool_result` {name, output, duration_ms, is_error}: the packaged `tool` rule already maps it |
+
+The earlier LAN run (`m6`) did not reach the stub; the cause was not isolated (root user, a home whose
+config had been rewritten, the model searched with `tool_search`). **For HR-lane-driver: the lane's
+config.yaml MCP door (HR-lane-mcp-inject) works for a one-shot, so no file-and-CLI fallback is needed** on
+the verified facts; a real `ddflow mcp` launch is still unprobed (needs the checkout in the container).
+
 ## What this unblocks
 
 - HR-streams needs HR-descriptor (done) and HR-probes: the blocker is gone; its stream rules can use the

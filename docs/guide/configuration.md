@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1009 knobs across 97 sections, every one documented in place and listed, with its default
+1018 knobs across 99 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=2e27042732b9 -->
-<details><summary>All 1009 knobs across 97 sections</summary>
+<!-- ddflow:begin README/knobs sha=bef9de7f014e -->
+<details><summary>All 1018 knobs across 99 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1106,6 +1106,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `tmp.tests_in_project` | `true` |  |
 | `tmp.pytest_keep` | `1` |  |
 | `tmp.keep_failed_hours` | `24` |  |
+| `tree.depth` | `3` |  |
+| `tree.max_rows` | `0` |  |
 | `triggers.max_fires_per_hour` | `10` |  |
 | `upgrade.skew` | `"refuse"` | `refuse` \| `warn` \| `off` |
 | `upgrade.skew_notice` | `"once"` | `once` \| `always` \| `off` |
@@ -1138,6 +1140,13 @@ README, so that a new knob never pushes the front door past its line limit.
 | `wake.steer` | `""` |  |
 | `wake.max_payload_chars` | `2000` |  |
 | `wake.subscriptions` | `{}` |  |
+| `watch.allowed_hosts` | `[]` |  |
+| `watch.allowed_commands` | `[]` |  |
+| `watch.timeout_s` | `10` |  |
+| `watch.max_bytes` | `200000` |  |
+| `watch.max_value_chars` | `512` |  |
+| `watch.max_per_tick` | `10` |  |
+| `watch.min_interval_s` | `3600` |  |
 | `waves.auto_stamp` | `true` |  |
 | `work.dir` | `".ddflow/local/work"` |  |
 | `work.max_bytes` | `104857600` |  |

@@ -9,28 +9,19 @@ binary when pre-commit has installed one.
 
 from __future__ import annotations
 
-import glob
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from _gitleaks import find as _gitleaks
+from _gitleaks import skip_reason
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _gitleaks() -> str | None:
-    found = shutil.which("gitleaks")
-    if found:
-        return found
-    cache = Path(os.environ.get("PRE_COMMIT_HOME", Path.home() / ".cache" / "pre-commit"))
-    hits = sorted(glob.glob(str(cache / "*" / "golangenv-*" / "bin" / "gitleaks")))
-    return hits[0] if hits else None
-
-
-pytestmark = pytest.mark.skipif(_gitleaks() is None, reason="gitleaks is not installed")
+pytestmark = pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())
 
 
 def _scan(tmp_path: Path, text: str) -> int:
@@ -323,3 +314,26 @@ def test_a_16hex_value_under_another_field_in_an_event_shard_still_fires(tmp_pat
     # anchoring cannot regress into suppressing a real key unnoticed.
     line = '{"api_key":"' + _REAL_KEY_LOOKALIKE + '"}\n'
     assert _scan_committed(tmp_path / "real", ".ddflow/events/a.jsonl", line) != 0
+
+
+# The review finding quoted in the committed event shard rs-l6.jsonl gives `exec_argv` an example
+# argument `HERMES_KEY=sk-live-abc123`: a sequential placeholder, not a credential. Built from
+# pieces so this file does not carry the literal. Named by exact value, the generic-api-key rule
+# and the event-log shard files only.
+_HERMES_EXAMPLE = "HERMES_KEY=" + "sk-" + "live-" + "abc" + "123"
+
+
+def test_the_hermes_key_example_in_an_event_shard_scans_clean(tmp_path):
+    line = "such as env_names=['" + _HERMES_EXAMPLE + "'] returns\n"
+    assert _scan_committed(tmp_path / "event", ".ddflow/events/a.jsonl", line) == 0
+
+
+def test_another_hermes_key_value_in_an_event_shard_still_fires(tmp_path):
+    real = "HERMES_KEY=" + "sk-" + "live-" + "Zq8Lw3Rt7Yp2Vn5Xc9Bm4Hd6"
+    line = "such as env_names=['" + real + "'] returns\n"
+    assert _scan_committed(tmp_path / "real", ".ddflow/events/a.jsonl", line) != 0
+
+
+def test_the_hermes_key_example_outside_the_event_logs_still_fires(tmp_path):
+    line = "such as env_names=['" + _HERMES_EXAMPLE + "'] returns\n"
+    assert _scan_committed(tmp_path / "elsewhere", "docs/x.md", line) != 0

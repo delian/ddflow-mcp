@@ -253,7 +253,7 @@ def calendar_due(
 def first_runs_waiting(
     st: State, days: Mapping[str, float], now: float | None = None
 ) -> list[dict[str, Any]]:
-    """The never-run calendar passes whose first run is still ahead, soonest first: when, the
+    """The never-run calendar passes whose first run is still ahead, by pass name (a stable order: the instants depend on the project's first event time, so ordering by them would make the listing flap): when, the
     offset into the first interval and the interval -- what `ddflow cadence` shows beside the due
     ones, so a quiet fresh project is explained."""
     now = CLOCK.wall() if now is None else now
@@ -270,7 +270,7 @@ def first_runs_waiting(
                     "interval_s": period * 86400,
                 }
             )
-    return sorted(rows, key=lambda r: (r["first_run_at"], r["cadence"]))
+    return sorted(rows, key=lambda r: r["cadence"])
 
 
 # -- one definition ------------------------------------------------------------------------

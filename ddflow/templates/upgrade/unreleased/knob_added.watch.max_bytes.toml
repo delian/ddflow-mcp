@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.max_bytes"
+new = "200000"
+why = "The most bytes read from one watch source. (P-schedule.watch.)"
+impact = "additive"

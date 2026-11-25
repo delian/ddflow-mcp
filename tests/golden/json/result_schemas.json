@@ -4053,6 +4053,43 @@
   },
   "array_schema": null
  },
+ "ddflow_tree": {
+  "command": "tree",
+  "schema": "tree@1",
+  "shape": "object",
+  "payload": [
+   "view",
+   "root",
+   "rows",
+   "truncated",
+   "hint",
+   "total",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "tree@1"
+    },
+    "view": {},
+    "root": {},
+    "rows": {},
+    "truncated": {},
+    "hint": {},
+    "total": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_watch": {
   "command": "watch",
   "schema": "watch@1",
