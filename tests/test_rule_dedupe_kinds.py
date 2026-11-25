@@ -45,6 +45,12 @@ def _rules(proj: Path) -> set[str]:
     return {r.id for r in R.RulesStorage(proj).list()}
 
 
+def _add_unrelated_rule(proj: Path, rid: str = "r-x", *, priority: int = 50) -> None:
+    rule = R.Rule(id=rid, title="Test names", content=UNRELATED, priority=priority)
+    out = R.rule_add(proj, rule)
+    assert out.exit == 0, out.reason
+
+
 def test_a_rule_restating_a_decision_is_refused(proj):
     code, out, err = run_cli(
         proj, "rule", "add", "--id", "r-mig", "--title", "Migrations", "--content", RESTATED
@@ -124,7 +130,7 @@ def test_check_lists_the_decision_and_writes_nothing(proj):
 
 def test_b2721904749_editing_an_existing_rule_does_not_run_add_dedupe(proj):
     """An edit names its existing record; it is not a new candidate for deduplication."""
-    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj)
     code, out, err = run_cli(proj, "rule", "edit", "r-x", "--content", RESTATED)
     assert code == 0, (code, out, err)
     assert "possible duplicate" not in err
@@ -132,7 +138,7 @@ def test_b2721904749_editing_an_existing_rule_does_not_run_add_dedupe(proj):
 
 
 def test_an_edit_still_refuses_fold_answers(proj):
-    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj)
     out = R.rule_update(
         proj,
         "r-x",
@@ -144,7 +150,7 @@ def test_an_edit_still_refuses_fold_answers(proj):
 
 
 def test_an_edit_rejects_an_unknown_related_id(proj):
-    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj)
     out = R.rule_update(
         proj,
         "r-x",
@@ -156,8 +162,7 @@ def test_an_edit_rejects_an_unknown_related_id(proj):
 
 
 def test_non_text_edit_rejects_an_unknown_related_id(proj):
-    rule = R.Rule(id="r-x", title="Test names", content=UNRELATED, priority=50)
-    assert R.rule_add(proj, rule).exit == 0
+    _add_unrelated_rule(proj)
     out = R.rule_update(
         proj,
         "r-x",
@@ -193,7 +198,7 @@ def test_mcp_refuses_then_takes_the_answer(proj):
 
 
 def test_mcp_edit_needs_no_dedupe_answer(proj):
-    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj)
     body = _mcp(proj, "ddflow_rule_edit", {"id": "r-x", "content": RESTATED})
     assert "refusal" not in body, body
     assert R.RulesStorage(proj).get("r-x").content == RESTATED
@@ -202,7 +207,7 @@ def test_mcp_edit_needs_no_dedupe_answer(proj):
 def test_edit_related_may_name_another_rule(proj):
     """roborev: the answer was validated against log records only, so a rule id read as
     'no such record'. As on `rule add`, naming a rule needs no cross-kind check."""
-    assert R.rule_add(proj, R.Rule(id="r-a", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj, "r-a")
     other = R.Rule(id="r-b", title="Lint", content="run the linter before every commit")
     assert R.rule_add(proj, other).exit == 0
     code, out, err = run_cli(proj, "rule", "edit", "r-a", "--content", "zz", "--related", "r-b")
@@ -253,7 +258,7 @@ def test_an_edit_cannot_relate_a_rule_to_itself(proj):
 
     from ddflow.surfaces.declared import rules as C
 
-    assert R.rule_add(proj, R.Rule(id="r-a", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj, "r-a")
     out = R.rule_update(proj, "r-a", content="zz", dedup_answer=R.RuleDedupAnswer("related", "r-a"))
     assert out.exit == 1 and "itself" in out.reason
     note = C._check_note(SimpleNamespace(data={"dedupe_unavailable": "x"}), "edited")
@@ -296,7 +301,7 @@ def test_related_rule_answer_checks_add_but_not_edit(proj):
     ans = R.RuleDedupAnswer("related", "r-lint")
     add = R.rule_add(proj, R.Rule(id="r-mig", title="M", content=RESTATED), dedup_answer=ans)
     assert add.exit == 3 and "D-mig" in add.reason
-    assert R.rule_add(proj, R.Rule(id="r-x", title="Test names", content=UNRELATED)).exit == 0
+    _add_unrelated_rule(proj)
     edit = R.rule_update(proj, "r-x", content=RESTATED, dedup_answer=ans)
     assert edit.exit == 0 and edit.data["related"] == "r-lint"
     fine = R.rule_add(
