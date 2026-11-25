@@ -61,7 +61,7 @@ def release_after_phase(repo: Path, cfg: Config, log: EventLog, phase_id: str) -
         }
     try:
         cut = FS.cut(repo, cfg, log, push=False)
-    except (OSError, RuntimeError) as exc:  # completion is durable; report the cut failure
+    except (OSError, RuntimeError, UnicodeError) as exc:  # report nonfatal cut failures
         return {
             "release": {
                 "skipped": f"{type(exc).__name__}: {exc}",
