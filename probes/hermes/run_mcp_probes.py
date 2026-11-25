@@ -10,6 +10,7 @@ the container, run the batch as a non-root user, save dated fixtures, then remov
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import subprocess
 import sys
@@ -33,14 +34,72 @@ def sh(*argv: str, **kw) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, check=False, **kw)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _fetch_install(ctx: Path) -> str:
+    """Download the install script into the build context and check its digest; "" or why not."""
+    script = ctx / "install.sh"
+    dl = sh(
+        "curl", "-sS", "--fail", "--location", "--max-time", "120", "-o", str(script), INSTALL_URL
+    )
+    if dl.returncode:
+        return f"download failed: {dl.stderr[-200:]}"
+    if hashlib.sha256(script.read_bytes()).hexdigest() != INSTALL_SHA256:
+        return "install script digest changed: stopping"
+    return ""
+
+
+def _network(net: str, name: str, made: dict) -> tuple[str, str]:
+    """Create the internal network; (gateway address, "") or ("", why not). Refuses to touch a name in use."""
+    if (
+        sh("docker", "network", "inspect", net).returncode == 0
+        or sh("docker", "inspect", name).returncode == 0
+    ):
+        return "", f"{net} or {name} already exists: remove it first (nothing was touched)"
+    res = sh(*ISO.network_argv(net))
+    if res.returncode:
+        return "", f"network create failed: {res.stderr[-200:]}"
+    made["net"] = True
+    fmt = "--format"
+    gw = sh(
+        "docker", "network", "inspect", net, fmt, "{{(index .IPAM.Config 0).Gateway}}"
+    ).stdout.strip()
+    internal = sh("docker", "network", "inspect", net, fmt, "{{.Internal}}").stdout.strip()
+    if not gw or internal != "true":
+        return "", "the probe network is not an internal network with a gateway: stopping"
+    return gw, ""
+
+
+def _teardown(made: dict, names: tuple[str, str, str], pdir: Path, ctx: Path, fw) -> None:
+    """Remove what THIS run created: forwarder, container, network (waits for the container to go), image,
+    and the probe directory (its files may belong to the container user: removed from inside a throwaway one)."""
+    name, net, tag = names
+    if fw:
+        fw.stop()
+    if made["ctr"]:
+        sh("docker", "rm", "-f", name)
+    if made["net"]:
+        for _ in range(10):
+            if sh("docker", "network", "rm", net).returncode == 0:
+                break
+            time.sleep(3)
+    if made["img"]:
+        sh("docker", "rmi", "-f", tag)
+    sh("docker", "run", "--rm", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
+       "-v", f"{pdir}:/probe", "ubuntu:22.04", "bash", "-c", "rm -rf /probe/* /probe/.[!.]* 2>/dev/null")  # fmt: skip
+    for d in (pdir, ctx):
+        subprocess.run(["rm", "-rf", str(d)], check=False)
+
+
+def _args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--date", required=True)
-    a = ap.parse_args(argv)
-    real = os.environ.get("DDFLOW_PROBE_LAN_URL", "")
-    parts = urllib.parse.urlparse(real)
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = _args(argv)
+    parts = urllib.parse.urlparse(os.environ.get("DDFLOW_PROBE_LAN_URL", ""))
     if not (parts.hostname and parts.port):
         sys.stderr.write("set DDFLOW_PROBE_LAN_URL to http://HOST:PORT/v1 (never committed)\n")
         return 2
@@ -57,92 +116,45 @@ def main(argv: list[str] | None = None) -> int:
     ctx = Path(tempfile.mkdtemp(prefix="hprobe-ctx-"))
     pdir = Path(tempfile.mkdtemp(prefix="hprobe-dir-"))
     pdir.chmod(0o777)  # the container user is not the host user; the directory is empty and ours
-    fw = None
     made = {"net": False, "ctr": False, "img": False}
+    fw = None
     try:
-        script = ctx / "install.sh"
-        dl = sh(
-            "curl",
-            "-sS",
-            "--fail",
-            "--location",
-            "--max-time",
-            "120",
-            "-o",
-            str(script),
-            INSTALL_URL,
-        )
-        if dl.returncode:
-            sys.stderr.write(f"download failed: {dl.stderr[-200:]}\n")
-            return 1
-        import hashlib
-
-        if hashlib.sha256(script.read_bytes()).hexdigest() != INSTALL_SHA256:
-            sys.stderr.write("install script digest changed: stopping\n")
+        why = _fetch_install(ctx)
+        if why:
+            sys.stderr.write(why + "\n")
             return 2
         (ctx / "Dockerfile").write_text(ISO.dockerfile(COMMIT))
-        b = sh("docker", "build", "-q", "-t", tag, str(ctx))
-        made["img"] = b.returncode == 0
-        if b.returncode:
-            sys.stderr.write(f"image build failed: {b.stderr[-400:]}\n")
+        built = sh("docker", "build", "-q", "-t", tag, str(ctx))
+        made["img"] = built.returncode == 0
+        if built.returncode:
+            sys.stderr.write(f"image build failed: {built.stderr[-400:]}\n")
             return 1
-        sh(*ISO.network_argv(net))
-        gw = sh(
-            "docker", "network", "inspect", net, "--format", "{{(index .IPAM.Config 0).Gateway}}"
-        ).stdout.strip()
+        gw, why = _network(net, name, made)
+        if why:
+            sys.stderr.write(why + "\n")
+            return 2
         fw = ISO.Forwarder(gw, 0, parts.hostname, parts.port)
         fw.start()
-        url = f"http://{gw}:{fw.port}/v1"
         started = sh(*ISO.run_argv(name, pdir, image=tag, network=net))
         made["ctr"] = started.returncode == 0
         if started.returncode:
             sys.stderr.write(f"container start failed: {started.stderr[-200:]}\n")
             return 1
-        ex = R.DockerExec(name)
-        secrets = (parts.hostname, gw)
-        bad = 0
-        for p in MCP.build(url):
-            res = ex.run(["bash", "-lc", p.cmd], timeout=p.timeout)
-            R.save(Path(a.out), p.id, res, version=a.version, date=a.date, secrets=secrets)
-            print(f"{p.id}: rc={res.rc} {res.secs:.1f}s")
-            bad += (
-                1 if res.rc != 0 else 0
-            )  # the commands print their own rc: a non-zero one is the docker exec failing
-        return 0 if not bad else 1
+        return _run(R.DockerExec(name), f"http://{gw}:{fw.port}/v1", a, (parts.hostname, gw))
     finally:
-        if fw:
-            fw.stop()
-        if made["ctr"]:
-            sh("docker", "rm", "-f", name)
-        if made["net"]:
-            for _ in range(
-                10
-            ):  # the container may still be stopping: the network is busy until it is gone
-                if sh("docker", "network", "rm", net).returncode == 0:
-                    break
-                time.sleep(3)
-        if made["img"]:
-            sh("docker", "rmi", "-f", tag)
-        # the probe directory may hold files of the container user: remove them from inside a throwaway one
-        sh(
-            "docker",
-            "run",
-            "--rm",
-            "--cap-drop",
-            "ALL",
-            "--cap-add",
-            "DAC_OVERRIDE",
-            "--cap-add",
-            "FOWNER",
-            "-v",
-            f"{pdir}:/probe",
-            "ubuntu:22.04",
-            "bash",
-            "-c",
-            "rm -rf /probe/* /probe/.[!.]* 2>/dev/null",
-        )
-        for d in (pdir, ctx):
-            subprocess.run(["rm", "-rf", str(d)], check=False)
+        _teardown(made, (name, net, tag), pdir, ctx, fw)
+
+
+def _run(ex: R.Exec, url: str, a: argparse.Namespace, secrets: tuple[str, ...]) -> int:
+    bad = 0
+    for p in MCP.build(url):
+        res = ex.run(["bash", "-lc", p.cmd], timeout=p.timeout)
+        R.save(Path(a.out), p.id, res, version=a.version, date=a.date, secrets=secrets)
+        print(f"{p.id}: rc={res.rc} {res.secs:.1f}s")
+        bad += (
+            1 if res.rc != 0 else 0
+        )  # the commands print their own rc: non-zero is docker exec failing
+    return 0 if not bad else 1
 
 
 if __name__ == "__main__":

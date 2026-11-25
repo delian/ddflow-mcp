@@ -146,3 +146,16 @@ def test_the_batch_asks_the_four_questions():
     text = " ".join(p.id for p in MCP.build(URL))
     for needle in ("default", "toolset", "gateway", "-z", "call"):
         assert needle in text, needle
+
+
+def test_the_runner_refuses_before_touching_docker_without_an_endpoint_or_on_a_version_mismatch(
+    monkeypatch, tmp_path, capsys
+):
+    import run_mcp_probes as RUN
+
+    out = ["--out", str(tmp_path), "--date", "2026-11-25"]
+    monkeypatch.delenv("DDFLOW_PROBE_LAN_URL", raising=False)
+    assert RUN.main([*out, "--version", RUN.VERSION]) == 2
+    monkeypatch.setenv("DDFLOW_PROBE_LAN_URL", "http://bridge.invalid:8000/v1")
+    assert RUN.main([*out, "--version", "9.9.9"]) == 2
+    assert "mislabel" in capsys.readouterr().err
