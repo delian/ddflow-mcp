@@ -92,7 +92,7 @@ code). What a lane is handed, all from `[headless]` and `[mcp]`:
   entry (HR-lane-mcp-inject); a one-shot reaches it as `mcp__ddflow__<tool>` (probed 2026-11-25). The first run
   of a new home prepares its runtime from PyPI (about 20 s and 480 MB, probed): the idle bound
   (`[lanes] run_idle_s`, default 900) tolerates it. A copied home is refused (absolute paths) and a lane
-  without network needs a pre-warmed one: ddflow does not warm homes.
+  without network needs a pre-warmed one (warming a home is not something ddflow does).
 - Stream: `started`, `tool` (also MCP calls) and `settled` with the tokens (`templates/streams.d/hermes.toml`).
   A silent lane (a 429 retried inside Hermes for ten minutes a time) is stopped by `run_idle_s` and recorded
   `idle_timeout`; exit 75 is `transient` (HR-exit75); stop is SIGINT, then the stop after `stop_grace_s`.
