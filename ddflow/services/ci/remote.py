@@ -40,6 +40,38 @@ def _latest_completed(rows: list[dict[str, Any]], head: str) -> dict[str, dict[s
     return latest
 
 
+def _rows(done: Any) -> list[dict[str, Any]]:
+    """The workflow rows of a successful gh answer, or none when it is not valid evidence."""
+    if getattr(done, "returncode", None) != 0:
+        return []
+    try:
+        rows = json.loads(getattr(done, "stdout", "") or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return []
+    return rows
+
+
+def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
+    latest = _latest_completed(rows, head)
+    if not latest:
+        return None
+    checks = [
+        Check(
+            f"github {name}",
+            row.get("conclusion") not in _FAILURES,
+            str(row.get("url") or ""),
+        )
+        for name, row in sorted(latest.items())
+    ]
+    if any(row.get("conclusion") in _FAILURES for row in latest.values()):
+        return Result("failed", checks=checks, sha=head)
+    if all(row.get("conclusion") == "success" for row in latest.values()):
+        return Result("passed", checks=checks, sha=head)
+    return None
+
+
 def remote_result(
     repo: Path,
     cfg: Config,
@@ -64,27 +96,4 @@ def remote_result(
         cwd=repo,
         timeout=max(1, int(cfg.watch.timeout_s)),
     )  # fmt: skip
-    if getattr(done, "returncode", None) != 0:
-        return None
-    try:
-        rows = json.loads(getattr(done, "stdout", "") or "[]")
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        return None
-    latest = _latest_completed(rows, head)
-    if not latest:
-        return None
-    checks = [
-        Check(
-            f"github {name}",
-            row.get("conclusion") not in _FAILURES,
-            str(row.get("url") or ""),
-        )
-        for name, row in sorted(latest.items())
-    ]
-    if any(row.get("conclusion") in _FAILURES for row in latest.values()):
-        return Result("failed", checks=checks, sha=head)
-    if all(row.get("conclusion") == "success" for row in latest.values()):
-        return Result("passed", checks=checks, sha=head)
-    return None
+    return _result(_rows(done), head)
