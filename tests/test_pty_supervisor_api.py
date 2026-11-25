@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import subprocess
 import sys
 import time
@@ -104,14 +106,15 @@ def test_arguments_that_name_two_acts_are_refused_not_resolved_by_precedence(rep
 class _GoneStream:
     """A supervisor that accepts the hello, takes the signal, then exits: the next write breaks."""
 
-    def __init__(self) -> None:
+    def __init__(self, code: int = errno.EPIPE) -> None:
+        self.code = code
         self.sent: list[bytes] = []
         self._reply = W.pack_json(W.ACCEPT, {"state": "running"})
 
     def send_all(self, data: bytes, timeout: float = 5.0) -> None:
         self.sent.append(data)
         if len(self.sent) > 2:  # hello, signal, then the detach finds nobody
-            raise DX.StreamError("Broken pipe")
+            raise DX.StreamError(self.code, os.strerror(self.code))
 
     def recv(self, n: int, timeout: float):
         out, self._reply = self._reply, b""
@@ -124,8 +127,11 @@ class _GoneStream:
 class _GoneEndpoint:
     name = "gone"
 
+    def __init__(self, code: int = errno.EPIPE) -> None:
+        self.code = code
+
     def connect(self, address: str, timeout: float):
-        return _GoneStream()
+        return _GoneStream(self.code)
 
 
 def test_a_stop_that_finds_the_supervisor_gone_after_the_hello_is_done_not_broken(tmp_path):
@@ -135,6 +141,9 @@ def test_a_stop_that_finds_the_supervisor_gone_after_the_hello_is_done_not_broke
     # a signal that is not a stop keeps the strict reading: a broken pipe is a failure
     got = CL.signal_lane(tmp_path / "s", hello, "WINCH", 1, endpoint=_GoneEndpoint())
     assert not got.ok and "Broken pipe" in got.reason
+    # nor is a timeout a departed peer: the stop is not known to have happened
+    late = CL.signal_lane(tmp_path / "s", hello, "STOP", 1, endpoint=_GoneEndpoint(errno.ETIMEDOUT))
+    assert not late.ok
 
 
 def test_the_view_works_in_a_200_byte_project_path(tmp_path):

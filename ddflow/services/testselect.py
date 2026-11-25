@@ -70,6 +70,7 @@ from __future__ import annotations
 import ast
 import re
 import shlex
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -213,6 +214,9 @@ class _Picks:
         self.by: dict[str, tuple[str, int]] = {}
         self.backed: set[str] = set()
         self.led: set[str] = set()
+        self.reach: Counter[str] = (
+            Counter()
+        )  #: how many changed data files a test names: a tie-break
 
     def tier(self, test: str) -> float:
         """The cut order of a pick: its rank, but a declared pick only a text guess backs sorts
@@ -240,9 +244,10 @@ def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
     stems -= {"__init__", "conftest"}
     for t in tests:
         name = PurePosixPath(t).stem
-        hit = next((s for s in sorted(stems) if len(s) >= _MIN_STEM and _named(s, name)), "")
-        if hit:
-            pick(t, f"{_NAMED_AFTER}{hit}", RANK_DECLARED)
+        hits = [s for s in sorted(stems) if len(s) >= _MIN_STEM and _named(s, name)]
+        if hits:
+            pick(t, f"{_NAMED_AFTER}{hits[0]}", RANK_DECLARED)
+            pick.reach[t] += len(hits)  # a name holding two changed stems is nearer than one
             lead = name.removeprefix("test_")
             if any(
                 len(s) >= _MIN_STEM and re.match(rf"{re.escape(s)}s?(?:$|[_.-])", lead)
@@ -270,7 +275,7 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
 def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
     """Fill ``sel.tests`` from the picks, nearest first (`_Picks.tier`); the farthest past
     ``max_files`` go to ``sel.cut`` (a changed test is never one of them)."""
-    ordered = sorted(picks.by, key=lambda t: (picks.tier(t), t))
+    ordered = sorted(picks.by, key=lambda t: (picks.tier(t), -picks.reach[t], t))
     keep = ordered
     if max_files > 0 and len(ordered) > max_files:
         floor = sum(1 for t in ordered if picks.by[t][1] == RANK_CHANGED)
@@ -332,7 +337,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
             pick(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
 
     _by_name(changed, tests, pick)
-    pick.many(_data_readers(tree, changed, tests), RANK_DECLARED)
+    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED)
     pick.many(governed(tree, changed, tests), RANK_DECLARED)
     if idents is None:
         idents = TI.changed_identifiers(tree, base, [c for c in changed if c in py])
@@ -428,7 +433,9 @@ def _names(text: str, word: str) -> bool:
     return re.search(rf"(?<![\w.-]){re.escape(word)}(?![\w-]|\.\w)", text) is not None
 
 
-def _data_readers(tree: Path, changed: list[str], tests: list[str]) -> dict[str, str]:
+def _data_readers(
+    tree: Path, changed: list[str], tests: list[str], reach: Counter[str] | None = None
+) -> dict[str, str]:
     """The tests that read a changed data file below a directory holding tests, each with
     why. A test spells a data file's path out, never imports it, so it is matched on what
     it names: the file's name together with one of its directories below that test
@@ -436,7 +443,8 @@ def _data_readers(tree: Path, changed: list[str], tests: list[str]) -> dict[str,
     NEAREST directory -- either part may be built at run time (`FIXTURES /
     "corpus.jsonl"`, `BASELINES / f"{kind}.toml"`), and taking only one would let a noisy
     other part (`fixtures` is in every test that reads any fixture) hide the reader. A
-    farther directory alone is never enough."""
+    farther directory alone is never enough. ``reach`` counts, per test, the changed files whose
+    name it spells: the budget keeps a test naming six of them before one naming one."""
     homes = {str(d) for t in tests for d in PurePosixPath(t).parents if str(d) != "."}
     sources: dict[str, str] = {}
     seen: dict[tuple[str, str], bool] = {}  # one directory is asked about for every file in it
@@ -462,6 +470,8 @@ def _data_readers(tree: Path, changed: list[str], tests: list[str]) -> dict[str,
             hit = [t for t in tests if names(t, name) or (dirs and names(t, dirs[0]))]
         for t in hit:
             out.setdefault(t, f"names data file {c}")
+            if reach is not None and names(t, name):  # its file name, not only a shared directory
+                reach[t] += 1
     return out
 
 

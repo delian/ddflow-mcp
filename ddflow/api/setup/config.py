@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...config import ReviewConfig, is_source_tree
+from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree
 from ...core import outcome as O
 from ...infra import tomlcfg as TC
 from ...infra import worktree as W
@@ -48,6 +48,15 @@ class ConfigEdit:
     local: bool = False
     defaults: bool = False
     write: bool = False
+
+
+def _set_value(key: str, value: str) -> object:
+    """Keep text for a string-declared knob; let other knobs spell their TOML type."""
+    current = RENAMED.get(key, (key, "", ""))[0]
+    section, _, knob = current.partition(".")
+    cls = SECTION_CLASSES.get(section)
+    declared = cls.__dataclass_fields__.get(knob) if cls else None
+    return value if declared and declared.type in (str, "str") else CW.Spelled(value)
 
 
 def _packaged_defaults(repo: Path, write: bool) -> O.Outcome:
@@ -244,15 +253,14 @@ def configure(
         stamp = decision.stamp
 
     if edit.set:
-        # What a person typed: `5` and `true` are the literals they spell (`Spelled`).
-        res = CW.apply_edit(
-            repo, CW.SetPairs([(edit.set, CW.Spelled(edit.value))]), layer=layer, agent=agent
-        )
+        # What a person typed: `5` and `true` are literals unless the knob declares text.
+        value = _set_value(edit.set, edit.value)
+        res = CW.apply_edit(repo, CW.SetPairs([(edit.set, value)]), layer=layer, agent=agent)
         if res.error:
             # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
             done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
             return done("config", res.error, key=edit.set, value=edit.value, rows=[], text="")
-        literal = TC.literal(edit.value)
+        literal = CW._literal(value)
         shadow = shadow_report(repo, edit.set, layer)
         return O.ok(
             "config",
