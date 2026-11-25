@@ -139,6 +139,32 @@ xhigh, max, or an integer within [1, 100]"), so `--reasoning high` is always pas
 network-less lane needs a warmed home. A real `ddflow mcp` launch stayed out (the checkout in the
 container was not consented).
 
+## MCP in a one-shot (HR-probes-mcp, 2026-11-25): it reaches
+
+Operator decision 2026-11-25 ('Run the second probe, network limited from the host side'). The limit was
+enforced from OUTSIDE the container this time and needed no root and no sudo: a docker `--internal`
+network (no route to the internet or the LAN; checked: both "Network is unreachable"), a tiny host-side
+TCP forwarder bound to that network's bridge address and carrying bytes to the one model host and port,
+and a container with a non-root user, all capabilities dropped, no environment and one mount (the empty
+probe directory). Hermes was installed and its data root warmed in an image BUILD layer (the only step
+that needed PyPI); the container, the network, the image and the probe directory were removed afterwards
+(the `ubuntu:22.04` base image stays). A stub stdio MCP server only; nothing of ddflow inside. Fixtures:
+`tests/fixtures/harness/hermes/probes/mcp/` (DeepSeek route, generic OpenAI: may differ elsewhere).
+
+| question | answer |
+|---|---|
+| does `chat --oneshot` start a config.yaml MCP server | **yes**: the stub logged `initialize` (protocol 2025-11-25, `clientInfo` hermes-agent 0.23.3), `tools/list`, and its `env:` (DDFLOW_AGENT) arrived |
+| and `-z` | its tool list includes `mcp__stub__echo` (route and caps came from config), but the stub's own log shows NO new start during that run: a gateway was already serving the home (started by the first one-shot), and the already-running server answered. So whether `-z` starts a server itself, without a gateway, is not separated |
+| the tool-name prefix | `mcp__<server>__<tool>` with DOUBLE underscores (`mcp__stub__echo`); the earlier note `mcp_<server>_<tool>` was wrong |
+| flags or toolsets | none needed: the default toolsets offer it; `-t terminal,stub` makes the model call it directly (otherwise it may `tool_describe` it first) |
+| gateway already running | cannot be separated: a one-shot AUTO-STARTS the gateway for its home (q3's explicit `gateway run` printed 'The host gateway already serves profile default'), so every run after the first had one; MCP worked in all of them |
+| the stream for an MCP call | `tool_use` {name `mcp__stub__echo`, tool_call_id, input {text}} then `tool_result` {name, output, duration_ms, is_error}: the packaged `tool` rule already maps it |
+
+The earlier LAN run (`m6`) did not reach the stub; the cause was not isolated (root user, a home whose
+config had been rewritten, the model searched with `tool_search`). **For HR-lane-driver: the lane's
+config.yaml MCP door (HR-lane-mcp-inject) works for a one-shot, so no file-and-CLI fallback is needed** on
+the verified facts; a real `ddflow mcp` launch is still unprobed (needs the checkout in the container).
+
 ## What this unblocks
 
 - HR-streams needs HR-descriptor (done) and HR-probes: the blocker is gone; its stream rules can use the

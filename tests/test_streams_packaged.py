@@ -158,3 +158,18 @@ def test_every_packaged_file_parses_and_names_a_shipped_harness():
 @pytest.mark.parametrize("bad", ["", "a/b", "..", "x y"])
 def test_a_bad_harness_id_has_no_packaged_file(bad):
     assert ST.packaged_path(bad) is None
+
+
+def test_an_mcp_tool_call_maps_to_a_tool_event_named_with_the_double_underscore_prefix(tmp_path):
+    """HR-probes-mcp (2026-11-25): the stub's call in a real one-shot."""
+    rules, _ = _rules(tmp_path)
+    fx = json.loads((PROBE.parent / "mcp" / "q2-oneshot-toolset-flag-call.json").read_text())[
+        "stdout"
+    ]
+    lines = [ln for ln in fx.splitlines() if ln.startswith("{")]
+    names = [
+        e.fields["name"]
+        for e in (SM.map_line(ln, rules) for ln in lines)
+        if e and e.event == "tool"
+    ]
+    assert names[-1] == "mcp__stub__echo"
