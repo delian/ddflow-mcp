@@ -121,8 +121,12 @@ def test_adopt_for_kilo_emits_no_dedicated_orchestrator(repo):
     assert code == 0, err
     assert not (repo / KILO_WAVE).exists()
     assert not (repo / KILO_ORCHESTRATOR).exists()
-    delta = (repo / "docs/ddflow/drivers/deltas/kilo-cline.md").read_text()
-    assert "`implement`" in delta
+    delta = " ".join((repo / "docs/ddflow/drivers/deltas/kilo-cline.md").read_text().split())
+    assert "standard `implement` MCP prompt" in delta
+    assert "BACKGROUND `task` subagent" in delta
+    assert "FOREGROUND session goal" in delta
+    assert "operator's main chat" in delta
+    assert "MCP prompt is not a slash-command file" in delta
     assert "ddflow-wave" not in delta
     assert "ddflow-orchestrator" not in delta
 

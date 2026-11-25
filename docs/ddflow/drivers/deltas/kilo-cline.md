@@ -1,15 +1,17 @@
-<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.13 fmt=1 sha=24b6731b34dd -->
+<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.13 fmt=1 sha=9a155bc7190f -->
 # Delta: Kilo / Cline / Roo
 
 The driver is `templates/drivers/implement-phase.md`. Read and follow it in full.
 
 1. **Iteration is ordinary `implement` workers, one actual worker per lane.** Start every
-   Kilo lane with the standard `implement` MCP prompt and its scope, never with a
-   Kilo-specific orchestrator or a general monitor/controller prompt. `implement` performs
-   the item work itself: `ddflow next`, claim, isolated worktree, every gate, merge and
-   complete, then the next item under the harness continuation/session-goal mechanism.
-   Keep that prompt's continuation armed across waits exactly as its contract says; long
-   gates are waits, not stops.
+   Kilo lane as a BACKGROUND `task` subagent running the standard `implement` MCP prompt
+   and its scope, never with a Kilo-specific orchestrator or a general monitor/controller
+   prompt. Never start the worker as a FOREGROUND session goal in the operator's main
+   chat. The background worker holds its own session goal open and heartbeats every claim
+   through every wait. `implement` performs the item work itself: `ddflow next`, claim,
+   isolated worktree, every gate, merge and complete, then the next item under its
+   continuation contract. Keep that prompt's continuation armed across waits exactly as
+   its contract says; long gates are waits, not stops.
    For a single continuously refilling lane, keep one `implement` worker alive until its
    termination checklist permits a stop. For bug-only refill, give `implement` a scope
    restricted to the current queue's bugfix work, using the existing bugfix selection and
@@ -24,7 +26,8 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    isolation where supported.
 3. **Asking the operator.** The `question` tool.
 4. **File references.** `@path`.
-5. **Commands.** Invoke the standard `implement` MCP prompt. `ddflow adopt` writes no
+5. **Commands.** Invoke the standard `implement` MCP prompt. An MCP prompt is not a
+   slash-command file, so Kilo needs no command file for it. `ddflow adopt` writes no
    Kilo-specific command or orchestrator files.
 
 MCP registration in `.kilo/kilo.json`:

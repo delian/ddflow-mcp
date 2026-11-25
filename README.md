@@ -658,10 +658,11 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
-Kilo follows that same path for every lane: start the standard `implement` MCP prompt,
-which performs the claimed item's work and continues to the next item. Parallel work is
-multiple ordinary `implement` workers bounded by ddflow's scheduler and lane cap; adoption
-installs no separate Kilo orchestrator agent or command.
+Kilo follows that same path for every lane: start the standard `implement` MCP prompt in a
+BACKGROUND `task` subagent, never as a foreground session goal in the operator's main
+chat. The prompt performs the claimed item's work and continues to the next item. Parallel
+work is multiple ordinary `implement` workers bounded by ddflow's scheduler and lane cap;
+adoption installs no separate Kilo orchestrator agent or command.
 
 <!-- ddflow:begin README/agents sha=aa8a45aad081 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
