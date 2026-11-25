@@ -1,0 +1,19 @@
+{
+ "probe": "q0-config-and-mcp-test",
+ "version": "0.23.3",
+ "date": "2026-11-25",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-mcp",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/home/probe/hwarm; mkdir -p /home/probe/hwarm; cat > /probe/stubmcp.py <<'PYEOF'\n\nimport json, os, sys\nLOG = \"/probe/stub-mcp-log.jsonl\"\ndef log(kind, obj):\n    with open(LOG, \"a\") as f:\n        f.write(json.dumps({\"kind\": kind, **obj}) + \"\\n\")\nlog(\"start\", {\"argv\": sys.argv, \"cwd\": os.getcwd(), \"ddflow_agent\": os.environ.get(\"DDFLOW_AGENT\"), \"env_keys\": sorted(k for k in os.environ if \"KEY\" in k or \"TOKEN\" in k or k.startswith(\"HERMES\"))})\nfor line in sys.stdin:\n    try:\n        req = json.loads(line)\n    except Exception:\n        continue\n    log(\"request\", {\"req\": req})\n    m, i = req.get(\"method\"), req.get(\"id\")\n    if m == \"initialize\":\n        res = {\"protocolVersion\": req[\"params\"].get(\"protocolVersion\"), \"capabilities\": {\"tools\": {}}, \"serverInfo\": {\"name\": \"stub\", \"version\": \"0\"}}\n    elif m == \"tools/list\":\n        res = {\"tools\": [{\"name\": \"echo\", \"description\": \"echo\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"text\": {\"type\": \"string\"}}}}]}\n    elif m == \"tools/call\":\n        res = {\"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}\n    elif i is None:\n        continue\n    else:\n        res = {}\n    sys.stdout.write(json.dumps({\"jsonrpc\": \"2.0\", \"id\": i, \"result\": res}) + \"\\n\"); sys.stdout.flush()\n\nPYEOF\nrm -f /probe/stub-mcp-log.jsonl; printf 'model:\\n  provider: custom\\n  base_url: http://[redacted]:32887/v1\\n  default: deepseek-ai/DeepSeek-V4.1-Flash-1017\\nagent:\\n  max_turns: 5\\n  reasoning_effort: high\\nmcp_servers:\\n  stub:\\n    command: python3\\n    args: [/probe/stubmcp.py]\\n    env:\\n      DDFLOW_AGENT: lane-probe\\n' > /home/probe/hwarm/config.yaml;  hermes mcp list; echo list-rc=$?; hermes mcp test stub; echo test-rc=$?; hermes tools list 2>&1 | tail -8"
+ ],
+ "rc": 0,
+ "secs": 10.73,
+ "stdout": "\n  MCP Servers:\n\n  Name             Transport                      Tools        Status    \n  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  stub             python3 /probe/stubmcp.py      all          \u2713 enabled\n\nlist-rc=0\n\n  Testing 'stub'...\n  Transport: stdio \u2192 python3\n  Auth: none\n  \u2713 Connected (1577ms)\n  \u2713 Tools discovered: 1\n\n    echo                                 echo\n\ntest-rc=0\n  \u2713 enabled  cronjob  \u23f0 Cron Jobs\n  \u2713 enabled  computer_use  \ud83d\uddb1\ufe0f  Computer Use (macOS/Windows/Linux)\n\nPlugin toolsets (cli):\n  \u2717 disabled  a2a  \ud83d\udd0c A2A\n\nMCP servers:\n  stub  all tools enabled\n",
+ "stderr": "",
+ "truncated": false
+}

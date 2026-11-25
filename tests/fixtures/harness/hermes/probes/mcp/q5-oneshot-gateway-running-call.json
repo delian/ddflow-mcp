@@ -1,0 +1,19 @@
+{
+ "probe": "q5-oneshot-gateway-running-call",
+ "version": "0.23.3",
+ "date": "2026-11-25",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-mcp",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/home/probe/hwarm; mkdir -p /probe/w; cd /probe/w; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://[redacted]:32887/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --max-turns 5 --reasoning high -t terminal,stub -q 'Call the echo tool with the text hi, then reply done.' > /probe/q5.out 2> /probe/q5.err; echo rc=$?; echo --out; cat /probe/q5.out; echo --err; head -c 1200 /probe/q5.err; echo --stub-log; head -c 2500 /probe/stub-mcp-log.jsonl 2>&1"
+ ],
+ "rc": 0,
+ "secs": 2.86,
+ "stdout": "rc=0\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795582699900}\n{\"type\": \"tool_use\", \"name\": \"mcp__stub__echo\", \"tool_call_id\": \"call_7bfb76234f284482a5161097\", \"input\": {\"text\": \"hi\"}, \"timestamp\": 1795582700783}\n{\"type\": \"tool_result\", \"name\": \"mcp__stub__echo\", \"tool_call_id\": \"call_7bfb76234f284482a5161097\", \"output\": \"{\\\"result\\\": \\\"ok\\\"}\", \"duration_ms\": 19, \"is_error\": false, \"timestamp\": 1795582700802}\n{\"type\": \"text\", \"text\": \"\\n\\ndone\", \"timestamp\": 1795582700937}\n{\"type\": \"result\", \"session_id\": \"local-722641b772f89c39dae4ee92854149eab519ce362f1d4a3698659a8558317097\", \"exit_code\": 0, \"text\": \"done\", \"tokens\": {\"input\": 6644, \"output\": 66, \"total\": 6710, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 1177, \"timestamp\": 1795582701077}\n--err\nSession: local-722641b772f89c39dae4ee92854149eab519ce362f1d4a3698659a8558317097\n\nsession_id: local-722641b772f89c39dae4ee92854149eab519ce362f1d4a3698659a8558317097\n--stub-log\n{\"kind\": \"start\", \"argv\": [\"/probe/stubmcp.py\"], \"cwd\": \"/probe\", \"ddflow_agent\": \"lane-probe\", \"env_keys\": [\"HERMES_HOME\"]}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {\"sampling\": {}, \"elicitation\": {\"form\": {}, \"url\": {}}}, \"clientInfo\": {\"name\": \"hermes-agent\", \"version\": \"0.23.3\"}}}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}}\n{\"kind\": \"start\", \"argv\": [\"/probe/stubmcp.py\"], \"cwd\": \"/home/probe\", \"ddflow_agent\": \"lane-probe\", \"env_keys\": [\"HERMES_HOME\"]}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {\"sampling\": {}, \"elicitation\": {\"form\": {}, \"url\": {}}}, \"clientInfo\": {\"name\": \"hermes-agent\", \"version\": \"0.23.3\"}}}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"echo\", \"arguments\": {\"text\": \"hi\"}, \"_meta\": {\"progressToken\": 3}}}}\n{\"kind\": \"request\", \"req\": {\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"echo\", \"arguments\": {\"text\": \"hi\"}, \"_meta\": {\"progressToken\": 4}}}}\n",
+ "stderr": "",
+ "truncated": false
+}

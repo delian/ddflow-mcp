@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"
 import isolated as ISO
 import mcp_probes as MCP
 
-URL = "http://172.18.0.1:18000/v1"
+URL = "http://bridge.invalid:18000/v1"
 
 
 def test_the_network_is_internal_so_the_limit_does_not_depend_on_the_container():
