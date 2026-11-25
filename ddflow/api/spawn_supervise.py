@@ -141,8 +141,8 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> list[s
 
     def fired(kind: str) -> None:
         bound = wd.wall_s if kind == "wall" else wd.idle_s
-        note.append(WD.detail(kind, bound))
-        stop(f"watchdog-{kind}", "idle_timeout")
+        if stop(f"watchdog-{kind}", "idle_timeout"):  # only the stop that WON records its reason
+            note.append(WD.detail(kind, bound))
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
@@ -185,15 +185,17 @@ def supervise(repo: Path, lane: str) -> int:
     )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
     signals: list[str] = []
     stopped: list[str] = []
-    stop_lock = threading.Lock()  # the watchdog thread and the SIGTERM handler may both ask to stop
+    stop_lock = (
+        threading.RLock()
+    )  # the watchdog thread and the SIGTERM handler (main thread: re-entrant) may both ask
 
-    def stop(why: str, sig: str = "operator_stopped") -> None:
+    def stop(why: str, sig: str = "operator_stopped") -> bool:
         """A stop: the interrupt first (the Lane contract), the stop after the grace when the agent
         is still running; an adapter without an interrupt is stopped at once. ``sig`` is the end
         class's signal: an operator's stop by default, `idle_timeout` from the watchdog."""
         with stop_lock:  # check-and-record is one step: the FIRST stop's reason and signal win
             if stopped:
-                return
+                return False
             stopped.append(why)
             signals.append(sig)
         caps = getattr(handle, "capabilities", frozenset())
@@ -203,10 +205,11 @@ def supervise(repo: Path, lane: str) -> int:
                 t = threading.Timer(cfg.lanes.stop_grace_s, _stop_if_running, (driver, handle, cfg))
                 t.daemon = True
                 t.start()
-                return
+                return True
             except (OSError, RuntimeError):  # the agent just exited, or no thread: stop it now
                 pass
         driver.stop(handle, cfg.lanes.stop_grace_s)
+        return True
 
     signal.signal(signal.SIGTERM, lambda *_: stop("sigterm"))
     if early_term:  # stopped while the agent was starting (checked AFTER the handler is in place)
@@ -217,22 +220,26 @@ def supervise(repo: Path, lane: str) -> int:
     tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes, lambda: wd.touch(CLOCK.monotonic()))
     done = threading.Event()
     timeout_note = _start_watchdog(wd, stop, done)
-    verdict = BS.enforce(
-        tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
-        record=lambda kind, data: log.append(kind, e.item, data),
-    )  # fmt: skip
     escalate = None
-    if verdict.outcome == BS.STOPPED:
-        signals.append("budget_stopped")
-        if verdict.interrupts:  # the adapter was only INTERRUPTED: stop it for good after the grace
-            escalate = threading.Timer(
-                BS.Params.from_config(cfg).stop_grace_s, _stop_if_running, (driver, handle, cfg)
-            )
-            escalate.daemon = True
-            escalate.start()
-    for _ in tee.events(handle):  # whatever the budget stop did not read
-        pass
-    done.set()
+    try:
+        verdict = BS.enforce(
+            tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
+            record=lambda kind, data: log.append(kind, e.item, data),
+        )  # fmt: skip
+        if verdict.outcome == BS.STOPPED:
+            signals.append("budget_stopped")
+            if (
+                verdict.interrupts
+            ):  # the adapter was only INTERRUPTED: stop it for good after the grace
+                escalate = threading.Timer(
+                    BS.Params.from_config(cfg).stop_grace_s, _stop_if_running, (driver, handle, cfg)
+                )
+                escalate.daemon = True
+                escalate.start()
+        for _ in tee.events(handle):  # whatever the budget stop did not read
+            pass
+    finally:
+        done.set()  # the watchdog never outlives the run, also when reading it raised
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)

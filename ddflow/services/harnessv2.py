@@ -99,6 +99,9 @@ class Headless:
     #: A turn cap EVERY lane gets when its template names none (0 = none): an agent whose own default
     #: is unlimited (Hermes: agent.max_turns) must never run a lane uncapped. Needs max_turns_flag.
     max_turns_default: int = 0
+    #: Arguments ONLY a launched lane adds after the template's own (Hermes: its provider and toolsets):
+    #: a smoke run or any other use of ``argv`` stays the plain command.
+    lane_argv: tuple[str, ...] = ()
     #: The flag that carries the lane route's endpoint URL (``--base-url``): for an agent that takes the
     #: provider on its command line rather than in a file.
     base_url_flag: str = ""

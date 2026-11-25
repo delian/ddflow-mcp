@@ -44,7 +44,8 @@ dir = ".agents/skills"
 process_names = ["hermes"]
 
 [headless]
-argv = ["hermes", "chat", "--oneshot", "-Q", "--query-file", "{prompt_file}", "--provider", "custom", "-t", "terminal,file,code_execution,todo,ddflow"]
+argv = ["hermes", "chat", "--oneshot", "-Q", "--query-file", "{prompt_file}"]
+lane_argv = ["--provider", "custom", "-t", "terminal,file,code_execution,todo,ddflow"]
 model_flag = "-m"
 effort_flag = "--reasoning"
 base_url_flag = "--base-url"
@@ -190,7 +191,7 @@ probe = "hermes chat --help"
 by = "rs-l5 HR-probes (disposable container, v0.23.3 commit caafe5389ae5)"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "chat --help lists --oneshot, -Q, -q and --query-file PATH ('-' reads stdin: confirmed); --query-file {prompt_file}: the lane driver writes the prompt to a private file (a one-shot read it in the LAN probes: the model answered the codeword of a project file, and the fake-binary tests pin the file hand-over). Base command verified (p00-chat-help, p01-oneshot-nokey, lan/m1). LANE additions (HR-lane-driver, 2026-11-25): --provider custom (verified with the LAN endpoint), -t terminal,file,code_execution,todo,ddflow: toolset names read from `hermes tools list` (2026-11-25) and the ddflow toolset is the MCP server name (probe: -t terminal,stub called mcp__stub__echo); kanban, delegation (children invisible to ddflow caps), memory and web are left out on purpose (A9); the exact COMBINATION was never run in one command: unverified"
+note = "chat --help lists --oneshot, -Q, -q and --query-file PATH ('-' reads stdin: confirmed); --query-file {prompt_file}: the lane driver writes the prompt to a private file (a one-shot read it in the LAN probes: the model answered the codeword of a project file, and the fake-binary tests pin the file hand-over). Base command verified (p00-chat-help, p01-oneshot-nokey, lan/m1). LANE additions (HR-lane-driver, 2026-11-25; [headless].lane_argv, added only to a launched lane): --provider custom (verified with the LAN endpoint), -t terminal,file,code_execution,todo,ddflow: toolset names read from `hermes tools list` (2026-11-25) and the ddflow toolset is the MCP server name (probe: -t terminal,stub called mcp__stub__echo); kanban, delegation (children invisible to ddflow caps), memory and web are left out on purpose (A9); the exact COMBINATION was never run in one command: unverified"
 
 [facts."headless.effort_flag"]
 s = "verified"

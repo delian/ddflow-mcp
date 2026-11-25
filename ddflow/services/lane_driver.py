@@ -75,7 +75,7 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
     an autonomy profile that does not exist), never a guess."""
     if headless.none or not headless.argv:
         return unavailable("the descriptor has no [headless] launch template")
-    argv = list(headless.argv)
+    argv = [*headless.argv, *headless.lane_argv]
     values: dict[str, str] = {"dir": spec.get("cwd") or ""}
     for flag, ph, val in (
         (headless.model_flag, "model", model),

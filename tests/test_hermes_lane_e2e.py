@@ -67,7 +67,8 @@ def test_the_shipped_hermes_descriptor_is_launchable_and_carries_the_lane_facts(
     assert (
         hl.max_turns_default > 0
     )  # a lane ALWAYS gets a cap: agent.max_turns is unlimited by default
-    toolsets = hl.argv[hl.argv.index("-t") + 1].split(",")
+    assert "--provider" not in hl.argv and "-t" not in hl.argv  # the plain command stays plain
+    toolsets = hl.lane_argv[hl.lane_argv.index("-t") + 1].split(",")
     assert "kanban" not in toolsets and "ddflow" in toolsets  # the MCP server's own toolset is on
 
 
