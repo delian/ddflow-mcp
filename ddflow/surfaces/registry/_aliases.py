@@ -159,14 +159,25 @@ def _hide_from_abbreviation(parser: argparse.ArgumentParser) -> None:
 
 
 def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) -> set[int]:
-    """Indices consumed as fixed-arity option arguments, which cannot be command words."""
+    """Indices consumed as option arguments, which cannot be command words."""
     positions = set()
     for index, token in enumerate(tokens):
         action = parser._option_string_actions.get(token)
         if action is None:
             continue
-        count = 1 if action.nargs is None else action.nargs if isinstance(action.nargs, int) else 0
-        positions.update(range(index + 1, min(len(tokens), index + 1 + count)))
+        if action.nargs is None or isinstance(action.nargs, int):
+            count = 1 if action.nargs is None else action.nargs
+            positions.update(range(index + 1, min(len(tokens), index + 1 + count)))
+            continue
+        if action.nargs == argparse.REMAINDER:
+            positions.update(range(index + 1, len(tokens)))
+            continue
+        limit = index + 2 if action.nargs == "?" else len(tokens)
+        for value_at in range(index + 1, limit):
+            option = tokens[value_at].split("=", 1)[0]
+            if tokens[value_at] == "--" or option in parser._option_string_actions:
+                break
+            positions.add(value_at)
     return positions
 
 

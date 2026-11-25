@@ -129,6 +129,28 @@ def test_option_value_positions_include_explicit_integer_arities():
     assert _option_value_positions(parser, tokens) == {1, 3, 4}
 
 
+def test_variable_option_values_do_not_capture_a_command_word():
+    import argparse
+
+    from ddflow.surfaces.registry import Alias, used_aliases
+
+    root = argparse.ArgumentParser()
+    root.add_argument("--files", nargs="+")
+    root.add_argument("--agent")
+    commands = root.add_subparsers(dest="command", required=True)
+    history = commands.add_parser("history")
+    history.add_argument("--by-agent")
+    action = history._actions[-1]
+    history._option_string_actions["--agent"] = action
+    history._compat_flags = {"--agent": Alias("flag", "--agent", "--by-agent", "0.2.13")}
+    typed = ["--files", "history", "--agent", "reviewer", "history"]
+
+    assert used_aliases(root, root.parse_args(typed), typed) == []
+    actual_alias = [*typed, "--agent", "alpha"]
+    aliases = used_aliases(root, root.parse_args(actual_alias), actual_alias)
+    assert [alias.old for alias in aliases] == ["--agent"]
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")
