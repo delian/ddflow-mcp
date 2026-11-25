@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from ..config import Config
 from ..core import outcome as O
 from ..services import ci as CI
 from ..services import leasekeep as LK
@@ -90,6 +91,12 @@ def _owner_evidence(owner: tuple[str, str], check: CI.Check) -> str:
     return f"{who}failing check {check.id!r}: {OW.tail(check.detail)}"
 
 
+def _canary_run(mode: str, cfg: Config, command: str) -> tuple[str, bool]:
+    """Whether CI.run must re-resolve a default full command in its scratch tested tree."""
+    scratch = mode == "full" and not cfg.ci.command.strip()
+    return ("" if scratch else command), scratch
+
+
 def check_after_merge(
     repo: Path, *, sha: str = "", item: str = "", agent: str = "", since: str = ""
 ) -> dict:
@@ -110,12 +117,12 @@ def check_after_merge(
     cmd, _why = CI.main_command(repo, cfg)
     if not cmd:
         return {}  # no CI command in this project: nothing to check, nothing to claim
-    default_full = mode == "full" and not cfg.ci.command.strip()
+    run_command, default_full = _canary_run(mode, cfg, cmd)
     res = CI.run(
         repo, cfg, ref=sha or "HEAD",
         # Re-resolve a default full command against the scratch tree CI.run actually tests;
         # main_command's checkout-specific composition belongs to status/pre-push only.
-        command="" if default_full else cmd, changed_from=since, full=default_full,
+        command=run_command, changed_from=since, full=default_full,
         tick=lease_tick(log, cfg, st, item),
     )  # fmt: skip
     kept = (
