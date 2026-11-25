@@ -128,6 +128,16 @@ _LENSES = {
 }
 
 
+def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> int:
+    """Plain diff size when ordinary or approved-forced combination can use it."""
+    if not (plain and alike):
+        return 0
+    under = int(cfg.review.combined_under_lines or 0)
+    if under > 0 or (args["force"] and args["approval"]):
+        return _changed_lines(cfg, st, args)
+    return 0
+
+
 def _approved_forced_order(
     cfg, it, args: dict[str, Any], asked: list[str], lines: int, unjustified: bool
 ) -> list[str] | None:
@@ -162,7 +172,7 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
-    lines = _changed_lines(cfg, st, args) if plain and alike and under > 0 else 0
+    lines = _combined_change_lines(cfg, st, args, plain, alike)
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )

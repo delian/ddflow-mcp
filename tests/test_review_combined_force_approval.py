@@ -7,6 +7,8 @@ import stat
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git as _git
@@ -18,7 +20,7 @@ from ddflow.infra.log import EventLog
 GATES = "rubber_duck,critic"
 
 
-def _setup(repo: Path, tmp_path: Path) -> Path:
+def _setup(repo: Path, tmp_path: Path, under: int = 1) -> Path:
     seen = tmp_path / "reviewer-calls"
     reviewer = tmp_path / "fake-reviewer"
     reviewer.write_text(
@@ -28,7 +30,7 @@ def _setup(repo: Path, tmp_path: Path) -> Path:
     run_cli(repo, "init")
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
-        "[review]\nmax_rounds = 1\ncombined_under_lines = 1\n"
+        f"[review]\nmax_rounds = 1\ncombined_under_lines = {under}\n"
         f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
         'model = "gemini-2.5-pro"\nhedge = 1\ngates = ["critic", "rubber_duck"]\n'
     )
@@ -70,9 +72,10 @@ def _approval(repo: Path) -> str:
     return row["id"]
 
 
-def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path):
+@pytest.mark.parametrize("under", [0, 1])
+def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path, under):
     """Bea2c015b5e: one forced combined round must not ask for a second approval."""
-    seen = _setup(repo, tmp_path)
+    seen = _setup(repo, tmp_path, under)
     first = api.review(repo, gate=GATES, item="T1", branch="feat")
     assert first.exit == 0, first.reason
     (repo / "x.py").write_text("x = 1\ny = 3\n")
@@ -191,8 +194,9 @@ def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
         assert "combined_gates" not in evidence
 
 
-def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
-    """Bea2c015b5e: a pin brought in by merging main was never review-covered content."""
+@pytest.mark.parametrize("exclusion", ["pin", "glob"])
+def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exclusion):
+    """Bea2c015b5e: excluded content was never review-covered; real source changes stale it."""
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)  # isolated fixture repo is safe
     from ddflow.api import lifecycle
     from ddflow.infra import worktree as worktrees
@@ -201,8 +205,9 @@ def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
     reviewer.write_text("#!/bin/sh\ncat >/dev/null\necho 'STATUS: NO FINDINGS'\n")
     reviewer.chmod(reviewer.stat().st_mode | stat.S_IXUSR)
     run_cli(repo, "init")
+    exclude_globs = 'exclude_globs = ["default.toml"]\n' if exclusion == "glob" else ""
     (repo / ".ddflow" / "config.toml").write_text(
-        "[worktree]\nenabled = true\n[review]\nmax_rounds = 1\n"
+        f"[worktree]\nenabled = true\n[review]\nmax_rounds = 1\n{exclude_globs}"
         f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
         'model = "gemini-2.5-pro"\ngates = ["critic"]\n'
     )
@@ -213,11 +218,12 @@ def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
     assert claimed.ok, claimed.reason
     it = _item(repo)
     tree = worktrees.load_path(repo, it.worktree)
-    (tree / ".ddflow" / "pins.toml").write_text(
-        '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
-        'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
-        'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
-    )
+    if exclusion == "pin":
+        (tree / ".ddflow" / "pins.toml").write_text(
+            '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
+            'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
+            'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
+        )
     (tree / "default.toml").write_text("value = 0\n")
     (tree / "own.py").write_text("x = 1\n")
     _git(tree, "add", "-A")
@@ -228,8 +234,11 @@ def test_pin_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch):
     assert "default.toml" in reviewed  # measured, but excluded from reviewer input
 
     _git(repo, "merge", "-q", "--no-edit", it.branch)
-    code, out, err = run_cli(repo, "pins", "regenerate", "--only", "default")
-    assert code == 0, out + err
+    if exclusion == "pin":
+        code, out, err = run_cli(repo, "pins", "regenerate", "--only", "default")
+        assert code == 0, out + err
+    else:
+        (repo / "default.toml").write_text("value = 1\n")
     assert (repo / "default.toml").read_text() == "value = 1\n"
     _git(repo, "add", "default.toml")
     _git(repo, "commit", "-qm", "regenerate pin on main")
