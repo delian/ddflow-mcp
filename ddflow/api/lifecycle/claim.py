@@ -388,6 +388,13 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         *stale_notes,
         *_claim_warnings(notes, checked),
     ]
+    if not lz.globs:
+        warned.append(
+            "The commit hook refuses files no glob covers; to cover yours: "
+            f"ddflow --agent {log.agent_id} update {item} "
+            "--add-globs <comma,separated or a JSON array -- the only notation a path "
+            "holding a comma survives>"
+        )
     if warned:
         out.data["glob_warnings"] = warned
     out.data.update(OG.claim_fields(st, cfg, item, repo))
