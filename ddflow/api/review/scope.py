@@ -267,7 +267,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         and item
         and not a["fix"]
         and not a["partial_retry"]
-        and not unchanged
+        and not why  # any preflight refusal wins; only unchanged reaches gate adjudication
     ):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way
         # around it, and each one was another reviewer request at the same item.

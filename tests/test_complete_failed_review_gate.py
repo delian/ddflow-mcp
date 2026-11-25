@@ -321,6 +321,22 @@ def test_a_nonempty_forced_delta_spends_approval_and_counts_one_round(repo, tmp_
     assert evidence["delta_rounds"] == 1 and asks_of(state)[ask_id]["used"] == 1
 
 
+def test_a_delta_preflight_error_is_not_overwritten_by_budget(repo, tmp_path, monkeypatch):
+    """Review finding: an unreadable delta must fail closed, not become an empty-diff review."""
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError("injected unreadable delta")
+
+    monkeypatch.setattr("ddflow.api.review.delta._delta_diff", unreadable)
+    out = api.review(repo, gate="critic", item="T1", branch="feat", delta=True)
+
+    assert out.exit == 3, out.reason
+    assert "delta could not be produced (injected unreadable delta)" in out.reason
+    assert out.data["outcome"] == ""
+
+
 def test_an_untriaged_empty_delta_neither_settles_nor_spends_approval(repo, tmp_path):
     """The unchanged-delta no-op stays fail-closed before triage and keeps the approval reusable."""
     _clean_pass_after_the_fix(repo, tmp_path, confirmed=False)
