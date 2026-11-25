@@ -27,6 +27,7 @@ from .records import _prior_evidence, _unrechecked_confirmed
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
+    _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
     _settle_mark,
@@ -506,57 +507,6 @@ def _why_outcome(log, cfg, it, gate: str, how: str, why: str, sargs: dict[str, A
         },
         exit=sargs.get("refusal_exit", O.REFUSED),
         reason=why,
-    )
-
-
-def _release_settled(
-    log,
-    cfg,
-    it,
-    gate: str,
-    how: str,
-    why: str,
-    counts: dict[str, int],
-    resolved: list[str] | None = None,
-) -> O.Outcome:
-    """Record ``gate`` passed from settled triage (the ''held pass'' or ''confirmed-finding'' shape
-    `_unchanged_delta` re-evaluates): no round was counted for the unchanged delta, and every
-    recorded finding has a verdict with their probe. ``resolved`` carries only the confirmed
-    finding digests answered by this unchanged-delta adjudication at the full review's exact head;
-    it is deliberately not reviewer or delta-round evidence."""
-    rec = it.gates.get(gate) if it is not None else None
-    recorded = (rec.evidence or {}) if rec is not None else {}
-    mark = _settle_mark(counts, _rounds_used(it, gate), cfg.review.max_rounds)
-    if resolved:
-        mark["unchanged_delta_fixed"] = {
-            "reviewed_head": recorded.get("reviewed_head"),
-            "digests": resolved,
-        }
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**recorded, **mark},
-        by=rec.by if rec is not None else "",
-    )
-    flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
-    tag = f"{it.id}.{gate}" if it is not None else gate
-    text = (
-        f"{why} No round was counted: recorded {tag} = passed {flag}: every one of the "
-        f"{counts.get('findings', 0)} finding(s) has a verdict with its probe "
-        f"({counts.get('refuted', 0)} refuted, {counts.get('confirmed', 0)} confirmed)"
-    )
-    return O.ok(
-        "review",
-        id=getattr(it, "id", ""),
-        gate=gate,
-        outcome="passed",
-        findings=[],
-        how=how,
-        text=text,
     )
 
 
