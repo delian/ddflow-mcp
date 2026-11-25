@@ -331,6 +331,17 @@ def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry))}
 
 
+def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
+    """The per-lane values the descriptor lets a template and a route fill: the turn cap (the template's,
+    else the descriptor's default, so an agent whose own default is unlimited is never uncapped) and the
+    route's endpoint URL, handed over only to an agent with a ``base_url_flag``."""
+    hl = h.headless
+    return {
+        "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
+        "base_url": ep.base_url if hl.base_url_flag else "",
+    }
+
+
 def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
@@ -400,7 +411,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         stream_rules=rules,
         model=ep.model,
         effort=getattr(t, "effort", ""),
-        max_turns=getattr(t, "max_turns", 0),
+        **_route_args(h, ep, t),
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",

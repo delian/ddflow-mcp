@@ -468,3 +468,54 @@ def test_recall_is_undefined_when_no_merge_changed_a_test_beside_its_source(tmp_
     repo, shas = make_repo(tmp_path)
     p = probe(repo, [shas["data"]], LIMITS, workers=1)
     assert p.recall is None and "recall n/a" in p.report()
+
+
+def test_the_budget_keeps_a_test_that_reads_many_changed_files_over_one_that_reads_one(tmp_path):
+    """B81da5c7c12: tests the same route reaches tied, and the cut fell on the path name, so a test
+    that read six of the merge's changed fixtures went after four that read one each."""
+    files = {f"tests/fixtures/set/f{i}.json": "{}\n" for i in range(6)}
+    tests = {
+        f"tests/test_a{i}.py": "def test_x():\n    open('fixtures/set/f0.json')\n" for i in range(4)
+    }
+    reads = "; ".join(f"open('fixtures/set/f{i}.json')" for i in range(6))
+    tests["tests/test_zz_reads_all.py"] = f"def test_x():\n    {reads}\n"
+    for rel, text in {**files, **tests}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    sel = T.select(
+        tmp_path,
+        "x",
+        changed=list(files),
+        listed=[*files, *tests],
+        idents={},
+        membership=[],
+        phrases={},
+        max_files=2,
+    )
+    assert sel is not None
+    kept = {t.path for t in sel.tests}
+    assert "tests/test_zz_reads_all.py" in kept, (kept, [c.path for c in sel.cut])
+
+
+def test_a_test_the_merge_changed_is_never_cut_whatever_else_reaches_the_budget(tmp_path):
+    """B81da5c7c12: the merge's own test file stays in under a budget the other picks fill."""
+    files = {f"tests/fixtures/set/f{i}.json": "{}\n" for i in range(3)}
+    tests = {
+        f"tests/test_a{i}.py": "def test_x():\n    open('fixtures/set/f0.json')\n" for i in range(4)
+    }
+    tests["tests/test_zz_own.py"] = "def test_x():\n    pass\n"
+    for rel, text in {**files, **tests}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    sel = T.select(
+        tmp_path,
+        "x",
+        changed=[*files, "tests/test_zz_own.py"],
+        listed=[*files, *tests],
+        idents={},
+        membership=[],
+        phrases={},
+        max_files=1,
+    )
+    assert sel is not None
+    assert "tests/test_zz_own.py" in {t.path for t in sel.tests}
