@@ -147,6 +147,22 @@ def test_all_passing_rechecks_must_share_one_named_commit():
     assert "A" in report.notes[0] and "B" in report.notes[0]
 
 
+def test_equivalent_commit_whitespace_is_normalized():
+    OBS = _module()
+    bug = _bug(regression_tests=["tests/test_red.py::one", "tests/test_red.py::two"])
+
+    report = OBS.baseline_red(
+        [bug],
+        lambda _bug, test: OBS.Recheck(
+            "passed", commit="base-sha" if test.endswith("one") else "base-sha\n"
+        ),
+    )
+
+    assert len(report.findings) == 1
+    assert report.findings[0].evidence.endswith("passed on base-sha")
+    assert report.notes == []
+
+
 def test_all_passes_on_one_commit_produce_one_proposal_per_bug():
     OBS = _module()
     bug = _bug(regression_tests=["tests/test_red.py::one", "tests/test_red.py::two"])

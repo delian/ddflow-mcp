@@ -68,7 +68,7 @@ def _proposal(
             f"{bug_id}: passing recheck has no checked commit for {', '.join(missing_commit)}"
         )
         return None, notes
-    commits = {outcome.commit for _test, outcome in outcomes}
+    commits = {outcome.commit.strip() for _test, outcome in outcomes}
     if len(commits) != 1:
         notes.append(
             f"{bug_id}: passing rechecks name divergent commits {', '.join(sorted(commits))}"
