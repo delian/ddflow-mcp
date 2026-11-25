@@ -198,6 +198,18 @@ def decision_supersede(
         )
     if by not in st.decisions:
         return O.failed("decision.superseded", f"no such decision {by!r}", id=item, by=by)
+    replacement = st.decisions[by].superseded_by
+    seen = {by}
+    while replacement in st.decisions and replacement not in seen:
+        if replacement == item:
+            return O.failed(
+                "decision.superseded",
+                f"superseding {item!r} by {by!r} would create a supersession cycle",
+                id=item,
+                by=by,
+            )
+        seen.add(replacement)
+        replacement = st.decisions[replacement].superseded_by
     log.append("decision.superseded", item, {"by": by, "reason": reason})
     # Built directly: `reason` is a WIRE field here (why the decision was replaced) and
     # also the Outcome's own, and the helpers refuse to guess which one you meant.
