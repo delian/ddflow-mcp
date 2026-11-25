@@ -2,33 +2,28 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from helpers import git as _git
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_review_triage import _setup, _state
+from test_review_triage import _full_review, _setup, _state
 
 import ddflow.api.review as api
 import ddflow.api.review_findings as findings
+from ddflow.core import blobref as B
 from ddflow.infra.log import EventLog
+from ddflow.services import logblobs as LB
 
 OK = 0
 
 
 def _commit_all(repo: Path) -> str:
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "commit", "-qm", "land work"],
-        check=True,
-        capture_output=True,
-    )
-    return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "land work")
+    return _git(repo, "rev-parse", "HEAD")
 
 
 def test_post_merge_rework_triages_the_actual_recorded_findings(repo, tmp_path):
@@ -86,3 +81,44 @@ def test_post_merge_rework_triages_the_actual_recorded_findings(repo, tmp_path):
     ]
     assert all(event.data["verdict"] == "refuted" and event.data["probe"] for event in triaged)
     assert not [event for event in log.read_all() if event.kind == "bug.invalid"]
+
+
+def test_refutation_pass_preserves_the_original_blob_reference(repo, tmp_path):
+    """Settling history inflates findings for comparison, never for a larger duplicate record."""
+    wording = _setup(repo, tmp_path)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(
+        cfg.read_text().replace("max_rounds = 0", "max_rounds = 1")
+        + "\n[log]\nevidence_blobs = true\n"
+    )
+    wording.write_text("post-merge finding detail " + "x" * 20_000)
+    _full_review(repo)
+    original = _state(repo).gates["critic"].evidence
+    assert B.is_stub(original["chunk_findings"]), original
+    digests = [finding["digest"] for finding in LB.full(original)["chunk_findings"]]
+
+    log = EventLog(repo)
+    head = _commit_all(repo)
+    log.append("worktree.merged", "T1", {"sha": head, "branch_head": head})
+    log.append("item.reworked", "T1", {"sha": head})
+    log.append(
+        "gate.partial",
+        "T1",
+        {"gate": "critic", "reason": "hand-recorded coverage gap after the merge"},
+    )
+    for n, digest in enumerate(digests, 1):
+        out = api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=n,
+            verdict="refuted",
+            probe=f"read-only probe {n}: {digest} does not identify a defect",
+        )
+        assert out.exit == OK, out.reason
+
+    settled = _state(repo).gates["critic"]
+    assert settled.outcome == "passed", settled.reason
+    assert B.is_stub(settled.evidence["chunk_findings"]), settled.evidence
+    assert settled.evidence["chunk_findings"] == original["chunk_findings"]
+    assert settled.evidence["reviewed_head"] == original["reviewed_head"]
