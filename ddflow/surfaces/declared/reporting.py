@@ -447,9 +447,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "by_agent",
-                flag="--by-agent",
-                aliases=("--agent",),
-                deprecated_since="0.2.13",
+                flag="--agent",
+                additional_flags=("--by-agent",),
                 metavar="LOG_AGENT",
                 help="Only this agent's events.",
                 default="",

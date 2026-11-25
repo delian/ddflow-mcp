@@ -375,7 +375,7 @@ def test_the_reporting_commands_keep_the_shapes_the_migration_found():
     entry = TOOLS["ddflow_render"]
     assert entry["text"]({"show": "board"}) is True and entry["text"]({}) is False
     assert entry["payload"]({"show": "board"}) == "text" and entry["payload"]({}) == ("files",)
-    # `history`: CLI --by-agent shares MCP's by_agent spelling; --agent remains an alias
+    # `history`: both current CLI agent spellings share MCP's by_agent parameter
     parsed = build_parser().parse_args(["history", "--by-agent", "someone", "--tail", "3"])
     assert (parsed.by_agent, parsed.tail, parsed.limit) == ("someone", 3, 40)
     assert list(TOOLS["ddflow_history"]["properties"]) == [
