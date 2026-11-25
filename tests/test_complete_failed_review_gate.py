@@ -324,6 +324,33 @@ def test_a_nonempty_forced_delta_spends_approval_and_counts_one_round(repo, tmp_
     assert evidence["delta_rounds"] == 1 and asks_of(state)[ask_id]["used"] == 1
 
 
+@pytest.mark.parametrize("key,total", [("passed_on_refutation", "refuted"), ("findings_fixed", "confirmed")])
+@pytest.mark.parametrize(
+    "value,valid",
+    [
+        (None, False),
+        (False, False),
+        ("", False),
+        ([], False),
+        ({"rounds": 0, "max_rounds": 4}, False),
+        ({"rounds": 0, "max_rounds": 4, "TOTAL": 1}, True),
+    ],
+)
+def test_settled_pass_requires_a_structured_verdict_marker(key, total, value, valid):
+    """A key mentioned by a real round never erases it unless the full settlement shape is valid."""
+    from types import SimpleNamespace
+
+    from ddflow.services.gates.rounds import settled_pass
+
+    if isinstance(value, dict):
+        value = dict(value)
+        if "TOTAL" in value:
+            value[total] = value.pop("TOTAL")
+    run = SimpleNamespace(outcome="passed", evidence={key: value})
+
+    assert settled_pass(run) is valid
+
+
 def test_a_delta_preflight_error_is_not_overwritten_by_budget(repo, tmp_path, monkeypatch):
     """Review finding: an unreadable delta must fail closed, not become an empty-diff review."""
     _setup(repo, tmp_path)
