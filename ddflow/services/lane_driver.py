@@ -52,7 +52,7 @@ def lane_options(cfg: Any) -> dict[str, Any]:
     }
 
 
-def spec_from_headless(
+def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
     name: str,
     headless: Headless,
     *,
@@ -64,6 +64,7 @@ def spec_from_headless(
     max_turns: int = 0,
     mcp_config: str = "",
     session: str = "",
+    base_url: str = "",
     **spec: Any,
 ) -> LaunchSpec | Result:
     """A ``LaunchSpec`` from a descriptor's ``[headless]`` section.
@@ -82,6 +83,7 @@ def spec_from_headless(
         (headless.max_turns_flag, "max_turns", max_turns or ""),
         (headless.mcp_flag, "mcp_config", mcp_config),
         (headless.resume_flag, "session", session),
+        (headless.base_url_flag, "base_url", base_url),
     ):
         if val in ("", None):
             continue

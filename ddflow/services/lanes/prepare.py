@@ -400,7 +400,10 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         stream_rules=rules,
         model=ep.model,
         effort=getattr(t, "effort", ""),
-        max_turns=getattr(t, "max_turns", 0),
+        max_turns=getattr(t, "max_turns", 0) or h.headless.max_turns_default,
+        base_url=ep.base_url
+        if h.headless.base_url_flag
+        else "",  # only an agent that takes the route on its command line
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",

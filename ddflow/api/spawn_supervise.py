@@ -33,6 +33,7 @@ from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.lanes import watchdog as WD
 from ..services.swarm import score
 from ._base import _load
 from .lifecycle.heartbeat import release
@@ -47,14 +48,17 @@ class Tee:
     """The driver, with every event it yields copied to the lane's events file first. The budget
     stop and the supervisor read the SAME stream (``process-headless`` hands each event out once)."""
 
-    def __init__(self, driver: Any, repo: Path, lane: str, max_bytes: int) -> None:
+    def __init__(self, driver: Any, repo: Path, lane: str, max_bytes: int, on_event=None) -> None:
         self._d, self._repo, self._lane, self._max = driver, repo, lane, max_bytes
+        self._on_event = on_event  # called for every event: the watchdog's "not silent"
         self.seen: list[Any] = []
         self.dropped = 0
 
     def events(self, h: Any, idle_s: float | None = None):
         for ev in self._d.events(h, idle_s):
             self.seen.append(ev)
+            if self._on_event:
+                self._on_event()
             row = {"seq": ev.seq, "event": ev.event, "fields": dict(ev.fields or {})}
             if not REG.append_event(self._repo, self._lane, row, max_bytes=self._max):
                 self.dropped += 1
@@ -130,6 +134,23 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> list[str]:
+    """Start the silence and wall bounds' thread; the returned list gets the end record's detail when
+    one fires (the lane is then stopped with the `idle_timeout` signal)."""
+    note: list[str] = []
+
+    def fired(kind: str) -> None:
+        bound = wd.wall_s if kind == "wall" else wd.idle_s
+        note.append(WD.detail(kind, bound))
+        stop(f"watchdog-{kind}", "idle_timeout")
+
+    if wd.idle_s or wd.wall_s:
+        threading.Thread(
+            target=WD.run, args=(wd, CLOCK.monotonic, fired, done), daemon=True
+        ).start()
+    return note
+
+
 def supervise(repo: Path, lane: str) -> int:
     repo = Path(repo)
     e = REG.read(repo, lane)
@@ -165,13 +186,14 @@ def supervise(repo: Path, lane: str) -> int:
     signals: list[str] = []
     stopped: list[str] = []
 
-    def stop(why: str) -> None:
-        """The operator's stop: the interrupt first (the Lane contract), the stop after the grace
-        when the agent is still running; an adapter without an interrupt is stopped at once."""
+    def stop(why: str, sig: str = "operator_stopped") -> None:
+        """A stop: the interrupt first (the Lane contract), the stop after the grace when the agent
+        is still running; an adapter without an interrupt is stopped at once. ``sig`` is the end
+        class's signal: an operator's stop by default, `idle_timeout` from the watchdog."""
         if stopped:
             return
         stopped.append(why)
-        signals.append("operator_stopped")
+        signals.append(sig)
         caps = getattr(handle, "capabilities", frozenset())
         if "interrupt" in caps and callable(getattr(driver, "interrupt", None)):
             try:
@@ -189,7 +211,10 @@ def supervise(repo: Path, lane: str) -> int:
         stop("sigterm")
     if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
         stop("marker")
-    tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes)
+    wd = WD.Watchdog(cfg.lanes.run_idle_s, cfg.lanes.run_wall_s, CLOCK.monotonic())
+    tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes, lambda: wd.touch(CLOCK.monotonic()))
+    done = threading.Event()
+    timeout_note = _start_watchdog(wd, stop, done)
     verdict = BS.enforce(
         tee, handle, budget_usd=t.budget_usd, params=BS.Params.from_config(cfg), source="spawn",
         record=lambda kind, data: log.append(kind, e.item, data),
@@ -205,6 +230,7 @@ def supervise(repo: Path, lane: str) -> int:
             escalate.start()
     for _ in tee.events(handle):  # whatever the budget stop did not read
         pass
+    done.set()
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
@@ -215,6 +241,7 @@ def supervise(repo: Path, lane: str) -> int:
         item=e.item,
         events=tee.seen,
         signals=tuple(dict.fromkeys(signals)),
+        detail=timeout_note[0] if timeout_note else "",
     )
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files

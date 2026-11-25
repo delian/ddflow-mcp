@@ -96,6 +96,12 @@ class Headless:
     mcp_flag: str = ""  #: how MCP servers are injected at launch
     autonomy: str = ""  #: a profile id of [autonomy].profiles
     max_turns_flag: str = ""
+    #: A turn cap EVERY lane gets when its template names none (0 = none): an agent whose own default
+    #: is unlimited (Hermes: agent.max_turns) must never run a lane uncapped. Needs max_turns_flag.
+    max_turns_default: int = 0
+    #: The flag that carries the lane route's endpoint URL (``--base-url``): for an agent that takes the
+    #: provider on its command line rather than in a file.
+    base_url_flag: str = ""
     output_flag: str = ""
     output_format: str = ""
     resume_flag: str = ""
@@ -458,6 +464,11 @@ def validate_reserved(reserved: dict[str, Reserved], where: str) -> None:
 
 def validate(sections: dict[str, Any], where: str) -> None:
     """Cross-field checks for the v2 sections present in ``sections`` (name -> record)."""
+    hl = sections.get("headless")
+    if hl is not None and getattr(hl, "max_turns_default", 0) and not hl.max_turns_flag:
+        raise DescriptorError(
+            f"{where}: [headless].max_turns_default needs [headless].max_turns_flag"
+        )
     for name, sec in sections.items():
         for k, v in vars(sec).items():
             if type(v) is int and v < 0:

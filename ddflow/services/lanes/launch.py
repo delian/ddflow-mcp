@@ -80,6 +80,7 @@ class Launched:
         item: str,
         events: Any = (),
         signals: Any = (),
+        detail: str = "",
     ) -> dict[str, Any] | None:
         """Write the run's ONE ``lane.ended`` event (``append(kind, subject, data)`` is the
         log's), from the driver's status and the canonical ``events`` the supervisor read;
@@ -99,6 +100,7 @@ class Launched:
             route=t.route,
             usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
             signals=signals,
+            detail=detail,
         )
 
     def _anchor(self, append: Any, lane: str, item: str) -> None:
