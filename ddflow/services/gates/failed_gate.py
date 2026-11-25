@@ -50,7 +50,7 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
     return f"skipped under approval {approval}" + (f" ({', '.join(parts)})" if parts else "")
 
 
-def skip_after_failure_note(it, gate: str) -> str:
+def _skip_after_failure_note(it, gate: str) -> str:
     """Describe an approved skip with the approval and its failed run's counts."""
     failed_run = _failed_run_before_skip(it, gate)
     if failed_run is None:

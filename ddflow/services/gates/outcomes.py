@@ -27,7 +27,7 @@ from .evidence import (
     tree_fingerprint,
     worktree_entries,
 )
-from .failed_gate import skip_after_failure_note
+from .failed_gate import _skip_after_failure_note
 from .hand_approve import approve, record  # noqa: F401  (re-exported: `outcomes.approve`/`outcomes.record` stay reachable)
 from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
@@ -404,7 +404,7 @@ def status(
         not_applicable=na,
         local_command=local_command_notes(it, rows),
         why=_why_notes(it, rows),
-        after_failure={g: note for g, _o in rows if (note := skip_after_failure_note(it, g))},
+        after_failure={g: note for g, _o in rows if (note := _skip_after_failure_note(it, g))},
         stale=_stale_mark(stale_notes),
         answered=answered,
     )
