@@ -70,7 +70,7 @@ def build(url: str) -> tuple[Probe, ...]:
         Probe(
             "q3-oneshot-gateway-running-list",
             "the same list after a gateway is already running for this home",
-            f"{PRE} export HERMES_HOME={HOME}; (nohup hermes gateway run --quiet > /probe/gw.out 2>&1 &); sleep 12; pgrep -af 'hermes_cli.main.*gateway' | cut -c1-120; echo gw-pgrep-rc=$?; head -c 300 /probe/gw.out; "
+            f"{PRE} export HERMES_HOME={HOME}; (nohup hermes gateway run --quiet > /probe/gw.out 2>&1 &); sleep 12; pgrep -af '[h]ermes_cli.main.*gateway' > /probe/gw.ps; echo gw-pgrep-rc=$?; cut -c1-120 /probe/gw.ps; head -c 300 /probe/gw.out; "
             + _chat("q3", url, _LIST).removeprefix(PRE),
             WALL_S,
         ),

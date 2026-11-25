@@ -34,7 +34,7 @@ def test_the_run_container_has_no_capability_no_root_no_env_and_one_mount(tmp_pa
     user = argv[argv.index("--user") + 1]
     assert user.split(":")[0] not in ("0", "root", "")
     assert argv[argv.index("--network") + 1] == "ddflow-probe-x"
-    assert "-e" not in argv and "--env-file" not in argv
+    assert not any(a == "-e" or a.startswith(("--env", "-e=")) for a in argv)
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
     assert mounts == [f"{tmp_path}:/probe"] and "no-new-privileges" in joined
 
@@ -96,17 +96,50 @@ def test_the_z_probe_runs_before_any_gateway_is_started():
     assert z < gw  # a gateway-free -z measurement, not one confounded by q3's live gateway
 
 
+def test_the_gateway_check_neither_matches_itself_nor_hides_the_status():
+    q3 = next(p for p in MCP.build(URL) if "gateway" in p.id)
+    assert "[h]ermes_cli" in q3.cmd and "pgrep -af '[h]ermes_cli.main.*gateway' > " in q3.cmd
+    assert "| cut" not in q3.cmd.split("gw-pgrep-rc")[0].rsplit("pgrep", 1)[-1]
+
+
 def test_each_chat_probe_starts_with_an_empty_stub_log():
     for p in MCP.build(URL):
         if "hermes chat" in p.cmd:
             assert ": > /probe/stub-mcp-log.jsonl" in p.cmd, p.id
 
 
-def test_the_forwarder_clears_the_connect_timeout_after_connecting():
-    import inspect
+def test_the_connect_timeout_does_not_cut_a_slow_reply_and_a_half_close_keeps_the_reply():
+    """The timeout bounds the CONNECT only (a reasoning model may be silent for minutes), and a client
+    that half-closes after its request still gets the whole reply."""
+    import time
 
-    src = "".join(inspect.getsource(ISO.Forwarder._carry).split())
-    assert "settimeout(None)" in src
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def slow():
+        c, _ = srv.accept()
+        got = b""
+        while chunk := c.recv(100):
+            got += chunk
+        time.sleep(0.8)  # longer than the 0.3 s connect timeout below
+        c.sendall(b"late:" + got)
+        c.close()
+
+    threading.Thread(target=slow, daemon=True).start()
+    fw = ISO.Forwarder("127.0.0.1", 0, "127.0.0.1", srv.getsockname()[1], connect_timeout=0.3)
+    fw.start()
+    try:
+        c = socket.create_connection(("127.0.0.1", fw.port), timeout=10)
+        c.sendall(b"req")
+        c.shutdown(socket.SHUT_WR)  # half-close: the request is complete, the reply is still due
+        data = b""
+        while chunk := c.recv(100):
+            data += chunk
+        assert data == b"late:req"
+    finally:
+        fw.stop()
+        srv.close()
 
 
 def test_the_batch_asks_the_four_questions():

@@ -58,11 +58,17 @@ class Forwarder:
     instruction from a client, so the container can reach nothing else through it."""
 
     def __init__(
-        self, listen_host: str, listen_port: int, target_host: str, target_port: int
+        self,
+        listen_host: str,
+        listen_port: int,
+        target_host: str,
+        target_port: int,
+        connect_timeout: float = 30.0,
     ) -> None:
         if not target_host or not 0 < target_port < 65536:
             raise ValueError("the forwarder needs ONE target host and port")
         self.target = (target_host, target_port)
+        self.connect_timeout = connect_timeout
         self._srv = socket.socket()
         self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._srv.bind((listen_host, listen_port))
@@ -87,27 +93,38 @@ class Forwarder:
 
     def _carry(self, client: socket.socket) -> None:
         try:
-            up = socket.create_connection(self.target, timeout=30)
+            up = socket.create_connection(self.target, timeout=self.connect_timeout)
             up.settimeout(
                 None
             )  # the 30 s bounds the CONNECT only: a reasoning model may be silent far longer
         except OSError:
             client.close()
             return
+        open_dirs = [2]
+        lock = threading.Lock()
         for a, b in ((client, up), (up, client)):
-            threading.Thread(target=self._pipe, args=(a, b), daemon=True).start()
+            threading.Thread(target=self._pipe, args=(a, b, open_dirs, lock), daemon=True).start()
 
     @staticmethod
-    def _pipe(src: socket.socket, dst: socket.socket) -> None:
+    def _pipe(
+        src: socket.socket, dst: socket.socket, open_dirs: list[int], lock: threading.Lock
+    ) -> None:
+        """Copy one direction. An end-of-stream half-closes the other side (the reply may still be
+        coming); both sockets are closed when both directions are done, or at once on an error."""
+        failed = False
         try:
             while data := src.recv(65536):
                 dst.sendall(data)
+            dst.shutdown(socket.SHUT_WR)
         except OSError:
-            pass
-        finally:
-            for s in (src, dst):
+            failed = True
+        with lock:
+            open_dirs[0] -= 1
+            done = failed or open_dirs[0] == 0
+        if done:
+            for sk in (src, dst):
                 try:
-                    s.shutdown(socket.SHUT_RDWR)
+                    sk.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-                s.close()
+                sk.close()

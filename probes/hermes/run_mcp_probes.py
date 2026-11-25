@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     pdir = Path(tempfile.mkdtemp(prefix="hprobe-dir-"))
     pdir.chmod(0o777)  # the container user is not the host user; the directory is empty and ours
     fw = None
+    made = {"net": False, "ctr": False, "img": False}
     try:
         script = ctx / "install.sh"
         dl = sh(
@@ -80,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         (ctx / "Dockerfile").write_text(ISO.dockerfile(COMMIT))
         b = sh("docker", "build", "-q", "-t", tag, str(ctx))
+        made["img"] = b.returncode == 0
         if b.returncode:
             sys.stderr.write(f"image build failed: {b.stderr[-400:]}\n")
             return 1
@@ -91,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         fw.start()
         url = f"http://{gw}:{fw.port}/v1"
         started = sh(*ISO.run_argv(name, pdir, image=tag, network=net))
+        made["ctr"] = started.returncode == 0
         if started.returncode:
             sys.stderr.write(f"container start failed: {started.stderr[-200:]}\n")
             return 1
@@ -101,14 +104,19 @@ def main(argv: list[str] | None = None) -> int:
             res = ex.run(["bash", "-lc", p.cmd], timeout=p.timeout)
             R.save(Path(a.out), p.id, res, version=a.version, date=a.date, secrets=secrets)
             print(f"{p.id}: rc={res.rc} {res.secs:.1f}s")
-            bad += 1 if res.rc == 124 else 0
+            bad += (
+                1 if res.rc != 0 else 0
+            )  # the commands print their own rc: a non-zero one is the docker exec failing
         return 0 if not bad else 1
     finally:
         if fw:
             fw.stop()
-        sh("docker", "rm", "-f", name)
-        sh("docker", "network", "rm", net)
-        sh("docker", "rmi", "-f", tag)
+        if made["ctr"]:
+            sh("docker", "rm", "-f", name)
+        if made["net"]:
+            sh("docker", "network", "rm", net)
+        if made["img"]:
+            sh("docker", "rmi", "-f", tag)
         # the probe directory may hold files of the container user: remove them from inside a throwaway one
         sh(
             "docker",
