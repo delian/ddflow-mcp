@@ -152,6 +152,17 @@ def test_ba0b65a05cb_state_all_without_tasks_stays_empty(repo):
     assert out.data["limit"] == R.LIST_MAX_LIMIT and out.data["clamped_from"] == asked
 
 
+def test_ba0b65a05cb_state_all_does_not_read_as_no_state_filter(repo):
+    """The literal state=all filter does not return an open task."""
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T-open", "--title", "still open")
+
+    out = view_read(repo, "task", state="all", limit=R.LIST_MAX_LIMIT * 3)
+
+    assert out.exit == 2
+    assert out.data["total"] == 0 and out.data["rows"] == []
+
+
 def test_cli_limit_above_the_cap_footer_is_honest(seeded, cli):
     code, out, _ = cli(seeded, "list", "task", "--limit", "5000")
     assert code == 0
