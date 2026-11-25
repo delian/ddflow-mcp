@@ -200,7 +200,7 @@ _FIRST_CALL_TRIES = 3
 
 
 #: Keys a tool's payload carries only when the operation produced them.
-_OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings")
+_OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings", "release")
 
 
 #: The first protocol revision with `outputSchema` and `structuredContent`.

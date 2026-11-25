@@ -26,6 +26,21 @@ def _table() -> dict:
     return R.result_schemas(TOOLS, _OPTIONAL_KEYS)
 
 
+def test_lifecycle_results_keep_their_declared_fields_and_optional_release():
+    """B175's opt-in release result must not erase the legacy compatibility pins."""
+    legacy = {
+        "ddflow_complete": {"id", "sha", "author_model", "note"},
+        "ddflow_phase_complete": {"id", "evidence", "tasks", "done", "abandoned"},
+    }
+    table = _table()
+    for tool, fields in legacy.items():
+        row = table[tool]
+        assert row["shape"] == "object", tool
+        properties = row["output_schema"]["properties"]
+        assert fields <= properties.keys(), tool
+        assert "release" in properties, tool
+
+
 def test_the_result_schemas_are_pinned():
     table = json.dumps(_table(), indent=1, sort_keys=False) + "\n"
     if os.environ.get("DDFLOW_UPDATE_GOLDEN"):

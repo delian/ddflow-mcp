@@ -509,20 +509,19 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
         yield f"WARNING: {up} stays open -- its sub-tasks are done, but: {first}"
 
 
-def complete_mcp_payload(data: dict[str, Any]) -> tuple[str, ...]:
-    """Keep all legacy keys, adding B175's release only when it was produced."""
-    keys = (
-        *COMPLETE_BODY[:10],
-        "wake",
-        *COMPLETE_BODY[10:],
-        "umbrellas_completed",
-        "umbrella_refused",
-        "refuted_passes",
-        "worktree_removed",
-        "kept_reason",
-        "chore",
-    )
-    return keys + (("release",) if "release" in data else ())
+# Declared MCP compatibility fields. B175's conditional `release` belongs to
+# `mcp._OPTIONAL_KEYS`; a callable declaration would erase this schema entirely.
+COMPLETE_MCP_PAYLOAD = (
+    *COMPLETE_BODY[:10],
+    "wake",
+    *COMPLETE_BODY[10:],
+    "umbrellas_completed",
+    "umbrella_refused",
+    "refuted_passes",
+    "worktree_removed",
+    "kept_reason",
+    "chore",
+)
 
 
 def complete_body(out, a) -> Any:
