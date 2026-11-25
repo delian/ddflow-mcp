@@ -50,13 +50,14 @@ def _settlement_marker(evidence: dict, key: str, total: str) -> bool:
 
 
 def settled_pass(run) -> bool:
-    """A triage-settled pass is no review round. Accept the legacy truthy scalar
-    ``passed_on_refutation`` and today's structured marker; false/null/empty values and
-    partial dictionaries never erase a real round. ``findings_fixed`` has no legacy form."""
+    """A triage-settled pass is no review round. Accept the historical boolean/integer-one
+    ``passed_on_refutation`` and today's structured marker; every other scalar/container and
+    partial dictionary counts its round. ``findings_fixed`` has no legacy scalar form."""
     evidence = run.evidence
     legacy = evidence.get("passed_on_refutation")
     return run.outcome == "passed" and (
-        (bool(legacy) and not isinstance(legacy, dict))
+        legacy is True
+        or (type(legacy) is int and legacy == 1)
         or _settlement_marker(evidence, "passed_on_refutation", "refuted")
         or _settlement_marker(evidence, "findings_fixed", "confirmed")
     )
