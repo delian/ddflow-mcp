@@ -156,6 +156,8 @@ def test_ba0b65a05cb_state_all_does_not_read_as_no_state_filter(repo):
     """The literal state=all filter does not return an open task."""
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T-open", "--title", "still open")
+    seeded = view_read(repo, "task")
+    assert seeded.exit == 0 and [row["id"] for row in seeded.data["rows"]] == ["T-open"]
 
     out = view_read(repo, "task", state="all", limit=R.LIST_MAX_LIMIT * 3)
 
