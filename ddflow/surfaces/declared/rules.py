@@ -271,7 +271,8 @@ COMMANDS: tuple[Command, ...] = (
         flag_exempt=PIN_FLAG_EXEMPT,
         render=_edited,
         description="Change fields of an existing rule; omitted fields stay. Recorded in the manifest "
-        "and, as a def.updated, in the log; new text is duplicate-checked.",
+        "and, as a def.updated, in the log; no add-time duplicate check runs because the id "
+        "already names the record. An explicit related ID is validated.",
         call=_rule_edit,
         payload=("id", "candidates", "related", "options", "dedupe_unavailable"),
         params=(

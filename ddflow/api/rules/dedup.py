@@ -61,6 +61,11 @@ def _cross_kind(
     return DD.check_add(repo, log, cfg, st, rec, answer)
 
 
+def _no_such_record(repo: Path, agent: str, target: str) -> bool:
+    """Whether no log record has ``target`` as its id."""
+    return not DD.kind_of(_load(repo, agent)[2], target)
+
+
 def _is_rule(repo: Path, rid: str) -> bool:
     try:
         RulesStorage(repo).get(rid)
