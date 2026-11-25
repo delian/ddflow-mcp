@@ -234,8 +234,20 @@ def test_the_socket_dir_is_short_per_lane_and_stable(monkeypatch):
         shutil.rmtree(short, ignore_errors=True)
 
 
-def test_a_deep_project_fails_closed_naming_the_length_not_a_broken_socket(tmp_path):
-    deep = tmp_path / ("d" * (120 - len(str(tmp_path)) - 1))
+def _deep(base: Path, at_least: int = 120) -> Path:
+    """``base`` with directories nested until its path is at least ``at_least`` bytes, whatever the base."""
+    path = base
+    while len(str(path).encode()) < at_least:
+        path = path / ("d" * 40)
+    return path
+
+
+@pytest.mark.parametrize("base_len", [10, 300])
+def test_a_deep_project_fails_closed_naming_the_length_not_a_broken_socket(tmp_path, base_len):
+    base = (
+        tmp_path if base_len < 100 else tmp_path / ("b" * max(1, base_len - len(str(tmp_path)) - 1))
+    )
+    deep = _deep(base)
     assert len(str(deep).encode()) >= 120
     with pytest.raises(TR.TmpError) as e:
         TR.socket_dir(deep, _cfg(), "lane-1")
