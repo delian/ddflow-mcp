@@ -194,14 +194,15 @@ def test_b38f45faabc_default_manual_stage_selects_only_the_slow_hook(repo):
         "        entry: ruff check .\n"
         "        language: system\n"
         "        stages: [pre-push]\n"
-        "      - id: compat-slow\n"
-        "        name: compat slow\n"
-        "        entry: pytest tests/compat -m slow\n"
+        "      - id: docs-slow\n"
+        "        name: documentation slow\n"
+        "        entry: pytest tests/test_docs.py -m slow\n"
         "        language: system\n"
     )
     command = CI.with_slow_tier(repo, Config.load(repo), CI.DEFAULT_COMMAND)
-    assert "pre-commit run compat-slow --hook-stage manual --all-files" in command
+    assert "pre-commit run docs-slow --hook-stage manual --all-files" in command
     assert "pre-commit run ordinary --hook-stage manual" not in command
+    assert "scenarios-slow" not in command and "mcp-conformance-slow" not in command
 
 
 def test_b38f45faabc_remote_check_uses_the_latest_completed_run_of_the_head():
