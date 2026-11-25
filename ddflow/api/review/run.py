@@ -237,9 +237,13 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     """One gate is capped, so an ordinary call must review gate by gate.
 
     Budget checks never belong in this routing probe: evaluating them as a person could hide
-    an agent's capped sibling behind an in-budget first gate. The approved forced path has
-    already chosen its deepest gate before this ordinary route is considered.
+    an     agent's capped sibling behind an in-budget first gate. The approved forced path has
+    already chosen its deepest gate before this ordinary route is considered. An explicit
+    warn policy permits the round, so it also permits the cheaper combined call.
     """
+
+    if cfg.review.on_exceed == "warn":
+        return False
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 

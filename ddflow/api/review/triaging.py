@@ -394,8 +394,8 @@ def _moved_paths(repo: Path, it, wt, recorded: dict) -> list[str] | None:
 
 def _filtered_moved(repo: Path, it, wt, ev: dict[str, Any], cfg) -> list[str] | None:
     """The paths that differ from what the round saw, minus ones it left out
-    (its recorded exclusions, falling back to current review globs/pins for old records,
-    and `triage_ignore_globs`); [] when none differ, None when
+    (its recorded exclusions, or current pins alone for old records, plus
+    `triage_ignore_globs`); [] when none differ, None when
     they cannot be read (an older round without `reviewed_paths`, or a tree gone): the
     caller reads None as "cannot compare" and [] as "compare, none relevant differ"."""
     seen = LB.value(ev, RP.REVIEWED_PATHS_FIELD)  # out of line: a stub's keys read as moved paths
@@ -404,17 +404,25 @@ def _filtered_moved(repo: Path, it, wt, ev: dict[str, Any], cfg) -> list[str] | 
         return moved
     ignore = cfg.review.triage_ignore_globs or []
     gone = {p for p in moved if not (wt / p).exists()} if wt is not None else set()
-    ignored = set(ev["excluded_paths"]) if "excluded_paths" in ev else None
-    excluded, pinned = (
+    recorded = LB.value(ev, "excluded_paths", repo)
+    if isinstance(recorded, list):
+        ignored = set(recorded)
+    elif "excluded_paths" in ev:
+        ignored = set()  # unreadable: never discard a moved path on unproven coverage
+    else:
+        ignored = None  # legacy record: only the pin fallback below applies
+    _, pinned = (
         REX.patterns(cfg, wt if wt is not None else repo, tags=it.tags)
         if ignored is None
         else ([], [])
     )
+    # Old records get only the pin fallback: a newly added review-exclude glob could
+    # otherwise hide code the old reviewer actually saw (unreadable blobs filter nothing).
     return [
         p
         for p in moved
         if not RP.ignorable(p, seen, ignore, cfg.review.doc_globs or [], gone)
-        and (p not in ignored if ignored is not None else not REX._hit(p, excluded, pinned))
+        and (p not in ignored if ignored is not None else not REX._hit(p, (), pinned))
     ]
 
 

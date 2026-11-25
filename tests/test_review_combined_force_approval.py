@@ -6,6 +6,7 @@ import json
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -44,13 +45,13 @@ def _commit_main_and_merge(repo: Path, tree: Path, path: str, message: str) -> N
     _git(tree, "merge", "-q", "--no-edit", "main")
 
 
-def _setup(repo: Path, tmp_path: Path, under: int = 1) -> Path:
+def _setup(repo: Path, tmp_path: Path, under: int = 1, on_exceed: str = "refuse") -> Path:
     seen = tmp_path / "reviewer-calls"
     reviewer = _fake_reviewer(tmp_path, seen)
     run_cli(repo, "init")
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
-        f"[review]\nmax_rounds = 1\ncombined_under_lines = {under}\n"
+        f'[review]\nmax_rounds = 1\ncombined_under_lines = {under}\non_exceed = "{on_exceed}"\n'
         f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
         'model = "gemini-2.5-pro"\nhedge = 1\ngates = ["critic", "rubber_duck"]\n'
     )
@@ -164,6 +165,46 @@ def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
     assert out.exit == 3
     assert _calls(seen) == calls_before + 1
     assert _item(repo).gates["critic"].evidence["rounds"] == 1
+
+
+def test_warn_mode_keeps_combining_past_cap(repo, tmp_path):
+    """An explicit warning policy never blocks the cheaper combined ordinary review."""
+    seen = _setup(repo, tmp_path, under=150, on_exceed="warn")
+    first = api.review(repo, gate=GATES, item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    _advance_x(repo, "new work under warn mode")
+
+    out = api.review(repo, gate=GATES, item="T1", branch="feat")
+
+    assert out.exit == 0, out.reason
+    assert _calls(seen) == 2
+    for gate in GATES.split(","):
+        assert set(_item(repo).gates[gate].evidence["combined_gates"]) == set(GATES.split(","))
+
+
+def test_blob_backed_exclusions_fail_closed_when_unreadable(repo, monkeypatch):
+    """Exclusion evidence is read as a blob, never as the stub's dictionary keys."""
+    from ddflow.config import Config
+    from ddflow.core import blobref as blobs
+    from ddflow.infra.blobstore import BlobStore
+
+    seen = ["default.toml"]
+    monkeypatch.setattr(api.triaging, "_moved_paths", lambda *_args: seen)
+    raw = blobs.body(seen)
+    ref = blobs.address(raw)
+    BlobStore(repo).put(ref, raw)
+    it = NS(tags=[])
+    cfg = Config.load(repo)
+    evidence = {"excluded_paths": {blobs.KEY: ref, "bytes": len(raw)}}
+    assert api.triaging._filtered_moved(repo, it, None, evidence, cfg) == []
+
+    missing = blobs.address(b'["missing.json"]')
+    unreadable = {"excluded_paths": {blobs.KEY: missing}}
+    assert api.triaging._filtered_moved(repo, it, None, unreadable, cfg) == seen
+
+    # A glob added after a legacy round must not redefine what that round reviewed.
+    monkeypatch.setattr(api.triaging.REX, "patterns", lambda *_a, **_k: (["default.toml"], []))
+    assert api.triaging._filtered_moved(repo, it, None, {}, cfg) == seen
 
 
 def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
