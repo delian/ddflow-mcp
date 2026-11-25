@@ -1,0 +1,96 @@
+"""HR-probes-mcp: the MCP-in-a-one-shot probe runs in a container whose network limit is enforced from
+OUTSIDE it: an `--internal` docker network (no route to anywhere), a host-side forwarder that carries
+bytes to ONE host and port, a non-root user, no added capability, ONE mount, no environment. The
+Hermes install and warm-up happen in an image build layer, so the run container never needs PyPI.
+Nothing here needs docker or the network: the builders return argv and text, the forwarder is run
+against loopback sockets."""
+
+from __future__ import annotations
+
+import socket
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "probes" / "hermes"))
+import isolated as ISO
+import mcp_probes as MCP
+
+URL = "http://172.18.0.1:18000/v1"
+
+
+def test_the_network_is_internal_so_the_limit_does_not_depend_on_the_container():
+    argv = ISO.network_argv("ddflow-probe-x")
+    assert argv[:3] == ["docker", "network", "create"] and "--internal" in argv
+
+
+def test_the_run_container_has_no_capability_no_root_no_env_and_one_mount(tmp_path):
+    argv = ISO.run_argv("c1", tmp_path, image="img:1", network="ddflow-probe-x")
+    joined = " ".join(argv)
+    assert "--cap-drop" in argv and argv[argv.index("--cap-drop") + 1] == "ALL"
+    assert "--cap-add" not in argv and "NET_ADMIN" not in joined and "--privileged" not in joined
+    user = argv[argv.index("--user") + 1]
+    assert user.split(":")[0] not in ("0", "root", "")
+    assert argv[argv.index("--network") + 1] == "ddflow-probe-x"
+    assert "-e" not in argv and "--env-file" not in argv
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
+    assert mounts == [f"{tmp_path}:/probe"] and "no-new-privileges" in joined
+
+
+def test_the_image_is_built_from_the_install_script_alone_and_runs_as_a_non_root_user():
+    text = ISO.dockerfile("caafe5389ae585ef77387a962aee05b1bcf17029")
+    assert text.count("COPY ") == 1 and "COPY install.sh" in text
+    assert "USER probe" in text and "ENV GEMINI" not in text and "KEY" not in text
+    assert "--commit caafe5389ae585ef77387a962aee05b1bcf17029" in text
+    assert "hermes chat --oneshot" in text  # the warm-up that needs PyPI is a build layer
+
+
+def test_the_forwarder_carries_bytes_to_its_one_target_and_nowhere_else():
+    echo = socket.socket()
+    echo.bind(("127.0.0.1", 0))
+    echo.listen(1)
+    seen = []
+
+    def serve():
+        c, _ = echo.accept()
+        seen.append(c.recv(100))
+        c.sendall(b"pong")
+        c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    fw = ISO.Forwarder("127.0.0.1", 0, "127.0.0.1", echo.getsockname()[1])
+    fw.start()
+    try:
+        c = socket.create_connection(("127.0.0.1", fw.port), timeout=5)
+        c.sendall(b"ping")
+        assert c.recv(100) == b"pong" and seen == [b"ping"]
+        c.close()
+        assert fw.target == ("127.0.0.1", echo.getsockname()[1])  # fixed at construction
+    finally:
+        fw.stop()
+        echo.close()
+
+
+def test_the_forwarder_refuses_a_target_that_is_not_a_host_and_port():
+    with pytest.raises(ValueError):
+        ISO.Forwarder("127.0.0.1", 0, "", 80)
+    with pytest.raises(ValueError):
+        ISO.Forwarder("127.0.0.1", 0, "h", 0)
+
+
+def test_the_batch_is_a_few_prompts_each_bounded_and_on_the_one_route():
+    ps = MCP.build(URL)
+    assert 0 < len(ps) <= 8
+    for p in ps:
+        assert 0 < p.timeout <= MCP.WALL_S, p.id
+        if "hermes chat" in p.cmd:
+            assert "--max-turns" in p.cmd and "--reasoning high" in p.cmd and URL in p.cmd, p.id
+        assert "gemini" not in p.cmd.lower() and "10.220" not in p.cmd, p.id
+
+
+def test_the_batch_asks_the_four_questions():
+    text = " ".join(p.id for p in MCP.build(URL))
+    for needle in ("default", "toolset", "gateway", "-z", "call"):
+        assert needle in text, needle
