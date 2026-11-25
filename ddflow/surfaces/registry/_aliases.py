@@ -162,14 +162,16 @@ def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) 
     """Indices consumed as option arguments, which cannot be command words."""
     positions = set()
     for index, token in enumerate(tokens):
+        if token == "--":
+            break
         parsed_option = parser._parse_optional(token)
         action = parsed_option[0] if parsed_option else None
         if action is None:
             continue
+        if parsed_option[2] is not None and action.nargs != argparse.REMAINDER:
+            continue
         if action.nargs is None or isinstance(action.nargs, int):
             count = 1 if action.nargs is None else action.nargs
-            if parsed_option[2] is not None:
-                count = 0
             positions.update(range(index + 1, min(len(tokens), index + 1 + count)))
             continue
         if action.nargs == argparse.REMAINDER:

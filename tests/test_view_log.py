@@ -138,6 +138,13 @@ def test_option_value_positions_include_explicit_integer_arities():
     assert _option_value_positions(variable, abbreviated) == {1, 3}
     attached = ["--files", "a", "--by=x", "history"]
     assert _option_value_positions(variable, attached) == {1}
+    attached_variable = ["--files=a", "history"]
+    assert _option_value_positions(variable, attached_variable) == set()
+    variable.add_argument("--optional", nargs="?")
+    attached_optional = ["--optional=x", "history"]
+    assert _option_value_positions(variable, attached_optional) == set()
+    doubled_dash = ["--one", "x", "--", "history"]
+    assert _option_value_positions(parser, doubled_dash) == {1}
 
 
 def test_variable_option_values_do_not_capture_a_command_word():
