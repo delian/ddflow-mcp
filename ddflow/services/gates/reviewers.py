@@ -146,9 +146,9 @@ def _reviewer_fams(
         fam = (
             (
                 _declared_family(rec.evidence)
-                or _configured_reviewer_family(m, cfg)
                 or family_name_of(m, cfg.agent.families)
                 or family_of(m, cfg).strip().lower()
+                or _configured_reviewer_family(m, cfg)
             )
             .strip()
             .lower()

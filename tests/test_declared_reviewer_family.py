@@ -72,12 +72,12 @@ def test_a_manual_record_is_still_judged_by_its_model_name(log, cfg, gd):
     assert ok and "google" in why, why
 
 
-def _config_with_named_reviewer(repo, name: str, family: str):
+def _config_with_named_reviewer(repo, name: str, family: str, served_model: str = ""):
     from ddflow.config import Config
 
     (repo / ".ddflow").mkdir()
     (repo / ".ddflow" / "reviewers.toml").write_text(
-        f'[[reviewer]]\nname = "{name}"\nmodel = "{name}"\n'
+        f'[[reviewer]]\nname = "{name}"\nmodel = "{served_model or name}"\n'
         f'family = "{family}"\ngates = ["critic"]\n'
     )
     return Config.load(repo)
@@ -101,6 +101,21 @@ def test_configured_name_in_author_family_is_not_independent(repo, log):
     _item(log)
     G.record(log, cfg, "T1", "critic", "passed", evidence={"model": name})
     ok, why = G.reviewer_independence(fold(log.read_all()), cfg, "T1", "claude-opus-5")
+    assert not ok and "same as the author" in why, why
+
+
+def test_recognized_model_id_wins_over_a_same_spelled_reviewer_alias(repo, log):
+    """A migrated reviewer alias must not relabel an actually identified model."""
+    cfg = _config_with_named_reviewer(repo, "gemini-3-pro", "deepseek", "deepseek-reasoner")
+    cfg.agent.families = {
+        **cfg.agent.families,
+        "gemini-3-pro": "google",
+        "gemini-3-flash": "google",
+    }
+    cfg.agent.reviewer_independence = "family"
+    _item(log)
+    G.record(log, cfg, "T1", "critic", "passed", evidence={"model": "gemini-3-pro"})
+    ok, why = G.reviewer_independence(fold(log.read_all()), cfg, "T1", "gemini-3-flash")
     assert not ok and "same as the author" in why, why
 
 
