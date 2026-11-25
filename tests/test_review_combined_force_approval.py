@@ -78,6 +78,8 @@ def test_combined_forced_round_spends_one_approval_for_all_gates(repo, tmp_path,
     seen = _setup(repo, tmp_path, under)
     first = api.review(repo, gate=GATES, item="T1", branch="feat")
     assert first.exit == 0, first.reason
+    for gate in GATES.split(","):
+        assert _item(repo).gates[gate].evidence["excluded_paths"] == []
     (repo / "x.py").write_text("x = 1\ny = 3\n")
     _git(repo, "add", "x.py")
     _git(repo, "commit", "-qm", "new work")
@@ -164,6 +166,31 @@ def test_mixed_round_counts_do_not_reuse_first_in_budget_gate(repo, tmp_path):
     assert seen.read_text().count("call") == calls_before + 1
 
 
+def test_unapproved_agent_force_cannot_combine_past_cap(repo, tmp_path):
+    """An in-budget first gate must never authorize its capped sibling without approval."""
+    seen = _setup(repo, tmp_path, under=150)
+    first = api.review(repo, gate="critic", item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    (repo / "x.py").write_text("x = 1\ny = 3\n")
+    _git(repo, "add", "x.py")
+    _git(repo, "commit", "-qm", "new work for the unapproved force")
+    calls_before = seen.read_text().count("call")
+
+    out = api.review(
+        repo,
+        gate=GATES,
+        item="T1",
+        branch="feat",
+        force=True,
+        reason="agent has no operator approval",
+        agent="bot",
+    )
+
+    assert out.exit == 3
+    assert seen.read_text().count("call") == calls_before + 1
+    assert _item(repo).gates["critic"].evidence["rounds"] == 1
+
+
 def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
     """Approval for a forced round never turns an explicit delta into a combined full round."""
     seen = _setup(repo, tmp_path)
@@ -211,6 +238,12 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
         f'[[reviewer]]\nname = "fake"\nkind = "command"\ncommand = "{reviewer}"\n'
         'model = "gemini-2.5-pro"\ngates = ["critic"]\n'
     )
+    if exclusion == "pin":
+        (repo / ".ddflow" / "pins.toml").write_text(
+            '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
+            'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
+            'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
+        )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "add own.py", "--globs", "own.py")
@@ -218,20 +251,15 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
     assert claimed.ok, claimed.reason
     it = _item(repo)
     tree = worktrees.load_path(repo, it.worktree)
-    if exclusion == "pin":
-        (tree / ".ddflow" / "pins.toml").write_text(
-            '[[pin]]\nname = "default"\nfiles = ["default.toml"]\n'
-            'check = ["sh", "-c", "grep -q \'^value = 1$\' default.toml"]\n'
-            'regen = ["sh", "-c", "printf \'value = 1\\n\' > default.toml"]\n'
-        )
     (tree / "default.toml").write_text("value = 0\n")
     (tree / "own.py").write_text("x = 1\n")
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "T1: item work and pin setup")
     first = api.review(repo, gate="critic", item="T1", called_from=tree)
     assert first.exit == 0, first.reason
-    reviewed = _item(repo).gates["critic"].evidence["reviewed_paths"]
-    assert "default.toml" in reviewed  # measured, but excluded from reviewer input
+    evidence = _item(repo).gates["critic"].evidence
+    assert "default.toml" in evidence["reviewed_paths"]  # measured, but excluded from input
+    assert "default.toml" in evidence.get("excluded_paths", []), sorted(evidence)
 
     _git(repo, "merge", "-q", "--no-edit", it.branch)
     if exclusion == "pin":
@@ -248,6 +276,19 @@ def test_excluded_only_merge_keeps_review_fresh(repo, tmp_path, monkeypatch, exc
 
     st = fold(EventLog(repo, "probe").read_all(), strict=False)
     assert api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic") == ""
+
+    if exclusion == "glob":
+        # Current config no longer excludes the old pin and newly excludes real source.
+        # The recorded round, not today's knobs, decides both comparisons.
+        (tree / ".ddflow" / "local").mkdir(exist_ok=True)
+        (tree / ".ddflow" / "local" / "config.toml").write_text(
+            '[review]\nexclude_globs = ["own.py"]\n'
+        )
+        (repo / "default.toml").write_text("value = 2\n")
+        _git(repo, "add", "default.toml")
+        _git(repo, "commit", "-qm", "regenerate excluded content after config drift")
+        _git(tree, "merge", "-q", "--no-edit", "main")
+        assert api.reviewed_other_tree(repo, Config.load(tree), st, "T1", "critic") == ""
 
     (repo / "own.py").write_text("x = 2\n")
     _git(repo, "add", "own.py")

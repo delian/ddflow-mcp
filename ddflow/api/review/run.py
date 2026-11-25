@@ -66,7 +66,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .scope import _cite_grant, _justification, _mark_partial_retry, _scope
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -227,18 +227,16 @@ def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
     return n
 
 
-def _any_out_of_rounds(cfg, it, gates: list[str], args: dict[str, Any]) -> bool:
-    """Would a full round of any of ``gates`` be refused? Then none is combined."""
-    if it is None:
+def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool:
+    """One gate is capped, so an ordinary call must review gate by gate.
+
+    Budget checks never belong in this routing probe: evaluating them as a person could hide
+    an agent's capped sibling behind an in-budget first gate. The approved forced path has
+    already chosen its deepest gate before this ordinary route is considered.
+    """
+    if it is None or cfg.review.max_rounds <= 0:
         return False
-    # Operator grants are item.gate scoped; a combined round spans several gates, so none is
-    # consulted here: without an explicit forced approval the gates run one by one and cite
-    # their own. An approved forced round bypasses this check and combines instead.
-    quiet = lambda _line: None  # noqa: E731 -- the gate's own run says it, if it comes to that
-    return any(
-        _budget(cfg, it.id, g, _rounds_used(it, g), args["force"], args["reason"], quiet)[0]
-        for g in gates
-    )
+    return any(_rounds_used(it, g) >= cfg.review.max_rounds for g in gates)
 
 
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
