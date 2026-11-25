@@ -495,3 +495,27 @@ def test_the_budget_keeps_a_test_that_reads_many_changed_files_over_one_that_rea
     assert sel is not None
     kept = {t.path for t in sel.tests}
     assert "tests/test_zz_reads_all.py" in kept, (kept, [c.path for c in sel.cut])
+
+
+def test_a_test_the_merge_changed_is_never_cut_whatever_else_reaches_the_budget(tmp_path):
+    """B81da5c7c12: the merge's own test file stays in under a budget the other picks fill."""
+    files = {f"tests/fixtures/set/f{i}.json": "{}\n" for i in range(3)}
+    tests = {
+        f"tests/test_a{i}.py": "def test_x():\n    open('fixtures/set/f0.json')\n" for i in range(4)
+    }
+    tests["tests/test_zz_own.py"] = "def test_x():\n    pass\n"
+    for rel, text in {**files, **tests}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    sel = T.select(
+        tmp_path,
+        "x",
+        changed=[*files, "tests/test_zz_own.py"],
+        listed=[*files, *tests],
+        idents={},
+        membership=[],
+        phrases={},
+        max_files=1,
+    )
+    assert sel is not None
+    assert "tests/test_zz_own.py" in {t.path for t in sel.tests}
