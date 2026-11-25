@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -114,7 +115,12 @@ def main(argv: list[str] | None = None) -> int:
         if made["ctr"]:
             sh("docker", "rm", "-f", name)
         if made["net"]:
-            sh("docker", "network", "rm", net)
+            for _ in range(
+                10
+            ):  # the container may still be stopping: the network is busy until it is gone
+                if sh("docker", "network", "rm", net).returncode == 0:
+                    break
+                time.sleep(3)
         if made["img"]:
             sh("docker", "rmi", "-f", tag)
         # the probe directory may hold files of the container user: remove them from inside a throwaway one

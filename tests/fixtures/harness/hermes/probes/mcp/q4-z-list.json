@@ -12,7 +12,7 @@
   "export PATH=/root/.local/bin:$PATH; cd /probe; export HERMES_HOME=/home/probe/hwarm; mkdir -p /probe/w; cd /probe/w; hermes -z 'List the exact names of every tool you can call, one per line, and nothing else.' > /probe/q4.out 2> /probe/q4.err; echo rc=$?; echo --out; cat /probe/q4.out; echo --err; head -c 800 /probe/q4.err"
  ],
  "rc": 0,
- "secs": 5.44,
+ "secs": 4.12,
  "stdout": "rc=0\n--out\nbrowser_exec\ndelegate_task\nexecute_code\nmemory\npatch\nread_file\nsearch_files\nskill_manage\nskill_view\nskills_list\nterminal\nvision_analyze\nweb_extract\nweb_search\nwrite_file\ntool_search\ntool_describe\ntool_call\nbrowser_vault\nmanage_connections\ncronjob_manage\nsession_search\nmcp__stub__echo\nprocess_manage\ntodo_list\ntext_to_speech\n--err\n",
  "stderr": "",
  "truncated": false
