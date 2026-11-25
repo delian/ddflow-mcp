@@ -273,6 +273,18 @@ def _claim_by_approval(repo: Path, item: str, refused: O.Outcome, approval: str,
     return _claim_once(repo, item, note=why.strip(), force=True, **kw)
 
 
+def _no_globs_warning(globs: list[str], item: str, agent: str) -> list[str]:
+    """The add-globs remedy for a successful claim that protects no files."""
+    if globs:
+        return []
+    return [
+        "The commit hook refuses files no glob covers; to cover yours: "
+        f"ddflow --agent {agent} update {item} "
+        "--add-globs <comma,separated or a JSON array -- the only notation a path "
+        "holding a comma survives>"
+    ]
+
+
 def _claim_once(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
@@ -387,6 +399,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         *hot_file_warnings(cfg, lz.globs),
         *stale_notes,
         *_claim_warnings(notes, checked),
+        *_no_globs_warning(lz.globs, item, log.agent_id),
     ]
     if warned:
         out.data["glob_warnings"] = warned
