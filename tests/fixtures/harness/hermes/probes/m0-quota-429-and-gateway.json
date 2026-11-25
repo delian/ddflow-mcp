@@ -1,0 +1,19 @@
+{
+ "probe": "m0-quota-429-and-gateway",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-model-20261124",
+  "bash",
+  "-lc",
+  "echo --ps; ps -eo pid,etime,args | grep -i hermes | grep -v grep | cut -c1-200; echo --agent-log-429; grep -h -E 'HTTP 429|Retrying API call|API call failed' /probe/hm1/logs/agent.log | cut -c1-420 | head -6; echo --gateway-starts; cat /probe/hm1/gateway-starts.log | head -5 | cut -c1-300; echo --hm1-out; cat /probe/hm1.out; echo --hm3-out; cat /probe/hm3.out"
+ ],
+ "rc": 0,
+ "secs": 0.25,
+ "stdout": "--ps\n   6825       07:29 bash -lc export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w1; cd /probe/w1; export HERMES_HOME=/probe/hm1; hermes chat --oneshot -Q --format stream-json --provider ge\n   6834       07:29 /root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 -I -I -c import sys, runpy; sys.path.insert(0, '/root/.hermes/hermes-agent'); sys.argv = ['-c', 'chat', '--oneshot'\n   8526       07:09 /root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 -m hermes_cli.main --profile default gateway run --quiet --idle-exit\n  10684       03:11 bash -lc export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w3; cd /probe/w3; export HERMES_HOME=/probe/hm3; hermes chat --oneshot -Q --format stream-json --provider ge\n  10694       03:11 /root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 -I -I -c import sys, runpy; sys.path.insert(0, '/root/.hermes/hermes-agent'); sys.argv = ['-c', 'chat', '--oneshot'\n  12382       02:55 /root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 -m hermes_cli.main --profile default gateway run --quiet --idle-exit\n--agent-log-429\n2026-11-24 18:56:31,203 ERROR agent.chat_completion_helpers: Streaming failed before delivery: Gemini HTTP 429 (too_many_requests): Rate limit exceeded for model gemini-3.5-flash-lite (limit: 500 requests per day on Free Tier). Please retry in 13h3m30s or upgrade your tier at https://ai.dev/rate-limit.  Your Google API key is on the free tier (a few hundred requests/day for Gemini Flash models). Hermes typically make\nagent.gemini_native_adapter.GeminiAPIError: Gemini HTTP 429 (too_many_requests): Rate limit exceeded for model gemini-3.5-flash-lite (limit: 500 requests per day on Free Tier). Please retry in 13h3m30s or upgrade your tier at https://ai.dev/rate-limit.\n2026-11-24 18:56:31,273 WARNING [local-56d809eb788dd722e6fff4d16697015c695cee891e3df670a7df5290c2041f0c] agent.conversation_loop: API call failed (attempt 1/3) error_type=GeminiAPIError thread=hermes-gateway_1:128566031267392 provider=gemini base_url=https://generativelanguage.googleapis.com/v1beta model=gemini-3.5-flash-lite summary=Gemini HTTP 429 (too_many_requests): Rate limit exceeded for model gemini-3.5-flash-\n2026-11-24 18:56:31,281 WARNING [local-56d809eb788dd722e6fff4d16697015c695cee891e3df670a7df5290c2041f0c] agent.conversation_loop: Retrying API call in 600.0s (attempt 1/3) thread=hermes-gateway_1:128566031267392 provider=gemini base_url=https://generativelanguage.googleapis.com/v1beta model=gemini-3.5-flash-lite policy=default error=Gemini HTTP 429 (too_many_requests): Rate limit exceeded for model gemini-3.5-flash-l\n--gateway-starts\n1795546576.709466\n--hm1-out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"gemini-3.5-flash-lite\", \"session_id\": \"\", \"timestamp\": 1795546569564}\n--hm3-out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"gemini-3.5-flash-lite\", \"session_id\": \"\", \"timestamp\": 1795546823641}\n",
+ "stderr": "",
+ "truncated": false
+}

@@ -32,9 +32,9 @@ def untrusted(reason: str, limit: int) -> str:
     if limit <= 0:
         return '"(not shown)"'
     flat = _CONTROL.sub(" ", reason).strip()
-    if len(flat) > limit:
-        flat = flat[: limit - 1] + "…"
-    return '"' + flat.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    kept, marker = EV.clip(flat, limit)
+    quoted = '"' + kept.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"{quoted} {marker}" if marker else quoted
 
 
 def render(

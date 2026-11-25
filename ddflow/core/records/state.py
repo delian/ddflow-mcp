@@ -76,6 +76,9 @@ class State:
     #: item id -> the fire that filed it: {"trigger", "key", "hop"}. How a trigger knows
     #: its own output (never a source) and how deep a remediation chain has gone.
     trigger_items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: watch id -> what its last reads left (`watch.observed`): {"value", "digest", "now", "failures",
+    #: "reason", "at"}. `value` is the last OK value (None before the first ok read).
+    watch_state: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The earliest event timestamp in the log ("" for an empty one): when ddflow first knew this
     #: project. The anchor of a built-in pass's first run (`core.firstrun`); the minimum, so every
     #: clone folds the same value whatever order its shards were read in.

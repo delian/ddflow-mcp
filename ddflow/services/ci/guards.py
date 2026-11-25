@@ -17,6 +17,7 @@ run carries the counts and `ddflow ci run --list-guards` prints all of it.
 
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,20 +79,23 @@ class Tier:
 
 
 def _seconds(data: dict, path: str) -> float | None:
-    """The file's newest measured total (``None`` when no run measured it)."""
+    """The file's cost: the median of its recorded runs (``None`` when no run measured it). Not the
+    newest run (a loaded host inflates one) and not the least (that would hide a persistent
+    slowdown): the median shrugs off a spike and still follows a real change."""
     row = (data.get("files") or {}).get(path)
     samples = row.get("s") if isinstance(row, dict) else None
-    return float(samples[-1]) if samples else None
+    return statistics.median(samples) if samples else None
 
 
 def _worst_test(data: dict, path: str) -> float | None:
-    """The slowest single test of ``path`` in its newest run (``None`` when none was measured)."""
+    """The slowest single test of ``path``, each by the median of its recorded runs (``None`` when
+    none was measured)."""
     prefix = path.removesuffix(".py").replace("/", ".") + "."
     worst: float | None = None
     for key, row in (data.get("tests") or {}).items():
         samples = row.get("s") if isinstance(row, dict) else None
         if key.startswith(prefix) and samples:
-            worst = max(worst or 0.0, float(samples[-1]))
+            worst = max(worst or 0.0, statistics.median(samples))
     return worst
 
 

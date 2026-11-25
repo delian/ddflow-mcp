@@ -47,16 +47,31 @@ class Exec(Protocol):
     ) -> ExecResult: ...
 
 
-class DockerExec:
-    """The adapter: ``docker exec`` into a running probe container, or ``docker`` itself."""
+def exec_argv(container: str, argv: Sequence[str], env_names: Sequence[str] = ()) -> list[str]:
+    """``docker exec`` for ``argv`` in ``container``. A secret reaches the process ONLY as an
+    environment variable NAME (``-e NAME``): docker reads the value from the caller's environment,
+    so no value is ever in an argv, a log or a fixture."""
+    for n in env_names:
+        if (
+            not n.isidentifier()
+        ):  # NAME=VALUE (or anything but a bare name) would put a value in an argv
+            raise Refused("an env_names entry is not a bare environment variable name (not shown)")
+    flags = [x for n in env_names for x in ("-e", n)]
+    return ["docker", "exec", "-i", *flags, container, *argv]
 
-    def __init__(self, container: str = "") -> None:
+
+class DockerExec:
+    """The adapter: ``docker exec`` into a running probe container, or ``docker`` itself.
+    ``env_names`` are the variable NAMES passed through to every exec (never values)."""
+
+    def __init__(self, container: str = "", env_names: Sequence[str] = ()) -> None:
         self.container = container
+        self.env_names = tuple(env_names)
 
     def run(self, argv: Sequence[str], *, timeout: float, stdin: str | None = None) -> ExecResult:
         full = list(argv)
         if self.container and full[:1] != ["docker"]:
-            full = ["docker", "exec", "-i", self.container, *full]
+            full = exec_argv(self.container, full, self.env_names)
         t0 = time.monotonic()
         try:
             p = subprocess.run(  # the adapter's one external call
@@ -70,6 +85,46 @@ class DockerExec:
                 else (exc.stdout or "")
             )
             return ExecResult(full, 124, out, f"timeout after {timeout}s", time.monotonic() - t0)
+
+
+RATE_LIMITED = (
+    "HTTP 429",
+    "HTTP/1.1 429",
+    "429 Too Many Requests",
+    "RESOURCE_EXHAUSTED",
+)  # wire words, not bare prose
+#: A false positive only stops the batch early (safe, and the operator is told); a false negative would
+#: spend quota on every remaining prompt, so the match errs towards stopping, and run_model_probes also
+#: reads Hermes's own log, the authoritative signal.
+
+
+def rate_limited(res: ExecResult) -> bool:
+    """Did a run fail because the provider said 'slow down'? Only a failed run counts, and only the
+    provider's own wording does (a bare "429" can be a model answer or a duration in milliseconds)."""
+    text = f"{res.stdout}\n{res.stderr}"
+    return res.rc != 0 and any(m.lower() in text.lower() for m in RATE_LIMITED)
+
+
+def backoff_run(
+    ex: Exec,
+    argv: Sequence[str],
+    *,
+    timeout: float,
+    budget_s: float = 1800.0,
+    first_wait_s: float = 20.0,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> ExecResult:
+    """Run ``argv``; on a rate-limit answer wait (doubling, capped at 300 s) and retry until the
+    BUDGET is spent, then return the last result as it is. Another failure is never retried, and
+    no other key or provider is ever tried."""
+    t0, wait = clock(), first_wait_s
+    while True:
+        res = ex.run(argv, timeout=timeout)
+        if not rate_limited(res) or clock() - t0 + wait > budget_s:
+            return res
+        sleep(wait)
+        wait = min(wait * 2, 300.0)
 
 
 class FakeExec:

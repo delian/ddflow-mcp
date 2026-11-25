@@ -78,6 +78,7 @@ _SUBMODULE_OF = {
     "_quotes_balanced": "_timeout",
     "_ci_command_with_timeout": "_timeout",
     "_with_run_timeout": "_timeout",
+    "_with_full": "_timeout",
     # tree
     "item_tree": "_tree",
     "_at_merged_tree": "_tree",

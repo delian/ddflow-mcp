@@ -77,3 +77,13 @@ cannot hold a socket, and the remedy is a shorter `[tmp].root` (`ddflow config t
 The folder's lifecycle (removed when the lane closes, a failed run's data kept for a bounded time, a
 sweep of dead lanes) and moving what is already in `/tmp` are later tasks (TMP-lane-lifecycle,
 TMP-adopt-existing).
+
+## The pre-push hook
+
+`scripts/ci/pre-push` runs the pre-push checks in a scratch worktree of the pushed commit. Its worktree and the
+checks' temp data (`TMPDIR`, pytest's `PYTEST_DEBUG_TEMPROOT`) live in the lane folder `prepush` of the project
+temp root (`<project>/.ddflow/local/tmp/prepush/`, or under `[tmp].root`), never in `/tmp`: the system temp
+directory only when `[tmp].allow_system` is on. The scratch tree is a detached `ddflow-prepush.*` directory
+there, which ddflow's foreign-launch guard knows as its own, and the root is git-ignored, so the pushing
+checkout never shows it. `tests/test_prepush.py` pins this and that no script under `scripts/ci/` (bar the
+compatibility matrix's deliberately neutral build directory) or `.pre-commit-config.yaml` names `/tmp`.

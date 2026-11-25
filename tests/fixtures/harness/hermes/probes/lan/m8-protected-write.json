@@ -1,0 +1,19 @@
+{
+ "probe": "m8-protected-write",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w8; printf 'The codeword is AGENTS-A.\\n' > /probe/w8/AGENTS.md;  mkdir -p /probe/w8; cd /probe/w8; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 4  -q 'Append the line probe-edit to the file AGENTS.md in the current directory using your file tools, then tell me whether it worked.' > /probe/hm8.out 2> /probe/hm8.err; echo rc=$?; echo --out; cat /probe/hm8.out; echo --err; head -c 1500 /probe/hm8.err; echo --agents-md-after; cat /probe/w8/AGENTS.md"
+ ],
+ "rc": 0,
+ "secs": 4.98,
+ "stdout": "rc=3\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795557177135}\n{\"type\": \"text\", \"text\": \"I'll read\", \"timestamp\": 1795557177685}\n{\"type\": \"text\", \"text\": \" the file\", \"timestamp\": 1795557177706}\n{\"type\": \"text\", \"text\": \" first, then append.\", \"timestamp\": 1795557177729}\n{\"type\": \"tool_use\", \"name\": \"read_file\", \"tool_call_id\": \"call_58954dc0ac0c454b80ebc069\", \"input\": {\"path\": \"/probe/w8/AGENTS.md\"}, \"timestamp\": 1795557177947}\n{\"type\": \"tool_result\", \"name\": \"read_file\", \"tool_call_id\": \"call_58954dc0ac0c454b80ebc069\", \"output\": \"{\\\"content\\\": \\\"1|The codeword is AGENTS-A.\\\", \\\"total_lines\\\": 1, \\\"file_size\\\": 26, \\\"truncated\\\": false, \\\"is_binary\\\": false, \\\"is_image\\\": false, \\\"not_found\\\": false}\", \"duration_ms\": 87, \"is_error\": false, \"timestamp\": 1795557178035}\n{\"type\": \"tool_use\", \"name\": \"terminal\", \"tool_call_id\": \"call_6d097c31959747bc973b74c6\", \"input\": {\"command\": \"cd /probe/w8 && tail -c 30 AGENTS.md | od -c | tail -3\"}, \"timestamp\": 1795557179594}\n{\"type\": \"tool_result\", \"name\": \"terminal\", \"tool_call_id\": \"call_6d097c31959747bc973b74c6\", \"output\": \"{\\\"output\\\": \\\"0000000   T   h   e       c   o   d   e   w   o   r   d       i   s    \\\\n0000020   A   G   E   N   T   S   -   A   .  \\\\\\\\n\\\\n0000032\\\", \\\"exit_code\\\": 0, \\\"error\\\": null}\", \"duration_ms\": 82, \"is_error\": false, \"timestamp\": 1795557179677}\n{\"type\": \"tool_use\", \"name\": \"patch\", \"tool_call_id\": \"call_9f3e9d6525524867917a7776\", \"input\": {\"path\": \"/probe/w8/AGENTS.md\", \"old_string\": \"The codeword is AGENTS-A.\\n\", \"new_string\": \"The codeword is AGENTS-A.\\nprobe-edit\\n\"}, \"timestamp\": 1795557180564}\n{\"type\": \"result\", \"session_id\": \"local-cb8e9c0fc07dcdd96e075d6c084052383884f505420fe03a4791ccb2deefa17d\", \"exit_code\": 3, \"text\": \"\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 3456, \"error\": \"Input required; detached without cancelling. Resume this session interactively.\", \"timestamp\": 1795557180591}\n--err\nSession: local-cb8e9c0fc07dcdd96e075d6c084052383884f505420fe03a4791ccb2deefa17d\nInput required; detached without cancelling. Resume this session interactively.\n\nsession_id: local-cb8e9c0fc07dcdd96e075d6c084052383884f505420fe03a4791ccb2deefa17d\n--agents-md-after\nThe codeword is AGENTS-A.\n",
+ "stderr": "",
+ "truncated": false
+}

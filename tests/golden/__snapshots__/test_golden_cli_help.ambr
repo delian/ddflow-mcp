@@ -1077,6 +1077,28 @@
   
   '''
 # ---
+# name: test_help[ddflow deps]
+  '''
+  usage: ddflow deps [-h] [--item ITEM] [--phase PHASE] [--state STATE] [--tag TAG] [--depth DEPTH] [--up] [--down] [--critical] [--mermaid] [--no-bugs] [--wave WAVE] [--max-rows MAX_ROWS]
+  
+  options:
+    -h, --help           show this help message and exit
+    --item ITEM          the item whose dependency tree to show (a bug shows its fix task's)
+    --phase PHASE        the tasks of this phase, a bug under its fix task
+    --state STATE        only rows in this state: open, ready, blocked, running, review, done (comma
+                         list)
+    --tag TAG            only items with this tag
+    --depth DEPTH        levels of needs to walk (default [tree].depth)
+    --up                 what the item waits for (default), transitively
+    --down               what waits for the item (reverse needs); with --up both
+    --critical           the longest chain of open work (below --item, else in the whole queue)
+    --mermaid            a Mermaid graph instead of the text tree
+    --no-bugs            leave the bugs out
+    --wave WAVE          only wave N (the wave:N tag)
+    --max-rows MAX_ROWS  most rows (default [tree].max_rows, else [output].max_rows)
+  
+  '''
+# ---
 # name: test_help[ddflow digest]
   '''
   usage: ddflow digest [-h] [--ask ASK]
@@ -1310,7 +1332,7 @@
 # ---
 # name: test_help[ddflow gate run]
   '''
-  usage: ddflow gate run [-h] [--reason REASON] [--force] [--timeout TIMEOUT] [--rerun-failed] id gate
+  usage: ddflow gate run [-h] [--reason REASON] [--force] [--timeout TIMEOUT] [--full] [--rerun-failed] id gate
   
   positional arguments:
     id
@@ -1323,6 +1345,8 @@
                        the event)
     --timeout TIMEOUT  seconds THIS run may take instead of the gate's own timeout (and, for ci,
                        [ci].timeout_s); at most [gates].max_run_timeout_s
+    --full             ci gate only: run the whole suite (`ddflow ci run --full`) and record the
+                       outcome as this gate's
     --rerun-failed     when the gate fails, run ONLY the failed tests once more and record both
                        outcomes (the gate stays failed; a test that passes alone goes to the flake
                        log)
@@ -4199,6 +4223,28 @@
   
   '''
 # ---
+# name: test_help[ddflow tree]
+  '''
+  usage: ddflow tree [-h] [--item ITEM] [--phase PHASE] [--state STATE] [--tag TAG] [--depth DEPTH] [--up] [--down] [--critical] [--mermaid] [--no-bugs] [--wave WAVE] [--max-rows MAX_ROWS]
+  
+  options:
+    -h, --help           show this help message and exit
+    --item ITEM          the item whose dependency tree to show (a bug shows its fix task's)
+    --phase PHASE        the tasks of this phase, a bug under its fix task
+    --state STATE        only rows in this state: open, ready, blocked, running, review, done (comma
+                         list)
+    --tag TAG            only items with this tag
+    --depth DEPTH        levels of needs to walk (default [tree].depth)
+    --up                 what the item waits for (default), transitively
+    --down               what waits for the item (reverse needs); with --up both
+    --critical           the longest chain of open work (below --item, else in the whole queue)
+    --mermaid            a Mermaid graph instead of the text tree
+    --no-bugs            leave the bugs out
+    --wave WAVE          only wave N (the wave:N tag)
+    --max-rows MAX_ROWS  most rows (default [tree].max_rows, else [output].max_rows)
+  
+  '''
+# ---
 # name: test_help[ddflow unblock]
   '''
   usage: ddflow unblock [-h] [--note NOTE] id
@@ -4613,13 +4659,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4780,6 +4826,9 @@
                           globs cross
       sync                merge the item's recorded base into its branch when that is safe; --check
                           only measures
+      tree                the dependency tree of phases, tasks and bugs: --item ID --up|--down,
+                          --critical, --phase P; text, --json or --mermaid
+      deps                alias of `ddflow tree`: the dependency tree of phases, tasks and bugs
       verify-filed        check what a report says was filed: ids or a manifest (kind, phase, needs,
                           tags) against the state; OK, MISSING or WRONG each
       watch               wait for a job, a file line, a process or a gate, renewing your leases;
@@ -4866,6 +4915,7 @@
     'ddflow decision search',
     'ddflow decision show',
     'ddflow decision supersede',
+    'ddflow deps',
     'ddflow digest',
     'ddflow dispatch',
     'ddflow docs',
@@ -5064,6 +5114,7 @@
     'ddflow tokens redeem',
     'ddflow tokens revoke',
     'ddflow tokens rotate',
+    'ddflow tree',
     'ddflow unblock',
     'ddflow update',
     'ddflow upgrade',

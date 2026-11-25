@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.allowed_commands"
+new = "[]"
+why = "Program names a command watch may run; empty: none. Operator-only. (P-schedule.watch.)"
+impact = "additive"

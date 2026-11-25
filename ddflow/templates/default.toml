@@ -1131,6 +1131,10 @@ tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
 
+[tree]
+depth = 3
+max_rows = 0
+
 [triggers]
 max_fires_per_hour = 10
 
@@ -1174,6 +1178,15 @@ command_timeout_s = 30.0
 steer = ""
 max_payload_chars = 2000
 subscriptions = {}
+
+[watch]
+allowed_hosts = []
+allowed_commands = []
+timeout_s = 10
+max_bytes = 200000
+max_value_chars = 512
+max_per_tick = 10
+min_interval_s = 3600
 
 [waves]
 auto_stamp = true

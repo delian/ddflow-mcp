@@ -926,6 +926,12 @@ the base lacks needs no run and stays a new failure, and one id measured passing
 the gate `failed`. The standing `complete_unavailable` rule does not answer such a gate, since
 its tests did fail: re-run it, or have a person decide.
 
+**A failed gate stays blocking, and the refusal names the route** (Bc2afdc0431, operator
+2026-11-24): `complete_unavailable` is not widened to a failed `unit_tests` or `ci`. A merged item
+has no worktree to re-run in, so its refusal says to get a passing whole-suite run of it first
+(`ddflow ci run --ref <item> --full` on a clean tree, or the canary worker) and then
+`ddflow gate run <item> unit_tests`, which settles through that covering run.
+
 **A test the base also fails, but with different failure text, is a new failure**, not
 baseline-red: the comparison uses the failure text, not just the test id, so a branch that adds
 a new offender to a test already red on the base `fails` the gate (`baseline.different`, named

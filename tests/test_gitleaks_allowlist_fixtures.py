@@ -12,33 +12,19 @@ The values are built from pieces so the repository's own scan does not read them
 
 from __future__ import annotations
 
-import glob
-import os
-import pwd
 import re
-import shutil
 import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
+from _gitleaks import find as _gitleaks
+from _gitleaks import skip_reason
 
 ROOT = Path(__file__).resolve().parents[1]
 _FILLER = "sk-" + "abcdef" + "0123456789" + "abcdef" + "0123456789"  # sequential: not real
 _OTHER_KEY = "sk-" + "Zq8Lw3Rt7Yp2Vn5Xc9Bm4Hd6Jf1Ka0Ge"  # a realistic, non-sequential key
 _CFG = tomllib.loads((ROOT / ".gitleaks.toml").read_text("utf-8"))
-
-
-def _gitleaks() -> str | None:
-    found = shutil.which("gitleaks")
-    if found:
-        return found
-    # the suite points $HOME at a scratch dir, so the pre-commit cache is read from the
-    # account's real home too
-    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    cache = Path(os.environ.get("PRE_COMMIT_HOME", real_home / ".cache" / "pre-commit"))
-    hits = sorted(glob.glob(str(cache / "*" / "golangenv-*" / "bin" / "gitleaks")))
-    return hits[0] if hits else None
 
 
 def test_the_filler_value_is_allowlisted_by_name():
@@ -85,7 +71,7 @@ def _scan(tmp_path: Path, text: str) -> int:
     return run.returncode
 
 
-needs_gitleaks = pytest.mark.skipif(_gitleaks() is None, reason="gitleaks is not installed")
+needs_gitleaks = pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())
 
 
 @needs_gitleaks

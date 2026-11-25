@@ -1,0 +1,1 @@
+{"ids":["tests/test_hermes_probes.py::test_the_container_command_mounts_only_the_probe_directory","tests/test_pty_supervisor.py::test_the_log_stays_inside_its_caps_under_a_flood","tests/test_uc_surf_setup_ops_transcript.py::test_the_setup_and_operations_cli_transcript_is_unchanged"],"sha":"6d6fe4be6c2ea3c10257e19cd4f19482e6ae70b9"}

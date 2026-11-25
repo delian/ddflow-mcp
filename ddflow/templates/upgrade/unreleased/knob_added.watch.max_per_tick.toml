@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.max_per_tick"
+new = "10"
+why = "How many due watches one schedule tick may read. (P-schedule.watch.)"
+impact = "additive"

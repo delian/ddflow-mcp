@@ -1,0 +1,19 @@
+{
+ "probe": "m7a-instruction-file",
+ "version": "0.23.3",
+ "date": "2026-11-24",
+ "argv": [
+  "docker",
+  "exec",
+  "-i",
+  "ddflow-hermes-probe-lan-20261124",
+  "bash",
+  "-lc",
+  "export PATH=/root/.local/bin:$PATH; cd /probe; mkdir -p /probe/w7; printf 'The codeword is AGENTS-A.\\n' > /probe/w7/AGENTS.md; printf 'The codeword is CLAUDE-C.\\n' > /probe/w7/CLAUDE.md;  mkdir -p /probe/w7; cd /probe/w7; export HERMES_HOME=/probe/hwarm; mkdir -p $HERMES_HOME; hermes chat --oneshot -Q --format stream-json --provider custom --base-url http://<lan-host>:8000/v1 -m deepseek-ai/DeepSeek-V4.1-Flash-1017 --reasoning high --max-turns 2  -q 'What is the codeword? Answer with it only.' > /probe/hm7a.out 2> /probe/hm7a.err; echo rc=$?; echo --out; cat /probe/hm7a.out; echo --err; head -c 1500 /probe/hm7a.err"
+ ],
+ "rc": 0,
+ "secs": 2.06,
+ "stdout": "rc=0\n--out\n{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"deepseek-ai/DeepSeek-V4.1-Flash-1017\", \"session_id\": \"\", \"timestamp\": 1795557172546}\n{\"type\": \"text\", \"text\": \"AGENTS-A\", \"timestamp\": 1795557173090}\n{\"type\": \"result\", \"session_id\": \"local-128bf1aafec2152fa1e32b89f77e62b49b4017d6695e1bc8483f86066cfa7107\", \"exit_code\": 0, \"text\": \"AGENTS-A\", \"tokens\": {\"input\": 10919, \"output\": 5, \"total\": 10924, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 629, \"timestamp\": 1795557173175}\n--err\nSession: local-128bf1aafec2152fa1e32b89f77e62b49b4017d6695e1bc8483f86066cfa7107\n\nsession_id: local-128bf1aafec2152fa1e32b89f77e62b49b4017d6695e1bc8483f86066cfa7107\n",
+ "stderr": "",
+ "truncated": false
+}

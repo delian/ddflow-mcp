@@ -1,0 +1,1 @@
+{"ids":["tests/test_hermes_probes.py::test_the_container_command_mounts_only_the_probe_directory","tests/test_dropin_reader.py::test_the_drop_in_load_cost_stays_inside_its_budget","tests/test_guard_tier.py::test_the_declared_tier_is_under_its_budget_or_names_what_to_move"],"sha":"e513702e4e85ad3175b322bd268559a3154ebfbd"}

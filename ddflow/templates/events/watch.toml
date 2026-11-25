@@ -1,0 +1,9 @@
+# Event kinds owned by watch. One [[kind]] per kind.
+
+[[kind]]
+name = "watch.observed"
+doc = "A watch read its source: the value it saw (ok) or why it could not read it (unavailable). A change from the last ok value also filed a proposal item."
+fields = { "digest" = ["str"], "now" = ["float"], "outcome" = ["str"], "reason" = ["str"], "source" = ["str"], "value" = ["str"], "via" = ["str"], "watch" = ["str"] }
+text = ["reason", "value"]
+lookup = { "digest" = "a content digest compared with the last one", "now" = "the epoch second of the read (the Clock port)", "outcome" = "ok or unavailable", "source" = "the source kind and its target, for the report", "via" = "the call site", "watch" = "a watch id" }
+exempt = "a machine record of a read: ids, a digest, a value cut to a bound and a reason line built by ddflow"
