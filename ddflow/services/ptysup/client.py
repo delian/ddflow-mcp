@@ -7,6 +7,7 @@ not answer is `unreachable`, which the caller reads against the state file (`spe
 
 from __future__ import annotations
 
+import errno
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,10 @@ from ...adapters.pty import Terminal
 from . import wire as W
 from . import wiring
 
+_PEER_GONE = (
+    errno.EPIPE,
+    errno.ECONNRESET,
+)  #: what a peer that exited leaves; a timeout is not one
 _CHUNK = 65_536  #: bytes of one socket or terminal read
 _TICK_S = 0.25  #: how often an attach looks for a terminal resize while the terminal and the socket are quiet
 _MAX_PACKET = 1_048_576  #: the largest packet a client accepts from a supervisor: a client is not a place to hold more
@@ -191,7 +196,7 @@ def _session(
                 break
         return got
     except OSError as exc:
-        if gone_ok and got.ok:
+        if gone_ok and got.ok and exc.errno in _PEER_GONE:
             return got
         return Reply(False, f"{exc.strerror or exc}", unreachable=True)
     finally:
