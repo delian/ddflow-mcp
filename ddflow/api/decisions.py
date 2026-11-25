@@ -155,6 +155,8 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             return O.failed(
                 "decision.recorded", "a decision cannot replace itself", id=did, by=target
             )
+        if target not in st.decisions:
+            return O.failed("decision.recorded", f"no such decision {target!r}", id=did, by=target)
         if _creates_supersession_cycle(st, target, did):
             return O.failed(
                 "decision.recorded",

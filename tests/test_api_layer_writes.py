@@ -160,6 +160,20 @@ def test_b5e511ff249_decision_add_refuses_to_supersede_itself(repo):
     assert api.decision_show(repo, "D-self").exit == FAIL
 
 
+def test_b5e511ff249_decision_add_refuses_a_nonexistent_target(repo):
+    """B5e511ff249: forward references can become a cycle on the next add."""
+
+    run_cli(repo, "init")
+
+    refused = api.decision_add(
+        repo, api.decisions.Draft(id="D-new", title="new", decision="x", supersedes="D-missing")
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "no such decision 'D-missing'" in refused.reason
+    assert api.decision_show(repo, "D-new").exit == FAIL
+
+
 def test_b5e511ff249_decision_add_refuses_a_supersession_cycle(repo):
     """B5e511ff249: re-recording an id must not close a replacement cycle."""
 
