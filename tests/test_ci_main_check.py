@@ -135,12 +135,19 @@ def test_b38f45faabc_full_default_command_runs_the_manual_slow_tier_once(repo):
         "        entry: pytest tests/compat -m slow\n"
         "        language: system\n"
         "        stages: [manual]\n"
+        "      - id: scenarios-slow\n"
+        "        name: scenarios slow\n"
+        "        entry: pytest tests/test_scenarios.py -m slow\n"
+        "        language: system\n"
+        "        stages: [manual]\n"
     )
     cfg = Config.load(repo)
     cfg.ci.on_merge = "full"
     command, _ = CI.main_command(repo, cfg)
-    assert command.count("--hook-stage manual --all-files") == 1
+    assert command.count("--hook-stage manual --all-files") == 2
     assert "pre-commit run compat-slow --hook-stage manual --all-files" in command
+    assert "pre-commit run scenarios-slow --hook-stage manual --all-files" in command
+    assert "compat-slow scenarios-slow" not in command
     assert "pre-commit run tests --hook-stage manual" not in command
     cfg.ci.on_merge = "fast"
     fast, _ = CI.main_command(repo, cfg)
@@ -151,8 +158,10 @@ def test_b38f45faabc_project_config_composes_the_manual_slow_tier():
     root = Path(__file__).resolve().parents[1]
     cfg = Config.load(root)
     command = CI.with_slow_tier(root, cfg, CI.DEFAULT_COMMAND)
-    assert command.count("--hook-stage manual --all-files") == 1
-    assert "pre-commit run compat-slow scenarios-slow mcp-conformance-slow" in command
+    assert command.count("--hook-stage manual --all-files") == 3
+    assert command.count("pre-commit run ") == 4
+    for hook in ("compat-slow", "scenarios-slow", "mcp-conformance-slow"):
+        assert f"pre-commit run {hook} --hook-stage manual --all-files" in command
     assert command.startswith(f"{CI.DEFAULT_COMMAND} && ")
 
 

@@ -142,5 +142,5 @@ def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
         or not slow
     ):
         return command
-    hooks = " ".join(slow)
-    return f"{command} && pre-commit run {hooks} --hook-stage manual --all-files"
+    runs = " && ".join(f"pre-commit run {hook} --hook-stage manual --all-files" for hook in slow)
+    return f"{command} && {runs}"
