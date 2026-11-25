@@ -8,15 +8,18 @@ import pytest
 
 from ddflow.services import help as H
 from ddflow.surfaces.mcp import Server
+from ddflow.surfaces.mcp import _server as server_module
 from ddflow.surfaces.tools import profiles as P
 
 _DEFAULT_PROFILE_COUNT = re.compile(r"default `lean` profile lists (\d+) tools")
 
 
-def _default_listing(repo):
-    return Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"][
-        "tools"
-    ]
+def _default_listing(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
+    monkeypatch.setattr(server_module, "resolve_tier", lambda _repo: P.DEFAULT_PROFILE)
+    server = Server(repo)
+    assert server.tier == P.DEFAULT_PROFILE
+    return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
 
 
 def _assert_help_count_matches(listing):
@@ -29,13 +32,18 @@ def _assert_help_count_matches(listing):
 
 def test_ba13658e33f_help_count_matches_default_tools_list(repo, monkeypatch):
     """The narrative count must change with the default profile, not drift from it."""
-    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
-    _assert_help_count_matches(_default_listing(repo))
+    _assert_help_count_matches(_default_listing(repo, monkeypatch))
 
 
-def test_ba13658e33f_count_check_detects_a_changed_default_listing(repo, monkeypatch):
-    """A stubbed profile-size change proves the check never assumes today's count."""
-    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
-    monkeypatch.setattr(P, "family_entries", lambda _profile, _rare: ())
+def test_ba13658e33f_count_check_tracks_stubbed_help_and_listing_counts(monkeypatch):
+    """Matching non-current counts pass; a one-tool mismatch is still caught."""
+    stub_count = 7
+    listing = [{"name": f"stub-{n}"} for n in range(stub_count)]
+    monkeypatch.setattr(
+        H,
+        "render_topic",
+        lambda _topic: f"default `lean` profile lists {stub_count} tools",
+    )
+    _assert_help_count_matches(listing)
     with pytest.raises(AssertionError, match=r"help claims \d+ tools, tools/list has \d+"):
-        _assert_help_count_matches(_default_listing(repo))
+        _assert_help_count_matches(listing[:-1])
