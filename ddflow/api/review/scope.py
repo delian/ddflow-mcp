@@ -233,6 +233,15 @@ def _is_fix_round(cfg, it, a) -> bool:
     )
 
 
+def _delta_preflight(repo, cfg, st, it, a, delta: bool, kind: str) -> tuple[str, str, str, bool]:
+    """A delta's diff and whether it is unchanged, before any budget side effect; full rounds
+    keep their established budget-first ordering and return empty values here."""
+    if kind != "delta":
+        return "", "", "", False
+    diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
+    return diff, how, why, _flagged_unchanged_delta(a, why)
+
+
 def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     """(kind, rounds done, forced reason, diff, how, why refused): what this call reviews
     and whether the round budget lets it. `locals_` is review()'s own arguments."""
@@ -250,13 +259,9 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     kind = _kind(repo, cfg, it, item, gate, a["chunks"], delta, a["commit"], a["base"])
     a["partial_retry"] = _is_partial_retry(it, a, kind)
     done = _full_rounds(it, gate) if item else 0
-    forced, diff, how, why = "", "", "", ""
-    unchanged = False
-    if kind == "delta":
-        # A no-op delta reaches no reviewer and spends neither a round nor its budget grant.
-        # Determine that before _budget_on_grants consumes a single-use review.force approval.
-        diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
-        unchanged = _flagged_unchanged_delta(a, why)
+    forced = ""
+    # A no-op delta reaches no reviewer and spends neither a round nor its budget grant.
+    diff, how, why, unchanged = _delta_preflight(repo, cfg, st, it, a, delta, kind)
     if (
         kind in ("full", "delta")
         and item
