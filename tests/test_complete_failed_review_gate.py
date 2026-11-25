@@ -435,6 +435,36 @@ def test_unchanged_delta_clearance_requires_readable_full_findings(shape):
     assert not _cleared_by_unchanged_delta(evidence, "finding-digest")
 
 
+@pytest.mark.parametrize("shape", ["malformed", "null"])
+def test_an_unreadable_later_round_revokes_delta_clearance(shape):
+    """An unreadable later full round cannot silently preserve an earlier delta's clearance."""
+    from types import SimpleNamespace
+
+    from ddflow.services.gates.failed_review import _cleared_after_delta
+
+    malformed = [{"digest": "finding-digest"}, {"title": "no digest"}]
+    runs = [
+        SimpleNamespace(evidence={"chunk_findings": [{"digest": "finding-digest"}]}),
+        SimpleNamespace(
+            evidence={
+                "review_kind": "delta",
+                "status": "REVIEWED",
+                "chunk_findings": [],
+                "delta_raised": [],
+            }
+        ),
+        SimpleNamespace(
+            evidence={
+                "review_kind": "full",
+                "status": "REVIEWED",
+                "chunk_findings": malformed if shape == "malformed" else None,
+            }
+        ),
+    ]
+
+    assert not _cleared_after_delta(runs, "finding-digest")
+
+
 def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_path):
     """The merge guard refuses a digest resolution bound to another tree, not just its claim."""
     _clean_pass_after_the_fix(repo, tmp_path)

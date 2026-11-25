@@ -112,7 +112,8 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
             cleared = True
         elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
-        elif digest in _digests_of(ev):
+        elif _findings_payload(ev) is None or digest in _digests_of(ev):
+            # An unreadable later verdict is fail-closed, not a finding-free round.
             cleared = False
     return cleared
 
