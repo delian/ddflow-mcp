@@ -121,6 +121,66 @@ def test_a_scalar_non_baseline_tag_never_matches_baseline_red():
     assert report.findings == []
 
 
+def test_invalid_bug_ids_are_never_rechecked():
+    OBS = _module()
+    calls = []
+
+    report = OBS.baseline_red(
+        [_bug(None), _bug(["B-list"])],
+        lambda *args: calls.append(args) or OBS.Recheck("passed", commit="base-sha"),
+    )
+
+    assert calls == []
+    assert report.findings == []
+
+
+def test_all_passing_rechecks_must_share_one_named_commit():
+    OBS = _module()
+
+    report = OBS.baseline_red(
+        [_bug(regression_tests=["tests/test_red.py::one", "tests/test_red.py::two"])],
+        lambda _bug, test: OBS.Recheck("passed", commit="A" if test.endswith("one") else "B"),
+    )
+
+    assert report.findings == []
+    assert len(report.notes) == 1
+    assert "A" in report.notes[0] and "B" in report.notes[0]
+
+
+def test_all_passes_on_one_commit_produce_one_proposal_per_bug():
+    OBS = _module()
+    bug = _bug(regression_tests=["tests/test_red.py::one", "tests/test_red.py::two"])
+
+    report = OBS.baseline_red([bug], lambda _bug, _test: OBS.Recheck("passed", commit="base-sha"))
+
+    assert len(report.findings) == 1
+    assert report.findings[0].ids == ("B-red",)
+    assert "one" in report.findings[0].evidence and "two" in report.findings[0].evidence
+
+
+def test_a_pass_without_its_checked_commit_is_not_evidence():
+    OBS = _module()
+
+    report = OBS.baseline_red([_bug()], lambda *_args: OBS.Recheck("passed"))
+
+    assert report.findings == []
+    assert len(report.notes) == 1
+    assert "commit" in report.notes[0]
+
+
+def test_an_exact_scalar_baseline_tag_is_rechecked_once():
+    OBS = _module()
+    calls = []
+
+    report = OBS.baseline_red(
+        [_bug(tags="baseline-red")],
+        lambda *args: calls.append(args) or OBS.Recheck("passed", commit="base-sha"),
+    )
+
+    assert calls == [("B-red", "tests/test_red.py::test_still_red")]
+    assert len(report.findings) == 1
+
+
 def test_only_open_baseline_red_bugs_with_regressions_are_rechecked():
     OBS = _module()
     calls = []

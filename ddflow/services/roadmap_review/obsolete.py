@@ -52,13 +52,14 @@ def baseline_red(
     """Propose closing each baseline-red bug whose recorded red no longer reproduces.
 
     ``recheck(bug_id, test_id)`` runs the named test on the current base and returns its
-    actual outcome and, when known, the commit checked. Every named test must pass; all
-    other outcomes leave the bug open. An unavailable or unrecognized outcome is explicit
+    actual outcome and the commit checked. Every named test must pass on ONE named commit;
+    all other outcomes leave the bug open. An unavailable or unrecognized outcome is explicit
     in ``notes`` so missing evidence is never silent.
     """
     report = Report()
     for bug in bugs:
-        bug_id = str(bug.get("id", ""))
+        raw_id = bug.get("id")
+        bug_id = raw_id.strip() if isinstance(raw_id, str) else ""
         tests = _tests(bug)
         if (
             bug.get("state") != "open"
@@ -76,8 +77,23 @@ def baseline_red(
             )
         if unavailable or any(outcome.status != "passed" for _test, outcome in outcomes):
             continue
-        commits = sorted({outcome.commit for _test, outcome in outcomes if outcome.commit})
-        where = ", ".join(commits) if commits else "current base"
+        missing_commit = [
+            test
+            for test, outcome in outcomes
+            if not isinstance(outcome.commit, str) or not outcome.commit.strip()
+        ]
+        if missing_commit:
+            report.notes.append(
+                f"{bug_id}: passing recheck has no checked commit for {', '.join(missing_commit)}"
+            )
+            continue
+        commits = {outcome.commit for _test, outcome in outcomes}
+        if len(commits) != 1:
+            report.notes.append(
+                f"{bug_id}: passing rechecks name divergent commits {', '.join(sorted(commits))}"
+            )
+            continue
+        where = next(iter(commits))
         named = ", ".join(tests)
         report.findings.append(
             C.Finding(
