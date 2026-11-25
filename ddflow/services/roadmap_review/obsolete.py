@@ -33,11 +33,17 @@ class Report:
     notes: list[str] = field(default_factory=list)
 
 
+def _strings(value: Any) -> list[str]:
+    """Non-empty strings from one scalar or a sequence, never characters or ``"None"``."""
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if not isinstance(value, Iterable):
+        return []
+    return [entry.strip() for entry in value if isinstance(entry, str) and entry.strip()]
+
+
 def _tests(bug: Mapping[str, Any]) -> list[str]:
-    tests = bug.get("regression_tests") or []
-    if not tests and bug.get("regression_test"):
-        tests = [bug["regression_test"]]
-    return [str(test) for test in tests if str(test).strip()]
+    return _strings(bug.get("regression_tests")) or _strings(bug.get("regression_test"))
 
 
 def baseline_red(
@@ -56,7 +62,7 @@ def baseline_red(
         tests = _tests(bug)
         if (
             bug.get("state") != "open"
-            or "baseline-red" not in (bug.get("tags") or [])
+            or "baseline-red" not in _strings(bug.get("tags"))
             or not bug_id
             or not tests
         ):

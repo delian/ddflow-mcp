@@ -86,6 +86,41 @@ def test_every_named_regression_must_pass_before_proposing_closure():
     assert report.findings == []
 
 
+def test_scalar_and_blank_regression_fields_keep_whole_test_ids():
+    OBS = _module()
+    calls = []
+
+    def passing(_bug, test):
+        calls.append(test)
+        return OBS.Recheck("passed", commit="base-sha")
+
+    bugs = [
+        _bug("B-scalar", regression_tests="tests/test_red.py::scalar"),
+        _bug(
+            "B-fallback",
+            regression_tests=[None, "  "],
+            regression_test="tests/test_red.py::fallback",
+        ),
+    ]
+    report = OBS.baseline_red(bugs, passing)
+
+    assert calls == ["tests/test_red.py::scalar", "tests/test_red.py::fallback"]
+    assert {finding.ids[0] for finding in report.findings} == {"B-scalar", "B-fallback"}
+
+
+def test_a_scalar_non_baseline_tag_never_matches_baseline_red():
+    OBS = _module()
+    calls = []
+
+    report = OBS.baseline_red(
+        [_bug(tags="non-baseline-red")],
+        lambda *args: calls.append(args) or OBS.Recheck("passed"),
+    )
+
+    assert calls == []
+    assert report.findings == []
+
+
 def test_only_open_baseline_red_bugs_with_regressions_are_rechecked():
     OBS = _module()
     calls = []
