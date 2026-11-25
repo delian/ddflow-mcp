@@ -550,7 +550,7 @@ def _default_on_the_diff(
     made is its first parent."""
     whole_suite = full or (not override and cfg.ci.tests_scope == "full")
     if whole_suite:
-        return with_slow_tier(tree, cfg, cmd)
+        return cmd if override else with_slow_tier(tree, cfg, cmd)
     # This mirrors the `asked` below (`"selected" if not full and tests_scope == "selected" else
     # "full"`): both read "whole suite" as the SAME two cases only because `[ci].tests_scope` is a
     # binary {selected, full} choice. Keep them in step if the choice ever gains a third value.

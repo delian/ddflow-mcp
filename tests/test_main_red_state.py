@@ -313,6 +313,7 @@ def test_b38f45faabc_failed_github_run_for_the_main_head_is_red(repo: Path, monk
     got = MW.current(repo, Config.load(repo), _state(repo))
     assert got.state == MW.RED and got.evidence == "check"
     assert got.head == head and got.checks == ("github ci",)
+    assert not got.owner  # The evidence source is not the item that broke main.
 
 
 def test_b38f45faabc_passed_github_run_of_the_head_is_green(repo: Path, monkeypatch) -> None:

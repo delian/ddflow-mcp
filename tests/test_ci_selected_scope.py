@@ -131,6 +131,31 @@ def test_b38f45faabc_lane_full_run_also_runs_the_manual_slow_tier(project, stubs
     assert len(_calls(stubs, "precommit")) == 2
 
 
+def test_b38f45faabc_full_explicit_default_command_is_not_expanded(project, stubs):
+    _branch(
+        project,
+        {
+            ".pre-commit-config.yaml": HOOKS
+            + "      - id: compat-slow\n"
+            + "        name: compat slow\n"
+            + "        entry: pytest tests/compat -m slow\n"
+            + "        language: system\n"
+            + "        stages: [manual]\n",
+            "pkg/mod.py": "A = 2\n",
+        },
+    )
+    res = CI.run(
+        project,
+        Config.load(project),
+        base="main",
+        for_item=True,
+        full=True,
+        command=CI.DEFAULT_COMMAND,
+    )
+    assert res.command == CI.DEFAULT_COMMAND
+    assert "--hook-stage manual" not in res.command
+
+
 def test_the_knob_full_and_a_call_not_for_an_item_run_the_whole_suite(project, stubs):
     _branch(project, {"pkg/mod.py": "A = 2\n"})
     cfg = Config.load(project)

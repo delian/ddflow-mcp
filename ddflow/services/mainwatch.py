@@ -314,7 +314,7 @@ def _check_evidence(st: Any, cfg: Any, remote: Any = None) -> _Checks:
     who = str(first.get("subject", ""))
     return _Checks(
         tuple(ids), tuple(bugs), bool(streak) and not cleared,
-        "" if who == "ci" else who, str(first.get("at", "")), last_ok,
+        "" if who in ("ci", "github") else who, str(first.get("at", "")), last_ok,
     )  # fmt: skip
 
 
