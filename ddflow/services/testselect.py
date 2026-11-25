@@ -216,7 +216,7 @@ class _Picks:
         self.led: set[str] = set()
         self.reach: Counter[str] = (
             Counter()
-        )  #: how many changed data files a test names: a tie-break
+        )  #: changed names a test spells; a tie-break: a spelled name beats a directory-only guess
 
     def tier(self, test: str) -> float:
         """The cut order of a pick: its rank, but a declared pick only a text guess backs sorts
