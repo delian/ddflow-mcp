@@ -167,6 +167,24 @@ def _option_value_positions(parser: argparse.ArgumentParser, tokens: list[str]) 
     }
 
 
+def _flags_in_scope(
+    index: int,
+    root_flags: dict[str, Alias],
+    command_flags: list[tuple[int, dict[str, Alias]]],
+    flags: dict[str, Alias],
+    positions_known: bool,
+) -> dict[str, Alias]:
+    """The deepest flag scope entered before ``index`` (legacy merged scope as fallback)."""
+    if not positions_known:
+        return flags
+    scoped = root_flags
+    for command_at, command_scoped in command_flags:
+        if index <= command_at:
+            break
+        scoped = command_scoped
+    return scoped
+
+
 def used_aliases(
     parser: argparse.ArgumentParser, args: argparse.Namespace, argv: Iterable[str] = ()
 ) -> list[Alias]:
@@ -180,8 +198,7 @@ def used_aliases(
     node = parser
     root_flags: dict[str, Alias] = dict(getattr(node, "_compat_flags", {}))
     flags = dict(root_flags)
-    first_command = len(tokens)
-    last_command = -1
+    command_flags: list[tuple[int, dict[str, Alias]]] = []
     search_from = 0
     positions_known = True
     value_positions: set[int] = set()
@@ -200,8 +217,6 @@ def used_aliases(
             None,
         )
         if command_at is not None:
-            first_command = min(first_command, command_at)
-            last_command = command_at
             search_from = command_at + 1
         else:
             # Older callers supply parsed commands in args but only flags (or nothing) in argv.
@@ -210,14 +225,12 @@ def used_aliases(
             out.append(hit)
         node = sub.choices[typed]
         flags.update(getattr(node, "_compat_flags", {}))
+        if command_at is not None:
+            command_flags.append((command_at, dict(flags)))
     for index, token in enumerate(tokens):
         if token == "--":
             break
-        candidates = (
-            (root_flags if index < first_command else flags if index > last_command else {})
-            if positions_known
-            else flags
-        )
+        candidates = _flags_in_scope(index, root_flags, command_flags, flags, positions_known)
         if (hit := candidates.get(token.split("=", 1)[0])) and hit not in out:
             out.append(hit)
     return out

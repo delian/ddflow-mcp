@@ -95,6 +95,26 @@ def test_used_aliases_keeps_namespace_only_and_flags_only_callers():
     assert [alias.old for alias in collision_flags] == ["--agent"]
 
 
+def test_used_aliases_keeps_group_flags_before_leaf_commands():
+    import argparse
+
+    from ddflow.surfaces.registry import Alias, used_aliases
+
+    root = argparse.ArgumentParser()
+    groups = root.add_subparsers(dest="group", required=True)
+    group = groups.add_parser("view")
+    group.add_argument("--new")
+    action = group._actions[-1]
+    group._option_string_actions["--old"] = action
+    group._compat_flags = {"--old": Alias("flag", "--old", "--new", "0.2.13")}
+    leaves = group.add_subparsers(dest="leaf", required=True)
+    leaves.add_parser("log")
+    typed = ["view", "--old", "x", "log"]
+
+    aliases = used_aliases(root, root.parse_args(typed), typed)
+    assert [alias.old for alias in aliases] == ["--old"]
+
+
 def test_tail_is_last_n_oldest_first(repo):
     _two_agents(repo)
     code, out, err = run_cli(repo, "--json", "history", "--agent", "alpha", "--tail", "2")
