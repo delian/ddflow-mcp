@@ -175,8 +175,8 @@ def test_b5e511ff249_decision_add_refuses_a_nonexistent_target(repo):
     assert api.decision_show(repo, "D-new").exit == FAIL
 
 
-def test_b5e511ff249_decision_add_extension_does_not_bypass_validation(repo):
-    """B5e511ff249: an extension must not accept and drop an invalid edge."""
+def test_b5e511ff249_decision_add_link_only_extends_still_validates(repo):
+    """B5e511ff249: a link-only --extends answer must not bypass validation."""
 
     run_cli(repo, "init")
     run_cli(repo, "decision", "add", "--id", "D-old", "--title", "old", "--decision", "a")
