@@ -31,9 +31,8 @@ APPROVERS_MAX = 20
 
 #: Notes are read newest first, `NOTES_PAGE` a page, at most `NOTES_PAGES` pages, until every
 #: approver's latest "approved this merge request" note is found. An approver still undated
-#: after that makes the approvers UNKNOWN (nothing merges, and the row says why) -- never
-#: "nobody approved", and never a guess that the approval is current. A bound, not a policy:
-#: it decides only how far ddflow looks before saying "could not tell".
+#: after that is never counted and is named in the waiting row when nobody else counts --
+#: never guessed current. A bound, not a policy: it decides only how far ddflow looks.
 NOTES_PAGE = 100
 NOTES_PAGES = 5
 
@@ -151,33 +150,43 @@ class GitLab:
         the approvers unknown -- which merges nothing."""
         rows = [(r or {}).get("user") or {} for r in ap.get("approved_by") or []]
         if len(rows) > APPROVERS_MAX:
+            info.approvals_note = f"more than {APPROVERS_MAX} approvers; not looked up one by one"
             return
+        names = [str(u.get("username") or "") for u in rows]
         try:
             me = self._api("-X", "GET", "user", what="the login glab acts as")
-            current = self._current_approvers(info, {str(u.get("username") or "") for u in rows})
-            out = [self._approver(u) for u in rows if str(u.get("username") or "") in current]
-        except (ForgeUnavailable, ForgeError):
+            current, undated = self._current_approvers(info, set(names))
+            out = [
+                self._approver(u) for u, name in zip(rows, names, strict=True) if name in current
+            ]
+        except (ForgeUnavailable, ForgeError) as exc:
+            info.approvals_note = f"the approvers could not be read: {exc}"[:300]
             return
         info.approvals = out
+        info.approvals_undated = sorted(undated)
         info.author = str((d.get("author") or {}).get("username") or "")
         info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
         info.approvals_known = True
 
-    def _current_approvers(self, info: PRInfo, wanted: set[str]) -> set[str]:
-        """Of `wanted`, the usernames whose latest approval is no older than the CURRENT head.
+    def _current_approvers(self, info: PRInfo, wanted: set[str]) -> tuple[set[str], set[str]]:
+        """Of `wanted`: (those whose latest approval is no older than the CURRENT head,
+        those whose approval could not be dated).
 
         GitLab names no commit per approval and keeps approvals across a push unless the
         project resets them, so an approval of an older head would otherwise count. The
         MR's versions say when the current head was pushed (``head_commit_sha``,
         ``created_at``); the "approved this merge request" system notes say when each
-        approval was given. A head not among the versions, or an approver whose approval
-        note is not found within the bounded pages, raises: the approvers are unknown.
+        approval was given. A head not among the versions raises (the approvers are
+        unknown); an approver whose note is not within the bounded pages is UNDATED: never
+        counted, but it does not void a dated person's approval either.
         """
         number = info.number
         versions = self._api(
             "-X",
             "GET",
             f"projects/:id/merge_requests/{number}/versions",
+            "-f",
+            f"per_page={NOTES_PAGE}",
             what=f"versions !{number}",
         )
         pushed = next(
@@ -191,13 +200,8 @@ class GitLab:
         if pushed is None:
             raise ForgeUnavailable(f"!{number}: the current head is not among its versions")
         latest = self._approval_times(number, wanted)
-        undated = sorted(wanted - set(latest))
-        if undated:
-            raise ForgeUnavailable(
-                f"!{number}: could not find when {', '.join(undated)} approved "
-                f"(newest {NOTES_PAGE * NOTES_PAGES} notes)"
-            )
-        return {who for who, when in latest.items() if when >= pushed}
+        current = {who for who, when in latest.items() if when >= pushed}
+        return current, wanted - set(latest)
 
     def _approval_times(self, number: int, wanted: set[str]) -> dict[str, datetime]:
         """Each wanted user's LATEST "approved this merge request" system note time, from

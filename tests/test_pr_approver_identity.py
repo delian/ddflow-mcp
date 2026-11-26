@@ -225,7 +225,7 @@ def test_gitlab_an_approval_of_an_older_head_does_not_count(monkeypatch, tmp_pat
         ],
     )
     # A person's comment that reads like the note is not one: alice's approval is undated.
-    assert not not_system.approvals_known
+    assert not_system.approvals == [] and not_system.approvals_undated == ["alice"]
 
 
 def test_gitlab_an_approval_too_far_back_to_date_is_unknown_not_absent(monkeypatch, tmp_path):
@@ -241,7 +241,46 @@ def test_gitlab_an_approval_too_far_back_to_date_is_unknown_not_absent(monkeypat
         }
     ] * forge_gitlab.NOTES_PAGE
     info = _gitlab(monkeypatch, tmp_path, versions=versions, notes=chatter)
-    assert info.review == "approved" and not info.approvals_known
+    assert info.review == "approved" and info.approvals == []
+    assert info.approvals_undated == ["alice"]
+    v = PA.judge([], author="op", viewer="lane", undated=info.approvals_undated)
+    assert not v.ok and "alice (approval of the current head not datable)" in v.reason
+
+
+def test_an_undated_approval_does_not_void_a_dated_persons():
+    """A lingering bot or stale approval GitLab cannot date is ignored, never a veto."""
+    v = PA.judge([("bob", PA.USER)], author="op", viewer="lane", undated=["claude[bot]"])
+    assert v.counted == ("bob",)
+
+
+def test_the_reason_for_unknown_approvers_reaches_the_verdict():
+    v = PA.judge([], author="op", viewer="op", known=False, note="rate limited")
+    assert "could not say" in v.reason and "rate limited" in v.reason
+
+
+def test_gitlab_versions_are_asked_a_full_page(monkeypatch, tmp_path):
+    seen = []
+    versions = [{"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"}]
+
+    def record(*a, what):
+        seen.append(a)
+        return {
+            "projects/:id/merge_requests/7": {"iid": 7, "state": "opened", "sha": "h"},
+            "projects/:id/merge_requests/7/approvals": {
+                "approved": True,
+                "approved_by": [{"user": {"id": 6, "username": "alice"}}],
+            },
+            "user": {"username": "lane"},
+            "users/6": {"id": 6, "username": "alice", "bot": False},
+            "projects/:id/merge_requests/7/versions": versions,
+            "projects/:id/merge_requests/7/notes": [_note("alice", "2026-11-26T11:00:00Z")],
+        }[a[2]]
+
+    gl = forge_gitlab.GitLab(tmp_path)
+    monkeypatch.setattr(gl, "_api", record)
+    assert [a.login for a in gl.view(7).approvals] == ["alice"]
+    asked = next(a for a in seen if a[2].endswith("/versions"))
+    assert f"per_page={forge_gitlab.NOTES_PAGE}" in asked
 
 
 def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tmp_path):

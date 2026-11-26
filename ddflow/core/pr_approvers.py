@@ -60,10 +60,17 @@ def judge(
     viewer: str,
     allowed: Iterable[str] = (),
     known: bool = True,
+    undated: Iterable[str] = (),
+    note: str = "",
 ) -> Verdict:
-    """Decide which ``(login, kind)`` approvals are a person's approval of the request."""
+    """Decide which ``(login, kind)`` approvals are a person's approval of the request.
+
+    ``undated``: approvers the forge names whose approval could not be tied to the current
+    head -- never counted, named in the reason when nobody else counts. ``note``: the
+    adapter's word for why the approvers are unknown."""
     if not known:
-        return Verdict((), (), "the forge could not say who approved, so no approval counts")
+        why = "the forge could not say who approved, so no approval counts"
+        return Verdict((), (), f"{why} ({note})" if note else why)
     allow = {a.strip().lower() for a in allowed if a.strip()}
     me = {x.strip().lower() for x in (author, viewer) if x and x.strip()}
     counted: list[str] = []
@@ -82,6 +89,7 @@ def judge(
             ignored.append((login, "not on [flow].pr_approvers"))
         elif login not in counted:
             counted.append(login)
+    ignored += [(login, "approval of the current head not datable") for login in undated]
     return Verdict(tuple(counted), tuple(ignored), "" if counted else _why(ignored))
 
 

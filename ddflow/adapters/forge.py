@@ -105,6 +105,11 @@ class PRInfo:
     #: The request's author and the login ddflow's forge CLI acts as ("" when unread).
     author: str = ""
     viewer: str = ""
+    #: Approvers the forge names but whose approval could not be tied to the current head
+    #: (GitLab: no datable approval note). Never counted; named when nobody else counts.
+    approvals_undated: list[str] = field(default_factory=list)
+    #: Why the approvers are unknown, when `approvals_known` is False ("" otherwise).
+    approvals_note: str = ""
 
     def event_data(self, forge: str) -> dict[str, Any]:
         return {

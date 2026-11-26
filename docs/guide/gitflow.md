@@ -74,7 +74,8 @@ at first use and followed from then on.
   review's commit; on GitLab, which names no commit per approval and keeps approvals across
   a push unless the project resets them, by time -- an approval older than the push that
   made the current head (the request's versions) does not count; an approval whose note is
-  not within the newest 500 notes cannot be dated, so the approvers are unknown. A forge that cannot say who approved merges nothing and the
+  not within the newest 500 notes cannot be dated and does not count either (it is named
+  in the waiting row, and never voids another person's dated approval). A forge that cannot say who approved merges nothing and the
   waiting row says so. `pr_bot_approvals = "signal"` lists bot approvals in the waiting row
   (`bot_approvals`) for a policy or a person to read; no value lets one merge. Set both
   like any knob: the file, `ddflow config --set flow.pr_approvers '["alice"]'`, or

@@ -553,6 +553,8 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
         viewer=info.viewer,
         allowed=cfg.flow.pr_approvers,
         known=info.approvals_known,
+        undated=info.approvals_undated,
+        note=info.approvals_note,
     )
     if person.ok:
         return False

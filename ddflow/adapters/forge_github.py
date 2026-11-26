@@ -300,9 +300,11 @@ class GitHub:
         that fails leaves the approvers unknown -- which merges nothing."""
         argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"]
         argv += ["-F", f"number={info.number}", "-f", f"query={_GH_APPROVERS_QUERY}"]
+        info.approvals_note = "the approvers could not be read from GitHub"
         try:
             p = _run(self.repo, argv)
-        except ForgeUnavailable:
+        except ForgeUnavailable as exc:
+            info.approvals_note = f"the approvers could not be read: {exc}"[:300]
             return
         if p.returncode != 0:
             return
@@ -311,6 +313,8 @@ class GitHub:
         except json.JSONDecodeError:
             return
         _apply_approvers(info, data)
+        if info.approvals_known:
+            info.approvals_note = ""
 
     def _inline(self, number: int) -> str:
         """Line comments. `gh pr view` carries review BODIES only, and the actionable
