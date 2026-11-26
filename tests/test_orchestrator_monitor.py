@@ -461,8 +461,8 @@ def test_b92_live_peer_pause_is_never_reclaimed(log, cfg):
     assert [a for a in monitor(cfg, st, agent="controller", now=100.0) if a.item == "PAUSED"] == []
 
 
-def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
-    """B92d56a6af6: hours of ownerless pause must not reset the same 'resume' forever."""
+def test_b92_stale_pause_keeps_a_bounded_claim_revalidation(log, cfg):
+    """Stale branches revalidate through an executable claim, never a dry-run recovery loop."""
     log.append("phase.added", "P1", {"title": "phase"})
     _task(log, "PAUSED", parent="P1", priority=1)
     log.append(
@@ -475,11 +475,11 @@ def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
 
     (action,) = [a for a in monitor(cfg, st, now=deadline + 1) if a.item == "PAUSED"]
 
-    assert action.verb == "recover"
-    assert "revalidate" in action.why
+    assert action.verb == "resume"
+    assert "reverify" in action.why
     row = action_row(cfg, action, owner="controller", now=deadline + 1)
     assert row["attempt_budget"] == cfg.dispatch.resume_per_lane_h
-    assert row["next_call"]["cli"] == "ddflow recover --item PAUSED --plan"
+    assert row["next_call"]["cli"] == "ddflow claim PAUSED"
 
 
 def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
@@ -504,6 +504,24 @@ def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
     assert code == 0, out + err
 
 
+def test_b92_stale_worktree_pause_executes_its_claim_and_spends_budget(repo):
+    """The advertised action must advance to a real acquire, not repeat a dry-run plan."""
+    _committed_paused_worktree(repo)
+    future = CLOCK.wall() + Config.load(repo).lease.ttl_s + 1
+
+    row = dispatch(repo, agent="controller", item="PAUSED", now=future, briefs=False).data[
+        "actions"
+    ][0]
+    assert row["verb"] == "resume" and row["next_call"]["cli"] == "ddflow claim PAUSED"
+    code, out, err = run_cli(repo, "claim", "PAUSED", agent="next-lane")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "revalidated", agent="next-lane")
+    assert code == 0, out + err
+
+    following = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
+    assert following["verb"] == "resume" and following["attempt_budget"] == 1
+
+
 def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
     """RD#3: pause/stop must use exactly the monitor's unclean-checkpoint guard."""
     log.append("task.added", "PAUSED", {"title": "paused"})
@@ -517,7 +535,7 @@ def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
     )
 
 
-def test_b92_stop_handoff_revalidates_a_stale_checkpoint(log, cfg):
+def test_b92_stop_handoff_claims_a_stale_checkpoint_for_revalidation(log, cfg):
     log.append("task.added", "PAUSED", {"title": "paused"})
     log.append(
         "item.paused",
@@ -530,7 +548,7 @@ def test_b92_stop_handoff_revalidates_a_stale_checkpoint(log, cfg):
 
     row = continuation_row(cfg, st, item, note="stop", owner="controller", now=now)
 
-    assert row["verb"] == "recover" and "revalidate" in row["blocker"]["detail"]
+    assert row["verb"] == "resume" and "reverify" in row["blocker"]["detail"]
 
 
 def test_b92_missing_cleanliness_keys_do_not_hide_a_nonzero_unclean_count(log, cfg):

@@ -286,31 +286,22 @@ def continuation_row(
 ) -> dict[str, Any]:
     """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
     approval = _pending_by_item(state, now).get(item.id)
-    act = _queue_action(cfg, item, now, note=note)
+    act = _queue_action(item, note=note)
     if approval is not None and act.verb != "complete":
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
     return action_row(cfg, act, owner=owner, now=now, remaining=remaining)
 
 
-def _paused_action(cfg: Config, item: Item, now: float) -> Act:
-    """Resume a recent pause; revalidate an old one instead of resetting its deadline."""
-    paused_at = _epoch(str(item.paused.get("at") or ""), default=now)
-    if (
-        item.paused.get("worktree") or item.paused.get("branch")
-    ) and paused_at + cfg.lease.ttl_s < now:
-        return Act(
-            "recover",
-            item.id,
-            "clean paused continuation deadline passed; revalidate the checkpoint before resume",
-        )
-    return Act("resume", item.id, "clean paused checkpoint; continue its gates")
+def _paused_action(item: Item) -> Act:
+    """A pause resumes through claim; its own gates revalidate the checkpoint."""
+    return Act("resume", item.id, "clean paused checkpoint; claim to reverify and continue gates")
 
 
-def _queue_action(cfg: Config, item: Item, now: float, *, note: str = "") -> Act:
+def _queue_action(item: Item, *, note: str = "") -> Act:
     if item.merged_sha:
         return Act("complete", item.id, f"merged ({item.merged_sha[:12]}) but not completed")
     if item.paused and not item.paused.get("uncommitted") and not item.paused.get("not_committed"):
-        return _paused_action(cfg, item, now)
+        return _paused_action(item)
     return Act("fill", item.id, note)
 
 
@@ -427,5 +418,5 @@ def monitor(
         in_cycle=in_cycle,
         cycles=cycles,
     ):
-        acts.append(_queue_action(cfg, it, now))
+        acts.append(_queue_action(it))
     return [a for a in _with_pending(state, acts, now) if scope is None or a.item in scope]
