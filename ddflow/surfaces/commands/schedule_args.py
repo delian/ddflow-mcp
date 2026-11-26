@@ -116,8 +116,20 @@ def parse_items(items: Iterable[str]) -> tuple[list[str], list[tuple[str, str]],
     return words, pairs, opts
 
 
+def _condition_preview(items: list[str]) -> dict[str, Any]:
+    """`preview when <condition...>`: a condition holds `=` and spaces (`facts.open_bugs >= 3`), so
+    every token after `when` but an `@option=value` is the text, verbatim, never a field=value pair."""
+    rest = items[1:]
+    _w, _p, opts = parse_items(t for t in rest if t.startswith("@") and "=" in t)
+    text = " ".join(t for t in rest if not (t.startswith("@") and "=" in t))
+    return {"pairs": [], **opts, "form": items[0], "text": text}
+
+
 def namespace(verb: str, items: Iterable[str]) -> dict[str, Any]:
     """The fields `run_verb` reads, from an MCP `args` array's tokens after the verb."""
+    items = [str(i) for i in items]
+    if verb == "preview" and items and items[0] == "when":
+        return _condition_preview(items)
     words, pairs, opts = parse_items(items)
     ns: dict[str, Any] = {"pairs": pairs, **opts}
     for name, word in zip(POSITIONALS.get(verb, ()), words, strict=False):

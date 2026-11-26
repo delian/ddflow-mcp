@@ -267,6 +267,8 @@ def _show(d: dict[str, Any]) -> str:
         lines.append(f"  group     {d['concurrency_group']}")
     if d.get("condition"):
         lines.append(f"  when      {d['condition']}")
+    if d.get("condition_problem"):
+        lines.append(f"  when does not compile: {d['condition_problem']} (it never fires)")
     if d.get("prompt"):
         lines.append(f"  prompt    {d['prompt']}")
     if d.get("budget"):

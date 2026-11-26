@@ -85,15 +85,17 @@ def check(source: str | Mapping[str, Any]) -> list[str]:
     return []
 
 
-def canonical_of(when: Mapping[str, Any] | None) -> str:
-    """A stored condition's canonical text ("" when the job has none); one that no longer compiles
-    (a fact removed since it was written) says so instead of raising."""
+def canonical_of(when: Mapping[str, Any] | None) -> tuple[str, str]:
+    """A stored condition as (canonical text, problem): ("", "") when the job has none; for one that
+    no longer compiles (a fact removed since it was written) the text as stored and the refusal,
+    never a raise."""
     if not when:
-        return ""
+        return "", ""
     try:
-        return compile_when(when).canonical
+        return compile_when(when).canonical, ""
     except JW.WhenError as exc:
-        return f"(does not compile: {exc})"
+        stored = when.get(EXPR_KEY) if isinstance(when, Mapping) else None
+        return (stored if isinstance(stored, str) else str(dict(when))), str(exc)
 
 
 @dataclass(frozen=True)

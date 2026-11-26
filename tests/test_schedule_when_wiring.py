@@ -181,6 +181,29 @@ def test_each_tick_module_imports_first_in_a_fresh_interpreter(module):
     assert got.returncode == 0, got.stderr[-600:]
 
 
+def test_the_mcp_action_previews_a_condition_holding_equals_and_spaces(proj):
+    from ddflow.surfaces.commands import schedule_args as SX
+
+    out = SX.run_args(proj, ["preview", "when", "facts.open_bugs >= 3"], agent="a")
+    assert out.exit == 0, out.reason
+    assert out.data["when"]["canonical"] == "facts.open_bugs >= 3"
+    split = SX.run_args(proj, ["preview", "when", "facts.open_bugs", ">=", "3"], agent="a")
+    assert split.exit == 0 and split.data["when"]["canonical"] == "facts.open_bugs >= 3"
+    timed = SX.run_args(proj, ["preview", "cron", "0 9 * * mon", "@count=2"], agent="a")
+    assert timed.exit == 0 and len(timed.data["next_fires"]) == 2
+
+
+def test_a_condition_that_no_longer_compiles_is_shown_with_its_problem(proj, monkeypatch):
+    define(proj, {"expr": "facts.open_bugs == 0"})
+    assert "open_bugs" in JF.FACTS
+    monkeypatch.delitem(JF.FACTS.table, "open_bugs")
+    row = A.schedule_show(proj, "audit").data
+    assert row["condition"] == "facts.open_bugs == 0"
+    assert "open_bugs" in row["condition_problem"]
+    listed = next(r for r in A.schedule_list(proj).data["rows"] if r["id"] == "audit")
+    assert listed["condition_problem"] == row["condition_problem"]
+
+
 def test_the_stored_text_key_is_defined_once():
     from ddflow.core import jobwhen as JW
     from ddflow.services import jobwhen_grammar as G

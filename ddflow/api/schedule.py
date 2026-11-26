@@ -48,15 +48,17 @@ def _when_echo(job: Schedule) -> dict[str, Any]:
         return {}
     try:
         return {"when": JG.compile_when(job.when).echo()}
-    except (
-        JW.WhenError
-    ) as exc:  # a definition was validated before it got here; say it, never raise
-        return {"when": {"canonical": JG.canonical_of(job.when), "problem": str(exc)}}
+    except JW.WhenError:
+        # a definition was validated before it got here; a fact removed since: say it, never raise
+        text, problem = JG.canonical_of(job.when)
+        return {"when": {"canonical": text, "problem": problem}}
 
 
 def _row(d) -> dict[str, Any]:
-    """A job's row with its condition as canonical text (`condition`, "" when it has none)."""
-    return {**d.row(), "condition": JG.canonical_of(d.job.when)}
+    """A job's row with its condition as canonical text (`condition`, "" when it has none) and, for a
+    stored condition that no longer compiles, `condition_problem` (the refusal)."""
+    text, problem = JG.canonical_of(d.job.when)
+    return {**d.row(), "condition": text, **({"condition_problem": problem} if problem else {})}
 
 
 def _defs(repo: Path, agent: str = ""):
