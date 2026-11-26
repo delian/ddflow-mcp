@@ -1,0 +1,229 @@
+"""SJ-when-wiring: the condition language (SJ-when-grammar) wired into the job definition, the echo of a
+write and of `schedule preview`, and the tick, which decides BEFORE it claims an occurrence.
+
+* a definition's `when` is text-compiled at definition time (`{expr = "..."}`, or the table form against
+  the registered facts): a misspelt fact is refused with its column or its path;
+* `schedule preview when "<condition>"`, `schedule add`/`edit` and `list`/`show` print the canonical text;
+* a false condition fires nothing and records nothing (the occurrence stays due, so it fires once the
+  condition holds); a condition that cannot be decided records `skipped` once per key and NEVER fires.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.adapters.fakes.clock import FakeClock
+from ddflow.api import schedule as A
+from ddflow.config import Config
+from ddflow.core import schedule_fields as CORE
+from ddflow.core import schedule_fire as SF
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import jobfacts as JF
+from ddflow.services import schedule as SV
+from ddflow.services import schedule_tick as ST
+
+NOTE = {"kind": "note", "text": "audit the queue"}
+
+
+@pytest.fixture
+def proj(repo: Path) -> Path:
+    assert run_cli(repo, "init")[0] == 0
+    return repo
+
+
+@pytest.fixture
+def runs():
+    seen: list[str] = []
+
+    def runner(ctx: ST.FireCtx) -> ST.FireResult:
+        seen.append(ctx.key)
+        return ST.FireResult(SF.RAN, "did it")
+
+    ST.RUNNERS.register(runner, "note")
+    yield seen
+    ST.RUNNERS.unregister("note")
+
+
+def define(repo: Path, when, jid: str = "audit") -> None:
+    out = A.schedule_define(
+        repo,
+        jid,
+        {"cadence": {"every_days": 1}, "action": NOTE, "misfire": "run_once", "when": when},
+    )
+    assert out.exit == 0, out.reason
+
+
+def env_for(repo: Path, clk: FakeClock, **kw) -> ST.TickEnv:
+    return ST.TickEnv(repo, Config.load(repo), EventLog(repo, "s1"), clk, **kw)
+
+
+def clock_now() -> FakeClock:
+    return FakeClock(wall=time.time() + 5)
+
+
+def fires(repo: Path, job: str = "audit") -> list[dict]:
+    return fold(EventLog(repo, "r").read_all(), strict=False).schedule_fires.get(job, [])
+
+
+def count_events(repo: Path) -> int:
+    return len(EventLog(repo, "r").read_all())
+
+
+# -- definition time --------------------------------------------------------------------------------
+
+
+def test_a_stored_expression_is_compiled_at_definition_time():
+    job, errors = SV.build(
+        "j", {"cadence": {"every_days": 1}, "when": {"expr": "facts.open_bugs >= 3"}}
+    )
+    assert errors == [] and job is not None
+    assert job.when == {"expr": "facts.open_bugs >= 3"}
+
+
+def test_a_misspelt_fact_is_refused_with_its_column_and_the_nearest_name():
+    _, errors = SV.build(
+        "j", {"cadence": {"every_days": 1}, "when": {"expr": "facts.open_bug >= 3"}}
+    )
+    assert errors and "open_bugs" in errors[0] and "column" in errors[0]
+
+
+def test_the_table_form_is_checked_against_the_registered_facts_with_its_path():
+    _, errors = SV.build(
+        "j",
+        {
+            "cadence": {"every_days": 1},
+            "when": {
+                "all": [
+                    {"fact": "main_red", "op": "==", "value": False},
+                    {"fact": "nope", "op": ">", "value": 1},
+                ]
+            },
+        },
+    )
+    assert errors and "when.all[1]" in " ".join(errors)
+
+
+def test_the_pure_core_checks_the_expression_shape_without_the_catalog():
+    errors: list[str] = []
+    assert CORE.check_when({"expr": "facts.anything > 1"}, errors) == {"expr": "facts.anything > 1"}
+    assert errors == []
+    for bad in ({"expr": 3}, {"expr": ""}, {"expr": "x" * 600}, {"expr": "a", "all": []}):
+        errors = []
+        assert CORE.check_when(bad, errors) == {}
+        assert errors, bad
+
+
+# -- the echo ---------------------------------------------------------------------------------------
+
+
+def test_preview_echoes_a_condition_as_it_was_understood():
+    out = A.schedule_preview("when", "facts.main_red == false && facts.open_bugs >= 3")
+    assert out.exit == 0, out.reason
+    assert out.data["when"]["canonical"] == "facts.main_red == false and facts.open_bugs >= 3"
+    assert out.data["when"]["facts"] == ["main_red", "open_bugs"]
+    bad = A.schedule_preview("when", "facts.main_redd == false")
+    assert bad.exit == 1 and "main_red" in bad.reason
+
+
+def test_define_update_list_and_show_carry_the_canonical_condition(proj):
+    out = A.schedule_define(
+        proj,
+        "audit",
+        {"cadence": {"every_days": 1}, "action": NOTE, "when": {"expr": "facts.open_bugs>=3"}},
+    )
+    assert out.exit == 0, out.reason
+    assert out.data["when"]["canonical"] == "facts.open_bugs >= 3"
+    up = A.schedule_update(proj, "audit", {"when": {"expr": "facts.queue_idle"}})
+    assert up.exit == 0, up.reason
+    assert up.data["when"]["canonical"] == "facts.queue_idle"
+    assert A.schedule_show(proj, "audit").data["condition"] == "facts.queue_idle"
+    rows = A.schedule_list(proj).data["rows"]
+    assert [r["condition"] for r in rows if r["id"] == "audit"] == ["facts.queue_idle"]
+
+
+def test_the_cli_previews_a_condition_and_shows_it(proj):
+    code, out, err = run_cli(proj, "schedule", "preview", "when", "facts.open_bugs >= 3")
+    assert code == 0, err
+    assert "facts.open_bugs >= 3" in out
+    define(proj, {"expr": "facts.open_bugs >= 3"})
+    code, out, _ = run_cli(proj, "schedule", "show", "audit")
+    assert code == 0 and "when      facts.open_bugs >= 3" in out
+
+
+# -- the tick ---------------------------------------------------------------------------------------
+
+
+def test_a_true_condition_fires(proj, runs):
+    define(proj, {"expr": "facts.open_bugs == 0"})
+    rep = ST.run(env_for(proj, clock_now()))
+    assert [r.state for r in rep.rows] == ["ran"]
+    assert len(runs) == 1
+
+
+def test_a_false_condition_fires_nothing_records_nothing_and_fires_once_it_holds(proj, runs):
+    define(proj, {"expr": "facts.open_bugs >= 1"})
+    clk = clock_now()
+    before = count_events(proj)
+    rep = ST.run(env_for(proj, clk))
+    assert [r.state for r in rep.rows] == [ST.CONDITION_FALSE]
+    assert not runs and not rep.wrote()
+    assert count_events(proj) == before  # nothing claimed, nothing skipped: still due
+    assert run_cli(proj, "bug", "found", "--summary", "a thing is broken", "--no-task")[0] == 0
+    rep = ST.run(env_for(proj, clk))
+    assert [r.state for r in rep.rows] == ["ran"] and len(runs) == 1
+
+
+def _no_main(env, st, job, now):
+    return JF.FactCtx(repo=env.repo, cfg=env.cfg, st=st, now=now, main=None, job=job)
+
+
+def test_an_undecidable_condition_is_recorded_once_and_never_fires(proj, runs):
+    define(proj, {"expr": "facts.main_red == false"})
+    clk = clock_now()
+    rep = ST.run(env_for(proj, clk, fact_ctx=_no_main))
+    assert [r.state for r in rep.rows] == [SF.SKIPPED]
+    assert "unavailable" in rep.rows[0].reason and "main" in rep.rows[0].reason
+    assert not runs
+    done = fires(proj)
+    assert len(done) == 1 and done[0]["state"] == SF.SKIPPED
+    again = ST.run(env_for(proj, clk, fact_ctx=_no_main))
+    assert not again.rows and not runs and len(fires(proj)) == 1
+
+
+def test_a_dry_run_decides_and_writes_nothing(proj, runs):
+    define(proj, {"expr": "facts.main_red == false"})
+    before = count_events(proj)
+    rep = ST.run(env_for(proj, clock_now(), fact_ctx=_no_main, dry_run=True))
+    assert [r.state for r in rep.rows] == [SF.SKIPPED]
+    assert count_events(proj) == before and not runs
+
+
+def test_a_stored_condition_that_no_longer_compiles_never_fires(proj, runs, monkeypatch):
+    define(proj, {"expr": "facts.open_bugs == 0"})
+    assert "open_bugs" in JF.FACTS  # the registry filled before one entry is taken away
+    monkeypatch.delitem(JF.FACTS.table, "open_bugs")
+    rep = ST.run(env_for(proj, clock_now()))
+    assert [r.state for r in rep.rows] == [SF.SKIPPED]
+    assert "unavailable" in rep.rows[0].reason
+    assert not runs
+
+
+def test_a_job_without_a_condition_reads_no_fact(proj, runs):
+    out = A.schedule_define(
+        proj, "audit", {"cadence": {"every_days": 1}, "action": NOTE, "misfire": "run_once"}
+    )
+    assert out.exit == 0
+
+    def boom(*_a):
+        raise AssertionError("no fact context for a job without a condition")
+
+    rep = ST.run(env_for(proj, clock_now(), fact_ctx=boom))
+    assert [r.state for r in rep.rows] == ["ran"]

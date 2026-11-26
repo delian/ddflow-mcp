@@ -22,11 +22,13 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
+from ..core import jobwhen as JW
 from ..core import outcome as O
 from ..core import schedule_spec as SS
 from ..core.model import SCHEDULE_FIELDS, Schedule, fold
 from ..services import cadence as CAD
 from ..services import jobdue as JD
+from ..services import jobwhen_grammar as JG
 from ..services import schedule as SV
 from ..services import schedule_doctor as SD
 from ..services import schedule_spec as SP
@@ -36,6 +38,25 @@ from ._base import _load
 
 #: The registered due evaluators whose passes are jobs now (judged by `core.jobdue`).
 JOB_EVALUATORS = frozenset({"count", "calendar"})
+#: The `schedule preview` form that echoes a condition instead of fire times (SJ-when-wiring).
+WHEN_FORM = "when"
+
+
+def _when_echo(job: Schedule) -> dict[str, Any]:
+    """What a write shows back of the job's condition (`Compiled.echo()`), nothing when it has none."""
+    if not job.when:
+        return {}
+    try:
+        return {"when": JG.compile_when(job.when).echo()}
+    except (
+        JW.WhenError
+    ) as exc:  # a definition was validated before it got here; say it, never raise
+        return {"when": {"canonical": JG.canonical_of(job.when), "problem": str(exc)}}
+
+
+def _row(d) -> dict[str, Any]:
+    """A job's row with its condition as canonical text (`condition`, "" when it has none)."""
+    return {**d.row(), "condition": JG.canonical_of(d.job.when)}
 
 
 def _defs(repo: Path, agent: str = ""):
@@ -63,7 +84,7 @@ def schedule_list(
     _log, cfg, st, defs = _defs(repo, agent)
     seen = _observed(cfg, st, defs, now)
     rows = [
-        {**d.row(), "observed": _compact(seen.get(_jid, {}))}
+        {**_row(d), "observed": _compact(seen.get(_jid, {}))}
         for _jid, d in sorted(defs.jobs.items())
         if (not tag or tag in d.job.tags) and (d.job.enabled or not enabled_only)
     ]
@@ -120,10 +141,19 @@ def schedule_preview(
     on_fold: str = "first",
 ) -> O.Outcome:
     """The next fire times of a time spec, local to its zone and in UTC, and the grammar's warnings,
-    writing nothing (a pure read: what a write echoes, available before the write)."""
+    writing nothing (a pure read: what a write echoes, available before the write). The form `when`
+    echoes a CONDITION instead: its canonical text, the facts it reads and its size, or the refusal
+    naming the column."""
+    if form == WHEN_FORM:
+        try:
+            echo = JG.compile_when(text).echo()
+        except JW.WhenError as exc:
+            return O.failed("schedule.preview", f"when {text!r}: {exc}", form=form, text=text)
+        return O.ok("schedule.preview", form=form, text=text, when=echo, next_fires=[])
     if form not in SS.FORMS:
         return O.failed(
-            "schedule.preview", f"a time spec is one of {', '.join(SS.FORMS)}, got {form!r}"
+            "schedule.preview",
+            f"a time spec is one of {', '.join(SS.FORMS)} (or {WHEN_FORM} for a condition), got {form!r}",
         )
     try:
         SS.parse(form, text)
@@ -162,7 +192,7 @@ def schedule_show(repo: Path, jid: str, *, agent: str = "", now: float | None = 
         return O.failed("schedule.show", f"no such job {jid!r}{why}", id=jid)
     return O.ok(
         "schedule.show",
-        **d.row(),
+        **_row(d),
         needed_by=sorted(i for i, o in defs.jobs.items() if jid in o.job.needs),
         conflicts=SV.conflicts_of(defs, jid, cfg),
         runs=list(st.cadences.get(jid, [])),
@@ -174,7 +204,7 @@ def schedule_show(repo: Path, jid: str, *, agent: str = "", now: float | None = 
 def schedule_search(repo: Path, query: str, *, agent: str = "") -> O.Outcome:
     """Jobs matching every word of `query` (id, title, tags, prompt, needs, scope, group)."""
     _log, _cfg, _st, defs = _defs(repo, agent)
-    rows = [d.row() for d in SV.search(defs, query)]
+    rows = [_row(d) for d in SV.search(defs, query)]
     if not rows:
         return O.nothing(
             "schedule.search",
@@ -223,6 +253,7 @@ def schedule_define(
         replaced=bool(shadowed and shadowed.source == SV.SOURCE_LOG),
         shadows=[shadowed.source] if shadowed and shadowed.source != SV.SOURCE_LOG else [],
         **SP.preview_job(job, CLOCK.wall()),  # the next fire times in the job zone and UTC
+        **_when_echo(job),  # the condition as it was understood
     )
 
 
@@ -251,7 +282,11 @@ def schedule_update(
         return refusal
     log.append("schedule.updated", jid, changed)
     return O.ok(
-        "schedule.updated", id=jid, changed=sorted(changed), **SP.preview_job(job, CLOCK.wall())
+        "schedule.updated",
+        id=jid,
+        changed=sorted(changed),
+        **SP.preview_job(job, CLOCK.wall()),
+        **_when_echo(job),
     )
 
 

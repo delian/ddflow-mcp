@@ -17,6 +17,11 @@ decides what to DO with a due occurrence:
   stays done: the crash is shown, not retried.
 * **misfire / coalesce / jitter** -- `core.jobdue`: several missed occurrences are ONE run (the
   newest); a job whose policy is `skip` records `skipped(misfire)` for a late one, once.
+* **decide before claim** -- a job's `when` condition (`services.jobwhen_grammar`) is decided before its
+  occurrence is claimed: `fire` goes on; `skip` (false) records NOTHING and the occurrence stays due, so a
+  later tick fires it once the condition holds (within the job's grace and misfire policy); `unavailable`
+  (a fact it could not read, a stored condition that no longer compiles) records `skipped` once per key
+  and NEVER fires. A job without a condition reads no fact.
 * **overlap** -- `skip`: an occurrence is not started while the job, or a job it conflicts with (a shared
   concurrency group or overlapping scope), has a live claim; recorded `skipped(overlap)`, once.
   `queue_one` leaves the occurrence due for a later tick; `replace` needs a runner that can cancel
@@ -48,10 +53,14 @@ from ..adapters.registry import Registry
 from ..config import Config
 from ..core import clock
 from ..core import jobdue as JD
+from ..core import jobwhen as JW
 from ..core import schedule_fire as SF
 from ..core.model import Schedule, State, fold
 from ..infra.log import EventLog
 from . import jobdue as JDS
+from . import jobfacts as JF
+from . import jobwhen_grammar as JG
+from . import mainwatch as MW
 from . import schedule as SV
 from . import schedule_spec as SP
 from . import ticks as TK
@@ -76,6 +85,10 @@ NONFATAL = (
 
 #: Fire states a report row carries beside the `core.schedule_fire` outcomes.
 WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
+#: A due occurrence whose condition is false: not claimed, nothing recorded, still due.
+CONDITION_FALSE = "condition-false"
+#: Row states that never land in the log.
+UNWRITTEN = (WOULD_FIRE, NO_RUNNER, CONDITION_FALSE)
 
 
 @dataclass
@@ -92,6 +105,9 @@ class TickEnv:
     force: bool = False
     #: Monotonic instant after which no new fire starts (None: unbounded).
     deadline: float | None = None
+    #: Builds the facts a job's condition reads: (env, state, job, now) -> `jobfacts.FactCtx`. None:
+    #: `default_fact_ctx` (the Git port, the log's events, main's state, each read only when needed).
+    fact_ctx: Callable[[TickEnv, State, Schedule, float], JF.FactCtx] | None = None
 
 
 @dataclass
@@ -126,7 +142,7 @@ class TickReport:
 
     def wrote(self) -> bool:
         """Did anything land in the log? (A dry run never does.)"""
-        return not self.dry_run and any(r.state not in (WOULD_FIRE, NO_RUNNER) for r in self.rows)
+        return not self.dry_run and any(r.state not in UNWRITTEN for r in self.rows)
 
     def data(self) -> dict[str, Any]:
         return {
@@ -423,6 +439,33 @@ def fire_now(
     return rep.rows[-1]
 
 
+def default_fact_ctx(env: TickEnv, st: State, job: Schedule, now: float) -> JF.FactCtx:
+    """The facts of one job's decision. One context per job: a per-job fact (`age_days`, `churn_lines
+    since=last_run`) is cached by the context, so two jobs never share one. Every source is lazy."""
+    return JF.FactCtx(
+        repo=env.repo,
+        cfg=env.cfg,
+        st=st,
+        now=now,
+        events=env.log.read_all,
+        main=lambda: MW.current(env.repo, env.cfg, st),
+        job=job,
+    )
+
+
+def _condition(p: _Pass, d: SV.Defined) -> JG.Decision:
+    """The job's `when`, decided now: `fire` when it has none (no fact is read), else `decide`'s answer;
+    a stored condition that no longer compiles is `unavailable`, never a fire."""
+    if not d.job.when:
+        return JG.Decision(JG.FIRE)
+    try:
+        compiled = JG.compile_when(d.job.when)
+    except JW.WhenError as exc:
+        return JG.Decision(JG.UNAVAILABLE, f"the condition does not compile: {exc}")
+    build = p.env.fact_ctx or default_fact_ctx
+    return JG.decide(compiled, build(p.env, p.st, d.job, p.now))
+
+
 def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     """Handle one due verdict; False when the pass must stop (budget, caps)."""
     if (stop := p.cap_reason()) and not p.env.dry_run:
@@ -459,6 +502,13 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
         else:
             note = "replace needs a runner that can cancel: " if d.job.overlap == "replace" else ""
             _record_skip(p, v, f"{note}overlap: {', '.join(held_by)} is still running")
+        return True
+    verdict = _condition(p, d)
+    if verdict.decision == JG.SKIP:
+        p.rep.rows.append(Row(v.job, v.run_key, CONDITION_FALSE, "the condition is false"))
+        return True
+    if verdict.decision != JG.FIRE:
+        _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
         return True
     _fire(p, d, v, runner)
     return True
