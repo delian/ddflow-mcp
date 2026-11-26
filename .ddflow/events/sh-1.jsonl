@@ -170,3 +170,4 @@
 {"agent":"sh-1","data":{"gate":"unit_tests"},"id":"ee27e51aac7053c8f5a821b8c","kind":"gate.started","lamport":236402,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T17:39:04.715200Z"}
 {"agent":"sh-1","data":{"at":1795715649.2530499,"holder":"sh-1"},"id":"e35cdec0b848c9f1497e55600","kind":"lease.renewed","lamport":236490,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T17:54:11.353538Z"}
 {"agent":"sh-1","data":{"at":1795715948.056133,"holder":"sh-1"},"id":"ecfb00265fb1b9b446cd48fef","kind":"lease.renewed","lamport":236516,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T17:59:08.444074Z"}
+{"agent":"sh-1","data":{"at":1795716558.2097828,"holder":"sh-1"},"id":"eb3240789923cb4266cef51d7","kind":"lease.renewed","lamport":236579,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T18:09:18.518636Z"}
