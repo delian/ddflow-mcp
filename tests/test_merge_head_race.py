@@ -96,3 +96,66 @@ def test_one_lost_race_is_retried_and_lands(tmp_path, monkeypatch):
     assert r.ok, r.err
     assert _run(repo, "show", "HEAD:code.py") == "item"
     assert (repo / "shard.jsonl").read_text() == "1\n2 another agent\n"
+
+
+def test_another_agents_staged_file_is_never_put_back(tmp_path, monkeypatch):
+    """Only the paths the merged branch changed are the merge's; a file another agent
+    stages while the merge is failing (worktree == index) keeps its staged and working copy.
+    (git refuses to START a merge over staged changes, so the window is after the race.)"""
+    repo = _repo(tmp_path)
+    real = _racing_git(repo, races=2)
+    seen = {"races": 0}
+
+    def git(where, *args, **kw):
+        r = real(where, *args, **kw)
+        if args[:1] == ("merge",) and r.err == RACE:
+            seen["races"] += 1
+            if seen["races"] == 2:  # the retry lost too; another agent stages meanwhile
+                (repo / "notes.md").write_text("theirs\n")
+                assert G.run(repo, "add", "notes.md").ok
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok
+    assert _run(repo, "diff", "--cached", "--name-only") == "notes.md"
+    assert (repo / "notes.md").read_text() == "theirs\n"
+    assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
+
+
+def test_a_merge_path_changed_since_it_was_written_is_reported_not_claimed_clean(
+    tmp_path, monkeypatch
+):
+    repo = _repo(tmp_path)
+    real = _racing_git(repo, races=2)
+
+    def git(where, *args, **kw):
+        r = real(where, *args, **kw)
+        if args[:1] == ("merge",) and r.err == RACE:
+            (repo / "new.py").write_text("touched by someone after the merge wrote it\n")
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok
+    assert "new.py" in r.err and "is as it was" not in r.err
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "marker kept for a person"
+
+
+def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok  # conflict
+
+    paths, problems = RB._put_back(repo, "item")
+
+    assert problems == [] and "code.py" in paths
+    assert (repo / "code.py").read_text() == "main\n"
+    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""

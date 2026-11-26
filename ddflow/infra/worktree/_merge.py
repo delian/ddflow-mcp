@@ -157,7 +157,7 @@ def _premerge(tree: Path) -> tuple[G.GitResult | None, bool | None]:
 
 
 def _after_lost_race(
-    tree: Path, args: list[str], cfg: Config, r: G.GitResult, was_merging: bool | None
+    tree: Path, args: list[str], cfg: Config, r: G.GitResult, was_merging: bool | None, source: str
 ) -> G.GitResult:
     """``r``, or ONE more attempt when the merge commit lost the race for HEAD to another
     commit (an agent's event log on shared main): what this merge staged is put back first,
@@ -165,7 +165,7 @@ def _after_lost_race(
     Only a merge this call began (``was_merging`` False) is ever put back."""
     if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
         return r
-    _, problems = _put_back(tree)
+    _, problems = _put_back(tree, source)
     return r if problems else _merge_retrying_stash(tree, args, cfg)
 
 
@@ -190,7 +190,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     if refusal is not None:
         return refusal
     r = _merge_retrying_stash(tree, args, cfg)
-    r = _after_lost_race(tree, args, cfg, r, was_merging)
+    r = _after_lost_race(tree, args, cfg, r, was_merging, source)
     if not r.ok and was_merging is True:
         r = G.GitResult(r.code, r.out, r.err, attempted=False)  # someone else's merge is open
     # Not `not was_merging`: None ("could not tell" before) still gets the re-probe and
@@ -227,17 +227,28 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
             # Unstage it, as a failed merge is aborted: left staged, the next commit
             # anyone makes in this tree would carry it (B6926ec1ad9).
             undone = _W.git(tree, "reset", "--merge")
-            state = (
-                f"The squash was unstaged; {tree} is as it was."
-                if undone.ok
-                else f"Unstaging it ALSO failed ({undone.err}): run `git -C {tree} reset "
-                f"--merge` by hand."
-            )
+            state = f"The squash was unstaged; {tree} is as it was."
+            if not undone.ok:  # another agent's dirty file: put back only the squash's paths
+                state = _squash_put_back(tree, source, undone.err)
             return G.GitResult(
                 GIT_REFUSED, c.out, f"squash staged but commit failed: {c.err or c.out}\n\n{state}"
             )
         return c
     return r
+
+
+def _squash_put_back(tree: Path, source: str, why: str) -> str:
+    """What a failed squash commit left, once its own paths were put back (Bb7272fbc5d)."""
+    paths, problems = _put_back(tree, source)
+    if not problems:
+        return (
+            f"Unstaging it failed ({why}), so its {len(paths)} path(s) were put back one by "
+            f"one; {tree} is as it was, every other uncommitted change kept."
+        )
+    return (
+        f"Unstaging it failed ({why}) and putting back its paths failed too "
+        f"({'; '.join(problems[:_NAMED])}): {tree} still holds them."
+    )
 
 
 #: Set by `ddflow merge` on the commit that concludes a squash: the squashed commit, so
@@ -292,11 +303,11 @@ def _abandon_merge(tree: Path, source: str, r: G.GitResult) -> G.GitResult:
     if aborted.ok:
         state = f"The merge was aborted; {tree} is as it was."
     else:  # git could not abort (another agent's dirty file): put back only our own paths
-        paths, problems = _put_back(tree)
+        paths, problems = _put_back(tree, source)
         state = (
-            f"Aborting it failed ({aborted.err}), so the {len(paths)} path(s) this merge "
-            f"staged were put back one by one; {tree} is as it was, another agent's "
-            f"uncommitted changes kept."
+            f"Aborting it failed ({aborted.err}), so the {len(paths)} path(s) of this merge "
+            f"were put back one by one and MERGE_HEAD dropped; {tree} is as it was, every "
+            f"other uncommitted change kept."
             if not problems
             else f"Aborting it failed ({aborted.err}) and putting back its paths failed too "
             f"({'; '.join(problems[:_NAMED])}): {tree} is left mid-merge. Restore each path "
