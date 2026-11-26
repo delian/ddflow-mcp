@@ -19,7 +19,8 @@
 # is an error either way; a tool call line (its documented shape: a tool_use content block).
 # NOT MAPPED: user/tool_result lines, system lines other than init, rate_limit_event (only status
 # "allowed" was seen: no `limit` rule is invented), partial-message stream_event lines; skipped.
-# A thinking block is `progress` with no text (the thinking is not kept); a tool_use in block 0 or 1 is `tool`.
+# A thinking block is `progress` with no text (the thinking is not kept); a tool_use in block 0 is `tool`; a
+# [text, tool_use] line gives `progress` (its text) then `tool`.
 
 [[rule]]
 emit = "started"
@@ -50,10 +51,11 @@ emit = "tool"
 when = { path = "message.content.0.type", equals = "tool_use" }
 fields = { name = "message.content.0.name", id = "message.content.0.id" }
 
+# a text block then a tool call on one line (not seen in the capture): the text stays progress, the call a tool
 [[rule]]
-emit = "tool"
+emit = ["progress", "tool"]
 when = { path = "message.content.1.type", equals = "tool_use" }
-fields = { name = "message.content.1.name", id = "message.content.1.id" }
+fields = { text = "message.content.0.text", name = "message.content.1.name", id = "message.content.1.id" }
 
 # any other assistant message (text, thinking): activity, so the idle watchdog sees the lane work
 [[rule]]

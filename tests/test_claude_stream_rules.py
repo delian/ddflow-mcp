@@ -329,11 +329,13 @@ def test_a_lane_whose_claude_prints_no_stream_line_is_unenforced_and_not_ok(tmp_
 
 
 def test_a_text_block_before_a_tool_call_on_one_line_keeps_the_call(tmp_path):
-    """One-block-per-line is unverified (meta.json): a [text, tool_use] line still yields `tool`."""
+    """A [text, tool_use] line (not seen in the capture) keeps both: the text as progress, then the call."""
     rules, _ = _rules(tmp_path)
     line = json.dumps({"type": "assistant", "session_id": SESSION, "message": {"content": [
         {"type": "text", "text": "Now editing."},
         {"type": "tool_use", "id": "toolu-2", "name": "Edit", "input": {}},
     ]}})  # fmt: skip
     got = SM.map_line_all(line, rules)
-    assert [(e.event, e.fields) for e in got] == [("tool", {"name": "Edit", "id": "toolu-2"})]
+    assert [e.event for e in got] == ["progress", "tool"]
+    assert got[0].fields["text"] == "Now editing."
+    assert got[1].fields["name"] == "Edit" and got[1].fields["id"] == "toolu-2"
