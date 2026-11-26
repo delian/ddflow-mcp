@@ -79,12 +79,10 @@ def test_b92_the_loop_consumes_bounded_monitor_actions_instead_of_abandoning_pau
         "attempt_budget",
     ):
         assert needle in text
-    assert "its `item` parameter set to `fix-X`" in P.render(
-        P.resolve_command("implement"), scope="fix-X"
-    )
-    assert "its `item` parameter set to `P1`" in P.render(
-        P.resolve_command("implement"), scope="P1"
-    )
+    scoped = P.render(P.resolve_command("implement"), scope="fix-X finish the remaining gates")
+    assert "verified leading task/phase id" in scoped
+    assert "item` parameter set to `fix-X finish the remaining gates" not in scoped
+    assert "guidance-only scope omits `item`" in scoped
 
 
 def test_the_reviewer_rules_live_once_in_the_driver_not_in_the_loop():

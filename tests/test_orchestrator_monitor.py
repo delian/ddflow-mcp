@@ -20,6 +20,7 @@ Refill is advised here and performed by the control session (D-autodrive-answers
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -31,8 +32,16 @@ from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
+from ddflow.infra.log import EventLog
+from ddflow.services import leases as LEASES
 from ddflow.services.ask import engine as ASK
-from ddflow.services.orchestrator import Act, action_row, continuation_row, monitor
+from ddflow.services.orchestrator import (
+    Act,
+    action_row,
+    continuation_row,
+    monitor,
+    remaining_resume_attempts,
+)
 
 
 def _task(log, tid, *, parent, priority, tags=(), globs=None):
@@ -85,12 +94,33 @@ def test_b92_autonomous_recover_claims_and_revalidates_the_preserved_work(log, c
 
     row = action_row(cfg, act, owner="controller", now=100.0)
 
-    assert row["next_call"]["cli"] == "ddflow claim STALL"
+    assert row["next_call"]["cli"] == "ddflow claim STALL --agent controller"
     assert row["next_call"]["mcp"] == {
         "tool": "ddflow_claim",
         "arguments": {"id": "STALL", "as_agent": "controller"},
     }
     assert row["agent_action"]["call"]["tool"] == "ddflow_claim"
+
+
+def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
+    """The emitted CLI adopts the clean foreign lease under the advertised controller."""
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
+    assert code == 0, out + err
+    log = EventLog(repo, "tester")
+    LEASES.expire(log, "STALL", reason="fixture crash")
+
+    row = dispatch(repo, agent="controller", item="STALL", briefs=False).data["actions"][0]
+    cli = row["next_call"]["cli"]
+    assert row["verb"] == "recover" and "--adopt" in cli
+    assert "--agent controller" in cli and f"--repo {repo}" in cli
+    code, out, err = run_cli(repo, *shlex.split(cli)[1:])
+    assert code == 0, out + err
+
+    events = EventLog(repo).read_all()
+    assert fold(events).items["STALL"].lease.holder == "controller"
+    assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
 
 
 def test_monitor_complete_keeps_the_merged_sha(log, cfg):
@@ -420,7 +450,7 @@ def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
 
     assert action.verb == "complete"
     assert action_row(cfg, action, owner="controller", now=100.0)["next_call"]["cli"].endswith(
-        "complete PAUSED"
+        "complete PAUSED --agent controller"
     )
     handoff = continuation_row(
         cfg, st, st.items["PAUSED"], note="stop", owner="controller", now=100.0
@@ -500,7 +530,7 @@ def test_b92_stale_pause_keeps_a_bounded_claim_revalidation(log, cfg):
     assert "reverify" in action.why
     row = action_row(cfg, action, owner="controller", now=deadline + 1)
     assert row["attempt_budget"] == cfg.dispatch.resume_per_lane_h
-    assert row["next_call"]["cli"] == "ddflow claim PAUSED"
+    assert row["next_call"]["cli"] == "ddflow claim PAUSED --agent controller"
 
 
 def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
@@ -521,7 +551,7 @@ def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
         "actions"
     ][0]
     assert row["verb"] == "resume"
-    assert row["next_call"]["cli"] == f"ddflow claim NOSTALE --repo {repo}"
+    assert row["next_call"]["cli"] == f"ddflow claim NOSTALE --agent controller --repo {repo}"
     code, out, err = run_cli(repo, "claim", "NOSTALE", agent="next-lane")
     assert code == 0, out + err
 
@@ -535,7 +565,7 @@ def test_b92_stale_worktree_pause_executes_its_claim_and_spends_budget(repo):
         "actions"
     ][0]
     assert row["verb"] == "resume"
-    assert row["next_call"]["cli"] == f"ddflow claim PAUSED --repo {repo}"
+    assert row["next_call"]["cli"] == f"ddflow claim PAUSED --agent controller --repo {repo}"
     code, out, err = run_cli(repo, "claim", "PAUSED", agent="next-lane")
     assert code == 0, out + err
     code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "revalidated", agent="next-lane")

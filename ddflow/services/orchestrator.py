@@ -106,6 +106,7 @@ class Act:
     item: str
     why: str = ""
     approval: dict[str, Any] | None = None
+    holder: str = ""
 
 
 def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
@@ -126,8 +127,10 @@ def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
     return by_item
 
 
-def _cli_in_repo(cli: str, repo: str | None) -> str:
-    """Preserve the target checkout in a local-agent CLI handoff, shell-safely."""
+def _cli_in_repo(cli: str, repo: str | None, *, owner: str = "") -> str:
+    """Preserve the target checkout and owner in a local-agent CLI handoff, shell-safely."""
+    if owner:
+        cli = f"{cli} --agent {shlex.quote(owner)}"
     if not repo or " --repo " in cli or cli.endswith(" --repo"):
         return cli
     return f"{cli} --repo {shlex.quote(repo)}"
@@ -227,8 +230,18 @@ def action_row(
     if remaining is not None and act.verb in {"recover", "resume"}:
         attempts = min(attempts, max(0, remaining))
     available = cfg.dispatch.actions_max > 0 and attempts > 0
+    recover_call = (
+        (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item})
+        if not act.holder or act.holder == controller
+        else (
+            f"ddflow recover --item {act.item} --adopt --reason "
+            f"{shlex.quote('bounded interrupted-item recovery')}",
+            "ddflow_recover",
+            {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
+        )
+    )
     calls = {
-        "recover": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
+        "recover": recover_call,
         "complete": (
             f"ddflow complete {act.item}",
             "ddflow_complete",
@@ -238,7 +251,7 @@ def action_row(
         "fill": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]
-    cli = _cli_in_repo(cli, repo)
+    cli = _cli_in_repo(cli, repo, owner=controller)
     arguments["as_agent"] = controller
     row: dict[str, Any] = {
         "schema": "dispatch_action@1",
@@ -392,7 +405,9 @@ def monitor(
         in_cycle=in_cycle,
         cycles=cycles,
     ):
-        acts.append(Act("recover", it.id, interrupted(state, it, live)))
+        acts.append(
+            Act("recover", it.id, interrupted(state, it, live), holder=it.lease.holder if it.lease else "")
+        )
     for it in fill_order(
         cfg,
         state,
