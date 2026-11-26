@@ -181,27 +181,33 @@ class GitLab:
         counted, but it does not void a dated person's approval either.
         """
         number = info.number
-        versions = self._api(
-            "-X",
-            "GET",
-            f"projects/:id/merge_requests/{number}/versions",
-            "-f",
-            f"per_page={NOTES_PAGE}",
-            what=f"versions !{number}",
-        )
-        pushed = next(
-            (
-                _when(v.get("created_at"))
-                for v in versions or []
-                if isinstance(v, dict) and v.get("head_commit_sha") == info.head_sha
-            ),
-            None,
-        )
+        pushed = self._pushed_at(number, info.head_sha)
         if pushed is None:
             raise ForgeUnavailable(f"!{number}: the current head is not among its versions")
         latest = self._approval_times(number, wanted)
         current = {who for who, when in latest.items() if when >= pushed}
         return current, wanted - set(latest)
+
+    def _pushed_at(self, number: int, head_sha: str) -> datetime | None:
+        """When the version whose head is `head_sha` was created: the MR's versions are
+        paged (`NOTES_PAGE` a page, at most `NOTES_PAGES` pages) until it is found."""
+        for page in range(1, NOTES_PAGES + 1):
+            versions = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/merge_requests/{number}/versions",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"versions !{number} page {page}",
+            )
+            for v in versions or []:
+                if isinstance(v, dict) and v.get("head_commit_sha") == head_sha:
+                    return _when(v.get("created_at"))
+            if len(versions or []) < NOTES_PAGE:
+                break
+        return None
 
     def _approval_times(self, number: int, wanted: set[str]) -> dict[str, datetime]:
         """Each wanted user's LATEST "approved this merge request" system note time, from

@@ -258,6 +258,33 @@ def test_the_reason_for_unknown_approvers_reaches_the_verdict():
     assert "could not say" in v.reason and "rate limited" in v.reason
 
 
+def test_gitlab_finds_the_current_head_on_a_later_versions_page(monkeypatch, tmp_path):
+    page1 = [
+        {"head_commit_sha": f"old{i}", "created_at": "2026-11-20T10:00:00Z"}
+        for i in range(forge_gitlab.NOTES_PAGE)
+    ]
+    page2 = [{"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"}]
+
+    def answer(*a, what):
+        if a[2].endswith("/versions"):
+            return page2 if "page=2" in a else page1
+        return {
+            "projects/:id/merge_requests/7": {"iid": 7, "state": "opened", "sha": "h"},
+            "projects/:id/merge_requests/7/approvals": {
+                "approved": True,
+                "approved_by": [{"user": {"id": 6, "username": "alice"}}],
+            },
+            "user": {"username": "lane"},
+            "users/6": {"id": 6, "username": "alice", "bot": False},
+            "projects/:id/merge_requests/7/notes": [_note("alice", "2026-11-26T11:00:00Z")],
+        }[a[2]]
+
+    gl = forge_gitlab.GitLab(tmp_path)
+    monkeypatch.setattr(gl, "_api", answer)
+    info = gl.view(7)
+    assert info.approvals_known and [a.login for a in info.approvals] == ["alice"]
+
+
 def test_gitlab_versions_are_asked_a_full_page(monkeypatch, tmp_path):
     seen = []
     versions = [{"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"}]
