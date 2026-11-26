@@ -49,6 +49,10 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.rules is not None
     assert kind.rules.lifecycle is not None
     assert kind.rules.lifecycle.initial == "stopped"
+
+
+def test_lifecycle_sensitive_verbs_are_explicitly_supported_or_declined():
+    kind = R.KINDS["daemon"]
     assert "independent lifecycle histories" in kind.declined["merge"]
     assert "causal owner/state history" in kind.declined["split"]
     assert "revise" in kind.verbs
