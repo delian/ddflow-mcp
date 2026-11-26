@@ -85,6 +85,7 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
                 "tags": list(bug.tags),
                 "regression_tests": ids,
                 "target": bug.fix_task,
+                "base": BSUM.base_of_summary(bug.summary),
             }
         )
     return rows, notes
@@ -189,7 +190,8 @@ def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner, siblings=N
     another of its open bugs still needs (``siblings``: every open bug naming a fix task):
     that bug still fails or could not be judged, or was not rechecked this pass."""
     wanted = {r["id"]: list(r["regression_tests"]) for r in rows}
-    with make_runner(repo, cfg, wanted) as recheck:
+    bases = {r["id"]: r.get("base") or "" for r in rows}
+    with make_runner(repo, cfg, wanted, bases=bases) as recheck:
         report = OBS.baseline_red(rows, recheck)
     proposed = {OBS.bug_of(f) for f in report.findings}
     ran = set(wanted)
@@ -295,35 +297,36 @@ def _default_run(cfg):
 
 @contextlib.contextmanager
 def runner(
-    repo: Path, cfg, wanted: Mapping[str, list[str]], *, gates=None, run=None
+    repo: Path, cfg, wanted: Mapping[str, list[str]], *, bases=None, gates=None, run=None
 ) -> Iterator[Recheck]:
-    """A ``recheck(bug_id, test_id)`` over the base tip: each bug's named ids run ONCE,
-    together, in one scratch checkout made for the pass; each id reads its own verdict.
-    ``wanted`` names the bugs and ids the pass may ask about; anything else is not run."""
+    """A ``recheck(bug_id, test_id)``: each bug's named ids run ONCE, together, on the tip of
+    the base it was filed against (``bases``; the default branch when none was recorded), in
+    one scratch checkout per base made for the pass; each id reads its own verdict. ``wanted``
+    names the bugs and ids the pass may ask about; anything else is not run."""
     gdef = (load_gates(repo, cfg) if gates is None else gates).get("unit_tests")
-    base = W.default_branch(repo)
-    sha = W.rev(repo, base) if base else ""
+    default = W.default_branch(repo)
     execute = run or _default_run(cfg)
     done: dict[str, dict[str, OBS.Recheck]] = {}
     with contextlib.ExitStack() as stack:
-        tree: list[Path | None] = []
+        trees: dict[str, Path | None] = {}
 
-        def checkout() -> Path | None:
-            if not tree:
+        def checkout(sha: str) -> Path | None:
+            if sha not in trees:
                 made = stack.enter_context(
                     W.scratch_tree(repo, sha, detach=True, prefix="ddflow-obsolete.", quiet=True)
                 )
-                tree.append(made.path)
-            return tree[0]
+                trees[sha] = made.path
+            return trees[sha]
 
-        def measure(ids: list[str]) -> dict[str, OBS.Recheck]:
+        def measure(ids: list[str], base: str) -> dict[str, OBS.Recheck]:
+            sha = W.rev(repo, base) if base else ""
             why = ""
             if gdef is None:
                 why = "no unit_tests gate to run the test with"
             elif not sha:
                 why = f"the base {base or '(none)'} does not resolve"
-            elif (where := checkout()) is None:
-                why = "no scratch checkout of the base could be made"
+            elif (where := checkout(sha)) is None:
+                why = f"no scratch checkout of {base} could be made"
             elif not (cmd := TS.run_command(gdef.command, ids, where)):
                 why = "the unit_tests command does not run pytest"
             if why:
@@ -336,7 +339,7 @@ def runner(
             if test_id not in ids:
                 return _unavailable(f"{test_id} is not a named id of {bug_id}")
             if bug_id not in done:
-                done[bug_id] = measure(ids)
+                done[bug_id] = measure(ids, (bases or {}).get(bug_id) or default)
             return done[bug_id][test_id]
 
         yield recheck

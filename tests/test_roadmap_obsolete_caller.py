@@ -772,3 +772,28 @@ def test_the_cap_never_splits_bugs_that_share_a_fix_task():
 
     assert [r["id"] for r in kept] == ["B-a1", "B-a2"]
     assert rest == ["B-b1"]
+
+
+def test_the_summary_gives_back_the_base_it_was_filed_against():
+    text = BS.summary_text("release", "e2a6353240aa", [GREEN_ID], "fix-X", "ci")
+
+    assert BS.base_of_summary(text) == "release"
+    assert BS.base_of_summary("free prose") == ""
+
+
+def test_a_bug_filed_against_another_base_is_rechecked_on_that_base(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    _git(repo, "branch", "release")  # release keeps the red test
+    (repo / "tests" / "test_red.py").write_text("def test_red():\n    assert True\n")
+    _git(repo, "commit", "-qam", "red fixed on main only")
+    wanted = {"B-main": [RED_ID], "B-release": [RED_ID]}
+    bases = {"B-main": "main", "B-release": "release"}
+    with RO.runner(repo, Config.load(repo), wanted, bases=bases) as recheck:
+        on_main, on_release = recheck("B-main", RED_ID), recheck("B-release", RED_ID)
+
+    assert on_main.status == "passed"
+    assert on_release.status == "failed"
+    assert on_release.commit == _git(repo, "rev-parse", "release")

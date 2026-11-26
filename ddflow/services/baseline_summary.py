@@ -56,6 +56,16 @@ def _split(listed: str) -> list[str]:
     return whole if whole is not None else _NEXT_ID.split(listed)
 
 
+def base_of_summary(summary: str) -> str:
+    """The base branch `summary_text` named (``main`` of ``main (e2a63532) is red: ...``), or
+    "" for a summary it did not write."""
+    if not isinstance(summary, str) or _HEAD not in summary:
+        return ""
+    head = summary.partition(_HEAD)[0]
+    base, sep, rest = head.rpartition(" (")
+    return base.strip() if sep and rest.endswith(")") and base.strip() else ""
+
+
 def ids_of_summary(summary: str) -> list[str]:
     """The test ids `summary_text` wrote, in order; [] for a summary it did not write.
 

@@ -56,7 +56,7 @@ proposals.
 `run` (and `plan`) also recheck every open bug tagged `baseline-red`, the ones a ci or unit_tests gate
 files when its failing tests fail on the base too. The failing test ids are read back from the bug's
 summary, and each bug's ids are run together, once (tests that fail only in combination still fail),
-in one scratch checkout of the base tip made for the run, with the project's unit_tests command and
+on the tip of the base branch the bug was filed against (one scratch checkout per base), with the project's unit_tests command and
 `-rA`; each id reads its own result from pytest's short test summary. When every id of a bug passes on that commit, the run files an
 `obsolete_baseline_red` PROPOSAL on the bug's fix task, naming the bug, the tests and the commit (bugs
 that share a fix task are named in one proposal). It never closes the bug or abandons the task: the
