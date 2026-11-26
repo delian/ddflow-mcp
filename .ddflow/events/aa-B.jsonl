@@ -163,3 +163,4 @@
 {"agent":"aa-B","data":{"gate":"unit_tests"},"id":"eb4a1a489eb905d34b10a4b39","kind":"gate.started","lamport":235529,"schema":1,"subject":"P-agent-parity.descriptor-data.codex","ts":"2026-11-26T15:30:30.404710Z"}
 {"agent":"aa-B","data":{"at":1795707939.0386355,"holder":"aa-B"},"id":"ee2c574feada2e058528b2009","kind":"lease.renewed","lamport":235630,"schema":1,"subject":"P-agent-parity.descriptor-data.codex","ts":"2026-11-26T15:45:39.202256Z"}
 {"agent":"aa-B","data":{"at":1795708293.9529102,"holder":"aa-B"},"id":"e32fe2bb3d3fcf0b76d5791c9","kind":"lease.renewed","lamport":235666,"schema":1,"subject":"P-agent-parity.descriptor-data.codex","ts":"2026-11-26T15:51:34.228858Z"}
+{"agent":"aa-B","data":{"at":1795708845.2196887,"holder":"aa-B"},"id":"eaab9f19abd3ac55db3fb2f0f","kind":"lease.renewed","lamport":235722,"schema":1,"subject":"P-agent-parity.descriptor-data.codex","ts":"2026-11-26T16:00:45.663851Z"}
