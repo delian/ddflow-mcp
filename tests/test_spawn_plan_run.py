@@ -57,7 +57,12 @@ def test_a_placeholder_only_a_supervised_lane_renders_refuses_the_process_route_
 
 
 def _run(**over) -> P.RunInfo:
-    base = {"enabled": True, "kill_file": ".ddflow/local/spawn.off", "approved": ("kilo-lan",)}
+    base = {
+        "enabled": True,
+        "kill_file": ".ddflow/local/spawn.off",
+        "approved": ("kilo-lan",),
+        "serves": (("kilo-lan", "m", "lan"),),
+    }
     base.update(over)
     return P.RunInfo(**base)
 
@@ -322,3 +327,31 @@ def test_inline_json_in_an_argv_is_not_mistaken_for_a_placeholder():
     f = replace(F.load("kilo"), argv=("{binary}", "run", "--settings", '{"model":"x"}', "{brief}"))
     plan = P.plan(_spec("kilo"), _inputs("kilo", facts=f))
     assert plan.route == "process" and '{"model":"x"}' in plan.agent_action["argv"]
+
+
+# --- roborev 5214 findings ----------------------------------------------------------------------
+
+
+def test_a_run_honours_the_model_and_route_or_is_not_offered():
+    item = P.ItemInfo("X1", "")
+    other = P.plan(_spec("kilo", model="other"), _inputs("kilo", run=_run(), item=item))
+    run = other.considered[0]
+    assert run["usable"] is False and "no approved template runs model 'other'" in run["why"]
+    assert other.route == "process"
+    two = _run(approved=("a", "b"), serves=(("a", "m1", "lan"), ("b", "m2", "lan")))
+    picked = P.plan(_spec("kilo", model="m2"), _inputs("kilo", run=two, item=item))
+    assert picked.route == "run" and picked.instruct["spawn_run"]["template"] == "b"
+
+
+def test_effort_or_permissions_keep_the_process_route():
+    item = P.ItemInfo("X1", "")
+    plan = P.plan(_spec("claude", effort="low"), _inputs("claude", run=_run(), item=item))
+    assert plan.considered[0]["usable"] is False and "effort" in plan.considered[0]["why"]
+
+
+def test_the_text_puts_the_callers_claim_before_the_argv_and_prints_the_release():
+    from ddflow.services.spawn import render as R
+
+    text = R.text(P.plan(_spec("kilo"), _inputs("kilo", item=P.ItemInfo("X1", ""))).to_dict())
+    assert text.index("claim first") < text.index("argv:")
+    assert "if it never starts: ddflow release X1" in text

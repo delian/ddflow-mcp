@@ -114,7 +114,7 @@ def _run_info(
     for it, judged by the SAME refusals `--run` applies (`spawn_run._inputs` + `services.spawn.run`:
     approval, template problems, budget ceiling, route and key NAME, endpoint slots, caps)."""
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
-    approved, unapproved, broken = [], [], []
+    approved, unapproved, broken, serves = [], [], [], []
     for name, t in sorted(templates.items()):
         if t.harness != worker:
             continue
@@ -125,6 +125,7 @@ def _run_info(
         ]  # fmt: skip
         if not refs:
             approved.append(name)
+            serves.append((name, t.model, t.route))
         elif all(r.code == "unapproved" for r in refs):
             unapproved.append((name, "; ".join(r.reason for r in refs)))
         else:
@@ -136,6 +137,7 @@ def _run_info(
         approved=tuple(approved),
         unapproved=tuple(unapproved),
         broken=tuple(broken),
+        serves=tuple(serves),
         wait_max_s=cfg.lanes.run_wall_s + cfg.lanes.stop_grace_s if cfg.lanes.run_wall_s else 0,
     )
 
@@ -143,7 +145,8 @@ def _run_info(
 def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).
-    The files are bounded by XA-spawn-prune (spawn.keep_ended), with the lane files."""
+    Nothing removes them yet: one small file per distinct brief; XA-spawn-prune (open) adds the
+    bound, with the lane files."""
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
     # named by its content too: two plans for one worker with different briefs never share a file

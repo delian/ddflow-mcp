@@ -21,12 +21,18 @@ def refusals(plan: dict[str, Any]) -> str:
     )
 
 
+def _claim_line(cl: dict[str, Any]) -> str:
+    return f"claim first ({cl['by']}): {' '.join(cl['argv'])}"
+
+
 def _instruct_lines(plan: dict[str, Any], brief_chars: int) -> list[str]:
     """What the caller does: the argv (and files to write), the run call, the native call or the
     brief."""
     lines: list[str] = []
     ins, act = plan["instruct"], plan["agent_action"]
     if act:
+        if plan["claim"]:  # the caller claims BEFORE the argv: it creates the argv's cwd
+            lines.append(_claim_line(plan["claim"]))
         lines += [
             f"write first: {f['path']} (the {f['holds']})"
             for f in act.get("files", [])
@@ -39,6 +45,8 @@ def _instruct_lines(plan: dict[str, Any], brief_chars: int) -> list[str]:
             f"  with: {act['run_with']}",
             f"  expect: {act['expect']}",
         ]
+        if fail := act.get("on_launch_failure"):
+            lines.append(f"  if it never starts: {' '.join(fail['argv'])}")
     elif ins.get("spawn_run"):
         c = ins["spawn_run"]
         lines += [
@@ -65,9 +73,8 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         lines.append(refusals(plan))
     ins = plan["instruct"]
     lines += _instruct_lines(plan, brief_chars)
-    if plan["claim"]:
-        cl = plan["claim"]
-        lines.append(f"claim first ({cl['by']}): {' '.join(cl['argv'])}")
+    if plan["claim"] and not plan["agent_action"]:
+        lines.append(_claim_line(plan["claim"]))
     if plan["record"]:
         c = plan["record"]["call"]
         lines.append(

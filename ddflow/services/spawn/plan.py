@@ -352,7 +352,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
     f = inp.facts
     out = []
     if run is not None and "process" in inp.spawn.route_order:
-        out.append(RR.run_route(spec.item, spec.worktree, run, spec.budget_usd))
+        out.append(RR.run_route(spec, run))
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
@@ -526,8 +526,8 @@ def _run_first(spec: Spec, inp: Inputs) -> bool:
     --model is not required (the run ignores it)."""
     if "process" not in inp.spawn.route_order:
         return False
-    run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run, spec.depth)
-    return bool(RR.run_route(spec.item, spec.worktree, run, spec.budget_usd)["usable"])
+    run = RR.run_info(spec, inp.remote, inp.run)
+    return bool(RR.run_route(spec, run)["usable"])
 
 
 def plan(spec: Spec, inp: Inputs) -> Plan:
@@ -539,7 +539,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     profile = _checks(spec, inp, p, model)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
-    p.run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run, spec.depth)
+    p.run = RR.run_info(spec, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
     if p.refused:
         return p

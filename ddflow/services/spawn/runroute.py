@@ -33,6 +33,7 @@ class RunInfo:
     approved: tuple[str, ...] = ()  #: templates for this worker a person approved, sound
     unapproved: tuple[tuple[str, str], ...] = ()  #: (template, why) not approved at its digest
     broken: tuple[tuple[str, str], ...] = ()  #: (template, problem) a run would refuse
+    serves: tuple[tuple[str, str, str], ...] = ()  #: (template, model, route) of approved ones
     wait_max_s: int = 0  #: lanes.run_wall_s + lanes.stop_grace_s; 0 = no wall bound is set
 
 
@@ -57,34 +58,58 @@ def unrendered(argv: tuple[str, ...] | list[str], brief_file: str) -> str:
     return ""
 
 
-def run_route(
-    item: str, worktree: str, run: dict[str, Any], budget_usd: float | None = None
-) -> dict[str, Any]:
-    """The supervised `spawn --run` route, usable or why not. A run's budget is its template's,
-    so an explicit --budget-usd asks for what the run call cannot carry: the process route,
-    which passes the harness's budget flag, answers it instead."""
+def run_route(spec: Any, run: dict[str, Any]) -> dict[str, Any]:
+    """The supervised `spawn --run` route for ``spec`` (a `plan.Spec`), usable or why not. A run's
+    model, route, budget, effort and permissions are its template's: an option the plan names is
+    honoured only by a template that matches it (model, route), else the run is not offered and
+    the process route, which passes the option, answers instead."""
     why = ""
     if not run["available"]:
         why = run["reason"]
-    elif not item:
+    elif not spec.item:
         why = "spawn --run needs --item: a lane works one claimed item"
-    elif worktree != "new":
-        why = f"spawn --run claims a worktree of its own; worktree={worktree} asks otherwise"
-    elif budget_usd is not None:
+    elif spec.worktree != "new":
+        why = f"spawn --run claims a worktree of its own; worktree={spec.worktree} asks otherwise"
+    elif spec.budget_usd is not None:
         why = (
             "a run's budget is its template's; --budget-usd asks for a cap the run call cannot set"
+        )
+    elif asked := [k for k in ("effort", "permissions") if getattr(spec, k)]:
+        why = f"a run's template fixes {' and '.join(asked)}; --{' --'.join(asked)} ask otherwise"
+    elif not run["matching"]:
+        why = (
+            f"no approved template runs model {spec.model or 'any'!r} on route "
+            f"{spec.route or 'any'!r} (approved: {', '.join(run['serves']) or 'none'})"
         )
     return {"route": "run", "usable": not why, "why": why or "supervised lane, approved template"}
 
 
-def run_info(worker: str, item: str, remote: bool, r: RunInfo, depth: int = 0) -> dict[str, Any]:
-    """The `run` field: whether `ddflow spawn --run` can start ``worker``, and why not."""
+def _matching(spec: Any, r: RunInfo) -> list[str]:
+    """The approved templates that honour the model and route ``spec`` names (a template that
+    names no model serves its route's model, which the plan cannot check: it matches)."""
+    serves = {n: (m, rt) for n, m, rt in r.serves}
+    out = []
+    for name in r.approved:
+        model, route = serves.get(name, ("", ""))
+        if (not spec.route or route == spec.route) and (
+            not spec.model or model in ("", spec.model)
+        ):
+            out.append(name)
+    return out
+
+
+def run_info(spec: Any, remote: bool, r: RunInfo) -> dict[str, Any]:
+    """The `run` field: whether `ddflow spawn --run` can start ``spec.worker``, and why not."""
+    worker, item, depth = spec.worker, spec.item, spec.depth
+    matching = _matching(spec, r)
     out: dict[str, Any] = {
         "available": False,
         "reason": "",
         "templates": list(r.approved),
         "unapproved": [{"template": n, "why": w} for n, w in r.unapproved],
         "broken": [{"template": n, "why": w} for n, w in r.broken],
+        "matching": matching,
+        "serves": [f"{n}={m or '(route model)'}@{rt}" for n, m, rt in r.serves],
         "call": None,
         "wait_max_s": r.wait_max_s,
     }
@@ -117,8 +142,8 @@ def run_info(worker: str, item: str, remote: bool, r: RunInfo, depth: int = 0) -
                 "; ddflow runs remotely (spawn.where): the lane runs on the ddflow host in its own "
                 "worktree there, not on the caller's machine"
             )
-        if item:
-            out["call"] = _run_call(r.approved[0], item, depth)
+        if item and matching:
+            out["call"] = _run_call(matching[0], item, depth)
     return out
 
 
