@@ -220,9 +220,9 @@ def action_row(
     available = cfg.dispatch.actions_max > 0 and attempts > 0
     calls = {
         "recover": (
-            f"ddflow recover --item {act.item} --plan",
+            f"ddflow recover --item {act.item} --apply",
             "ddflow_recover",
-            {"item": act.item, "plan": True},
+            {"item": act.item, "plan": False},
         ),
         "complete": (
             f"ddflow complete {act.item}",
@@ -250,7 +250,7 @@ def action_row(
         "attempt_budget": attempts if available else 0,
         "next_call": {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}},
     }
-    if act.verb == "resume":
+    if act.verb == "resume" and available:
         row["agent_action"] = {
             "schema": "agent_action@1",
             "trust": "agent_reported",

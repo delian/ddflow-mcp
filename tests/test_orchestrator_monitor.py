@@ -78,6 +78,21 @@ def test_monitor_recover_names_the_reason(log, cfg):
     assert "no live lease" in first.why
 
 
+def test_b92_autonomous_recover_applies_only_the_safe_recovery_engine(log, cfg):
+    """A controller action must advance state, not repeat the same plan-only dry run."""
+    st = _state(log)
+    (act,) = [a for a in monitor(cfg, st) if a.item == "STALL"]
+
+    row = action_row(cfg, act, owner="controller", now=100.0)
+
+    assert row["next_call"]["cli"] == "ddflow recover --item STALL --apply"
+    assert row["next_call"]["mcp"]["arguments"] == {
+        "item": "STALL",
+        "plan": False,
+        "as_agent": "controller",
+    }
+
+
 def test_monitor_complete_keeps_the_merged_sha(log, cfg):
     st = _state(log)
     (rec,) = [a for a in monitor(cfg, st) if a.item == "MERGE"]
@@ -278,6 +293,7 @@ def test_b92_resume_budget_decrements_from_real_pause_resume_attempts(repo):
     row = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
     assert row["attempt_budget"] == 0 and row["state"] == "operator_unavailable"
     assert "ddflow claim PAUSED" in row["question"]
+    assert "agent_action" not in row
 
 
 def _request_paused_approval(repo: Path, item: str = "PAUSED") -> None:
@@ -427,6 +443,7 @@ def test_b92_zero_resume_budget_is_an_explicit_operator_unavailable_question(cfg
     assert row["owner"] == "operator" and row["attempt_budget"] == 0
     assert row["deadline_at"] == 100 + cfg.lease.ttl_s
     assert "Resume PAUSED manually" in row["question"]
+    assert "agent_action" not in row
 
 
 def test_b92_zero_budget_question_names_each_exact_operation(cfg):

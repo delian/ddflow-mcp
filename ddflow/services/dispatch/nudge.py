@@ -2,9 +2,12 @@
 
 DX-dispatch-nudge. The SessionStart and UserPromptSubmit hooks call `for_hook`, which asks
 `ddflow dispatch` (advise only) what could start now and answers one short line, `N slots
-free; start: A, B`, or "". It starts nothing. The line is shown only when a slot is free
-AND an item is ready AND it differs from the one last shown (a fingerprint kept in
-`.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits `[dispatch].nudge_cooldown_s`
+free; start: A, B`, a continuation, a person question, or "". It starts nothing. Ordinary
+ready-start hints require a free slot and a ready item. `recover`/`resume` continuations can
+appear without launch-template starts; pending person decisions (and unavailable-work manual
+questions when no independent work exists) can appear with zero free slots. Any line still
+needs a new fingerprint (kept in `.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits
+`[dispatch].nudge_cooldown_s`
 after the last. `decide` is pure; `for_hook` never raises, so a failure here can never stand
 between the operator and the session; a hint whose fingerprint cannot be saved (a read-only
 `.ddflow/local`) is not shown, so it cannot repeat at every prompt.
