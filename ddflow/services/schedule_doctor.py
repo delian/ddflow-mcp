@@ -16,6 +16,7 @@ sink never delivers one fault twice.
     orphan     a claim or fire of a job that is no longer defined (note)
     clock      the wall clock reads behind the newest recorded fire: the tick fires nothing (problem)
     paused     a job auto-paused after N failed fires, with the last reason (problem)
+    paused-until a job a person or agent paused until an instant (`schedule pause --until`) (note)
     breaker    an event trigger whose circuit breaker is open (note)
     os-timer   one-shot jobs wait for a tick and no OS timer is installed: UNAVAILABLE, never ok (note)
     watch-silent a watch could not be read `[watch].silent_after_reads` times in a row (note)
@@ -125,6 +126,22 @@ def _job_findings(cfg: Config, st: State, defs: SV.Definitions, now: float) -> I
                 owner,
                 f"ddflow schedule show {jid}",
                 f"schedule:interrupted:{e.get('key')}",
+            )
+
+
+def _pause_findings(defs: SV.Definitions, now: float) -> Iterable[Finding]:
+    """A job held by `schedule pause --until` while the instant is ahead: a note, keyed on the instant."""
+    for jid, d in sorted(defs.jobs.items()):
+        if held := ST.paused_until(d.job, now):
+            yield Finding(
+                "paused-until",
+                jid,
+                NOTE,
+                f"paused until {held} by a{'n agent' if d.job.paused_by == 'agent' else ' person'}: "
+                "its occurrences until then are recorded skipped, and it resumes by itself",
+                _owner(defs, jid),
+                f"ddflow schedule enable {jid}",
+                f"schedule:paused-until:{jid}:{held}",
             )
 
 
@@ -250,6 +267,7 @@ def findings(repo: Path, cfg: Config, st: State, now: float) -> list[Finding]:
         *_clock_findings(cfg, st, now),
         *_breaker_findings(repo, st, defs),
         *_timer_findings(defs),
+        *_pause_findings(defs, now),
     ]
     return sorted(out, key=lambda f: (f.severity != PROBLEM, f.code, f.job, f.key))
 
@@ -295,6 +313,7 @@ def observe(cfg: Config, st: State, defs: SV.Definitions, now: float) -> dict[st
             else 0.0,
             "failures_in_a_row": streak,
             "paused": bool(limit and streak >= limit),
+            "paused_until": ST.paused_until(d.job, now),
             "last_failure": _short(why),
             "history": [_history_row(e) for e in entries],
         }
