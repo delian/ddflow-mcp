@@ -651,6 +651,12 @@ max_tries = 32
 host_length = 12
 host_label = ""
 
+[next]
+shared_ok_globs = []
+per_lane = 6
+size_weights = {S = 1, M = 2, L = 3}
+unsized_weight = 2
+
 [notify]
 channel = "terminal"
 ask_channel = "harness"

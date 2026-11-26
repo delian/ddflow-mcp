@@ -88,6 +88,8 @@ class Param:
     replacement: str = ""
     #: A one-letter CLI spelling of the flag (``-m`` for ``--message``), CLI only.
     short: str = ""
+    #: Other current CLI spellings of the same flag, with no deprecation or schema change.
+    additional_flags: tuple[str, ...] = ()
     #: The shell-completion value kind of this argument (`id:<record kind>` for record ids,
     #: ``phase``/``gate``/``agent``/``state``/``kind``, ``path``/``dir``, ``enum`` from
     #: ``choices``, or ``none`` for free text). Unset: inferred from the name, the choices
@@ -100,6 +102,8 @@ class Param:
     def __post_init__(self) -> None:
         if self.positional and any(a.startswith("-") for a in self.aliases):
             raise ValueError(f"param {self.name!r}: a positional has no flag to alias")
+        if self.positional and self.additional_flags:
+            raise ValueError(f"param {self.name!r}: a positional has no additional CLI flags")
         _check_aliases(
             f"param {self.name!r}",
             self.aliases,
@@ -216,12 +220,16 @@ class Param:
             if self.nargs is not None:
                 kwargs["nargs"] = self.nargs
         else:
-            args = (self.short, self.option) if self.short else (self.option,)
+            args = (
+                (self.short, self.option, *self.additional_flags)
+                if self.short
+                else (self.option, *self.additional_flags)
+            )
             if self.nargs is not None:
                 kwargs["nargs"] = self.nargs
             if self.required:
                 kwargs["required"] = True
-            if self.flag is not None or self.short:
+            if self.flag is not None or self.short or self.additional_flags:
                 kwargs["dest"] = self.name  # a custom flag must still land on the param's name
         target: Any = parser
         if self.exclusive is not None:
