@@ -137,9 +137,9 @@ def list_sessions(
     """Sessions newest activity first (ties by id), at most `limit`."""
     if state and state not in STATES:
         raise SessionViewError(f"state {state!r}: one of {', '.join(STATES)}")
-    if limit < 1:
-        raise SessionViewError(f"limit must be at least 1, got {limit}")
-    limit = min(limit, MAX_LIMIT)
+    if limit < 0:
+        raise SessionViewError(f"limit must be 0 (the most, {MAX_LIMIT}) or more, got {limit}")
+    limit = min(limit, MAX_LIMIT) if limit else MAX_LIMIT
     try:
         at_or_after = _cutoff(since)
     except ExportError as exc:
