@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ...adapters import git as G
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...config_sections._layers import read_toml
 from ...core import schedule
@@ -73,7 +74,7 @@ def scan(
     ``budget_capped = True`` -- unknown, never clean, but counted quietly by the brief.
     ``recover`` and ``sweep`` are never capped.
     """
-    now = _leases.time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     if (
         state is None
     ):  # a caller that already folded this log passes its State (one fold per command)
@@ -618,7 +619,7 @@ def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, I
             return True
         if foreign(lease, log.clone_id(create=False)):
             return True
-        if TF.claim_mismatch(lease, owner, _leases.time.time(), cfg.lease.grace_s):
+        if TF.claim_mismatch(lease, owner, CLOCK.wall(), cfg.lease.grace_s):
             return True
         current = Recovery(
             item.id,

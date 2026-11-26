@@ -20,6 +20,8 @@ from ddflow.core import _reexport
 _SUBMODULE_OF = {
     "abandon": "abandoning",
     "_abandon_refused": "abandoning",
+    "_abandon_state": "abandoning",
+    "_abandon_disposal": "abandoning",
     "_drop_needed_edges": "abandoning",
     "_rename": "abandoning",
     "_approved_force": "approval",

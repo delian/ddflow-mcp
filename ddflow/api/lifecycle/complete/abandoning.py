@@ -11,7 +11,7 @@ from ....config import Config
 from ....core import outcome as O
 from ....core.model import DONE, REVIEW, State, fold
 from ....core.stuck import stuck_edges_to
-from ....infra.log import EventLog
+from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
 from ... import items as _items
@@ -45,7 +45,9 @@ def _abandon_state(repo: Path, agent: str, repoint_to: str, drop_edges: bool, ve
         raise ValueError("a prevalidated abandon cannot repoint or drop dependency edges")
     if verified_state is None:
         return _load_fresh(repo, agent)
-    return EventLog(repo, agent), Config.load(repo), verified_state
+    cfg = Config.load(repo)
+    log, _who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    return log, cfg, verified_state
 
 
 def _abandon_disposal(repo, cfg, log, item: str, cwd, verified_state) -> dict:
