@@ -16,6 +16,7 @@ from . import fsio
 from .forge import (
     GITHUB,
     THREAD_BODY_MAX,
+    Approval,
     ForgeError,
     ForgeUnavailable,
     PRInfo,
@@ -101,6 +102,46 @@ _GH_QUEUE_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
     "{pullRequest(number:$number){isInMergeQueue mergeQueueEntry{position state}}}}"
 )
+
+#: Who approved, as GraphQL actors: ``__typename`` is "Bot" for an app (Claude Approvals,
+#: Copilot), whose GraphQL login carries no ``[bot]`` suffix -- so the type, not the login,
+#: is what tells. ``viewer`` is the login gh acts as: ddflow's own identity on the forge.
+#: ``latestOpinionatedReviews``, not ``latestReviews``: the latter holds each reviewer's
+#: LAST review whatever its state, so an approval followed by a comment would vanish.
+_GH_APPROVERS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){viewer{login} "
+    "repository(owner:$owner,name:$name){pullRequest(number:$number){author{__typename login} "
+    "latestOpinionatedReviews(first:100){nodes{state commit{oid} author{__typename login}}}}}}"
+)
+
+
+def _apply_approvers(info: PRInfo, data: Any) -> None:
+    """Fill `info`'s approvers from a `_GH_APPROVERS_QUERY` answer.
+
+    Only APPROVED reviews of the CURRENT head count (an approval of an older head is not
+    an approval of this one). An answer of the wrong shape leaves `approvals_known` False.
+    """
+    try:
+        pr = data["data"]["repository"]["pullRequest"]
+        nodes = pr["latestOpinionatedReviews"]["nodes"] or []
+        viewer = str((data["data"].get("viewer") or {}).get("login") or "")
+    except (KeyError, TypeError, AttributeError):
+        return
+    out: list[Approval] = []
+    for n in nodes:
+        if (n.get("state") or "").upper() != "APPROVED":
+            continue
+        sha = (n.get("commit") or {}).get("oid") or ""
+        if info.head_sha and sha != info.head_sha:
+            continue
+        who = n.get("author") or {}
+        kind = "bot" if who.get("__typename") == "Bot" else "user"
+        out.append(Approval(str(who.get("login") or ""), kind))
+    info.approvals = out
+    info.author = str((pr.get("author") or {}).get("login") or "")
+    info.viewer = viewer
+    info.approvals_known = True
+
 
 _GH_THREADS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
@@ -250,7 +291,30 @@ class GitHub:
                 info.queue, info.queue_position, info.queue_state = got
         if info.review == "changes_requested":
             info.feedback = _clip([info.feedback, self._inline(number)])
+        if info.review == "approved" and info.state == "open":
+            self._approvers(info)
         return info
+
+    def _approvers(self, info: PRInfo) -> None:
+        """Who approved: one GraphQL call, made only for an approved open request. A call
+        that fails leaves the approvers unknown -- which merges nothing."""
+        argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"]
+        argv += ["-F", f"number={info.number}", "-f", f"query={_GH_APPROVERS_QUERY}"]
+        info.approvals_note = "the approvers could not be read from GitHub"
+        try:
+            p = _run(self.repo, argv)
+        except ForgeUnavailable as exc:
+            info.approvals_note = f"the approvers could not be read: {exc}"[:300]
+            return
+        if p.returncode != 0:
+            return
+        try:
+            data = json.loads(p.stdout or "null")
+        except json.JSONDecodeError:
+            return
+        _apply_approvers(info, data)
+        if info.approvals_known:
+            info.approvals_note = ""
 
     def _inline(self, number: int) -> str:
         """Line comments. `gh pr view` carries review BODIES only, and the actionable

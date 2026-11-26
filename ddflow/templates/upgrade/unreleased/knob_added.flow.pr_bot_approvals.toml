@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "flow.pr_bot_approvals"
+new = '"never"'
+why = "What a bot's approving review is to pr sync: 'never' ignores it, 'signal' lists it in the waiting row. No value lets a bot approval merge (SH-bot-approval-guard)."
+impact = "additive"
