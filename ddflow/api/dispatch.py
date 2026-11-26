@@ -61,20 +61,30 @@ def _bounded_action_rows(
     remaining: dict[str, int] | None = None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
-    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
-    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
-    count = cfg.dispatch.actions_max
-    chosen = questions + (work[:count] if count else work[:1])
-    return [
+    rows = [
         ORCH.action_row(
             cfg,
-            monitored[i],
+            a,
             owner=owner,
             now=now,
-            remaining=(remaining or {}).get(monitored[i].item),
+            remaining=(remaining or {}).get(a.item),
         )
-        for i in sorted(chosen)
+        for i, a in enumerate(monitored)
     ]
+    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
+    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
+    manual = [
+        i
+        for i in work
+        if rows[i]["verb"] in {"recover", "resume"} and rows[i]["state"] == "operator_unavailable"
+    ]
+    available = [i for i in work if rows[i]["state"] == "actionable"]
+    count = cfg.dispatch.actions_max
+    if count:
+        chosen = questions + available[:count] + manual[:1]
+    else:
+        chosen = questions + (manual[:1] or work[:1])
+    return [rows[i] for i in sorted(chosen)]
 
 
 def dispatch(

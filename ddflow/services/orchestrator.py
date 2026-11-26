@@ -125,7 +125,7 @@ def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
     return by_item
 
 
-def _question_row(cfg: Config, act: Act, controller: str, now: float) -> dict[str, Any]:
+def _question_row(cfg: Config, act: Act, now: float) -> dict[str, Any]:
     approval = act.approval or {}
     expires_at = str(approval.get("expires_at") or "")
     deadline = int(_epoch(expires_at, default=now + cfg.lease.ttl_s))
@@ -149,11 +149,7 @@ def _question_row(cfg: Config, act: Act, controller: str, now: float) -> dict[st
         "approval": exact,
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
-            "cli": f"ddflow approvals ask {exact['id']}",
-            "mcp": {
-                "tool": "ddflow_session",
-                "arguments": {"action": "asks", "all": True, "as_agent": controller},
-            },
+                "cli": f"ddflow approvals ask {exact['id']}",
         },
         "agent_action": {
             "schema": "agent_action@1",
@@ -213,7 +209,7 @@ def action_row(
     """
     controller = owner or cfg.agent.id or "calling-controller"
     if act.verb == "question":
-        return _question_row(cfg, act, controller, now)
+        return _question_row(cfg, act, now)
     attempts = (
         cfg.dispatch.resume_per_lane_h
         if act.verb in {"recover", "resume"}

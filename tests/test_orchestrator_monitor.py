@@ -25,7 +25,7 @@ from pathlib import Path
 
 from conftest import append_config, run_cli
 
-from ddflow.api.dispatch import dispatch
+from ddflow.api.dispatch import _bounded_action_rows, dispatch
 from ddflow.core.clock import epoch
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
@@ -379,6 +379,9 @@ def test_b92_pending_approval_is_an_exact_question_not_a_claim(log, cfg):
     }
     assert row["agent_action"]["question"] == "Approve exactly this paused-item review?"
     assert "Approve exactly this paused-item review?" in row["question"]
+    # Embedded cross-agent route: the controller differs from the requesting lane.
+    assert "mcp" not in row["next_call"]
+    assert row["agent_action"]["approval"]["id"] == "Qpaused"
 
 
 def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
@@ -427,6 +430,19 @@ def test_b92_zero_budget_question_names_each_exact_operation(cfg):
         row = action_row(cfg, Act(verb, "PAUSED"), owner="controller", now=100.0)
         assert row["question"].startswith(f"{verb.capitalize()} PAUSED manually")
         assert row["next_call"]["cli"] in row["question"]
+
+
+def test_b92_unavailable_recovery_does_not_spend_an_independent_action_slot(cfg):
+    """Roborev#1: autonomous slots count available work, not informational manual repairs."""
+    cfg.dispatch.actions_max = 1
+    cfg.dispatch.resume_per_lane_h = 0
+
+    rows = _bounded_action_rows(
+        cfg, [Act("recover", "STALL"), Act("fill", "OTHER")], owner="controller", now=100.0
+    )
+
+    assert rows[0]["verb"] == "recover" and rows[0]["state"] == "operator_unavailable"
+    assert rows[1]["verb"] == "fill" and rows[1]["state"] == "actionable"
 
 
 def test_b92_live_peer_pause_is_never_reclaimed(log, cfg):
