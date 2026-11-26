@@ -9,8 +9,10 @@ from pathlib import Path
 
 from conftest import run_cli
 
+from ddflow.api import records as R
 from ddflow.config import Config
 from ddflow.config_sections._docs import DECLARED
+from ddflow.core import outcome as O
 from ddflow.surfaces.mcp import Server
 
 
@@ -88,6 +90,26 @@ def test_mcp_config_write_is_reversible_without_launching(repo, monkeypatch):
     cfg = Config.load(repo)
     assert cfg.daemon.enabled is False
     assert cfg.scheduler.tick == "lazy"
+
+
+def test_record_show_exposes_configured_policy_as_inert_facts(repo):
+    kind = R.KINDS["daemon"]
+    fields = {"kind": "scheduler", "command": "declared only", "owner": "operator-a"}
+    assert R.record_add(repo, kind, "policy", fields).exit == O.OK
+    for key, value in (("daemon.enabled", "true"), ("daemon.restart_max", "0")):
+        code, _out, err = run_cli(repo, "config", "--local", key, value)
+        assert code == 0, err
+
+    facts = R.record_show(repo, kind, "policy").data["daemon_facts"]
+
+    assert facts["configured_policy"] == {
+        "enabled": True,
+        "restart_max": 0,
+        "restart_window_s": 60,
+    }
+    assert facts["enablement_intent"] is False
+    assert facts["launch_authorized"] is False
+    assert facts["liveness"] == "stale_not_live"
 
 
 def test_upgrade_fragments_preserve_disabled_startup():

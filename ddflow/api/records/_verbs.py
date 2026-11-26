@@ -258,6 +258,17 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
         data["rendered"] = KR.render(
             kind.rules, rid, str(data.get("status", "")), data.get("fields") or {}
         )
+    if kind.def_kind == "daemon":
+        from ddflow.config import Config
+        from ddflow.core.daemons import DaemonRecord
+
+        config = Config.load(repo)
+        typed = DaemonRecord.from_def(st.defs[f"{kind.def_kind}:{rid}"])
+        data["daemon_facts"] = typed.facts(
+            config_enabled=config.daemon.enabled,
+            restart_max=config.daemon.restart_max,
+            restart_window_s=config.daemon.restart_window_s,
+        ).as_dict()
     return O.ok(_event(kind, "show"), **data)
 
 

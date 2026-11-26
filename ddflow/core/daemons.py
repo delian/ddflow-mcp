@@ -331,6 +331,42 @@ class DaemonRecord:
             result[LABEL_FIELD] = self.sensitivity
         return result
 
+    def facts(
+        self,
+        *,
+        config_enabled: bool | None = None,
+        restart_max: int | None = None,
+        restart_window_s: int | None = None,
+    ) -> DaemonFacts:
+        """Report declarations and configured policy without authorizing execution."""
+        reasons = [] if self.command.strip() else ["command is missing: unavailable"]
+        for name in ("native_attach", "subscription", "checkpoint"):
+            capability = getattr(self, name)
+            if capability is not Capability.SUPPORTED:
+                reasons.append(f"{name} is {capability.value}: unavailable")
+        return DaemonFacts(
+            command_available=bool(self.command.strip()),
+            liveness="stale_not_live",
+            availability="unavailable" if reasons else "declared_only",
+            launch_authorized=False,
+            actor_confidence=self.evidence.value,
+            enablement_intent=self.enabled and config_enabled is not False,
+            configured_policy=MappingProxyType(
+                {
+                    "enabled": config_enabled,
+                    "restart_max": restart_max,
+                    "restart_window_s": restart_window_s,
+                }
+            ),
+            reasons=tuple(reasons),
+            capabilities=MappingProxyType(
+                {
+                    name: getattr(self, name).value
+                    for name in ("native_attach", "subscription", "checkpoint")
+                }
+            ),
+        )
+
 
 @dataclass(frozen=True)
 class DaemonFacts:
@@ -341,28 +377,21 @@ class DaemonFacts:
     availability: str
     launch_authorized: bool
     actor_confidence: str
+    enablement_intent: bool
+    configured_policy: Mapping[str, bool | int | None]
     reasons: tuple[str, ...]
     capabilities: Mapping[str, str]
 
-
-def facts_for(record: DaemonRecord) -> DaemonFacts:
-    """Report unsupported capabilities and stale history without claiming liveness."""
-    reasons = [] if record.command.strip() else ["command is missing: unavailable"]
-    for name in ("native_attach", "subscription", "checkpoint"):
-        capability = getattr(record, name)
-        if capability is not Capability.SUPPORTED:
-            reasons.append(f"{name} is {capability.value}: unavailable")
-    return DaemonFacts(
-        command_available=bool(record.command.strip()),
-        liveness="stale_not_live",
-        availability="unavailable" if reasons else "declared_only",
-        launch_authorized=False,
-        actor_confidence=record.evidence.value,
-        reasons=tuple(reasons),
-        capabilities=MappingProxyType(
-            {
-                name: getattr(record, name).value
-                for name in ("native_attach", "subscription", "checkpoint")
-            }
-        ),
-    )
+    def as_dict(self) -> dict[str, Any]:
+        """Render facts as JSON without leaking mapping or object references."""
+        return {
+            "command_available": self.command_available,
+            "liveness": self.liveness,
+            "availability": self.availability,
+            "launch_authorized": self.launch_authorized,
+            "actor_confidence": self.actor_confidence,
+            "enablement_intent": self.enablement_intent,
+            "configured_policy": dict(self.configured_policy),
+            "reasons": list(self.reasons),
+            "capabilities": dict(self.capabilities),
+        }

@@ -234,7 +234,7 @@ def test_typed_projection_roundtrip_migration_and_unavailable_facts(repo):
     again = D.DaemonRecord.from_fields("tick", rendered)
     assert again.to_fields() == rendered
 
-    facts = D.facts_for(again)
+    facts = again.facts()
     assert facts.liveness == "stale_not_live"
     assert facts.launch_authorized is False
     assert facts.actor_confidence == "declared"
@@ -263,7 +263,7 @@ def test_missing_command_and_unknown_native_capability_are_unavailable():
         "missing", _fields(command="", native_attach="unknown", subscription="supported")
     )
 
-    facts = D.facts_for(record)
+    facts = record.facts()
 
     assert facts.command_available is False
     assert facts.availability == "unavailable"
@@ -363,7 +363,7 @@ def test_direct_projection_normalizes_declared_enum_fields(field, value, expecte
 
     assert getattr(record, field) is expected
     assert record.to_fields()[field] == expected.value
-    assert D.facts_for(record).liveness == "stale_not_live"
+    assert record.facts().liveness == "stale_not_live"
 
 
 def test_opaque_dotted_non_bearer_references_remain_valid(repo):
