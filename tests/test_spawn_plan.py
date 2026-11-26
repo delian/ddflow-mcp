@@ -550,10 +550,13 @@ def test_the_kill_file_and_an_unapproved_template_are_named_in_the_run_field():
     assert killed.run["available"] is False and "spawn.off" in killed.run["reason"]
     pending = P.plan(
         _spec("kilo"),
-        _inputs("kilo", run=_run(approved=(), blocked=(("kilo-new", "not approved"),))),
+        _inputs("kilo", run=_run(approved=(), unapproved=(("kilo-new", "not approved"),))),
     )
     assert pending.run["available"] is False
-    assert "kilo-new" in pending.run["reason"] and "ddflow lanes approve kilo-new" in pending.run["reason"]
+    assert (
+        "kilo-new" in pending.run["reason"]
+        and "ddflow lanes approve kilo-new" in pending.run["reason"]
+    )
 
 
 def test_an_approved_template_makes_run_the_first_route_with_the_exact_call():
@@ -579,7 +582,9 @@ def test_run_needs_an_item_and_says_so_then_the_process_route_answers():
 
 
 def test_a_remote_server_never_offers_the_run_route():
-    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", ""), remote=True))
+    plan = P.plan(
+        _spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", ""), remote=True)
+    )
     assert plan.route != "run"
 
 
@@ -638,3 +643,16 @@ def test_api_offers_run_for_an_approved_template(repo, monkeypatch):
     assert plan["run"]["available"] is True, plan["run"]
     assert plan["route"] == "run"
     assert plan["instruct"]["spawn_run"]["argv"][-4:] == ["--template", "kl", "--item", "X-1"]
+
+
+def test_the_text_prints_the_run_call_and_why_run_is_not_available():
+    from ddflow.services.spawn import render as R
+
+    item = P.ItemInfo("X1", "")
+    ran = R.text(P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=item)).to_dict())
+    assert "ddflow spawn --run --template kilo-lan --item X1" in ran
+    assert "run (available)" in ran
+    off = R.text(P.plan(_spec("kilo"), _inputs("kilo")).to_dict())
+    assert "run (not available): spawn.enabled is false" in off
+    unwritten = P.plan(_spec("hermes"), _inputs("hermes", brief_file="rel/b.md", remote=True))
+    assert "write first: rel/b.md" in R.text(unwritten.to_dict())

@@ -32,11 +32,23 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     ins, act = plan["instruct"], plan["agent_action"]
     if act:
         lines += [
+            f"write first: {f['path']} (the {f['holds']})"
+            for f in act.get("files", [])
+            if not f["written"]
+        ]
+        lines += [
             "run this (nothing has been started):",
             f"  argv: {ins['shell_form']}",
             f"  cwd:  {act['cwd']}",
             f"  with: {act['run_with']}",
             f"  expect: {act['expect']}",
+        ]
+    elif ins.get("spawn_run"):
+        c = ins["spawn_run"]
+        lines += [
+            "make this call (supervised; it claims the item and returns the lane id):",
+            f"  {' '.join(c['argv'])}",
+            f"  MCP: {c['mcp']['tool']} {c['mcp']['arguments']}",
         ]
     elif ins.get("native_call"):
         c = ins["native_call"]
@@ -54,7 +66,8 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         )
     if plan["launch"]:
         lines.append(f"ddflow could launch it here: {' '.join(plan['launch']['argv'][:4])} ...")
-    lines.append(f"run: {plan['run']['reason']}")
+    run = plan["run"]
+    lines.append(f"run ({'available' if run['available'] else 'not available'}): {run['reason']}")
     c = plan["caps"]
     lines.append(
         f"caps: children {c['max_children']}, depth {c['depth']}/{c['max_depth']}, "
