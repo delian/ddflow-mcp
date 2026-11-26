@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.result_chars"
+new = '4000'
+why = "Characters of a spawned worker's final message that spawn status --result and spawn wait return, fenced as data. (AA-spawn-result)"
+effect = "Additive: read only by the new spawn status --result and spawn wait; nothing else changes."
+impact = "additive"
