@@ -23,6 +23,7 @@ from ..core.schedule import caps
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import lanes as LN
+from ..services import leases as L
 from ..services import orchestrator as ORCH
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
@@ -60,6 +61,7 @@ def _bounded_action_rows(
     now: float,
     remaining: dict[str, int] | None = None,
     repo: Path | None = None,
+    recovery_blocks: dict[str, str] | None = None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
     rows = [
@@ -70,6 +72,7 @@ def _bounded_action_rows(
             now=now,
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
+            recovery_block=(recovery_blocks or {}).get(a.item, ""),
         )
         for i, a in enumerate(monitored)
     ]
@@ -87,6 +90,27 @@ def _bounded_action_rows(
     else:
         chosen = questions + (manual[:1] or work[:1])
     return [rows[i] for i in sorted(chosen)]
+
+
+def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
+    """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
+    if not any(a.verb == "recover" and a.holder and a.holder != controller for a in monitored):
+        return {}
+    blocks = {}
+    for rec in L.scan(log, cfg, repo, state=st, now=now):
+        if rec.kind != "expired_lease":
+            continue
+        if rec.salvageable is None:
+            blocks[rec.item] = (
+                "Recovery could not measure the worktree; inspect and salvage it before "
+                "requesting approval. No automatic retry is running."
+            )
+        elif rec.dirty_files:
+            blocks[rec.item] = (
+                f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
+                "salvage them before requesting approval. No automatic retry is running."
+            )
+    return blocks
 
 
 def dispatch(
@@ -161,7 +185,8 @@ def dispatch(
         scope = _scope_ids(st, phase, phase_only)
     monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live, scope=scope)
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
-    actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo)
+    recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
+    actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo, recovery_blocks)
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,

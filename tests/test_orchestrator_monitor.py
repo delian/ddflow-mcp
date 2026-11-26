@@ -146,6 +146,33 @@ def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
     assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
 
 
+def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo):
+    """Roborev 5324: an unusable adoption must not starve independent work every pass."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
+    assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
+    assert run_cli(repo, "config", "--set", "dispatch.actions_max", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "independent")[0] == 0
+    code, out, err = run_cli(repo, "--json", "claim", "STALL", agent="foreign-lane")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "dirty.py").write_text("unsaved = True\n")
+    time.sleep(1.5)
+
+    actions = dispatch(repo, agent="controller", briefs=False).data["actions"]
+    by_item = {row["item"]: row for row in actions}
+
+    stalled = by_item["STALL"]
+    assert stalled["state"] == "operator_unavailable"
+    assert stalled["attempt_budget"] == 0
+    assert "--adopt" not in stalled["next_call"]["cli"]
+    assert "approval request" in stalled["next_call"]["cli"]
+    assert "uncommitted" in stalled["question"]
+    assert by_item["OTHER"]["verb"] == "fill"
+    assert by_item["OTHER"]["state"] == "actionable"
+
+
 def test_monitor_complete_keeps_the_merged_sha(log, cfg):
     st = _state(log)
     (rec,) = [a for a in monitor(cfg, st) if a.item == "MERGE"]

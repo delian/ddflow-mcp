@@ -224,6 +224,7 @@ def action_row(
     now: float,
     remaining: int | None = None,
     repo: str | None = None,
+    recovery_block: str = "",
 ) -> dict[str, Any]:
     """Turn one monitor action into its bounded, transport-neutral controller instruction.
 
@@ -243,15 +244,23 @@ def action_row(
     )
     if remaining is not None and act.verb in {"recover", "resume"}:
         attempts = min(attempts, max(0, remaining))
-    available = cfg.dispatch.actions_max > 0 and attempts > 0
+    available = not recovery_block and cfg.dispatch.actions_max > 0 and attempts > 0
     recover_call = (
-        (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item})
-        if not act.holder or act.holder == controller
+        (
+            f"ddflow claim {act.item} --approval request",
+            "ddflow_claim",
+            {"id": act.item, "approval": "request"},
+        )
+        if recovery_block
         else (
-            f"ddflow recover --item {act.item} --adopt --reason "
-            f"{shlex.quote('bounded interrupted-item recovery')}",
-            "ddflow_recover",
-            {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
+            (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item})
+            if not act.holder or act.holder == controller
+            else (
+                f"ddflow recover --item {act.item} --adopt --reason "
+                f"{shlex.quote('bounded interrupted-item recovery')}",
+                "ddflow_recover",
+                {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
+            )
         )
     )
     calls = {
@@ -277,7 +286,7 @@ def action_row(
         "owner": controller if available else "operator",
         "blocker": {
             "kind": "clean_pause" if act.verb == "resume" else "queue_action",
-            "detail": act.why or "ready",
+            "detail": recovery_block or act.why or "ready",
         },
         "deadline_at": int(now + cfg.lease.ttl_s),
         "attempt_budget": attempts if available else 0,
@@ -299,10 +308,12 @@ def action_row(
             },
         }
     if not available:
+        reason = recovery_block or (
+            "The configured controller action/attempt budget is zero; no automatic retry is running."
+        )
         row["question"] = (
             f"{act.verb.capitalize()} {act.item} manually before {row['deadline_at']}: "
-            f"{row['next_call']['cli']}. The configured controller action/attempt budget "
-            "is zero; no automatic retry is running."
+            f"{row['next_call']['cli']}. {reason}"
         )
     return row
 

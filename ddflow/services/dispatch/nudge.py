@@ -4,8 +4,8 @@ DX-dispatch-nudge. The SessionStart and UserPromptSubmit hooks call `for_hook`, 
 `ddflow dispatch` (advise only) what could start now and answers one short line, `N slots
 free; start: A, B`, a continuation, a person question, or "". It starts nothing. Ordinary
 ready-start hints require a free slot and a ready item. `recover`/`resume` continuations can
-appear without launch-template starts; pending person decisions (and unavailable-work manual
-questions when no independent work exists) can appear with zero free slots. Any line still
+appear without launch-template starts; actionable `complete`, pending person decisions (and
+unavailable-work manual questions when no independent work exists) need no free slot. Any line still
 needs a new fingerprint (kept in `.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits
 `[dispatch].nudge_cooldown_s`
 after the last. `decide` is pure; `for_hook` never raises, so a failure here can never stand
@@ -67,9 +67,11 @@ def _continuation(actions: list[dict], free: int) -> str:
     """The highest-value resume/question a bare launch plan would otherwise drop."""
     for a in actions:
         verb = str(a.get("verb") or "")
-        if verb in {"recover", "resume"} and a.get("state") != "actionable":
+        if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
             continue
-        if verb != "question" and not (free > 0 and verb in {"recover", "resume"}):
+        if verb not in {"question", "complete"} and not (
+            free > 0 and verb in {"recover", "resume"}
+        ):
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
         approval = a.get("approval") or {}

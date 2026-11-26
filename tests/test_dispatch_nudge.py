@@ -94,6 +94,24 @@ def test_b92_resume_action_triggers_the_hint_without_a_launch_template_start():
     assert "controller" in text and "2000" in text
 
 
+def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
+    """Roborev 5324: finishing landed work needs neither a launch template nor a free slot."""
+    action = {
+        "verb": "complete",
+        "item": "merged-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "ddflow complete merged-item --agent controller"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "complete merged-item" in text
+    assert "ddflow complete merged-item --agent controller" in text
+
+
 def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
     action = {
         "verb": "question",
