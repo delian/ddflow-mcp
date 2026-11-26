@@ -132,8 +132,8 @@ def test_a_person_at_a_local_shell_with_the_binary_gets_a_launch_spec():
     )
     assert plan.mode == "spawn" and plan.local is True
     assert plan.launch["argv"][0] == "/usr/bin/kilo"
-    assert plan.run == {"available": False, "reason": plan.run["reason"]}
-    assert "XA-spawn-run" in plan.run["reason"]
+    assert plan.run["available"] is False
+    assert "not shipped" not in plan.run["reason"]
 
 
 def test_a_remote_server_only_instructs_even_for_a_person():
@@ -487,3 +487,154 @@ def test_the_cut_reports_what_it_really_hid():
     from ddflow.services.spawn import render as R
 
     assert R._cut("a  b", 2) == "a ... [3 more]"
+
+
+# --- AA-spawn-plan-fixes: placeholders, the real run availability, the run route, the cwd -------
+
+
+BRIEF_FILE = "/work/proj/.ddflow/local/spawn/briefs/hermes-worker.md"
+
+
+def test_hermes_prompt_file_is_rendered_and_the_brief_is_not_a_stray_positional():
+    """Probe 2026-11-26: the argv was `--query-file {prompt_file} 'say hi'`."""
+    assert F.BRIEF not in F.load("hermes").argv
+    plan = P.plan(_spec("hermes"), _inputs("hermes", brief_file=BRIEF_FILE, brief_written=True))
+    argv = plan.agent_action["argv"]
+    assert plan.route == "process"
+    assert not [w for w in argv if "{" in w], argv
+    assert argv[argv.index("--query-file") + 1] == BRIEF_FILE
+    assert "Do the task." not in argv
+    files = plan.agent_action["files"]
+    assert files == [{"path": BRIEF_FILE, "holds": "brief", "written": True}]
+
+
+def test_a_prompt_file_nobody_wrote_tells_the_caller_to_write_it_first():
+    plan = P.plan(_spec("hermes"), _inputs("hermes", brief_file="rel/brief.md", remote=True))
+    f = plan.agent_action["files"][0]
+    assert f["written"] is False and f["path"] == "rel/brief.md"
+    assert "write" in plan.agent_action["expect"] or "write" in plan.instruct["how"]
+
+
+def test_a_prompt_file_with_no_path_makes_the_process_route_unusable():
+    plan = P.plan(_spec("hermes"), _inputs("hermes"))
+    proc = next(c for c in plan.considered if c["route"] == "process")
+    assert proc["usable"] is False and "{prompt_file}" in proc["why"]
+    assert plan.route == "manual"
+
+
+def test_a_placeholder_only_a_supervised_lane_renders_refuses_the_process_route_with_the_next_call():
+    from dataclasses import replace
+
+    f = replace(F.load("kilo"), argv=("{binary}", "run", "--mcp", "{mcp_config}", "{brief}"))
+    plan = P.plan(_spec("kilo"), _inputs("kilo", facts=f))
+    proc = next(c for c in plan.considered if c["route"] == "process")
+    assert proc["usable"] is False and "{mcp_config}" in proc["why"]
+    assert "spawn --run" in proc["why"]
+    assert plan.route == "manual"
+
+
+def _run(**over) -> P.RunInfo:
+    base = {"enabled": True, "kill_file": ".ddflow/local/spawn.off", "approved": ("kilo-lan",)}
+    base.update(over)
+    return P.RunInfo(**base)
+
+
+def test_run_availability_says_why_from_the_knob_not_a_stale_item():
+    plan = P.plan(_spec("kilo"), _inputs("kilo"))
+    assert plan.run["available"] is False
+    assert "spawn.enabled" in plan.run["reason"] and "XA-spawn-run" not in plan.run["reason"]
+
+
+def test_the_kill_file_and_an_unapproved_template_are_named_in_the_run_field():
+    killed = P.plan(_spec("kilo"), _inputs("kilo", run=_run(kill_file_present=True)))
+    assert killed.run["available"] is False and "spawn.off" in killed.run["reason"]
+    pending = P.plan(
+        _spec("kilo"),
+        _inputs("kilo", run=_run(approved=(), blocked=(("kilo-new", "not approved"),))),
+    )
+    assert pending.run["available"] is False
+    assert "kilo-new" in pending.run["reason"] and "ddflow lanes approve kilo-new" in pending.run["reason"]
+
+
+def test_an_approved_template_makes_run_the_first_route_with_the_exact_call():
+    item = P.ItemInfo("X1", "")
+    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=item))
+    assert plan.run["available"] is True and plan.run["templates"] == ["kilo-lan"]
+    assert plan.considered[0]["route"] == "run" and plan.considered[0]["usable"] is True
+    assert plan.route == "run" and plan.ready
+    call = plan.instruct["spawn_run"]
+    assert call["argv"] == ["ddflow", "spawn", "--run", "--template", "kilo-lan", "--item", "X1"]
+    assert call["mcp"] == {
+        "tool": "ddflow_spawn",
+        "arguments": {"run": True, "template": "kilo-lan", "item": "X1"},
+    }
+    assert plan.claim is None and plan.agent_action is None  # the run claims for its own lane
+
+
+def test_run_needs_an_item_and_says_so_then_the_process_route_answers():
+    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run()))
+    run = plan.considered[0]
+    assert run["route"] == "run" and run["usable"] is False and "--item" in run["why"]
+    assert plan.route == "process"
+
+
+def test_a_remote_server_never_offers_the_run_route():
+    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", ""), remote=True))
+    assert plan.route != "run"
+
+
+def test_the_instruct_argv_runs_in_the_item_worktree_the_printed_claim_creates():
+    item = P.ItemInfo("X1", "", planned="/work/proj/.ddflow/worktrees/X1")
+    plan = P.plan(_spec("kilo"), _inputs("kilo", item=item))
+    assert plan.agent_action["cwd"] == "/work/proj/.ddflow/worktrees/X1"
+    assert plan.claim["argv"][:3] == ["ddflow", "claim", "X1"]
+    assert "before" in plan.claim["by"]
+    flat = P.plan(_spec("kilo", worktree="none"), _inputs("kilo", item=item))
+    assert flat.agent_action["cwd"] == "/work/proj"
+
+
+def test_api_writes_the_brief_file_and_reads_the_switch_and_the_worktree(repo):
+    from ddflow.api import spawn as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
+    out = api.spawn(repo, plan=True, worker="hermes", model="m", master="claude", item="X-1")
+    assert out.exit == 0, out.reason
+    plan = out.data["plan"]
+    act = plan["agent_action"]
+    path = act["argv"][act["argv"].index("--query-file") + 1]
+    assert ".ddflow/local/" in path and act["files"][0]["written"] is True
+    from pathlib import Path
+
+    assert Path(path).read_text() == plan["brief"] and plan["brief"]
+    assert act["cwd"].endswith("X-1") and act["cwd"] != str(repo.resolve())
+    assert plan["run"]["available"] is False and "spawn.enabled" in plan["run"]["reason"]
+
+
+def test_api_offers_run_for_an_approved_template(repo, monkeypatch):
+    from ddflow.api import spawn as api
+    from ddflow.infra.log import EventLog
+    from ddflow.services.lanes import launch_template as T
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "lane-templates.toml").write_text(
+        '[template.kl]\nharness = "kilo"\nroute = "lan-vllm"\nfamily = "deepseek"\nbudget_usd = 1.0\n'
+    )
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write("\n[spawn]\nenabled = true\n")
+    tpl, _ = T.load(local / "lane-templates.toml", repo)
+    t = tpl["kl"]
+    EventLog(repo, "operator").append(
+        "approval.granted", t.subject,
+        {"subject": t.subject, "digest": t.digest(), "human": True, "user": "op", "host": "h",
+         "token_hash": "", "note": ""},
+    )  # fmt: skip
+    monkeypatch.setattr(T, "problems", lambda t, root=None: [])
+    out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-1")
+    plan = out.data["plan"]
+    assert plan["run"]["available"] is True, plan["run"]
+    assert plan["route"] == "run"
+    assert plan["instruct"]["spawn_run"]["argv"][-4:] == ["--template", "kl", "--item", "X-1"]
