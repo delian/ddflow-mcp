@@ -103,3 +103,22 @@ def test_a_gate_without_a_reviewer_now_gets_no_hold_note(repo, tmp_path):
     assert "critic" in FR._held_confirmed(it, rows, set(), is_triageable)
     defs = {"critic": GateDef(id="critic", command="true")}  # reconfigured as a command gate
     assert FR._held_confirmed(it, rows, set(), is_triageable, defs) == {}
+
+
+def test_unreadable_findings_are_noted_even_with_no_triage(repo, tmp_path, monkeypatch):
+    """roborev 5246: an untriaged review whose findings blob is lost still blocks complete."""
+    from ddflow.core import blobref as B
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+    from ddflow.services.gates import failed_review as FR
+    from ddflow.services.gates.outcomes import is_triageable
+
+    _setup(repo, tmp_path)
+    api.review(repo, gate="critic", item="T1", branch="feat")  # a finding, never triaged
+    it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
+    assert not it.triage.get("critic")
+    monkeypatch.setattr(
+        FR.LB, "full", lambda ev: {"chunk_findings": B.Unavailable("abc", "is missing")}
+    )
+    notes = FR._held_confirmed(it, [("critic", "passed")], set(), is_triageable)
+    assert "cannot be read back" in notes.get("critic", ""), notes

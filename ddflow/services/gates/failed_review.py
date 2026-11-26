@@ -153,7 +153,7 @@ def _held_confirmed(
     out: dict[str, str] = {}
     for g, o in rows:
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)  # complete asks review gates only
-        if o in ("skipped", None) or not it.triage.get(g) or gd is None or not gd.reviewer:
+        if o in ("skipped", None) or gd is None or not gd.reviewer:
             continue
         left = _confirmed_left(it, g, known, is_triageable)
         if isinstance(left, str):  # complete refuses on these too: never silence
