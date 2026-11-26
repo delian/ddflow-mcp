@@ -162,6 +162,27 @@ def test_stale_backlog_same_count_content_change_blocks_settlement(repo):
     assert dirty.read_text() == "different content, same path, same HEAD and same file count\n"
 
 
+def test_fingerprint_distinguishes_newline_path_sets_with_identical_blob_order(repo):
+    """NUL framing prevents distinct newline-containing path sets from sharing a digest."""
+    log, wt, _ = _stale_backlog_plan(repo)
+    original = {"a": "first blob", "b\nc": "second blob"}
+    replacement = {"a\nb": "first blob", "c": "second blob"}
+    for name, content in original.items():
+        (wt / name).write_text(content)
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    action = _action(planned.data["found"], "abandon_stale_backlog")
+    for name in original:
+        (wt / name).unlink()
+    for name, content in replacement.items():
+        (wt / name).write_text(content)
+
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert all((wt / name).read_text() == content for name, content in replacement.items())
+
+
 def test_stale_backlog_change_between_scan_and_fence_blocks_settlement(repo, monkeypatch):
     """The fence must carry the scan's measurement, not a newly replaced post-scan state."""
     log, wt, _ = _stale_backlog_plan(repo)

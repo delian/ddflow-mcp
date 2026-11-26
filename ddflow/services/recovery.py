@@ -189,7 +189,8 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     hashed = W.git(wt, "hash-object", "--", *names, binary=True) if names else None
     if hashed is not None and (not hashed.ok or len(hashed.out.splitlines()) != len(names)):
         return ""
-    material = b"\0paths\n" + "\n".join(names).encode("utf-8", "surrogatepass")
+    paths = b"".join(name.encode("utf-8", "surrogatepass") + b"\0" for name in names)
+    material = b"\0paths\n" + paths
     if hashed is not None:
         material += b"\0blobs\n" + hashed.out_bytes
     return content_digest(tracked.out_bytes + material)
