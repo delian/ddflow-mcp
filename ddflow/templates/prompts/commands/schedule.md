@@ -17,8 +17,9 @@ is refused, and a guess that slips through does the wrong thing at 3 a.m.
 | a cron line they already have | `cron` | `30 4 * * mon` (five fields; both day fields set means either) |
 
 **Ask when the words do not settle what the form needs; never pick one silently:** for `at`, the date (with
-its year) and the time; for `every`, where the cycle starts; for `calendar` and `cron`, the time of day; and
-for all three, the zone. A relative `in` ("in 5 minutes") needs none of these: do not ask, add it. The
+its year) and the time; for `every`, where the cycle starts; for `calendar` and `cron`, which days (every
+day, which weekdays, which day of the month or year) and the time of day; and for each of `at`, `every`,
+`calendar` and `cron`, the zone. A relative `in` ("in 5 minutes") needs none of these: do not ask, add it. The
 examples below name what applies in the operator's words, as they will after you ask.
 A job's `--tz` is an IANA zone (`Europe/Sofia`, `UTC`), never an offset; without it the machine's zone is used.
 

@@ -80,7 +80,7 @@ def test_every_mcp_example_is_accepted_as_written(proj, args):
         # the zone the example asks for is the one saved: in the spec, read back from the log
         job = fold(EventLog(proj, "r").read_all(), strict=False).schedules[args[1]]
         zones = {SS.parse(f, t[f]).zone for t in job.triggers for f in SS.FORMS if f in t}
-        assert zones == {"UTC"} or job.tz == "UTC", (job.tz, job.triggers)
+        assert zones == {"UTC"}, (job.tz, job.triggers)  # in the spec: independent of the host zone
 
 
 def test_every_time_spec_in_the_examples_parses_with_the_closed_grammar():
