@@ -8,7 +8,9 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    next `ddflow next` result and the `ddflow cadence` output — that print is the
    handoff to the next invocation, in a `while` wrapper (the operator's loop) when the
    runtime itself has no re-invocation.
-2. **Subagents.** None. Use parallel Codex processes; ddflow's leases make that safe.
+2. **Subagents.** Codex 0.172.0 offers the model `spawn_agent` / `wait_agent` (seen in a probe,
+   semantics unverified); parallel Codex processes are the verified route, and ddflow's leases make
+   that safe.
 3. **Asking the operator.** Plain text, then stop.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.
@@ -23,6 +25,15 @@ MCP registration in `~/.codex/config.toml`:
 command = "python3"
 args = ["-m", "ddflow", "--repo", ".", "mcp"]
 ```
+
+**As a ddflow lane** (`ddflow lanes`, `spawn --run`): the descriptor's `[headless]` runs
+`codex exec --model <m> --sandbox workspace-write --json` in the lane worktree with the task on
+stdin, and a lane-private `CODEX_HOME` whose `config.toml` holds only ddflow's MCP server
+(probed on 0.172.0, 2026-11-26). That home has no saved login, so the lane needs an API-key route;
+a LAN or gateway route's endpoint is not handed to Codex yet (B7921b946e6), and resume is
+the `codex exec resume <thread_id>` subcommand, which ddflow cannot launch yet
+(XA-headless-resume-argv). With no reachable provider Codex waits for the network indefinitely,
+so the lane watchdog ends it.
 
 **Cross-family note:** a GPT reviewer does not satisfy gate 4 for a GPT author.
 
