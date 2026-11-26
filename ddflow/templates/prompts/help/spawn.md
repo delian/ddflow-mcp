@@ -19,23 +19,23 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
 
 - `route`: `run` (the supervised `ddflow spawn --run --template T --item I`: private home, MCP door,
   worktree, budget stop), `native` (the caller's own harness starts a subagent with its built-in call
-  and ddflow prints the arguments), `process` (an argv run as a separate process) or `manual` (a
+  and the plan prints the arguments), `process` (an argv run as a separate process) or `manual` (a
   printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
   `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
   kill file is absent, a person approved a lane template for the worker and an `--item` is named.
-  With a remote ddflow the lane runs on the ddflow host, in its own worktree there (the `reason`
+  With a remote server the lane runs on that host, in its own worktree there (the `reason`
   says so). The caller reads `spawn status <lane>` at most once a minute until the lane is no
   longer live (`lanes.run_idle_s` and `lanes.run_wall_s` bound it).
 - `run`: always present. `available` and the `reason` (the knob, the kill file, each template by
   name: not approved -> `ddflow lanes approve <T>`, unsound -> `ddflow lanes`), the approved
   `templates`, and the exact `call` (CLI argv, `ddflow_spawn` and `ddflow_admin action=spawn`
   arguments) once an item is named.
-- `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
+- `local` and `instruct` are always present: `local` says whether the worker could be run here
   (the `run` route, or `process` with the binary on this machine and the server not remote),
   `instruct` is the snippet for the caller (`spawn_run`, `process_argv`, `native_call` or
   `manual_brief`).
 - `mode`: `run` for the `run` route (make the `spawn_run` call; the lane claims the item and its
-  supervisor records the end); `spawn` when ddflow could run it here (a person at a local shell, the worker's binary
+  supervisor records the end); `spawn` when it could be run here (a person at a local shell, the worker's binary
   present: `launch` holds the exact spec); `instruct` when the caller is itself an agent or ddflow
   runs remotely: `agent_action` holds the exact `argv`, `cwd`, expected outcome and the
   `record` call to make afterwards. The result is stored as `agent_reported`, never as
@@ -47,7 +47,7 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   `claim`: for a `process` route the claim the CALLER makes first, for the worker's identity; the
   argv's `cwd` is the worktree that claim creates (the main checkout only without an item or with
   `--worktree none`). A `{prompt_file}` argv (hermes `--query-file`) reads the brief from a file:
-  `agent_action.files` names it, written by ddflow under `.ddflow/local/spawn/briefs/` when it runs
+  `agent_action.files` names it, written under `.ddflow/local/spawn/briefs/` by the plan when the server runs
   on the caller's machine, else a path relative to the `cwd` the caller writes first. An argv
   placeholder only a supervised lane renders (`{mcp_config}`, `{session}`) makes the `process`
   route unusable and names the `spawn --run` call instead.
