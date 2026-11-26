@@ -29,6 +29,7 @@ from ..services.perf.env import in_container
 from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
+from ..services.spawn import run as RUN
 from . import spawn_run as SR
 from ._base import _load
 from .briefing import agent_brief
@@ -102,24 +103,32 @@ def _planned(repo: Path, cfg: Any, item: str) -> str:
     return str(base / _W.safe_name(item))
 
 
-def _run_info(repo: Path, cfg: Any, st: Any, worker: str) -> P.RunInfo:
-    """Whether `spawn --run` could start ``worker``: the knob, the kill file and the lane
-    templates for it, each approved and sound, or why not (the same judgement `--run` makes)."""
+#: Refusal codes the plan reports by themselves (the switch) or that only an item can settle.
+_SWITCH = frozenset({"kill_file", "disabled"})
+
+
+def _run_info(
+    repo: Path, cfg: Any, st: Any, worker: str, item: str, caller: str, depth: int
+) -> P.RunInfo:
+    """Whether `spawn --run` could start ``worker``: the knob, the kill file and each lane template
+    for it, judged by the SAME refusals `--run` applies (`spawn_run._inputs` + `services.spawn.run`:
+    approval, template problems, budget ceiling, route and key NAME, endpoint slots, caps)."""
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
-    cap = cfg.swarm.launch_max_budget_usd
     approved, unapproved, broken = [], [], []
     for name, t in sorted(templates.items()):
         if t.harness != worker:
             continue
-        problems = list(T.problems(t, repo))
-        if cap > 0 and t.budget_usd > cap:
-            problems.append(f"budget_usd {t.budget_usd} is above launch_max_budget_usd {cap}")
-        if problems:
-            broken.append((name, "; ".join(problems)))
-        elif why := SR._approval_reason(st, t):
-            unapproved.append((name, why))
-        else:
+        inp, _t = SR._inputs(repo, cfg, st, template=name, item=item, caller=caller, depth=depth)
+        refs = [
+            r for r in RUN.refusals(inp)
+            if r.code not in _SWITCH and not (r.code == "no_item" and not item)
+        ]  # fmt: skip
+        if not refs:
             approved.append(name)
+        elif all(r.code == "unapproved" for r in refs):
+            unapproved.append((name, "; ".join(r.reason for r in refs)))
+        else:
+            broken.append((name, "; ".join(f"{r.code}: {r.reason}" for r in refs)))
     return P.RunInfo(
         enabled=bool(cfg.spawn.enabled),
         kill_file=cfg.spawn.kill_file,
@@ -149,7 +158,7 @@ def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) 
 
 
 def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> P.Inputs:
-    _log, cfg, st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
     item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
@@ -170,7 +179,7 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
         master_run_with=F.run_with(who) if who else "",
         worker_known=F.known(spec.worker),
         brief_problem=why,
-        run=_run_info(Path(repo), cfg, st, spec.worker),
+        run=_run_info(Path(repo), cfg, st, spec.worker, spec.item, log.agent_id, spec.depth),
         brief_file=brief_file,
         brief_written=written,
     )

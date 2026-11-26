@@ -191,7 +191,7 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
             "spawn from the top-level caller (depth 0), or raise spawn.max_depth with "
             "`ddflow config spawn.max_depth <n>`",
         )
-    if not model and inp.spawn.require_model:
+    if not model and inp.spawn.require_model and not _run_first(spec, inp):
         _refuse(
             p,
             "model_hidden",
@@ -502,6 +502,15 @@ def _cwd(spec: Spec, inp: Inputs) -> str:
     if it is None or spec.worktree == "none":
         return inp.repo
     return it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
+
+
+def _run_first(spec: Spec, inp: Inputs) -> bool:
+    """The supervised run will be the route: its template names the model, so the plan's own
+    --model is not required (the run ignores it)."""
+    if "process" not in inp.spawn.route_order:
+        return False
+    run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run)
+    return bool(RR.run_route(spec.item, spec.worktree, run)["usable"])
 
 
 def plan(spec: Spec, inp: Inputs) -> Plan:

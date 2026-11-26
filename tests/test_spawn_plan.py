@@ -661,6 +661,13 @@ def test_api_offers_run_for_an_approved_template(repo, monkeypatch):
         {"subject": t.subject, "digest": t.digest(), "human": True, "user": "op", "host": "h",
          "token_hash": "", "note": ""},
     )  # fmt: skip
+    from ddflow.infra import paths
+
+    example = paths.package_dir() / "models" / "routes" / "local.example.toml"
+    (local / "models.toml").write_text(
+        example.read_text().replace('s = "unverified"', 's = "verified"')
+    )
+    monkeypatch.setenv("LAN_ENDPOINT_KEY", "not-a-real-key-value")
     monkeypatch.setattr(T, "problems", lambda t, root=None: [])
     out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-1")
     plan = out.data["plan"]
@@ -693,3 +700,37 @@ def test_two_plans_with_different_briefs_never_share_a_brief_file(repo):
 
     assert pa != pb and Path(pa).read_text() == "brief A" and Path(pb).read_text() == "brief B"
     assert oct(Path(pa).stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_run_needs_no_plan_model_the_template_names_it():
+    """roborev 5201 #2: model_hidden refused a run whose template fixes the model."""
+    plan = P.plan(P.Spec(worker="kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", "")))
+    assert plan.ready and plan.route == "run", plan.refused
+    off = P.plan(P.Spec(worker="kilo"), _inputs("kilo", item=P.ItemInfo("X1", "")))
+    assert [r["code"] for r in off.refused] == ["model_hidden"]
+
+
+def test_api_a_template_whose_route_key_is_unset_is_not_offered_as_a_run(repo, monkeypatch):
+    """roborev 5201 #1: the plan judges a template with the refusals spawn --run applies."""
+    from ddflow.api import spawn as api
+    from ddflow.services.spawn import run as RUN
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "lane-templates.toml").write_text(
+        '[template.kl]\nharness = "kilo"\nroute = "lan-vllm"\nfamily = "deepseek"\nbudget_usd = 1.0\n'
+    )
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write("\n[spawn]\nenabled = true\n")
+    real = RUN.refusals
+
+    def with_key(inp):
+        return [*real(inp), RUN.Refusal("key_unset", "the route's key variable K is not set", "x")]
+
+    monkeypatch.setattr(RUN, "refusals", with_key)
+    out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-1")
+    plan = out.data["plan"]
+    assert plan["run"]["available"] is False and plan["route"] != "run"
+    assert "key_unset" in plan["run"]["reason"]
