@@ -23,7 +23,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from conftest import run_cli
+from conftest import append_config, run_cli
 
 from ddflow.api.dispatch import dispatch
 from ddflow.core.clock import epoch
@@ -242,6 +242,59 @@ def test_b92_dispatch_item_scope_is_derived_before_the_bounded_action_cap(repo):
     assert [(r.get("verb"), r.get("item")) for r in rows] == [("resume", "PAUSED")]
     phase_out = dispatch(repo, agent="controller", item="P1", briefs=False)
     assert [(r["verb"], r["item"]) for r in phase_out.data["actions"]] == [("resume", "PAUSED")]
+
+
+def _request_paused_approval(repo: Path) -> None:
+    code, out, err = run_cli(
+        repo,
+        "approvals",
+        "request",
+        "gate.skip.failed_review",
+        "--item",
+        "PAUSED",
+        "--target",
+        "critic",
+        "--reason",
+        "current paused state",
+        agent="controller",
+    )
+    assert code == 0, out + err
+
+
+def test_b92_zero_action_budget_keeps_question_and_named_unavailable(repo):
+    """Standards#1: questions do not consume the autonomous-action budget."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "higher", "--priority", "1")[0] == 0
+    _request_paused_approval(repo)
+    error, _ = append_config(repo, "\n[dispatch]\nactions_max=0\n")
+    assert not error
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert any(r["verb"] == "question" and r["item"] == "PAUSED" for r in out.data["actions"])
+    assert any(
+        r["state"] == "operator_unavailable" and r["item"] == "OTHER" for r in out.data["actions"]
+    )
+
+
+def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):
+    """Standards#2: answering a person needs no worktree or schedule slot."""
+    _committed_paused_worktree(repo)
+    code, out, err = run_cli(repo, "config", "--set", "schedule.parallel", "fixed")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "config", "--set", "worktree.max_parallel", "1")
+    assert code == 0, out + err
+    assert run_cli(repo, "task", "add", "BUSY", "--title", "busy", "--globs", "b.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "BUSY", agent="other-lane")
+    assert code == 0, out + err
+    _request_paused_approval(repo)
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert out.data["free"] == 0
+    assert any(r["verb"] == "question" and r["item"] == "PAUSED" for r in out.data["actions"])
 
 
 def _paused_with_approval(log, cfg, *, ttl_s: float) -> None:

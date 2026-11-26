@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..core import outcome as O
 from ..core.graph import closure
 from ..core.schedule import caps
@@ -50,6 +51,17 @@ def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
     for iid in scope:
         with_deps.update(closure(iid, lambda n: st.items[n].needs if n in st.items else ()))
     return with_deps
+
+
+def _bounded_action_rows(
+    cfg: Config, monitored: list[ORCH.Act], owner: str, now: float
+) -> list[dict]:
+    """Apply action caps to autonomous work, never by hiding the person decision."""
+    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
+    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
+    count = cfg.dispatch.actions_max
+    chosen = questions[: max(1, count)] + (work[:count] if count else work[:1])
+    return [ORCH.action_row(cfg, monitored[i], owner=owner, now=now) for i in sorted(chosen)]
 
 
 def dispatch(
@@ -124,8 +136,7 @@ def dispatch(
         scope = _scope_ids(st, phase, phase_only)
     if scope is not None:
         monitored = [a for a in monitored if a.item in scope]
-    shown = monitored[: cfg.dispatch.actions_max] if cfg.dispatch.actions_max else monitored[:1]
-    actions = [ORCH.action_row(cfg, a, owner=me, now=now) for a in shown]
+    actions = _bounded_action_rows(cfg, monitored, me, now)
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,
