@@ -120,7 +120,7 @@ def _run_info(
     """Whether `spawn --run` could start ``worker``: the knob, the kill file and each lane template
     for it, judged by the SAME refusals `--run` applies (`spawn_run._inputs` + `services.spawn.run`:
     approval, template problems, budget ceiling, route and key NAME, endpoint slots, caps)."""
-    templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
+    templates, notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     approved, unapproved, broken, serves = [], [], [], []
     for name, t in sorted(templates.items()):
         if t.harness != worker:
@@ -145,6 +145,7 @@ def _run_info(
         unapproved=tuple(unapproved),
         broken=tuple(broken),
         serves=tuple(serves),
+        notes=tuple(notes),
         wait_max_s=cfg.lanes.run_wall_s + cfg.lanes.stop_grace_s if cfg.lanes.run_wall_s else 0,
     )
 

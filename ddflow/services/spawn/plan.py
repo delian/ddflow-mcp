@@ -4,9 +4,10 @@ Given a worker spec (harness, model, route, effort, permissions, worktree, budge
 the facts the caller resolved (`Inputs`: the config knobs, the harness facts, whether the binary is
 here, whether ddflow runs remotely), `plan` returns what to do and refuses what it cannot do:
 
-- ``mode`` ``run`` (route ``run``): ddflow runs on the caller's machine, ``spawn.enabled`` is on, no
-  kill file, and a person approved a lane template for the worker: the exact supervised
-  ``ddflow spawn --run --template T --item I`` call (CLI argv and MCP arguments). ``run`` says,
+- ``mode`` ``run`` (route ``run``): ``spawn.enabled`` is on, no kill file, and a person approved a
+  lane template for the worker that honours this spec: the exact supervised
+  ``ddflow spawn --run --template T --item I`` call (CLI argv and MCP arguments); the lane runs
+  where ddflow runs (on a remote server: on that host, in its own worktree there). ``run`` says,
   in every plan, whether that call is available and why not (the knob, the kill file, the
   templates by name) (AA-spawn-plan-fixes).
 - ``mode`` ``spawn``: a person at a local shell, the binary present: ``launch`` names the route and
@@ -551,6 +552,9 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
+    if (row := p.considered[0] if p.considered else {}).get("route") == "run" and not row["usable"]:
+        # the call must not be run for THIS spec: it would drop what the spec asks for
+        p.run["call"], p.run["not_for_this_plan"] = None, row["why"]
     if p.refused:
         return p
     chosen = next((c["route"] for c in p.considered if c["usable"]), "")

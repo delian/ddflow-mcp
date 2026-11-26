@@ -392,3 +392,20 @@ def test_api_a_no_worktree_item_plans_the_checkout_as_cwd(repo):
     out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-2")
     act = out.data["plan"]["agent_action"]
     assert act["cwd"] == str(repo.resolve()), act["cwd"]
+
+
+# --- roborev 5218 findings ----------------------------------------------------------------------
+
+
+def test_no_run_call_is_published_when_the_spec_rules_the_run_out():
+    item = P.ItemInfo("X1", "")
+    for spec in (_spec("kilo", budget_usd=1.0), _spec("kilo", worktree="none")):
+        cfg = SpawnConfig(require_budget_cap=False)
+        plan = P.plan(spec, _inputs("kilo", spawn=cfg, run=_run(), item=item))
+        assert plan.route != "run" and plan.run["call"] is None
+        assert plan.run["not_for_this_plan"]
+
+
+def test_a_broken_templates_file_is_named_in_the_run_reason():
+    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(approved=(), notes=("cannot parse x",))))
+    assert "templates file: cannot parse x" in plan.run["reason"]

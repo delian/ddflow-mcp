@@ -33,6 +33,7 @@ class RunInfo:
     approved: tuple[str, ...] = ()  #: templates for this worker a person approved, sound
     unapproved: tuple[tuple[str, str], ...] = ()  #: (template, why) not approved at its digest
     broken: tuple[tuple[str, str], ...] = ()  #: (template, problem) a run would refuse
+    notes: tuple[str, ...] = ()  #: what the template file's loader reported (unreadable, invalid)
     serves: tuple[tuple[str, str, str], ...] = ()  #: (template, model, route) of approved ones
     wait_max_s: int = 0  #: lanes.run_wall_s + lanes.stop_grace_s; 0 = no wall bound is set
 
@@ -108,6 +109,7 @@ def run_info(spec: Any, remote: bool, r: RunInfo) -> dict[str, Any]:
         "unapproved": [{"template": n, "why": w} for n, w in r.unapproved],
         "broken": [{"template": n, "why": w} for n, w in r.broken],
         "matching": matching,
+        "notes": list(r.notes),
         "serves": [f"{n}={m or '(route model)'}@{rt}" for n, m, rt in r.serves],
         "call": None,
         "wait_max_s": r.wait_max_s,
@@ -126,6 +128,7 @@ def run_info(spec: Any, remote: bool, r: RunInfo) -> dict[str, Any]:
             f"template {n}: {w} (a person runs: ddflow lanes approve {n})" for n, w in r.unapproved
         ]
         why += [f"template {n}: {w} (ddflow lanes)" for n, w in r.broken]
+        why += [f"templates file: {n} (ddflow lanes)" for n in r.notes]
         out["reason"] = "; ".join(why) or (
             f"no lane template for {worker} (swarm.launch_templates_file): a person writes "
             "one, then runs ddflow lanes approve <name>"
