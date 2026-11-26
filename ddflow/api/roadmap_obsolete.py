@@ -106,12 +106,12 @@ def _clean_pass(ids: list[str], sha: str, counts: dict[str, int]) -> dict[str, O
 
 def _still_red(ids: list[str], sha: str, failing: set[str], partial: bool):
     """A failed run that named failing ids: those failed; the rest passed, unless the run
-    stopped early (fail-fast, a cut list), when they were not reached."""
+    stopped short of a verdict on some of them (`_stopped_short`), when they are unreached."""
 
     def failed(i: str) -> bool:
         return i in failing or any(f.startswith(f"{i}[") for f in failing)
 
-    unreached = OBS.Recheck("unavailable", detail="not reached (fail-fast or cut list)")
+    unreached = OBS.Recheck("unavailable", detail="no verdict (fail-fast, cut list, skip or error)")
     return {
         i: OBS.Recheck("failed", commit=sha)
         if failed(i)
@@ -120,15 +120,21 @@ def _still_red(ids: list[str], sha: str, failing: set[str], partial: bool):
     }
 
 
+def _stopped_short(cmd: str, ev: dict[str, Any]) -> bool:
+    """Did a failed run leave some named id without a verdict? A fail-fast stop, a cut list,
+    or any skip, deselect or error in its summary (only passes and failures are verdicts)."""
+    counts = counts_of(" ".join(str(s) for s in ev.get("summary") or ()))
+    unclean = any(k not in (*_CLEAN, "failed") for k in counts)
+    return bool(TS.fail_fast(cmd) or ev.get("failed_tests_more") or unclean)
+
+
 def _judge(ids: list[str], sha: str, cmd: str, outcome: str, ev: dict[str, Any]):
     """Per-id outcome of one run of ``ids``; a run with no verdict on them is unavailable."""
     failing = {str(f) for f in ev.get("failed_tests") or ()}
     if outcome == "passed" and not failing:
         return _clean_pass(ids, sha, counts_of(" ".join(str(s) for s in ev.get("summary") or ())))
     if outcome == "failed" and failing:
-        judged = _still_red(
-            ids, sha, failing, bool(TS.fail_fast(cmd) or ev.get("failed_tests_more"))
-        )
+        judged = _still_red(ids, sha, failing, _stopped_short(cmd, ev))
         if any(r.status == "failed" for r in judged.values()):
             return judged
     return _unavailable(

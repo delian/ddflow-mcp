@@ -44,6 +44,13 @@ def test_parametrised_and_file_ids_survive_the_round_trip_whole():
     assert BS.ids_of_summary(text) == ids
 
 
+def test_an_unbalanced_bracket_in_a_parameter_does_not_swallow_the_next_id():
+    ids = ["tests/test_re.py::test_match[[a-z]", "tests/test_q.py::test_red"]
+    text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "ci")
+
+    assert BS.ids_of_summary(text) == ids
+
+
 def test_a_summary_not_written_by_the_filer_names_no_ids():
     assert BS.ids_of_summary("B175 phase-release config is missing from snapshots") == []
     assert BS.ids_of_summary("") == []
@@ -168,6 +175,23 @@ def test_a_skipped_id_beside_a_parametrised_pass_is_never_a_pass(repo):
 
     assert all(o.status == "unavailable" for o in outcomes)
     assert "skipped" in outcomes[0].detail
+
+
+def test_a_skipped_id_in_a_failing_run_is_never_a_pass(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    ids = [RED_ID, "tests/test_red.py::test_skipped"]
+
+    def fake_run(_g, _where):
+        return "failed", {"summary": ["1 failed, 1 skipped in 0.1s"], "failed_tests": [RED_ID]}
+
+    with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
+        red, skipped = (recheck("B", i) for i in ids)
+
+    assert red.status == "failed"
+    assert skipped.status == "unavailable"
 
 
 def test_without_a_unit_tests_gate_the_recheck_is_unavailable_not_a_pass(repo):

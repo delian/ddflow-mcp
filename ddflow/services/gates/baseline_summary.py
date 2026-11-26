@@ -8,6 +8,8 @@ silently leave the reader finding nothing. PURE: strings in, strings out.
 
 from __future__ import annotations
 
+import re
+
 _HEAD = " is red: "
 _TAIL = " fail on it as well as in "
 
@@ -18,21 +20,14 @@ def summary_text(base: str, sha: str, ids: list[str], item: str, gate: str) -> s
     return f"{base} ({sha[:8]}){_HEAD}{', '.join(ids)}{_TAIL}{item}'s {gate} gate (baseline-red)"
 
 
+#: Where one id ends and the next begins: ``", "`` followed by a test file path (every pytest
+#: node id starts with one). A ``", "`` inside a parameter (``test_x[a, b::c]``) is not
+#: followed by a path, so that id stays whole, balanced brackets or not.
+_NEXT_ID = re.compile(r", (?=[\w./-]+\.py(?:::|, |$))")
+
+
 def _split(listed: str) -> list[str]:
-    """``listed`` cut at each ``", "`` outside square brackets: a parametrised id whose
-    parameter holds a comma (``test_x[a, b::c]``) stays one id."""
-    pieces: list[str] = []
-    depth, start, i = 0, 0, 0
-    while i < len(listed):
-        ch = listed[i]
-        depth += (ch == "[") - (ch == "]" and depth > 0)
-        if depth == 0 and listed.startswith(", ", i):
-            pieces.append(listed[start:i])
-            start = i = i + 2
-            continue
-        i += 1
-    pieces.append(listed[start:])
-    return pieces
+    return _NEXT_ID.split(listed)
 
 
 def ids_of_summary(summary: str) -> list[str]:
