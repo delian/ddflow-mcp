@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "next.size_weights"
+new = '{"S": 1, "M": 2, "L": 3}'
+why = "ddflow next --lanes balances lanes by the size:<label> tags of their items (NX-next-lanes); the weights are the project's to set."
+effect = "size:S/M/L weigh 1/2/3 when lanes are balanced."
+impact = "additive"
