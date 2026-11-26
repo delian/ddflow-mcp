@@ -302,6 +302,47 @@ def test_a_stored_condition_that_no_longer_compiles_never_fires(proj, runs, monk
     assert not runs
 
 
+def test_the_log_and_main_are_read_once_per_tick_however_many_jobs_have_a_condition(
+    proj, runs, monkeypatch
+):
+    for jid in ("a", "b", "c"):
+        define(
+            proj,
+            {"expr": "facts.main_red == false and (facts.idle_for_minutes >= 0 or true)"},
+            jid=jid,
+        )
+    calls = {"main": 0}
+
+    def main(_repo, _cfg, _st):
+        calls["main"] += 1
+        return type("Main", (), {"state": "green", "red": False})()
+
+    monkeypatch.setattr(ST.MW, "current", main)
+    event_reads = {"n": 0}
+
+    class Counted(ST.SharedReads):
+        def events(self):
+            if self._events is None:
+                event_reads["n"] += 1
+            return super().events()
+
+    monkeypatch.setattr(ST, "SharedReads", Counted)
+    rep = ST.run(env_for(proj, clock_now()))
+    assert sorted(r.job for r in rep.rows if r.state == "ran") == ["a", "b", "c"], [
+        r.data() for r in rep.rows
+    ]
+    assert calls["main"] == 1 and event_reads["n"] == 1
+
+
+def test_a_manual_run_does_not_consult_the_condition(proj, runs):
+    define(proj, {"expr": "facts.open_bugs >= 1"})
+    st = fold(EventLog(proj, "r").read_all(), strict=False)
+    env = env_for(proj, clock_now())
+    defs = SV.definitions(proj, env.cfg, st)
+    row = ST.fire_now(env, defs.jobs["audit"], st, defs, ST.RUNNERS["note"])
+    assert row.state == SF.RAN and len(runs) == 1
+
+
 def test_a_job_without_a_condition_reads_no_fact(proj, runs):
     out = A.schedule_define(
         proj, "audit", {"cadence": {"every_days": 1}, "action": NOTE, "misfire": "run_once"}

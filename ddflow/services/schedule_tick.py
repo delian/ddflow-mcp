@@ -334,6 +334,8 @@ class _Pass:
     now: float
     claimed: int = 0
     running: set[str] = field(default_factory=set)
+    #: The job-independent sources the conditions read, read at most once in this pass.
+    reads: SharedReads | None = None
 
     def left_s(self) -> float:
         if self.env.deadline is None:
@@ -427,17 +429,39 @@ def fire_now(
     return rep.rows[-1]
 
 
-def default_fact_ctx(env: TickEnv, st: State, job: Schedule, now: float) -> JF.FactCtx:
+@dataclass
+class SharedReads:
+    """The sources every job's condition may read that do not depend on the job: the log's events and
+    main's state. Each is read at most once per pass, on first need, however many jobs carry a
+    condition (a per-job VALUE stays in the job's own `FactCtx`)."""
+
+    env: TickEnv
+    st: State
+    _events: list[Any] | None = None
+    _main: Any = None
+    _main_read: bool = False
+
+    def events(self) -> list[Any]:
+        if self._events is None:
+            self._events = list(self.env.log.read_all())
+        return self._events
+
+    def main(self) -> Any:
+        if not self._main_read:
+            self._main, self._main_read = MW.current(self.env.repo, self.env.cfg, self.st), True
+        return self._main
+
+
+def default_fact_ctx(
+    env: TickEnv, st: State, job: Schedule, now: float, shared: SharedReads | None = None
+) -> JF.FactCtx:
     """The facts of one job's decision. One context per job: a per-job fact (`age_days`, `churn_lines
-    since=last_run`) is cached by the context, so two jobs never share one. Every source is lazy."""
+    since=last_run`) is cached by the context, so two jobs never share one. The job-independent sources
+    come from ``shared`` (once per pass); every source is lazy. `[scheduler] facts_max_git_calls` bounds
+    the git calls the facts make through the context; main's state is the one `mainwatch` read."""
+    reads = shared or SharedReads(env, st)
     return JF.FactCtx(
-        repo=env.repo,
-        cfg=env.cfg,
-        st=st,
-        now=now,
-        events=env.log.read_all,
-        main=lambda: MW.current(env.repo, env.cfg, st),
-        job=job,
+        repo=env.repo, cfg=env.cfg, st=st, now=now, events=reads.events, main=reads.main, job=job
     )
 
 
@@ -450,8 +474,11 @@ def _condition(p: _Pass, d: SV.Defined) -> JG.Decision:
         compiled = JG.compile_when(d.job.when)
     except JW.WhenError as exc:
         return JG.Decision(JG.UNAVAILABLE, f"the condition does not compile: {exc}")
-    build = p.env.fact_ctx or default_fact_ctx
-    return JG.decide(compiled, build(p.env, p.st, d.job, p.now))
+    if p.env.fact_ctx is not None:
+        return JG.decide(compiled, p.env.fact_ctx(p.env, p.st, d.job, p.now))
+    if p.reads is None:
+        p.reads = SharedReads(p.env, p.st)
+    return JG.decide(compiled, default_fact_ctx(p.env, p.st, d.job, p.now, p.reads))
 
 
 def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:

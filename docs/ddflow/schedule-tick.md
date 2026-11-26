@@ -29,16 +29,22 @@ append nothing.
    fires nothing and says so. A jump forward is one coalesced run per job.
 3. **Evaluate** every job that has an action (a `[cadence]` pass is a reminder for `ddflow cadence`,
    not a job to fire): calendar and counted kinds, run key, jitter, missed policy, needs.
-4. **Claim, run, finish.** For each due occurrence: `schedule.fire.claimed` (keyed on job + scheduled
+4. **Decide the condition.** A job with a `when` ([job-when.md](job-when.md)) is decided after the runner,
+   pause and overlap checks and BEFORE the claim: true goes on; false records nothing and leaves the
+   occurrence due (the report row says `condition-false`), so a later tick fires it once the condition
+   holds; a condition that cannot be decided is recorded `skipped(condition unavailable: ...)` once per
+   key and never fires. The log's events and main's state are read at most once per tick.
+5. **Claim, run, finish.** For each due occurrence: `schedule.fire.claimed` (keyed on job + scheduled
    instant) is appended under the log's append lock BEFORE anything runs; a second session finds the
    key taken. The runner for the job's action kind runs; `schedule.fire.finished` records its outcome
    and a `ran` or `failed` run also writes `cadence.ran` under the same key.
-5. **Event triggers** are evaluated in the same tick (`trigger.fired` files their items); a pass that
+6. **Event triggers** are evaluated in the same tick (`trigger.fired` files their items); a pass that
    decides nothing records nothing.
 
 Per occurrence the outcomes are `ran`, `failed`, `awaiting_approval`, `unavailable` (a runner's),
-`skipped` (late past its grace under a `skip` policy, or overlapped) and `interrupted`. A skip is
-recorded once.
+`skipped` (late past its grace under a `skip` policy, overlapped, paused, or a condition that cannot be
+decided) and `interrupted`. A skip is recorded once. The report rows `would-fire` (a dry run),
+`no-runner`, `blocked` and `condition-false` write nothing.
 
 ## Auto-pause
 
