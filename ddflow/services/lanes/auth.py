@@ -202,7 +202,7 @@ def remove(home: Path, private_dir: Path) -> int:
     """Delete the copies the manifest lists (inside ``home`` only). Returns how many."""
     manifest = Path(private_dir) / MANIFEST
     try:
-        got = json.loads(manifest.read_text("utf-8")) if manifest.is_file() else []
+        got = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else []
     except (OSError, ValueError):
         got = []
     names = got if isinstance(got, list) else []
