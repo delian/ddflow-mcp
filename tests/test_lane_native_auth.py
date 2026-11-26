@@ -629,3 +629,19 @@ def test_a_copy_under_a_symlinked_directory_stays_on_the_record(tmp_path, real_h
     with pytest.raises(AU.AuthError, match="symlinked directory"):
         AU.remove(lane, private)
     assert REL in (private / AU.MANIFEST).read_text()
+
+
+# --- standards (roborev, LAN Kimi): the private files' directory is confined too -----------------
+
+
+def test_a_symlinked_private_dir_is_refused_and_nothing_lands_outside(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (real_home / ".somewhere").mkdir()
+    (lane / PR.PRIVATE_DIR).symlink_to(real_home / ".somewhere")
+    with pytest.raises(AU.AuthError, match="symlink"):
+        AU.place(lane, lane / PR.PRIVATE_DIR, ("~/" + REL,), real_home)
+    with pytest.raises(AU.AuthError, match="symlink"):
+        AU.remove(lane, lane / PR.PRIVATE_DIR)
+    assert list((real_home / ".somewhere").iterdir()) == []
+    assert not (lane / REL).exists()

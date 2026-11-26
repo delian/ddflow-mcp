@@ -201,6 +201,22 @@ def _inside(home: Path, rel: Path) -> Path:
     return home / rel
 
 
+def _check_private(home: Path, private_dir: Path) -> None:
+    """The manifest's directory must be a real directory beneath the lane's home: no component
+    from the home down to it (itself included) may be a symlink; else ``AuthError``."""
+    try:
+        rel = _lexical(Path(private_dir).absolute()).relative_to(_lexical(Path(home).absolute()))
+    except ValueError:
+        raise AuthError(
+            f"{private_dir}: the lane's private files are not inside its home"
+        ) from None
+    cur = Path(home)
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise AuthError(f"{cur}: a symlink where the lane's private files belong")
+
+
 def _read_manifest(private_dir: Path) -> list[str]:
     """The copies an earlier launch recorded (``[]`` when none was recorded). A manifest that
     exists but cannot be read is ``AuthError``: treating it as empty would orphan its copies."""
@@ -264,6 +280,7 @@ def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) 
     its contents."""
     home, real_home = Path(home), Path(real_home)
     _check_home(home, real_home)
+    _check_private(home, Path(private_dir))
     remove(home, private_dir)
     placed: list[str] = []
     for path in files:
@@ -287,6 +304,7 @@ def remove(home: Path, private_dir: Path) -> int:
     Returns how many files went; a copy or manifest that cannot be deleted is ``AuthError``
     (the manifest then stays, the record of what is left)."""
     home = Path(home)
+    _check_private(home, Path(private_dir))
     gone = 0
     skipped: list[str] = []
     for name in _read_manifest(private_dir):
