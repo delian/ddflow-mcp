@@ -18,6 +18,10 @@ from creation), `every` (`15m`, `3w from 2026-03-02 09:00`), `cron` (five fields
 = either), `calendar` (`daily 09:00`, `weekly mon,thu 18:30`, `monthly 3rd fri 09:00`, `yearly 01-01`).
 Every add and edit echoes the next five fire times so you can confirm the reading.
 
+A condition gates a firing: `--set 'when={"expr":"facts.main_red == false and facts.open_bugs >= 3"}'`
+(`ddflow schedule preview when "..."` shows how it reads). False: the occurrence waits; a fact that
+cannot be read: it is recorded skipped and never fires. Language: docs/ddflow/job-when.md.
+
 An agent's new job starts DISABLED: only a person enables it. A job with the same triggers, action and
 scope as another is refused unless you say `--allow-duplicate`. Bindings (moment -> action) use the same
 verbs under `schedule binding` and arrive with SJ-moments.
