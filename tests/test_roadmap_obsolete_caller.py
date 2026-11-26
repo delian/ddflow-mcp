@@ -840,3 +840,59 @@ def test_a_bug_filed_against_another_base_is_rechecked_on_that_base(repo):
     assert on_main.status == "passed"
     assert on_release.status == "failed"
     assert on_release.commit == _git(repo, "rev-parse", "release")
+
+
+def test_deferred_groups_come_first_on_the_next_pass():
+    """A still-red group at the head must not starve the groups behind it."""
+    from ddflow.api import roadmap_obsolete as RO
+
+    rows = _rows(
+        [(f"B-a{n}", "fix-a") for n in range(3)] + [(f"B-b{n}", "fix-b") for n in range(4)]
+    )
+    first, rest1, _n = RO._capped(rows, 50, 5)
+    second, _rest2, _n = RO._capped(rows, 50, 5, start_after=first[-1]["target"])
+
+    assert {r["target"] for r in first} == {"fix-a"} and rest1[0] == "B-b0"
+    assert {r["target"] for r in second} == {"fix-b"}
+
+
+def test_the_pass_records_where_the_next_pass_starts(repo):
+    from ddflow.api import roadmap as R
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.services.roadmap_review import runs as RN
+
+    _project(repo)
+    fix = _file_red_bug(repo, [RED_ID], "B-red")
+    assert R.review(repo, {"action": "run"}).exit == 0
+    st = _state(repo)
+    (last,) = [r for r in RN.runs(st) if r["subject"] == RN.PASS]
+
+    assert last["evidence"]["obsolete_cursor"] == fix
+    assert RO.cursor(st) == fix
+
+
+def test_a_unit_tests_gate_with_no_command_never_runs_a_recheck(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.gates.defs import load_gates
+
+    run_cli(repo, "init")
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = ['tests']\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_red.py").write_text("def test_green():\n    pass\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a pytest project with no unit_tests command")
+    cfg = Config.load(repo)
+    gates = load_gates(repo, cfg)
+    assert not gates["unit_tests"].is_command_gate
+    ran: list[str] = []
+
+    def fake_run(g, _where):
+        ran.append(g.command)
+        return "passed", {}
+
+    with RO.runner(repo, cfg, {"B": [GREEN_ID]}, gates=gates, run=fake_run) as recheck:
+        outcome = recheck("B", GREEN_ID)
+
+    assert outcome.status == "unavailable" and "no unit_tests command" in outcome.detail
+    assert ran == []

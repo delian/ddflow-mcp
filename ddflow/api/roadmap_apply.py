@@ -85,6 +85,7 @@ def _gather(cfg, st, repo: Path | None = None):
     obsolete = RO.findings(repo, cfg, st, snap) if repo is not None else RO.OBS.Report()
     report.findings += obsolete.findings
     report.notes += obsolete.notes
+    report.obsolete_cursor = obsolete.cursor
     if obsolete.findings:
         report.counts[RO.OBS.KIND] = len(obsolete.findings)
     checked = check_findings(cfg, st, snap, [f.as_dict() for f in report.findings])
@@ -133,6 +134,7 @@ def run(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     plan = _plan_mechanical(cfg, st, snap, scope, mech, run_id)
     data = _run_data(run_id, cfg, report, checked, mech, props, plan)
     data["dry_run"], data["proposals_known"] = dry, len(known)
+    data["obsolete_cursor"] = getattr(report, "obsolete_cursor", "")
     if dry:
         return O.Outcome(kind=KIND, data=data, exit=O.OK, reason=_run_reason(data, dry=True))
     if not plan.empty:
@@ -280,6 +282,7 @@ def _record_pass(repo, agent, run_id, data) -> None:
         "abandoned": [a["id"] for a in data["abandoned"]],
         "proposals_filed": data["proposals_filed"],
         "deferred": data["deferred"],
+        "obsolete_cursor": data.get("obsolete_cursor", ""),
     }
     log.append(
         "cadence.ran", RN.PASS, {"result": _run_reason(data, dry=False), "evidence": evidence}

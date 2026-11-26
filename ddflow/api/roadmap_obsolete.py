@@ -48,6 +48,7 @@ from ..services.gates.testcmd import counts_of
 from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import obsolete as OBS
 from ..services.roadmap_review import proposals as PR
+from ..services.roadmap_review import runs as RN
 
 TAG = OBS.TAG
 #: How many deferred bug ids a note names before it only counts the rest.
@@ -150,7 +151,7 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     notes += parked
     cap = max(0, int(cfg.roadmap.max_proposals))
     max_bugs = max(0, int(cfg.roadmap.max_bugs_per_run))
-    rows, rest, alone = _capped(rows, cap, max_bugs)
+    rows, rest, alone = _capped(rows, cap, max_bugs, start_after=cursor(st))
     notes += alone
     if rest:
         shown = ", ".join(rest[:SHOWN]) + (f" (+{len(rest) - SHOWN})" if len(rest) > SHOWN else "")
@@ -163,20 +164,33 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
         return OBS.Report(notes=notes)
     report = _judged(repo, cfg, rows, make_runner or runner, siblings=open_bugs_by_task(st))
     report.notes[:0] = notes
+    report.cursor = rows[-1]["target"]
     return report
 
 
+def cursor(st) -> str:
+    """The fix task the last roadmap review pass rechecked last ("" before any): the next pass
+    starts after it, so a group that stays red at the head cannot starve the ones behind it."""
+    passes = [r for r in RN.runs(st) if r["subject"] == RN.PASS]
+    return str(passes[-1]["evidence"].get("obsolete_cursor") or "") if passes else ""
+
+
 def _capped(
-    rows: list[dict[str, Any]], cap: int, max_bugs: int
+    rows: list[dict[str, Any]], cap: int, max_bugs: int, start_after: str = ""
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """``(rows to recheck, ids left for a later run, notes)``: whole fix tasks in order, at
     most ``cap`` of them (one proposal each) and -- ``max_bugs`` > 0 -- no more bugs than
-    ``max_bugs``. Bugs sharing a task are never split (a split group could never be proposed:
+    ``max_bugs``, starting after ``start_after`` (the last pass's `cursor`) and wrapping. Bugs
+    sharing a task are never split (a split group could never be proposed:
     its other bug is always "not rechecked"); the first whole task is always taken, so one
     larger than ``max_bugs`` runs alone and a note says so."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         groups.setdefault(r["target"], []).append(r)
+    order = list(groups)
+    if start_after in groups:  # rotate: the groups after the last one rechecked go first
+        at = order.index(start_after) + 1
+        groups = {t: groups[t] for t in order[at:] + order[:at]}
     kept: list[dict[str, Any]] = []
     rest: list[str] = []
     notes: list[str] = []
@@ -342,8 +356,8 @@ def runner(
         def measure(ids: list[str], base: str) -> dict[str, OBS.Recheck]:
             sha = W.rev(repo, base) if base else ""
             why = ""
-            if gdef is None:
-                why = "no unit_tests gate to run the test with"
+            if gdef is None or not gdef.is_command_gate:
+                why = "no unit_tests command to run the test with"
             elif not sha:
                 why = f"the base {base or '(none)'} does not resolve"
             elif (where := checkout(sha)) is None:

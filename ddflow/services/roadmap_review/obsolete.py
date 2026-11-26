@@ -37,6 +37,8 @@ class Report:
 
     findings: list[C.Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: The fix task rechecked last (the caller's rotation point for the next pass), "" none.
+    cursor: str = ""
 
 
 def _strings(value: Any) -> list[str]:
