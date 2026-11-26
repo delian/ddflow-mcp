@@ -42,7 +42,8 @@ at first use and followed from then on.
   | merged | passes the `merge` gate on the forge's evidence (URL, merge sha), completes the item, retargets anything stacked on it, removes its tree |
   | changes requested | returns the item to the queue **with the review text** (bodies and line comments); `brief` leads with it; a re-claim resumes the same tree and a re-`merge` updates the same request |
   | closed | parks it for a person — a "no" is not something to retry |
-  | approved, checks green | merges it (`pr_merge = "on_approval"`, pinned to the approved head) |
+  | approved by a person, checks green | merges it (`pr_merge = "on_approval"`, pinned to the approved head) |
+  | approved, but only by a bot, the author or ddflow's own login | waits, saying why (`approved by a bot only ...`); nothing merges |
   | enqueued in a **merge queue** (GitHub; `gh pr merge` on a queue-protected branch enqueues) | stays in review and is said to be queued: `queued` with its position, `pr status` shows `[merge queue #N]`, and it is not asked to merge again. A request that was queued and no longer is, still open, was **ejected** (`queue_ejected`); the queue landing it is an ordinary `merged` |
 
 * **Review threads are data.** Feedback still arrives as text in `brief`, but each line
@@ -61,6 +62,19 @@ at first use and followed from then on.
 * **Who presses merge** is `pr_merge`: `on_approval` (default — a person's approval is
   still required, and branch protection still applies), `auto` (ask the forge to
   auto-merge when its own rules are met), or `human`.
+* **Only a person's approval merges.** "Approved" on the forge does not say by whom, and
+  Claude Approvals, Copilot or any app with review rights can approve. So `pr sync` reads
+  who approved the current head and how the forge classes each account, and under
+  `on_approval` merges only when a person is among them. Never counted: a bot (GitHub's
+  `Bot` actor type, a `[bot]` login, a GitLab project or group bot user); the request's
+  author; the login `gh`/`glab` acts as -- ddflow's own identity, which is the operator's
+  when ddflow runs as the operator, so the approval must come from someone else, as the
+  forge already requires on GitHub. `pr_approvers = ["alice", "bob"]` narrows who counts
+  (empty: any person). A forge that cannot say who approved merges nothing and the
+  waiting row says so. `pr_bot_approvals = "signal"` lists bot approvals in the waiting row
+  (`bot_approvals`) for a policy or a person to read; no value lets one merge. Set both
+  like any knob: the file, `ddflow config --set flow.pr_approvers '["alice"]'`, or
+  `ddflow_configure` over MCP.
 
 **Gitflow.** Tasks fork from `develop` as `feature/` or `bugfix/` branches (by tag); a
 task tagged `hotfix` forks from production and lands on production **and** develop.
@@ -159,6 +173,8 @@ model = "gitflow"          # or "trunk"
 integration = "pr"         # or "merge"
 pr_merge = "on_approval"   # or "auto" | "human"
 pr_reviewers = ["alice"]
+pr_approvers = []          # empty: any person; bots, the author and ddflow's own login never count
+pr_bot_approvals = "never" # or "signal"; neither lets a bot approval merge
 ```
 
 The research behind this is [RESEARCH R16](../../docs/RESEARCH.md).

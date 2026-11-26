@@ -11,6 +11,7 @@ from typing import Any
 
 from ...config import Config
 from ...core import flow as F
+from ...core import pr_approvers as PA
 from ...core.model import REVIEW, Item
 from ...infra import forge as FG
 from ...infra import git as GIT
@@ -507,6 +508,8 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
+    if _held_for_a_person(cfg, it, info, rep):
+        return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
         base_before = _remote_tip(repo, cfg, info.base)
@@ -533,6 +536,27 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) -> bool:
+    """SH-bot-approval-guard: True (and the request reported waiting, saying why) when the
+    forge says "approved" but not by a person -- only a bot, the author, ddflow's own
+    login, nobody on `[flow].pr_approvers`, or nobody the forge could name."""
+    person = PA.judge(
+        [(a.login, a.kind) for a in info.approvals],
+        author=info.author,
+        viewer=info.viewer,
+        allowed=cfg.flow.pr_approvers,
+        known=info.approvals_known,
+    )
+    if person.ok:
+        return False
+    row = _waiting(it.id, info)
+    row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
+    if cfg.flow.pr_bot_approvals == "signal" and person.bots:
+        row["bot_approvals"] = list(person.bots)
+    rep.waiting.append(row)
+    return True
 
 
 def _remote_tip(repo: Path, cfg: Config, branch: str) -> str:

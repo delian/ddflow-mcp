@@ -13,6 +13,8 @@ from typing import Any
 from .forge import (
     GITLAB,
     THREAD_BODY_MAX,
+    Approval,
+    ForgeError,
     ForgeUnavailable,
     PRInfo,
     Thread,
@@ -96,6 +98,8 @@ class GitLab:
         # needed to approve" is not "somebody approved". A named approver is required.
         approved = bool(ap and ap.get("approved") and ap.get("approved_by"))
         info = self._info(d, approved)
+        if info.review == "approved" and info.state == "open":
+            self._approvers(info, d, ap)
         if info.review == "changes_requested":
             notes = self._api(
                 "-X",
@@ -115,6 +119,25 @@ class GitLab:
                 ]
             )
         return info
+
+    def _approvers(self, info: PRInfo, d: dict[str, Any], ap: dict[str, Any]) -> None:
+        """Who approved (the approvals API's ``approved_by``), the author, and the login
+        glab acts as (``GET /user``). GitLab drops approvals on a new push only where the
+        project says so, and names no commit per approval; the stale-head guard is the
+        `sha` pin on the merge. A ``/user`` call that fails leaves the approvers unknown."""
+        try:
+            me = self._api("-X", "GET", "user", what="the login glab acts as")
+        except (ForgeUnavailable, ForgeError):
+            return
+        out = []
+        for row in ap.get("approved_by") or []:
+            user = (row or {}).get("user") or {}
+            kind = "bot" if user.get("bot") is True else "user"
+            out.append(Approval(str(user.get("username") or ""), kind))
+        info.approvals = out
+        info.author = str((d.get("author") or {}).get("username") or "")
+        info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
+        info.approvals_known = True
 
     def create(self, *, head, base, title, body, draft, labels, reviewers) -> PRInfo:
         argv = ["glab", "mr", "create", "--source-branch", head, "--target-branch", base]

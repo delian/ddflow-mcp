@@ -220,6 +220,33 @@ def main(argv: list[str]) -> int:  # noqa: C901, PLR0911 -- one branch per faked
             ]
             body = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": nodes}}}}}
             return done(out=json.dumps(body))
+        if "latestReviews" in query:
+            # Who approved, with each actor's GraphQL type, and who ddflow's gh acts as.
+            if st.get("approvers_down"):
+                return done(1, err="API rate limit exceeded")
+            number = int(next(a for a in argv if a.startswith("number=")).split("=", 1)[1])
+            pr = next(p for p in prs if p["number"] == number)
+            nodes = [
+                {
+                    "state": r.get("state"),
+                    "commit": r.get("commit"),
+                    "author": {
+                        "__typename": r.get("author", {}).get("__typename", "User"),
+                        "login": r.get("author", {}).get("login", ""),
+                    },
+                }
+                for r in pr.get("reviews", [])
+            ]
+            author = {"__typename": "User", "login": pr.get("author", st.get("viewer", "operator"))}
+            body = {
+                "data": {
+                    "viewer": {"login": st.get("viewer", "operator")},
+                    "repository": {
+                        "pullRequest": {"author": author, "latestReviews": {"nodes": nodes}}
+                    },
+                }
+            }
+            return done(out=json.dumps(body))
         if "resolveReviewThread" in query or "addPullRequestReviewThreadReply" in query:
             tid = next(a for a in argv if a.startswith("thread=")).split("=", 1)[1]
             thread = next((t for p in prs for t in p.get("threads", []) if t["id"] == tid), None)
@@ -301,21 +328,28 @@ class Forge:
     def _head(self, number: int) -> str:
         return _sha(self.st["remote"], self.pr(number)["head"])
 
-    def approve(self, number: int, *, decision: bool = True) -> None:
-        """Approve the CURRENT head. ``decision=False`` plays a repo with no required-
-        review rule, where GitHub reports `reviewDecision` as null."""
-        self.edit(
-            number,
-            review="APPROVED" if decision else None,
-            reviews=[
-                {
-                    "author": {"login": "alice"},
-                    "state": "APPROVED",
-                    "body": "",
-                    "commit": {"oid": self._head(number)},
-                }
-            ],
-        )
+    def approve(
+        self,
+        number: int,
+        *,
+        decision: bool = True,
+        login: str = "alice",
+        typename: str = "User",
+        keep: bool = False,
+    ) -> None:
+        """Approve the CURRENT head as ``login`` (a GraphQL ``typename`` of "Bot" plays an
+        app such as Claude Approvals). ``decision=False`` plays a repo with no required-
+        review rule, where GitHub reports `reviewDecision` as null. ``keep`` adds this
+        review to the ones already there (latestReviews holds one per reviewer)."""
+        review = {
+            "author": {"login": login, "__typename": typename},
+            "state": "APPROVED",
+            "body": "",
+            "commit": {"oid": self._head(number)},
+        }
+        before = [r for r in self.pr(number).get("reviews", []) if keep]
+        before = [r for r in before if r["author"]["login"] != login]
+        self.edit(number, review="APPROVED" if decision else None, reviews=[*before, review])
 
     def request_changes(
         self, number: int, body: str, comments: list[dict] | None = None, *, decision: bool = True
