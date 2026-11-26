@@ -28,8 +28,9 @@ _NEXT_ID = re.compile(r", (?=[\w./-]+\.py(?:::|, |$))")
 
 
 def _by_brackets(listed: str) -> list[str] | None:
-    """``listed`` cut at each ``", "`` outside square brackets, or None when its brackets do
-    not balance (a parameter holding a lone ``[``) and the depth cannot be trusted."""
+    """``listed`` cut at each ``", "`` that is outside square brackets AND followed by a test
+    path (`_NEXT_ID`): a comma inside a parameter, a subtest message or after a stray bracket
+    stays in its id. None when the brackets do not balance and the depth cannot be trusted."""
     pieces: list[str] = []
     depth = start = 0
     for i, ch in enumerate(listed):
@@ -39,7 +40,7 @@ def _by_brackets(listed: str) -> list[str] | None:
             depth -= 1
             if depth < 0:
                 return None
-        elif depth == 0 and listed.startswith(", ", i):
+        elif depth == 0 and _NEXT_ID.match(listed, i):
             pieces.append(listed[start:i])
             start = i + 2
     if depth:

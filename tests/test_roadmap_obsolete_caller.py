@@ -389,7 +389,7 @@ def test_a_bug_with_an_open_proposal_is_not_rechecked_and_the_cap_moves_on(repo)
     report = RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
 
     assert asked == ["B-cap1"]
-    assert any("already have an open or decided proposal" in n for n in report.notes)
+    assert not any("B-cap0" in n for n in report.notes), "an open proposal is not news"
 
 
 def test_a_shared_fix_task_is_not_proposed_while_a_sibling_bug_still_fails(repo):
@@ -600,3 +600,61 @@ def test_a_second_recheck_on_an_unchanged_base_still_reads_its_results(repo):
             outcomes.append(recheck("B", GREEN_ID).status)
 
     assert outcomes == ["passed", "passed"]
+
+
+def test_a_skip_in_a_named_file_keeps_the_file_id_from_passing(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    ids = ["tests/test_red.py"]
+    text = "PASSED tests/test_red.py::test_green\nSKIPPED [1] tests/test_red.py:12: needs db\n"
+
+    def fake_run(_g, _where):
+        return "passed", {"output_text": text}
+
+    with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
+        outcome = recheck("B", ids[0])
+
+    assert outcome.status == "unavailable"
+    assert "SKIPPED" in outcome.detail
+
+
+def test_top_level_commas_and_stray_brackets_inside_one_id_keep_it_whole():
+    ids = [
+        "tests/test_x.py::TestX::test_y (i=1, j=2)",
+        "tests/test_a.py::test_x[a], [b]",
+        "tests/test_q.py::test_red",
+    ]
+    text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "ci")
+
+    assert BS.ids_of_summary(text) == ids
+
+
+def test_a_decided_proposal_says_how_to_recheck_the_bug_again(repo):
+    from ddflow.api import defs as DEFS
+    from ddflow.api import roadmap_apply as RA
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import classes as C
+    from ddflow.services.roadmap_review import snapshot as S
+
+    _project(repo)
+    fix = _file_red_bug(repo, [GREEN_ID], "B-rejected")
+    key = C.key_of("obsolete_baseline_red", [fix], None)
+    finding = {
+        "key": key,
+        "kind": "obsolete_baseline_red",
+        "ids": [fix],
+        "detail": "d",
+        "evidence": "e",
+        "op": None,
+    }
+    (pid,) = RA._file_proposals(repo, [finding], "probe")
+    DEFS.def_update(repo, "proposal", pid, {"state": "rejected"}, agent="probe")
+    st = _state(repo)
+
+    report = RO.findings(repo, Config.load(repo), st, S.snapshot(st))
+
+    (note,) = [n for n in report.notes if "B-rejected" in n]
+    assert pid in note and "rejected" in note and "expire" in note

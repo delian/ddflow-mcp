@@ -91,11 +91,24 @@ def _decided(st, key: str) -> bool:
     return held is not None and held.live and held.fields.get("state", "open") != "expired"
 
 
-def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """``(rows still to recheck, how many are not)``: a bug whose obsolete proposal is open or
-    already decided is not run again (the run would not re-file it), so the cap advances."""
-    todo = [r for r in rows if not _decided(st, C.key_of(OBS.KIND, [r["target"]], None))]
-    return todo, len(rows) - len(todo)
+def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """``(rows still to recheck, notes)``: a bug whose obsolete proposal is open or already
+    decided is not run again (the run would not re-file it); a decided one is named each pass
+    with how to re-arm it, so it is never silently parked."""
+    todo: list[dict[str, Any]] = []
+    notes: list[str] = []
+    for r in rows:
+        key = C.key_of(OBS.KIND, [r["target"]], None)
+        if not _decided(st, key):
+            todo.append(r)
+            continue
+        state = st.defs[D.key(PR.KIND, f"RRP-{key}")].fields.get("state", "open") or "open"
+        if state != "open":
+            notes.append(
+                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "
+                f"expire it (`ddflow proposal edit RRP-{key} --state expired`) to recheck"
+            )
+    return todo, notes
 
 
 def _merge_shared(found: list[C.Finding]) -> list[C.Finding]:
@@ -124,11 +137,8 @@ def _merge_shared(found: list[C.Finding]) -> list[C.Finding]:
 def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     """The obsolete-bug proposals of one roadmap review pass, with every note."""
     everyone, notes = candidates(st, snap)
-    rows, known = _open(st, everyone)
-    if known:
-        notes.append(
-            f"obsolete_baseline_red: {known} bug(s) already have an open or decided proposal"
-        )
+    rows, parked = _open(st, everyone)
+    notes += parked
     cap = max(0, int(cfg.roadmap.max_proposals))
     if len(rows) > cap:
         rest = [r["id"] for r in rows[cap:]]
@@ -184,12 +194,25 @@ def _unavailable(why: str) -> OBS.Recheck:
     return OBS.Recheck("unavailable", detail=why)
 
 
+def _skip_belongs(rest: str, test_id: str) -> bool:
+    """A ``SKIPPED [n] path:line: reason`` line names a file and line, not a node, so it is
+    held against a named FILE id (whose pass would otherwise rest on its siblings). A named node
+    id needs its own PASSED line anyway, so a skip of it already leaves it without a pass."""
+    if "::" in test_id:
+        return False
+    location = rest.split("] ", 1)[1] if rest.startswith("[") and "] " in rest else rest
+    return location.split(":", 1)[0] == test_id.split("::", 1)[0]
+
+
 def _statuses(text: str, test_id: str) -> set[str]:
     """The short-summary statuses of every node that belongs to ``test_id`` (itself, one of
-    its parameters, or a test in a named file)."""
+    its parameters, a test in a named file, or a skip in its file)."""
     found: set[str] = set()
     for line in text.splitlines():
         status, _sep, rest = line.strip().partition(" ")
+        if status == "SKIPPED" and _skip_belongs(rest, test_id):
+            found.add(status)
+            continue
         if status not in _STATUSES or not rest.startswith(test_id):
             continue
         after = rest[len(test_id) : len(test_id) + 1]
