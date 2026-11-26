@@ -22,7 +22,7 @@ from .. import parking as PK
 from .. import waiting as WG
 from ..leaseclock import foreign
 from ..logcoalesce import quiet_renewal, renew_window
-from .common import _clash_text, _clone_field, _fold, glob_clash
+from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash
 from .model import LeaseError
 from .remote import _remote_drop, _remote_renew, _remote_take
 
@@ -55,6 +55,7 @@ def _transition(
     A caller already inside that verified transaction may supply ``verified_state`` so a
     nested expiry/release does not fold the log again while the append lock is held.
     """
+    _assert_scope(log, verified_state, getattr(verified_state, "_recovery_log_mark", None), item_id)
     holder = holder or log.agent_id
     deciding = (
         log.transaction()

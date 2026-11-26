@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
@@ -166,7 +167,7 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
 def _config(repo: Path, cfg):
     if cfg is not None:
         return cfg
-    return importlib.import_module("ddflow.config").Config.load(repo)
+    return Config.load(repo)
 
 
 def _lease_fence_problem(log, lease, expected, cfg) -> str:
@@ -222,10 +223,18 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
     )
 
 
+def _decision_state(log):
+    """A fold whose private, in-memory mark proves the successful optimistic decision."""
+    mark = log.mark()
+    state = L._fold(log)
+    state._recovery_log_mark = mark
+    return state
+
+
 def _expire(repo: Path, log, a, cfg) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: L._fold(log)) as snapshot:
+    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         recorded = L.expire(
@@ -366,7 +375,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
     LC = importlib.import_module("ddflow.api.lifecycle.complete")
-    with log.decide_then_append(lambda: L._fold(log)) as snapshot:
+    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")

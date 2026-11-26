@@ -251,6 +251,19 @@ def test_expiry_fence_reuses_the_decider_supplied_state(repo, monkeypatch):
     assert len(folds) == 1, "nested lifecycle code must not fold inside the append lock"
 
 
+def test_verified_state_requires_owned_matching_transaction(repo, monkeypatch):
+    """A snapshot supplied without its owning valid transaction cannot close an expiry."""
+    log, _action, _ = _expired_plan(repo, monkeypatch)
+    snapshot = fold(log.read_all())
+    with pytest.raises(lease_lifecycle.LeaseError, match="owning transaction"):
+        L.expire(log, "T1", verified_state=snapshot)
+    snapshot._recovery_log_mark = "wrong-mark"
+    with log.transaction():
+        with pytest.raises(lease_lifecycle.LeaseError, match="matching ledger mark"):
+            L.expire(log, "T1", verified_state=snapshot)
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
 def _stale_backlog_plan(repo: Path):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")

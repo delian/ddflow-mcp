@@ -17,10 +17,12 @@ from ...core.flow import branch_name, line_key
 from ...core.model import Item, Lease, State, fold
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
+from ...infra.log._lock import _HELD, _held_key
 from .. import changes as CH
 from .. import leases as _leases
 from .. import probe as PR
 from ..leaseclock import localize
+from .model import LeaseError
 
 
 def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
@@ -36,6 +38,24 @@ def _fold(log: EventLog) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
     return localize(fold(log.read_all(), strict=False), log, _leases.time.time())
+
+
+def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -> None:
+    """Refuse a supplied state whose owner and ledger position are not both proven.
+
+    Re-entry alone is not proof: the caller must ALSO carry the mark from the successful
+    optimistic decision. A later foreign append changes that mark and re-decides normally.
+    Own appends under that already-validated transaction advance the caller's mark locally.
+    This check is a handful of stats, never another whole-event-log fold.
+    """
+    if state is None:
+        return
+    owned = bool(_HELD.get(_held_key(log.lock_path), 0))
+    if not owned or mark is None or log.mark() != mark:
+        raise LeaseError(
+            "verified_state needs its owning transaction and matching ledger mark",
+            item=item_id,
+        )
 
 
 def glob_clashes(

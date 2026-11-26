@@ -14,6 +14,7 @@ from ....core.stuck import stuck_edges_to
 from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.leases.common import _assert_scope
 from ... import items as _items
 from ..._base import _load_fresh
 from .._common import _require
@@ -47,6 +48,7 @@ def _abandon_state(repo: Path, agent: str, repoint_to: str, drop_edges: bool, ve
         return _load_fresh(repo, agent)
     cfg = Config.load(repo)
     log, _who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    _assert_scope(log, verified_state, getattr(verified_state, "_recovery_log_mark", None))
     return log, cfg, verified_state
 
 
@@ -58,6 +60,9 @@ def _abandon_disposal(repo, cfg, log, item: str, cwd, verified_state) -> dict:
 def _abandon_release(log, item: str, reason: str, verified_state) -> None:
     """Release from a caller-verified snapshot only; always re-decide ordinary ownership."""
     if verified_state is not None:
+        # Every append after the validated entry belongs to this same held transaction;
+        # its current mark proves that fact without requiring another whole-log fold.
+        verified_state._recovery_log_mark = log.mark()
         L.release(log, item, note=f"abandoned: {reason}", verified_state=verified_state)
     else:
         L.release(log, item, note=f"abandoned: {reason}")
