@@ -226,3 +226,64 @@ def test_a_kept_text_before_an_unreadable_row_is_possibly_stale_not_unavailable(
     )
     assert res["final_message"] and res["final_message_stale"] is True
     assert res["final_message_why"].startswith("possibly stale")
+
+
+class _FakeClock:
+    """Monotonic time that only moves when the wait sleeps; ``on_sleep`` runs after each sleep."""
+
+    def __init__(self, on_sleep=None):
+        self.now, self.slept, self.on_sleep = 0.0, [], on_sleep
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.now += s
+        if self.on_sleep:
+            self.on_sleep()
+
+
+def test_wait_keeps_polling_until_the_lane_ends(repo, monkeypatch):
+    from ddflow.api import spawn as api
+    from ddflow.api import spawn_result as SRES
+
+    _register(repo, state="running", alive=True, text=None)
+
+    def end_it():
+        REG.update(repo, LANE, state="ended")
+
+    clock = _FakeClock(on_sleep=end_it)
+    monkeypatch.setattr(SRES, "CLOCK", clock)
+    out = api.spawn(repo, verb="wait", lane=LANE, timeout_s=100)
+    lane = out.data["lane"]
+    assert lane["timed_out"] is False and lane["result"]["over"] is True
+    assert clock.slept == [5]  # one poll (spawn.wait_poll_s), then it saw the end
+
+
+def test_a_running_lane_blocks_until_the_deadline(repo, monkeypatch):
+    from ddflow.api import spawn as api
+    from ddflow.api import spawn_result as SRES
+
+    _register(repo, state="running", alive=True, text=None)
+    clock = _FakeClock()
+    monkeypatch.setattr(SRES, "CLOCK", clock)
+    out = api.spawn(repo, verb="wait", lane=LANE, timeout_s=12)
+    assert out.data["lane"]["timed_out"] is True and sum(clock.slept) == 12
+    assert clock.slept == [5, 5, 2]
+
+
+def test_an_oversized_json_timeout_is_capped_not_a_crash(repo, monkeypatch):
+    from helpers import rpc_call, tool_json
+
+    from ddflow.api import spawn_result as SRES
+    from ddflow.surfaces.mcp import Server
+
+    _register(repo, state="running", alive=True, text=None)
+    monkeypatch.setattr(SRES, "CLOCK", _FakeClock())
+    got = tool_json(
+        rpc_call(
+            Server(repo), "ddflow_admin", action="spawn", verb="wait", lane=LANE, timeout=10**400
+        )
+    )
+    assert got["lane"]["timeout_s"] == 600 and got["lane"]["timed_out"] is True

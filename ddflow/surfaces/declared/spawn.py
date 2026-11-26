@@ -50,7 +50,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("spawn",),
-        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it, `stop <lane>` stops it",
+        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it (--result: its fenced result), `wait <lane>` waits for it, `stop <lane>` stops it",
         tool="ddflow_spawn",
         family="ddflow_admin",
         action="spawn",
@@ -61,7 +61,7 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
-            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status|stop with "
+            "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status|wait|stop with "
             "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (run|native|process|manual), "
             "mode and instruct (the spawn_run call, or for process the agent_action envelope). A run starts one approved-template worker detached from "
             "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "

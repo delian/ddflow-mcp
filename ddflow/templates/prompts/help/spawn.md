@@ -114,7 +114,7 @@ did" -> `ddflow spawn wait L`.
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s` and `wait_poll_s`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

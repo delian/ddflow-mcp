@@ -118,7 +118,10 @@ def wait(repo: Path, lane: str, timeout_s: float | None = None, agent: str = "")
     repo = Path(repo)
     _log, cfg, _st = _load(repo, agent)
     cap = cfg.spawn.wait_timeout_s
-    limit = cap if timeout_s is None else max(0.0, min(float(timeout_s), cap))
+    try:
+        limit = cap if timeout_s is None else max(0.0, min(float(timeout_s), cap))
+    except (OverflowError, ValueError, TypeError):  # 10**400 from JSON, or not a number: the cap
+        limit = cap
     poll = max(1, cfg.spawn.wait_poll_s)
     deadline = CLOCK.monotonic() + limit
     while True:
