@@ -345,6 +345,46 @@ operator's answer back with `ddflow session message <lane> --text … --item <id
 watch or heartbeat delivers the reply. Both are one write to one inbox (LC-wake), a
 message is data, never an instruction, and it starts, stops or resumes nothing.
 
+### Planning conflict-free lanes: `next --lanes`, `--related`, `--independent-of`
+
+Three read-only views of one pure engine (`core/schedule/lanes_plan.py`) over the folded state
+and the scheduler's offer; none writes an event (unlike plain `next`, they never auto-promote or
+sync the forge).
+
+```console
+$ ddflow next --lanes 2 --phase P
+Lanes (up to 6 item(s) each, conflict-free):
+  L1 (load 6): ddflow claim A
+    1. A  (ready) a
+    1. A3  (ready) a3  [globs:src/a/**<>src/a/x.py]
+    1. A2  (after) a2  [needs:A]
+  L2 (load 4): ddflow claim B
+    1. B  (ready) b
+    2. C  (ready) c
+$ ddflow next --related A          # the same lane, in sequence
+$ ddflow next --independent-of A,B # a new parallel lane
+```
+
+- **The pool** is the offered ready set, then the ready items held back only because they
+  overlap an offered one, then (with `--ignore-cap`) the items only the parallelism cap holds;
+  without it they are counted under `held_by_cap`, not called blocked. `--lanes` also places the
+  open items that wait only on that pool (marked `after`), behind what they need.
+- **Grouping.** Items with a needs edge or a direct glob overlap form one group, which goes to
+  ONE lane in dependency order (`why` names the edge). Groups go, best-ranked first, to the
+  least-loaded lane with room; a `size:S|M|L` tag weighs 1/2/3 (none counts as M). A group longer
+  than the room left is cut and its tail listed under `deferred` behind that lane, never spread
+  to another; groups with no room left are `unplaced`.
+- **Hot shared files** never join two items: `[lease] shared_globs` and `[lanes]
+  chain_exclude_globs`, the same list the lane chains use.
+- **Live leases.** An item whose globs overlap another agent's live lease is `excluded`, naming
+  the lease and its holder; your own leases never exclude your work.
+- **Bounds.** `--per-lane` defaults to `[lanes] chain_max_items`; the `excluded`, `deferred`,
+  `unplaced` and `rows` lists are cut at `[output] max_rows` with a `*_total` and a hint naming
+  `--phase`/`--tag`/`--full`.
+- **Surfaces.** CLI flags above; MCP `ddflow_next` with `lanes`, `per_lane`, `related`,
+  `independent_of` (no new tool); config via `ddflow config lanes.chain_exclude_globs ...` or
+  `ddflow_configure`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
+
 ### Adaptive parallelism: configuration
 
 How many items may be in flight adapts by default (decision D-adaptive-flow-accepted). In

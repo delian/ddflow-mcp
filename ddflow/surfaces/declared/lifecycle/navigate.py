@@ -10,6 +10,7 @@ from ....core.tier import tier_of
 from ....views.output_caps import from_args as _cap
 from ....views.output_caps import lane_token as _lane_token
 from ..capflags import capped
+from . import next_lanes_text as NLT
 from ._shared import (
     AB,
     DEFAULT_CHECK_RECOVERY,
@@ -180,6 +181,8 @@ def _next(repo, a, agent):
     phase_only = bool(a.get("phase_only", False))
     tags = _tags(a)
     state = a.get("state", "") or ""
+    if NLT.asked(a):
+        return _plan_next(repo, a, agent, kind, phase, phase_only, tags)
     if lane := a.get("lane", ""):
         out = _api().next_lane(
             repo,
@@ -222,14 +225,38 @@ def _next(repo, a, agent):
     return _cap(repo, out, token, a)
 
 
+def _plan_next(repo, a, agent, kind, phase, phase_only, tags):  # noqa: PLR0913
+    """`next --related / --independent-of / --lanes` (NX-next-lanes): read only, bounded."""
+    import importlib
+
+    ind = a.get("independent_of") or ""
+    targets = [t for t in (ind.split(",") if isinstance(ind, str) else ind) if t]
+    return importlib.import_module("ddflow.api.next_lanes").plan_next(
+        repo,
+        related=a.get("related", "") or "",
+        independent_of=targets,
+        lanes=int(a.get("lanes") or 0),
+        per_lane=int(a.get("per_lane") or 0),
+        kind=kind,
+        phase=phase,
+        phase_only=phase_only,
+        tags=tags,
+        ignore_cap=bool(a.get("ignore_cap", False)),
+        full=bool(a.get("full", False)),
+        agent=agent,
+    )
+
+
 def _next_notes(out, a, ctx):
     """A pull answer says everything in its text; the queue's notes read its plan."""
-    if a.get("state"):
+    if a.get("state") or NLT.asked(a):
         return ()
     return () if a.get("lane") else L.next_notes(out, a, ctx)
 
 
 def _next_text(out, a, ctx):
+    if NLT.asked(a):
+        return NLT.text(out)
     if a.get("lane"):
         if out.exit == OK:
             d = out.data
@@ -250,24 +277,21 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_next",
         description="What may be started RIGHT NOW, and why the rest may not. Independent "
         "ready items can run in parallel worktrees. ready=[] is a result, not an error: "
-        "it never means 'pick something anyway'. With `--phase`, ready upstream "
-        "blocking-dependencies come too, labelled; `--phase-only` hides them.",
+        "it never means 'pick something anyway'.",
         call=_next,
         payload="",
         cli=CliPolicy(notes=_next_notes, human=_next_text),
         params=(
             Param(
                 "phase",
-                help="Restrict to one phase. Its ready blocking-dependencies come too, labelled "
-                "`blocking_dependency`; `phase_only=true` hides them.",
+                help="Restrict to one phase; its ready blocking-dependencies come too, labelled.",
                 cli_help="limit to this phase; exit 1 if it names no phase or item",
                 default="",
             ),
             Param(
                 "phase_only",
                 type="boolean",
-                help="With `--phase`: return the phase's own ready items only, hiding the "
-                "ready upstream blocking-dependencies shown by default.",
+                help="With phase: hide its upstream blocking-dependencies.",
                 cli_help="with --phase: the phase's own ready items only (skip its ready "
                 "blocking-dependencies)",
                 default=False,
@@ -290,7 +314,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "ignore_cap",
                 type="boolean",
-                help="Offer items only the parallelism cap holds back as ready.",
+                help="Treat cap-held items as ready.",
                 cli_help="treat items held only by the parallelism cap as ready for this call",
                 default=False,
             ),
@@ -303,8 +327,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "state",
-                help="List the items in one report state (interrupted, running, blocked, "
-                "ready, merged, held, review, blocking_deps); cut by --full / --cursor.",
+                help="List the items in one report state.",
                 cli_help="list the items in one report state: interrupted, running, "
                 "blocked, ready, merged, held, review or blocking_deps",
                 default="",
@@ -322,6 +345,35 @@ COMMANDS: tuple[Command, ...] = (
                 help="Answer this idle lane.",
                 cli_help="answer this idle lane: its best item and a note for claim",
                 default="",
+            ),
+            Param(
+                "related",
+                help="Items linked to this id by needs or globs.",
+                cli_help="items with a dependency path to/from ITEM or overlapping its globs "
+                "(what the same lane does next); read only",
+                default="",
+            ),
+            Param(
+                "independent_of",
+                help="Ready items free of these ids (comma list).",
+                cli_help="ready items with no dependency path to/from these ids "
+                "(comma-separated), no glob overlap with them or a live lease",
+                default="",
+            ),
+            Param(
+                "lanes",
+                type="integer",
+                help="Split ready work into N conflict-free lanes.",
+                cli_help="partition the ready work into N conflict-free lanes "
+                "(needs/glob-linked items share a lane, in dependency order)",
+                default=None,
+            ),
+            Param(
+                "per_lane",
+                type="integer",
+                help="With lanes: items per lane.",
+                cli_help="with --lanes: most items per lane (default [lanes] chain_max_items)",
+                default=None,
             ),
             *capped(True),
         ),

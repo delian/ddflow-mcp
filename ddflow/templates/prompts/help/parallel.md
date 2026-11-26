@@ -83,6 +83,19 @@ When the ready set is larger than the free slots, **bug fixes get them first**
 `flow.hotfix_tags`, or named by an open bug record, is offered before any feature, and
 priority orders each group. `bugs_first = false` orders by priority alone.
 
+**Planning lanes without conflicts** (read only, no event written):
+
+    ddflow next --lanes 3 [--per-lane K] [--phase P]   N conflict-free lanes, first claim each
+    ddflow next --related ITEM                         what the same lane does next, in sequence
+    ddflow next --independent-of A,B                   what a NEW parallel lane can take
+
+Items linked by needs or overlapping globs share ONE lane in dependency order; independent
+groups spread over the lanes in the optimizer's order (`size:S|M|L` tags balance them). Hub
+files (`[lease] shared_globs`, `[lanes] chain_exclude_globs`) join nothing; an item a live lease
+holds is excluded and named; `--ignore-cap` plans the cap-held items too. `--per-lane` defaults
+to `[lanes] chain_max_items`. MCP: `ddflow_next` with `lanes`, `per_lane`, `related` or
+`independent_of`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
+
 ## Whole suites queue, and wait for load
 
 Full test suites share one host-wide lock (`[ci].suite_wait_s` is how long a run waits). The
