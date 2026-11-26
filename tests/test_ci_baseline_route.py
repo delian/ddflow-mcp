@@ -1,0 +1,43 @@
+"""The route to a measured baseline is named where an agent meets it (Bceb05b8015).
+
+`gate run <id> ci` measures whether a red ci's failing tests fail on the base too (a baseline-red
+ci is recorded partial, and unit_tests then runs its selection behind it: d93dee75d7, 239a204f84).
+`ddflow ci run` does not measure it and records the gate failed. The unit_tests refusal named only
+"rerun ci", so agents re-ran `ci run` and never reached the measured partial.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from ddflow.api import cirun
+from ddflow.services import testscope
+
+
+def _item(outcome: str) -> SimpleNamespace:
+    return SimpleNamespace(id="T1", gates={"ci": SimpleNamespace(outcome=outcome, evidence={})})
+
+
+def test_the_unit_tests_refusal_names_the_command_that_measures_the_baseline(monkeypatch):
+    monkeypatch.setattr(testscope, "_pipeline", lambda cfg, it, tree: ["ci", "unit_tests"])
+    why = testscope._ci_not_passed_here(None, _item("failed"), Path("."))
+    assert "ddflow gate run T1 ci" in why, why
+    assert "ddflow ci run" in why and "does not" in why, why
+
+
+def test_ci_run_says_it_did_not_measure_the_baseline():
+    data = {"failing_ids": "blob", "failing_ids_note": "a check other than the tests also failed"}
+    cirun._note_unmeasured_baseline("T1", data)
+    assert "a check other than the tests also failed" in data["failing_ids_note"]
+    assert "baseline not measured" in data["failing_ids_note"]
+    assert "ddflow gate run T1 ci" in data["failing_ids_note"]
+
+
+def test_no_baseline_note_without_failing_tests_or_an_item():
+    data: dict = {}
+    cirun._note_unmeasured_baseline("T1", data)
+    assert "failing_ids_note" not in data
+    data = {"failing_ids": "blob"}
+    cirun._note_unmeasured_baseline("", data)
+    assert "failing_ids_note" not in data
