@@ -99,7 +99,7 @@ def test_assistant_text_is_progress_carrying_the_text(tmp_path):
 def test_the_result_line_is_usage_with_the_usd_cost_and_settled_with_the_final_text(tmp_path):
     usage, settled = _events(tmp_path, "ok-tool-turn.jsonl")[-2:]
     assert usage.fields["cost"] == 0.0123
-    assert usage.fields["input_tokens"] == 300 and usage.fields["output_tokens"] == 47
+    assert usage.fields["input_tokens"] == 300 and usage.fields["output_tokens"] == 38
     assert usage.fields["cache_read"] == 1200
     assert settled.fields["text"] == "Done: nothing ready."
     assert settled.fields["session"] == SESSION and settled.fields["status"] == "success"

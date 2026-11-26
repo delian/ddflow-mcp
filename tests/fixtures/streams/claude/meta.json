@@ -13,7 +13,7 @@
     ]
   },
   "files": {
-    "ok-tool-turn.jsonl": "init, a text block, an MCP tool call, its result, a final text block, a success result",
+    "ok-tool-turn.jsonl": "init, a text block, an MCP tool call, its result, a final text block, a success result; msg-1 spans two lines (one content block each, its usage cumulative), so the result counts it once: input 120+180, output 31+7",
     "error-result.jsonl": "init, then an is_error result (an auth failure) with zero cost"
   }
 }
