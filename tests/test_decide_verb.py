@@ -334,3 +334,16 @@ def test_decide_body_lands_on_a_fresh_doc(proj):
     assert code == 0, err
     landed = _git(proj, "show", "HEAD:docs/ddflow/decisions/x.md")
     assert "The person's own words." in landed
+
+
+def test_a_back_merge_warning_survives_a_removed_tree():
+    """roborev 5322: merge removed the tree but its back-merge failed; decide must not blank it."""
+    from ddflow.api.decide import _tree_outcome
+
+    removed, kept = _tree_outcome(
+        {"worktree_removed": True, "kept_reason": "back-merge FAILED into develop"}, {}
+    )
+    assert removed is True and "back-merge FAILED" in kept
+    assert _tree_outcome({"worktree_removed": True, "kept_reason": ""}, {}) == (True, "")
+    same = "worktree kept: you are standing in it"
+    assert _tree_outcome({"kept_reason": same}, {"kept_reason": same}) == (False, same)

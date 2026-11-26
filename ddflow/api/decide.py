@@ -158,6 +158,15 @@ def _chore_class(cfg, st, item: str, rel: str) -> O.Outcome | None:
     return None
 
 
+def _tree_outcome(merged: dict, completed: dict) -> tuple[bool, str]:
+    """(worktree removed, what merge and complete said about it): each keeps the tree in some
+    cases (the caller stands in it, it is dirty) and merge also reports a failed back-merge;
+    decide says so, as `merge` does, instead of leaving it with no word (B4d6683d61c)."""
+    removed = bool(merged.get("worktree_removed") or completed.get("worktree_removed"))
+    said = [r for r in (merged.get("kept_reason"), completed.get("kept_reason")) if r]
+    return removed, "; ".join(dict.fromkeys(said))
+
+
 def decide(
     repo: Path,
     item: str,
@@ -206,10 +215,7 @@ def decide(
     done = complete(repo, item, model=model, agent=agent, called_from=called_from)
     if not done.ok:
         return _fail("complete", item, done, sha=sha)
-    # merge and complete each keep the tree in some cases (the caller stands in it, it is dirty):
-    # say so, as `merge` does, instead of leaving it with no word (B4d6683d61c)
-    removed = bool(out.data.get("worktree_removed") or done.data.get("worktree_removed"))
-    kept = "" if removed else done.data.get("kept_reason") or out.data.get("kept_reason") or ""
+    removed, kept = _tree_outcome(out.data, done.data)
     return O.ok(
         KIND,
         item=item,
