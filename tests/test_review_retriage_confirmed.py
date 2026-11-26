@@ -1,6 +1,7 @@
 """B0a88bf1afd: the spent-gate hint promised that re-stating one verdict settles the gate. That
-holds only while the item's files are what the reviewed round saw: after a fix (a moved tree) the
-triage refuses to pass the gate, so the hint must say so and name the routes that do settle it.
+holds only while every file changed since that round is one a confirmed finding cites: a change
+elsewhere (AA-lane-native-auth changed tests and other modules along with its fixes) makes the
+triage refuse, so the hint must say so and name the routes that do settle it.
 
 The falsifier: AA-lane-native-auth fixed its last round's findings, re-stated #1 on both spent
 gates as the hint said, and both stayed failed ('ask the operator for one more round')."""
@@ -19,7 +20,8 @@ def _hint(counts=SPENT):
 def test_the_hint_says_a_re_stated_verdict_settles_only_the_reviewed_files():
     h = _hint()
     assert "ddflow review triage X-1 --gate critic --finding" in h
-    assert "as long as the item's files are what that round reviewed" in h
+    assert "every file changed since that round is one a confirmed finding cites" in h
+    assert "a confirmed verdict means the finding is fixed" in h
 
 
 def test_after_a_fix_the_hint_names_the_routes_that_settle_the_gate():
