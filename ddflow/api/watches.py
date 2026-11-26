@@ -46,6 +46,14 @@ def watch_check(
     """Read ``wid`` (or every enabled watch) now and record what it saw; a change files its proposal."""
     log, cfg, _st = _load(repo, agent)
     watches, errors = SW.load(repo)
+    broken = [e for e in errors if f"/{wid}.toml" in e] if wid and wid not in watches else []
+    if broken:  # the file is there but cannot be loaded: could not run, not an unknown id
+        return O.nothing(
+            "watch.check",
+            f"watch {wid!r} cannot be loaded: {'; '.join(broken)}",
+            results=[],
+            errors=errors,
+        )
     if wid and wid not in watches:
         known = ", ".join(sorted(watches)) or "none"
         return O.failed("watch.check", f"no watch {wid!r} (known: {known})", errors=errors)

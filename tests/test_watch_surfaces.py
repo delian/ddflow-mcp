@@ -113,6 +113,15 @@ def test_a_dry_run_check_reads_and_writes_nothing(proj):
     assert len(EventLog(proj, "r").read_all()) == before
 
 
+def test_checking_a_watch_whose_file_cannot_be_loaded_says_so_and_exits_2(proj):
+    define(proj)
+    (proj / ".ddflow" / "watches" / "bad.toml").write_text('[source]\nkind = "ftp"\n')
+    out = AW.watch_check(proj, "bad", now=NOW)
+    assert out.exit == 2 and "cannot be loaded" in out.reason and "bad.toml" in out.reason
+    code, text, _ = run_cli(proj, "schedule", "watch", "check", "bad")
+    assert code == 2 and "cannot be loaded" in text
+
+
 def test_checking_an_unknown_watch_fails_and_names_the_known_ones(proj):
     define(proj)
     out = AW.watch_check(proj, "nope", now=NOW)
@@ -232,5 +241,5 @@ def test_the_key_is_stable_for_one_silence_and_new_after_a_recovery(proj):
     for i in range(3):
         AW.watch_check(proj, "ver", now=NOW + 40 + i)
     assert key() and key() != first  # a new silence is a new fault
-    detail = [f for f in SD.findings(proj, cfg, state(proj), NOW) if f.code == "watch-silent"][0]
+    detail = next(f for f in SD.findings(proj, cfg, state(proj), NOW) if f.code == "watch-silent")
     assert "never" not in detail.detail  # the row's `now` is the last GOOD read (set only on ok)
