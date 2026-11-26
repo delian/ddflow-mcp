@@ -180,7 +180,8 @@ def _capped(
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """``(rows to recheck, ids left for a later run, notes)``: whole fix tasks in order, at
     most ``cap`` of them (one proposal each) and -- ``max_bugs`` > 0 -- no more bugs than
-    ``max_bugs``, starting after ``start_after`` (the last pass's `cursor`) and wrapping. Bugs
+    ``max_bugs``, starting after ``start_after`` (the last pass's `cursor`) and wrapping; the
+    kept groups are a PREFIX of that order, so the next pass resumes at the first one left. Bugs
     sharing a task are never split (a split group could never be proposed:
     its other bug is always "not rechecked"); the first whole task is always taken, so one
     larger than ``max_bugs`` runs alone and a note says so."""
@@ -195,9 +196,11 @@ def _capped(
     rest: list[str] = []
     notes: list[str] = []
     taken = 0
+    full = False  # once one group waits, every later one waits too: the kept set is a prefix
     for target, group in groups.items():
         fits = not max_bugs or len(kept) + len(group) <= max_bugs
-        if taken < cap and (fits or not kept):
+        full = full or taken >= cap or not (fits or not kept)
+        if not full:
             kept += group
             taken += 1
             if not fits:

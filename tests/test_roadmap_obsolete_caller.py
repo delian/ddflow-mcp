@@ -896,3 +896,19 @@ def test_a_unit_tests_gate_with_no_command_never_runs_a_recheck(repo):
 
     assert outcome.status == "unavailable" and "no unit_tests command" in outcome.detail
     assert ran == []
+
+
+def test_a_deferred_group_is_never_overtaken_by_a_smaller_one_behind_it():
+    """The kept groups are a prefix of the rotated order, so the cursor resumes at the first
+    deferred group (first-fit would keep C, defer B, and B would wait forever)."""
+    from ddflow.api import roadmap_obsolete as RO
+
+    rows = _rows(
+        [("B-a0", "fix-a"), ("B-a1", "fix-a"), ("B-b0", "fix-b"), ("B-b1", "fix-b")]
+        + [("B-c0", "fix-c")]
+    )
+    first, rest, _n = RO._capped(rows, 50, 3)
+    second, _r, _n = RO._capped(rows, 50, 3, start_after=first[-1]["target"])
+
+    assert [r["id"] for r in first] == ["B-a0", "B-a1"] and rest == ["B-b0", "B-b1", "B-c0"]
+    assert [r["id"] for r in second] == ["B-b0", "B-b1", "B-c0"]
