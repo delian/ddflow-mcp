@@ -82,6 +82,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     _strip_heredocs,
     _sub_body,
 )
+from .forbidden_venv import refusal as venv_refusal
 
 SOURCE = "forbidden-command"
 #: `DDFLOW_HOOKS_ALLOW=pkill,git stash` lifts those entries for one session; `all` lifts all.
@@ -462,15 +463,20 @@ def _pytest_refusal(words: list[str]) -> Refusal | None:
 
 
 def _data_refusal(
-    words: list[str], cwd: str | Path, lifted: set[str] | None = None
+    words: list[str],
+    cwd: str | Path,
+    lifted: set[str] | None = None,
+    env: dict[str, str] | None = None,
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
-    run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`)."""
+    run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
+    install from a worktree into the shared `.venv` (`DDFLOW_HOOKS_ALLOW=shared-venv`)."""
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
         or path_refusal(words, lifted or set())
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
+        or venv_refusal(words, cwd, env or {}, lifted or set())
     )
 
 
@@ -504,7 +510,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted):
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, os.environ if env is None else env):
             return r
     return None
 
