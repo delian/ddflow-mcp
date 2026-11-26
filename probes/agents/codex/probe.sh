@@ -3,7 +3,8 @@
 # the container has no route out (docker --internal network) and the only model endpoint is a canned
 # stub on 127.0.0.1 inside it. Usage: probe.sh <dir holding the verified codex binary and this directory's
 # Dockerfile, fake_mcp.py, stub_responses.py, config.toml>. Every run gets its own work directory and its
-# own container, network and image names, so runs never share state; all three are removed on exit.
+# own container, network and image names, so runs never share state; all three are removed on exit,
+# and ones a killed run left behind are swept by the next run (label ddflow.probe.owner).
 set -euo pipefail
 SRC=$(realpath "${1:?the directory holding the verified codex binary and the probe files}")
 BASE=$(realpath -m "${P:-.ddflow/local/probes-agents/codex}")
@@ -18,9 +19,24 @@ chmod a+r "$W/probe/"*.py "$W/probe/lanehome/config.toml"
 
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$IMG" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker build -q -t "$IMG" "$SRC" >/dev/null
-docker network create --internal "$NET" >/dev/null
-docker run -d --name "$NAME" --network "$NET" --user 10001:10001 --cap-drop ALL \
+# A run killed past its trap (SIGKILL, reboot) leaves its own names behind: every object carries the
+# label ddflow.probe.owner=<host>:<pid>, and an object whose owner pid no longer runs on this host is swept.
+OWNER="$(hostname):$$"
+sweep() {
+  local kind=$1 id owner tpl
+  local all=(); [ "$kind" = container ] && all=(-a)  # a stopped container is listed only with -a
+  for id in $(docker "$kind" ls "${all[@]}" -q --filter label=ddflow.probe=codex 2>/dev/null); do
+    case $kind in network) tpl='{{ index .Labels "ddflow.probe.owner" }}' ;; *) tpl='{{ index .Config.Labels "ddflow.probe.owner" }}' ;; esac
+    owner=$(docker "$kind" inspect -f "$tpl" "$id" 2>/dev/null || true)
+    [ "${owner%%:*}" = "$(hostname)" ] && ! kill -0 "${owner##*:}" 2>/dev/null || continue
+    case $kind in container) docker rm -f "$id" ;; network) docker network rm "$id" ;; image) docker rmi -f "$id" ;; esac >/dev/null 2>&1 || true
+  done
+}
+sweep container; sweep network; sweep image
+LBL=(--label ddflow.probe=codex --label "ddflow.probe.owner=$OWNER")
+docker build -q "${LBL[@]}" -t "$IMG" "$SRC" >/dev/null
+docker network create --internal "${LBL[@]}" "$NET" >/dev/null
+docker run -d "${LBL[@]}" --name "$NAME" --network "$NET" --user 10001:10001 --cap-drop ALL \
   --security-opt no-new-privileges --memory 4g --pids-limit 1024 -v "$W/probe":/probe -w /probe \
   "$IMG" sleep infinity >/dev/null
 
