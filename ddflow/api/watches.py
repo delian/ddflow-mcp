@@ -8,8 +8,10 @@ args=["watch", "list"|"check", ID?, "@dry_run=true"?]`: no new tool and no new a
 * `watch_list` reads only: the definitions, what each watch last saw (`State.watch_state`), its failures in
   a row and when this machine reads it next. Exit 2 when there is no watch; broken files are carried.
 * `watch_check` reads one watch (or every enabled one) NOW, whatever its throttle, bounded by
-  `[watch].max_per_tick`; `dry_run` says what it would read and writes nothing. The time is the Clock
-  port's unless a caller names an instant.
+  `[watch].max_per_tick`; `dry_run` says what it would read and writes nothing. Exit 0 when every read
+  was made (baseline, unchanged, changed, or a dry run); exit 2 when a read could not be made
+  (`unavailable`, recorded and shown) or the cap left nothing to read. The time is the Clock port's
+  unless a caller names an instant.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from ..services import watches as SW
 from ._base import _load
 
 
-def watch_list(repo: Path, *, agent: str = "", now: float | None = None) -> O.Outcome:
+def watch_list(repo: Path, *, agent: str = "") -> O.Outcome:
     """Every watch in `.ddflow/watches/`, by id, with what it last saw. Appends nothing."""
     _log, cfg, st = _load(repo, agent)
     watches, errors = SW.load(repo)
@@ -53,11 +55,20 @@ def watch_check(
     at = CLOCK.wall() if now is None else now
     env = ST.TickEnv(repo, cfg, log, ST.AtClock(CLOCK, at), via="check", dry_run=dry_run)
     done, stopped = SW.check_now(env, todo, at)
-    return O.ok(
-        "watch.check",
-        results=[r.__dict__ | {"line": r.line()} for r in done],
-        count=len(done),
-        stopped=stopped,
-        dry_run=dry_run,
-        errors=errors,
-    )
+    data = {
+        "results": [r.__dict__ | {"line": r.line()} for r in done],
+        "count": len(done),
+        "stopped": stopped,
+        "dry_run": dry_run,
+        "errors": errors,
+    }
+    unread = [r.watch for r in done if r.state == "unavailable"]
+    if not done:
+        return O.nothing("watch.check", f"nothing was read: {stopped}", **data)
+    if unread:  # could not run: exit 2, the observation is recorded and shown, never a success
+        return O.nothing(
+            "watch.check",
+            f"{len(unread)} of {len(done)} watch(es) could not be read: {', '.join(unread)}",
+            **data,
+        )
+    return O.ok("watch.check", **data)

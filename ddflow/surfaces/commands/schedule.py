@@ -432,7 +432,9 @@ def _json_field(verb: str, a) -> str:
     if verb == "trigger":
         return "rows" if (a.trigger_cmd or "list") == "list" else ""
     if verb == "watch":
-        return "rows" if (a.watch_cmd or "list") == "list" else "results"
+        return (
+            ""  # the whole reply, as MCP returns it: `errors` (a broken file) and `stopped` matter
+        )
     return _PAYLOADS.get(verb, "")
 
 

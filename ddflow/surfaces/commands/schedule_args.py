@@ -229,7 +229,7 @@ def _watch(repo, ns, agent, via_mcp):
         return AW.watch_check(
             repo, ns.get("id") or "", dry_run=bool(ns.get("dry_run")), agent=agent, now=at
         )
-    return AW.watch_list(repo, agent=agent, now=at)
+    return AW.watch_list(repo, agent=agent)
 
 
 def _add(repo, ns, agent, via_mcp):

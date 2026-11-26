@@ -59,7 +59,7 @@ def test_list_shows_each_watch_with_what_it_last_saw(proj):
     define(proj, "off", enabled=False)
     (proj / "VERSION").write_text("1.0.0\n")
     assert AW.watch_check(proj, "ver", now=NOW).exit == 0
-    out = AW.watch_list(proj, now=NOW + 60)
+    out = AW.watch_list(proj)
     assert out.exit == 0
     rows = {r["id"]: r for r in out.data["rows"]}
     assert set(rows) == {"ver", "off"}
@@ -132,7 +132,33 @@ def test_the_cli_lists_and_checks_under_schedule_watch(proj):
     assert code == 0, err
     assert "ver" in out and "2.0" in out
     code, out, _ = run_cli(proj, "--json", "schedule", "watch", "list")
-    assert code == 0 and json.loads(out)[0]["id"] == "ver"
+    assert code == 0 and json.loads(out)["rows"][0]["id"] == "ver"
+
+
+def test_the_json_keeps_errors_and_why_a_check_stopped(proj):
+    define(proj, "a")
+    define(proj, "b")
+    (proj / ".ddflow" / "watches" / "bad.toml").write_text('[source]\nkind = "ftp"\n')
+    (proj / "VERSION").write_text("1\n")
+    assert run_cli(proj, "config", "--set", "watch.max_per_tick", "1")[0] == 0
+    code, out, _ = run_cli(proj, "--json", "schedule", "watch", "check")
+    body = json.loads(out)
+    assert code == 0 and len(body["results"]) == 1 and body["stopped"]
+    assert any("bad" in e for e in body["errors"])
+    code, out, _ = run_cli(proj, "--json", "schedule", "watch", "list")
+    assert any("bad" in e for e in json.loads(out)["errors"])
+
+
+def test_a_read_that_could_not_be_made_or_a_cap_of_zero_is_not_a_success(proj):
+    define(proj, path="MISSING")
+    out = AW.watch_check(proj, "ver", now=NOW)
+    assert out.exit == 2 and out.data["results"][0]["state"] == "unavailable"
+    code, text, _ = run_cli(proj, "schedule", "watch", "check", "ver")
+    assert code == 2 and "unavailable" in text
+    (proj / "MISSING").write_text("1\n")
+    assert run_cli(proj, "config", "--set", "watch.max_per_tick", "0")[0] == 0
+    capped = AW.watch_check(proj, "ver", now=NOW + 1)
+    assert capped.exit == 2 and capped.data["results"] == [] and capped.data["stopped"]
 
 
 def test_the_mcp_action_is_the_schedule_action_with_the_same_verbs(proj):
@@ -160,7 +186,8 @@ def test_the_help_prompt_shows_the_watch_verbs():
 def _silent(proj: Path, reads: int) -> None:
     define(proj, path="MISSING")
     for i in range(reads):
-        assert AW.watch_check(proj, "ver", now=NOW + i).data["results"][0]["state"] == "unavailable"
+        got = AW.watch_check(proj, "ver", now=NOW + i)
+        assert got.exit == 2 and got.data["results"][0]["state"] == "unavailable"
 
 
 def test_a_watch_silent_for_n_reads_is_a_doctor_note_with_owner_next_call_and_key(proj):
@@ -205,3 +232,5 @@ def test_the_key_is_stable_for_one_silence_and_new_after_a_recovery(proj):
     for i in range(3):
         AW.watch_check(proj, "ver", now=NOW + 40 + i)
     assert key() and key() != first  # a new silence is a new fault
+    detail = [f for f in SD.findings(proj, cfg, state(proj), NOW) if f.code == "watch-silent"][0]
+    assert "never" not in detail.detail  # the row's `now` is the last GOOD read (set only on ok)
