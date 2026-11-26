@@ -4873,8 +4873,8 @@
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
-                          template, detached (--run); `status <lane>` reads it, `stop <lane>` stops
-                          it
+                          template, detached (--run); `status <lane>` reads it (--result: its fenced
+                          result), `wait <lane>` waits for it, `stop <lane>` stops it
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       submodules          git submodules: which exist, which are unusable in a tree, which an item's
