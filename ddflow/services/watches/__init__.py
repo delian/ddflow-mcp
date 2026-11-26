@@ -187,7 +187,7 @@ def rows(repo: Path, st: State, watches: dict[str, W.Watch], floor: int) -> list
                 "value": seen.get("value"),
                 "failures": int(seen.get("failures", 0)),
                 "reason": seen.get("reason", ""),
-                "last_seen": seen.get("at", ""),
+                "last_observed": seen.get("at", ""),
                 "last_read": clock.iso_at(read_at) if read_at is not None else "",
                 "next_read": clock.iso_at(read_at + max(w.interval_s, floor))
                 if read_at is not None
