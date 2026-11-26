@@ -36,6 +36,8 @@ def _call(repo, a, agent):
         task=a.get("task") or "",
         remote=bool(a.get("remote")),
         depth=int(a.get("depth") or 0),
+        result=bool(a.get("result")),
+        timeout_s=a.get("timeout"),
         agent=agent,
     )
 
@@ -77,11 +79,11 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "verb",
-                help="status: read a started lane; stop: stop it.",
-                cli_help="`status <lane>`: read a lane started with --run; `stop <lane>`: interrupt it, then stop it after lanes.stop_grace_s",
+                help="status: read a lane; wait: block until it ends; stop: stop it.",
+                cli_help="`status <lane>`: read a lane started with --run (--result: its result); `wait <lane>`: block until it ends or --timeout, then its result; `stop <lane>`: interrupt it, then stop it after lanes.stop_grace_s",
                 positional=True,
                 nargs="?",
-                choices=("status", "stop"),
+                choices=("status", "wait", "stop"),
                 default=None,
             ),
             Param(
@@ -136,6 +138,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="ddflow cannot touch the caller's shell: only instruct.",
             ),
             Param("depth", type="integer", help="Caller's spawn depth (0 = top).", default=0),
+            Param("result", type="boolean", help="With status: the worker's fenced result."),
+            Param(
+                "timeout",
+                type="number",
+                help="With wait: most seconds to block (capped by spawn.wait_timeout_s).",
+            ),
         ),
     ),
 )

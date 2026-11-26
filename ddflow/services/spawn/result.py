@@ -71,13 +71,15 @@ def _gates(gates: Mapping[str, Any]) -> dict[str, list[str]]:
     """The item's gates by outcome: passed, failed, open (not passed and not failed)."""
     out: dict[str, list[str]] = {"passed": [], "failed": [], "open": []}
     for name, rec in sorted(gates.items()):
-        outcome = getattr(rec, "outcome", "") or (rec.get("outcome", "") if isinstance(rec, dict) else "")
+        outcome = getattr(rec, "outcome", "") or (
+            rec.get("outcome", "") if isinstance(rec, dict) else ""
+        )
         key = "passed" if outcome == "passed" else "failed" if outcome == "failed" else "open"
         out[key].append(name if key != "open" or not outcome else f"{name}={outcome}")
     return out
 
 
-def build(  # noqa: PLR0913 -- one argument per fact the api reads
+def build(
     lane: Mapping[str, Any],
     events: Iterable[Mapping[str, Any]],
     ended: Mapping[str, Any] | None,
@@ -92,7 +94,9 @@ def build(  # noqa: PLR0913 -- one argument per fact the api reads
     kept, cut = _bounded(text, result_chars)
     name = str(lane.get("id") or lane.get("lane") or "")
     fenced = (
-        PV.fence(KIND, name, kept, PV.Origin(PV.AGENT, str(lane.get("holder") or name)), inline=False)
+        PV.fence(
+            KIND, name, kept, PV.Origin(PV.AGENT, str(lane.get("holder") or name)), inline=False
+        )
         if kept
         else None
     )
@@ -138,8 +142,7 @@ def text(res: Mapping[str, Any]) -> str:
         f"  branch {res['branch'] or '?'} ({res['ahead']} commit(s) ahead of {res['base'] or '?'}), "
         f"worktree {res['worktree']}",
         f"  usage: tokens {u['tokens']}, cost {u['cost_usd']} ({u['cost_basis']})",
-        "  gates: "
-        + "; ".join(f"{k} {', '.join(v)}" for k, v in res["gates"].items() if v)
+        "  gates: " + "; ".join(f"{k} {', '.join(v)}" for k, v in res["gates"].items() if v)
         if any(res["gates"].values())
         else "  gates: none recorded",
     ]
