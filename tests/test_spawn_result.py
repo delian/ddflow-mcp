@@ -134,7 +134,8 @@ def test_wait_never_blocks_past_its_timeout_and_names_the_poll(repo):
     _register(repo, state="running", alive=True, text=None)
     t0 = time.monotonic()
     out = api.spawn(repo, verb="wait", lane=LANE, timeout_s=1)
-    assert time.monotonic() - t0 < 20
+    # the sleep never passes the deadline: 1 s plus the reads (a loaded host gets some slack)
+    assert time.monotonic() - t0 < 1 + 6
     lane = out.data["lane"]
     assert lane["timed_out"] is True and lane["result"]["over"] is False
     assert lane["poll"] == f"ddflow spawn wait {LANE}"

@@ -15,6 +15,7 @@ of the existing `spawn` command (`ddflow_spawn`, `ddflow_admin action=spawn`).
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,9 @@ from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
 
-#: Rows of the lane's events file the result reads (the final message is the newest settled).
-EVENT_ROWS = 2000
+#: Rows of the lane's events file the result reads: all it holds. The file itself is bounded by
+#: spawn.event_log_bytes (the knob) and a read by registry.MAX_EVENTS_READ bytes.
+EVENT_ROWS = sys.maxsize
 
 
 def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
