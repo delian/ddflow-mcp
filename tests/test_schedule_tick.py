@@ -510,3 +510,42 @@ def test_fire_now_is_what_schedule_run_calls_and_the_private_names_are_not(proj)
 
     src = inspect.getsource(SA)
     assert "ST.fire_now(" in src and "ST._fire" not in src and "ST._Pass" not in src
+
+
+# -- Bb9960e3791: a skip of a never-run cadence job's first occurrence ---------------------------------
+
+
+def _skip_first(repo: Path, jid: str, clk: FakeClock) -> str:
+    """Record the never-run job's one occurrence skipped (as an overlap or a pause would): its key is the
+    one a dry run says it would fire under."""
+    (row,) = tick(repo, clk, dry_run=True).rows
+    EventLog(repo, "s0").append(
+        "schedule.fire.finished",
+        jid,
+        {
+            "job": jid,
+            "key": row.key,
+            "outcome": SF.SKIPPED,
+            "reason": "overlap",
+            "now": clk.wall(),
+            "via": "tick",
+        },
+    )
+    return row.key
+
+
+def test_a_skipped_first_occurrence_of_a_never_run_cadence_job_does_not_stop_it_for_ever(
+    proj, runs
+):
+    """Bb9960e3791: a never-run every_days job has ONE run key (`<job>@first`) until it runs; a skip
+    recorded for it must move the next occurrence one period on, never hold the job due-but-claimed."""
+    define(proj)
+    clk = now_clock()
+    first = _skip_first(proj, "audit", clk)
+    assert not tick(
+        proj, clk
+    ).rows  # the skipped occurrence is settled: nothing until a period passes
+    clk.advance(DAY + 60)
+    rep = tick(proj, clk)
+    assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
+    assert len(runs) == 1 and runs[0]["key"] != first
