@@ -255,10 +255,9 @@ def continuation_row(
 ) -> dict[str, Any]:
     """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
     approval = _pending_by_item(state, now).get(item.id)
-    if approval is not None:
+    act = _queue_action(cfg, item, now, note=note)
+    if approval is not None and act.verb != "complete":
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
-    else:
-        act = _queue_action(cfg, item, now, note=note)
     return action_row(cfg, act, owner=owner, now=now)
 
 

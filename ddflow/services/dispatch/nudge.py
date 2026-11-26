@@ -67,18 +67,19 @@ def _continuation(actions: list[dict], free: int) -> str:
         if verb != "question" and not (free > 0 and verb in {"recover", "resume"}):
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
-        if not call:
-            continue
         approval = a.get("approval") or {}
+        if not call and not (verb == "question" and approval):
+            continue
         exact = (
             f"; approval {approval.get('id', '')}/{approval.get('digest', '')}"
             f"/{approval.get('expires_at', '')}"
             if verb == "question" and approval
             else ""
         )
+        detail = call or str(a.get("question") or "")
         return (
             f"{verb} {a.get('item', '')} [owner {a.get('owner', '')}; "
-            f"deadline {a.get('deadline_at', '')}; budget {a.get('attempt_budget', '')}{exact}]: {call}"
+            f"deadline {a.get('deadline_at', '')}; budget {a.get('attempt_budget', '')}{exact}]: {detail}"
         )
     return ""
 

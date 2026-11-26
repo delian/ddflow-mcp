@@ -129,6 +129,24 @@ def test_b92_route_less_question_does_not_hide_an_executable_recovery():
     assert "recover fix-B" in text and "ddflow recover --item fix-B --plan" in text
 
 
+def test_b92_exact_question_surfaces_even_without_a_cli_route():
+    """Delta-RD#8: a valid person decision is not route-less merely because the transport differs."""
+    action = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "op",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "question": "Approve exactly this state?",
+        "next_call": {"tool": "AskUserQuestion"},
+        "approval": {"id": "ap-77", "digest": "d1", "expires_at": "2026-11-26T18:00:00Z"},
+    }
+    text, _ = _decide({**_data(0), "actions": [action]})
+    assert "question fix-A" in text and "Approve exactly this state?" in text
+    for needle in ("ap-77", "d1", "2026-11-26T18:00:00Z"):
+        assert needle in text
+
+
 def test_steer_moves_ride_along_but_never_trigger():
     mv = ({"verb": "RESUME", "lane": "lane-x", "text": ""},)
     assert _decide(_data(0, (), mv))[0] == ""

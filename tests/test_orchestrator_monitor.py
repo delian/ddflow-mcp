@@ -304,6 +304,10 @@ def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
     assert action_row(cfg, action, owner="controller", now=100.0)["next_call"]["cli"].endswith(
         "complete PAUSED"
     )
+    handoff = continuation_row(
+        cfg, st, st.items["PAUSED"], note="stop", owner="controller", now=100.0
+    )
+    assert handoff["verb"] == "complete"
 
 
 def test_b92_expired_approval_does_not_create_an_endless_wait(log, cfg):
