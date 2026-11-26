@@ -484,3 +484,41 @@ def test_an_empty_revoke_names_the_revoke_command(repo):
     log, cfg, st = _load(repo, "")
     got = lane_views.lane_template_approve(repo, "revoke-auth:", cfg, log, st)
     assert not got.ok and "revoke-auth:<harness>" in got.reason
+
+
+# --- review round 2: the home itself, a directory in the copy's place, a corrupt manifest ------
+
+
+def test_a_symlinked_lane_home_is_refused(tmp_path, real_home):
+    (real_home / ".config").mkdir()
+    lane = tmp_path / "lane"
+    lane.symlink_to(real_home / ".config")  # the home itself points into the real home
+    with pytest.raises(AU.AuthError, match="symlink"):
+        AU.place(lane, tmp_path / "p", ("~/" + REL,), real_home)
+    assert not (real_home / ".config" / ".claude").exists()
+
+
+def test_a_lane_home_above_the_real_home_is_refused(tmp_path, real_home):
+    with pytest.raises(AU.AuthError, match="real home or above"):
+        AU.place(real_home.parent, tmp_path / "p", ("~/" + REL,), real_home)
+
+
+def test_a_lane_home_inside_the_real_home_is_fine(real_home):
+    lane = real_home / "src" / "proj" / ".ddflow" / "lane-home"  # a repo under the operator's home
+    assert AU.place(lane, lane / "p", ("~/" + REL,), real_home) == (REL,)
+    assert (real_home / REL).read_text() == LOGIN
+
+
+def test_a_directory_in_the_copys_place_is_refused_cleanly(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    (lane / REL).mkdir(parents=True)
+    with pytest.raises(AU.AuthError, match="directory"):
+        AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+
+
+def test_a_corrupt_manifest_is_refused_not_read_as_empty(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    (lane / "p").mkdir(parents=True)
+    (lane / "p" / AU.MANIFEST).write_text("{not json")
+    with pytest.raises(AU.AuthError, match="cannot be read"):
+        AU.place(lane, lane / "p", ("~/" + REL,), real_home)

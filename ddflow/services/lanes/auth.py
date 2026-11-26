@@ -185,7 +185,12 @@ def _source(path: str, real_home: Path) -> tuple[Path, Path]:
 
 def _inside(home: Path, rel: Path) -> Path:
     """``home / rel`` when no existing component below ``home`` is a symlink (the lane's agent
-    owns its home between launches and could point one at the real home); else ``AuthError``."""
+    owns its home between launches and could point one at the real home); else ``AuthError``.
+
+    This guards ddflow's OWN path logic against a tampered home; it is not a boundary against
+    the agent, which runs as the operator's user and could write the real home itself. The
+    check and the write are separate calls (a race with a process left running in the home is
+    not closed; AA-lane-auth-fd-writes files the fd-pinned write)."""
     if rel.is_absolute() or ".." in rel.parts or not rel.parts:
         raise AuthError(f"{rel}: not a path inside the lane's home")
     cur = home
@@ -197,17 +202,53 @@ def _inside(home: Path, rel: Path) -> Path:
 
 
 def _read_manifest(private_dir: Path) -> list[str]:
+    """The copies an earlier launch recorded (``[]`` when none was recorded). A manifest that
+    exists but cannot be read is ``AuthError``: treating it as empty would orphan its copies."""
     manifest = Path(private_dir) / MANIFEST
+    if not manifest.exists():
+        return []
     try:
-        got = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else []
-    except (OSError, ValueError):
-        got = []
-    return [str(x) for x in got] if isinstance(got, list) else []
+        got = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AuthError(f"{manifest} cannot be read ({e}); remove the lane's home") from None
+    if not isinstance(got, list):
+        raise AuthError(f"{manifest} is not a list of copies; remove the lane's home")
+    return [str(x) for x in got]
 
 
 def _record(private_dir: Path, names: list[str]) -> None:
     private_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     fsio.atomic_write(private_dir / MANIFEST, json.dumps(names) + "\n", mode=0o600)
+
+
+def _check_home(home: Path, real_home: Path) -> None:
+    """The lane's home must be a real directory of its own: not a symlink, not the real home
+    and not one of its ancestors (a copy must never land on the file it copies)."""
+    if home.is_symlink():
+        raise AuthError(f"the lane's home {home} is a symlink: nothing is copied into it")
+    h, r = home.resolve(), real_home.resolve()
+    if h == r or h in r.parents:
+        raise AuthError("the lane's home is the real home or above it: nothing is copied into it")
+
+
+def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> None:
+    """Write one 0400 copy at ``dst``, refusing anything but a file of the lane's own there."""
+    dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _inside(home, rel)  # nothing became a symlink while the directories were made
+    if not dst.parent.resolve().is_relative_to(home.resolve()):
+        raise AuthError(f"{rel}: its directory resolves outside the lane's home")
+    if dst.is_symlink():
+        dst.unlink()  # the link itself, never what it points at
+    elif dst.is_dir():
+        raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
+    elif dst.exists():
+        if dst.samefile(src):
+            raise AuthError(f"{rel}: the copy's place is the operator's own file")
+        dst.chmod(0o600)  # a stale copy: replaced, never appended to
+    try:
+        fsio.atomic_write(dst, data, mode=COPY_MODE)
+    except OSError as e:
+        raise AuthError(f"{rel}: the copy cannot be written ({e.strerror or e})") from None
 
 
 def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) -> tuple[str, ...]:
@@ -217,8 +258,7 @@ def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) 
     ``remove`` cannot find. Reads the real home only; raises ``AuthError`` naming the file, never
     its contents."""
     home, real_home = Path(home), Path(real_home)
-    if home.resolve() == real_home.resolve():
-        raise AuthError("the lane's home is the real home: nothing is copied into it")
+    _check_home(home, real_home)
     remove(home, private_dir)
     placed: list[str] = []
     for path in files:
@@ -232,13 +272,7 @@ def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) 
         dst = _inside(home, rel)
         placed.append(str(rel))
         _record(private_dir, placed)
-        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _inside(home, rel)  # nothing became a symlink while the directories were made
-        if dst.is_symlink():
-            dst.unlink()  # the link itself, never what it points at
-        elif dst.exists():
-            dst.chmod(0o600)  # a stale copy: replaced, never appended to
-        fsio.atomic_write(dst, data, mode=COPY_MODE)
+        _write_copy(home, rel, dst, src, data)
     return tuple(placed)
 
 

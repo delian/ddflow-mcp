@@ -497,7 +497,10 @@ def cleanup(home: Path) -> str:
     (the home itself is the caller's)."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
-    AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
+    try:
+        AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
+    except AuthError as e:
+        out = f"{out}; login copies not removed: {e}" if out else f"login copies not removed: {e}"
     if private.is_dir():
         fsio.rmtree_owned(private)
     return out
