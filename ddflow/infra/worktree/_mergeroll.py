@@ -65,6 +65,24 @@ def _merge_result(tree: Path, start: str, source: str) -> str | None:
     return first if r.code in (0, 1) and _OID.fullmatch(first) else None
 
 
+def _staged_entry(tree: Path, path: str) -> tuple[str, str]:
+    """``(mode, blob)`` of the stage-0 index entry of ``path``, ("", "") when none."""
+    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
+    mode, blob, stage = ([*r.out.split("\t", 1)[0].split(), "", "", ""] if r.ok else ["", "", ""])[
+        :3
+    ]
+    return (mode, blob) if stage == "0" else ("", "")
+
+
+def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str]:
+    """``(mode, blob)`` of ``path`` in the merge result tree, ("", "") when it has none."""
+    r = _W.git(tree, "ls-tree", result, "--", _literal(path))
+    mode, _kind, blob = ([*r.out.split("\t", 1)[0].split(), "", "", ""] if r.ok else ["", "", ""])[
+        :3
+    ]
+    return (mode, blob)
+
+
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
     """Is the conflicted working file exactly the one the merge wrote? merge-tree labels our
     side with the commit it was given (``<<<<<<< <start>``) where `git merge` wrote
@@ -88,14 +106,14 @@ def _is_merge_output(
     auto-combined file, a rename target, a symlink, a conflict with its markers), or its
     absence for a deletion? A copy someone edited or re-staged is not.
 
-    Staged: the index entry must be the result's blob and the working copy must equal the
+    Staged: the index entry (mode AND blob) must be the result's and the working copy must equal the
     index (`git diff --quiet`, which applies the path's filters and compares symlinks as
     git stores them). A conflict has stages instead of an entry: its working file must hash
     (with the path's filters) to the result's blob."""
     want = _blob(tree, f"{result}:{path}")
     if conflicted:
         return _conflict_as_written(tree, path, result, start, want)
-    if _blob(tree, f":{path}") != want:
+    if _staged_entry(tree, path) != _result_entry(tree, result, path):
         return False
     if not want:  # a deletion: gone from the index, so it must be gone from disk too
         return not (tree / path).exists() and not (tree / path).is_symlink()

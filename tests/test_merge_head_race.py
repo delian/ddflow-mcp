@@ -409,3 +409,18 @@ def test_a_conflict_without_a_final_newline_is_recognised(tmp_path):
 
     assert problems == []
     assert (repo / "code.py").read_bytes() == b"main"
+
+
+def test_a_mode_another_agent_restaged_is_left_for_a_person(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "new.py").chmod(0o755)
+    _run(repo, "add", "new.py")
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("new.py" in p for p in problems)
+    assert (repo / "new.py").exists()
