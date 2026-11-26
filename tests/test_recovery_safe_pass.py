@@ -6,6 +6,7 @@ live checkout, pauses a real worker, or deletes an adopted worktree.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from pathlib import Path
@@ -465,3 +466,38 @@ def test_propose_and_operator_actions_have_no_effect(repo):
     assert [r["applied"] for r in rows] == [False, False]
     assert all("shown only" in r["note"] for r in rows)
     assert [e.id for e in log.read_all()] == before
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_recovery_result_rows_preserve_input_order_on_early_refusal(repo, monkeypatch, available):
+    """Repair-last execution cannot reassign early-stop outcomes to the wrong effects."""
+    log = EventLog(repo, "seed")
+    actions = [
+        RP.Action(
+            "repair-item", RP.SAFE_AUTO, "repair", "repair", evidence={"effect": "repair_base_ref"}
+        ),
+        RP.Action(
+            "abandon-item",
+            RP.SAFE_AUTO,
+            "abandon",
+            "abandon",
+            evidence={"effect": "abandon_stale_backlog"},
+        ),
+    ]
+
+    @contextlib.contextmanager
+    def held_lock(_repo):
+        yield available
+
+    effects = []
+    monkeypatch.setattr(SR, "pass_lock", held_lock)
+    monkeypatch.setattr(SR, "kill_switch", lambda *_: True)
+    monkeypatch.setattr(
+        SR, "_one_safe", lambda *args: effects.append(args) or {"item": "wrong", "applied": True}
+    )
+
+    rows = SR.apply(repo, log, "recovery-test", actions)
+
+    assert [row["item"] for row in rows] == ["repair-item", "abandon-item"]
+    assert effects == []
+    assert all(row["applied"] is False for row in rows)

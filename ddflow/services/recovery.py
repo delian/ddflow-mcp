@@ -104,7 +104,7 @@ def job_rows(st, jobs) -> list[dict]:
 def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     """Run each SAFE_AUTO action, once, under the flock; PROPOSE/OPERATOR are shown only.
 
-    Returns one row per action: ``applied`` True/False and what was recorded. An action
+    Returns one row per action, IN INPUT ORDER: ``applied`` True/False and what was recorded. An action
     whose precondition no longer holds (already expired, job already ended, the queue
     entry moved) is applied=False with its reason, never an error: folding twice is a
     no-op by the doc's design, so re-applying is the expected and safe outcome.
@@ -113,9 +113,12 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     operator can pull the brake after the caller's own pre-check, and the pointer check
     is cheap enough to mean it."""
     # Tree repairs come AFTER lease/commit effects. Their own config writes must not make a
-    # later fenced action look externally changed; all other actions keep their stable order.
-    ordered = sorted(actions, key=lambda a: a.evidence.get("effect") == "repair_base_ref")
-    rows = []
+    # later fenced action look externally changed. Execution priority does NOT change the
+    # public result contract: each result remains at the supplied action's original index.
+    ordered = sorted(
+        enumerate(actions), key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref"
+    )
+    results = []
     with pass_lock(repo) as lock:
         if not lock:
             return [
@@ -124,24 +127,29 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                     "applied": False,
                     "note": "another recovery pass holds the flock; nothing ran here",
                 }
-                for a in ordered
+                for a in actions
             ]
-        for i, a in enumerate(ordered):
+        for executed, (position, a) in enumerate(ordered):
             if kill_switch(repo, cfg):
                 # Re-read per action: the operator can pull the brake mid-pass and the
                 # remaining SAFE_AUTO must stop. The note says which of the two it was.
                 note = (
                     "the kill switch was pulled mid-pass"
-                    if i
+                    if executed
                     else "the kill switch is on: nothing ran"
                 )
-                rows += [{"item": x.item, "applied": False, "note": note} for x in ordered[i:]]
+                results += [
+                    (index, {"item": x.item, "applied": False, "note": note})
+                    for index, x in ordered[executed:]
+                ]
                 break
             try:
-                rows.append(_one_safe(repo, log, agent, a, L, MQ, cfg))
+                results.append((position, _one_safe(repo, log, agent, a, L, MQ, cfg)))
             except Exception as e:  # one bad step must not sink the pass
-                rows.append({"item": a.item, "applied": False, "note": f"failed: {e!r}"})
-    return rows
+                results.append(
+                    (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
+                )
+    return [row for _position, row in sorted(results)]
 
 
 def fence_actions(repo: Path, st, actions, recoveries) -> None:
