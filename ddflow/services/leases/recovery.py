@@ -544,12 +544,18 @@ def _measure(
     if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
         rec.advice += f" ({note})"
     _note_stale_base_ref(rec)
-    if budget is None or budget.trees is None:
-        # Capture the fence as part of THIS full measurement, never during later plan
-        # attachment. Delayed import avoids a service-package initialization cycle.
-        from .. import recovery as fences
+    _note_tree_fence(rec, repo, budget)
 
-        rec.head_sha, rec.dirty_digest = fences._tree_snapshot(repo, rec.worktree, rec.branch)
+
+def _note_tree_fence(rec: Recovery, repo: Path, budget: _Budget | None) -> None:
+    """Attach the safe-action fence to a fully measured tree, not a capped/read-only view."""
+    if budget is not None and budget.trees is not None:
+        return
+    # Capture the fence as part of THIS full measurement, never during later plan
+    # attachment. Delayed import avoids a service-package initialization cycle.
+    from .. import recovery as fences
+
+    rec.head_sha, rec.dirty_digest = fences._tree_snapshot(repo, rec.worktree, rec.branch)
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
