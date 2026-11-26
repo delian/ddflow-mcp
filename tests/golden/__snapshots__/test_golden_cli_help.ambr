@@ -3975,11 +3975,12 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [{status,stop}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
   
   positional arguments:
-    {status,stop}         `status <lane>`: read a lane started with --run; `stop <lane>`: interrupt
-                          it, then stop it after lanes.stop_grace_s
+    {status,wait,stop}    `status <lane>`: read a lane started with --run (--result: its result);
+                          `wait <lane>`: block until it ends or --timeout, then its result; `stop
+                          <lane>`: interrupt it, then stop it after lanes.stop_grace_s
     lane                  with status: the lane id a run returned
   
   options:
@@ -4003,6 +4004,8 @@
     --task TASK           Task text for the brief.
     --remote              ddflow cannot touch the caller's shell: only instruct.
     --depth DEPTH         Caller's spawn depth (0 = top).
+    --result              With status: the worker's fenced result.
+    --timeout TIMEOUT     With wait: most seconds to block (capped by spawn.wait_timeout_s).
   
   '''
 # ---
@@ -4871,8 +4874,8 @@
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
-                          template, detached (--run); `status <lane>` reads it, `stop <lane>` stops
-                          it
+                          template, detached (--run); `status <lane>` reads it (--result: its fenced
+                          result), `wait <lane>` waits for it, `stop <lane>` stops it
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       submodules          git submodules: which exist, which are unusable in a tree, which an item's
