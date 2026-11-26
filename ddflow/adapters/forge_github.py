@@ -106,10 +106,12 @@ _GH_QUEUE_QUERY = (
 #: Who approved, as GraphQL actors: ``__typename`` is "Bot" for an app (Claude Approvals,
 #: Copilot), whose GraphQL login carries no ``[bot]`` suffix -- so the type, not the login,
 #: is what tells. ``viewer`` is the login gh acts as: ddflow's own identity on the forge.
+#: ``latestOpinionatedReviews``, not ``latestReviews``: the latter holds each reviewer's
+#: LAST review whatever its state, so an approval followed by a comment would vanish.
 _GH_APPROVERS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){viewer{login} "
     "repository(owner:$owner,name:$name){pullRequest(number:$number){author{__typename login} "
-    "latestReviews(first:100){nodes{state commit{oid} author{__typename login}}}}}}"
+    "latestOpinionatedReviews(first:100){nodes{state commit{oid} author{__typename login}}}}}}"
 )
 
 
@@ -121,7 +123,7 @@ def _apply_approvers(info: PRInfo, data: Any) -> None:
     """
     try:
         pr = data["data"]["repository"]["pullRequest"]
-        nodes = pr["latestReviews"]["nodes"] or []
+        nodes = pr["latestOpinionatedReviews"]["nodes"] or []
         viewer = str((data["data"].get("viewer") or {}).get("login") or "")
     except (KeyError, TypeError, AttributeError):
         return

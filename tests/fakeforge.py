@@ -155,7 +155,9 @@ def _approvers(st: dict, prs: list[dict], argv: list[str]) -> dict | None:
     return {
         "data": {
             "viewer": {"login": viewer},
-            "repository": {"pullRequest": {"author": author, "latestReviews": {"nodes": nodes}}},
+            "repository": {
+                "pullRequest": {"author": author, "latestOpinionatedReviews": {"nodes": nodes}}
+            },
         }
     }
 
@@ -248,7 +250,7 @@ def main(argv: list[str]) -> int:  # noqa: C901, PLR0911 -- one branch per faked
             ]
             body = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": nodes}}}}}
             return done(out=json.dumps(body))
-        if "latestReviews" in query:
+        if "latestOpinionatedReviews" in query:
             answer = _approvers(st, prs, argv)
             if answer is None:
                 return done(1, err="API rate limit exceeded")

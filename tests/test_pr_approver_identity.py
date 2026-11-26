@@ -74,7 +74,7 @@ def _gh_answer(reviews, viewer="operator", author="operator"):
             "repository": {
                 "pullRequest": {
                     "author": {"__typename": "User", "login": author},
-                    "latestReviews": {"nodes": reviews},
+                    "latestOpinionatedReviews": {"nodes": reviews},
                 }
             },
         }
@@ -129,11 +129,13 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
             "approved": True,
             "approved_by": [
                 {"user": {"username": "project_9_bot_ab12"}},
-                {"user": {"username": "svc", "bot": True}},
-                {"user": {"username": "alice"}},
+                {"user": {"id": 5, "username": "svc"}},
+                {"user": {"id": 6, "username": "alice"}},
             ],
         },
         "user": {"username": "lane"},
+        "users/5": {"id": 5, "username": "svc", "bot": True},  # the payload lacks `bot`
+        "users/6": {"id": 6, "username": "alice", "bot": False},
     }
     gl = forge_gitlab.GitLab(tmp_path)
     monkeypatch.setattr(gl, "_api", lambda *a, what: answers[a[2]])
@@ -150,6 +152,32 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
         [(a.login, a.kind) for a in info.approvals], author=info.author, viewer=info.viewer
     )
     assert v.counted == ("alice",) and set(v.bots) == {"project_9_bot_ab12", "svc"}
+
+
+def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tmp_path):
+    mr = {"iid": 7, "state": "opened", "sha": "h", "author": {"username": "op"}}
+    many = {"approved": True, "approved_by": [{"user": {"username": f"u{i}"}} for i in range(21)]}
+    gl = forge_gitlab.GitLab(tmp_path)
+    calls = iter([mr, many])
+    monkeypatch.setattr(gl, "_api", lambda *a, what: next(calls))
+    info = gl.view(7)
+    assert info.review == "approved" and not info.approvals_known
+
+    one = {"approved": True, "approved_by": [{"user": {"id": 1, "username": "x"}}]}
+
+    def answer(*a, what):
+        if a[2] == "users/1":
+            raise forge_gitlab.ForgeUnavailable("down")
+        return {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}.get(a[2], one)
+
+    monkeypatch.setattr(gl, "_api", answer)
+    assert not gl.view(7).approvals_known
+
+
+def test_github_asks_for_opinionated_reviews_only():
+    """`latestReviews` keeps a reviewer's LAST review whatever its state: an approval
+    followed by a comment would vanish from it."""
+    assert "latestOpinionatedReviews" in forge_github._GH_APPROVERS_QUERY
 
 
 def test_the_fake_forge_carries_approvers():

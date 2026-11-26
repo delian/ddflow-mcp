@@ -24,6 +24,10 @@ from .forge import (
     _run,
 )
 
+#: The most approvers `view` looks up one by one (``GET /users/:id``) for their bot flag;
+#: more than this and the approvers are "unknown" (nothing merges) rather than N calls.
+APPROVERS_MAX = 20
+
 _GL_PIPELINE = {
     "success": "passing",
     "failed": "failing",
@@ -122,22 +126,30 @@ class GitLab:
 
     def _approvers(self, info: PRInfo, d: dict[str, Any], ap: dict[str, Any]) -> None:
         """Who approved (the approvals API's ``approved_by``), the author, and the login
-        glab acts as (``GET /user``). GitLab drops approvals on a new push only where the
-        project says so, and names no commit per approval; the stale-head guard is the
-        `sha` pin on the merge. A ``/user`` call that fails leaves the approvers unknown."""
+        glab acts as (``GET /user``). The approvals payload's users carry no ``bot`` flag,
+        so each approver is looked up (``GET /users/:id``, which does), at most
+        `APPROVERS_MAX` of them. Any lookup that fails, or more approvers than that, leaves
+        the approvers unknown -- which merges nothing."""
+        rows = [(r or {}).get("user") or {} for r in ap.get("approved_by") or []]
+        if len(rows) > APPROVERS_MAX:
+            return
         try:
             me = self._api("-X", "GET", "user", what="the login glab acts as")
+            out = [self._approver(user) for user in rows]
         except (ForgeUnavailable, ForgeError):
             return
-        out = []
-        for row in ap.get("approved_by") or []:
-            user = (row or {}).get("user") or {}
-            kind = "bot" if user.get("bot") is True else "user"
-            out.append(Approval(str(user.get("username") or ""), kind))
         info.approvals = out
         info.author = str((d.get("author") or {}).get("username") or "")
         info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
         info.approvals_known = True
+
+    def _approver(self, user: dict[str, Any]) -> Approval:
+        login = str(user.get("username") or "")
+        bot = user.get("bot")
+        if bot is None and user.get("id") is not None:
+            full = self._api("-X", "GET", f"users/{user['id']}", what=f"user {login}")
+            bot = (full or {}).get("bot") if isinstance(full, dict) else None
+        return Approval(login, "bot" if bot is True else "user")
 
     def create(self, *, head, base, title, body, draft, labels, reviewers) -> PRInfo:
         argv = ["glab", "mr", "create", "--source-branch", head, "--target-branch", base]
