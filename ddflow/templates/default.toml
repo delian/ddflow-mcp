@@ -142,6 +142,11 @@ default_name = "default"
 default_trust = "external"
 max_members = 100
 
+[daemon]
+enabled = false
+restart_max = 3
+restart_window_s = 60
+
 [dedupe]
 on_match = "ask"
 show_floor = 0.35
