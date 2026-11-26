@@ -440,3 +440,19 @@ def test_the_mcp_tz_word_wins_over_a_definition_files_zone_like_the_cli(proj):
     )
     assert code == 0, err
     assert _job(proj, "filed-cli").tz == "Europe/Sofia"
+
+
+def test_an_empty_or_null_mcp_tz_word_behaves_as_the_cli_pair(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    note = 'action={"kind":"note","text":"z"}'
+    assert (
+        SXA.run_args(proj, ["add", "z", "cron=0 9 * * *", "tz=Europe/Sofia", note], agent="a").exit
+        == 0
+    )
+    emptied = SXA.run_args(proj, ["edit", "z", "tz="], agent="a")
+    assert emptied.exit == 0, emptied.reason
+    assert _job(proj, "z").tz == ""  # the machine's zone again, as `--tz ""` does
+    refused = SXA.run_args(proj, ["edit", "z", "title=renamed", "tz=null"], agent="a")
+    assert refused.exit == 1 and "tz" in refused.reason
+    assert _job(proj, "z").title != "renamed"  # nothing written
