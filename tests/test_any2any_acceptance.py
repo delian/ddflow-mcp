@@ -189,9 +189,11 @@ def proj(repo, monkeypatch, tmp_path):
     _stop_all(repo)
 
 
-def _plan(p: Proj, master: str, worker: str) -> dict:
+def _plan(p: Proj, master: str, worker: str, model: str = "m1") -> dict:
+    """A plan for ``worker``; model "" names none (a run's template names it)."""
+    picked = ("--model", model) if model else ()
     code, got, raw = p.spawn(
-        "--plan", "--worker", worker, "--master", master, "--model", "m1", "--item", ITEM
+        "--plan", "--worker", worker, "--master", master, *picked, "--item", ITEM
     )
     assert code == 0, raw
     return got["plan"]
@@ -203,8 +205,7 @@ def _plan(p: Proj, master: str, worker: str) -> dict:
 def _plan_pairs():
     for m in MASTERS:
         for w in WORKERS:
-            marks = (waits(PLAN_FIXES, "{prompt_file} is not rendered in the hermes argv"),)
-            yield pair(m, w, *(marks if w == "hermes" else ()))
+            yield pair(m, w)
 
 
 @pytest.mark.parametrize(("master", "worker"), list(_plan_pairs()))
@@ -224,12 +225,7 @@ def test_the_plan_is_ready_and_fully_rendered(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "instruct argv cwd is the main checkout"))
-        for m in MASTERS
-        for w in WORKERS
-        if m != w
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS if m != w],
 )
 def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
     plan = _plan(proj, master, worker)
@@ -239,15 +235,11 @@ def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "run.available is always false"))
-        for m in MASTERS
-        for w in WORKERS
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS],
 )
 def test_with_an_approved_template_the_plan_offers_the_supervised_run(proj, master, worker):
     proj.templates((worker, worker))
-    plan = _plan(proj, master, worker)
+    plan = _plan(proj, master, worker, model="")  # the template names the model (it names none)
     assert plan["run"]["available"], plan["run"]
     assert f"spawn --run --template {worker} --item {ITEM}" in json.dumps(plan["run"])
 
