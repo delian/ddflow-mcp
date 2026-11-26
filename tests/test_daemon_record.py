@@ -51,6 +51,7 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.rules.lifecycle.initial == "stopped"
     assert "independent lifecycle histories" in kind.declined["merge"]
     assert "causal owner/state history" in kind.declined["split"]
+    assert "whole-record lifecycle" in kind.declined["revise"]
 
 
 def _add_running(repo):
@@ -114,6 +115,22 @@ def test_split_declines_initial_state_bypass_without_writes(repo):
     assert "causal owner/state history" in out.reason
     assert len(_base._load(repo)[0].read_all()) == before
     assert R.record_show(repo, kind, "live").data["fields"]["state"] == "running"
+
+
+def test_revise_declines_implicit_lifecycle_reset_without_writes(repo):
+    kind = R.KINDS["daemon"]
+    assert R.record_add(repo, kind, "detached", _fields()).exit == O.OK
+    assert R.record_edit(repo, kind, "detached", {"state": "detached"}).exit == O.OK
+    before = len(_base._load(repo)[0].read_all())
+
+    out = R.record_revise(repo, kind, "detached", _fields(owner="new-owner"), reason="new owner")
+
+    assert out.exit == O.REFUSED
+    assert "whole-record lifecycle" in out.reason
+    assert len(_base._load(repo)[0].read_all()) == before
+    fields = R.record_show(repo, kind, "detached").data["fields"]
+    assert fields["state"] == "detached"
+    assert fields["owner"] == "owner-a"
 
 
 def test_tombstone_history_contains_each_causal_transition(repo):
