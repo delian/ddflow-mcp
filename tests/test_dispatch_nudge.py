@@ -237,6 +237,20 @@ def test_b92_unavailable_resume_falls_through_to_independent_work():
     assert "fix-C" in text and "resume PAUSED" not in text and "question PAUSED" not in text
 
 
+def test_b92_unavailable_resume_cannot_reappear_as_its_raw_start():
+    text, _ = _decide({**_data(1, ("PAUSED",)), "actions": [_unavailable_resume()]})
+
+    assert "start: PAUSED" not in text
+    assert "question PAUSED" in text
+
+
+def test_b92_unavailable_resume_does_not_hide_unrelated_raw_starts():
+    text, _ = _decide({**_data(1, ("PAUSED", "OTHER")), "actions": [_unavailable_resume()]})
+
+    assert "start: OTHER" in text and "start: PAUSED" not in text
+    assert "question PAUSED" not in text
+
+
 def test_b92_unavailable_resume_degrades_to_manual_question_without_independent_work():
     text, _ = _decide({**_data(1), "actions": [_unavailable_resume()]})
     assert "question PAUSED" in text and "no automatic retry" in text

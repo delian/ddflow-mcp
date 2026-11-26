@@ -107,12 +107,23 @@ def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
         return continuation
     actions = data.get("actions") or []
     fills = [a for a in actions if a.get("verb") == "fill"]
+    blocked = {
+        str(a.get("item"))
+        for a in actions
+        if a.get("state") == "operator_unavailable"
+        and a.get("verb") in {"recover", "resume", "fill"}
+        and a.get("item")
+    }
     # Once dispatch supplies bounded fills, raw starts must not bypass their autonomous
-    # budget. Legacy launch plans without fill rows retain their independent fallback.
+    # budget. Legacy launch plans retain only starts not explicitly withheld by an action.
     ready = (
         [str(a.get("item")) for a in fills if a.get("state") == "actionable" and a.get("item")]
         if fills
-        else [str(r.get("item")) for r in data.get("starts") or [] if r.get("item")]
+        else [
+            str(r.get("item"))
+            for r in data.get("starts") or []
+            if r.get("item") and str(r.get("item")) not in blocked
+        ]
     )
     if free <= 0 or not ready:
         return _manual_question(actions)
