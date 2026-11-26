@@ -178,7 +178,7 @@ def approve(
                 AP.refusal(why)
                 + " "
                 + decision.message
-                + _after_refusal(it, item_id, gate, cfg, decision)
+                + _after_refusal(it, item_id, gate, cfg, decision, approval)
             )
         proxy = decision.stamp
     try:
@@ -191,20 +191,27 @@ def approve(
     )
 
 
-def _after_refusal(it: Item, item_id: str, gate: str, cfg, decision) -> str:
-    """What follows an agent's refused `approve`. A request the agent asked for and that was
-    FILED (``decision.ask_id``) is never followed by "Do NOT request an approval" (B3413fb6a8c):
-    the reply names the filed request, then the route that needs no person."""
+def _after_refusal(it: Item, item_id: str, gate: str, cfg, decision, approval: str) -> str:
+    """What follows an agent's refused `approve`. A request this call FILED (``decision.ask_id``
+    while no existing id was being spent: `--approval request`, or the auto-filed ask) is never
+    followed by "Do NOT request an approval" (B3413fb6a8c): the reply names the filed request,
+    then the route that needs no person. A failed spend of a given id gets the usual steering."""
     rerun = f"`ddflow gate run {item_id} {gate}` (MCP ddflow_gate action=run)"
-    if auto_ids(it, gate, cfg):
+    filed = bool(decision.ask_id) and approval in ("", CN.REQUEST)
+    auto = auto_ids(it, gate, cfg)
+    if filed:
+        why = (
+            "`gate run` accepts this baseline-red partial itself"
+            if auto
+            else "fix what the partial names and re-run it"
+        )
+        return (
+            f" {decision.ask_id} waits for a person. The route that needs none: {why} with {rerun}."
+        )
+    if auto:
         return (
             f" A baseline-red partial needs no request: `gate run` accepts it itself ({rerun}); "
             "an explicit request is for a person and bypasses the standing rule."
-        )
-    if decision.ask_id:
-        return (
-            f" {decision.ask_id} waits for a person. The route that needs none: fix what the "
-            f"partial names and re-run it with {rerun}."
         )
     return next_step(it, item_id, gate)
 

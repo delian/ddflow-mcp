@@ -32,3 +32,22 @@ def test_without_a_request_the_refusal_still_steers_away_from_one(repo) -> None:
     code, out, err = run_cli(repo, "complete", "T1", agent="bot")
     assert code != OK, out + err
     assert "Do NOT request an approval" in out + err
+
+
+def test_the_auto_filed_ask_is_named_too(repo) -> None:
+    _partial_item(repo)
+    code, out, err = run_cli(repo, "approve", "T1", "unit_tests", agent="bot")
+    text = out + err
+    assert code != OK, text
+    assert "waits for a person" in text and "Do NOT request an approval" not in text, text
+
+
+def test_a_failed_spend_of_an_unknown_id_is_not_called_a_waiting_request(repo) -> None:
+    _partial_item(repo)
+    code, out, err = run_cli(
+        repo, "approve", "T1", "unit_tests", "--approval", "Qmissing", agent="bot"
+    )
+    text = out + err
+    assert code != OK, text
+    assert "Qmissing waits for a person" not in text, text
+    assert "Do NOT request an approval" in text, text
