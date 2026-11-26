@@ -1,0 +1,4 @@
+{"type": "step_start", "sessionID": "ses_fake_1"}
+{"type": "tool_use", "part": {"tool": "ddflow_ddflow_brief", "state": {"status": "completed", "input": {}, "output": "{}"}}}
+{"type": "text", "part": {"text": "FAKE-FINAL-ANSWER opencode"}}
+{"type": "step_finish", "part": {"reason": "stop", "tokens": {"total": 7}, "cost": 5.0}}

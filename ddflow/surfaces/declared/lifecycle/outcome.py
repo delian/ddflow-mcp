@@ -50,18 +50,7 @@ COMMANDS: tuple[Command, ...] = (
             approval=a.get("approval", "") or "",
             check=bool(a.get("check")),
         ),
-        payload=(
-            *L.COMPLETE_BODY[:10],
-            "wake",
-            *L.COMPLETE_BODY[10:],
-            "umbrellas_completed",
-            "umbrella_refused",
-            "refuted_passes",
-            "worktree_removed",
-            "kept_reason",
-            # Optional: a chore's exemption (no key when not a chore).
-            "chore",
-        ),
+        payload=L.complete_mcp_payload,
         cli=CliPolicy(
             shown=(OK,),
             notes=L.complete_notes,

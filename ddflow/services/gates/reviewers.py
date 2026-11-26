@@ -108,8 +108,23 @@ def reviewer_ran(state: State, item_id: str, gates: Mapping[str, GateDef] | None
     return False
 
 
+def _configured_reviewer_family(model: str, configured: Mapping[str, str]) -> str:
+    """The family of a caller-resolved configured reviewer name, or ``""``.
+
+    Manual ``--reviewer-model`` evidence lacks the ``reviewer`` provenance that unlocks
+    ``_declared_family``. The actual completion caller resolves configured names through the
+    existing reviewer loader and injects this map; services.gates never imports services.review.
+    """
+    return str(configured.get(model, "")).strip().lower()
+
+
 def _reviewer_fams(
-    state: State, it, gates: Mapping[str, GateDef] | None, cfg: Config
+    state: State,
+    it,
+    gates: Mapping[str, GateDef] | None,
+    cfg: Config,
+    *,
+    named_families: Mapping[str, str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
     """(fams, anonymous, unapproved) over every reviewer gate of ``it`` with an outcome a
     review recorded: its (gate, family) pairs, names with no recognisable family, and
@@ -130,6 +145,7 @@ def _reviewer_fams(
                 _declared_family(rec.evidence)
                 or family_name_of(m, cfg.agent.families)
                 or family_of(m, cfg).strip().lower()
+                or _configured_reviewer_family(m, named_families or {})
             )
             .strip()
             .lower()
@@ -211,13 +227,17 @@ def reviewer_independence(
     item_id: str,
     author_model: str,
     gates: Mapping[str, GateDef] | None = None,
+    *,
+    named_families: Mapping[str, str] | None = None,
 ) -> tuple[bool, str]:
     """Is the review independent enough at `[agent].reviewer_independence`?
 
     (satisfied, explanation); `independence_tier` has the tier. Level `family` reports a
     same-family panel unsatisfied even when every reviewer passed: agreement among models
     trained on the same distribution measures shared priors, not correctness."""
-    tier, why = independence_tier(state, cfg, item_id, author_model, gates)
+    tier, why = independence_tier(
+        state, cfg, item_id, author_model, gates, named_families=named_families
+    )
     return tier != "none", why
 
 
@@ -338,6 +358,8 @@ def independence_tier(
     item_id: str,
     author_model: str,
     gates: Mapping[str, GateDef] | None = None,
+    *,
+    named_families: Mapping[str, str] | None = None,
 ) -> tuple[str, str]:
     """The ONE independence check (D-reviewer-independence-soft): (tier, explanation) with
     tier `family` (a reviewer outside the author's family), `model` (only a different
@@ -353,7 +375,9 @@ def independence_tier(
     # A router author (Copilot's HydraFusion) is a SET of families: any of them may
     # have written the diff, so a reviewer must sit outside all of them.
     routed, author_fam = _author_identity(author_model, cfg)
-    fams, anonymous, unapproved = _reviewer_fams(state, it, gates, cfg)
+    fams, anonymous, unapproved = _reviewer_fams(
+        state, it, gates, cfg, named_families=named_families
+    )
     if why := _author_no_identity_refusal(author_model, routed, author_fam):
         # An author with no resolvable family -- an empty model, or a name no map
         # recognises -- still has exactly ONE family. Reviewers from TWO OR MORE distinct

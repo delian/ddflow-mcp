@@ -244,6 +244,7 @@ pr_reviewers = []
 stack = true
 on_changes_requested = "reopen"
 sync_on_next = true
+release_on_phase = false
 tag_prefix = "v"
 initial_version = "0.1.0"
 lines = {}
@@ -649,6 +650,12 @@ rand_length = 4
 max_tries = 32
 host_length = 12
 host_label = ""
+
+[next]
+shared_ok_globs = []
+per_lane = 6
+size_weights = {S = 1, M = 2, L = 3}
+unsized_weight = 2
 
 [notify]
 channel = "terminal"
