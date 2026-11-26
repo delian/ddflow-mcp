@@ -102,13 +102,28 @@ def test_fold_replays_the_same_history_twice(repo):
 
 
 def test_restore_returns_the_original_declaration_with_causal_history(repo):
-    kind = _add_running(repo)
-    assert R.record_remove(repo, kind, "tick", reason="declaration archived").exit == 0
+    kind = R.KINDS["daemon"]
+    assert R.record_add(repo, kind, "tick", _fields(findings=["original"])).exit == O.OK
+    original = R.record_show(repo, kind, "tick").data["fields"]
+    changed = {"owner": "owner-b", "command": "different command", "findings": ["changed"]}
+    assert R.record_edit(repo, kind, "tick", changed).exit == O.OK
+    assert R.record_edit(repo, kind, "tick", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "tick", {"state": "running"}).exit == O.OK
+    assert R.record_remove(repo, kind, "tick", reason="declaration archived").exit == O.OK
 
     restored = LC.record_restore(repo, kind, "tick", to=1, reason="review original declaration")
+
     assert restored.exit == O.OK, restored.reason
-    assert R.record_show(repo, kind, "tick").data["fields"]["state"] == "stopped"
-    assert LC.record_history(repo, kind, "tick").data["total"] == 5
+    shown = R.record_show(repo, kind, "tick").data
+    assert shown["fields"] == original
+    assert shown["fields"]["state"] == "stopped"
+    assert shown["status"] == "active"
+    history = LC.record_history(repo, kind, "tick").data
+    assert history["total"] == 6
+    last = history["entries"][-1]
+    assert last["event"] == "def.recorded"
+    assert last["restored_from"] and last["reason"] == "review original declaration"
+    assert R.record_edit(repo, kind, "tick", {"state": "starting"}).exit == O.OK
 
 
 def test_typed_projection_roundtrip_migration_and_unavailable_facts(repo):
