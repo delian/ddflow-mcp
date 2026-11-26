@@ -9,3 +9,4 @@
 {"agent":"aa-D","data":{"tags":["spawn","any-to-any","no-deps"]},"id":"efb451efbbc3c635e8ffe1000","kind":"task.updated","lamport":234343,"schema":1,"subject":"fix-B539e13e9db","ts":"2026-11-26T12:10:40.713639Z"}
 {"agent":"aa-D","data":{"tags":["spawn","any-to-any","no-deps","wave:0"]},"id":"e317afa501af4f00342ebf09b","kind":"task.updated","lamport":234348,"schema":1,"subject":"fix-B539e13e9db","ts":"2026-11-26T12:10:57.417340Z"}
 {"agent":"aa-D","data":{"tags":["spawn","any-to-any","no-deps","bugfix","wave:0"]},"id":"efdc17872e04a663b5df45e91","kind":"task.updated","lamport":234350,"schema":1,"subject":"fix-B539e13e9db","ts":"2026-11-26T12:11:10.166551Z"}
+{"agent":"aa-D","data":{"at":1795695276.0598748,"holder":"aa-D"},"id":"e1f7c2269a22363fec9982f64","kind":"lease.renewed","lamport":234371,"schema":1,"subject":"AA-any2any-acceptance","ts":"2026-11-26T12:14:36.740096Z"}
