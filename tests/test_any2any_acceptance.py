@@ -58,7 +58,7 @@ WORKERS = ("claude", "kilo", "opencode", "hermes")
 UNLAUNCHABLE = ("codex", "gemini", "copilot")
 EXAMPLE = paths.package_dir() / "models" / "routes" / "local.example.toml"
 KEY_NAME = "LAN_ENDPOINT_KEY"  # the example route's key variable; a dummy value, never a real key
-PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile}, {item.id}, {p-2}
 ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
@@ -229,7 +229,7 @@ def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
     ("master", "worker"),
     [
         pair(m, w, waits(PLAN_FIXES, "run.available is always false"))
-        for m in MASTERS[1:]
+        for m in MASTERS
         for w in WORKERS
     ],
 )
@@ -254,7 +254,10 @@ def test_run_supervises_the_worker_to_one_end(proj, master, worker):
     st = proj.wait_state(lane, "ended", "failed", "gone")
     assert st["state"] == "ended", st
     entry = REG.read(proj.repo, lane)
-    assert entry.master == (_master_agent(master) or entry.master) and entry.master
+    if master == "person":  # the person's own default identity: not a lead's, not the lane's
+        assert entry.master and entry.master != lane and not entry.master.endswith("-lead")
+    else:
+        assert entry.master == _master_agent(master), entry.master
     assert len(proj.ended(lane)) == 1, proj.ended(lane)
     seen = FA.record(proj.rec, worker)
     assert seen, f"the fake {worker} never ran"
