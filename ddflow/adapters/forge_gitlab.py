@@ -29,9 +29,13 @@ from .forge import (
 #: more than this and the approvers are "unknown" (nothing merges) rather than N calls.
 APPROVERS_MAX = 20
 
-#: How many of the newest notes are read for "approved this merge request": an approval
-#: further back than that is not counted (fail closed), never guessed current.
-NOTES_MAX = 100
+#: Notes are read newest first, `NOTES_PAGE` a page, at most `NOTES_PAGES` pages, until every
+#: approver's latest "approved this merge request" note is found. An approver still undated
+#: after that makes the approvers UNKNOWN (nothing merges, and the row says why) -- never
+#: "nobody approved", and never a guess that the approval is current. A bound, not a policy:
+#: it decides only how far ddflow looks before saying "could not tell".
+NOTES_PAGE = 100
+NOTES_PAGES = 5
 
 
 def _when(stamp: Any) -> datetime | None:
@@ -150,7 +154,7 @@ class GitLab:
             return
         try:
             me = self._api("-X", "GET", "user", what="the login glab acts as")
-            current = self._current_approvers(info)
+            current = self._current_approvers(info, {str(u.get("username") or "") for u in rows})
             out = [self._approver(u) for u in rows if str(u.get("username") or "") in current]
         except (ForgeUnavailable, ForgeError):
             return
@@ -159,15 +163,15 @@ class GitLab:
         info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
         info.approvals_known = True
 
-    def _current_approvers(self, info: PRInfo) -> set[str]:
-        """The usernames whose latest approval is no older than the CURRENT head.
+    def _current_approvers(self, info: PRInfo, wanted: set[str]) -> set[str]:
+        """Of `wanted`, the usernames whose latest approval is no older than the CURRENT head.
 
         GitLab names no commit per approval and keeps approvals across a push unless the
         project resets them, so an approval of an older head would otherwise count. The
         MR's versions say when the current head was pushed (``head_commit_sha``,
         ``created_at``); the "approved this merge request" system notes say when each
-        approval was given. A head not among the versions raises (unknown); an approver
-        with no such note within the newest `NOTES_MAX` notes is simply not current.
+        approval was given. A head not among the versions, or an approver whose approval
+        note is not found within the bounded pages, raises: the approvers are unknown.
         """
         number = info.number
         versions = self._api(
@@ -186,25 +190,44 @@ class GitLab:
         )
         if pushed is None:
             raise ForgeUnavailable(f"!{number}: the current head is not among its versions")
-        notes = self._api(
-            "-X",
-            "GET",
-            f"projects/:id/merge_requests/{number}/notes",
-            "-f",
-            "sort=desc",
-            "-f",
-            f"per_page={NOTES_MAX}",
-            what=f"approval notes !{number}",
-        )
-        out: set[str] = set()
-        for n in notes or []:
-            body = str((n or {}).get("body") or "").strip().lower()
-            if not (n.get("system") and body.startswith("approved this merge request")):
-                continue
-            when = _when(n.get("created_at"))
-            if when is not None and when >= pushed:
-                out.add(str((n.get("author") or {}).get("username") or ""))
-        return out
+        latest = self._approval_times(number, wanted)
+        undated = sorted(wanted - set(latest))
+        if undated:
+            raise ForgeUnavailable(
+                f"!{number}: could not find when {', '.join(undated)} approved "
+                f"(newest {NOTES_PAGE * NOTES_PAGES} notes)"
+            )
+        return {who for who, when in latest.items() if when >= pushed}
+
+    def _approval_times(self, number: int, wanted: set[str]) -> dict[str, datetime]:
+        """Each wanted user's LATEST "approved this merge request" system note time, from
+        the notes newest first, stopping once all are found or the pages run out."""
+        latest: dict[str, datetime] = {}
+        for page in range(1, NOTES_PAGES + 1):
+            notes = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/merge_requests/{number}/notes",
+                "-f",
+                "sort=desc",
+                "-f",
+                "order_by=created_at",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"approval notes !{number} page {page}",
+            )
+            for n in notes or []:
+                body = str((n or {}).get("body") or "").strip().lower()
+                who = str((n.get("author") or {}).get("username") or "")
+                when = _when(n.get("created_at"))
+                if n.get("system") and body.startswith("approved this merge request"):
+                    if who in wanted and who not in latest and when is not None:
+                        latest[who] = when
+            if wanted <= set(latest) or len(notes or []) < NOTES_PAGE:
+                break
+        return latest
 
     def _approver(self, user: dict[str, Any]) -> Approval:
         """One approver, its bot flag read from ``GET /users/:id``. A flag that is not a

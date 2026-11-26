@@ -224,7 +224,24 @@ def test_gitlab_an_approval_of_an_older_head_does_not_count(monkeypatch, tmp_pat
             }
         ],
     )
-    assert not_system.approvals == [], "a person's comment that reads like a note is not one"
+    # A person's comment that reads like the note is not one: alice's approval is undated.
+    assert not not_system.approvals_known
+
+
+def test_gitlab_an_approval_too_far_back_to_date_is_unknown_not_absent(monkeypatch, tmp_path):
+    """A chatty request pushes the approval note past the pages read: that is "could not
+    tell" (unknown, nothing merges), never a known "nobody approved"."""
+    versions = [{"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"}]
+    chatter = [
+        {
+            "system": False,
+            "body": "nit",
+            "author": {"username": "claude"},
+            "created_at": "2026-11-26T12:00:00Z",
+        }
+    ] * forge_gitlab.NOTES_PAGE
+    info = _gitlab(monkeypatch, tmp_path, versions=versions, notes=chatter)
+    assert info.review == "approved" and not info.approvals_known
 
 
 def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tmp_path):
