@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "model": "m", "session_id": ""}
+{"type": "tool_use", "name": "mcp__ddflow__ddflow_brief", "tool_call_id": "c1", "input": {}}
+{"type": "result", "session_id": "s-hermes-1", "exit_code": 0, "text": "FAKE-FINAL-ANSWER hermes", "tokens": {"input": 5, "output": 2, "total": 50000000}}
