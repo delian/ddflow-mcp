@@ -346,7 +346,11 @@ def _on_lifecycle(
         st = fold(events, strict=False)
     if ending:
         closed = S.close_ended(log, cfg, sid, events, st, str(p.raw.get("reason") or ""))
-        note = _stop_at_end(repo, cfg, st, sid, who.id, str(p.raw.get("reason") or ""))
+        # The sibling check reads the log AFTER this session's end is appended: of two sessions
+        # of one agent ending at once, the later reader sees the other ended and pauses, so the
+        # work is never left to a lapsing lease by both skipping (roborev 5202).
+        fresh = fold(log.read_all(), strict=False)
+        note = _stop_at_end(repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""))
         return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
 

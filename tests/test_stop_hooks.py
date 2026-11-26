@@ -122,6 +122,19 @@ def test_another_open_session_of_the_same_agent_keeps_its_work(held):
     assert "another open session" in err, err
 
 
+def test_of_two_sessions_of_one_agent_the_last_to_end_pauses(held):
+    """Each end re-reads the log after appending its own `session.ended`: the first end sees the
+    other open and keeps the work, the last sees none open and pauses it."""
+    for sid in ("s-a", "s-b"):
+        assert _hook(held, "prompt", "claude", sid)[0] == 0
+    assert _hook(held, "session_end", "claude", "s-a")[0] == 0
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT and _paused(held) == []
+    code, _o, err = _hook(held, "session_end", "claude", "s-b")
+    assert code == 0, err
+    assert not (_show(held).get("lease") or {}).get("holder")
+    assert [e["subject"] for e in _paused(held)] == [ITEM]
+
+
 def test_the_knob_turns_it_off(held):
     _set(held, "session.stop_at_end", "off")
     code, _o, err = _hook(held, "session_end", "claude", "s-1")
