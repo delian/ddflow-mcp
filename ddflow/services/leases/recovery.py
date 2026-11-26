@@ -22,6 +22,7 @@ from .. import branchsync as BS
 from .. import drift as DRIFT
 from .. import leases as _leases
 from ..leaseclock import foreign
+from ..treefence import tree_snapshot
 from .common import _fold
 from .lifecycle import expire
 from .model import Recovery
@@ -551,11 +552,8 @@ def _note_tree_fence(rec: Recovery, repo: Path, budget: _Budget | None) -> None:
     """Attach the safe-action fence to a fully measured tree, not a capped/read-only view."""
     if budget is not None and budget.trees is not None:
         return
-    # Capture the fence as part of THIS full measurement, never during later plan
-    # attachment. Delayed import avoids a service-package initialization cycle.
-    from .. import recovery as fences
-
-    rec.head_sha, rec.dirty_digest = fences._tree_snapshot(repo, rec.worktree, rec.branch)
+    # Capture the fence as part of THIS full measurement, never during later plan attachment.
+    rec.head_sha, rec.dirty_digest = tree_snapshot(repo, rec.worktree, rec.branch)
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:

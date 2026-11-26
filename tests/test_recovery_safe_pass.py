@@ -22,6 +22,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
 from ddflow.services import recovery as SR
+from ddflow.services.treefence import tree_snapshot
 
 
 def _action(rows: list[dict], effect: str) -> RP.Action:
@@ -152,7 +153,7 @@ def test_stale_backlog_same_count_content_change_blocks_settlement(repo):
     action = _action(planned.data["found"], "abandon_stale_backlog")
     dirty.write_text("different content, same path, same HEAD and same file count\n")
     measured_digest = action.evidence["fence"]["dirty_digest"]
-    assert SR._tree_fingerprint(repo, str(wt)) != measured_digest
+    assert tree_snapshot(repo, str(wt), "")[1] != measured_digest
 
     rows = SR.apply(repo, log, "recovery-test", [action])
 
