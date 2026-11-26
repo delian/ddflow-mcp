@@ -174,7 +174,7 @@ class SessionConfig:
     )
     stop_at_end: str = knob(
         "auto",
-        doc="At the session-END hook (Claude Code and Gemini SessionEnd, kilo/opencode session.deleted, any harness whose descriptor maps session_end), run `ddflow stop --auto` for the hook's agent: every item it holds is paused (WIP committed on the item's branch, lease released, item open) and nothing is merged or completed. Never at the per-turn Stop hook, which fires after every reply (P-agent-parity.continuation decides there). When another open session of the same agent was active within lease.ttl_s, nothing is paused. auto (default) | off.",
+        doc="At the session-END hook (Claude Code and Gemini SessionEnd, kilo/opencode session.deleted, any harness whose descriptor maps session_end), run `ddflow stop --auto` for the hook's agent: every item it holds is paused (WIP committed on the item's branch, lease released, item open) and nothing is merged or completed. Never at the per-turn Stop hook, which fires after every reply (P-agent-parity.continuation decides there). When another session of the same agent has not ended (two sessions sharing one identity), nothing is paused: the item waits for its lease, as before. auto (default) | off.",
         choices=STOP_AT_END_MODES,
         strictest=("auto", "leaves no item RUNNING under a lapsing lease"),
     )

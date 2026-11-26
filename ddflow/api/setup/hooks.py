@@ -11,9 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
-from ...core import clock
 from ...core import outcome as O
 from ...core.model import fold
 from ...services import claudehooks as CH
@@ -348,56 +346,50 @@ def _on_lifecycle(
         st = fold(events, strict=False)
     if ending:
         closed = S.close_ended(log, cfg, sid, events, st, str(p.raw.get("reason") or ""))
-        note = _stop_at_end(repo, cfg, events, st, sid, who.id, str(p.raw.get("reason") or ""))
+        note = _stop_at_end(repo, cfg, st, sid, who.id, str(p.raw.get("reason") or ""))
         return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
 
 
-def _other_live_session(events: list, st: Any, agent: str, sid: str, window_s: float) -> str:
-    """Another open session of ``agent`` that wrote within ``window_s`` ("" = none): two sessions
-    sharing one identity (the tree-derived default does) must not pause each other's work."""
-    others = {
+def _other_open_session(st: Any, agent: str, sid: str) -> str:
+    """Another session of ``agent`` that has not ended ("" = none). Two sessions sharing one
+    identity (the tree-derived default does) must not pause each other's work, and a quiet one
+    (a long test run, a person reading) is still alive, so ANY open sibling counts: a crashed one
+    that never ended only means the item waits for its lease to lapse, as before this hook."""
+    others = sorted(
         s.id for s in st.sessions.values() if s.agent == agent and s.id != sid and not s.ended_at
-    }
-    if not others:
-        return ""
-    now = CLOCK.wall()
-    for e in reversed(events):
-        if e.subject in others and now - clock.epoch(e.ts) <= window_s:
-            return e.subject
-    return ""
+    )
+    return others[0] if others else ""
 
 
-def _stop_at_end(
-    repo: Path, cfg: Config, events: list, st: Any, sid: str, agent: str, why: str
-) -> str:
+def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: str) -> str:
     """The session-END hook leaves the agent's items correct: `stop --auto` pauses what it holds
-    and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: the hook's note."""
-    if cfg.session.stop_at_end == "off":
-        return ""
-    other = _other_live_session(events, st, agent, sid, float(cfg.lease.ttl_s))
-    if other:
-        return (
-            f"ddflow hooks: another open session of {agent} ({other}) is active: nothing paused "
-            f"at the end of {sid}"
-        )
+    and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: whatever goes wrong
+    becomes the hook's stderr note, because a hook must not fail the harness's exit."""
     try:
+        if cfg.session.stop_at_end == "off":
+            return ""
+        other = _other_open_session(st, agent, sid)
+        if other:
+            return (
+                f"ddflow hooks: another open session of {agent} ({other}) has not ended: nothing "
+                f"paused at the end of {sid}"
+            )
         from ..lifecycle.leaving import stop
 
         out = stop(
             repo, agent=agent, auto=True, note=f"session {sid} ended ({why or 'no reason given'})"
         )
+        paused = list(out.data.get("paused") or [])
+        left = list(out.data.get("left") or [])
     except Exception as exc:  # a hook never fails the harness's exit
         return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
-    paused = out.data.get("paused") or []
-    left = out.data.get("left") or []
-    if not paused and not left:
-        return ""
     parts = [
         f"paused {', '.join(paused)}" if paused else "",
         f"left {', '.join(left)}" if left else "",
     ]
-    return "ddflow hooks: stop --auto at the session end: " + "; ".join(p for p in parts if p)
+    text = "; ".join(x for x in parts if x)
+    return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
 
 
 def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
