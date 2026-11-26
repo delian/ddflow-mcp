@@ -7,6 +7,7 @@ holds only `GitLab`, and importing it registers it under its `name` ("gitlab").
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,20 @@ from .forge import (
 #: The most approvers `view` looks up one by one (``GET /users/:id``) for their bot flag;
 #: more than this and the approvers are "unknown" (nothing merges) rather than N calls.
 APPROVERS_MAX = 20
+
+#: How many of the newest notes are read for "approved this merge request": an approval
+#: further back than that is not counted (fail closed), never guessed current.
+NOTES_MAX = 100
+
+
+def _when(stamp: Any) -> datetime | None:
+    """GitLab's ISO-8601 timestamp, or None when it is missing or unreadable."""
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
 
 _GL_PIPELINE = {
     "success": "passing",
@@ -135,13 +150,61 @@ class GitLab:
             return
         try:
             me = self._api("-X", "GET", "user", what="the login glab acts as")
-            out = [self._approver(user) for user in rows]
+            current = self._current_approvers(info)
+            out = [self._approver(u) for u in rows if str(u.get("username") or "") in current]
         except (ForgeUnavailable, ForgeError):
             return
         info.approvals = out
         info.author = str((d.get("author") or {}).get("username") or "")
         info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
         info.approvals_known = True
+
+    def _current_approvers(self, info: PRInfo) -> set[str]:
+        """The usernames whose latest approval is no older than the CURRENT head.
+
+        GitLab names no commit per approval and keeps approvals across a push unless the
+        project resets them, so an approval of an older head would otherwise count. The
+        MR's versions say when the current head was pushed (``head_commit_sha``,
+        ``created_at``); the "approved this merge request" system notes say when each
+        approval was given. A head not among the versions raises (unknown); an approver
+        with no such note within the newest `NOTES_MAX` notes is simply not current.
+        """
+        number = info.number
+        versions = self._api(
+            "-X",
+            "GET",
+            f"projects/:id/merge_requests/{number}/versions",
+            what=f"versions !{number}",
+        )
+        pushed = next(
+            (
+                _when(v.get("created_at"))
+                for v in versions or []
+                if isinstance(v, dict) and v.get("head_commit_sha") == info.head_sha
+            ),
+            None,
+        )
+        if pushed is None:
+            raise ForgeUnavailable(f"!{number}: the current head is not among its versions")
+        notes = self._api(
+            "-X",
+            "GET",
+            f"projects/:id/merge_requests/{number}/notes",
+            "-f",
+            "sort=desc",
+            "-f",
+            f"per_page={NOTES_MAX}",
+            what=f"approval notes !{number}",
+        )
+        out: set[str] = set()
+        for n in notes or []:
+            body = str((n or {}).get("body") or "").strip().lower()
+            if not (n.get("system") and body.startswith("approved this merge request")):
+                continue
+            when = _when(n.get("created_at"))
+            if when is not None and when >= pushed:
+                out.add(str((n.get("author") or {}).get("username") or ""))
+        return out
 
     def _approver(self, user: dict[str, Any]) -> Approval:
         """One approver, its bot flag read from ``GET /users/:id``. A flag that is not a

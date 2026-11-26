@@ -134,6 +134,13 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
             ],
         },
         "user": {"username": "lane"},
+        "projects/:id/merge_requests/7/versions": [
+            {"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00.000Z"},
+            {"head_commit_sha": "old", "created_at": "2026-11-25T10:00:00.000Z"},
+        ],
+        "projects/:id/merge_requests/7/notes": [
+            _note(u, "2026-11-26T11:00:00.000Z") for u in ("project_9_bot_ab12", "svc", "alice")
+        ],
         # an entity without `bot` would be "unknown"; a bot user by its name shape says False
         # here on purpose: core still reads the login's shape
         "users/4": {"id": 4, "username": "project_9_bot_ab12", "bot": False},
@@ -157,6 +164,69 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
     assert v.counted == ("alice",) and set(v.bots) == {"project_9_bot_ab12", "svc"}
 
 
+def _note(user: str, when: str, body: str = "approved this merge request") -> dict:
+    return {"system": True, "body": body, "author": {"username": user}, "created_at": when}
+
+
+def _gitlab(monkeypatch, tmp_path, *, notes, versions):
+    answers = {
+        "projects/:id/merge_requests/7": {
+            "iid": 7,
+            "state": "opened",
+            "sha": "h",
+            "author": {"username": "op"},
+        },
+        "projects/:id/merge_requests/7/approvals": {
+            "approved": True,
+            "approved_by": [{"user": {"id": 6, "username": "alice"}}],
+        },
+        "user": {"username": "lane"},
+        "users/6": {"id": 6, "username": "alice", "bot": False},
+        "projects/:id/merge_requests/7/versions": versions,
+        "projects/:id/merge_requests/7/notes": notes,
+    }
+    gl = forge_gitlab.GitLab(tmp_path)
+    monkeypatch.setattr(gl, "_api", lambda *a, what: answers[a[2]])
+    return gl.view(7)
+
+
+def test_gitlab_an_approval_of_an_older_head_does_not_count(monkeypatch, tmp_path):
+    """GitLab names no commit per approval and keeps approvals across a push unless the
+    project resets them: an approval given before the current head was pushed is stale."""
+    versions = [
+        {"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"},
+        {"head_commit_sha": "old", "created_at": "2026-11-25T10:00:00Z"},
+    ]
+    stale = _gitlab(
+        monkeypatch, tmp_path, versions=versions, notes=[_note("alice", "2026-11-25T12:00:00Z")]
+    )
+    assert stale.approvals_known and stale.approvals == []
+    v = PA.judge([], author=stale.author, viewer=stale.viewer, known=stale.approvals_known)
+    assert not v.ok
+    fresh = _gitlab(
+        monkeypatch, tmp_path, versions=versions, notes=[_note("alice", "2026-11-26T10:30:00Z")]
+    )
+    assert [a.login for a in fresh.approvals] == ["alice"]
+    unknown_head = _gitlab(
+        monkeypatch, tmp_path, notes=[], versions=[{"head_commit_sha": "other", "created_at": "x"}]
+    )
+    assert not unknown_head.approvals_known
+    not_system = _gitlab(
+        monkeypatch,
+        tmp_path,
+        versions=versions,
+        notes=[
+            {
+                "system": False,
+                "body": "approved this merge request",
+                "author": {"username": "alice"},
+                "created_at": "2026-11-26T11:00:00Z",
+            }
+        ],
+    )
+    assert not_system.approvals == [], "a person's comment that reads like a note is not one"
+
+
 def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tmp_path):
     mr = {"iid": 7, "state": "opened", "sha": "h", "author": {"username": "op"}}
     many = {"approved": True, "approved_by": [{"user": {"username": f"u{i}"}} for i in range(21)]}
@@ -167,18 +237,29 @@ def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tm
     assert info.review == "approved" and not info.approvals_known
 
     one = {"approved": True, "approved_by": [{"user": {"id": 1, "username": "x"}}]}
+    current = {
+        "projects/:id/merge_requests/7/versions": [
+            {"head_commit_sha": "h", "created_at": "2026-11-26T10:00:00Z"}
+        ],
+        "projects/:id/merge_requests/7/notes": [
+            _note("x", "2026-11-26T11:00:00Z"),
+            _note("noid", "2026-11-26T11:00:00Z"),
+        ],
+    }
 
     def answer(*a, what):
         if a[2] == "users/1":
             raise forge_gitlab.ForgeUnavailable("down")
-        return {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}.get(a[2], one)
+        return {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}, **current}.get(
+            a[2], one
+        )
 
     monkeypatch.setattr(gl, "_api", answer)
     assert not gl.view(7).approvals_known
 
     # A lookup that answers but does not say "bot" true/false is unknown, never "user".
     for body in ({}, None, {"id": 1, "username": "x"}):
-        answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}
+        answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}, **current}
         monkeypatch.setattr(
             gl,
             "_api",
@@ -188,7 +269,7 @@ def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tm
         )
         assert not gl.view(7).approvals_known, body
     nameless = {"approved": True, "approved_by": [{"user": {"username": "noid"}}]}
-    answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}
+    answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}, **current}
     monkeypatch.setattr(gl, "_api", lambda *a, what: answers.get(a[2], nameless))
     assert not gl.view(7).approvals_known, "no id to look up: unknown"
 

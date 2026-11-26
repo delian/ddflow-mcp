@@ -147,7 +147,8 @@ def test_gitlab_approved_needs_a_named_approver():
     gl._api = lambda *a, what: next(calls)  # type: ignore[method-assign]
     assert gl.view(7).review == "pending"
     approved = {"approved": True, "approved_by": [{"user": {"username": "bob"}}]}
-    calls = iter([mr, approved, {"username": "lane"}])  # the third: who glab acts as
+    # then: who glab acts as, and the MR's versions (none: approvers unknown)
+    calls = iter([mr, approved, {"username": "lane"}, []])
     assert gl.view(7).review == "approved"
     merged = {
         **mr,
