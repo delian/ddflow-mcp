@@ -96,8 +96,15 @@ def build(
     "the worker gave none"."""
     end = dict(ended or {})
     text, why = final_message(events)
-    if not text and not events_readable:
-        why = "unavailable: the lane's events file could not be read"
+    stale = ""
+    if not events_readable:
+        why = (
+            "unavailable: the lane's events file could not be read whole (unreadable, over the "
+            "read limit, or a malformed row)"
+        )
+        text, stale = (text, why) if text else ("", "")
+    elif text and dropped:
+        stale = f"possibly stale: {dropped} event(s) were not kept, a newer settled one may be lost"
     elif not text and dropped:
         why = (
             f"unavailable: {dropped} event(s) were not kept (spawn.event_log_bytes filled), "
@@ -127,7 +134,8 @@ def build(
         "final_message": fenced,
         "final_message_chars": len(text),
         "final_message_cut": cut,
-        "final_message_why": "" if text else why,
+        "final_message_why": stale or ("" if text else why),
+        "final_message_stale": bool(stale),
         "scan": dict(SCAN_UNAVAILABLE) if text else None,
         "usage": {
             "tokens": end.get("tokens"),
@@ -160,6 +168,7 @@ def text(res: Mapping[str, Any]) -> str:
     ]
     if res["final_message"]:
         cut = f" ({res['final_message_cut']} characters cut)" if res["final_message_cut"] else ""
+        cut += f" [{res['final_message_why']}]" if res["final_message_stale"] else ""
         lines += [f"final message{cut}:", res["final_message"]]
         lines.append(f"  scan: {res['scan']['status']}: {res['scan']['why']}")
     elif res["final_message_cut"]:

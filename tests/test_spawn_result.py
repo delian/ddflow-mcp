@@ -186,3 +186,23 @@ def test_the_api_reads_the_dropped_count_from_the_end_detail(repo):
     REG.update(repo, LANE, detail="ok; 12 event(s) not kept")
     res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
     assert "12 event(s) were not kept" in res["final_message_why"]
+
+
+def test_a_retained_settled_text_is_marked_possibly_stale_when_events_were_dropped():
+    events = [
+        {"seq": 1, "event": "settled", "fields": {"text": "old"}},
+        {"seq": 2, "event": "started"},
+    ]
+    res = RS.build(_lane(), events, _ended(), RS.Git(), {}, result_chars=100, dropped=7)
+    assert res["final_message_stale"] is True and "possibly stale" in res["final_message_why"]
+    assert "possibly stale" in RS.text(res)
+
+
+def test_api_a_malformed_events_row_makes_the_message_unavailable(repo):
+    from ddflow.api import spawn as api
+
+    _register(repo, text=None)
+    with REG.events_path(repo, LANE).open("a") as fh:
+        fh.write('{"seq": 3, "event": "settled", "fields": {"text": "torn\n')
+    res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
+    assert res["final_message_why"].startswith("unavailable")

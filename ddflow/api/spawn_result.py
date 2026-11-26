@@ -14,6 +14,7 @@ of the existing `spawn` command (`ddflow_spawn`, `ddflow_admin action=spawn`).
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -58,13 +59,25 @@ def _dropped(detail: str) -> int:
 
 
 def _readable(path: Path) -> bool:
-    """The events file can be read (a lane that streamed nothing yet has none: that is fine)."""
+    """The events file can be read WHOLE: no file (nothing streamed yet) is fine; an unreadable
+    one, one over the registry's read limit or one with a malformed row is not."""
     try:
-        if path.exists():
-            with path.open("rb"):
-                pass
-    except OSError:
+        if not path.exists():
+            return True
+        if path.stat().st_size > REG.MAX_EVENTS_READ:
+            return False
+        lines = path.read_text("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
         return False
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(row, dict):
+            return False
     return True
 
 
