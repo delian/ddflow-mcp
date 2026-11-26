@@ -11,6 +11,7 @@ Only fakes run: a fake home with a fake login file, the fake agent behind a `cla
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -28,14 +29,38 @@ from ddflow.services.lanes import prepare as PR
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lanes_fixture import T0, Log, iso
-from test_lane_launch_generic import (  # noqa: F401  (tree is a fixture)
-    FAKE_AGENT,
-    _env,
-    cat,
-    descriptor,
-    streams,
-    tree,
-)
+from test_lane_launch_generic import FAKE_AGENT, SECRET, cat, descriptor, streams
+
+
+def sh(cwd, *a):
+    return subprocess.run(a, cwd=cwd, capture_output=True, text=True, check=True)
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "DDFLOW_AGENT"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("LAN_ENDPOINT_KEY", SECRET)  # the route template's key, by env name
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """A repository with one linked worktree and the lane's (not yet made) private home."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    sh(repo, "git", "init", "-q")
+    sh(repo, "git", "config", "user.email", "a@b.c")
+    sh(repo, "git", "config", "user.name", "a")
+    (repo / ".git" / "info" / "exclude").write_text(".ddflow/\n")
+    (repo / "a.txt").write_text("a")
+    sh(repo, "git", "add", ".")
+    sh(repo, "git", "commit", "-qm", "init")
+    wt = tmp_path / "lane-wt"
+    sh(repo, "git", "worktree", "add", "-q", "-b", "lane", str(wt))
+    return repo, wt, tmp_path / "lane-home"
+
 
 LOGIN = "FAKE-LOGIN-0"  # not a credential: the fake home's login file
 REL = ".claude/.credentials.json"
@@ -227,7 +252,7 @@ def test_the_committed_config_cannot_set_the_auth_table_and_the_local_layer_can(
 
 
 def _fake_claude(tmp_path):
-    from ddflow.services.lanes import opencode as OC  # noqa: PLC0415
+    from ddflow.services.lanes import opencode as OC
 
     d = tmp_path / "bin"
     d.mkdir(exist_ok=True)
@@ -242,7 +267,7 @@ def _fake_claude(tmp_path):
 
 
 def _request(tmp_path, tree, t, rec, cfg):
-    from ddflow.services.swarm import score  # noqa: PLC0415
+    from ddflow.services.swarm import score
 
     repo, wt, home = tree
     rec.log.task("X-1", "src/a/*.py")
@@ -284,7 +309,7 @@ def test_without_consent_the_lane_does_not_start_and_nothing_is_copied(tmp_path,
 
 
 def test_a_revoked_consent_stops_the_next_launch(tmp_path, tree, real_home, person):
-    repo, _, home = tree
+    repo, _, _home = tree
     descriptor(repo)
     streams(repo)
     rec = Rec()
@@ -335,7 +360,7 @@ def test_doctor_says_nothing_when_no_harness_login_is_set():
 
 
 def test_lanes_approve_auth_is_a_persons_act(repo):
-    from conftest import run_cli  # noqa: PLC0415
+    from conftest import run_cli
 
     run_cli(repo, "init")
     local = repo / ".ddflow" / "local"
@@ -348,10 +373,10 @@ def test_lanes_approve_auth_is_a_persons_act(repo):
 
 
 def test_a_person_consents_and_revokes_through_the_lanes_view(repo, person):
-    from conftest import run_cli  # noqa: PLC0415
+    from conftest import run_cli
 
-    from ddflow.api import lane_views  # noqa: PLC0415
-    from ddflow.api._base import _load  # noqa: PLC0415
+    from ddflow.api import lane_views
+    from ddflow.api._base import _load
 
     run_cli(repo, "init")
     local = repo / ".ddflow" / "local"
@@ -369,13 +394,13 @@ def test_a_person_consents_and_revokes_through_the_lanes_view(repo, person):
 
 
 def test_doctor_names_the_pass_through(repo):
-    from conftest import run_cli  # noqa: PLC0415
+    from conftest import run_cli
 
     run_cli(repo, "init")
     local = repo / ".ddflow" / "local"
     local.mkdir(parents=True, exist_ok=True)
     (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
-    code, out, err = run_cli(repo, "doctor")
+    _code, out, err = run_cli(repo, "doctor")
     assert "lane login pass-through claude: NOT consented" in out + err
 
 
@@ -445,7 +470,7 @@ def test_remove_never_deletes_through_a_symlinked_directory(tmp_path, real_home)
 def test_no_home_in_the_env_port_refuses_never_guesses(
     tmp_path, tree, real_home, person, monkeypatch
 ):
-    repo, _, home = tree
+    repo, _, _home = tree
     descriptor(repo)
     streams(repo)
     rec = Rec()
@@ -456,7 +481,7 @@ def test_no_home_in_the_env_port_refuses_never_guesses(
 
 
 def test_a_consent_without_a_file_list_still_refuses(tmp_path, tree, real_home, person):
-    repo, _, home = tree
+    repo, _, _home = tree
     descriptor(repo)
     streams(repo)
     rec = Rec()
@@ -475,10 +500,10 @@ def test_template_names_cannot_take_the_consent_prefixes(tree):
 
 
 def test_an_empty_revoke_names_the_revoke_command(repo):
-    from ddflow.api import lane_views  # noqa: PLC0415
-    from ddflow.api._base import _load  # noqa: PLC0415
+    from conftest import run_cli
 
-    from conftest import run_cli  # noqa: PLC0415
+    from ddflow.api import lane_views
+    from ddflow.api._base import _load
 
     run_cli(repo, "init")
     log, cfg, st = _load(repo, "")
@@ -554,3 +579,37 @@ def test_cleanup_keeps_the_manifest_when_the_copies_cannot_be_removed(tmp_path, 
     (private / AU.MANIFEST).write_text("{corrupt")
     out = PR.cleanup(lane)
     assert "not removed" in out and (private / AU.MANIFEST).exists()
+
+
+# --- review round 4: the remaining filesystem errors; the same-file refusal back --------------
+
+
+def test_a_file_where_the_private_dir_belongs_is_a_clean_refusal(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (lane / PR.PRIVATE_DIR).write_text("left by the agent")
+    with pytest.raises(AU.AuthError, match="cannot be written"):
+        AU.place(lane, lane / PR.PRIVATE_DIR, ("~/" + REL,), real_home)
+
+
+def test_a_copy_that_cannot_be_removed_is_an_auth_error_and_cleanup_keeps_the_manifest(
+    tmp_path, real_home
+):
+    lane = tmp_path / "lane"
+    private = lane / PR.PRIVATE_DIR
+    AU.place(lane, private, ("~/" + REL,), real_home)
+    (lane / ".claude").chmod(0o500)  # the agent took the directory's write bit
+    try:
+        out = PR.cleanup(lane)
+        assert "not removed" in out and (private / AU.MANIFEST).exists()
+    finally:
+        (lane / ".claude").chmod(0o700)
+
+
+def test_the_copys_place_being_the_operators_own_file_is_refused(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    (lane / ".claude").mkdir(parents=True)
+    (lane / REL).hardlink_to(real_home / REL)  # by inode, the operator's own file
+    with pytest.raises(AU.AuthError, match="operator's own file"):
+        AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    assert (real_home / REL).read_text() == LOGIN

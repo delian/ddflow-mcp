@@ -217,8 +217,13 @@ def _read_manifest(private_dir: Path) -> list[str]:
 
 
 def _record(private_dir: Path, names: list[str]) -> None:
-    private_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fsio.atomic_write(private_dir / MANIFEST, json.dumps(names) + "\n", mode=0o600)
+    try:
+        private_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fsio.atomic_write(private_dir / MANIFEST, json.dumps(names) + "\n", mode=0o600)
+    except OSError as e:
+        raise AuthError(
+            f"{private_dir / MANIFEST}: cannot be written ({e.strerror or e})"
+        ) from None
 
 
 def _check_home(home: Path, real_home: Path) -> None:
@@ -242,6 +247,8 @@ def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> Non
             raise AuthError(f"{rel}: its directory resolves outside the lane's home")
         if dst.is_dir() and not dst.is_symlink():
             raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
+        if dst.exists() and not dst.is_symlink() and dst.samefile(src):
+            raise AuthError(f"{rel}: the copy's place is the operator's own file")
         if dst.is_symlink() or dst.exists():
             dst.unlink()
         fsio.atomic_write(dst, data, mode=COPY_MODE)
@@ -277,7 +284,8 @@ def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) 
 def remove(home: Path, private_dir: Path) -> int:
     """Delete the copies the manifest lists, inside ``home`` only: an entry under a symlinked
     directory is skipped, a symlink in a copy's place is unlinked itself (never followed).
-    Returns how many files went."""
+    Returns how many files went; a copy or manifest that cannot be deleted is ``AuthError``
+    (the manifest then stays, the record of what is left)."""
     home = Path(home)
     gone = 0
     for name in _read_manifest(private_dir):
@@ -285,14 +293,20 @@ def remove(home: Path, private_dir: Path) -> int:
             p = _inside(home, Path(name))
         except AuthError:
             continue
-        if p.is_symlink():
-            p.unlink()  # the link itself, never what it points at
-        elif p.is_file():
-            p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
-            gone += 1
+        try:
+            if p.is_symlink():
+                p.unlink()  # the link itself, never what it points at
+            elif p.is_file():
+                p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
+                gone += 1
+        except OSError as e:
+            raise AuthError(f"{name}: the copy cannot be removed ({e.strerror or e})") from None
     manifest = Path(private_dir) / MANIFEST
-    if manifest.is_file():
-        manifest.unlink()
+    try:
+        if manifest.is_file():
+            manifest.unlink()
+    except OSError as e:
+        raise AuthError(f"{manifest}: cannot be removed ({e.strerror or e})") from None
     return gone
 
 
