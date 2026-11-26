@@ -424,3 +424,26 @@ def test_a_mode_another_agent_restaged_is_left_for_a_person(tmp_path):
 
     assert any("new.py" in p for p in problems)
     assert (repo / "new.py").exists()
+
+
+def test_a_failed_head_lookup_never_turns_into_a_deletion(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    real = W.git
+
+    def git(where, *args, **kw):
+        if args[:2] == ("ls-tree", "HEAD"):
+            return G.GitResult(-1, "", "git timed out", unavailable=True)
+        if args[:2] == ("cat-file", "-e"):
+            return G.GitResult(-1, "", "git timed out", unavailable=True)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("code.py" in p for p in problems)
+    assert (repo / "code.py").exists(), "a tracked file was deleted on a failed lookup"

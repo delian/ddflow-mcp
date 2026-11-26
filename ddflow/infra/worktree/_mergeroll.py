@@ -124,7 +124,10 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     """Put back one of the merge's paths; the reason it could not, or ""."""
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
-    if _W.git(tree, "cat-file", "-e", f"HEAD:{path}").ok:
+    head = _W.git(tree, "ls-tree", "HEAD", "--", _literal(path))
+    if not head.ok:  # could not tell whether HEAD has it: never guess a deletion
+        return f"{path}: git could not read HEAD ({head.err}); left as found"
+    if head.out:
         r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", _literal(path))
         return "" if r.ok else f"{path}: {r.err}"
     # Added by the merge and untouched since: git removes the index entry and the file.
