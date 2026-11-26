@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.clock import Clock
 from ..core import clock
 from ..core import ids as IDS
 from ..core import outcome as O
@@ -181,34 +185,70 @@ def job_detach(
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 
-#: How long `review --detach` watches the run it launched for an at-once refusal (B48e878f20c): a
-#: guard refuses within a second or two; a review that started is still running when it ends.
-DETACH_WATCH_S = 5.0
+#: The most `review --detach` waits for the run it launched to show a verdict (B48e878f20c): it
+#: returns as soon as the run STARTED reviewing, ENDED (an at-once refusal) or DIED; this bound only
+#: stops a launcher whose run is still preparing (a large diff) from waiting longer than this.
+DETACH_WATCH_S = 60.0
 _DETACH_POLL_S = 0.2
-#: Lines of the job log shown with an early refusal (the refusal itself, never the whole log).
+#: Lines of the job log shown with an early end (the refusal itself, never the whole log).
 _DETACH_TAIL_LINES = 12
 
 
-def early_exit(pid: int, log: str, watch_s: float = DETACH_WATCH_S) -> int | None:
-    """The exit code of a detached job that ended within ``watch_s`` seconds (its log's exit
-    mark), or None while it still runs. Bounded: at most ``watch_s / poll`` checks."""
-    end = CLOCK.monotonic() + max(0.0, watch_s)
+@dataclass(frozen=True)
+class Watched:
+    """What a detached run did while the launcher watched it.
+
+    ``state``: ``started`` (its log shows the started marker), ``exited`` (its exit mark, with
+    ``code``), ``died`` (gone without an exit mark: killed, never a success) or ``waiting``
+    (still preparing when the bound passed)."""
+
+    state: str
+    code: int | None = None
+    waited_s: float = 0.0
+
+
+def watch_detached(
+    pid: int,
+    log: str,
+    started: re.Pattern[str] | None = None,
+    *,
+    watch_s: float = DETACH_WATCH_S,
+    clock: Clock = CLOCK,
+    alive: Callable[[int], bool] = J.alive,
+) -> Watched:
+    """Watch a detached job until it shows a verdict, at most ``watch_s`` seconds (bounded: at
+    most ``watch_s / poll`` checks). The clock and the liveness probe are ports, so a test
+    drives the loop without waiting."""
+    begin = clock.monotonic()
     while True:
+        waited = clock.monotonic() - begin
         code = J.logged_exit(log)
         if code is not None:
-            return code
-        if not J.alive(pid) or CLOCK.monotonic() >= end:
-            return J.logged_exit(log)
-        CLOCK.sleep(_DETACH_POLL_S)
+            return Watched("exited", code, waited)
+        if started is not None and started.search(_read(log)):
+            return Watched("started", None, waited)
+        if not alive(pid):
+            code = J.logged_exit(log)  # the mark may land between the two reads
+            return (
+                Watched("exited", code, waited)
+                if code is not None
+                else Watched("died", None, waited)
+            )
+        if waited >= watch_s:
+            return Watched("waiting", None, waited)
+        clock.sleep(_DETACH_POLL_S)
+
+
+def _read(log: str) -> str:
+    try:
+        return Path(log).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def log_tail(log: str) -> str:
     """The last lines of a job log without the launcher's exit mark ("" when unreadable)."""
-    try:
-        text = Path(log).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith(J.EXIT_MARK)]
+    lines = [ln for ln in _read(log).splitlines() if ln.strip() and not ln.startswith(J.EXIT_MARK)]
     return "\n".join(lines[-_DETACH_TAIL_LINES:])
 
 

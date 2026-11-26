@@ -11,6 +11,7 @@ rather than the project's.
 
 from __future__ import annotations
 
+import re
 import shlex
 import sys
 
@@ -258,6 +259,11 @@ def _detach_note(pid: int, log: str) -> str:
     )
 
 
+#: The progress line a review prints when its first reviewer starts (`api/review/run.py`): past it,
+#: every guard that could refuse the round has passed.
+REVIEW_STARTED = re.compile(r"^→ \S+ \(\S*\) reviewing \d+ chars from ", re.M)
+
+
 def _detach(a, c: Ctx) -> int:
     """`--detach`: this review in its OWN session, streamed to a job log (bug Be927e56fb6).
 
@@ -288,17 +294,29 @@ def _detach(a, c: Ctx) -> int:
         print(out.reason, file=sys.stderr)
         return out.exit
     pid, log = out.data["pid"], out.data["log"]
-    code = AJ.early_exit(pid, log)
-    if code not in (None, OK):
-        # The review refused (or failed) at once: say it here, with its exit code, not only in
-        # a log the caller may never read (B48e878f20c).
-        print(f"{AJ.log_tail(log)}\n(the detached review ended at once, exit {code}; log: {log})",
-              file=sys.stderr)  # fmt: skip
+    data = {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid)}
+    seen = AJ.watch_detached(pid, log, REVIEW_STARTED)
+    if seen.state == "died" or (seen.state == "exited" and seen.code != OK):
+        # It refused (or failed, or was killed) before reviewing: say it HERE, with its exit
+        # code, not only in a log the caller may never read (B48e878f20c).
+        code = seen.code if seen.state == "exited" else FAIL
+        why = (f"exited {code}" if seen.state == "exited"
+               else "died without an exit mark (killed?)")  # fmt: skip
+        tail = AJ.log_tail(log)
+        human = f"{tail}\n(the detached review {why} before it started reviewing; log: {log})"
+        if c.json:
+            c.out(human, {**data, "refused": True, "exit": code, "state": seen.state, "tail": tail})
+        else:
+            print(human, file=sys.stderr)
         return code
-    c.out(
-        _detach_note(pid, log),
-        {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid)},
-    )
+    note = _detach_note(pid, log)
+    if seen.state == "exited":
+        note += "\n  it already finished (exit 0)"
+    elif seen.state == "waiting":
+        note += (
+            f"\n  it is still preparing after {seen.waited_s:.0f} s; its log says when it starts"
+        )
+    c.out(note, {**data, "state": seen.state})
     return OK
 
 
