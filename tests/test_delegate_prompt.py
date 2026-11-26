@@ -138,6 +138,34 @@ def test_the_readme_table_has_a_row_per_descriptor_and_names_the_blocking_calls(
     assert kilo[2] == DT.LANE and "blocks the master" in kilo[3] and "ddflow spawn" in kilo[4]
 
 
+def test_a_blocking_fact_nobody_read_is_said_so_not_left_blank():
+    for title, hid, _route, call, avoid in DT.rows():
+        tool, blocks = DT.native_call(hid)
+        if tool and blocks == "unknown":
+            assert "blocking not on record" in call and "prefer `ddflow spawn`" in avoid, title
+            return
+    pytest.skip("no descriptor records a native call with unknown blocking")
+
+
+def test_a_project_descriptor_override_moves_or_drops_the_skill(repo):
+    run_cli(repo, "init")
+    d = repo / ".ddflow" / "harnesses.d"
+    d.mkdir(parents=True, exist_ok=True)
+    shipped = (Path(HR.__file__).resolve().parents[1] / "harnesses" / "claude.toml").read_text()
+    (d / "claude.toml").write_text(
+        shipped.replace('dir = ".claude/skills"', 'dir = ".custom/skills"')
+    )
+    assert SK.skill_path("claude", repo) == f".custom/skills/{SK.SKILL}/SKILL.md"
+    code, out, err = run_cli(repo, "adopt", "--agents", "claude")
+    assert code == 0, out + err
+    assert (repo / ".custom" / "skills" / SK.SKILL / "SKILL.md").exists()
+    assert not (repo / ".claude" / "skills" / SK.SKILL).exists()
+    (d / "claude.toml").write_text(
+        shipped.replace('[skills]\ndir = ".claude/skills"', "[skills]\nnone = true")
+    )
+    assert SK.skill_path("claude", repo) == ""
+
+
 @pytest.mark.parametrize("harness", ["claude", "kilo", "opencode", "hermes"])
 def test_the_four_any_to_any_workers_are_supervised_lanes(harness):
     assert DT.worker_route(harness) == DT.LANE

@@ -29,9 +29,10 @@ HEAD = (
 )
 
 
-def skill_path(harness: str) -> str:
-    """The repo-relative skill file for ``harness``, "" when its descriptor names no skills dir."""
-    h = HR.get(harness)
+def skill_path(harness: str, repo: Path | None = None) -> str:
+    """The repo-relative skill file for ``harness``, "" when its descriptor names no skills dir.
+    With ``repo`` the project's own descriptor overrides (`.ddflow/harnesses.d/`) are read."""
+    h = next((x for x in HR.load_in(repo) if x.id == harness), None)
     sk = h.skills if h is not None else None
     if sk is None or sk.none or not sk.dir:
         return ""
@@ -40,7 +41,7 @@ def skill_path(harness: str) -> str:
 
 def write_delegate_skill(repo: Path, harness: str) -> list[str]:
     """Write (or refresh) the delegate skill for ``harness``; one action line, none without a dir."""
-    rel = skill_path(harness)
+    rel = skill_path(harness, repo)
     if not rel:
         return []
     try:
