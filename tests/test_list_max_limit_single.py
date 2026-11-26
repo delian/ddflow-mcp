@@ -8,6 +8,8 @@ which sent a session list to the record-list maximum), and the search and sessio
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from conftest import run_cli
 
@@ -30,8 +32,11 @@ def test_one_function_names_each_kinds_maximum(kind, want):
 
 def test_the_mcp_list_tool_asks_the_same_function(monkeypatch):
     monkeypatch.setattr(L, "SESSION_MAX_LIMIT", 7)
+    monkeypatch.setattr(L, "SEARCH_MAX_LIMIT", 5)
+    monkeypatch.setattr(L, "LIST_MAX_LIMIT", 9)
     assert _limit({"kind": "session", "limit": 0}) == 7
-    assert _limit({"kind": "search", "limit": 0}) == L.SEARCH_MAX_LIMIT
+    assert _limit({"kind": "search", "limit": 0}) == 5
+    assert _limit({"kind": "task", "limit": 0}) == 9
 
 
 def _repo_with(repo, tasks: int = 0, sessions: int = 0):
@@ -72,8 +77,13 @@ def test_the_cli_takes_limit_zero_and_answers(repo):
     run_cli(repo, "task", "add", "T1", "--title", "find me please")
     code, out, err = run_cli(repo, "search", "find", "--limit", "0")
     assert code == 0 and "T1" in out, (code, out, err)
-    code, out, err = run_cli(repo, "session", "list", "--limit", "0")
-    assert code in (0, 2) and "limit must" not in out + err, (code, out, err)
+    for n in range(3):
+        run_cli(repo, "--agent", f"a{n}", "session", "start")
+    code, out, err = run_cli(repo, "--json", "session", "list", "--limit", "0")
+    assert code == 0, (code, out, err)
+    assert len(json.loads(out)["rows"]) >= 3, out
+    code, out, err = run_cli(repo, "--json", "session", "list", "--limit", "1")
+    assert code == 0 and len(json.loads(out)["rows"]) == 1, out
 
 
 def test_the_empty_list_and_the_mcp_note_ask_the_same_map(monkeypatch):
