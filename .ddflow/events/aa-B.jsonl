@@ -310,3 +310,5 @@
 {"agent":"aa-B","data":{"gate":"ci"},"id":"e653de7986723446d04e61b38","kind":"gate.started","lamport":238186,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:25:28.280797Z"}
 {"agent":"aa-B","data":{"at":1795728930.4462914,"holder":"aa-B"},"id":"eb4199fb9de2058fa279d52ab","kind":"lease.renewed","lamport":238249,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:35:30.875920Z"}
 {"agent":"aa-B","data":{"at":1795729235.2841413,"holder":"aa-B"},"id":"e879cb5289ad0e375c19f1612","kind":"lease.renewed","lamport":238295,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:40:36.940865Z"}
+{"agent":"aa-B","data":{"at":1795730142.490311,"holder":"aa-B"},"id":"e230238a831054b62a3757e8c","kind":"lease.renewed","lamport":238429,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:55:42.716242Z"}
+{"agent":"aa-B","data":{"at":1795730824.5347779,"holder":"aa-B"},"id":"e58d3792bc498f320000f8aa8","kind":"lease.renewed","lamport":238501,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T22:07:04.734320Z"}

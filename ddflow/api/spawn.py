@@ -31,6 +31,7 @@ from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
 from ..services.spawn import run as RUN
+from . import spawn_result as SRES
 from . import spawn_run as SR
 from ._base import _load
 from .briefing import agent_brief
@@ -228,6 +229,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     task: str = "",
     remote: bool = False,
     depth: int = 0,
+    result: bool = False,
+    timeout_s: float | None = None,
     agent: str = "",
 ) -> O.Outcome:
     """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
@@ -235,7 +238,11 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     if run:
         return SR.run(Path(repo), template=template, item=item, depth=depth, agent=agent)
     if verb == "status":
+        if result:
+            return SRES.result(Path(repo), lane, agent)
         return SR.status(Path(repo), lane, agent)
+    if verb == "wait":
+        return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":
         return SR.stop(Path(repo), lane, agent)
     if not plan:
