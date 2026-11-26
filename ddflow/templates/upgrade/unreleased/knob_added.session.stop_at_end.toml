@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "session.stop_at_end"
+new = "\"auto\""
+why = "An agent whose session ended left its items RUNNING under a lease that lapsed; the session-END hook now pauses them with `ddflow stop --auto` (never at the per-turn Stop)."
+effect = "auto pauses what the ending agent holds unless another session of it is still open; off keeps the old behaviour (the item waits for its lease to lapse)."
+impact = "additive"
