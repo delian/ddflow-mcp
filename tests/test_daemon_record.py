@@ -39,7 +39,7 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.def_kind == "daemon"
     assert kind.surfaced is False
     fields = {f.name: f for f in kind.fields}
-    assert fields["state"].default == "stopped"
+    assert fields["state"].default is None  # lifecycle.initial applies only to new records
     assert fields["enabled"].default is False
     assert fields["started_by"].choices == ("ddflow", "operator")
     assert fields["native_attach"].default == "unsupported"
@@ -51,7 +51,8 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.rules.lifecycle.initial == "stopped"
     assert "independent lifecycle histories" in kind.declined["merge"]
     assert "causal owner/state history" in kind.declined["split"]
-    assert "whole-record lifecycle" in kind.declined["revise"]
+    assert "revise" in kind.verbs
+    assert "revise" not in kind.declined
 
 
 def _add_running(repo):
@@ -117,20 +118,36 @@ def test_split_declines_initial_state_bypass_without_writes(repo):
     assert R.record_show(repo, kind, "live").data["fields"]["state"] == "running"
 
 
-def test_revise_declines_implicit_lifecycle_reset_without_writes(repo):
+def test_revise_preserves_omitted_state_and_checks_explicit_transitions(repo):
     kind = R.KINDS["daemon"]
     assert R.record_add(repo, kind, "detached", _fields()).exit == O.OK
-    assert R.record_edit(repo, kind, "detached", {"state": "detached"}).exit == O.OK
-    before = len(_base._load(repo)[0].read_all())
+    detached = R.record_edit(repo, kind, "detached", {"state": "detached"})
+    assert detached.exit == O.OK
 
     out = R.record_revise(repo, kind, "detached", _fields(owner="new-owner"), reason="new owner")
 
-    assert out.exit == O.REFUSED
-    assert "whole-record lifecycle" in out.reason
+    assert out.exit == O.OK, out.reason
+    fields = R.record_show(repo, kind, "detached").data["fields"]
+    assert fields["state"] == "detached" and fields["owner"] == "new-owner"
+    assert R.record_edit(repo, kind, "detached", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "detached", {"state": "running"}).exit == O.OK
+    running = R.record_revise(repo, kind, "detached", _fields(owner="run-owner"), reason="run")
+    assert running.exit == O.OK, running.reason
+    fields = R.record_show(repo, kind, "detached").data["fields"]
+    assert fields["state"] == "running" and fields["owner"] == "run-owner"
+    good = R.record_revise(
+        repo, kind, "detached", _fields(owner="degraded-owner", state="degraded"), reason="bad"
+    )
+    assert good.exit == O.OK, good.reason
+
+    before = len(_base._load(repo)[0].read_all())
+    bad = R.record_revise(
+        repo, kind, "detached", _fields(owner="bad-owner", state="stopped"), reason="bad"
+    )
+    assert bad.exit == O.FAIL and "cannot go from 'degraded' to 'stopped'" in bad.reason
     assert len(_base._load(repo)[0].read_all()) == before
     fields = R.record_show(repo, kind, "detached").data["fields"]
-    assert fields["state"] == "detached"
-    assert fields["owner"] == "owner-a"
+    assert fields["state"] == "degraded" and fields["owner"] == "degraded-owner"
 
 
 def test_tombstone_history_contains_each_causal_transition(repo):

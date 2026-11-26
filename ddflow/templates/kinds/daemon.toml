@@ -5,7 +5,7 @@ title = "command"
 text = ["command", "supervisor", "findings", "partial_errors"]
 columns = ["kind", "state", "enabled", "owner", "started_by", "supervisor"]
 filters = ["kind", "state", "owner", "started_by", "scope", "policy", "native_attach"]
-verbs = ["list", "show", "add", "edit", "remove", "search", "history", "supersede", "restore"]
+verbs = ["list", "show", "add", "edit", "remove", "search", "revise", "history", "supersede", "restore"]
 recall_hint = "daemon state and owner are declarations from the event log; they do not prove a live process"
 stamp = 1
 surfaced = false
@@ -27,7 +27,6 @@ detached = ["starting", "stopped", "failed"]
 merge = "daemon declarations have independent lifecycle histories; coalescing them requires a future lifecycle owner"
 split = "daemon declarations retain one causal owner/state history and cannot be split into independently live claims"
 ack = "daemon declarations have no weakening acknowledgement flow in DM-record; future policy acknowledgement is separate"
-revise = "whole-record lifecycle defaults can reset omitted state; use record_edit for causal declared fields"
 
 [export]
 text = ["kind", "command", "findings", "partial_errors"]
@@ -114,8 +113,7 @@ help = "Declared policy mode reserved for DM-policy; it grants no permission by 
 [[field]]
 name = "state"
 choices = ["stopped", "starting", "running", "degraded", "stopping", "failed", "detached"]
-default = "stopped"
-help = "Last recorded lifecycle state; stale and never independent proof of liveness."
+help = "Last recorded lifecycle state. New records use lifecycle.initial=stopped; omission on revise must inherit current state."
 [[field]]
 name = "enabled"
 type = "boolean"
