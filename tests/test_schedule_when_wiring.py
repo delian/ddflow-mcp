@@ -129,8 +129,9 @@ def test_preview_echoes_a_condition_as_it_was_understood():
     assert out.exit == 0, out.reason
     assert out.data["when"]["canonical"] == "facts.main_red == false and facts.open_bugs >= 3"
     assert out.data["when"]["facts"] == ["main_red", "open_bugs"]
-    bad = A.schedule_preview("when", "facts.main_redd == false")
-    assert bad.exit == 1 and "main_red" in bad.reason
+    bad = A.schedule_preview("when", "facts.mian_red == false")
+    assert bad.exit == 1
+    assert "column 7" in bad.reason and "did you mean 'main_red'" in bad.reason
 
 
 def test_define_update_list_and_show_carry_the_canonical_condition(proj):
