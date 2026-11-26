@@ -46,6 +46,10 @@ XI() { docker exec -i "${ENV[@]}" -w "$WT" "$NAME" "$@"; }
 XC() { docker exec "${ENV[@]}" -w "$WT" "$NAME" sh -c "$1 < /dev/null"; }  # stdin closed, positional prompt
 rec() { local name=$1; shift; set +e; "$@" > "$W/out/$name.stdout" 2> "$W/out/$name.stderr"; echo "exit $?" > "$W/out/$name.exit"; set -e; }
 keep() { if [ -s "$1" ]; then cp "$1" "$2"; else echo "not produced by this run" > "$2.missing"; fi; }
+REQ="$W/probe/stub_req.jsonl"
+mark() { if [ -f "$REQ" ]; then wc -l < "$REQ"; else echo 0; fi; }  # requests seen so far
+# own <name> <from>: the generation requests appended since line <from>, i.e. the ones THIS probe made
+own() { tail -n +"$(($2 + 1))" "$REQ" 2>/dev/null | grep '"path": "[^"]*streamGenerateContent' > "$W/probe/req.$1.jsonl" || true; }
 
 rec p00-version X gemini --version
 rec p01-help X gemini --help
@@ -71,13 +75,15 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("security"
   "$SRC/settings.json" "$W/probe/lanehome-noauth/.gemini/settings.json"
 chmod a+r "$W/probe/lanehome-noauth/.gemini/settings.json"
 rec p13-stub-noauth docker exec -i "${ENV[@]}" -e GEMINI_CLI_HOME=/probe/lanehome-noauth -w "$WT" "$NAME" timeout 120 gemini --skip-trust -m probe-model -o stream-json <<< "say ok"
+M14=$(mark)
 rec p14-stub-stdin XI timeout 120 gemini --skip-trust -m probe-model --approval-mode auto_edit -o stream-json <<< "say ok"
 keep "$W/probe/mcp_started.txt" "$W/out/p14-mcp-server-log.txt"
-cp "$W/probe/stub_req.jsonl" "$W/probe/stub_req.p14.jsonl" 2>/dev/null || true
+own p14 "$M14"
 rec p16-untrusted XI timeout 120 gemini -m probe-model --approval-mode auto_edit -o stream-json <<< "say ok"
 rec p17-badflag XI timeout 60 gemini --bogus-flag -o stream-json <<< "x"
+M18=$(mark)
 rec p18-yolo XI timeout 120 gemini --skip-trust -m probe-model --approval-mode yolo -o stream-json <<< "say ok"
-cp "$W/probe/stub_req.jsonl" "$W/probe/stub_req.p18.jsonl" 2>/dev/null || true
+own p18 "$M18"
 rec p19-positional XC 'timeout 60 gemini --skip-trust -m probe-model -o stream-json "say ok"'
 rec p20-p-empty XI timeout 60 gemini -p "" --skip-trust -m probe-model -o stream-json <<< "say ok"
 rec p21-p-brief XC 'timeout 60 gemini --skip-trust -m probe-model -o stream-json -p "say ok"'
@@ -89,10 +95,13 @@ if [ -z "$SID" ]; then echo "p14 printed no init: resume probe p15 skipped" > "$
   rec p15-resume XI timeout 120 gemini --skip-trust -m probe-model --approval-mode auto_edit -o stream-json --resume "$SID" <<< "again"
 fi
 # the tool names each request offered the model: auto_edit (p14) against yolo (p18, the last request)
-python3 -I - "$W/probe/stub_req.p14.jsonl" "$W/probe/stub_req.p18.jsonl" "$W/out/p22-offered-tools.json" <<'PY' || echo "no stub requests" > "$W/out/p22-offered-tools.json.missing"
+python3 -I - "$W/probe/req.p14.jsonl" "$W/probe/req.p18.jsonl" "$W/out/p22-offered-tools.json" <<'PY' || echo "no stub requests" > "$W/out/p22-offered-tools.json.missing"
 import json, sys
 def names(path):
-    r = [json.loads(line) for line in open(path)][-1]
+    rows = [json.loads(line) for line in open(path)]
+    if not rows:  # this probe made no generation request: no evidence, not another probe's
+        raise SystemExit(f"{path}: no request of its own")
+    r = rows[-1]
     body = json.loads(r["body"])
     return [f["name"] for t in body.get("tools", []) for f in t.get("functionDeclarations", [])]
 json.dump({"auto_edit_p14": names(sys.argv[1]), "yolo_p18": names(sys.argv[2])}, open(sys.argv[3], "w"), indent=1)

@@ -354,6 +354,7 @@
   "gemini:subagent-model-control",
   "gemini:trust-handling",
   "gemini:usage-and-cost",
+  "gemini:version-detection",
   "glm:agent-session-identity",
   "glm:budget-limits",
   "glm:conformance-levels-1-7",

@@ -1,4 +1,4 @@
-{"type":"init","timestamp":"2026-11-26T13:54:18.240Z","session_id":"4f6dd935-010f-4d21-b560-63059e9e95d0","model":"probe-model"}
-{"type":"message","timestamp":"2026-11-26T13:54:18.242Z","role":"user","content":"say ok\n"}
-{"type":"message","timestamp":"2026-11-26T13:54:18.293Z","role":"assistant","content":"ok","delta":true}
-{"type":"result","timestamp":"2026-11-26T13:54:18.349Z","status":"success","stats":{"total_tokens":13,"input_tokens":11,"output_tokens":2,"cached":0,"input":11,"duration_ms":110,"tool_calls":0,"models":{"probe-model":{"total_tokens":13,"input_tokens":11,"output_tokens":2,"cached":0,"input":11}}}}
+{"type":"init","timestamp":"2026-11-26T18:56:00.763Z","session_id":"77654826-9a2e-4a20-9420-31f0c0e00f5a","model":"probe-model"}
+{"type":"message","timestamp":"2026-11-26T18:56:00.766Z","role":"user","content":"say ok\n"}
+{"type":"message","timestamp":"2026-11-26T18:56:00.809Z","role":"assistant","content":"ok","delta":true}
+{"type":"result","timestamp":"2026-11-26T18:56:00.851Z","status":"success","stats":{"total_tokens":13,"input_tokens":11,"output_tokens":2,"cached":0,"input":11,"duration_ms":89,"tool_calls":0,"models":{"probe-model":{"total_tokens":13,"input_tokens":11,"output_tokens":2,"cached":0,"input":11}}}}

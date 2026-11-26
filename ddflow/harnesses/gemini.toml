@@ -75,7 +75,7 @@ autonomy = "yolo"
 exit_codes = { "0" = "the turn completed", "1" = "general error or API failure; also an unknown flag (observed)", "41" = "authentication: no usable auth method (observed)", "42" = "input error (docs)", "53" = "turn limit exceeded (docs)", "55" = "the folder is not trusted (observed)" }
 
 [autonomy]
-profiles = { yolo = "--approval-mode yolo", auto-edit = "--approval-mode auto_edit", default = "--approval-mode default", plan = "--approval-mode plan" }
+profiles = { yolo = "--approval-mode yolo" }
 
 [facts."headless.argv"]
 s = "verified"
@@ -158,18 +158,18 @@ note = "a lane needs the shell (git, ddflow) and the ddflow MCP tools, so the la
 
 [facts."autonomy.profiles"]
 s = "verified"
-src = "probe: gemini --help --approval-mode choices default, auto_edit, yolo, plan"
+src = "probe: gemini --help --approval-mode choices default, auto_edit, yolo, plan; yolo launched headless and offered the shell and the ddflow MCP tools (p18)"
 d = "2026-11-26"
 ver = "0.71.1"
 by = "container probe, aa-B"
-note = "--yolo is the deprecated spelling of --approval-mode yolo; in an untrusted folder the mode is overridden to default (observed). -s/--sandbox runs tools in a container (needs docker; not run)"
+note = "Only yolo is offered: a lane needs the shell (git, ddflow) and the ddflow MCP tools, and headless auto_edit hid both (p14; the run still exits 0, so it would be a silent loss); default and plan were never launched and non-interactive mode treats ask_user as deny (policy docs). --yolo is the deprecated spelling; in an untrusted folder the mode is overridden to default (observed). -s/--sandbox runs tools in a container (needs docker; not run). A narrower allow-list is XA-lane-home-extra-files"
 
 [facts."detect.process_names"]
-s = "verified"
-src = "probe: gemini --version -> 0.71.1 (npm @google/gemini-cli@0.71.1)"
+s = "unverified"
+src = "probe: the command is gemini (gemini --version -> 0.71.1, npm @google/gemini-cli@0.71.1)"
 d = "2026-11-26"
-ver = "0.71.1"
 by = "container probe, aa-B"
+note = "the COMMAND name is verified; the running process was not inspected: gemini is a Node.js script, so its comm is likely node (as kilo's is MainThread/node); probe: ps -o comm,args while a headless run is live"
 
 [facts."detect.client_names"]
 s = "verified"
@@ -193,7 +193,7 @@ probe = "2026-11-26 container probe of @google/gemini-cli 0.71.1 (probes/agents/
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
-"native.tool" = "invoke_agent"
+"native.tool" = "unknown"
 "native.blocking" = "unknown"
 "native.background" = "unknown"
 "native.steer" = "unknown"

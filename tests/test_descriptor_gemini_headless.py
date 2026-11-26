@@ -67,7 +67,7 @@ def test_gemini_headless_trusts_the_lane_folder_and_streams_json():
     assert hl.mcp_flag == ""
     # auto_edit hides run_shell_command and every MCP tool from a headless model (probed)
     assert GEMINI.autonomy.profiles[hl.autonomy] == "--approval-mode yolo"
-    assert GEMINI.autonomy.profiles["auto-edit"] == "--approval-mode auto_edit"
+    assert set(GEMINI.autonomy.profiles) == {"yolo"}  # auto_edit hides shell and MCP tools
     assert {"0", "1", "41", "55"} <= set(hl.exit_codes)
 
 
@@ -108,7 +108,7 @@ def test_spawn_facts_plan_gemini_with_the_brief_after_p():
     f = SF.load("gemini")
     assert f.where == "descriptor"
     assert f.argv[:1] == ("{binary}",) and "{brief}" in f.argv
-    assert f.permissions["yolo"] == ("--approval-mode", "yolo")
+    assert f.permissions == {"yolo": ("--approval-mode", "yolo")}
 
 
 def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
