@@ -29,7 +29,26 @@ def _table() -> dict:
 def test_lifecycle_results_keep_their_declared_fields_and_optional_release():
     """B175's opt-in release result must not erase the legacy compatibility pins."""
     legacy = {
-        "ddflow_complete": {"id", "sha", "author_model", "note"},
+        "ddflow_complete": {
+            "id",
+            "sha",
+            "author_model",
+            "author_family",
+            "model_source",
+            "independence",
+            "forced",
+            "coverage_gaps",
+            "note",
+            "woke",
+            "wake",
+            "bugs_closed",
+            "umbrellas_completed",
+            "umbrella_refused",
+            "refuted_passes",
+            "worktree_removed",
+            "kept_reason",
+            "chore",
+        },
         "ddflow_phase_complete": {"id", "evidence", "tasks", "done", "abandoned"},
     }
     table = _table()
