@@ -159,3 +159,38 @@ def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     assert problems == [] and "code.py" in paths
     assert (repo / "code.py").read_text() == "main\n"
     assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
+def test_a_path_another_agent_restaged_after_the_merge_is_left_for_a_person(tmp_path, monkeypatch):
+    """Same path, edited AND staged by someone after the merge wrote it: its staged copy is
+    not the branch's, so it is not the merge's to put back."""
+    repo = _repo(tmp_path)
+    real = _racing_git(repo, races=2)
+    seen = {"races": 0}
+
+    def git(where, *args, **kw):
+        r = real(where, *args, **kw)
+        if args[:1] == ("merge",) and r.err == RACE:
+            seen["races"] += 1
+            if seen["races"] == 2:
+                (repo / "code.py").write_text("another agent\n")
+                assert G.run(repo, "add", "code.py").ok
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok and "code.py" in r.err
+    assert (repo / "code.py").read_text() == "another agent\n"
+
+
+def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "mv", "code.py", "renamed.py")
+    _run(repo, "commit", "-qm", "main renames code.py")
+
+    assert "renamed.py" in (RB._own_paths(repo, "item") or [])
