@@ -8,8 +8,10 @@ claude says the turn's end AND its cost on ONE `result` line, while the lane cou
 `usage` events (budget stop, lane.ended) and a run without `settled` classifies `no_result`. A
 stream rule may therefore emit several events from one line (`emit = ["usage", "settled"]`).
 
-The fixtures are written by hand from the documented line shapes (tests/fixtures/streams/claude/
-meta.json says so, with the open --verbose fact); no real claude runs here, only the fake agent.
+probes/ holds a RECORDED, redacted run (2026-11-26, claude 2.1.330, operator-consented): -p with
+stream-json needs --verbose, and the success stream maps as the rules say. The top-level fixtures are
+hand-written for what one tiny run could not show (a tool call, an is_error result); meta.json says
+which file is which. No real claude runs in this suite, only the fake agent.
 """
 
 from __future__ import annotations
@@ -157,8 +159,11 @@ def test_the_rules_emit_only_canonical_events():
 
 def test_the_fixture_notes_separate_the_capture_from_the_hand_written_lines():
     meta = json.loads((FIX / "meta.json").read_text())
-    assert meta["files"]["probes/p02-reply-ok-verbose.jsonl"].startswith("RECORDED")
-    assert "hand-written" in meta["files"]["ok-tool-turn.jsonl"]
+    assert meta["_meta"]["recorded"] is True and meta["_meta"]["synthetic"] is False
+    rec = meta["_meta"]["recorded_files"]
+    assert rec == ["probes/p01-reply-ok-no-verbose.json", "probes/p02-reply-ok-verbose.jsonl"]
+    assert sorted(meta["_meta"]["synthetic_files"]) == ["error-result.jsonl", "ok-tool-turn.jsonl"]
+    assert all((FIX / f).is_file() for f in rec + meta["_meta"]["synthetic_files"])
     assert not any("--verbose" in f for f in meta["_meta"]["open_facts"])
 
 

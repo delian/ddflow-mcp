@@ -1,8 +1,8 @@
 {
   "_meta": {
-    "recorded": "partly: probes/ only",
-    "synthetic": "the top-level .jsonl files",
-    "redacted": "probes/p02: see source",
+    "recorded": true,
+    "synthetic": false,
+    "redacted": "probes/p02-reply-ok-verbose.jsonl: see source",
     "date": "2026-11-26",
     "version": "unversioned",
     "source": "probes/ is a RECORDED run (2026-11-26, claude 2.1.330, operator-consented: 'Allow one tiny capture run with my Claude login'; an empty scratch directory, -p 'reply ok', --tools '' --strict-mcp-config --permission-mode plan --no-session-persistence --setting-sources project), redacted: paths, socket, memory paths, the installed slash commands/agents/skills/plugins/capabilities lists, the thinking text and signature, rate-limit utilization and reset times, credential_expires_at; session ids kept. The other files are hand-written from the documented shapes for the paths one tiny run cannot show (a tool call, an is_error result).",
@@ -11,6 +11,14 @@
       "a tool call line and an is_error result were not probed (one tiny run with tools disabled cannot show them); the hand-written lines give their documented shape",
       "that claude prints one content block per assistant line: the capture shows it (a thinking line and a text line sharing one message id); the rules also read a tool_use in block 1",
       "rate_limit_event status values other than 'allowed' were not seen: the line is not mapped (no `limit` rule invented)"
+    ],
+    "recorded_files": [
+      "probes/p01-reply-ok-no-verbose.json",
+      "probes/p02-reply-ok-verbose.jsonl"
+    ],
+    "synthetic_files": [
+      "ok-tool-turn.jsonl",
+      "error-result.jsonl"
     ]
   },
   "files": {
