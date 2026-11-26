@@ -6,9 +6,9 @@ and written into the tree, and ``git merge --abort`` / ``git reset --merge`` can
 (``Entry '<another agent's file>' not uptodate``). The tree was left with the item's files
 staged and written in the PRIMARY checkout.
 
-This module puts back ONLY the merge's own paths: those the merged branch changed since its
-merge base with HEAD (`_own_paths`; git refuses a merge over staged changes on any of them,
-so before the merge each one's index equalled HEAD). Another agent's staged or dirty file
+This module puts back ONLY the merge's own paths: those its result tree (recomputed with
+`git merge-tree` from the head it started from, ORIG_HEAD) changes (`_own_paths`; git refuses
+a merge over staged changes, so before the merge each one's index equalled that head). Another agent's staged or dirty file
 outside that set is never read or touched. For each own path that is staged or unmerged:
 
 * it still holds exactly what the merge wrote (`git merge-tree` recomputes the merge result:
@@ -38,24 +38,12 @@ def _lost_race(err: str) -> bool:
     return any(words in (err or "") for words in _RACE)
 
 
-def _names(r) -> list[str] | None:
-    return [p for p in r.out.split("\0") if p] if r.ok else None
-
-
-def _own_paths(tree: Path, source: str, start: str = "HEAD") -> list[str] | None:
-    """Every path a merge of ``source`` can write: those ``source`` changed since its merge
-    base with HEAD, plus where HEAD renamed one of them (git applies the change at the new
-    name). None when git cannot say (nothing is then put back)."""
-    own = _names(_W.git(tree, "diff", "--name-only", "--no-renames", "-z", f"{start}...{source}"))
-    base = _W.git(tree, "merge-base", start, source)
-    moved = _W.git(tree, "diff", "--name-status", "-M", "-z", base.out, start) if base.ok else base
-    if own is None or not moved.ok:
-        return None
-    fields = moved.out.split("\0")
-    for at, field in enumerate(fields):
-        if field.startswith("R") and at + 2 < len(fields) and fields[at + 1] in own:
-            own.append(fields[at + 2])
-    return own
+def _own_paths(tree: Path, start: str, result: str) -> list[str] | None:
+    """Every path the merge wrote: where its result tree differs from the head it started
+    from -- the branch's changes, auto-combined files, file AND directory rename targets,
+    conflicts. Listed through `G.paths`, so any file name round-trips. None when git cannot
+    say (nothing is then put back)."""
+    return G.paths(tree, "diff", "--name-only", "--no-renames", start, result)
 
 
 def _blob(tree: Path, spec: str) -> str:
@@ -131,10 +119,10 @@ def _put_back(tree: Path, source: str) -> tuple[list[str], list[str]]:
     """``(the merge's paths put back, problems)`` after a merge of ``source`` git could not
     commit or abort."""
     start = _started_from(tree)
-    own = _own_paths(tree, source, start)
-    staged = _names(_W.git(tree, "diff", "--cached", "--name-only", "--no-renames", "-z"))
-    unmerged = G.unmerged(tree)
     result = _merge_result(tree, start, source)
+    own = _own_paths(tree, start, result) if result else None
+    staged = G.paths(tree, "diff", "--cached", "--name-only", "--no-renames")
+    unmerged = G.unmerged(tree)
     if own is None or staged is None or unmerged is None or result is None:
         return [], ["git could not list or recompute the merge's own paths; nothing put back"]
     touched = set(staged) | set(unmerged)

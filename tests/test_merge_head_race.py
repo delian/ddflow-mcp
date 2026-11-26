@@ -194,7 +194,9 @@ def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
     _run(repo, "mv", "code.py", "renamed.py")
     _run(repo, "commit", "-qm", "main renames code.py")
 
-    assert "renamed.py" in (RB._own_paths(repo, "item") or [])
+    result = RB._merge_result(repo, "HEAD", "item")
+    assert result
+    assert "renamed.py" in (RB._own_paths(repo, "HEAD", result) or [])
 
 
 def _merge_staged_then_put_back(repo: Path):
@@ -336,3 +338,31 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
     assert not r.ok and "put back" in r.err
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
+
+
+def test_a_directory_rename_target_is_known_as_the_merges(tmp_path):
+    """HEAD renamed old/ to new/ and the branch added old/added.py: git stages
+    new/added.py, which no file-rename pair names. It is the merge's, and is put back."""
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _run(repo, "init", "-q", "-b", "main")
+    _run(repo, "config", "user.email", "t@example.com")
+    _run(repo, "config", "user.name", "T")
+    (repo / "old").mkdir()
+    (repo / "old" / "a.py").write_text("a\n")
+    (repo / "old" / "b.py").write_text("b\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "init")
+    _run(repo, "checkout", "-q", "-b", "item")
+    (repo / "old" / "added.py").write_text("added\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "item adds old/added.py")
+    _run(repo, "checkout", "-q", "main")
+    _run(repo, "mv", "old", "new")
+    _run(repo, "commit", "-qm", "main renames old/ to new/")
+
+    paths, problems = _merge_staged_then_put_back(repo)
+
+    assert problems == [] and "new/added.py" in paths
+    assert not (repo / "new" / "added.py").exists()
+    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
