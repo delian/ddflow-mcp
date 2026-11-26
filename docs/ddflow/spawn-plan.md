@@ -117,6 +117,22 @@ knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own
 Prompt: "stop lane cheap-impl-2026... and tell me when it has ended" -> `ddflow spawn stop <lane>`, then
 poll `spawn status <lane>` until its state is `ended`.
 
+## Results back to the master (AA-spawn-result)
+
+`ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
+reads the lane every `spawn.wait_poll_s` until it is over, or until the timeout (capped by
+`spawn.wait_timeout_s`), and returns the same result with `timed_out` and the call that waits again
+(`poll`); it never blocks past the cap. The result: `state`, `over`, the end `class`, `exit_code` and
+`exit_meaning` from the lane's `lane.ended` record, `final_message` (the newest settled text, at most
+`spawn.result_chars` characters, cut and counted), `usage` (tokens, `cost_usd` and `cost_basis`:
+`stream` or `unavailable`, never 0), `worktree`, `branch`, `base`, `ahead` (commits on the branch
+past the base, -1 when unreadable) and the item's `gates` by outcome. The final message is the
+worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust="agent">`): an
+"approved" sentence inside it is a quote, never an approval. Its hazard scan is SE-hazard-scan's
+engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin action=spawn verb=wait
+lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
+did" -> `ddflow spawn wait L`.
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
