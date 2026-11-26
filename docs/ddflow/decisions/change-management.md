@@ -1,0 +1,15 @@
+# Change management as a derived change view with classes, risk, rollback and a report, ENFORCED from the start, freeze windows opt-in
+
+Decision document for the task `CHG-decide`. It restates the decision record below; the record in the event log is the source of truth (`ddflow decision show D-change-answers`).
+
+## D-change-answers: Change management as a derived change view with classes, risk, rollback and a report, ENFORCED from the start, freeze windows opt-in
+
+status **accepted** · decided by unrecorded · recorded by Monster3-ddflow-7267fe
+
+**Context.** R-change-mgmt measured: 346 approvals, 312 answered, ZERO denied; 16.5 percent of 1,565 completions forced (109 with no approval record, all before approval gating); config.set leaves no event (only git); no change classes, risk scores, freeze windows or rollback plans; 66 percent of bugs have no item link (median 18 min to detection for the linked ones). DORA: peer review plus automated pipeline beats external CAB.
+
+**Decision.** OPERATOR 2026-11-03, after R-change-mgmt: (1) NEW PHASE P-change-mgmt with prefix CHG- (CM- is taken by commit-message tasks). (2) A CHANGE RECORD is a DERIVED VIEW over existing records (item.completed, ask.*, gates, ci.result, bugs, decisions, ledger), no new tracker; optional item fields risk_class, rollback_plan, window, change_class. (3) ENFORCE FROM DAY ONE (operator choice, against the advisory-first recommendation): [change].mode = enforce | warn | off, default enforce, org-lockable. Coordinator safeguards so enforcement cannot cause false refusals that block work: every refusal names the exact next call and a waiver path with a recorded reason; the emergency class always passes with a mandatory after-the-fact review item; the checks that need unproven data (risk scoring) start as classification labels with an explanation list and gate only through the rules the operator turned on; a check that could not run is unavailable, never passed. (4) THREE CLASSES: standard (pre-approved by a named bounded rule, low risk, evidence present, notice sent: docs-only, upgrade-note regeneration, baseline-red accept, patch dependency bumps), normal (today's pipeline), emergency (expedite with a mandatory after-the-fact review item). (5) FREEZE WINDOWS and change calendar are OPT-IN, OFF by default; an override needs the operator's T2 approval; the emergency class passes with after-review. (6) Defaults applied for unasked points: rollback plan required for high risk only and the revert helper is manually triggered (never automatic); approval evidence is shown with every request and a sampled audit of auto-approved and standard changes runs on a cadence; the standing window keeps its 24 h cap; cross-project change management waits for CN-cr and TM-target and until then records intent as a link only.
+
+**Alternatives rejected.** Advisory first (recommended, not chosen); fold into P-graded-policies; no freeze windows at all
+
+Governs: `ddflow/services/change/**`, `ddflow/config_sections/change.py`, `ddflow/api/lifecycle/complete.py`
