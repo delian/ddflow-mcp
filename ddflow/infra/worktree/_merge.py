@@ -10,6 +10,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._mergecore import GIT_REFUSED, _merge_retrying_stash
+from ._mergeroll import _lost_race, _put_back
 from ._state import UNREADABLE, ahead, dirty, unreadable
 
 
@@ -176,6 +177,12 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     if refusal is not None:
         return refusal
     r = _merge_retrying_stash(tree, args, cfg)
+    if not r.ok and was_merging is False and _lost_race(r.err or r.out):
+        # Another commit moved HEAD under the merge commit (an agent's event log on shared
+        # main): put back what this merge staged and try once more (Bb7272fbc5d).
+        _, problems = _put_back(tree)
+        if not problems:
+            r = _merge_retrying_stash(tree, args, cfg)
     if not r.ok and was_merging is True:
         r = G.GitResult(r.code, r.out, r.err, attempted=False)  # someone else's merge is open
     # Not `not was_merging`: None ("could not tell" before) still gets the re-probe and
@@ -274,12 +281,20 @@ def _abandon_merge(tree: Path, source: str, r: G.GitResult) -> G.GitResult:
     else:
         head = f"merging {source} was refused before its commit:\n{why}"
         fix = "Fix what refused it, then run merge again."
-    state = (
-        f"The merge was aborted; {tree} is as it was."
-        if aborted.ok
-        else f"Aborting it ALSO failed ({aborted.err}): {tree} is left mid-merge. "
-        f"Run `git -C {tree} merge --abort` by hand."
-    )
+    if aborted.ok:
+        state = f"The merge was aborted; {tree} is as it was."
+    else:  # git could not abort (another agent's dirty file): put back only our own paths
+        paths, problems = _put_back(tree)
+        state = (
+            f"Aborting it failed ({aborted.err}), so the {len(paths)} path(s) this merge "
+            f"staged were put back one by one; {tree} is as it was, another agent's "
+            f"uncommitted changes kept."
+            if not problems
+            else f"Aborting it failed ({aborted.err}) and putting back its paths failed too "
+            f"({'; '.join(problems[:_NAMED])}): {tree} is left mid-merge. Restore each path "
+            f"from HEAD (`git restore --staged --worktree --source=HEAD -- <path>` in {tree}) "
+            f"and drop MERGE_HEAD with `git -C {tree} merge --quit`."
+        )
     return G.GitResult(GIT_REFUSED, r.out, f"{head}\n\n{state} {fix}")
 
 

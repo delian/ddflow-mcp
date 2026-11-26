@@ -1,0 +1,98 @@
+"""Bb7272fbc5d: a merge that loses the HEAD race, and whose abort fails, leaves nothing staged.
+
+Seen on shared main 2026-11-26: while `ddflow merge` ran, another agent committed its event
+log, so git's merge commit failed (``cannot lock ref 'HEAD': is at X but expected Y``); the
+abort then failed too (``Entry '.ddflow/events/aa-C.jsonl' not uptodate``), and the item's
+files were left staged AND written into the primary checkout. The merge must put back ONLY
+its own paths (never another agent's dirty file), clear its MERGE_HEAD, and retry the race
+once.
+
+The git port is faked around the real runner (`W.git`, the documented patch point): the
+merge stages the branch for real and then fails as git did; the abort and reset fail as they
+did; a concurrent agent leaves an unrelated tracked file dirty.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ddflow.config import Config
+from ddflow.infra import git as G
+from ddflow.infra import worktree as W
+from ddflow.infra.worktree import _merge as M
+
+RACE = "fatal: update_ref failed for ref 'HEAD': cannot lock ref 'HEAD': is at a but expected b"
+
+
+def _run(repo: Path, *args: str) -> str:
+    r = G.run(repo, *args)
+    assert r.ok, r.err
+    return r.out
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _run(repo, "init", "-q", "-b", "main")
+    _run(repo, "config", "user.email", "t@example.com")
+    _run(repo, "config", "user.name", "T")
+    (repo / "shard.jsonl").write_text("1\n")
+    (repo / "code.py").write_text("base\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "init")
+    _run(repo, "checkout", "-q", "-b", "item")
+    (repo / "code.py").write_text("item\n")
+    (repo / "new.py").write_text("added by the item\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "item work")
+    _run(repo, "checkout", "-q", "main")
+    return repo
+
+
+def _racing_git(repo: Path, races: int):
+    """W.git with the first ``races`` merges losing the HEAD race after staging, and the
+    abort/reset failing while another agent's shard is dirty."""
+    real = W.git
+    left = {"races": races}
+
+    def git(where, *args, **kw):
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            if left["races"] > 0:
+                left["races"] -= 1
+                staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+                assert staged.ok, staged.err
+                (repo / "shard.jsonl").write_text("1\n2 another agent\n")  # concurrent append
+                return G.GitResult(128, "", RACE)
+        if args[:2] in (("merge", "--abort"), ("reset", "--merge")):
+            return G.GitResult(128, "", "error: Entry 'shard.jsonl' not uptodate. Cannot merge.")
+        return real(where, *args, **kw)
+
+    return git
+
+
+def test_a_lost_race_with_a_failed_abort_leaves_only_the_other_agents_change(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    head = _run(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(W, "git", _racing_git(repo, races=2))
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok
+    assert _run(repo, "rev-parse", "HEAD") == head
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "MERGE_HEAD left"
+    assert _run(repo, "diff", "--cached", "--name-only") == "", "the item's files stay staged"
+    assert (repo / "code.py").read_text() == "base\n", "the item's file was left written"
+    assert not (repo / "new.py").exists(), "the item's added file was left behind"
+    assert (repo / "shard.jsonl").read_text() == "1\n2 another agent\n", "another agent's line"
+    assert "put back" in r.err and "is left mid-merge" not in r.err
+
+
+def test_one_lost_race_is_retried_and_lands(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(W, "git", _racing_git(repo, races=1))
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert r.ok, r.err
+    assert _run(repo, "show", "HEAD:code.py") == "item"
+    assert (repo / "shard.jsonl").read_text() == "1\n2 another agent\n"
