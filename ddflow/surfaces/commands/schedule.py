@@ -14,6 +14,7 @@ import argparse
 import sys
 from typing import Any
 
+from ...api.schedule import WHEN_FORM
 from ...core import clock
 from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
@@ -50,10 +51,19 @@ def add_schedule_parser(sub) -> None:
     du.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
     pv = verbs.add_parser(
         "preview",
-        help="the next fire times of a time spec in its zone and UTC, with the grammar's warnings; writes nothing",
+        help="the next fire times of a time spec in its zone and UTC, with the grammar's warnings, "
+        "or (form `when`) a condition as it is understood; writes nothing",
     )
-    pv.add_argument("form", choices=SS.FORMS, help="at | in | every | cron | calendar")
-    pv.add_argument("text", help='the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"')
+    pv.add_argument(
+        "form",
+        choices=(*SS.FORMS, WHEN_FORM),
+        help="at | in | every | cron | calendar, or when (a condition over facts)",
+    )
+    pv.add_argument(
+        "text",
+        help='the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"; '
+        'for when, e.g. "facts.main_red == false and facts.open_bugs >= 3"',
+    )
     pv.add_argument("--tz", default="", help="IANA zone (default: the machine's)")
     pv.add_argument("--count", type=int, default=5, help="how many fire times (1-50)")
     sh = verbs.add_parser("show", help="one job: definition, source, needs, conflicts, runs")
@@ -256,6 +266,10 @@ def _show(d: dict[str, Any]) -> str:
             lines.append(f"  {label:<9} {', '.join(d[key])}")
     if d.get("concurrency_group"):
         lines.append(f"  group     {d['concurrency_group']}")
+    if d.get("condition"):
+        lines.append(f"  when      {d['condition']}")
+    if d.get("condition_problem"):
+        lines.append(f"  when does not compile: {d['condition_problem']} (it never fires)")
     if d.get("prompt"):
         lines.append(f"  prompt    {d['prompt']}")
     if d.get("budget"):
@@ -316,8 +330,25 @@ def _due_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _when_lines(w: dict[str, Any], lead: str = "") -> list[str]:
+    """A condition as it was understood: its canonical text, the facts it reads, its size."""
+    if not w:
+        return []
+    lines = [f"{lead}when: {w.get('canonical', '')}"]
+    if w.get("facts"):
+        lines.append(
+            f"{lead}  reads {', '.join(w['facts'])} ({w.get('nodes', 0)} terms, depth {w.get('depth', 0)})"
+        )
+    if w.get("problem"):
+        lines.append(f"{lead}  problem: {w['problem']}")
+    return lines
+
+
 def _preview_lines(data: dict[str, Any]) -> list[str]:
-    lines = [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
+    """The fire times and warnings of a time spec, and the condition echo when the reply has one:
+    every part the reply carries is printed, none hides another."""
+    lines = _when_lines(data.get("when") or {})
+    lines += [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
     lines += [f"warning: {w}" for w in data.get("warnings", [])]
     return lines or ["no fire time ahead"]
 
@@ -350,6 +381,7 @@ def _write_lines(verb: str, out) -> list[str]:
     if d.get("note"):
         lines.append(d["note"])
     lines += [f"  next: {r['local'] or '-':<28} {r['utc']}" for r in d.get("next_fires", [])]
+    lines += _when_lines(d.get("when") or {}, "  ")
     lines += [f"warning: {w}" for w in d.get("warnings", [])]
     lines += [f"not beside {c['id']}: {'; '.join(c['why'])}" for c in d.get("conflicts", [])]
     lines += [f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in d.get("rows", [])]
@@ -357,6 +389,10 @@ def _write_lines(verb: str, out) -> list[str]:
 
 
 def _json_field(verb: str, a) -> str:
+    if verb == "preview" and getattr(a, "form", "") == WHEN_FORM:
+        return (
+            ""  # a condition echo is the whole reply, as MCP returns it (there are no fire times)
+        )
     if verb == "due":
         return "jobs" if a.due_all else "due"
     if verb == "trigger":

@@ -39,6 +39,8 @@ from typing import Any
 
 from . import clock
 
+#: The key of a condition stored as text inside a job's `when` table: `when = { expr = "..." }`.
+EXPR_KEY = "expr"
 MAX_SOURCE = 512
 MAX_DEPTH = 16
 MAX_NODES = 128

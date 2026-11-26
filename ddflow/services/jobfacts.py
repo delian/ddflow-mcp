@@ -35,7 +35,7 @@ from ..adapters import git as GIT
 from ..adapters.registry import Registry
 from ..config import Config
 from ..core.model import Schedule, State
-from .schedule_tick import NONFATAL
+from ..core.schedule_fire import NONFATAL
 
 INT, FLOAT, BOOL = "int", "float", "bool"
 TYPES = (INT, FLOAT, BOOL)
