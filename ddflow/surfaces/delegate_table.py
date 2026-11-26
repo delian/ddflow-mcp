@@ -13,56 +13,21 @@ from __future__ import annotations
 import re
 import sys
 
-from ..api.harness import agent_table
-from ..services.lanes import prepare as PR
-from ..services.spawn import facts as F
+from ..api.delegate import LANE, MANUAL, PROCESS, avoid, native_call, rows, worker_route
 from ..views.readme_region import Region
 
 REGION = "README/delegate"
-LANE = "supervised lane (`spawn --run`)"
-PROCESS = "headless argv (plan route `process`)"
-MANUAL = "printed brief (plan route `manual`)"
-
-
-def worker_route(harness: str) -> str:
-    """How ddflow starts ``harness`` as a worker, at best."""
-    if PR.why_not(harness) == "":
-        return LANE
-    facts = F.load(harness)
-    return PROCESS if facts is not None and facts.argv else MANUAL
-
-
-def native_call(harness: str) -> tuple[str, bool]:
-    """(the harness's own subagent tool or "", whether its descriptor says that call blocks)."""
-    facts = F.load(harness)
-    if facts is None or facts.native is None:
-        return "", False
-    blocking = facts.spawn.get("native.blocking") if facts.spawn is not None else None
-    return facts.native.tool, blocking == "yes"
-
-
-def avoid(route: str, tool: str, blocks: bool) -> str:
-    """The one thing to avoid when delegating with this agent, "" when nothing stands out."""
-    if blocks:
-        return f"long work in its own blocking `{tool}` call: as master, delegate it through `ddflow spawn`"
-    if route == PROCESS:
-        return "an unsupervised run has no budget stop: record its result with the plan's `record` call"
-    if route == MANUAL:
-        return "expecting ddflow to start it: hand the brief to a person"
-    return ""
-
-
-def rows() -> list[tuple[str, str, str, str, str]]:
-    """(title, id, as a worker, its own subagent call, avoid) per descriptor, in rank order."""
-    out = []
-    for title, hid, *_rest in agent_table():
-        route = worker_route(hid)
-        tool, blocks = native_call(hid)
-        call = (
-            f"`{tool}`" + (" (blocks the master)" if blocks else "") if tool else "none on record"
-        )
-        out.append((title, hid, route, call, avoid(route, tool, blocks)))
-    return out
+__all__ = [
+    "LANE",
+    "MANUAL",
+    "PROCESS",
+    "REGION",
+    "avoid",
+    "native_call",
+    "render",
+    "rows",
+    "worker_route",
+]
 
 
 def render(_readme: str = "") -> str:
