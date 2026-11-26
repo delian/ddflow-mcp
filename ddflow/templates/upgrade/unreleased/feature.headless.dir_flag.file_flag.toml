@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "headless.dir_flag.file_flag"
+why = "A harness descriptor's [headless] names the flag that carries the lane worktree (dir_flag) and the flag that hands over the task file (file_flag, always last); lane_driver renders both for any descriptor-driven agent and the kilo/opencode lane reads them instead of the --dir/--file constants it kept in code. XA-headless-dir-file-fields."
+effect = "Nothing to change with the shipped descriptors. A project override .ddflow/harnesses.d/kilo.toml or opencode.toml written earlier replaces the whole descriptor and lacks the two keys: a kilo/opencode lane is then refused (unavailable, naming the key) until file_flag = \"--file\" (and dir_flag = \"--dir\") is added to it."
+impact = "breaking"

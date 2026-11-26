@@ -132,8 +132,8 @@ def test_a_person_at_a_local_shell_with_the_binary_gets_a_launch_spec():
     )
     assert plan.mode == "spawn" and plan.local is True
     assert plan.launch["argv"][0] == "/usr/bin/kilo"
-    assert plan.run == {"available": False, "reason": plan.run["reason"]}
-    assert "XA-spawn-run" in plan.run["reason"]
+    assert plan.run["available"] is False
+    assert "not shipped" not in plan.run["reason"]
 
 
 def test_a_remote_server_only_instructs_even_for_a_person():

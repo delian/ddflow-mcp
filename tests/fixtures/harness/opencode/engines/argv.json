@@ -14,6 +14,8 @@
     "run",
     "--model",
     "m1",
+    "--dir",
+    "/w",
     "--auto",
     "--format",
     "json"
