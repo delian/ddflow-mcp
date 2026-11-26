@@ -1683,17 +1683,18 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
   
   options:
-    -h, --help         show this help message and exit
-    --item ITEM        restrict to one item
-    --kind KIND        comma-separated event kinds or families: 'gate', 'lease.acquired',
-                       'decision,bug'
-    --since SINCE      ISO timestamp lower bound
+    -h, --help            show this help message and exit
+    --item ITEM           restrict to one item
+    --kind KIND           comma-separated event kinds or families: 'gate', 'lease.acquired',
+                          'decision,bug'
+    --since SINCE         ISO timestamp lower bound
     --limit LIMIT
-    --agent LOG_AGENT  only this agent's shard
-    --tail TAIL        the last N events, oldest first
+    --by-agent, --agent LOG_AGENT
+                          only this agent's shard
+    --tail TAIL           the last N events, oldest first
   
   '''
 # ---
