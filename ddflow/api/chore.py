@@ -25,7 +25,7 @@ from ..services.approvals import hints
 from ._base import _load
 from ._dedupe import Answer
 from .gates import record as gate_record
-from .items import task_add
+from .items import TaskDraft, task_add
 from .lifecycle import claim, complete
 from .lifecycle import merge as merge_item
 
@@ -209,12 +209,14 @@ def chore_commit(
     item = f"chore-{CO.slug(message)}-{content_digest(f'{message}{time.time()}')[:4]}"
     out = task_add(
         repo,
-        item,
-        title=title,
-        globs=",".join(todo),
-        body=f"{message}\n\nChore (D-chore-class): {', '.join(todo)}",
-        tags="chore",
-        answer=Answer("new"),
+        TaskDraft(
+            item,
+            title=title,
+            globs=",".join(todo),
+            body=f"{message}\n\nChore (D-chore-class): {', '.join(todo)}",
+            tags="chore",
+            answer=Answer("new"),
+        ),
         agent=agent,
     )
     if not out.ok:
