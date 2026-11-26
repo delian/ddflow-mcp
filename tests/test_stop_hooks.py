@@ -135,6 +135,31 @@ def test_of_two_sessions_of_one_agent_the_last_to_end_pauses(held):
     assert [e["subject"] for e in _paused(held)] == [ITEM]
 
 
+def test_a_sibling_end_that_lands_during_this_end_is_seen(held, monkeypatch):
+    """The interleaving the post-append re-read exists for: the sibling's `session.ended` lands
+    after this hook folded the log but before it decides. A decision on the first fold would
+    see the sibling open and leave the work to a lapsing lease; the re-read sees it ended."""
+    import importlib
+
+    H = importlib.import_module("ddflow.api.setup.hooks")
+    from ddflow.infra.log import EventLog
+
+    assert _hook(held, "prompt", "claude", "s-sib")[0] == 0
+    real = H.S.close_ended
+
+    def close_and_sibling_ends(log, cfg, sid, events, st, reason):
+        out = real(log, cfg, sid, events, st, reason)
+        EventLog(held, AGENT).append(
+            "session.ended", H.S.harness_sid("s-sib"), {"summary": "ended", "how": "ended"}
+        )
+        return out
+
+    monkeypatch.setattr(H.S, "close_ended", close_and_sibling_ends)
+    stdin = json.dumps({"session_id": "s-me", "reason": "exit", "cwd": str(held)})
+    H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    assert [e["subject"] for e in _paused(held)] == [ITEM]
+
+
 def test_the_harness_reason_reaches_the_log_only_as_its_fixed_word(held):
     """The reason is free text from the harness: the pause note keeps only the fixed word."""
     assert _hook(held, "session_end", "claude", "s-1", reason="free text 4242 from outside")[0] == 0
