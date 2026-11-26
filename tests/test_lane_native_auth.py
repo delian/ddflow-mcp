@@ -329,3 +329,51 @@ def test_doctor_lists_every_pass_through_and_its_consent(person):
 
 def test_doctor_says_nothing_when_no_harness_login_is_set():
     assert AU.doctor_notes({}, Rec().state()) == []
+
+
+# --- the surfaces: `ddflow lanes approve auth:<harness>` (CLI) / ddflow_lanes view=approve (MCP) ---
+
+
+def test_lanes_approve_auth_is_a_persons_act(repo):
+    from conftest import run_cli  # noqa: PLC0415
+
+    run_cli(repo, "init")
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
+    code, out, err = run_cli(repo, "lanes", "approve", "auth:claude")
+    assert code == 3 and "person's act" in err, (out, err)
+    code, out, err = run_cli(repo, "lanes", "approve", "revoke-auth:claude")
+    assert code == 3 and "person's act" in err, (out, err)
+
+
+def test_a_person_consents_and_revokes_through_the_lanes_view(repo, person):
+    from conftest import run_cli  # noqa: PLC0415
+
+    from ddflow.api import lane_views  # noqa: PLC0415
+    from ddflow.api._base import _load  # noqa: PLC0415
+
+    run_cli(repo, "init")
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
+    log, cfg, st = _load(repo, "")
+    got = lane_views.lane_template_approve(repo, "auth:claude", cfg, log, st)
+    assert got.ok and "consented" in got.data["text"]
+    _, _, st = _load(repo, "")
+    assert AU.consent(st, "claude", AU.files_for(cfg.lanes.auth, "claude")).ok
+    got = lane_views.lane_template_approve(repo, "revoke-auth:claude", cfg, log, st)
+    assert got.ok and "revoked" in got.data["text"]
+    _, _, st = _load(repo, "")
+    assert not AU.consent(st, "claude", AU.files_for(cfg.lanes.auth, "claude")).ok
+
+
+def test_doctor_names_the_pass_through(repo):
+    from conftest import run_cli  # noqa: PLC0415
+
+    run_cli(repo, "init")
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
+    code, out, err = run_cli(repo, "doctor")
+    assert "lane login pass-through claude: NOT consented" in out + err

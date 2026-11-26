@@ -344,6 +344,43 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     }
 
 
+def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result:
+    """``(endpoint, key, login files)``: the template's route (none for a harness login that
+    names no route; a harness login may still name one, for its model and URL) and the consented
+    login files (``None`` for a route template), or why the lane cannot start."""
+    login = _login_files(r)
+    if isinstance(login, Result):
+        return login
+    if login is not None and not r.route:
+        return None, None, login
+    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
+    if isinstance(ep, Result):
+        return ep
+    key = E.resolve_key(ep) if ep.api_key_env else None
+    if ep.api_key_env and not key:
+        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    return ep, key, login
+
+
+def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -> str | Result:
+    """The launch note of the read-only login copies placed in ``home`` ("" for none)."""
+    if login is None:
+        return ""
+    try:
+        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
+    except AuthError as e:
+        return unavailable(f"login pass-through for {r.harness}: {e}")
+    return AU.note(r.harness, placed)
+
+
+def _route_values(ep: Any, key: Any, r: PrepareRequest) -> dict[str, Any]:
+    """The served model and the key's ``env``/``secret_env``; a harness login with no route
+    serves the template's model (or the agent's own default) and hands over no key."""
+    if ep is None:
+        return {"model": r.model or getattr(r.template, "model", ""), "env": {}, "secret_env": {}}
+    return {"model": ep.model, "env": E.launch_env(ep, key), "secret_env": E.secret_env(ep, key)}
+
+
 def _real_home() -> Path:
     """The operator's home, which a login pass-through only READS (never the lane's)."""
     return Path(ENV.DEFAULT.get("HOME") or Path.home())
@@ -394,28 +431,15 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(got_rules, Result):
         return got_rules
     rules, rules_note = got_rules
-    login = _login_files(r)
-    if isinstance(login, Result):
-        return login
-    ep, key = None, None
-    if login is None or r.route:  # a harness login may still name a route (its model, its URL)
-        ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
-        if isinstance(ep, Result):
-            return ep
-        key = E.resolve_key(ep) if ep.api_key_env else None
-        if ep.api_key_env and not key:
-            return unavailable(
-                key.reason or f"no API key: set ${ep.api_key_env} in the environment"
-            )
+    got_auth = _auth(r)
+    if isinstance(got_auth, Result):
+        return got_auth
+    ep, key, login = got_auth
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    login_note = ""
-    if login is not None:
-        try:
-            placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
-        except AuthError as e:
-            return unavailable(f"login pass-through for {r.harness}: {e}")
-        login_note = AU.note(r.harness, placed)
+    login_note = _place_login(r, home, login)
+    if isinstance(login_note, Result):
+        return login_note
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
     if not isinstance(hooks, LH.Prepared):
         return hooks
@@ -442,14 +466,12 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         hl,
         autonomy=h.autonomy,
         stream_rules=rules,
-        model=ep.model if ep is not None else (r.model or getattr(t, "model", "")),
         effort=getattr(t, "effort", ""),
         **_route_args(h, ep, t),
+        **_route_values(ep, key, r),
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        env=E.launch_env(ep, key) if ep is not None else {},
-        secret_env=E.secret_env(ep, key) if ep is not None else {},
         fixed_env={**hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
@@ -460,11 +482,8 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return spec
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
-    notes = (
-        f"headless.argv fact: {fact}",
-        rules_note,
-        hooks.note,
-        *([login_note] if login_note else []),
+    notes = tuple(
+        n for n in (f"headless.argv fact: {fact}", rules_note, hooks.note, login_note) if n
     )
     return Prep(b, spec, hooks, None, home, notes)
 
