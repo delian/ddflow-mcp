@@ -221,16 +221,21 @@ def withheld_action_items(
     recovery_blocks: dict[str, str] | None = None,
 ) -> set[str]:
     """Items autonomous starts must withhold, decided before action rows are capped."""
-    return {
-        a.item
-        for a in acts
-        if a.verb in {"recover", "resume", "fill"}
-        and (
+    withheld: set[str] = set()
+    for a in acts:
+        if a.verb == "question":
+            withheld.add(a.item)
+            continue
+        if a.verb not in {"recover", "resume", "fill"}:
+            continue
+        exhausted = cfg.dispatch.resume_per_lane_h <= 0 or (remaining or {}).get(a.item, 1) <= 0
+        if (
             cfg.dispatch.actions_max <= 0
-            or (a.verb in {"recover", "resume"} and (remaining or {}).get(a.item, 1) <= 0)
-            or bool((recovery_blocks or {}).get(a.item))
-        )
-    }
+            or (a.verb in {"recover", "resume"} and exhausted)
+            or (recovery_blocks or {}).get(a.item)
+        ):
+            withheld.add(a.item)
+    return withheld
 
 
 def _recover_call(act: Act, controller: str, recovery_block: str):
@@ -405,6 +410,7 @@ def monitor(
     in_cycle: set[str] | None = None,
     cycles=None,
     scope: set[str] | None = None,
+    ready_ids: set[str] | None = None,
 ) -> list[Act]:
     """The native coordinator's next actions (`Act`), most valuable first.
 
@@ -428,7 +434,8 @@ def monitor(
     P-daemon): this is a
     pure derivation of the action list, with no daemon and no timer of its own, so any
     trigger (a cron line, `/implement`, a session start) drives the same loop
-    (decision D-sched-no-daemon-r2)."""
+    (decision D-sched-no-daemon-r2). Dispatch may pass its admitted ``ready_ids`` so
+    waiter reservations and flow-state admission cannot disagree with monitor fills."""
     now = _CLOCK.wall() if now is None else now
     agent = agent or cfg.agent.id
     live = state.active_leases(now, cfg.lease.grace_s) if live is None else live
@@ -480,7 +487,8 @@ def monitor(
     def outside_scope(item: Item) -> Blocked | None:
         return (
             Blocked(item.id, "scope", "outside this dispatch item/phase")
-            if scope is not None and item.id not in scope
+            if (scope is not None and item.id not in scope)
+            or (ready_ids is not None and item.id not in ready_ids)
             else None
         )
 

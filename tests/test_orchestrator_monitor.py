@@ -37,6 +37,7 @@ from ddflow.core.schedule import plan
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as LEASES
 from ddflow.services.ask import engine as ASK
+from ddflow.services.dispatch import nudge as N
 from ddflow.services.dispatch.plan import Start as LaunchStart
 from ddflow.services.dispatch.plan import fill as launch_fill
 from ddflow.services.orchestrator import (
@@ -544,6 +545,73 @@ def test_b92_zero_global_budget_withholds_start_even_when_its_fill_row_is_omitte
     assert out.data["actions"][0]["state"] == "operator_unavailable"
     assert all(row["item"] != "OTHER" for row in out.data["actions"])
     assert out.data["starts"] == []
+
+
+def test_b92_pending_question_withholds_its_raw_start_but_stays_exact(repo, monkeypatch):
+    """Roborev 5352: an approval question must not come with an autonomous same-item start."""
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo)
+    real_fill = launch_fill
+
+    def legacy_start(*args, **kwargs):
+        starts, world = real_fill(*args, **kwargs)
+        return [*list(starts), LaunchStart("PAUSED", "controller")], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", legacy_start)
+    out = dispatch(repo, agent="controller", item="PAUSED", briefs=False)
+
+    row = out.data["actions"][0]
+    assert row["verb"] == "question" and row["state"] == "waiting_operator"
+    assert row["approval"]["id"] and row["approval"]["digest"]
+    assert out.data["starts"] == []
+    text, _ = N.decide(out.data, {}, CLOCK.wall())
+    assert "question PAUSED" in text and "start: PAUSED" not in text
+
+
+def test_b92_zero_resume_cap_withholds_start_without_prior_acquisition(repo, monkeypatch):
+    """Roborev 5352: zero is the configured cap itself, not an empty-history default."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "config", "--set", "dispatch.resume_per_lane_h", "0")[0] == 0
+    assert run_cli(repo, "config", "--set", "dispatch.actions_max", "2")[0] == 0
+    real_fill = launch_fill
+
+    def legacy_start(*args, **kwargs):
+        starts, world = real_fill(*args, **kwargs)
+        return [*list(starts), LaunchStart("PAUSED", "controller")], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", legacy_start)
+    out = dispatch(repo, agent="controller", item="PAUSED", briefs=False)
+
+    row = out.data["actions"][0]
+    assert row["verb"] == "resume" and row["attempt_budget"] == 0
+    assert row["state"] == "operator_unavailable"
+    assert out.data["starts"] == []
+
+
+def test_b92_waiter_reserved_item_is_not_an_actionable_fill(repo):
+    """Roborev 5352: dispatch monitor and launch use the same reserved-ready admission set."""
+    from ddflow.services import waits as WT
+
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "lease.waiter_reservation_s", "600")[0] == 0
+    assert run_cli(repo, "task", "add", "W", "--title", "reserved", "--priority", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "Z", "--title", "independent", "--priority", "9")[0] == 0
+    WT.register(
+        repo,
+        WT.Waiter(
+            agent="waiter",
+            item="W",
+            waiting_on=["HOT"],
+            since=time.time() - 60,
+            until=time.time() + 600,
+        ),
+    )
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    by_item = {row["item"]: row for row in out.data["actions"]}
+    assert by_item["Z"]["verb"] == "fill" and by_item["Z"]["state"] == "actionable"
+    assert "W" not in by_item
 
 
 def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):

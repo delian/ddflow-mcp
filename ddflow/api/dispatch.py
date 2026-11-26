@@ -186,7 +186,9 @@ def dispatch(
         scope = _scope_ids(st, item, phase_only) if item in {p.id for p in st.phases()} else {item}
     else:
         scope = _scope_ids(st, phase, phase_only)
-    monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live, scope=scope)
+    monitored = ORCH.monitor(
+        cfg, st, agent=me, now=now, live=live, scope=scope, ready_ids={i.id for i in p.ready}
+    )
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
     actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo, recovery_blocks)
