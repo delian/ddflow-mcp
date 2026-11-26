@@ -262,13 +262,13 @@ def _daemon_facts(
     except (ValueError, TypeError, KeyError) as exc:
         return {
             "command_available": None,
-            "liveness": "stale_not_live",
+            "liveness": "unknown",
             "availability": "unavailable",
             "launch_authorized": False,
             "actor_confidence": "unavailable",
             "enablement_intent": None,
             "configured_policy": configured_policy,
-            "reasons": ["typed v1 projection unavailable for project-defined schema"],
+            "reasons": ["typed v1 projection unavailable: schema mismatch or unsupported value"],
             "capabilities": {},
             "projection_error": str(exc),
         }

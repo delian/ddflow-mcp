@@ -152,8 +152,11 @@ def migrate_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
 
     Version 1 adds only additive fields, so an unversioned record needs no
     field rewriting. Unknown older values and future versions fail explicitly
-    rather than being silently accepted or downgraded.
+    rather than being silently accepted or downgraded. A non-mapping raw value
+    is a known input error, not an incidental ``AttributeError``.
     """
+    if not isinstance(fields, Mapping):
+        raise TypeError("daemon fields must be a mapping")
     version = fields.get("schema_version", SCHEMA_VERSION)
     if isinstance(version, bool) or not isinstance(version, int) or version != SCHEMA_VERSION:
         raise ValueError(f"schema_version must be {SCHEMA_VERSION}; got {version!r}")
@@ -372,12 +375,12 @@ class DaemonRecord:
 class DaemonFacts:
     """Derived, non-authoritative truth about a stored daemon declaration."""
 
-    command_available: bool
+    command_available: bool | None
     liveness: str
     availability: str
     launch_authorized: bool
     actor_confidence: str
-    enablement_intent: bool
+    enablement_intent: bool | None
     configured_policy: Mapping[str, bool | int | None]
     reasons: tuple[str, ...]
     capabilities: Mapping[str, str]

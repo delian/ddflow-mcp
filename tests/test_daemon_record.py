@@ -298,6 +298,8 @@ default = ""
         assert shown.data["fields"] == fields
         facts = shown.data["daemon_facts"]
         assert facts["availability"] == "unavailable"
+        assert facts["liveness"] == "unknown"
+        assert facts["capabilities"] == {}
         assert "site_note" in facts["projection_error"]
 
         code, out, err = run_cli(repo, "record", "daemon", "show", "extended")
@@ -339,6 +341,12 @@ def test_record_show_projection_uses_one_returned_record(repo, monkeypatch):
     assert shown.exit == O.OK, shown.reason
     assert shown.data["fields"]["owner"] == "operator-a"
     assert shown.data["daemon_facts"]["liveness"] == "stale_not_live"
+
+
+@pytest.mark.parametrize("raw", [None, [], "scope", 42])
+def test_typed_projection_rejects_non_mapping_json(raw):
+    with pytest.raises(TypeError, match="daemon fields must be a mapping"):
+        D.DaemonRecord.from_fields("invalid", raw)
 
 
 def test_missing_command_and_unknown_native_capability_are_unavailable():
