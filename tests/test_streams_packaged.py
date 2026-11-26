@@ -137,7 +137,7 @@ def test_a_project_file_overrides_the_packaged_one(tmp_path):
 
 
 def test_a_harness_with_no_packaged_file_and_no_project_file_still_has_none(tmp_path):
-    rules, note = _rules(tmp_path, "claude")
+    rules, note = _rules(tmp_path, "codex")  # claude ships its own since AA-claude-stream-rules
     assert rules == () and "none" in note
 
 
