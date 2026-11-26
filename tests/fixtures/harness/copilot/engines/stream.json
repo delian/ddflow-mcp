@@ -2,7 +2,7 @@
   "_meta": {
     "recorded": true,
     "synthetic": false,
-    "source": "recorded: stdout of @github/copilot 1.0.116 `copilot --model probe-model --allow-all-tools --output-format json` with the prompt on stdin in the 2026-11-26 container probe (probes/agents/copilot/out/p11-home-stdin.stdout); the model endpoint was a canned BYOK stub, so the agent's events are real and the answer is canned. The tool and error event names are from the docs' shape, not observed (the canned turn called no tool). The rules are the fixture's own until a copilot stream-rules file ships (lane C)",
+    "source": "recorded: stdout of @github/copilot 1.0.116 `copilot --model probe-model --allow-all-tools --output-format json` with the prompt on stdin in the 2026-11-26 container probe (probes/agents/copilot/out/p11-home-stdin.stdout); the model endpoint was a canned BYOK stub, so the agent's events are real and the answer is canned.  Only events the recording holds have rules (session.start, result): the canned turn called no tool, so no tool or error event shape is claimed. The rules are the fixture's own until a copilot stream-rules file ships (lane C)",
     "version": "1.0.116"
   },
   "rules": [
@@ -14,26 +14,6 @@
       "emit": "started",
       "fields": {
         "session": "data.sessionId"
-      }
-    },
-    {
-      "when": {
-        "path": "type",
-        "equals": "tool.execution_start"
-      },
-      "emit": "tool",
-      "fields": {
-        "name": "data.toolName"
-      }
-    },
-    {
-      "when": {
-        "path": "type",
-        "equals": "session.error"
-      },
-      "emit": "error",
-      "fields": {
-        "message": "data.message"
       }
     },
     {
