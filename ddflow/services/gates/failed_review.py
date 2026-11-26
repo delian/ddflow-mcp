@@ -153,7 +153,9 @@ def _held_confirmed(it, rows, known: Container[str] | None, is_triageable) -> di
         if o in ("skipped", None) or not it.triage.get(g):
             continue
         left = _confirmed_left(it, g, known, is_triageable)
-        if left and not isinstance(left, str):
+        if isinstance(left, str):  # complete refuses on these too: never silence
+            out[g] = f"complete holds findings that cannot be read back ({left})"
+        elif left:
             out[g] = (
                 f"complete holds {len(left)} confirmed finding(s) no later delta round cleared: "
                 + ", ".join(repr(t) for t in left)

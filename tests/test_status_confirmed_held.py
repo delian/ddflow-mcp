@@ -69,3 +69,20 @@ def test_a_delta_round_that_raises_it_again_is_not_called_absent(repo, tmp_path)
     line = next(ln for ln in out.splitlines() if "] critic" in ln)
     assert "1 delta round" in line, line
     assert "no later delta round cleared" in line, line
+
+
+def test_unreadable_findings_get_a_note_not_silence(repo, tmp_path, monkeypatch):
+    """roborev 5239: findings that cannot be read back block complete, so status says so."""
+    from ddflow.core import blobref as B
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+    from ddflow.services.gates import failed_review as FR
+
+    _setup(repo, tmp_path)
+    _confirmed_then_a_clean_full_round(repo)
+    it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
+    monkeypatch.setattr(
+        FR.LB, "full", lambda ev: {"chunk_findings": B.Unavailable("abc", "is missing")}
+    )
+    notes = FR._held_confirmed(it, [("critic", "failed")], set(), lambda f: True)
+    assert "cannot be read back" in notes.get("critic", ""), notes
