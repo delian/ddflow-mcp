@@ -1,0 +1,178 @@
+"""Regression coverage for DX-recovery-safe-pass's stale-measurement fences.
+
+Every repository used here is pytest's disposable fixture. No recovery pass touches the
+live checkout, pauses a real worker, or deletes an adopted worktree.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import lifecycle as LC
+from ddflow.api import reporting as REPORTING
+from ddflow.core import recovery_plan as RP
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import leases as L
+from ddflow.services import mergequeue as MQ
+from ddflow.services import recovery as SR
+
+
+def _action(rows: list[dict], effect: str) -> RP.Action:
+    row = next(r for r in rows if r.get("evidence", {}).get("effect") == effect)
+    return RP.Action(**row)
+
+
+def _lease(action: RP.Action) -> None:
+    assert action.evidence["effect"] == "expire"
+
+
+def _expired_plan(repo: Path, monkeypatch: pytest.MonkeyPatch, agent: str = "old-owner"):
+    run_cli(repo, "init")
+    cfg = repo / ".ddflow" / "config.toml"
+    text = re.sub(r"(?m)^(ttl_s|grace_s) = .*\n", "", cfg.read_text())
+    cfg.write_text(text.replace("[lease]\n", "[lease]\nttl_s = 10\ngrace_s = 0\n", 1))
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
+    claimed = LC.claim(repo, "T1", agent=agent)
+    assert claimed.exit == 0, claimed.reason
+    later = time.time() + 100.0
+    monkeypatch.setattr(L.time, "time", lambda: later)
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert planned.exit == 0, planned.reason
+    action = _action(planned.data["found"], "expire")
+    _lease(action)
+    return log, action, claimed
+
+
+@pytest.mark.parametrize("change", ["renewed", "another-owner"])
+def test_stale_expiry_never_expires_the_current_claim(repo, monkeypatch, change):
+    """The scan's expiry candidate must not survive renewal or a different claimant."""
+    log, action, claimed = _expired_plan(repo, monkeypatch)
+    if change == "renewed":
+        assert L.renew(log, "T1", holder="old-owner")
+        holder = "old-owner"
+    else:
+        # Exercise the lease service directly in the sandbox, without opening an operator
+        # approval request merely to construct the competing current owner fixture.
+        from ddflow.config import Config
+
+        item = fold(log.read_all()).items["T1"]
+        current = item.lease
+        acquired = L._acquire_locked(
+            log,
+            Config.load(repo),
+            "T1",
+            holder="new-owner",
+            worktree=current.worktree,
+            branch=current.branch,
+            force=True,
+        )
+        assert acquired.holder == "new-owner"
+        holder = "new-owner"
+
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert "changed" in rows[0]["note"] or "live" in rows[0]["note"]
+    current = fold(log.read_all()).items["T1"].lease
+    assert current is not None
+    assert current.holder == holder
+    assert not current.expired_at
+    assert Path(claimed.data["worktree"]).exists()
+
+
+def test_repeated_apply_records_one_expiry_and_one_attempt(repo, monkeypatch):
+    """Two independent passes over unchanged state cannot double-count the recovery."""
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+
+    first = SR.apply(repo, log, "recovery-test", [action])
+    second = SR.apply(repo, log, "recovery-test", [action])
+
+    assert first[0]["applied"] is True, first
+    assert second[0]["applied"] is False, second
+    expiries = [e for e in log.read_all() if e.kind == "lease.expired" and e.subject == "T1"]
+    assert len(expiries) == 1
+    assert SR.attempt_counts(log)["T1"] == 1
+
+
+def _stale_backlog_plan(repo: Path):
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "setup"], check=True)
+    claimed = LC.claim(repo, "T1", agent="crashed")
+    assert claimed.exit == 0, claimed.reason
+    wt = Path(claimed.data["worktree"])
+    released = LC.release(repo, "T1", note="test orphan")
+    assert released.exit == 0, released.reason
+    log.append("task.added", "T2", {"parent": "P1", "title": "advance", "globs": ["x/*"]})
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "events-only"], check=True)
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert planned.exit == 0, planned.reason
+    return log, wt, _action(planned.data["found"], "abandon_stale_backlog")
+
+
+@pytest.mark.parametrize("change", ["dirty", "head"])
+def test_stale_backlog_is_not_abandoned_after_the_tree_changes(repo, change):
+    """New uncommitted files or commits belong to current work, not the old measurement."""
+    log, wt, action = _stale_backlog_plan(repo)
+    if change == "dirty":
+        (wt / "new-work.txt").write_text("created after the recovery scan\n")
+    else:
+        (wt / "new-work.txt").write_text("committed after the recovery scan\n")
+        subprocess.run(["git", "-C", str(wt), "add", "new-work.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-qm", "new work"], check=True)
+
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert "changed" in rows[0]["note"]
+    item = fold(log.read_all()).items["T1"]
+    assert not item.terminal
+    assert (wt / "new-work.txt").exists()
+
+
+def test_apply_requeues_only_the_named_orphan_entry(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    for item in ("T1", "T2"):
+        log.append("task.added", item, {"parent": "P1", "title": item, "globs": [f"{item}/*"]})
+        entry, added = MQ.add(repo, item, agent="integrator", keep_history=10)
+        assert added
+        assert MQ.take(repo, entry) is not None
+    planned = REPORTING.recover(repo, item="T1", all=True, plan=True, agent="recovery-test")
+    action = _action(planned.data["found"], "requeue")
+
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is True, rows
+    assert MQ.get(repo, "T1").state == MQ.QUEUED
+    assert MQ.get(repo, "T2").state == MQ.RUNNING
+
+
+def test_propose_and_operator_actions_have_no_effect(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    before = [e.id for e in log.read_all()]
+    actions = [
+        RP.Action("T1", RP.PROPOSE, "claim", "proposal"),
+        RP.Action("T2", RP.OPERATOR, "decide", "decision"),
+    ]
+
+    rows = SR.apply(repo, log, "recovery-test", actions)
+
+    assert [r["applied"] for r in rows] == [False, False]
+    assert all("shown only" in r["note"] for r in rows)
+    assert [e.id for e in log.read_all()] == before

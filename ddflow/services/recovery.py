@@ -132,24 +132,161 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                 rows += [{"item": x.item, "applied": False, "note": note} for x in actions[i:]]
                 break
             try:
-                rows.append(_one_safe(repo, log, agent, a, L, MQ))
+                rows.append(_one_safe(repo, log, agent, a, L, MQ, cfg))
             except Exception as e:  # one bad step must not sink the pass
                 rows.append({"item": a.item, "applied": False, "note": f"failed: {e!r}"})
     return rows
 
 
-def _one_safe(repo, log, agent, a, L, MQ) -> dict:
+def fence_actions(repo: Path, st, actions, recoveries) -> None:
+    """Bind lease/tree effects to the exact measurements that authorised them.
+
+    ``recoveries`` and ``st`` are the same snapshot the plan was triaged from. The fence is
+    data, not a capability: ``apply`` proves every field again under the log's append lock.
+    """
+    rows = {r.item: r for r in recoveries}
+    for action in actions:
+        if action.evidence.get("effect") not in ("expire", "abandon_stale_backlog"):
+            continue
+        rec = rows.get(action.item)
+        if rec is None:
+            continue
+        it = st.items.get(rec.item)
+        lease = it.lease if it is not None else None
+        action.evidence["fence"] = {
+            "lease_event": lease.event if lease is not None else "",
+            "holder": lease.holder if lease is not None else "",
+            "renewed_at": lease.renewed_at if lease is not None else 0.0,
+            "worktree": rec.worktree,
+            "adopted": rec.adopted,
+            "dirty_files": rec.dirty_files,
+            "unmerged_commits": rec.unmerged_commits,
+            "behind": rec.behind,
+            "code_behind": rec.code_behind,
+            "head": _tree_head(repo, rec.worktree, rec.branch),
+        }
+
+
+def _tree_head(repo: Path, worktree: str, branch: str) -> str:
+    """The measured tree's HEAD, or its branch tip when the tree is already gone."""
+    wt = W.load_path(repo, worktree) if worktree else None
+    if wt is not None and wt.exists():
+        return W.head_sha(wt)
+    if not branch:
+        return ""
+    answer = W.git(repo, "rev-parse", "--verify", branch)
+    return answer.out.strip() if answer.ok else ""
+
+
+def _config(repo: Path, cfg):
+    if cfg is not None:
+        return cfg
+    return importlib.import_module("ddflow.config").Config.load(repo)
+
+
+def _lease_fence_problem(log, lease, expected, cfg) -> str:
+    """Compare the current claim with the exact claim the recovery scan measured."""
+    if expected["lease_event"]:
+        if lease is None:
+            return "claim changed since the recovery scan: its owner was released"
+        identity = (
+            lease.event == expected["lease_event"]
+            and lease.holder == expected["holder"]
+            and lease.renewed_at == expected["renewed_at"]
+        )
+        if not identity:
+            return "claim changed since the recovery scan: the exact lease event differs"
+        if lease.live(L.time.time(), cfg.lease.grace_s):
+            return "claim is live after renewal or takeover; the stale expiry was not applied"
+    elif lease is not None:
+        return "claim changed since the recovery scan: another owner took the item"
+    if lease is not None and L.foreign(lease, log.clone_id(create=False)):
+        return "claim changed or is foreign: its tree cannot be measured safely here"
+    return ""
+
+
+def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
+    """Compare a fresh single-tree measurement with the one that authorised the effect."""
+    if rec.adopted or expected["adopted"]:
+        return "adopted trees are never changed by an automatic recovery pass"
+    if rec.salvageable is None:
+        return "tree is unmeasurable since the recovery scan; nothing was expired or abandoned"
+    for field in ("worktree", "dirty_files", "unmerged_commits"):
+        if getattr(rec, field) != expected[field]:
+            return f"tree changed since the recovery scan: {field} differs"
+    if _tree_head(repo, rec.worktree, rec.branch) != expected["head"]:
+        return "tree changed since the recovery scan: HEAD differs"
+    if a.evidence.get("effect") == "abandon_stale_backlog":
+        for field in ("behind", "code_behind"):
+            if getattr(rec, field) != expected[field]:
+                return f"tree changed since the recovery scan: {field} differs"
+    elif rec.dirty_files != 0:
+        return "tree changed since the recovery scan: new uncommitted content is present"
+    return ""
+
+
+def _fence_problem(repo: Path, log, a, cfg) -> str:
+    """Why the original lease/tree measurement no longer authorises this effect.
+
+    The caller holds ``log.transaction()`` for this check and its effect. A missing fence,
+    an unknown owner, a live/renewed/different lease, an adopted/foreign tree, or an
+    unmeasurable/changed tree all fail closed. ``None`` is never read as clean.
+    """
+    expected = a.evidence.get("fence")
+    required = {
+        "lease_event",
+        "holder",
+        "renewed_at",
+        "worktree",
+        "adopted",
+        "dirty_files",
+        "unmerged_commits",
+        "behind",
+        "code_behind",
+        "head",
+    }
+    if not isinstance(expected, dict) or not required <= expected.keys():
+        return "stale action has no complete claim/tree fence; rescan instead of expiring"
+    st = L._fold(log)
+    it = st.items.get(a.item)
+    if it is None:
+        return "item changed since the recovery scan: it no longer exists"
+    lease = it.lease
+    if changed := _lease_fence_problem(log, lease, expected, cfg):
+        return changed
+    kind = "expired_lease" if lease is not None else "orphan_worktree"
+    rec = L.Recovery(
+        it.id,
+        lease.holder if lease is not None else "(none)",
+        kind,
+        lease.worktree if lease is not None else it.worktree,
+        branch=(lease.branch if lease is not None else it.branch) or it.branch,
+        adopted=it.adopted,
+    )
+    L._measure(rec, repo, cfg)
+    return _tree_fence_problem(repo, rec, a, expected)
+
+
+def _expire(repo: Path, log, a, cfg) -> dict:
+    """Expire only the exact expired lease and unchanged tree named by the plan."""
+    with log.transaction():
+        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+            return {"item": a.item, "applied": False, "note": changed}
+        recorded = L.expire(log, a.item, reason="recovery-plan sweep: clean tree")
+    return {
+        "item": a.item,
+        "applied": bool(recorded),
+        "note": a.reason if recorded else "an expiry is already recorded",
+    }
+
+
+def _one_safe(repo, log, agent, a, L, MQ, cfg=None) -> dict:
     """One action under the flock, its own precondition re-checked immediately before it
     acts. PROPOSE/OPERATOR come back shown-only; an unexpected step reports, never sinks."""
     if a.cls != "safe_auto":
         return {"item": a.item, "applied": False, "note": f"{a.cls} is shown only"}
     if a.evidence.get("effect") == "expire":
-        recorded = L.expire(log, a.item, reason="recovery-plan sweep: clean tree")
-        return {
-            "item": a.item,
-            "applied": bool(recorded),
-            "note": a.reason if recorded else "an expiry is already recorded",
-        }
+        return _expire(repo, log, a, cfg)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
         swept = GA.sweep_dead_runs(repo, agent, a.item)
@@ -169,7 +306,7 @@ def _one_safe(repo, log, agent, a, L, MQ) -> dict:
     if a.evidence.get("effect") == "repair_base_ref":
         return _repair_base_ref(repo, a)
     if a.evidence.get("effect") == "abandon_stale_backlog":
-        return _abandon_stale_backlog(repo, agent, a)
+        return _abandon_stale_backlog(repo, log, agent, a, cfg)
     return {
         "item": a.item,
         "applied": False,
@@ -231,12 +368,8 @@ def _salvage_dirty_diff(repo: Path, item: str, wt) -> Path | None:
     return patch
 
 
-def _abandon_stale_backlog(repo: Path, agent: str, a) -> dict:
-    """Export the dirty diff, then abandon the stale-backlog item (DX-orphan-auto-abandon).
-
-    The diff is written FIRST: `abandon` disposes the tree right after the record, and the
-    patch is the proof the uncommitted work was preserved (the disposal guard then keeps a
-    truly-dirty tree, so nothing is lost either way)."""
+def _abandon_now(repo: Path, agent: str, a) -> dict:
+    """Export the dirty diff, then run the existing guarded abandon operation."""
     item = a.item
     wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
     patch = _salvage_dirty_diff(repo, item, wt)
@@ -248,6 +381,27 @@ def _abandon_stale_backlog(repo: Path, agent: str, a) -> dict:
     if patch is not None:
         note += f"; dirty diff exported to {patch}"
     return {"item": item, "applied": True, "note": note}
+
+
+def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
+    """Revalidate the stale measurement, then abandon that same stale-backlog state.
+
+    The append lock spans measurement, salvage and settlement. The second measurement after
+    salvage closes the check/export gap without extending DX-recovery-rescue-ref's scope.
+    """
+    if "fence" not in a.evidence and a.item not in L._fold(log).items:
+        # Preserve the legacy isolated-helper contract for a fake item with no owner/tree
+        # record. Real logged work never takes this path: every production plan is fenced.
+        return _abandon_now(repo, agent, a)
+    with log.transaction():
+        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+            return {"item": a.item, "applied": False, "note": changed}
+        wt_text = a.evidence.get("worktree", "")
+        wt = W.load_path(repo, wt_text) if wt_text else None
+        _salvage_dirty_diff(repo, a.item, wt)
+        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+            return {"item": a.item, "applied": False, "note": changed}
+        return _abandon_now(repo, agent, a)
 
 
 def _requeue(repo, agent, a, MQ) -> dict:
