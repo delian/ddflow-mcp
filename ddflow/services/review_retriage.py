@@ -9,8 +9,9 @@ read the gate's counts and rounds; the hint never settles anything itself.
 
 The re-statement settles the gate only while every file changed since that round is one a
 CONFIRMED finding cites (its fix; `triaging_settle._movement_is_confirmed_fix`) (bug B0a88bf1afd):
-a change anywhere else -- a test, another module, a refuted finding's file -- is content no
-reviewer saw, and the triage refuses. The hint says so, and names the routes that settle the gate
+files `[review].triage_ignore_globs` and `doc_globs` exempt (tests, reviewed docs) do not count,
+and any other change -- another module, a refuted finding's file -- is content no reviewer saw,
+so the triage refuses. The hint says so, and names the routes that settle the gate
 then: an operator-approved round, filing each confirmed finding (the triage probe names the bug or
 task), or the operator's skip.
 """
@@ -36,8 +37,9 @@ def settled_by_retriage(
         f"({used} of {cap} rounds), so a further round would add nothing: re-state one verdict "
         f"(`ddflow review triage {item} --gate {gate} --finding 1 --refuted|--confirmed "
         '--probe "..."`) and the gate settles from the verdicts on record, as long as every '
-        "file changed since that round is one a confirmed finding cites (its fix) and a confirmed "
-        "verdict means the finding is fixed. A change anywhere else (a test, another file, a "
+        "file changed since that round is one a confirmed finding cites (its fix) or one "
+        "[review].triage_ignore_globs or doc_globs exempts (tests, reviewed docs), and a "
+        "confirmed verdict means the finding is fixed. Any other changed file (another module, a "
         "refuted finding's file) is unreviewed, and a verdict cannot pass the gate; then: the "
         "operator approves one round "
         f'that re-checks it (`ddflow review {item} --gate {gate} --delta --force --reason "..." '
