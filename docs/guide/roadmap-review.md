@@ -55,13 +55,18 @@ proposals.
 
 `run` (and `plan`) also recheck every open bug tagged `baseline-red`, the ones a ci or unit_tests gate
 files when its failing tests fail on the base too. The failing test ids are read back from the bug's
-summary, and each bug's ids are run together in one scratch checkout of the base tip with the project's
-unit_tests command. When every id passes on that commit, the run files an `obsolete_baseline_red`
-PROPOSAL on the bug's fix task, naming the bug, the tests and the commit. It never closes the bug or
-abandons the task: the operator does that by hand after reading the evidence, then REJECTS the
-proposal (it carries no change, so `apply` refuses it: "do it by hand, then reject it"). A test the base no longer has, a command that does not run pytest, a missing unit_tests
-gate or a run with no verdict is reported in the run's notes, never read as a pass. At most
-`[roadmap].max_proposals` bugs are rechecked per run; the rest are named in the notes.
+summary, and each id is run ALONE, in one scratch checkout of the base tip made for the run, with the
+project's unit_tests command. When every id of a bug passes on that commit, the run files an
+`obsolete_baseline_red` PROPOSAL on the bug's fix task, naming the bug, the tests and the commit (bugs
+that share a fix task are named in one proposal). It never closes the bug or abandons the task: the
+operator does that by hand after reading the evidence, then REJECTS the proposal (it carries no change,
+so `apply` refuses it: "do it by hand, then reject it").
+
+A passing run that skipped, deselected or errored the test, a file that collects no test, a test the
+base no longer has, a command that does not run pytest, a missing unit_tests gate or a run with no
+verdict is reported in the run's notes, never read as a pass. A bug whose proposal is still open is not
+rechecked again; at most `[roadmap].max_proposals` bugs are rechecked per run and the rest are named in
+the notes.
 
 ## Proposals and the approval route
 
