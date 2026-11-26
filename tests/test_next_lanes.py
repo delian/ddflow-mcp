@@ -370,7 +370,12 @@ def test_two_modes_at_once_are_refused(repo):
 
 @pytest.mark.parametrize(
     "argv",
-    [("--per-lane", "3"), ("--lanes", "2", "--state", "ready"), ("--related", "A", "--lane", "x")],
+    [
+        ("--per-lane", "3"),
+        ("--lanes", "2", "--state", "ready"),
+        ("--related", "A", "--lane", "x"),
+        ("--lanes", "2", "--blocked"),
+    ],
 )
 def test_a_flag_the_plan_cannot_honour_is_refused_not_dropped(repo, argv):
     _queue(repo)
@@ -417,3 +422,17 @@ def test_the_mcp_next_tool_takes_the_lanes_args(repo):
         )["result"]["tools"]
     }["ddflow_next"]["inputSchema"]["properties"]
     assert {"related", "independent_of", "lanes", "per_lane"} <= set(props)
+
+
+def test_an_empty_list_from_an_mcp_caller_is_not_a_plan_request():
+    from ddflow.surfaces.declared.lifecycle.next_lanes_text import asked
+
+    assert not asked({"independent_of": [], "related": "", "lanes": None})
+    assert asked({"lanes": 0}) and asked({"independent_of": ["A"]})
+
+
+def test_size_labels_that_differ_only_in_case_are_refused():
+    from ddflow.config_sections.next import _weights_problem
+
+    assert "repeats" in _weights_problem({"S": 1, "s": 4})
+    assert _weights_problem({"S": 1, "XL": 5}) == ""

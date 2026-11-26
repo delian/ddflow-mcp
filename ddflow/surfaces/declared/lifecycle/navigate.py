@@ -230,7 +230,7 @@ def _next(repo, a, agent):
 
 def _plan_next(repo, a, agent, kind, phase, phase_only, tags):
     """`next --related / --independent-of / --lanes` (NX-next-lanes): read only, bounded."""
-    if clash := [f"--{k.replace('_', '-')}" for k in ("state", "lane") if a.get(k)]:
+    if clash := [f"--{k.replace('_', '-')}" for k in ("state", "lane", "blocked") if a.get(k)]:
         return O.failed("next", f"{' and '.join(clash)} cannot combine with a lane plan view")
     ind = a.get("independent_of") or ""
     targets = [t.strip() for t in (ind.split(",") if isinstance(ind, str) else ind) if t.strip()]

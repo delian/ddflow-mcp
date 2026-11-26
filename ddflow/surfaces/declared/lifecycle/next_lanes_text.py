@@ -14,7 +14,15 @@ LANE_ARGS = ("related", "independent_of", "lanes", "per_lane")
 
 def asked(a: Any) -> bool:
     """Does this `next` call ask for a planning view?"""
-    return any(a.get(k) not in (None, "", ()) for k in LANE_ARGS)
+    return any(_given(a.get(k)) for k in LANE_ARGS)
+
+
+def _given(v: Any) -> bool:
+    """Was the argument supplied: not absent, not blank, not an empty list (an MCP caller's
+    "none"); ``0`` counts, so `--lanes 0` reaches the refusal."""
+    if v is None or v == "":
+        return False
+    return not (isinstance(v, (list, tuple)) and not v)
 
 
 def text(out: Any) -> str:

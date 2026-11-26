@@ -19,9 +19,13 @@ def _weights_problem(v: Any) -> str:
     """Why ``v`` is not a table of size label -> whole weight of one or more ("" when it is)."""
     if not isinstance(v, dict):
         return "a table of size label -> weight, e.g. { S = 1, M = 2, L = 3 }"
+    seen: set[str] = set()
     for k, w in v.items():
         if not isinstance(k, str) or not k.strip():
             return f"size label {k!r} must be a non-empty string"
+        if k.strip().upper() in seen:
+            return f"size label {k!r} repeats another (labels match case-insensitively)"
+        seen.add(k.strip().upper())
         if isinstance(w, bool) or not isinstance(w, int) or w < 1:
             return f"weight of {k!r} must be a whole number of one or more, not {w!r}"
     return ""
