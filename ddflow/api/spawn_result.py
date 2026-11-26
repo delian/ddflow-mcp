@@ -76,7 +76,7 @@ def _readable(path: Path) -> bool:
             row = json.loads(line)
         except ValueError:
             return False
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not isinstance(row.get("fields", {}), dict):
             return False
     return True
 

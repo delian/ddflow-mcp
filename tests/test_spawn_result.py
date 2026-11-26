@@ -206,3 +206,15 @@ def test_api_a_malformed_events_row_makes_the_message_unavailable(repo):
         fh.write('{"seq": 3, "event": "settled", "fields": {"text": "torn\n')
     res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
     assert res["final_message_why"].startswith("unavailable")
+
+
+def test_a_settled_row_with_non_mapping_fields_never_crashes(repo):
+    from ddflow.api import spawn as api
+
+    assert RS.final_message([{"event": "settled", "fields": "corrupt"}])[0] == ""
+    _register(repo, text=None)
+    REG.append_event(repo, LANE, {"seq": 3, "event": "settled", "fields": ["x"]}, max_bytes=10**6)
+    out = api.spawn(repo, verb="status", lane=LANE, result=True)
+    assert out.exit == 0 and out.data["lane"]["result"]["final_message_why"].startswith(
+        "unavailable"
+    )

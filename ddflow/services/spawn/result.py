@@ -50,7 +50,8 @@ def final_message(events: Iterable[Mapping[str, Any]]) -> tuple[str, str]:
         if row.get("event") != "settled":
             continue
         last_settled = True
-        text = (row.get("fields") or {}).get("text")
+        fields = row.get("fields")
+        text = fields.get("text") if isinstance(fields, Mapping) else None
         if isinstance(text, str) and text.strip():
             return text, ""
     if last_settled:
@@ -79,6 +80,32 @@ def _gates(gates: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+def _message(
+    events: Iterable[Mapping[str, Any]], dropped: int, events_readable: bool
+) -> tuple[str, str, str]:
+    """(the final text, why there is none, why it may be stale): an incomplete read or dropped
+    events make a missing message UNAVAILABLE and a kept one possibly stale."""
+    text, why = final_message(events)
+    if not events_readable:
+        why = (
+            "unavailable: the lane's events file could not be read whole (unreadable, over the "
+            "read limit, or a malformed row)"
+        )
+        return (text, "", why) if text else ("", why, "")
+    if text and dropped:
+        return (
+            text,
+            "",
+            f"possibly stale: {dropped} event(s) were not kept, a newer settled one may be lost",
+        )
+    if not text and dropped:
+        why = (
+            f"unavailable: {dropped} event(s) were not kept (spawn.event_log_bytes filled), "
+            "so the worker's settled event may be among them"
+        )
+    return text, why, ""
+
+
 def build(
     lane: Mapping[str, Any],
     events: Iterable[Mapping[str, Any]],
@@ -95,21 +122,7 @@ def build(
     the events file could be read. Either makes a missing final message UNAVAILABLE, never
     "the worker gave none"."""
     end = dict(ended or {})
-    text, why = final_message(events)
-    stale = ""
-    if not events_readable:
-        why = (
-            "unavailable: the lane's events file could not be read whole (unreadable, over the "
-            "read limit, or a malformed row)"
-        )
-        text, stale = (text, why) if text else ("", "")
-    elif text and dropped:
-        stale = f"possibly stale: {dropped} event(s) were not kept, a newer settled one may be lost"
-    elif not text and dropped:
-        why = (
-            f"unavailable: {dropped} event(s) were not kept (spawn.event_log_bytes filled), "
-            "so the worker's settled event may be among them"
-        )
+    text, why, stale = _message(events, dropped, events_readable)
     kept, cut = _bounded(text, result_chars)
     name = str(lane.get("id") or lane.get("lane") or "")
     fenced = (
