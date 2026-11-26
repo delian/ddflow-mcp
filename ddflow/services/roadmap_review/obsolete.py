@@ -92,6 +92,12 @@ def _proposal(
     return finding, notes
 
 
+def bug_of(finding: C.Finding) -> str:
+    """The bug a finding of this detector proposes closing: its detail starts with the id
+    (`_proposal` writes it so; a merged finding names its first bug)."""
+    return finding.detail.split(" ", 1)[0]
+
+
 def _outcomes(
     bug_id: str, tests: list[str], recheck: Callable[[str, str], Recheck]
 ) -> list[tuple[str, Recheck]]:

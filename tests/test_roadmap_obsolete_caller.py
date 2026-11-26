@@ -383,3 +383,32 @@ def test_a_bug_with_an_open_proposal_is_not_rechecked_and_the_cap_moves_on(repo)
 
     assert asked == ["B-cap1"]
     assert any("already have an open proposal" in n for n in report.notes)
+
+
+def test_a_shared_fix_task_is_not_proposed_while_a_sibling_bug_still_fails(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import obsolete as OBS
+
+    rows = [
+        {
+            "id": b,
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [test],
+            "target": "fix-shared",
+        }
+        for b, test in (("B-green", GREEN_ID), ("B-red", RED_ID))
+    ]
+
+    def fake_runner(_repo, _cfg, _wanted, **_kw):
+        import contextlib
+
+        return contextlib.nullcontext(
+            lambda _b, t: OBS.Recheck("passed" if t == GREEN_ID else "failed", commit="sha")
+        )
+
+    report = RO._judged(repo, Config.load(repo), rows, fake_runner)
+
+    assert report.findings == []
+    assert any("fix-shared" in n and "B-red" in n for n in report.notes)

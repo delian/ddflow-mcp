@@ -119,11 +119,32 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
         rows = rows[:cap]
     if not rows:
         return OBS.Report(notes=notes)
-    wanted = {r["id"]: list(r["regression_tests"]) for r in rows}
-    with (make_runner or runner)(repo, cfg, wanted) as recheck:
-        report = OBS.baseline_red(rows, recheck)
-    report.findings = _merge_shared(report.findings)
+    report = _judged(repo, cfg, rows, make_runner or runner)
     report.notes[:0] = notes
+    return report
+
+
+def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner) -> OBS.Report:
+    """The detector over ``rows``, with one proposal per fix task -- and none for a fix task
+    another of its bugs still needs (that bug still fails, or could not be judged)."""
+    wanted = {r["id"]: list(r["regression_tests"]) for r in rows}
+    with make_runner(repo, cfg, wanted) as recheck:
+        report = OBS.baseline_red(rows, recheck)
+    proposed = {OBS.bug_of(f) for f in report.findings}
+    held: dict[str, list[str]] = {}
+    for r in rows:
+        if r["id"] not in proposed:
+            held.setdefault(r["target"], []).append(r["id"])
+    kept = []
+    for f in report.findings:
+        if f.ids[0] in held:
+            report.notes.append(
+                f"{f.ids[0]}: not proposed: its other bug(s) {', '.join(held[f.ids[0]])} "
+                "did not pass on the base"
+            )
+            continue
+        kept.append(f)
+    report.findings = _merge_shared(kept)
     return report
 
 
