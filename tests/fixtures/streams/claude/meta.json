@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "recorded": true,
-    "synthetic": false,
+    "recorded": false,
+    "synthetic": true,
     "redacted": "probes/p02-reply-ok-verbose.jsonl: see source",
     "date": "2026-11-26",
     "version": "unversioned",
@@ -20,7 +20,8 @@
     "synthetic_files": [
       "ok-tool-turn.jsonl",
       "error-result.jsonl"
-    ]
+    ],
+    "provenance": "per file: recorded_files are captures, synthetic_files are hand-written; the booleans describe the set as a whole (not every file is a capture)"
   },
   "files": {
     "probes/p01-reply-ok-no-verbose.json": "RECORDED: without --verbose, exit 1, no stdout, stderr names --verbose",

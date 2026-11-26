@@ -159,7 +159,8 @@ def test_the_rules_emit_only_canonical_events():
 
 def test_the_fixture_notes_separate_the_capture_from_the_hand_written_lines():
     meta = json.loads((FIX / "meta.json").read_text())
-    assert meta["_meta"]["recorded"] is True and meta["_meta"]["synthetic"] is False
+    # the set as a whole is not all captures: the per-file lists decide
+    assert meta["_meta"]["recorded"] is False and meta["_meta"]["synthetic"] is True
     rec = meta["_meta"]["recorded_files"]
     assert rec == [
         "probes/p01-reply-ok-no-verbose.json",
