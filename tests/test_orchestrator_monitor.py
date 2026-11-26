@@ -146,7 +146,7 @@ def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
     assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
 
 
-def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo):
+def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkeypatch):
     """Roborev 5324: an unusable adoption must not starve independent work every pass."""
     _init_repo(repo)
     assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
@@ -159,10 +159,19 @@ def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo):
     tree = Path(json.loads(out)["worktree"])
     (tree / "dirty.py").write_text("unsaved = True\n")
     time.sleep(1.5)
+    views = []
+    real_scan = LEASES.scan
+
+    def bounded_scan(*args, **kwargs):
+        views.append(kwargs.get("view"))
+        return real_scan(*args, **kwargs)
+
+    monkeypatch.setattr("ddflow.api.dispatch.L.scan", bounded_scan)
 
     actions = dispatch(repo, agent="controller", briefs=False).data["actions"]
     by_item = {row["item"]: row for row in actions}
 
+    assert views == [True]
     stalled = by_item["STALL"]
     assert stalled["state"] == "operator_unavailable"
     assert stalled["attempt_budget"] == 0

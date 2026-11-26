@@ -97,7 +97,7 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
     if not any(a.verb == "recover" and a.holder and a.holder != controller for a in monitored):
         return {}
     blocks = {}
-    for rec in L.scan(log, cfg, repo, state=st, now=now):
+    for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
         if rec.kind != "expired_lease":
             continue
         if rec.salvageable is None:

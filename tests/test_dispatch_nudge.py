@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from ddflow.config import Config
+from ddflow.config_sections.dispatch import DispatchConfig
 from ddflow.services.dispatch import nudge as N
 
 H = importlib.import_module("ddflow.api.setup.hooks")
@@ -110,6 +111,15 @@ def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
 
     assert "complete merged-item" in text
     assert "ddflow complete merged-item --agent controller" in text
+
+
+def test_b92_nudge_knob_documents_zero_slot_continuations():
+    """Roborev 5331: the knob help must match the continuation behavior it enables."""
+    doc = DispatchConfig.__dataclass_fields__["nudge"].metadata["ddflow.knob"].doc
+
+    assert "without a free slot" in doc
+    assert "completion" in doc
+    assert "question" in doc
 
 
 def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
