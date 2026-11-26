@@ -35,6 +35,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ..core import defs as D
 from ..infra import worktree as W
 from ..services import gates as G
 from ..services import testselect as TS
@@ -80,11 +81,17 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
     return rows, notes
 
 
+def _decided(st, key: str) -> bool:
+    """Is the proposal for ``key`` open or decided (accepted, rejected)? Then the run would not
+    file it again (`roadmap_apply._partition`): only a missing or expired one may be."""
+    held = st.defs.get(D.key(PR.KIND, f"RRP-{key}"))
+    return held is not None and held.live and held.fields.get("state", "open") != "expired"
+
+
 def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """``(rows still to recheck, how many already have an open proposal)``: a bug whose
-    obsolete proposal is still open is not run again, so the cap advances to the rest."""
-    held = PR.open_keys(st)
-    todo = [r for r in rows if C.key_of(OBS.KIND, [r["target"]], None) not in held]
+    """``(rows still to recheck, how many are not)``: a bug whose obsolete proposal is open or
+    already decided is not run again (the run would not re-file it), so the cap advances."""
+    todo = [r for r in rows if not _decided(st, C.key_of(OBS.KIND, [r["target"]], None))]
     return todo, len(rows) - len(todo)
 
 
@@ -116,7 +123,9 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     everyone, notes = candidates(st, snap)
     rows, known = _open(st, everyone)
     if known:
-        notes.append(f"obsolete_baseline_red: {known} bug(s) already have an open proposal")
+        notes.append(
+            f"obsolete_baseline_red: {known} bug(s) already have an open or decided proposal"
+        )
     cap = max(0, int(cfg.roadmap.max_proposals))
     if len(rows) > cap:
         rest = [r["id"] for r in rows[cap:]]

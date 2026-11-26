@@ -389,7 +389,7 @@ def test_a_bug_with_an_open_proposal_is_not_rechecked_and_the_cap_moves_on(repo)
     report = RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
 
     assert asked == ["B-cap1"]
-    assert any("already have an open proposal" in n for n in report.notes)
+    assert any("already have an open or decided proposal" in n for n in report.notes)
 
 
 def test_a_shared_fix_task_is_not_proposed_while_a_sibling_bug_still_fails(repo):
@@ -499,3 +499,45 @@ def test_a_balanced_parameter_holding_test_paths_stays_one_id():
     text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "ci")
 
     assert BS.ids_of_summary(text) == ids
+
+
+def test_a_rejected_obsolete_proposal_is_not_rechecked_every_pass(repo):
+    from ddflow.api import defs as DEFS
+    from ddflow.api import roadmap_apply as RA
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import classes as C
+    from ddflow.services.roadmap_review import snapshot as S
+
+    _project(repo)
+    fix = _file_red_bug(repo, [GREEN_ID], "B-rejected")
+    key = C.key_of("obsolete_baseline_red", [fix], None)
+    (pid,) = RA._file_proposals(
+        repo,
+        [
+            {
+                "key": key,
+                "kind": "obsolete_baseline_red",
+                "ids": [fix],
+                "detail": "d",
+                "evidence": "e",
+                "op": None,
+            }
+        ],
+        "probe",
+    )
+    DEFS.def_update(repo, "proposal", pid, {"state": "rejected"}, agent="probe")
+    st = _state(repo)
+    asked: list[str] = []
+
+    def fake_runner(_repo, _cfg, wanted, **_kw):
+        import contextlib
+
+        from ddflow.services.roadmap_review import obsolete as OBS
+
+        asked.extend(wanted)
+        return contextlib.nullcontext(lambda _b, _t: OBS.Recheck("passed", commit="x"))
+
+    RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
+
+    assert asked == []
