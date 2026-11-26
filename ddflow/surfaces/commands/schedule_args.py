@@ -47,6 +47,9 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
 }
 _CADENCE = ("every_days", "every_tasks", "every_phases")
 _LISTS = {"needs": "needs", "scope": "scope_globs", "scope_globs": "scope_globs", "tags": "tags"}
+#: Options whose value is TEXT the verb parses itself (a time spec): never decoded as JSON, so
+#: `@until=null` reaches the grammar as the text "null" and is refused, not read as "not given".
+_TEXT_OPTIONS = ("until",)
 _OPTIONS = (
     "until",
     "reason",
@@ -117,11 +120,13 @@ def parse_items(items: Iterable[str]) -> tuple[list[str], list[tuple[str, str]],
         text = str(item)
         if text.startswith("@") and "=" in text:
             key, _, value = text[1:].partition("=")
-            opts[key.strip().replace("-", "_")] = jsonish(value)
+            name = key.strip().replace("-", "_")
+            opts[name] = value if name in _TEXT_OPTIONS else jsonish(value)
         elif "=" in text and not text.startswith(("=", "{", "[", '"')):
             key, _, value = text.partition("=")
             if key.strip().replace("-", "_") in _OPTIONS:
-                opts[key.strip().replace("-", "_")] = jsonish(value)
+                name = key.strip().replace("-", "_")
+                opts[name] = value if name in _TEXT_OPTIONS else jsonish(value)
             else:
                 pairs.append((key.strip(), value))
         else:

@@ -410,7 +410,13 @@ def _resume(p: _Pass) -> None:
     """A `pause --until` whose instant has passed ends with ONE `schedule.updated` (decided under the
     append lock from the log as it is now, so two sessions write one resume). A dry run writes nothing."""
     for jid, job in sorted(p.st.schedules.items()):
-        if job.removed or not job.paused_by or paused_until(job, p.now) or p.env.dry_run:
+        if (
+            job.removed
+            or not job.paused_until
+            or not job.paused_by
+            or paused_until(job, p.now)
+            or p.env.dry_run
+        ):
             continue
         stamp = job.paused_until
 

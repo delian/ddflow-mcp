@@ -292,6 +292,10 @@ def test_the_cli_and_the_mcp_action(proj):
     empty = run_cli(proj, "schedule", "pause", "other", "--until", "")
     assert empty[0] == 1  # an empty --until is the grammar's refusal, never a silent disable
     assert state(proj).schedules["other"].enabled is True
+    for null in ("@until=null", "@until="):
+        refused = SX.run_args(proj, ["pause", "other", null], agent="a")
+        assert refused.exit == 1, null  # refused by the grammar, never a silent disable
+    assert state(proj).schedules["other"].enabled is True
     plain = SX.run_args(proj, ["pause", "other", "@reason=off"], agent="a")
     assert plain.exit == 0  # without --until, pause is still disable-with-a-reason
 
@@ -307,3 +311,22 @@ def test_an_old_log_folds_with_no_pause():
     )
     job = fold([ev], strict=True).schedules["j"]
     assert job.paused_until == "" and job.paused_by == ""
+
+
+def test_a_manual_run_of_a_paused_job_runs(proj, runs):
+    _ten_minutely(proj)
+    assert SA.pause(proj, "audit", until="1d", now=time.time()).exit == 0
+    st = state(proj)
+    env = ST.TickEnv(proj, Config.load(proj), EventLog(proj, "s1"), FakeClock(wall=time.time() + 5))
+    defs = __import__("ddflow.services.schedule", fromlist=["x"]).definitions(proj, env.cfg, st)
+    row = ST.fire_now(env, defs.jobs["audit"], st, defs, ST.RUNNERS["note"])
+    assert (
+        row.state == SF.RAN and len(runs) == 1
+    )  # `schedule run` is an explicit act: no pause applies
+
+
+def test_an_unreadable_log_at_the_locked_decision_is_a_failure_not_a_removal(proj, monkeypatch):
+    define(proj)
+    monkeypatch.setattr(ST, "read_state", lambda _log: None)
+    out = SA.pause(proj, "audit", until="1h", now=time.time())
+    assert out.exit == 1 and "cannot read" in out.reason

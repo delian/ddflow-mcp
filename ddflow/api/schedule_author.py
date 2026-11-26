@@ -247,7 +247,10 @@ def pause(
         """Re-made under the append lock from the log as it is NOW, so two agents racing cannot end or
         shorten a person's pause that the other just extended."""
         now_st = ST.read_state(log)
-        job = now_st.schedules.get(jid) if now_st is not None else None
+        if now_st is None:
+            verdict.update(refused="the log holds what this ddflow cannot read", unreadable="1")
+            return False
+        job = now_st.schedules.get(jid)
         if job is None or job.removed:
             verdict["refused"] = f"{jid} is no longer defined in the log"
             return False
@@ -269,6 +272,8 @@ def pause(
             if reason.strip():
                 data["reason"] = reason.strip()
             log.append("schedule.updated", jid, data)
+    if not ok and verdict.get("unreadable"):
+        return O.failed(kind, verdict["refused"], id=jid)
     if not ok:
         return O.refused(kind, verdict.get("refused") or "not paused", id=jid)
     by = verdict["by"]
