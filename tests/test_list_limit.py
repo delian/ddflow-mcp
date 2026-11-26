@@ -14,7 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
-from ddflow.api import view_list
+from ddflow.api import surf_reporting as R
+from ddflow.api import view_list, view_read
 from ddflow.services import viewers as V
 from ddflow.surfaces.commands import viewers_lists as VL
 
@@ -90,6 +91,78 @@ def cli(capsys):
         return code, got.out, got.err
 
     return run
+
+
+@pytest.fixture
+def real_cap_page(repo, monkeypatch):
+    """Ba0b65a05cb: one page over the real cap without creating thousands of records."""
+    run_cli(repo, "init")
+    rows = [
+        {"id": f"T{i:04}", "state": "open", "title": "bounded", "owner": "", "updated": ""}
+        for i in range(R.LIST_MAX_LIMIT + 1)
+    ]
+    monkeypatch.setattr(V, "_candidates", lambda _st, _cfg, _kind: list(rows))
+    return repo
+
+
+def _assert_real_cap_page(data, asked):
+    cap = R.LIST_MAX_LIMIT
+    assert data["limit"] == cap and data["clamped_from"] == asked
+    assert data["shown"] == cap and data["total"] == cap + 1
+    assert data["truncated"] is True and data["next"] == cap
+
+
+def test_ba0b65a05cb_cli_real_cap_reports_asked_limit_and_next_offset(real_cap_page, cli):
+    import json
+
+    asked = R.LIST_MAX_LIMIT * 3
+    code, out, _ = cli(real_cap_page, "--json", "list", "task", "--limit", str(asked))
+    assert code == 0
+    _assert_real_cap_page(json.loads(out), asked)
+
+    code, out, _ = cli(real_cap_page, "list", "task", "--limit", str(asked))
+    cap = R.LIST_MAX_LIMIT
+    assert code == 0
+    assert f"--limit {asked} cut to {cap}" in out
+    assert f"--limit {cap} --offset {cap}" in out
+
+
+def test_ba0b65a05cb_mcp_real_cap_reports_asked_limit_and_next_offset(real_cap_page):
+    from ddflow.surfaces.mcp_bound import bound_list
+    from ddflow.surfaces.tools.operations import TOOLS
+
+    asked = R.LIST_MAX_LIMIT * 3
+    args = {"kind": "task", "limit": asked}
+    out = TOOLS["ddflow_list"]["api"](real_cap_page, args, "test")
+    assert out.exit == 0
+    body, note = bound_list(out.data, args)
+    _assert_real_cap_page(body, asked)
+    assert f"limit={R.LIST_MAX_LIMIT} offset={R.LIST_MAX_LIMIT}" in note
+
+
+def test_ba0b65a05cb_state_all_without_tasks_stays_empty(repo):
+    """A no-task store keeps the documented state=all empty result."""
+    run_cli(repo, "init")
+    asked = R.LIST_MAX_LIMIT * 3
+
+    out = view_read(repo, "task", state="all", limit=asked)
+
+    assert out.exit == 2
+    assert out.data["total"] == 0 and out.data["rows"] == []
+    assert out.data["limit"] == R.LIST_MAX_LIMIT and out.data["clamped_from"] == asked
+
+
+def test_ba0b65a05cb_state_all_does_not_read_as_no_state_filter(repo):
+    """The literal state=all filter does not return an open task."""
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T-open", "--title", "still open")
+    seeded = view_read(repo, "task")
+    assert seeded.exit == 0 and [row["id"] for row in seeded.data["rows"]] == ["T-open"]
+
+    out = view_read(repo, "task", state="all", limit=R.LIST_MAX_LIMIT * 3)
+
+    assert out.exit == 2
+    assert out.data["total"] == 0 and out.data["rows"] == []
 
 
 def test_cli_limit_above_the_cap_footer_is_honest(seeded, cli):
