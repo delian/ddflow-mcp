@@ -402,3 +402,24 @@ def test_b92_missing_cleanliness_keys_do_not_hide_a_nonzero_unclean_count(log, c
 
     assert monitor(cfg, missing)[0].verb == "resume"
     assert monitor(cfg, dirty)[0].verb == "fill"
+
+
+def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
+    """Critic-delta falsifier: question returns before any CLI-dependent budget text."""
+    cfg.dispatch.actions_max = 0
+    act = Act(
+        "question",
+        "PAUSED",
+        "operator decision pending",
+        {
+            "id": "Qexact",
+            "text": "Approve exactly this state?",
+            "digest": "abc123",
+            "expires_at": "2026-11-26T18:00:00Z",
+        },
+    )
+
+    row = action_row(cfg, act, owner="controller", now=100.0)
+
+    assert row["state"] == "waiting_operator" and row["approval"]["id"] == "Qexact"
+    assert row["question"].startswith("Approve exactly this state?")
