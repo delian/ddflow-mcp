@@ -314,7 +314,8 @@ def _detach(a, c: Ctx) -> int:
         note += "\n  it already finished (exit 0)"
     elif seen.state == "waiting":
         note += (
-            f"\n  it is still preparing after {seen.waited_s:.0f} s; its log says when it starts"
+            f"\n  it had not started reviewing after {seen.waited_s:.0f} s (still preparing): "
+            "a refusal from here on lands only in its log"
         )
     c.out(note, {**data, "state": seen.state})
     return OK

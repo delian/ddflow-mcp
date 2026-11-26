@@ -186,12 +186,15 @@ def job_detach(
 
 
 #: The most `review --detach` waits for the run it launched to show a verdict (B48e878f20c): it
-#: returns as soon as the run STARTED reviewing, ENDED (an at-once refusal) or DIED; this bound only
-#: stops a launcher whose run is still preparing (a large diff) from waiting longer than this.
-DETACH_WATCH_S = 60.0
+#: returns as soon as the run STARTED reviewing, ENDED (an at-once refusal) or DIED; a run still
+#: preparing (a large diff) at this bound is reported as such, and its log then holds the verdict.
+DETACH_WATCH_S = 15.0
 _DETACH_POLL_S = 0.2
 #: Lines of the job log shown with an early end (the refusal itself, never the whole log).
 _DETACH_TAIL_LINES = 12
+#: Bytes of the job log's head the started probe reads: the marker comes before any reviewer
+#: output, so the probe never re-reads a large, growing log in full.
+_DETACH_HEAD_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -225,7 +228,7 @@ def watch_detached(
         code = J.logged_exit(log)
         if code is not None:
             return Watched("exited", code, waited)
-        if started is not None and started.search(_read(log)):
+        if started is not None and started.search(_head(log)):
             return Watched("started", None, waited)
         if not alive(pid):
             code = J.logged_exit(log)  # the mark may land between the two reads
@@ -237,6 +240,14 @@ def watch_detached(
         if waited >= watch_s:
             return Watched("waiting", None, waited)
         clock.sleep(_DETACH_POLL_S)
+
+
+def _head(log: str) -> str:
+    try:
+        with Path(log).open("rb") as f:
+            return f.read(_DETACH_HEAD_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 def _read(log: str) -> str:
