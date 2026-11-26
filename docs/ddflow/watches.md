@@ -51,8 +51,21 @@ and complete, or `ddflow schedule tick`. Sources are `services/watches/readers.p
 (`HttpClient` with `FakeHttpClient`, an argv runner, a file reader); the rules are pure `core/watch.py`. A new
 source kind is a new reader registration.
 
-## Not done yet
+## See and check them
 
-The `ddflow` verbs to list and check watches and the MCP action are tracked as P-schedule.watch-surfaces
-(`ddflow watch` already exists: it waits for a job, a file, a pid or a gate), and a doctor note for a watch
-silent for N reads (`State.watch_state[...].failures` carries the count).
+    ddflow schedule watch list                    every watch: source, last value, failures in a row, next read
+    ddflow schedule watch check [ID] [--dry-run]  read one (or every enabled) watch NOW, whatever its throttle
+
+They live under `ddflow schedule`, beside `schedule trigger`, because a watch is a stage of the schedule tick;
+`ddflow watch` already names the wait command (a job, a file, a pid or a gate) and keeps it. `check` is bounded
+by `[watch].max_per_tick` (the report says `stopped` when it read fewer) and marks the throttle as a tick does;
+`--dry-run` says what it would read and writes nothing. MCP: the existing schedule action,
+`ddflow_task action=schedule args=["watch","check","pypi","@dry_run=true"]`; no new tool or action.
+
+## A silent watch
+
+After `[watch].silent_after_reads` (default 3; 0 never) reads in a row that could not be made, `ddflow doctor`
+notes `watch-silent` for the watch: owner `operator`, next call `ddflow schedule watch check <id>`, and the dedupe
+key `schedule:watch-silent:<id>:<when its value was last recorded>` (a baseline, a change or the recovery that
+ends a streak; an unchanged read writes nothing) -- the same for one silence however long it lasts, a new one after
+the watch has read again. The schedule alert stage delivers it once to an agent subscribed to `schedule_alert`.

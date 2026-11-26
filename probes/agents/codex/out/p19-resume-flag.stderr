@@ -1,0 +1,8 @@
+error: unexpected argument '--resume' found
+
+  tip: a similar argument exists: '--remote'
+
+Usage: codex exec [OPTIONS] [PROMPT]
+       codex exec [OPTIONS] <COMMAND> [ARGS]
+
+For more information, try '--help'.

@@ -21,6 +21,48 @@ def refusals(plan: dict[str, Any]) -> str:
     )
 
 
+def _claim_line(cl: dict[str, Any]) -> str:
+    return f"claim first ({cl['by']}): {' '.join(cl['argv'])}"
+
+
+def _instruct_lines(plan: dict[str, Any], brief_chars: int) -> list[str]:
+    """What the caller does: the argv (and files to write), the run call, the native call or the
+    brief."""
+    lines: list[str] = []
+    ins, act = plan["instruct"], plan["agent_action"]
+    if act:
+        if plan["claim"]:  # the caller claims BEFORE the argv: it creates the argv's cwd
+            lines.append(_claim_line(plan["claim"]))
+        lines += [
+            f"write first: {f['path']} (the {f['holds']})"
+            for f in act.get("files", [])
+            if not f["written"]
+        ]
+        lines += [
+            "run this (nothing has been started):",
+            f"  argv: {ins['shell_form']}",
+            f"  cwd:  {act['cwd']}",
+            f"  with: {act['run_with']}",
+            f"  expect: {act['expect']}",
+        ]
+        if fail := act.get("on_launch_failure"):
+            lines.append(f"  if it never starts: {' '.join(fail['argv'])}")
+    elif ins.get("spawn_run"):
+        c = ins["spawn_run"]
+        lines += [
+            "make this call (supervised; it claims the item and returns the lane id):",
+            f"  {' '.join(c['argv'])}",
+            f"  MCP: {c['mcp']['tool']} {c['mcp']['arguments']}",
+        ]
+    elif ins.get("native_call"):
+        c = ins["native_call"]
+        lines += [f"make this call from your session: {c['tool']}"]
+        lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
+    elif ins.get("manual_brief"):
+        lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
+    return lines
+
+
 def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     """The plan for a person or an agent reading text: route, what to run, caps, what is unknown."""
     head = f"spawn plan: {plan['worker']} worker"
@@ -29,23 +71,10 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
     lines = [head + (f", route {plan['route']}, mode {plan['mode']}" if plan["route"] else "")]
     if plan["refused"]:
         lines.append(refusals(plan))
-    ins, act = plan["instruct"], plan["agent_action"]
-    if act:
-        lines += [
-            "run this (nothing has been started):",
-            f"  argv: {ins['shell_form']}",
-            f"  cwd:  {act['cwd']}",
-            f"  with: {act['run_with']}",
-            f"  expect: {act['expect']}",
-        ]
-    elif ins.get("native_call"):
-        c = ins["native_call"]
-        lines += [f"make this call from your session: {c['tool']}"]
-        lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
-    elif ins.get("manual_brief"):
-        lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
-    if plan["claim"]:
-        lines.append(f"worker claims first: {' '.join(plan['claim']['argv'])}")
+    ins = plan["instruct"]
+    lines += _instruct_lines(plan, brief_chars)
+    if plan["claim"] and not plan["agent_action"]:
+        lines.append(_claim_line(plan["claim"]))
     if plan["record"]:
         c = plan["record"]["call"]
         lines.append(
@@ -54,7 +83,8 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         )
     if plan["launch"]:
         lines.append(f"ddflow could launch it here: {' '.join(plan['launch']['argv'][:4])} ...")
-    lines.append(f"run: {plan['run']['reason']}")
+    run = plan["run"]
+    lines.append(f"run ({'available' if run['available'] else 'not available'}): {run['reason']}")
     c = plan["caps"]
     lines.append(
         f"caps: children {c['max_children']}, depth {c['depth']}/{c['max_depth']}, "

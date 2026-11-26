@@ -1,0 +1,6 @@
+[mcp_servers.ddflow]
+command = "python3"
+args = ["/probe/fake_mcp.py"]
+
+[mcp_servers.ddflow.env]
+DDFLOW_AGENT = "probe-lane"

@@ -14,7 +14,7 @@ What is pinned, in order:
    goes running -> ended with ONE `lane.ended`; `spawn stop` interrupts, then stops.
 3. The worker's final message comes back to the master.
 4. A usage stream over the template's budget_usd ends the lane `budget_stopped`.
-5. A worker with no launchable descriptor (codex, gemini, copilot) is refused with the exact next call.
+5. A worker with no launchable descriptor (gemini, copilot) is refused with the exact next call.
 Four ways: the CLI here, and the EXISTING ddflow_spawn MCP tool over a real stdio server (no new tool).
 
 Parts that wait on another lane's item are STRICT xfails naming the item: when it merges the xfail
@@ -55,7 +55,9 @@ from ddflow.services.swarm import lanehooks_plugin as PL
 
 MASTERS = ("person", "claude", "kilo", "opencode")
 WORKERS = ("claude", "kilo", "opencode", "hermes")
-UNLAUNCHABLE = ("codex", "gemini", "copilot")
+#: codex left this list with P-agent-parity.descriptor-data.codex (its [headless] is launchable);
+#: joining WORKERS is P-agent-parity.matrix-test (fake codex stream shape in the matrix).
+UNLAUNCHABLE = ("gemini", "copilot")
 EXAMPLE = paths.package_dir() / "models" / "routes" / "local.example.toml"
 KEY_NAME = "LAN_ENDPOINT_KEY"  # the example route's key variable; a dummy value, never a real key
 PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile}, {item.id}, {p-2}
@@ -187,9 +189,11 @@ def proj(repo, monkeypatch, tmp_path):
     _stop_all(repo)
 
 
-def _plan(p: Proj, master: str, worker: str) -> dict:
+def _plan(p: Proj, master: str, worker: str, model: str = "m1") -> dict:
+    """A plan for ``worker``; model "" names none (a run's template names it)."""
+    picked = ("--model", model) if model else ()
     code, got, raw = p.spawn(
-        "--plan", "--worker", worker, "--master", master, "--model", "m1", "--item", ITEM
+        "--plan", "--worker", worker, "--master", master, *picked, "--item", ITEM
     )
     assert code == 0, raw
     return got["plan"]
@@ -201,8 +205,7 @@ def _plan(p: Proj, master: str, worker: str) -> dict:
 def _plan_pairs():
     for m in MASTERS:
         for w in WORKERS:
-            marks = (waits(PLAN_FIXES, "{prompt_file} is not rendered in the hermes argv"),)
-            yield pair(m, w, *(marks if w == "hermes" else ()))
+            yield pair(m, w)
 
 
 @pytest.mark.parametrize(("master", "worker"), list(_plan_pairs()))
@@ -222,12 +225,7 @@ def test_the_plan_is_ready_and_fully_rendered(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "instruct argv cwd is the main checkout"))
-        for m in MASTERS
-        for w in WORKERS
-        if m != w
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS if m != w],
 )
 def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
     plan = _plan(proj, master, worker)
@@ -237,15 +235,11 @@ def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "run.available is always false"))
-        for m in MASTERS
-        for w in WORKERS
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS],
 )
 def test_with_an_approved_template_the_plan_offers_the_supervised_run(proj, master, worker):
     proj.templates((worker, worker))
-    plan = _plan(proj, master, worker)
+    plan = _plan(proj, master, worker, model="")  # the template names the model (it names none)
     assert plan["run"]["available"], plan["run"]
     assert f"spawn --run --template {worker} --item {ITEM}" in json.dumps(plan["run"])
 

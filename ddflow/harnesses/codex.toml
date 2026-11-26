@@ -7,6 +7,11 @@ delta = "codex-cli.md"
 [mcp]
 path = ".codex/config.toml"
 shape = "toml.mcp_servers"
+config_file = "config.toml"
+config_format = "toml"
+config_key = "mcp_servers"
+home_env = "CODEX_HOME"
+note = "Lane door: `codex exec` has no MCP flag, so a lane gets a lane-private CODEX_HOME whose config.toml holds ddflow's one [mcp_servers.ddflow] entry (HR-lane-mcp-inject). Probed 2026-11-26 on 0.172.0: `codex mcp list` showed it enabled, and `codex exec` started it, sent initialize and tools/list, and offered the model namespace mcp__ddflow. A private CODEX_HOME holds no saved login: such a lane needs an API-key route (CODEX_API_KEY) or AA-lane-native-auth; a route endpoint is NOT handed over yet (no base_url_flag: B7921b946e6), so only the default OpenAI route is honoured. --ignore-user-config skips this file, so a lane must not pass it. Evidence: probes/agents/codex/out/p11, p12, p13 (verified 2026-11-26, codex-cli 0.172.0; [mcp] takes no [facts] overlay, so the date lives here)."
 
 [instructions]
 reads = ["AGENTS.md", "AGENTS.override.md"]
@@ -44,11 +49,128 @@ dir = ".agents/skills"
 [subagents]
 dir = ".codex/agents"
 
+[detect]
+process_names = ["codex"]
+client_names = ["codex-mcp-client"]
+
+[headless]
+argv = ["codex", "exec"]
+model_flag = "--model"
+output_flag = "--json"
+output_format = ""
+autonomy = "workspace-write"
+exit_codes = { "0" = "the turn completed", "2" = "usage error: the arguments did not parse (an unknown flag such as --resume)" }
+
+[autonomy]
+profiles = { workspace-write = "--sandbox workspace-write" }
+
+[facts."headless.argv"]
+s = "verified"
+src = "probe: codex exec --help; codex exec with a canned local stub endpoint (probes/agents/codex/out/p02-exec-help, p17-exec-stub)"
+d = "2026-11-26"
+ver = "0.172.0"
+probe = "codex exec --model probe-model --sandbox workspace-write --json < prompt (stub provider via -c, no model called)"
+by = "container probe, aa-B"
+note = "docs: https://learn.chatgpt.com/docs/non-interactive-mode and /docs/developer-commands?surface=cli (read 2026-11-26). Progress goes to stderr, events to stdout. Codex wants a git repository (a lane worktree is one; --skip-git-repo-check otherwise). -C/--cd DIR sets the working root; the lane runs in the worktree's cwd instead. PROMPT: with no PROMPT argument and stdin piped, codex printed 'Reading prompt from stdin...' and answered (p17); exec --help: absent or '-' reads stdin, a PROMPT plus piped stdin appends stdin as a <stdin> block. The lane driver sends the prompt on stdin because argv has no {prompt_file}"
+
+[facts."headless.model_flag"]
+s = "verified"
+src = "probe: codex exec --help lists -m, --model <MODEL>; the stub received model probe-model"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "an unknown model name only warns (item type error: 'Model metadata ... not found') and runs on fallback metadata"
+
+[facts."headless.effort_flag"]
+s = "unverified"
+src = "probe: codex exec --help lists no effort flag"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "effort is a config value (-c model_reasoning_effort=<value>, per third-party reports); the request body carried a 'reasoning' field. No effort_flag is set: a template asking for effort is refused, not guessed"
+
+[facts."headless.output_flag"]
+s = "verified"
+src = "probe: codex exec --json printed JSONL to stdout (probes/agents/codex/out/p17)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "--json takes no value, so output_format is empty. Events seen: thread.started {thread_id}, turn.started, item.completed {item: agent_message|error|...}, turn.completed {usage: input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens}, error {message}. Docs add turn.failed, item.started and item types reasoning, command_execution, file_change, mcp_tool_call, web_search, plan updates. No cost field: cost is unavailable, never 0. No stream rules ship yet (lane C, AA-* stream rules)"
+
+[facts."headless.output_format"]
+s = "verified"
+src = "probe: codex exec --json (probes/agents/codex/out/p17)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "empty on purpose: the flag alone selects JSONL"
+
+[facts."headless.resume_flag"]
+s = "verified"
+src = "probe: codex exec resume <thread_id> - kept the thread id and answered, exit 0; codex exec --resume <id> exited 2 (probes/agents/codex/out/p18, p19)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "resume is a SUBCOMMAND: codex exec [OPTIONS] resume [SESSION_ID|--last] [PROMPT|-]; a session id is the thread.started thread_id. The descriptor has no field for a resume subcommand, so resume_flag stays empty and a resume request is unavailable (follow-up: XA-headless-resume-argv). On resume the stub's turn.completed usage was the thread's running total (22 after 11 + 11): read as cumulative, unverified against the real service"
+
+[facts."headless.max_turns_flag"]
+s = "unverified"
+src = "probe: codex exec --help lists no turn cap"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "none set; the lane watchdog and budget stop are the bound"
+
+[facts."headless.exit_codes"]
+s = "verified"
+src = "probe: exit 0 after a completed turn (p17, p18); exit 2 on an argument error (p19)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "the exit code of a failed turn (auth refused, turn.failed) was NOT observed: with no network route codex retried 5 times, then printed 'Reconnecting... waiting for network' and was still waiting after 400 s (p14), so a network-less or unreachable lane never ends by itself: the watchdog must stop it"
+
+[facts."headless.autonomy"]
+s = "verified"
+src = "probe: codex exec --help (--sandbox read-only|workspace-write|danger-full-access, --approve-for-me)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+
+[facts."autonomy.profiles"]
+s = "documented"
+src = "codex exec --help 0.172.0 (verified flags); https://learn.chatgpt.com/docs/non-interactive-mode"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). The criterion for a profile is that a probe LAUNCHED codex with it: --sandbox workspace-write was accepted and completed a turn (p13, p17); --sandbox read-only (the default) and --approve-for-me (automatic approval review) exist in --help but were never launched, so they are not offered until a probe runs them. Neither sandbox EFFECT was observed. The approval policy of exec (global -a on-request|never) was not read for exec"
+
+[facts."detect.process_names"]
+s = "verified"
+src = "probe: codex --version -> codex-cli 0.172.0 (release rust-v0.172.0, codex-x86_64-unknown-linux-musl.tar.gz)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+
+[facts."detect.client_names"]
+s = "verified"
+src = "probe: the MCP initialize codex sent carried clientInfo name codex-mcp-client, version 0.172.0 (probes/agents/codex/out/p13-mcp-server-log.txt)"
+d = "2026-11-26"
+ver = "0.172.0"
+by = "container probe, aa-B"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://developers.openai.com/codex/hooks", "https://developers.openai.com/codex/mcp"]
 record = "R-hx-codex"
-unverified = ["session id env var", "CLI worktree"]
+unverified = [
+  "session id env var",
+  "CLI worktree (exec --worktree exists in 0.172.0 --help; not run)",
+  "workspace-write and a git worktree: whether the sandbox lets the agent write the worktree's gitdir (it lives under the main checkout's .git, outside the workspace root) so a lane can commit; probe on a host with user namespaces: codex sandbox -c sandbox_mode=workspace-write -- git commit, in a linked worktree (the 2026-11-26 container could not create bwrap namespaces)",
+  "the exit code of a failed turn; probe: codex exec with a refused key (one service call: ask first)",
+  "effort through -c model_reasoning_effort (no flag)",
+  "exec's default approval policy",
+]
+probe = "2026-11-26 container probe of codex-cli 0.172.0 (probes/agents/codex): binary https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz sha256 a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392 (equal to the release digest); ubuntu:22.04, non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no key; the model endpoint was a canned stub on 127.0.0.1 inside the container (no model called). Container, network and image removed afterwards; probes/agents/codex/probe.sh reproduces every recorded output (re-run 2026-11-26 13:21 UTC, same results) except p14, which it names as a manual step"
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
@@ -64,10 +186,10 @@ unverified = ["session id env var", "CLI worktree"]
 
 [facts."spawn.native.tool"]
 s = "unverified"
-src = "agent report 2026-10-12, R-spawn"
-d = "2026-11-16"
-by = "docs read, lane-spawn-facts"
-note = "the documentation page names no programmatic call"
+src = "agent report 2026-10-12, R-spawn; OBSERVED 2026-11-26: the request codex-cli 0.172.0 sent to a canned stub offered the model namespace multi_agent_v1 with spawn_agent, wait_agent, send_input, resume_agent and close_agent (probes/agents/codex/out/p20-stub-request-tools.json)"
+d = "2026-11-26"
+by = "container probe, aa-B"
+note = "kept unverified: tests/test_spawn_facts.py pins codex as not installed here (container probes are not yet admitted there; that test is another lane's). The tool NAME was seen offered; arguments and blocking were not run. A separate wait_agent tool suggests spawn_agent returns at once (unverified). The same request also offered get_goal, create_goal, update_goal (a session goal) and web_search"
 
 [facts."spawn.native.blocking"]
 s = "unverified"

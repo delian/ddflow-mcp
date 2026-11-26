@@ -6918,6 +6918,12 @@
           The shortest time between two reads of one watch, whatever its own
           `interval_s` says (a floor against hammering a source). An integer from 60
           to 2592000.
+      watch.silent_after_reads = 3   [default]
+          After this many reads in a row that could not be made (`unavailable`),
+          `ddflow doctor` notes the watch as silent, with its owner, the next call
+          (`ddflow schedule watch check <id>`) and a dedupe key that stays the same
+          until the watch reads again, and the schedule alert stage tells a subscribed
+          agent once. An integer from 0 to 1000; 0 never notes a silent watch.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current
