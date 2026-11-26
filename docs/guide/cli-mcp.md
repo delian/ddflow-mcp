@@ -331,7 +331,7 @@ ddflow workflow gate ...        define or change one gate
 ddflow workflow drop <id>       take a gate out of the pipelines
 ddflow import [--apply]         propose an existing project's work  (2 = nothing)
 ddflow import --verify          is the import still true, and did anyone finish it?
-ddflow history [--item|--kind|--agent|--tail]  one timeline of everything that happened (2 = nothing)
+ddflow history [--item|--kind|--by-agent|--tail]  one timeline of everything that happened (2 = nothing)
 
 ddflow lesson add|search        capture and retrieve lessons
 ddflow research --verdict ..    record a finding (probe required for CONFIRMED/REFUTED)
