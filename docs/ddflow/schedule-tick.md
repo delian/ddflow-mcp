@@ -47,6 +47,13 @@ Per occurrence the outcomes are `ran`, `failed`, `awaiting_approval`, `unavailab
 decided) and `interrupted`. A skip is recorded once. The report rows `would-fire` (a dry run),
 `no-runner`, `blocked` and `condition-false` write nothing.
 
+## Pause until an instant
+
+`schedule pause JOB --until X` sets `paused_until` on the job (it stays enabled). Before X each due occurrence is
+recorded `skipped(paused until X)`; on the first tick after X the stage writes ONE `schedule.updated`
+(`resumed`, decided under the append lock so two sessions write one) and the job fires from its next
+occurrence. `paused_until` is not part of the definition digest, so a pause does not reset a failure streak.
+
 ## Auto-pause
 
 `[scheduler].pause_after_failures` (default 3) failed or interrupted fires of one job in a row pause it: its

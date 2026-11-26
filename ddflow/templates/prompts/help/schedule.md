@@ -9,7 +9,7 @@ what it does (an action) and how it behaves when late, busy or failing. Detached
     ddflow schedule add ID --cron "30 4 * * mon" --tz UTC --action '{"kind":"note","text":"audit"}'
     ddflow schedule edit ID --set jitter=5 --title "weekly audit"
     ddflow schedule append ID triggers '{"kind":"time","at":"2030-01-01T00:00:00Z"}'
-    ddflow schedule disable ID --reason WHY | enable ID | pause ID | remove ID --reason WHY
+    ddflow schedule disable ID --reason WHY | enable ID | pause ID [--until 3d] | remove ID --reason WHY
     ddflow schedule run ID [--dry-run]           run ONE job now, due or not
     ddflow schedule tick                         the entry an external timer calls
     ddflow schedule watch list | check [ID] [--dry-run]    upstream-change watches (`ddflow watch` waits)
@@ -37,5 +37,6 @@ Ask your agent, in plain words:
 - "What is scheduled, and what is due now?"  (it runs `ddflow schedule list` and `schedule due`)
 - "Run the lessons pass every Monday at 9 Sofia time."  (it runs `ddflow schedule add ... --cron ... --tz Europe/Sofia`, shows the five fire times)
 - "Pause the nightly audit until the release is out."  (it runs `ddflow schedule pause nightly --reason ...`)
+- "Hold the nightly audit for three days."  (it runs `ddflow schedule pause nightly --until 3d --reason ...`; it resumes by itself)
 - "Delete the one-shot reminder for Friday."  (it runs `ddflow schedule remove ID --reason ...`)
 - "Did anything change upstream? Check the release watches now."  (it runs `ddflow schedule watch check`, then `schedule watch list`)

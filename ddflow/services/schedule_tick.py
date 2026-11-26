@@ -211,9 +211,20 @@ def fireable(d: SV.Defined) -> bool:
     )
 
 
+#: Not part of a job's DEFINITION: a `pause --until` must not reset its failure streak.
+_NOT_DEFINITION = ("paused_until", "paused_by")
+
+
 def digest_of(job: Schedule) -> str:
     """The digest of a job's current definition (what a fire records, what a pause is judged against)."""
-    return SF.definition_digest(asdict(job))
+    return SF.definition_digest({k: v for k, v in asdict(job).items() if k not in _NOT_DEFINITION})
+
+
+def paused_until(job: Schedule, now: float) -> str:
+    """The instant a `schedule pause --until` holds ``job`` until, while it is still ahead; else ""."""
+    if not job.paused_until:
+        return ""
+    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > now else ""
 
 
 def has_fireable(defs: SV.Definitions) -> bool:
@@ -368,6 +379,36 @@ def _recover(p: _Pass) -> None:
             _finish(p.env, job, str(e["key"]), SF.INTERRUPTED, why, p.now)
 
 
+def _resume(p: _Pass) -> None:
+    """A `pause --until` whose instant has passed ends with ONE `schedule.updated` (decided under the
+    append lock from the log as it is now, so two sessions write one resume). A dry run writes nothing."""
+    for jid, job in sorted(p.st.schedules.items()):
+        if job.removed or not job.paused_until or paused_until(job, p.now):
+            continue
+        if p.env.dry_run:
+            continue
+        stamp = job.paused_until
+
+        def still(jid: str = jid, stamp: str = stamp) -> bool:
+            st = read_state(p.env.log)
+            cur = st.schedules.get(jid) if st is not None else None
+            return cur is not None and cur.paused_until == stamp
+
+        with p.env.log.decide_then_append(still) as due:
+            if due:
+                p.env.log.append(
+                    "schedule.updated",
+                    jid,
+                    {
+                        "paused_until": "",
+                        "paused_by": "",
+                        "resumed": stamp,
+                        "reason": f"the pause until {stamp} ended",
+                    },
+                )
+        job.paused_until, job.paused_by = "", ""
+
+
 def _overlap(p: _Pass, d: SV.Defined) -> list[str]:
     """The jobs running now that ``d`` may not run beside (itself included): empty when it may start."""
     job = d.job
@@ -504,6 +545,9 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
             Row(v.job, v.run_key, NO_RUNNER, f"no runner for the {kind!r} action yet")
         )
         return True
+    if held := paused_until(d.job, p.now):
+        _record_skip(p, v, f"paused until {held}")
+        return True
     streak, why = SF.paused(
         p.st.schedule_fires.get(v.job, ()),
         digest_of(d.job),
@@ -552,6 +596,7 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
         rep.stopped = f"clock: it reads {behind:.0f}s behind the newest recorded fire; nothing fires until it catches up"
         return
     _recover(p)
+    _resume(p)
     for v in JDS.evaluate(env.cfg, st, defs, rep.now):
         d = defs.jobs.get(v.job)
         if d is None or not fireable(d):

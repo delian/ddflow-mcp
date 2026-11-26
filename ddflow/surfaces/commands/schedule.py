@@ -175,10 +175,23 @@ def _add_authoring_verbs(verbs) -> None:
     rm.add_argument("--reason", default="", help="why (required)")
     en = verbs.add_parser("enable", help="switch a job on (a person's act)")
     en.add_argument("id")
-    for name, what in (("disable", "switch a job off"), ("pause", "disable it with a reason")):
+    for name, what in (
+        ("disable", "switch a job off"),
+        (
+            "pause",
+            "disable it with a reason; with --until, hold it until an instant and resume by itself",
+        ),
+    ):
         p = verbs.add_parser(name, help=what)
         p.add_argument("id")
         p.add_argument("--reason", default="", help="why, kept with the change")
+        if name == "pause":
+            p.add_argument(
+                "--until",
+                default="",
+                help="an instant (2026-12-01T09:00Z) or a duration (2h, 3d): the job stays enabled, "
+                "skips its occurrences until then and resumes by itself",
+            )
     ap = verbs.add_parser(
         "append", help="add ONE entry to a list field: triggers, needs, tags, scope_globs"
     )
@@ -224,6 +237,8 @@ def _tail(o: dict[str, Any]) -> str:
         parts.append(f"{o['failures_in_a_row']} failed")
     if o.get("paused"):
         parts.append("PAUSED")
+    if o.get("paused_until"):
+        parts.append(f"PAUSED until {_minute(o['paused_until'])}")
     return "  " + "  ".join(parts)
 
 
@@ -246,6 +261,10 @@ def _observed_lines(o: dict[str, Any]) -> list[str]:
     if o.get("late_by_s"):
         lines.append(f"  late by   {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
     lines.append(f"  failures in a row  {o.get('failures_in_a_row', 0)}")
+    if o.get("paused_until"):
+        lines.append(
+            f"  PAUSED until {o['paused_until']} (resumes by itself; `ddflow schedule enable` ends it now)"
+        )
     if o.get("paused"):
         lines.append(
             f"  PAUSED    {o.get('last_failure') or 'after repeated failures'} (edit the job to resume)"
@@ -407,7 +426,8 @@ def _write_lines(verb: str, out) -> list[str]:
         "edit": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
         "enable": f"enabled {d.get('id')}",
         "disable": f"disabled {d.get('id')}",
-        "pause": f"paused {d.get('id')}",
+        "pause": f"paused {d.get('id')}"
+        + (f" until {d['paused_until']} (resumes by itself)" if d.get("paused_until") else ""),
         "remove": f"removed {d.get('id')}",
         "append": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
     }.get(verb, "")

@@ -47,7 +47,18 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
 }
 _CADENCE = ("every_days", "every_tasks", "every_phases")
 _LISTS = {"needs": "needs", "scope": "scope_globs", "scope_globs": "scope_globs", "tags": "tags"}
-_OPTIONS = ("reason", "dry_run", "allow_duplicate", "tag", "enabled", "all", "now", "count", "tz")
+_OPTIONS = (
+    "until",
+    "reason",
+    "dry_run",
+    "allow_duplicate",
+    "tag",
+    "enabled",
+    "all",
+    "now",
+    "count",
+    "tz",
+)
 
 
 def jsonish(text: str) -> Any:
@@ -259,6 +270,10 @@ def _remove(repo, ns, agent, via_mcp):
 def _switch(verb: str):
     def run(repo, ns, agent, via_mcp):
         why = ns.get("reason") or ("paused" if verb == "pause" else "")
+        if verb == "pause" and ns.get("until"):
+            return SA.pause(
+                repo, ns["id"], until=str(ns["until"]), reason=why, agent=agent, via_mcp=via_mcp
+            )
         return SA.set_enabled(
             repo, ns["id"], verb == "enable", reason=why, agent=agent, via_mcp=via_mcp
         )

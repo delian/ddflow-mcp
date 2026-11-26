@@ -25,7 +25,9 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.registry import Registry
+from ..core import clock
 from ..core import outcome as O
+from ..core import schedule_spec as SS
 from ..core.model import Schedule
 from ..services import identity as ID
 from ..services import schedule as SV
@@ -173,9 +175,12 @@ def set_enabled(
     if (bad := _recorded(st, defs, jid, kind)) is not None:
         return bad
     cur = st.schedules[jid]
-    if cur.enabled == enabled:
+    ends_pause = enabled and bool(cur.paused_until)  # a person's enable ends a pause early
+    if cur.enabled == enabled and not ends_pause:
         return O.nothing(kind, f"{jid} is already {'enabled' if enabled else 'disabled'}", id=jid)
     data: dict[str, Any] = {"enabled": enabled}
+    if ends_pause:
+        data.update(paused_until="", paused_by="")
     if reason.strip():
         data["reason"] = reason.strip()
     log.append("schedule.updated", jid, data)
@@ -183,6 +188,82 @@ def set_enabled(
     if enabled:
         out.update(SP.preview_job(Schedule(**{**cur.__dict__, "enabled": True}), CLOCK.wall()))
     return O.ok(kind, **out)
+
+
+def until_instant(text: str, now: float, tz: str = "") -> tuple[float | None, str]:
+    """``--until`` in the time grammar of SJ-time-spec: an instant (an ``at`` spec) or a duration from
+    now (an ``in`` spec). Returns the UTC instant, or None and why it is refused."""
+    text = (text or "").strip()
+    if not text:
+        return None, "--until needs an instant (2026-12-01T09:00Z) or a duration (2h, 3d)"
+    problems = []
+    for form in ("in", "at"):
+        try:
+            spec = SS.parse(form, text)
+            got = SS.instant_of(spec, zone=SP.zone(spec.zone or tz), created=now)
+        except (SS.SpecError, SS.NoZone) as exc:
+            problems.append(f"{form}: {exc}")
+            continue
+        if got is None:
+            problems.append(f"{form}: no instant")
+            continue
+        if got <= now:
+            return (
+                None,
+                f"--until {text!r} is not in the future ({clock.iso_at(got, timespec='seconds')})",
+            )
+        return got, ""
+    return None, f"--until {text!r} is neither a duration nor an instant: " + "; ".join(problems)
+
+
+def pause(
+    repo: Path,
+    jid: str,
+    *,
+    until: str,
+    reason: str = "",
+    agent: str = "",
+    via_mcp: bool = False,
+    now: float | None = None,
+) -> O.Outcome:
+    """Pause a job until an instant (SJ-pause-until): it stays enabled, the tick records each occurrence
+    before the instant skipped and resumes the job by itself at it. An agent may pause, never end or
+    shorten a person's pause."""
+    kind = "schedule.pause"
+    at = CLOCK.wall() if now is None else now
+    log, cfg, st = _load(repo, agent)
+    defs = SV.definitions(repo, cfg, st)
+    if (bad := _recorded(st, defs, jid, kind)) is not None:
+        return bad
+    cur = st.schedules[jid]
+    instant, why = until_instant(until, at, cur.tz)
+    if instant is None:
+        return O.failed(kind, why, id=jid)
+    author = author_of(agent, via_mcp=via_mcp)
+    held = clock.epoch(cur.paused_until, default=0.0) if cur.paused_until else 0.0
+    by = author
+    if cur.paused_by == "person" and held > at:
+        if author == "agent" and instant < held:
+            return O.refused(
+                kind,
+                f"{jid} is paused by a person until {cur.paused_until}: an agent may extend it, not end or shorten it",
+                id=jid,
+            )
+        by = "person"  # extending a person's pause keeps it theirs
+    stamp = clock.iso_at(instant, timespec="seconds")
+    data: dict[str, Any] = {"paused_until": stamp, "paused_by": by}
+    if reason.strip():
+        data["reason"] = reason.strip()
+    log.append("schedule.updated", jid, data)
+    resumed = Schedule(**{**cur.__dict__, "paused_until": ""})
+    return O.ok(
+        kind,
+        id=jid,
+        paused_until=stamp,
+        paused_by=by,
+        why=reason.strip(),
+        **SP.preview_job(resumed, instant),  # the fire times from the end of the pause on
+    )
 
 
 def job_append(
