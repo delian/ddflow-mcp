@@ -18,6 +18,7 @@ def _call(repo, a, agent):
         repo,
         mode="tick" if a.get("tick") else "plan",
         phase=a.get("phase") or "",
+        item=a.get("item") or "",
         agent=agent,
     )
 
@@ -70,6 +71,11 @@ COMMANDS: tuple[Command, ...] = (
                 "phase",
                 help="Restrict the ready set to this phase (optional).",
                 cli_help="restrict the ready set to this phase",
+            ),
+            Param(
+                "item",
+                help="Restrict monitor actions to this exact item or phase id (optional).",
+                cli_help="restrict monitor actions to this item or phase",
             ),
         ),
     ),

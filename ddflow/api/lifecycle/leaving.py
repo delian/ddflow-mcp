@@ -174,10 +174,11 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "not_committed": saved.why,
         "woke": waiting,
     }
+    current = fold(log.read_all(), strict=False)
     result["continuation"] = ORCH.continuation_row(
         cfg,
-        fold(log.read_all(), strict=False),
-        it,
+        current,
+        current.items.get(it.id, it),
         note=note,
         owner=log.agent_id,
         now=CLOCK.wall(),

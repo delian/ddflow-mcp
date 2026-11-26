@@ -257,7 +257,7 @@ def continuation_row(
     if approval is not None:
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
     else:
-        act = Act("complete" if item.merged_sha else "resume", item.id, note)
+        act = _queue_action(cfg, item, now, note=note)
     return action_row(cfg, act, owner=owner, now=now)
 
 
@@ -271,6 +271,14 @@ def _paused_action(cfg: Config, item: Item, now: float) -> Act:
             "clean paused continuation deadline passed; revalidate the checkpoint before resume",
         )
     return Act("resume", item.id, "clean paused checkpoint; continue its gates")
+
+
+def _queue_action(cfg: Config, item: Item, now: float, *, note: str = "") -> Act:
+    if item.merged_sha:
+        return Act("complete", item.id, f"merged ({item.merged_sha[:12]}) but not completed")
+    if item.paused and not item.paused.get("uncommitted") and not item.paused.get("not_committed"):
+        return _paused_action(cfg, item, now)
+    return Act("fill", item.id, note)
 
 
 def monitor(
@@ -357,14 +365,11 @@ def monitor(
         in_cycle=in_cycle,
         cycles=cycles,
     ):
-        if it.paused and not it.paused.get("uncommitted") and not it.paused.get("not_committed"):
-            acts.append(_paused_action(cfg, it, now))
-        else:
-            acts.append(Act("fill", it.id))
+        acts.append(_queue_action(cfg, it, now))
     pending = _pending_by_item(state, now)
     return [
         Act("question", a.item, "an exact operator decision is already pending", pending[a.item])
-        if a.item in pending
+        if a.item in pending and a.verb != "complete"  # landed work must never park on a stale ask
         else a
         for a in acts
     ]

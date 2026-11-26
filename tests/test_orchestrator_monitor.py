@@ -30,7 +30,7 @@ from ddflow.core.clock import epoch
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.services.ask import engine as ASK
-from ddflow.services.orchestrator import Act, action_row, monitor
+from ddflow.services.orchestrator import Act, action_row, continuation_row, monitor
 
 
 def _task(log, tid, *, parent, priority, tags=(), globs=None):
@@ -203,6 +203,19 @@ def test_b92_dispatch_phase_does_not_leak_unrelated_monitor_actions(repo):
     assert [(r.get("verb"), r.get("item")) for r in rows] == [("resume", "PAUSED")]
 
 
+def test_b92_dispatch_item_scope_is_derived_before_the_bounded_action_cap(repo):
+    """RD#5: an item-scoped implement run must not let another item consume its action cap."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "higher", "--priority", "1")[0] == 0
+
+    out = dispatch(repo, agent="controller", item="PAUSED", briefs=False)
+
+    rows = out.data.get("actions", [])
+    assert [(r.get("verb"), r.get("item")) for r in rows] == [("resume", "PAUSED")]
+    phase_out = dispatch(repo, agent="controller", item="P1", briefs=False)
+    assert [(r["verb"], r["item"]) for r in phase_out.data["actions"]] == [("resume", "PAUSED")]
+
+
 def _paused_with_approval(log, cfg, *, ttl_s: float) -> None:
     log.append("phase.added", "P1", {"title": "phase"})
     _task(log, "PAUSED", parent="P1", priority=1)
@@ -251,6 +264,20 @@ def test_b92_pending_approval_is_an_exact_question_not_a_claim(log, cfg):
     assert "Approve exactly this paused-item review?" in row["question"]
 
 
+def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
+    """RD#4: landed work must not park behind an approval that no longer gates it."""
+    _paused_with_approval(log, cfg, ttl_s=60.0)
+    log.append("worktree.merged", "PAUSED", {"sha": "abc123", "branch": "ddflow/PAUSED"})
+    st = fold(log.read_all())
+
+    (action,) = [a for a in monitor(cfg, st, now=100.0) if a.item == "PAUSED"]
+
+    assert action.verb == "complete"
+    assert action_row(cfg, action, owner="controller", now=100.0)["next_call"]["cli"].endswith(
+        "complete PAUSED"
+    )
+
+
 def test_b92_expired_approval_does_not_create_an_endless_wait(log, cfg):
     """B92d56a6af6: expiry returns to resume; the ordinary refusal route makes any new ask."""
     _paused_with_approval(log, cfg, ttl_s=1.0)
@@ -297,3 +324,28 @@ def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
     row = action_row(cfg, action, owner="controller", now=deadline + 1)
     assert row["attempt_budget"] == cfg.dispatch.resume_per_lane_h
     assert row["next_call"]["cli"] == "ddflow recover --item PAUSED --plan"
+
+
+def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
+    """RD#3: pause/stop must use exactly the monitor's unclean-checkpoint guard."""
+    log.append("task.added", "PAUSED", {"title": "paused"})
+    log.append("item.paused", "PAUSED", {"uncommitted": 1, "not_committed": "git refused"})
+    st = fold(log.read_all())
+    item = st.items["PAUSED"]
+
+    assert (
+        continuation_row(cfg, st, item, note="stop", owner="controller", now=100.0)["verb"]
+        == "fill"
+    )
+
+
+def test_b92_stop_handoff_revalidates_a_stale_checkpoint(log, cfg):
+    log.append("task.added", "PAUSED", {"title": "paused"})
+    log.append("item.paused", "PAUSED", {"uncommitted": 0, "sha": "abc123"})
+    st = fold(log.read_all())
+    item = st.items["PAUSED"]
+    now = epoch(item.paused["at"]) + cfg.lease.ttl_s + 1
+
+    row = continuation_row(cfg, st, item, note="stop", owner="controller", now=now)
+
+    assert row["verb"] == "recover" and "revalidate" in row["blocker"]["detail"]

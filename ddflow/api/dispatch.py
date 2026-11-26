@@ -59,6 +59,7 @@ def dispatch(
     phase: str = "",
     agent: str = "",
     phase_only: bool = False,
+    item: str = "",
     briefs: bool = True,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
@@ -117,7 +118,10 @@ def dispatch(
     ]
     lane_plan = lane_chains(st, cfg, p.ready)
     monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live)
-    scope = _scope_ids(st, phase, phase_only)
+    if item:
+        scope = _scope_ids(st, item, phase_only) if item in {p.id for p in st.phases()} else {item}
+    else:
+        scope = _scope_ids(st, phase, phase_only)
     if scope is not None:
         monitored = [a for a in monitored if a.item in scope]
     shown = monitored[: cfg.dispatch.actions_max] if cfg.dispatch.actions_max else monitored[:1]

@@ -103,9 +103,30 @@ def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
         "deadline_at": 2000,
         "attempt_budget": 0,
         "next_call": {"cli": "ddflow approvals ask Qexact"},
+        "approval": {"id": "Qexact", "digest": "abc123", "expires_at": "2026-11-26T18:00:00Z"},
     }
     text, _ = _decide({**_data(0), "actions": [action]})
     assert "question paused-item" in text and "ddflow approvals ask Qexact" in text
+    for needle in ("Qexact", "abc123", "2026-11-26T18:00:00Z"):
+        assert needle in text
+
+
+def test_b92_route_less_question_does_not_hide_an_executable_recovery():
+    """RD#2: an empty route is not a continuation and must not suppress independent work."""
+    empty = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "op",
+        "next_call": {"tool": "AskUserQuestion"},
+    }
+    recover = {
+        "verb": "recover",
+        "item": "fix-B",
+        "owner": "controller",
+        "next_call": {"cli": "ddflow recover --item fix-B --plan"},
+    }
+    text, _ = _decide({**_data(1), "actions": [empty, recover], "starts": [{"item": "fix-C"}]})
+    assert "recover fix-B" in text and "ddflow recover --item fix-B --plan" in text
 
 
 def test_steer_moves_ride_along_but_never_trigger():
