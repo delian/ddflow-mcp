@@ -39,6 +39,7 @@ from ..docsonly import diff_is_docs_only, diff_is_trivial
 from ..gates import reviewers as GR
 from ..gates.evidence import head_of
 from ..gates.evidence import tree_being_completed as _tree_being_completed
+from ..review.model import named_families
 from ._changed import changed_paths
 from ._lineage import descends_by_state_only
 from .rules_notes import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -268,7 +269,9 @@ def _independence(
     exclusion class either (B-lockfile-only-item-cannot-complete): no reviewer can be
     sent generated content, the review gates record that UNAVAILABLE, and -- while none
     actually reviewed -- no cross-family reviewer is demanded."""
-    ok, why = G.reviewer_independence(state, cfg, it.id, model, gdefs)
+    ok, why = G.reviewer_independence(
+        state, cfg, it.id, model, gdefs, named_families=named_families(repo)
+    )
     needed = needs_independent_reviewer(it, cfg, paths, repo, GR.reviewer_ran(state, it.id, gdefs))
     if needed and not ok and excused is None:
         return why, [f"reviewer independence not satisfied: {why}"]

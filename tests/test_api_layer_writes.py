@@ -146,6 +146,86 @@ def test_b31c0ec840e_supersede_refuses_a_replacement_cycle(repo):
     assert api.decision_show(repo, "D2").data["decision"]["status"] == "accepted"
 
 
+def test_b5e511ff249_decision_add_refuses_to_supersede_itself(repo):
+    """B5e511ff249: a new decision cannot be born superseded by itself."""
+
+    run_cli(repo, "init")
+
+    refused = api.decision_add(
+        repo, api.decisions.Draft(id="D-self", title="self", decision="x", supersedes="D-self")
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "cannot replace itself" in refused.reason
+    assert api.decision_show(repo, "D-self").exit == FAIL
+
+
+def test_b5e511ff249_decision_add_refuses_a_nonexistent_target(repo):
+    """B5e511ff249: forward references can become a cycle on the next add."""
+
+    run_cli(repo, "init")
+
+    refused = api.decision_add(
+        repo, api.decisions.Draft(id="D-new", title="new", decision="x", supersedes="D-missing")
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "no such decision 'D-missing'" in refused.reason
+    assert refused.data["by"] == "D-new"
+    assert api.decision_show(repo, "D-new").exit == FAIL
+
+
+def test_b5e511ff249_decision_add_link_only_extends_still_validates(repo):
+    """B5e511ff249: a link-only --extends answer must not bypass validation."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D-old", "--title", "old", "--decision", "a")
+
+    code, out, err = run_cli(
+        repo,
+        "decision",
+        "add",
+        "--id",
+        "D-new",
+        "--title",
+        "extended",
+        "--decision",
+        "more detail",
+        "--supersedes",
+        "D-missing",
+        "--extends",
+        "D-old",
+    )
+
+    assert code == FAIL, (out, err)
+    assert "no such decision 'D-missing'" in err
+
+
+def test_b5e511ff249_decision_add_refuses_a_supersession_cycle(repo):
+    """B5e511ff249: re-recording an id must not close a replacement cycle."""
+
+    run_cli(repo, "init")
+    assert (
+        api.decision_add(repo, api.decisions.Draft(id="D1", title="one", decision="a")).exit == OK
+    )
+    assert (
+        api.decision_add(
+            repo, api.decisions.Draft(id="D2", title="two", decision="b", supersedes="D1")
+        ).exit
+        == OK
+    )
+
+    refused = api.decision_add(
+        repo,
+        api.decisions.Draft(id="D1", title="one revised", decision="c", supersedes="D2"),
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "supersession cycle" in refused.reason
+    assert refused.data["by"] == "D1"
+    assert api.decision_show(repo, "D2").data["decision"]["status"] == "accepted"
+
+
 def test_a_decision_must_say_what_was_DECIDED(repo):
     """The refusal that gives the record its value, probed for the first time.
 

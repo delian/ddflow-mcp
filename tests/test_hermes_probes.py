@@ -40,6 +40,18 @@ def test_the_container_command_mounts_only_the_probe_directory(tmp_path):
     assert "-e" not in argv and "--env-file" not in argv  # no secret and no env at all
 
 
+def test_b5e4c3b1f88_probe_directory_under_home_is_not_a_forbidden_host_path():
+    """B5e4c3b1f88: normalize the probe path before checking forbidden hosts."""
+
+    probe_dir = Path("/home/ddflow-hermes-test-probe")
+    argv = R.container_argv("ddflow-hermes-probe-x", probe_dir, image="ubuntu:22.04")
+    mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
+    joined = " ".join(argv).replace(str(probe_dir), "<probe-dir>")
+
+    assert mounts == [f"{probe_dir}:/probe"]
+    assert "/home" not in joined
+
+
 def test_a_probe_directory_that_is_not_empty_or_is_a_home_is_refused(tmp_path):
     (tmp_path / "x").write_text("y")
     with pytest.raises(R.Refused):
