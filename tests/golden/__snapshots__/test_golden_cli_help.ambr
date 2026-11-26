@@ -2366,7 +2366,7 @@
                           no glob overlap with them or a live lease
     --lanes LANES         partition the ready work into N conflict-free lanes (needs/glob-linked
                           items share a lane, in dependency order)
-    --per-lane PER_LANE   with --lanes: most items per lane (default [lanes] chain_max_items)
+    --per-lane PER_LANE   with --lanes: most items per lane (default [next] per_lane)
     --full                print everything: lift the default output caps ([output] max_rows,
                           max_chars) for this call
     --cursor CURSOR       resume a cut list at this row (the number the previous footer gave)
