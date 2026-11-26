@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "session_id": "s-claude-1", "model": "fake-model", "tools": []}
+{"type": "assistant", "session_id": "s-claude-1", "message": {"role": "assistant", "content": [{"type": "text", "text": "working"}]}}
+{"type": "result", "subtype": "success", "is_error": false, "result": "FAKE-FINAL-ANSWER claude", "session_id": "s-claude-1", "total_cost_usd": 5.0, "num_turns": 1, "usage": {"input_tokens": 5, "output_tokens": 2}}
