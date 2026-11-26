@@ -139,6 +139,12 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **worktree and task file as flags** (XA-headless-dir-file-fields): `[headless] dir_flag` (kilo and
+  opencode: `--dir`) carries the lane worktree `{dir}`, added only when the descriptor names it (the
+  process cwd is the worktree anyway); `[headless] file_flag` (`--file`) hands over the private task
+  file `{prompt_file}` as the LAST flag (both agents read it as a list). An agent without `file_flag`
+  gets the task on stdin. The kilo/opencode extension reads both from the descriptor and refuses a
+  descriptor without `file_flag`.
 - **hooks:** `swarm.lanehooks` installs what the descriptor can host (a `--settings` file for a
   settings-arg harness, else the worktree's lease-checking git hook: level `detect`) and the
   template's `min_hooks` is judged on it.
