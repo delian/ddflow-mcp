@@ -188,7 +188,7 @@ def _add_authoring_verbs(verbs) -> None:
         if name == "pause":
             p.add_argument(
                 "--until",
-                default="",
+                default=None,
                 help="an instant (2026-12-01T09:00Z) or a duration (2h, 3d): the job stays enabled, "
                 "skips its occurrences until then and resumes by itself",
             )

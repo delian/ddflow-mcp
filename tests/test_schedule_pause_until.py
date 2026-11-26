@@ -151,10 +151,12 @@ def _ten_minutely(proj: Path) -> None:
 def test_an_occurrence_inside_the_pause_judged_after_it_is_skipped_not_run_late(proj, runs):
     _ten_minutely(proj)
     t0 = time.time() + 5
-    assert SA.pause(proj, "audit", until="30m", now=t0).exit == 0
-    until = clock.epoch(state(proj).schedules["audit"].paused_until)
-    # no tick during the pause; the first one comes a minute after it, inside the grace of the
-    # occurrence scheduled before the instant
+    boundary = (int(t0 + 1800) // 600 + 1) * 600  # a */10 occurrence at least 30 minutes ahead
+    until = boundary + 300  # the pause ends 5 minutes after that occurrence
+    stamp = clock.iso_at(until, timespec="seconds").replace("+00:00", "Z")
+    assert SA.pause(proj, "audit", until=stamp, now=t0).exit == 0
+    # no tick during the pause; the first one comes a minute after it: the occurrence at `boundary`
+    # (inside the pause, still within its grace) is the due one, and no occurrence lies after `until`
     rep = tick(proj, until + 60)
     assert not runs, [r.data() for r in rep.rows]
     assert any(r.state == SF.SKIPPED and "paused until" in r.reason for r in rep.rows)
@@ -287,6 +289,9 @@ def test_the_cli_and_the_mcp_action(proj):
     define(proj, "other")
     got = SX.run_args(proj, ["pause", "other", "@until=1h", "@reason=quiet"], agent="a")
     assert got.exit == 0 and got.data["paused_until"]
+    empty = run_cli(proj, "schedule", "pause", "other", "--until", "")
+    assert empty[0] == 1  # an empty --until is the grammar's refusal, never a silent disable
+    assert state(proj).schedules["other"].enabled is True
     plain = SX.run_args(proj, ["pause", "other", "@reason=off"], agent="a")
     assert plain.exit == 0  # without --until, pause is still disable-with-a-reason
 

@@ -430,7 +430,7 @@ def _resume(p: _Pass) -> None:
                         "reason": f"the pause until {stamp} ended",
                     },
                 )
-        job.paused_by = ""
+                job.paused_by = ""
 
 
 def _overlap(p: _Pass, d: SV.Defined) -> list[str]:

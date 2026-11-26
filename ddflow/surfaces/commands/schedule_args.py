@@ -270,7 +270,9 @@ def _remove(repo, ns, agent, via_mcp):
 def _switch(verb: str):
     def run(repo, ns, agent, via_mcp):
         why = ns.get("reason") or ("paused" if verb == "pause" else "")
-        if verb == "pause" and ns.get("until"):
+        if (
+            verb == "pause" and ns.get("until") is not None
+        ):  # given, even empty: the grammar judges it
             return SA.pause(
                 repo, ns["id"], until=str(ns["until"]), reason=why, agent=agent, via_mcp=via_mcp
             )
