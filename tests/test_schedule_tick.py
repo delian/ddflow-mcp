@@ -636,3 +636,15 @@ def test_process_death_and_out_of_memory_are_never_swallowed(fatal):
             raise BaseExceptionGroup("exit", [SystemExit(1)])
         except ST.NONFATAL:
             pytest.fail("a group carrying SystemExit was tolerated")
+
+
+def test_a_memory_error_wrapped_in_a_group_still_ends_the_tick(proj):
+    define(proj)
+    ST.RUNNERS.register(
+        lambda c: (_ for _ in ()).throw(ExceptionGroup("oom", [MemoryError()])), "note"
+    )
+    try:
+        with pytest.raises(ExceptionGroup):
+            tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")

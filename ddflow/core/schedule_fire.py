@@ -43,8 +43,8 @@ RECORDED_AS_RUN = (RAN, FAILED)
 #: list of what we expect (B6fccd69645 added the direct `Exception` subclasses the first list missed, e.g.
 #: a `StopIteration` from `next()` on empty data, and `ExceptionGroup`, what a task group raises). A
 #: `BaseExceptionGroup` (one carrying a `KeyboardInterrupt` or `SystemExit`) is not an `ExceptionGroup`
-#: and stays fatal; an `ExceptionGroup` that happens to wrap a `MemoryError` is tolerated as the group
-#: it is (the group, not the leaf, is what the except clause sees). It lives in this leaf so that
+#: and stays fatal; an `ExceptionGroup` that wraps a `MemoryError` is re-raised by every handler through
+#: `raise_if_fatal` (the except clause sees only the group). It lives in this leaf so that
 #: `services.schedule_tick` and `services.jobfacts` share it without an import cycle.
 NONFATAL = (
     ArithmeticError,
@@ -67,6 +67,17 @@ NONFATAL = (
     ValueError,
     Warning,
 )
+#: What no handler may turn into a failed run, even wrapped in an `ExceptionGroup`.
+FATAL_LEAVES = (MemoryError,)
+
+
+def raise_if_fatal(exc: BaseException) -> None:
+    """Re-raise ``exc`` when it is an `ExceptionGroup` carrying a fatal leaf (`MemoryError`): every
+    `except NONFATAL` handler calls this first, so an out-of-memory process dies however it was wrapped."""
+    if isinstance(exc, BaseExceptionGroup) and exc.subgroup(FATAL_LEAVES) is not None:
+        raise exc
+
+
 HOUR_S = float(clock.AGE_UNITS["h"][0])  # seconds in the hour the hourly cap counts over
 
 Fires = Mapping[str, list[dict[str, Any]]]
