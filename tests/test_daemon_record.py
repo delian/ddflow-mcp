@@ -49,6 +49,8 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.rules is not None
     assert kind.rules.lifecycle is not None
     assert kind.rules.lifecycle.initial == "stopped"
+    assert "independent lifecycle histories" in kind.declined["merge"]
+    assert "causal owner/state history" in kind.declined["split"]
 
 
 def _add_running(repo):
@@ -74,6 +76,44 @@ def test_record_create_read_and_repeated_update_are_durable_and_idempotent(repo)
     repeated = R.record_edit(repo, kind, "tick", {"state": "running"})
     assert repeated.exit == O.NOTHING
     assert R.record_show(repo, kind, "tick").data["history_total"] == 3
+
+
+def test_merge_declines_lifecycle_bypass_without_writes(repo):
+    kind = R.KINDS["daemon"]
+    assert R.record_add(repo, kind, "a", _fields()).exit == O.OK
+    assert R.record_add(repo, kind, "b", _fields()).exit == O.OK
+    assert R.record_edit(repo, kind, "b", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "b", {"state": "running"}).exit == O.OK
+    before = len(_base._load(repo)[0].read_all())
+
+    out = LC.record_merge(repo, kind, ["b"], into="a", take=["state=b"], reason="test")
+
+    assert out.exit == O.REFUSED
+    assert "independent lifecycle histories" in out.reason
+    assert len(_base._load(repo)[0].read_all()) == before
+    assert R.record_show(repo, kind, "a").data["fields"]["state"] == "stopped"
+    assert R.record_show(repo, kind, "b").data["fields"]["state"] == "running"
+    assert R.record_edit(repo, kind, "a", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "a", {"state": "running"}).exit == O.OK
+
+
+def test_split_declines_initial_state_bypass_without_writes(repo):
+    kind = R.KINDS["daemon"]
+    assert R.record_add(repo, kind, "live", _fields()).exit == O.OK
+    assert R.record_edit(repo, kind, "live", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "live", {"state": "running"}).exit == O.OK
+    before = len(_base._load(repo)[0].read_all())
+    parts = [
+        "one:kind=scheduler,owner=operator,command=first,state=running",
+        "two:kind=scheduler,owner=operator,command=second,state=running",
+    ]
+
+    out = LC.record_split(repo, kind, "live", parts=parts, reason="test")
+
+    assert out.exit == O.REFUSED
+    assert "causal owner/state history" in out.reason
+    assert len(_base._load(repo)[0].read_all()) == before
+    assert R.record_show(repo, kind, "live").data["fields"]["state"] == "running"
 
 
 def test_tombstone_history_contains_each_causal_transition(repo):

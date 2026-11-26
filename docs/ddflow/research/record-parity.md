@@ -15,7 +15,7 @@ Capabilities, in column order: create, edit, append, filter, revise, supersede, 
 | commlog | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | constellation_member | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | contract | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
-| daemon | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | yes | yes | - | yes | - |
+| daemon | yes | yes | - | yes | yes | - | - | declined | declined | yes | - | yes | yes | yes | yes | yes | - | yes | - |
 | evalfixture | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | fitness | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | proposal | yes | yes | - | yes | yes | - | - | - | - | declined | - | - | yes | yes | - | - | - | yes | - |
