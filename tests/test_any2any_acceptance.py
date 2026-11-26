@@ -136,6 +136,16 @@ class Proj:
             if '"lane.ended"' in ln and lane in ln
         ]
 
+    def person(self) -> str:
+        """The person's default identity: the agent of the `task.added` the fixture ran with no
+        --agent (what a person at a terminal is recorded as)."""
+        for f in (self.repo / ".ddflow" / "events").glob("*.jsonl"):
+            for ln in f.read_text().splitlines():
+                e = json.loads(ln)
+                if e.get("kind") == "task.added" and e.get("subject") == ITEM:
+                    return e["agent"]
+        raise AssertionError("no task.added for the fixture's item")
+
     def start(self, worker: str, master_agent: str = "", item: str = ITEM) -> str:
         code, got, raw = self.spawn(
             "--run", "--template", worker, "--item", item, agent=master_agent
@@ -254,10 +264,7 @@ def test_run_supervises_the_worker_to_one_end(proj, master, worker):
     st = proj.wait_state(lane, "ended", "failed", "gone")
     assert st["state"] == "ended", st
     entry = REG.read(proj.repo, lane)
-    if master == "person":  # the person's own default identity: not a lead's, not the lane's
-        assert entry.master and entry.master != lane and not entry.master.endswith("-lead")
-    else:
-        assert entry.master == _master_agent(master), entry.master
+    assert entry.master == (_master_agent(master) or proj.person()), entry.master
     assert len(proj.ended(lane)) == 1, proj.ended(lane)
     seen = FA.record(proj.rec, worker)
     assert seen, f"the fake {worker} never ran"
