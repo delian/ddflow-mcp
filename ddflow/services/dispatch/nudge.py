@@ -101,12 +101,11 @@ def _manual_question(actions: list[dict]) -> str:
     return ""
 
 
-def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
-    continuation = _continuation(data.get("actions") or [], free)
-    if continuation:
-        return continuation
-    actions = data.get("actions") or []
+def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
+    """Starts the bounded action rows actually permit, excluding same-item blocked recovery."""
     fills = [a for a in actions if a.get("verb") == "fill"]
+    if fills:
+        return [str(a["item"]) for a in fills if a.get("state") == "actionable" and a.get("item")]
     blocked = {
         str(a.get("item"))
         for a in actions
@@ -114,17 +113,20 @@ def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
         and a.get("verb") in {"recover", "resume", "fill"}
         and a.get("item")
     }
-    # Once dispatch supplies bounded fills, raw starts must not bypass their autonomous
-    # budget. Legacy launch plans retain only starts not explicitly withheld by an action.
-    ready = (
-        [str(a.get("item")) for a in fills if a.get("state") == "actionable" and a.get("item")]
-        if fills
-        else [
-            str(r.get("item"))
-            for r in data.get("starts") or []
-            if r.get("item") and str(r.get("item")) not in blocked
-        ]
-    )
+    # Legacy launch plans retain only starts not explicitly withheld by an action.
+    return [
+        str(r.get("item"))
+        for r in data.get("starts") or []
+        if r.get("item") and str(r.get("item")) not in blocked
+    ]
+
+
+def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
+    continuation = _continuation(data.get("actions") or [], free)
+    if continuation:
+        return continuation
+    actions = data.get("actions") or []
+    ready = _ready_ids(data, actions)
     if free <= 0 or not ready:
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
