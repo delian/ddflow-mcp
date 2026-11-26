@@ -34,6 +34,22 @@ OUTCOMES = (RAN, FAILED, SKIPPED, INTERRUPTED, AWAITING_APPROVAL, UNAVAILABLE)
 #: The outcomes that make `cadence.ran` record the occurrence as done for the evaluator.
 RECORDED_AS_RUN = (RAN, FAILED)
 
+#: What a fire runner, a tick stage or a fact may raise without taking the call that asked down with
+#: it: every ordinary error family, never `KeyboardInterrupt` or `SystemExit` (a dying process must
+#: die, and its claim is then recovered as `interrupted`). Named, not `Exception`: the architecture
+#: ratchet counts blind excepts and this is a list of what we expect. It lives in this leaf so that
+#: `services.schedule_tick` and `services.jobfacts` (which the tick reads) share it without a cycle.
+NONFATAL = (
+    ArithmeticError,
+    AssertionError,
+    AttributeError,
+    ImportError,
+    LookupError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 HOUR_S = float(clock.AGE_UNITS["h"][0])  # seconds in the hour the hourly cap counts over
 
 Fires = Mapping[str, list[dict[str, Any]]]

@@ -28,8 +28,8 @@ NEW = {
     ],
     "when": {
         "all": [
-            {"fact": "main_green", "op": "==", "value": True},
-            {"not": {"fact": "freeze", "op": "==", "value": True}},
+            {"fact": "main_red", "op": "==", "value": False},
+            {"not": {"fact": "queue_idle", "op": "==", "value": True}},
         ]
     },
     "action": {"kind": "command", "argv": ["ddflow", "cadence", "--ran", "lessons_pass"]},

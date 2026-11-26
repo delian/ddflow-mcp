@@ -12,7 +12,9 @@ What a job may carry, in the operator's terms (decision D-schedule-semantics-202
   ``event`` (an event kind or moment, optionally matched, debounced, cooled down) and ``threshold``
   (a metric, an operator, a number) entries sharing one action and one policy;
 * ``when`` -- a predicate tree over named facts (``all`` / ``any`` / ``not`` / a ``{fact, op, value}``
-  leaf): DATA, never an expression to evaluate here (SJ-when does that, UNAVAILABLE-aware);
+  leaf), or the stored text of a condition, ``{expr = "..."}``: DATA, never evaluated here. Its shape is
+  bound here; whether it compiles against the registered facts is `when_check`'s answer, which the
+  service layer injects (`services.jobwhen_grammar.check`, SJ-when-wiring), as it injects `zone_ok`;
 * ``action`` -- what a firing does: ``file_item``, ``check``, ``command``, ``prompt``, ``notify``,
   ``bug`` or ``note``; a command is an argv LIST, never a shell line, and is read-only unless it says
   ``mutating`` (which only a person may set);
@@ -39,6 +41,7 @@ from typing import Any
 
 from . import clock as CK
 from . import fieldcheck as FC
+from . import jobwhen as JW
 from . import schedule_spec as SS
 from .records import Schedule
 
@@ -118,6 +121,10 @@ AUTHOR_FIELDS = (
     "owner",
 )
 ZoneOk = Callable[[str], bool]
+#: A condition's definition-time problems against the registered facts (empty when it compiles).
+WhenCheck = Callable[[Any], list[str]]
+#: The stored form of a condition written as text, defined once in the grammar (`core.jobwhen`).
+WHEN_EXPR = JW.EXPR_KEY
 
 
 def _is_num(v: Any) -> bool:
@@ -313,10 +320,34 @@ def _when_node(node: Any, depth: int, budget: list[int], errors: list[str]) -> d
     return _when_group(shapes[0], node, depth, budget, errors)
 
 
-def check_when(v: Any, errors: list[str]) -> dict[str, Any]:
+def _when_expr(v: dict[str, Any], errors: list[str]) -> dict[str, Any]:
+    """``{expr = "..."}``: one non-empty text within the grammar's source limit, nothing beside it."""
+    text = v[WHEN_EXPR]
+    if len(v) != 1 or not isinstance(text, str) or not text.strip() or len(text) > JW.MAX_SOURCE:
+        errors.append(
+            f"when.{WHEN_EXPR} is the only key of its table and a non-empty condition text of at most "
+            f"{JW.MAX_SOURCE} characters, got {v!r:.60}"
+        )
+        return {}
+    return {WHEN_EXPR: text}
+
+
+def check_when(v: Any, errors: list[str], when_check: WhenCheck | None = None) -> dict[str, Any]:
+    """A job's condition: the declarative table or the stored text. Its shape is checked here; with
+    `when_check` (the service layer's compiler) also its facts, types and arguments -- a refusal names
+    the column of the text or the path in the table."""
     if v in ({}, None):
         return {}
-    return _when_node(v, 1, [MAX_WHEN_NODES], errors)
+    if isinstance(v, dict) and WHEN_EXPR in v:
+        clean = _when_expr(v, errors)
+    else:
+        clean = _when_node(v, 1, [MAX_WHEN_NODES], errors)
+    if clean and when_check is not None:
+        problems = when_check(clean)
+        errors += [p if p.startswith("when") else f"when: {p}" for p in problems]
+        if problems:
+            return {}
+    return clean
 
 
 # -- action ----------------------------------------------------------------------------------------
@@ -493,10 +524,10 @@ def check_owner(v: Any, errors: list[str]) -> str:
     return v
 
 
-#: The checkers of the fields `AUTHOR_FIELDS` names, except `tz`, which also takes `zone_ok`.
+#: The checkers of the fields `AUTHOR_FIELDS` names, except `tz` and `when`, which also take what the
+#: service layer injects (`zone_ok`, `when_check`).
 CHECKS: dict[str, FC.Check] = {
     "triggers": check_triggers,
-    "when": check_when,
     "action": check_action,
     "on_gap": FC.one_of("on_gap", ON_GAP),
     "on_fold": FC.one_of("on_fold", ON_FOLD),
@@ -563,6 +594,7 @@ def normalize(
     author: str = "person",
     zone_ok: ZoneOk | None = None,
     cadence_ok: bool = False,
+    when_check: WhenCheck | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """The new fields of ``spec`` typed, and every problem with the whole definition that these
     fields decide: a derived field named, a cadence or trigger missing, a notify without owner
@@ -576,6 +608,8 @@ def normalize(
     }
     if "tz" in spec:
         out["tz"] = check_tz(spec["tz"], errors, zone_ok)
+    if "when" in spec:
+        out["when"] = check_when(spec["when"], errors, when_check)
     if author not in AUTHORS:
         errors.append(f"author must be one of {', '.join(AUTHORS)}, got {author!r}")
     errors += _definition_errors(spec, out, partial=partial, cadence_ok=cadence_ok)
