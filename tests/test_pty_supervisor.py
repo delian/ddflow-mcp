@@ -80,7 +80,10 @@ def alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 @pytest.fixture(autouse=True)
@@ -111,6 +114,33 @@ def start(repo, tmp_path, request):
 
     go.cfg = cfg
     return go
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(), ProcessLookupError()])
+def test_b2a16e34510_alive_treats_proc_stat_disappearing_as_exit(monkeypatch, error):
+    """A successful kill probe does not keep /proc alive until the stat read starts."""
+    pid = os.getpid()
+    assert alive(pid)
+
+    monkeypatch.setattr(os, "kill", lambda _pid, _signal: None)
+
+    def disappear(_path):
+        raise error
+
+    monkeypatch.setattr(Path, "read_text", disappear)
+    assert not alive(pid)
+
+
+def test_b2a16e34510_alive_does_not_hide_other_stat_errors(monkeypatch):
+    """Only a process that vanished is dead; an unreadable live process remains an error."""
+    monkeypatch.setattr(os, "kill", lambda _pid, _signal: None)
+
+    def denied(_path):
+        raise PermissionError()
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(PermissionError):
+        alive(os.getpid())
 
 
 # -- the protocol -------------------------------------------------------------------------------
