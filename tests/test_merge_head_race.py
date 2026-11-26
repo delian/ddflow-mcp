@@ -368,3 +368,44 @@ def test_a_directory_rename_target_is_known_as_the_merges(tmp_path):
     assert problems == [] and "new/added.py" in paths
     assert not (repo / "new" / "added.py").exists()
     assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_wildcard_file_name_is_put_back_literally(tmp_path):
+    """A branch file literally named 'pkg*' must not match another agent's staged 'pkg-one'."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    (repo / "pkg*").write_text("star\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "literal star name")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "pkg-one").write_text("theirs\n")
+    _run(repo, "add", "pkg-one")
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
+    assert (repo / "pkg-one").read_text() == "theirs\n"
+    assert _run(repo, "diff", "--cached", "--name-only") == "pkg-one"
+
+
+def test_a_conflict_without_a_final_newline_is_recognised(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_bytes(b"main")  # no final newline on either side
+    _run(repo, "commit", "-qam", "main edit")
+    _run(repo, "checkout", "-q", "item")
+    (repo / "code.py").write_bytes(b"item")
+    _run(repo, "commit", "-qam", "item edit, no newline")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
+    assert (repo / "code.py").read_bytes() == b"main"

@@ -67,11 +67,11 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     on_disk = tree / path
     if not want or not on_disk.is_file() or on_disk.is_symlink():
         return False
-    text = _W.git(tree, "cat-file", "-p", f"{result}:{path}")
-    if not text.ok:
+    blob = _W.git(tree, "cat-file", "-p", f"{result}:{path}", binary=True)
+    if not blob.ok or blob.out_bytes is None:
         return False
-    body = text.out if start == "HEAD" else text.out.replace(f"<<<<<<< {start}", "<<<<<<< HEAD")
-    expected = _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body + "\n")
+    body = blob.out_bytes.replace(f"<<<<<<< {start}".encode(), b"<<<<<<< HEAD")  # raw bytes
+    expected = _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body)
     have = _W.git(tree, "hash-object", "--", path)
     return expected.ok and have.ok and expected.out == have.out
 
