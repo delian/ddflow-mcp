@@ -10,9 +10,11 @@ import json
 import pytest
 from conftest import run_cli
 
+import ddflow.api.record_kind_data as KDA
 from ddflow.api import _base
 from ddflow.api import record_lifecycle as LC
 from ddflow.api import records as R
+from ddflow.api.records import _verbs as RV
 from ddflow.core import daemons as D
 from ddflow.core import outcome as O
 from ddflow.core.model import fold
@@ -256,6 +258,87 @@ def test_shared_sensitivity_label_roundtrips_without_inventing_one(repo):
     assert D.DaemonRecord.from_fields("labelled", labelled.to_fields()).sensitivity == "restricted"
     assert plain.sensitivity is None
     assert D.LABEL_FIELD not in plain.to_fields()
+
+
+def test_project_defined_daemon_schema_remains_readable(repo):
+    original = R.KINDS["daemon"]
+    path = repo / KDA.PROJECT_DIR / "daemon.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        """name = "daemon"
+summary = "project daemon declaration with a site note"
+title = "command"
+text = ["command", "site_note"]
+[[field]]
+name = "kind"
+required = true
+[[field]]
+name = "command"
+default = ""
+[[field]]
+name = "owner"
+required = true
+[[field]]
+name = "site_note"
+default = ""
+"""
+    )
+    KDA.load_project(repo)
+    try:
+        fields = {
+            "kind": "scheduler",
+            "command": "declared only",
+            "owner": "operator-a",
+            "site_note": "west",
+        }
+        assert R.record_add(repo, R.KINDS["daemon"], "extended", fields).exit == O.OK
+
+        shown = R.record_show(repo, R.KINDS["daemon"], "extended")
+        assert shown.exit == O.OK, shown.reason
+        assert shown.data["fields"] == fields
+        facts = shown.data["daemon_facts"]
+        assert facts["availability"] == "unavailable"
+        assert "site_note" in facts["projection_error"]
+
+        code, out, err = run_cli(repo, "record", "daemon", "show", "extended")
+        assert code == 0, err
+        assert "west" in out
+        reply = Server(repo).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "ddflow_record",
+                    "arguments": {"args": ["daemon", "show", "extended"]},
+                },
+            }
+        )
+        result = reply["result"]
+        assert not result.get("isError"), result
+        assert json.loads(result["content"][0]["text"])["fields"] == fields
+    finally:
+        R.forget("daemon")
+        R.declare(original)
+
+
+def test_record_show_projection_uses_one_returned_record(repo, monkeypatch):
+    original_show = RV.DEFS.def_show
+
+    def add_then_show(*args, **kwargs):
+        assert (
+            R.record_add(repo, R.KINDS["daemon"], "between", _fields(owner="operator-a")).exit
+            == O.OK
+        )
+        return original_show(*args, **kwargs)
+
+    monkeypatch.setattr(RV.DEFS, "def_show", add_then_show)
+
+    shown = R.record_show(repo, R.KINDS["daemon"], "between")
+
+    assert shown.exit == O.OK, shown.reason
+    assert shown.data["fields"]["owner"] == "operator-a"
+    assert shown.data["daemon_facts"]["liveness"] == "stale_not_live"
 
 
 def test_missing_command_and_unknown_native_capability_are_unavailable():
