@@ -7,6 +7,12 @@ delta = "gemini-cli.md"
 [mcp]
 path = ".gemini/settings.json"
 shape = "mcpServers"
+config_file = ".gemini/settings.json"
+config_format = "json"
+config_key = "mcpServers"
+home_env = "GEMINI_CLI_HOME"
+config_settings = { "security.auth.selectedType" = "gemini-api-key" }
+note = "Lane door: gemini has no MCP launch flag, so a lane gets a lane-private GEMINI_CLI_HOME (the docs: root of the user-level config; the CLI uses <root>/.gemini) whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = gemini-api-key (without it a headless run exits 41 'Invalid auth method selected'). Verified 2026-11-26 on @google/gemini-cli 0.71.1 (probes/agents/gemini/out/p11, p12, p14; [mcp] takes no [facts] overlay, Bc41e66c025): in an UNTRUSTED folder every MCP server, user-level ones too, is disabled (gemini mcp list: Disabled) and a headless run exits 55, so the lane passes --skip-trust ([headless].lane_argv); trusted, ddflow connected (clientInfo gemini-cli-mcp-client) and the model was offered mcp_ddflow_ddflow_brief, but ONLY in approval mode yolo (auto_edit hid every MCP tool and run_shell_command from the headless model). A private home holds no Google login: such a lane needs an API-key route (GEMINI_API_KEY); the route endpoint is not handed over yet (GOOGLE_GEMINI_BASE_URL; B7921b946e6)."
 
 [instructions]
 reads = ["GEMINI.md"]
@@ -54,15 +60,140 @@ dir = ".gemini/worktrees"
 [env]
 session_id = ["GEMINI_SESSION_ID"]
 
+[detect]
+process_names = ["gemini"]
+client_names = ["gemini-cli-mcp-client"]
+
+[headless]
+argv = ["gemini"]
+lane_argv = ["--skip-trust"]
+model_flag = "--model"
+output_flag = "--output-format"
+output_format = "stream-json"
+resume_flag = "--resume"
+autonomy = "yolo"
+exit_codes = { "0" = "the turn completed", "1" = "general error or API failure; also an unknown flag (observed)", "41" = "authentication: no usable auth method (observed)", "42" = "input error (docs)", "53" = "turn limit exceeded (docs)", "55" = "the folder is not trusted (observed)" }
+
+[autonomy]
+profiles = { yolo = "--approval-mode yolo", auto-edit = "--approval-mode auto_edit", default = "--approval-mode default", plan = "--approval-mode plan" }
+
+[facts."headless.argv"]
+s = "verified"
+src = "probe: gemini --help; headless runs against a canned local Gemini-API stub (probes/agents/gemini/out/p14, p19, p20, p21)"
+d = "2026-11-26"
+ver = "0.71.1"
+probe = "gemini --skip-trust -m probe-model -o stream-json < prompt (GOOGLE_GEMINI_BASE_URL at a stub inside the container, no model called)"
+by = "container probe, aa-B"
+note = "docs: https://geminicli.com/docs/cli/headless/ and /docs/cli/cli-reference/ (read 2026-11-26): headless starts in a non-TTY or with -p. Observed with stdin NOT a TTY: the prompt on stdin with no -p (the lane's way), a positional prompt with stdin closed (the spawn plan's way) and -p <prompt> all ran headless, exit 0. In a TTY a positional prompt opens the interactive UI (help text). -p is appended to stdin input"
+
+[facts."headless.lane_argv"]
+s = "verified"
+src = "probe: without --skip-trust a headless run exits 55 'not running in a trusted directory' and gemini mcp list shows ddflow Disabled; with it ddflow connects (p11, p12, p16)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "--skip-trust trusts the current workspace for this session only (help); the docs' alternative is GEMINI_CLI_TRUST_WORKSPACE=true. A lane worktree is always new, hence always untrusted"
+
+[facts."headless.model_flag"]
+s = "verified"
+src = "probe: gemini --help lists -m, --model; the stub received models/probe-model:streamGenerateContent"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "aliases auto (default), pro, flash, flash-lite (docs)"
+
+[facts."headless.effort_flag"]
+s = "unverified"
+src = "probe: gemini --help lists no effort flag"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+
+[facts."headless.max_turns_flag"]
+s = "unverified"
+src = "probe: gemini --help lists no turn cap flag"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "docs: exit 53 = turn limit exceeded and the setting model.maxSessionTurns (default -1, unlimited); not set by ddflow yet: whether it bounds one headless run was not run"
+
+[facts."headless.output_flag"]
+s = "verified"
+src = "probe: -o/--output-format text|json|stream-json in --help; stream-json printed JSONL (p14)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+
+[facts."headless.output_format"]
+s = "verified"
+src = "probe: gemini -o stream-json (probes/agents/gemini/out/p14)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "events seen: init {session_id, model}, message {role user|assistant, content, delta}, result {status success, stats {total_tokens, input_tokens, output_tokens, cached, input, duration_ms, tool_calls, models{<id>: tokens}}}; docs add tool_use, tool_result, error. No cost field: cost is unavailable, never 0. No stream rules ship yet (lane C)"
+
+[facts."headless.resume_flag"]
+s = "verified"
+src = "probe: --resume <session_id> reused the init session_id and answered, exit 0 (p15)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "also 'latest' or an index (help); --session-id <uuid> starts a new session with a caller-chosen id (help, not run)"
+
+[facts."headless.exit_codes"]
+s = "verified"
+src = "probe: 0 (p14), 41 with no auth method selected (p13), 55 untrusted folder (p16), 1 for an unknown flag (p17); docs: 0, 1, 42 input error, 53 turn limit"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "41 and 55 are observed, not documented; the docs' 42 was not seen for a bad flag (that gave 1)"
+
+[facts."headless.autonomy"]
+s = "verified"
+src = "probe: with --approval-mode auto_edit the request offered no run_shell_command and no MCP tool; with yolo it offered both, mcp_ddflow_ddflow_brief included (p14, p18)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "a lane needs the shell (git, ddflow) and the ddflow MCP tools, so the lane default is yolo, as kilo's lane default is --auto. Policy docs: ask_user is treated as deny in non-interactive mode; user policies live in <home>/.gemini/policies/*.toml and workspace policies are disabled, so a narrower allow-list needs a second lane-home file (not supported by the home config yet)"
+
+[facts."autonomy.profiles"]
+s = "verified"
+src = "probe: gemini --help --approval-mode choices default, auto_edit, yolo, plan"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "--yolo is the deprecated spelling of --approval-mode yolo; in an untrusted folder the mode is overridden to default (observed). -s/--sandbox runs tools in a container (needs docker; not run)"
+
+[facts."detect.process_names"]
+s = "verified"
+src = "probe: gemini --version -> 0.71.1 (npm @google/gemini-cli@0.71.1)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+
+[facts."detect.client_names"]
+s = "verified"
+src = "probe: the MCP initialize gemini sent during a headless run carried clientInfo name gemini-cli-mcp-client, version 0.71.1 (probes/agents/gemini/out/p14-mcp-server-log.txt)"
+d = "2026-11-26"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "`gemini mcp list` connects as mcp-test-client 0.0.1 instead"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://github.com/google-gemini/gemini-cli/tree/main/docs/hooks"]
 record = "R-hx-gemini"
-unverified = ["bash-tool session id env"]
+unverified = [
+  "bash-tool session id env",
+  "a failed turn's exit code against the real service; probe: one refused-key call (ask first)",
+  "model.maxSessionTurns as a per-run cap",
+  "-s/--sandbox (docker) and the policy-engine allow-list as a narrower lane profile",
+]
+probe = "2026-11-26 container probe of @google/gemini-cli 0.71.1 (probes/agents/gemini): npm https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.71.1.tgz sha512 integrity FYDTjU+9BFPYKBcFS3vCjJol8pFyV0iHVigUNr2wZqk4vYNFgacGB5ubyrySFGM5jWxCK+1EFdcDJiEQjNomaw== (shasum a46ea50ed0b9875ae51f41ffaba9fe969a3cea28), installed at image build; node:22-bookworm-slim, non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no key (a placeholder string for GEMINI_API_KEY); the model endpoint was a canned stub on 127.0.0.1 in the container (no model called). Container, network and image removed afterwards; probes/agents/gemini/probe.sh reproduces every recorded output. The docs say Gemini CLI was replaced by Antigravity CLI on 2026-06-18 for unpaid-tier and Google One users"
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
-"native.tool" = "unknown"
+"native.tool" = "invoke_agent"
 "native.blocking" = "unknown"
 "native.background" = "unknown"
 "native.steer" = "unknown"
@@ -74,10 +205,10 @@ unverified = ["bash-tool session id env"]
 
 [facts."spawn.native.tool"]
 s = "unverified"
-src = "none read"
-d = "2026-11-16"
+src = "observed in a container probe request, 2026-11-26 (probes/agents/gemini/out/p22-offered-tools.json)"
+d = "2026-11-26"
 by = "docs read, lane-spawn-facts"
-note = "subagents are static definitions called as tool calls; the call name was not read"
+note = "subagents are static definitions called as tool calls. OBSERVED 2026-11-26 (container probe, 0.71.1): the headless request offered the model a tool named invoke_agent; its arguments and behaviour were not run, so it stays unverified (tests/test_spawn_facts.py pins gemini as not installed here)"
 
 [facts."spawn.native.blocking"]
 s = "unverified"
