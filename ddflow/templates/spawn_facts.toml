@@ -91,4 +91,3 @@ unverified = [
 
 [harness.codex.permissions]
 workspace-write = ["--sandbox", "workspace-write"]
-read-only = ["--sandbox", "read-only"]

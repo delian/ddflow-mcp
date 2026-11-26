@@ -62,7 +62,7 @@ autonomy = "workspace-write"
 exit_codes = { "0" = "the turn completed", "2" = "usage error: the arguments did not parse (an unknown flag such as --resume)" }
 
 [autonomy]
-profiles = { workspace-write = "--sandbox workspace-write", read-only = "--sandbox read-only" }
+profiles = { workspace-write = "--sandbox workspace-write" }
 
 [facts."headless.argv"]
 s = "verified"
@@ -142,7 +142,7 @@ src = "codex exec --help 0.172.0 (verified flags); https://learn.chatgpt.com/doc
 d = "2026-11-26"
 ver = "0.172.0"
 by = "container probe, aa-B"
-note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). --approve-for-me (automatic approval review, workspace-write) exists in --help but was never launched headless, so it is not offered as a profile until a probe runs it. The approval policy of exec (global -a on-request|never) was not read for exec"
+note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). --sandbox read-only (the default) and --approve-for-me (automatic approval review) exist in --help but were never launched headless, so they are not offered as profiles until a probe runs them. The approval policy of exec (global -a on-request|never) was not read for exec"
 
 [facts."detect.process_names"]
 s = "verified"
@@ -186,7 +186,7 @@ probe = "2026-11-26 container probe of codex-cli 0.172.0 (probes/agents/codex): 
 
 [facts."spawn.native.tool"]
 s = "unverified"
-src = "agent report 2026-10-12, R-spawn; OBSERVED 2026-11-26: the request codex-cli 0.172.0 sent to a canned stub offered the model namespace multi_agent_v1 with spawn_agent, wait_agent, send_input, resume_agent and close_agent (probes/agents/codex/run6.sh)"
+src = "agent report 2026-10-12, R-spawn; OBSERVED 2026-11-26: the request codex-cli 0.172.0 sent to a canned stub offered the model namespace multi_agent_v1 with spawn_agent, wait_agent, send_input, resume_agent and close_agent (probes/agents/codex/out/p20-stub-request-tools.json)"
 d = "2026-11-26"
 by = "container probe, aa-B"
 note = "kept unverified: tests/test_spawn_facts.py pins codex as not installed here (container probes are not yet admitted there; that test is another lane's). The tool NAME was seen offered; arguments and blocking were not run. A separate wait_agent tool suggests spawn_agent returns at once (unverified). The same request also offered get_goal, create_goal, update_goal (a session goal) and web_search"

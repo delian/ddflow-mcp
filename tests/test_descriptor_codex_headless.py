@@ -9,6 +9,7 @@ JSONL events the probe recorded.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -67,7 +68,7 @@ def test_codex_headless_is_codex_exec_with_jsonl_and_a_sandboxed_default():
     assert hl.mcp_flag == ""  # the door is the lane home's config.toml
     assert CODEX.autonomy.profiles[hl.autonomy] == "--sandbox workspace-write"
     assert "danger" not in " ".join(CODEX.autonomy.profiles.values())  # never offered by default
-    assert set(CODEX.autonomy.profiles) == {"workspace-write", "read-only"}  # only probed flags
+    assert set(CODEX.autonomy.profiles) == {"workspace-write"}  # the one profile a probe launched
     assert hl.exit_codes["0"] and hl.exit_codes["2"]
 
 
@@ -112,17 +113,20 @@ def test_spawn_facts_plan_codex_exec_with_the_brief_and_a_cwd_flag():
     assert any("budget" in u for u in f.unverified)  # no cost cap flag: said, not guessed
 
 
-def test_every_headless_autonomy_and_detect_fact_is_dated_with_a_state():
-    # every value of the three sections has a fact (no hand-kept subset); the [mcp] door takes
-    # no [facts] overlay (Bc41e66c025), so its date and state are pinned in the note test above
-    keys = [k for k in CODEX.facts if k.split(".")[0] in ("headless", "autonomy", "detect")]
-    given = ["headless.argv", "headless.model_flag", "headless.output_flag",
-             "headless.output_format", "headless.resume_flag", "headless.exit_codes",
-             "headless.autonomy", "autonomy.profiles", "detect.process_names",
-             "detect.client_names"]  # fmt: skip
-    assert set(given) <= set(keys)
-    for k in keys:
-        fact = CODEX.facts[k]
+def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
+    # derived from the descriptor's own values, so a new key without a fact fails here; empty
+    # fields count when a fact names them (resume_flag, output_format: a documented absence).
+    # The [mcp] door takes no [facts] overlay (Bc41e66c025): its date is pinned in the note test
+    values = [
+        f"{sec}.{f.name}"
+        for sec in ("headless", "autonomy", "detect")
+        for f in dataclasses.fields(getattr(CODEX, sec))
+        if f.name != "none" and getattr(getattr(CODEX, sec), f.name)
+    ]
+    assert len(values) == 8  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
+    for k in values:
+        fact = CODEX.facts.get(k)
+        assert fact is not None, f"{k} has a value but no [facts] entry"
         assert fact["s"] in FACT_STATES, k
         assert fact["d"] == "2026-11-26" and fact["src"], k
         if fact["s"] == "verified":
