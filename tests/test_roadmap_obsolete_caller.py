@@ -867,8 +867,8 @@ def test_the_pass_records_where_the_next_pass_starts(repo):
     st = _state(repo)
     (last,) = [r for r in RN.runs(st) if r["subject"] == RN.PASS]
 
-    assert last["evidence"]["obsolete_cursor"] == fix
-    assert RO.cursor(st) == fix
+    assert last["evidence"]["obsolete_resume"] == fix
+    assert RO.resume_point(st) == fix
 
 
 def test_a_unit_tests_gate_with_no_command_never_runs_a_recheck(repo):
@@ -899,7 +899,7 @@ def test_a_unit_tests_gate_with_no_command_never_runs_a_recheck(repo):
 
 
 def test_a_deferred_group_is_never_overtaken_by_a_smaller_one_behind_it():
-    """The kept groups are a prefix of the rotated order, so the cursor resumes at the first
+    """The kept groups are a prefix of the rotated order, so the next pass resumes at the first
     deferred group (first-fit would keep C, defer B, and B would wait forever)."""
     from ddflow.api import roadmap_obsolete as RO
 

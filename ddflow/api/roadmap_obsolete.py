@@ -152,7 +152,7 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     notes += parked
     cap = max(0, int(cfg.roadmap.max_proposals))
     max_bugs = max(0, int(cfg.roadmap.max_bugs_per_run))
-    rows, rest, alone = _capped(rows, cap, max_bugs, start_after=cursor(st))
+    rows, rest, alone = _capped(rows, cap, max_bugs, start_after=resume_point(st))
     notes += alone
     if rest:
         shown = ", ".join(rest[:SHOWN]) + (f" (+{len(rest) - SHOWN})" if len(rest) > SHOWN else "")
@@ -165,15 +165,15 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
         return OBS.Report(notes=notes)
     report = _judged(repo, cfg, rows, make_runner or runner, siblings=open_bugs_by_task(st))
     report.notes[:0] = notes
-    report.cursor = rows[-1]["target"]
+    report.resume = rows[-1]["target"]
     return report
 
 
-def cursor(st) -> str:
+def resume_point(st) -> str:
     """The fix task the last roadmap review pass rechecked last ("" before any): the next pass
     starts after it, so a group that stays red at the head cannot starve the ones behind it."""
     passes = [r for r in RN.runs(st) if r["subject"] == RN.PASS]
-    return str(passes[-1]["evidence"].get("obsolete_cursor") or "") if passes else ""
+    return str(passes[-1]["evidence"].get("obsolete_resume") or "") if passes else ""
 
 
 def _capped(
@@ -181,7 +181,7 @@ def _capped(
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """``(rows to recheck, ids left for a later run, notes)``: whole fix tasks in order, at
     most ``cap`` of them (one proposal each) and -- ``max_bugs`` > 0 -- no more bugs than
-    ``max_bugs``, starting after ``start_after`` (the last pass's `cursor`) and wrapping; the
+    ``max_bugs``, starting after ``start_after`` (the last pass's `resume_point`) and wrapping; the
     kept groups are a PREFIX of that order, so the next pass resumes at the first one left. Bugs
     sharing a task are never split (a split group could never be proposed:
     its other bug is always "not rechecked"); the first whole task is always taken, so one
