@@ -159,6 +159,19 @@ def test_the_cli_previews_a_condition_and_shows_it(proj):
     assert code == 0 and "when      facts.open_bugs >= 3" in out
 
 
+def test_the_preview_printer_hides_no_part_of_a_reply():
+    from ddflow.surfaces.commands import schedule as CMD
+
+    reply = {
+        "when": {"canonical": "facts.queue_idle", "facts": ["queue_idle"], "nodes": 1, "depth": 1},
+        "next_fires": [{"local": "2030-01-07T09:00+00:00", "utc": "2030-01-07T09:00Z"}],
+        "warnings": ["a warning"],
+    }
+    lines = CMD._preview_lines(reply)
+    assert lines[0] == "when: facts.queue_idle"
+    assert any("2030-01-07T09:00Z" in x for x in lines) and "warning: a warning" in lines
+
+
 def test_an_add_with_a_trigger_and_a_condition_echoes_both(proj):
     code, out, err = run_cli(
         proj,

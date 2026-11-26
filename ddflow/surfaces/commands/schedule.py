@@ -342,9 +342,10 @@ def _when_lines(w: dict[str, Any], lead: str = "") -> list[str]:
 
 
 def _preview_lines(data: dict[str, Any]) -> list[str]:
-    if data.get("when"):
-        return _when_lines(data["when"])
-    lines = [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
+    """The fire times and warnings of a time spec, and the condition echo when the reply has one:
+    every part the reply carries is printed, none hides another."""
+    lines = _when_lines(data.get("when") or {})
+    lines += [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
     lines += [f"warning: {w}" for w in data.get("warnings", [])]
     return lines or ["no fire time ahead"]
 
