@@ -7,7 +7,6 @@ live checkout, pauses a real worker, or deletes an adopted worktree.
 from __future__ import annotations
 
 import re
-import subprocess
 import time
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from ddflow.api import lifecycle as LC
 from ddflow.api import reporting as REPORTING
 from ddflow.core import recovery_plan as RP
 from ddflow.core.model import fold
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
@@ -108,16 +108,16 @@ def _stale_backlog_plan(repo: Path):
     log = EventLog(repo, "seed")
     log.append("phase.added", "P1", {"title": "p"})
     log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "setup"], check=True)
+    W.git(repo, "add", "-A", check=True)
+    W.git(repo, "commit", "-qm", "setup", check=True)
     claimed = LC.claim(repo, "T1", agent="crashed")
     assert claimed.exit == 0, claimed.reason
     wt = Path(claimed.data["worktree"])
     released = LC.release(repo, "T1", note="test orphan")
     assert released.exit == 0, released.reason
     log.append("task.added", "T2", {"parent": "P1", "title": "advance", "globs": ["x/*"]})
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "events-only"], check=True)
+    W.git(repo, "add", "-A", check=True)
+    W.git(repo, "commit", "-qm", "events-only", check=True)
     planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
     assert planned.exit == 0, planned.reason
     return log, wt, _action(planned.data["found"], "abandon_stale_backlog")
@@ -131,8 +131,8 @@ def test_stale_backlog_is_not_abandoned_after_the_tree_changes(repo, change):
         (wt / "new-work.txt").write_text("created after the recovery scan\n")
     else:
         (wt / "new-work.txt").write_text("committed after the recovery scan\n")
-        subprocess.run(["git", "-C", str(wt), "add", "new-work.txt"], check=True)
-        subprocess.run(["git", "-C", str(wt), "commit", "-qm", "new work"], check=True)
+        W.git(wt, "add", "new-work.txt", check=True)
+        W.git(wt, "commit", "-qm", "new work", check=True)
 
     rows = SR.apply(repo, log, "recovery-test", [action])
 
@@ -162,6 +162,31 @@ def test_stale_backlog_same_count_content_change_blocks_settlement(repo):
     assert dirty.read_text() == "different content, same path, same HEAD and same file count\n"
 
 
+def test_stale_backlog_change_between_scan_and_fence_blocks_settlement(repo, monkeypatch):
+    """The fence must carry the scan's measurement, not a newly replaced post-scan state."""
+    log, wt, _ = _stale_backlog_plan(repo)
+    dirty = wt / "new-work.txt"
+    dirty.write_text("content at the initial recovery measurement\n")
+    real_fence = SR.fence_actions
+
+    def change_before_attachment(repo_, state, actions, recoveries):
+        assert len(recoveries) == 1
+        original = getattr(recoveries[0], "dirty_digest", "")
+        dirty.write_text("same-count replacement between scan and attachment\n")
+        if original:
+            assert recoveries[0].dirty_digest == original
+        return real_fence(repo_, state, actions, recoveries)
+
+    monkeypatch.setattr(SR, "fence_actions", change_before_attachment)
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    action = _action(planned.data["found"], "abandon_stale_backlog")
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert dirty.read_text() == "same-count replacement between scan and attachment\n"
+
+
 def test_stale_backlog_exports_once_before_final_fence_and_settlement(repo, monkeypatch):
     """No second diff may sit between the final measurement and disposal."""
     log, _wt, action = _stale_backlog_plan(repo)
@@ -186,8 +211,8 @@ def test_stale_backlog_head_change_during_export_blocks_settlement(repo, monkeyp
 
     def commit_during_export(*args):
         (wt / "new-work.txt").write_text("committed during salvage\n")
-        subprocess.run(["git", "-C", str(wt), "add", "new-work.txt"], check=True)
-        subprocess.run(["git", "-C", str(wt), "commit", "-qm", "new work"], check=True)
+        W.git(wt, "add", "new-work.txt", check=True)
+        W.git(wt, "commit", "-qm", "new work", check=True)
         return real_export(*args)
 
     monkeypatch.setattr(SR, "_salvage_dirty_diff", commit_during_export)

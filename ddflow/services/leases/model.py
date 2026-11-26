@@ -66,6 +66,10 @@ class Recovery:
     #: ``conflicts:<n>`` | ``unavailable`` (B909a5afe72). Empty means it was not computed
     #: (omitted from the wire); computed for a measurable tree that holds work.
     merge_back: str = field(default="", metadata={"omit_empty": True})
+    #: Exact coherent tree identity captured by this measurement. Empty means unknown when
+    # the tree exists, never permission for a stale plan to expire or abandon current work.
+    head_sha: str = field(default="", metadata={"omit_empty": True})
+    dirty_digest: str = field(default="", metadata={"omit_empty": True})
 
 
 #: Who says what a refused claimant could take instead: `(state, item_id, holder, now)` ->

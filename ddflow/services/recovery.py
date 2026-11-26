@@ -165,8 +165,8 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
             "unmerged_commits": rec.unmerged_commits,
             "behind": rec.behind,
             "code_behind": rec.code_behind,
-            "head": _tree_head(repo, rec.worktree, rec.branch),
-            "dirty_digest": _tree_fingerprint(repo, rec.worktree),
+            "head": rec.head_sha,
+            "dirty_digest": rec.dirty_digest,
         }
 
 
@@ -193,6 +193,13 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     if hashed is not None:
         material += b"\0blobs\n" + hashed.out_bytes
     return content_digest(tracked.out_bytes + material)
+
+
+def _tree_snapshot(repo: Path, worktree: str, branch: str) -> tuple[str, str]:
+    """One measured HEAD/content pair; HEAD movement during the probe means unknown."""
+    head = _tree_head(repo, worktree, branch)
+    digest = _tree_fingerprint(repo, worktree)
+    return (head, digest) if head == _tree_head(repo, worktree, branch) else ("", "")
 
 
 def _tree_head(repo: Path, worktree: str, branch: str) -> str:
@@ -242,9 +249,9 @@ def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
     for field in ("worktree", "dirty_files", "unmerged_commits"):
         if getattr(rec, field) != expected[field]:
             return f"tree changed since the recovery scan: {field} differs"
-    if _tree_head(repo, rec.worktree, rec.branch) != expected["head"]:
+    if rec.head_sha != expected["head"]:
         return "tree changed since the recovery scan: HEAD differs"
-    fingerprint = _tree_fingerprint(repo, rec.worktree)
+    fingerprint = rec.dirty_digest
     if not fingerprint and (rec.worktree or expected["dirty_digest"]):
         return "tree is unmeasurable since the recovery scan; its content was not compared"
     if fingerprint != expected["dirty_digest"]:
