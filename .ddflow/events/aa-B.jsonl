@@ -312,3 +312,5 @@
 {"agent":"aa-B","data":{"at":1795729235.2841413,"holder":"aa-B"},"id":"e879cb5289ad0e375c19f1612","kind":"lease.renewed","lamport":238295,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:40:36.940865Z"}
 {"agent":"aa-B","data":{"at":1795730142.490311,"holder":"aa-B"},"id":"e230238a831054b62a3757e8c","kind":"lease.renewed","lamport":238429,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T21:55:42.716242Z"}
 {"agent":"aa-B","data":{"at":1795730824.5347779,"holder":"aa-B"},"id":"e58d3792bc498f320000f8aa8","kind":"lease.renewed","lamport":238501,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T22:07:04.734320Z"}
+{"agent":"aa-B","data":{"at":1795731050.0859895,"holder":"aa-B"},"id":"ecd83d1131614785a7866df11","kind":"lease.renewed","lamport":238535,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T22:10:50.406680Z"}
+{"agent":"aa-B","data":{"at":1795731953.943412,"holder":"aa-B"},"id":"e59738f82efe1c502df9ed13a","kind":"lease.renewed","lamport":238627,"schema":1,"subject":"P-agent-parity.descriptor-data.gemini","ts":"2026-11-26T22:25:54.297025Z"}
