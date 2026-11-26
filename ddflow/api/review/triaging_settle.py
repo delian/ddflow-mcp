@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...services import gates as GD
+from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 
 
@@ -79,7 +80,7 @@ def _settle_after_cap(
     cap = cfg.review.max_rounds
     used = _rounds_used(it, gate)
     rec = it.gates.get(gate)
-    if cap <= 0 or used < cap or rec is None or rec.outcome == "passed":
+    if cap <= 0 or used < cap or (rec is not None and rec.outcome == "passed"):
         return ""
     if stale and not _movement_is_confirmed_fix(counts, moved, it, gate):
         # A stale round blocks a pass unless the moved tree is exactly the confirmed
@@ -91,7 +92,7 @@ def _settle_after_cap(
         # set) instead of leaving a gate with no path once its budget is spent. Confirmed
         # findings still hold the gate until every finding has a verdict (the untriaged
         # check just below).
-        return f"{gate} stays {rec.outcome}: {stale}"
+        return f"{gate} stays {rec.outcome if rec is not None else 'failed'}: {stale}"
     if counts.get("untriaged", 1):
         return (
             f"the review budget is spent ({used} of {cap} rounds) and "
@@ -110,9 +111,9 @@ def _settle_after_cap(
         it.id,
         gate,
         "passed",
-        by=rec.by,
+        by=rec.by if rec is not None else "",
         reason="",
-        evidence={**(rec.evidence or {}), **mark},
+        evidence={**_review_evidence(it, gate), **mark},
     )
     verdicts = (
         f"every one of the {counts['findings']} finding(s) has a verdict with its probe "
