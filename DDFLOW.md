@@ -41,6 +41,9 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-external-frontends**: Every feature is reachable by an external TUI, GUI or board through the stable machine interface
   - Globs: ddflow/**
   - Priority: 100
+- **r-hexagonal-clean-architecture**: Every new feature or task follows hexagonal and clean architecture: all IO, library and external calls go through ports and adapters, the core stays pure, dependencies point inward
+  - Globs: ddflow/**, tests/**, docs/ddflow/**, scripts/**
+  - Priority: 100
 - **r-log-is-the-state**: A server without a filesystem keeps the same event log format; no second store
   - Globs: ddflow/**
   - Priority: 100
@@ -119,9 +122,13 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-everything-managed**: Every definition is a managed record: edit, delete, review, search, RAG, logged, restorable
   - Globs: ddflow/**, integrations/**
   - Priority: 90
+- **r-feature-universal-design**: Every feature proves its generic operating envelope across agents and modes
+  - Priority: 100
 - **r-no-shell**: No shell needed: every command and acceptance works over MCP and chat; a shell-less server instructs the agent what to run
   - Globs: ddflow/**, integrations/**
   - Priority: 90
+- **r-no-silent-limbo**: No silent limbo: every wait has a resumer or an operator question
+  - Priority: 100
 - **r-prompt-only-operation**: The user may have no filesystem or shell: every interaction must be completable by prompt alone, asked ergonomically, never blocking the control loop
   - Globs: ddflow/**, integrations/**
   - Priority: 90

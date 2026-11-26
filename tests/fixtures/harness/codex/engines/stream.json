@@ -1,0 +1,116 @@
+{
+  "_meta": {
+    "recorded": true,
+    "synthetic": false,
+    "source": "recorded: stdout of codex-cli 0.172.0 `codex exec --model probe-model --sandbox workspace-write --json` in the 2026-11-26 container probe (probes/agents/codex/out/p17-exec-stub.stdout); the model endpoint was a canned local stub, so the agent's events are real and the model's answer is canned. The rules are the fixture's own until a codex stream-rules file ships (lane C)",
+    "version": "0.172.0"
+  },
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "thread.started"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "thread_id"
+      }
+    },
+    {
+      "when": {
+        "path": "item.type",
+        "equals": "command_execution"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "item.command"
+      }
+    },
+    {
+      "when": {
+        "path": "item.type",
+        "equals": "mcp_tool_call"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "item.tool"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "turn.failed"
+      },
+      "emit": "error",
+      "fields": {
+        "message": "error.message"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "turn.completed"
+      },
+      "emit": "settled",
+      "fields": {
+        "input_tokens": "usage.input_tokens",
+        "output_tokens": "usage.output_tokens"
+      }
+    }
+  ],
+  "lines": [
+    {
+      "type": "thread.started",
+      "thread_id": "01a21806-0118-7da1-a3d9-c524684c5aac"
+    },
+    {
+      "type": "item.completed",
+      "item": {
+        "id": "item_0",
+        "type": "error",
+        "message": "Model metadata for `probe-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+      }
+    },
+    {
+      "type": "turn.started"
+    },
+    {
+      "type": "item.completed",
+      "item": {
+        "id": "item_1",
+        "type": "agent_message",
+        "text": "ok"
+      }
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 11,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 2,
+        "reasoning_output_tokens": 0
+      }
+    }
+  ],
+  "exit_code": 0,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "01a21806-0118-7da1-a3d9-c524684c5aac"
+        }
+      ],
+      [
+        "settled",
+        {
+          "input_tokens": 11,
+          "output_tokens": 2
+        }
+      ]
+    ],
+    "skipped": 3,
+    "state": "exited"
+  }
+}

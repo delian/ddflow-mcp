@@ -18,8 +18,9 @@ from ...infra import paths
 from .. import harnessreg, harnessv2
 
 DATA = "spawn_facts.toml"
-#: The placeholders an argv template may carry; every other word is literal.
-BINARY, BRIEF = "{binary}", "{brief}"
+#: The placeholders an argv template may carry; every other word is literal. `{prompt_file}` is
+#: a file holding the brief (hermes `--query-file`): an argv with it takes no `{brief}` word.
+BINARY, BRIEF, PROMPT_FILE = "{binary}", "{brief}", "{prompt_file}"
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,7 @@ _NO_BUDGET = "the descriptor names no budget flag: a cost cap is not enforced"
 def _descriptor_argv(hl: Any) -> list[str]:
     """The descriptor's command with the executable as a placeholder, the prompt and output flags."""
     argv = list(hl.argv) if BINARY in hl.argv else [BINARY, *list(hl.argv)[1:]]
-    if BRIEF not in argv:
+    if BRIEF not in argv and PROMPT_FILE not in argv:
         argv.append(BRIEF)  # `grok -p <brief>`: the prompt follows the command the descriptor gives
     if hl.output_flag and hl.output_format:
         argv += [hl.output_flag, hl.output_format]

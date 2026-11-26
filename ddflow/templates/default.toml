@@ -1197,6 +1197,7 @@ max_bytes = 200000
 max_value_chars = 512
 max_per_tick = 10
 min_interval_s = 3600
+silent_after_reads = 3
 
 [waves]
 auto_stamp = true
