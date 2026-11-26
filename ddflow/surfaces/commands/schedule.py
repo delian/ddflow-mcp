@@ -386,6 +386,10 @@ def _write_lines(verb: str, out) -> list[str]:
 
 
 def _json_field(verb: str, a) -> str:
+    if verb == "preview" and getattr(a, "form", "") == "when":
+        return (
+            ""  # a condition echo is the whole reply, as MCP returns it (there are no fire times)
+        )
     if verb == "due":
         return "jobs" if a.due_all else "due"
     if verb == "trigger":

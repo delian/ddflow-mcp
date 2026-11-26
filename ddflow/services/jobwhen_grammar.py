@@ -29,7 +29,7 @@ from . import jobfacts as JF
 
 FIRE, SKIP, UNAVAILABLE = "fire", "skip", "unavailable"
 #: The stored form of an expression condition inside a job's `when` table.
-EXPR_KEY = "expr"
+EXPR_KEY = JW.EXPR_KEY
 
 
 def catalog() -> dict[str, JW.FactSig]:

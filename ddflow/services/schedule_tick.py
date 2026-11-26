@@ -67,21 +67,9 @@ from . import ticks as TK
 
 TICK_NAME = "schedule.tick"
 
-#: What a runner or a stage may raise without taking the call that asked down with it: every
-#: ordinary error family, never `KeyboardInterrupt` or `SystemExit` (a dying process must die, and its
-#: claim is then recovered as `interrupted`). Named, not `Exception`: the architecture ratchet counts
-#: blind excepts and this is a list of what we expect.
-NONFATAL = (
-    ArithmeticError,
-    AssertionError,
-    AttributeError,
-    ImportError,
-    LookupError,
-    OSError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-)
+#: What a runner or a stage may raise without taking the call that asked down with it
+#: (`core.schedule_fire.NONFATAL`, a leaf both this module and `jobfacts` import: no import cycle).
+NONFATAL = SF.NONFATAL
 
 #: Fire states a report row carries beside the `core.schedule_fire` outcomes.
 WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"

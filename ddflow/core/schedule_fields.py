@@ -123,8 +123,8 @@ AUTHOR_FIELDS = (
 ZoneOk = Callable[[str], bool]
 #: A condition's definition-time problems against the registered facts (empty when it compiles).
 WhenCheck = Callable[[Any], list[str]]
-#: The stored form of a condition written as text (`services.jobwhen_grammar.EXPR_KEY`).
-WHEN_EXPR = "expr"
+#: The stored form of a condition written as text, defined once in the grammar (`core.jobwhen`).
+WHEN_EXPR = JW.EXPR_KEY
 
 
 def _is_num(v: Any) -> bool:

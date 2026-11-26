@@ -10,6 +10,8 @@ write and of `schedule preview`, and the tick, which decides BEFORE it claims an
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -157,6 +159,33 @@ def test_the_cli_previews_a_condition_and_shows_it(proj):
     define(proj, {"expr": "facts.open_bugs >= 3"})
     code, out, _ = run_cli(proj, "schedule", "show", "audit")
     assert code == 0 and "when      facts.open_bugs >= 3" in out
+
+
+def test_the_cli_json_of_a_condition_preview_is_the_whole_echo(proj):
+    code, out, err = run_cli(proj, "--json", "schedule", "preview", "when", "facts.open_bugs >= 3")
+    assert code == 0, err
+    body = json.loads(out)
+    assert "facts.open_bugs >= 3" in json.dumps(body)
+    assert "open_bugs" in json.dumps(body)
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["ddflow.services.schedule_tick", "ddflow.services.watches", "ddflow.services.jobfacts"],
+)
+def test_each_tick_module_imports_first_in_a_fresh_interpreter(module):
+    """Pytest's collection order can mask an import cycle; a fresh interpreter cannot."""
+    got = subprocess.run(
+        [sys.executable, "-B", "-c", f"import {module}"], capture_output=True, text=True
+    )
+    assert got.returncode == 0, got.stderr[-600:]
+
+
+def test_the_stored_text_key_is_defined_once():
+    from ddflow.core import jobwhen as JW
+    from ddflow.services import jobwhen_grammar as G
+
+    assert CORE.WHEN_EXPR is JW.EXPR_KEY and G.EXPR_KEY is JW.EXPR_KEY
 
 
 def test_the_preview_printer_hides_no_part_of_a_reply():
