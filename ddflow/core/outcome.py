@@ -29,6 +29,7 @@ queue are distinguishable without reading the text.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -113,7 +114,10 @@ class Outcome:
     #: because a caller checking "did this work" should not have to know the kind.
     reason: str = ""
 
-    def body(self, payload: str | tuple[str, ...] = "") -> Any:
+    def body(
+        self,
+        payload: (str | tuple[str, ...] | Callable[[dict[str, Any]], str | tuple[str, ...]]) = "",
+    ) -> Any:
         """The WIRE body: what `--json` prints and what the MCP tool returns.
 
         `data` carries everything either surface might want — counts for a human
@@ -128,6 +132,8 @@ class Outcome:
             ""                  the whole `data` dict
             "rows"              that key's value — an array stays an array
             ("id", "by")        a projection, for bodies that are a small object
+            callable(data)       a projection chosen from present optional keys,
+                                when adding a null key would break the old wire shape
 
         One implementation, because the CLI's `--json` and the MCP body being
         the same parsed value (MCP's text is compact, the CLI's indented) is the property `MIGRATED_WIRE_SHAPES` checks, and two copies of
@@ -138,6 +144,8 @@ class Outcome:
         `surfaces/mcp_bound.py` projects (next, show, recall, decision_list, progress) are
         the same kind of exception, pinned by tests/test_mcp_payload_bound.py.
         """
+        if callable(payload):
+            payload = payload(self.data)
         if not payload:
             # `_`-prefixed keys are for the LOCAL renderer and never cross the wire.
             #

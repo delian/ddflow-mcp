@@ -19,6 +19,7 @@ from ...core.outcome import FAIL, NOTHING, OK, REFUSED
 from ...core.progress import new_reports_line
 from ..tools._common import _api
 from .lifecycle_cli_text import next_text  # noqa: F401  (the `next` text: read here as `L.next_text`)
+from .queue_cli import release_line
 
 #: How many offending files a refusal lists before summarising the rest. Enough to see
 #: whether they are build artefacts or real source -- which is the judgement the operator
@@ -479,6 +480,7 @@ COMPLETE_OPTIONAL = (
     # A chore completed with no reviewer: the exemption (services.chore), so both
     # surfaces are told why (DX-chore-completed-event).
     "chore",
+    "release",
     "wake",
 )
 
@@ -507,6 +509,22 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
         yield f"WARNING: {up} stays open -- its sub-tasks are done, but: {first}"
 
 
+def complete_mcp_payload(data: dict[str, Any]) -> tuple[str, ...]:
+    """Keep all legacy keys, adding B175's release only when it was produced."""
+    keys = (
+        *COMPLETE_BODY[:10],
+        "wake",
+        *COMPLETE_BODY[10:],
+        "umbrellas_completed",
+        "umbrella_refused",
+        "refuted_passes",
+        "worktree_removed",
+        "kept_reason",
+        "chore",
+    )
+    return keys + (("release",) if "release" in data else ())
+
+
 def complete_body(out, a) -> Any:
     if out.data.get("check_only"):
         return out.body()
@@ -533,6 +551,7 @@ def complete_text(out, a, ctx) -> str:
         + "".join(f"\nPASSED ON REFUTATION: {line}" for line in data.get("refuted_passes", []))
         + (f"\n{data['progress']}" if data.get("progress") else "")
         + _tree_line(out)
+        + release_line(data)
         + wake_text(data.get("wake"))
     )
 

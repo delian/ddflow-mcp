@@ -31,6 +31,16 @@ def phase_close_text(out, a) -> str:
     )
 
 
+def release_line(d: dict) -> str:
+    """One optional human line for a B175 local release or the reason it was skipped."""
+    rel = d.get("release")
+    if not rel:
+        return ""
+    if rel.get("tag"):
+        return f"\n  local release {rel['tag']} at {rel['sha'][:12]}; pushed=false"
+    return f"\n  release skipped: {rel.get('skipped', 'no version was cut')}; pushed=false"
+
+
 def phase_complete_text(out, a) -> str:
     """What `phase complete` did: the deliberate retire, with the evidence.
 
@@ -41,7 +51,7 @@ def phase_complete_text(out, a) -> str:
     return (
         f"{d['id']} completed: {d['evidence']}\n"
         f"  {d['tasks']} task(s) under it keep their state, and the gate pipeline did not "
-        f"run -- `ddflow show {d['id']}` carries the evidence."
+        f"run -- `ddflow show {d['id']}` carries the evidence." + release_line(d)
     )
 
 
