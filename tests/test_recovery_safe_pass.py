@@ -22,6 +22,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
 from ddflow.services import recovery as SR
+from ddflow.services.leases import recovery as lease_scan
 from ddflow.services.treefence import tree_snapshot
 
 
@@ -88,6 +89,47 @@ def test_stale_expiry_never_expires_the_current_claim(repo, monkeypatch, change)
     assert current.holder == holder
     assert not current.expired_at
     assert Path(claimed.data["worktree"]).exists()
+
+
+@pytest.mark.parametrize("change", ["renewed", "another-owner"])
+def test_plain_sweep_never_expires_the_current_claim(repo, monkeypatch, change):
+    """The no-all/no-plan sweep shares the exact-claim final expiry fence."""
+    log, _planned, old_claim = _expired_plan(repo, monkeypatch)
+    old_expire = lease_scan.expire
+    changed = False
+
+    def change_scan_then_expire(*args, **kwargs):
+        nonlocal changed
+        if not changed:
+            changed = True
+            if change == "renewed":
+                assert L.renew(log, "T1", holder="old-owner")
+            else:
+                from ddflow.config import Config
+
+                item = fold(log.read_all()).items["T1"]
+                current = item.lease
+                acquired = L._acquire_locked(
+                    log,
+                    Config.load(repo),
+                    "T1",
+                    holder="new-owner",
+                    worktree=current.worktree,
+                    branch=current.branch,
+                    force=True,
+                )
+                assert acquired.holder == "new-owner"
+        return old_expire(*args, **kwargs)
+
+    monkeypatch.setattr(lease_scan, "expire", change_scan_then_expire)
+    result = REPORTING.recover(repo, apply=True, agent="recovery-test")
+
+    holder = "old-owner" if change == "renewed" else "new-owner"
+    assert result.exit == 0, result.reason
+    current = fold(log.read_all()).items["T1"].lease
+    assert current.holder == holder
+    assert not current.expired_at
+    assert Path(old_claim.data["worktree"]).exists()
 
 
 def test_repeated_apply_records_one_expiry_and_one_attempt(repo, monkeypatch):

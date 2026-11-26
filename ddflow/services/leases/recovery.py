@@ -7,6 +7,7 @@ records expiry for the un-salvageable ones only.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,8 +22,8 @@ from ...infra.log import EventLog
 from .. import branchsync as BS
 from .. import drift as DRIFT
 from .. import leases as _leases
+from .. import treefence as TF
 from ..leaseclock import foreign
-from ..treefence import tree_snapshot
 from .common import _fold
 from .lifecycle import expire
 from .model import Recovery
@@ -553,7 +554,7 @@ def _note_tree_fence(rec: Recovery, repo: Path, budget: _Budget | None) -> None:
     if budget is not None and budget.trees is not None:
         return
     # Capture the fence as part of THIS full measurement, never during later plan attachment.
-    rec.head_sha, rec.dirty_digest = tree_snapshot(repo, rec.worktree, rec.branch)
+    rec.head_sha, rec.dirty_digest = TF.tree_snapshot(repo, rec.worktree, rec.branch)
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
@@ -601,6 +602,38 @@ def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
     )
 
 
+def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, Item], bool]:
+    """Build the final exact-state refusal for plain sweep's normal expire operation.
+
+    All measurement happens through this module's existing single-tree scanner. The shared
+    ``treefence`` comparisons are identical to services.recovery's plan-apply route, so the
+    no-flags CLI cannot accidentally bypass a renewal/takeover/content fence.
+    """
+    owner = TF.claim_snapshot(initial_state.items[original.item].lease)
+    tree = TF.tree_evidence(original)
+
+    def refuse(state, item: Item) -> bool:
+        lease = item.lease
+        if lease is None or lease.expired_at or item.state == DONE:
+            return True
+        if foreign(lease, log.clone_id(create=False)):
+            return True
+        if TF.claim_mismatch(lease, owner, _leases.time.time(), cfg.lease.grace_s):
+            return True
+        current = Recovery(
+            item.id,
+            lease.holder,
+            "expired_lease",
+            lease.worktree,
+            branch=lease.branch or item.branch,
+            adopted=item.adopted,
+        )
+        _measure(current, repo, cfg)
+        return bool(TF.tree_mismatch(current, tree))
+
+    return refuse
+
+
 def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
     """Report recoverable state; with ``apply``, record expiry for an expired lease whose
     tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
@@ -629,5 +662,10 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
                 lease = state.items[rec.item].lease
                 if lease is not None and lease.expired_at:
                     continue
-                expire(log, rec.item, reason=f"swept: {rec.advice}")
+                expire(
+                    log,
+                    rec.item,
+                    reason=f"swept: {rec.advice}",
+                    refuse=_expiry_guard(log, cfg, repo, state, rec),
+                )
     return found

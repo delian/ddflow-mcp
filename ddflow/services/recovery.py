@@ -30,6 +30,7 @@ from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
 from ..services import mergequeue as MQ
+from ..services import treefence as TF
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -153,19 +154,9 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
         if rec is None:
             continue
         it = st.items.get(rec.item)
-        lease = it.lease if it is not None else None
         action.evidence["fence"] = {
-            "lease_event": lease.event if lease is not None else "",
-            "holder": lease.holder if lease is not None else "",
-            "renewed_at": lease.renewed_at if lease is not None else 0.0,
-            "worktree": rec.worktree,
-            "adopted": rec.adopted,
-            "dirty_files": rec.dirty_files,
-            "unmerged_commits": rec.unmerged_commits,
-            "behind": rec.behind,
-            "code_behind": rec.code_behind,
-            "head": rec.head_sha,
-            "dirty_digest": rec.dirty_digest,
+            **TF.claim_snapshot(it.lease if it is not None else None),
+            **TF.tree_evidence(rec),
         }
 
 
@@ -177,47 +168,10 @@ def _config(repo: Path, cfg):
 
 def _lease_fence_problem(log, lease, expected, cfg) -> str:
     """Compare the current claim with the exact claim the recovery scan measured."""
-    if expected["lease_event"]:
-        if lease is None:
-            return "claim changed since the recovery scan: its owner was released"
-        identity = (
-            lease.event == expected["lease_event"]
-            and lease.holder == expected["holder"]
-            and lease.renewed_at == expected["renewed_at"]
-        )
-        if not identity:
-            return "claim changed since the recovery scan: the exact lease event differs"
-        if lease.live(CLOCK.wall(), cfg.lease.grace_s):
-            return "claim is live after renewal or takeover; the stale expiry was not applied"
-    elif lease is not None:
-        return "claim changed since the recovery scan: another owner took the item"
+    if changed := TF.claim_mismatch(lease, expected, CLOCK.wall(), cfg.lease.grace_s):
+        return changed
     if lease is not None and L.foreign(lease, log.clone_id(create=False)):
         return "claim changed or is foreign: its tree cannot be measured safely here"
-    return ""
-
-
-def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
-    """Compare a fresh single-tree measurement with the one that authorised the effect."""
-    if rec.adopted or expected["adopted"]:
-        return "adopted trees are never changed by an automatic recovery pass"
-    if rec.salvageable is None:
-        return "tree is unmeasurable since the recovery scan; nothing was expired or abandoned"
-    for field in ("worktree", "dirty_files", "unmerged_commits"):
-        if getattr(rec, field) != expected[field]:
-            return f"tree changed since the recovery scan: {field} differs"
-    if rec.head_sha != expected["head"]:
-        return "tree changed since the recovery scan: HEAD differs"
-    fingerprint = rec.dirty_digest
-    if not fingerprint and (rec.worktree or expected["dirty_digest"]):
-        return "tree is unmeasurable since the recovery scan; its content was not compared"
-    if fingerprint != expected["dirty_digest"]:
-        return "tree changed since the recovery scan: dirty content or paths differ"
-    if a.evidence.get("effect") == "abandon_stale_backlog":
-        for field in ("behind", "code_behind"):
-            if getattr(rec, field) != expected[field]:
-                return f"tree changed since the recovery scan: {field} differs"
-    elif rec.dirty_files != 0:
-        return "tree changed since the recovery scan: new uncommitted content is present"
     return ""
 
 
@@ -260,7 +214,9 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
         adopted=it.adopted,
     )
     L._measure(rec, repo, cfg)
-    return _tree_fence_problem(repo, rec, a, expected)
+    return TF.tree_mismatch(
+        rec, expected, check_drift=a.evidence.get("effect") == "abandon_stale_backlog"
+    )
 
 
 def _expire(repo: Path, log, a, cfg) -> dict:

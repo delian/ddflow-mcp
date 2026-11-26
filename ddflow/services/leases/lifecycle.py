@@ -495,6 +495,7 @@ def expire(
     cause: str = "expiry",
     restore: PK.Restore | None = None,
     tree: dict[str, Any] | None = None,
+    refuse: Callable[[State, Item], bool] | None = None,
 ) -> bool:
     """Record that a lease has expired. Idempotent: a lease whose expiry is already
     recorded gets no second event and the call returns False (WF-lease-expired-once).
@@ -502,7 +503,9 @@ def expire(
     concurrent sweeps cannot both record it.
 
     Carries the worktree forward, because expiry is exactly when someone needs to know
-    where the crashed agent's uncommitted work is.
+    where the crashed agent's uncommitted work is. An optional ``refuse`` gets the same
+    lock-validated current state before this operation appends, for exact scan-measurement
+    fences. It adds a refusal condition; it never bypasses the idempotency check.
     """
     if restore is not None:
         restore.checked()  # refuse a bad condition BEFORE the lease ends: no half park
@@ -513,7 +516,9 @@ def expire(
         "lease.expired",
         mine=False,
         holder="",
-        refuse=lambda _state, it: bool(it.lease and it.lease.expired_at),
+        refuse=lambda state, it: (
+            bool(it.lease and it.lease.expired_at) or (refuse is not None and refuse(state, it))
+        ),
         payload=lambda lease: (
             owner.update(holder=lease.holder)
             or {
