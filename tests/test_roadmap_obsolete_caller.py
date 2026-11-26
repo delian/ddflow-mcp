@@ -917,3 +917,25 @@ def test_a_deferred_group_is_never_overtaken_by_a_smaller_one_behind_it():
 
     assert [r["id"] for r in first] == ["B-a0", "B-a1"] and rest == ["B-b0", "B-b1", "B-c0"]
     assert [r["id"] for r in second] == ["B-b0", "B-b1", "B-c0"]
+
+
+def test_a_configured_non_pytest_command_is_never_swapped_for_pytest(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = ['tests']\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the base declares pytest")
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", "make test")
+    ran: list[str] = []
+
+    def fake_run(g, _where):
+        ran.append(g.command)
+        return "passed", {}
+
+    with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as recheck:
+        outcome = recheck("B", GREEN_ID)
+
+    assert outcome.status == "unavailable" and "does not run pytest" in outcome.detail
+    assert ran == []

@@ -32,10 +32,11 @@ side effects are injectable for tests and fakes: ``runner(..., gates=, run=)`` a
 from __future__ import annotations
 
 import contextlib
+import shlex
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core import defs as D
@@ -317,6 +318,17 @@ def _verdicts(ids: list[str], sha: str, outcome: str, text: str) -> dict[str, OB
     return out
 
 
+def _runs_pytest(command: str) -> bool:
+    """Does the CONFIGURED command run pytest itself? (`testselect.run_command` would otherwise
+    synthesize ``pytest -q`` for a pytest project whose command is ``make test``: a different
+    runner, environment and options than the project's own.)"""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return any(PurePosixPath(t).name in ("pytest", "py.test") for t in tokens)
+
+
 def _default_run(cfg):
     """`run_command_gate` with the WHOLE output kept, for the short test summary."""
 
@@ -365,7 +377,9 @@ def runner(
                 why = f"the base {base or '(none)'} does not resolve"
             elif (where := checkout(sha)) is None:
                 why = f"no scratch checkout of {base} could be made"
-            elif not (cmd := TS.run_command(gdef.command, ids, where)):
+            elif not _runs_pytest(gdef.command) or not (
+                cmd := TS.run_command(gdef.command, ids, where)
+            ):
                 why = "the unit_tests command does not run pytest"
             if why:
                 return {i: _unavailable(why) for i in ids}
