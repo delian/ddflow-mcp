@@ -886,6 +886,7 @@ review_every_days = 7.0
 full_review_every_days = 21.0
 mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
 max_proposals = 50
+max_bugs_per_run = 50
 check_max_bytes = 4000000
 domain_by = "phase"
 domain_tasks = 80
