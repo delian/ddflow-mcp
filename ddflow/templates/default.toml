@@ -1040,6 +1040,9 @@ default_profile = ""
 require_model = true
 require_budget_cap = true
 where = "auto"
+result_chars = 4000
+wait_timeout_s = 600
+wait_poll_s = 5
 brief_chars = 4000
 
 [store]
