@@ -440,6 +440,16 @@ def test_b92_pending_approval_is_an_exact_question_not_a_claim(log, cfg):
     assert targeted["next_call"]["cli"].endswith(" --repo '/tmp/target with space'")
 
 
+def test_b92_scoped_monitor_does_not_leak_pending_decisions(log, cfg):
+    """Delta-RD#10 falsifier: the final scope filter applies to synthesized questions too."""
+    _paused_with_approval(log, cfg, ttl_s=60.0)
+    st = fold(log.read_all())
+
+    acts = monitor(cfg, st, agent="controller", now=100.0, scope={"INDEPENDENT"})
+
+    assert [(a.verb, a.item) for a in acts] == [("fill", "INDEPENDENT")]
+
+
 def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
     """RD#4: landed work must not park behind an approval that no longer gates it."""
     _paused_with_approval(log, cfg, ttl_s=60.0)
