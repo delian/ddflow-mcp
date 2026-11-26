@@ -69,6 +69,11 @@ SCHEDULE_FIELDS: tuple[str, ...] = (
 )
 
 
+#: The pause of `schedule pause --until` (SJ-pause-until): carried by `schedule.updated` only, never by a
+#: definition (defining a job again starts it unpaused) and never set by an author.
+PAUSE_FIELDS = ("paused_until", "paused_by")
+
+
 def _schedule_with(base: Schedule, d: dict[str, Any]) -> Schedule:
     """`base` with the fields `d` carries; copied, so no list is shared with the event."""
     out = Schedule(**{**asdict(base)})
@@ -94,7 +99,11 @@ def _h_schedule_updated(st: State, ev: Event) -> None:
     definition (a shard merged out of order) starts from the defaults rather than being
     dropped, and the definition then replaces it."""
     prev = st.schedules.get(ev.subject) or Schedule(id=ev.subject, at=ev.ts, by=ev.agent)
-    st.schedules[ev.subject] = _schedule_with(prev, ev.data)
+    job = _schedule_with(prev, ev.data)
+    for name in PAUSE_FIELDS:  # only the pause verb, the tick's resume and enable carry these
+        if name in ev.data:
+            setattr(job, name, str(ev.data[name] or ""))
+    st.schedules[ev.subject] = job
 
 
 def _h_schedule_removed(st: State, ev: Event) -> None:

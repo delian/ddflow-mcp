@@ -327,6 +327,12 @@ class Schedule:
     limits: dict[str, Any] = field(default_factory=dict)
     #: Who answers for it (a person or agent id).
     owner: str = ""
+    # -- SJ-pause-until: set ONLY by `schedule pause --until` (and cleared by the tick's resume or a
+    # person's `enable`), never by an author's definition. The job stays enabled while paused.
+    #: A UTC instant before which no occurrence runs ("" = not paused).
+    paused_until: str = ""
+    #: Who set the pause: person | agent (an agent may not end or shorten a person's pause).
+    paused_by: str = ""
     # -- DERIVED, never carried by an event (a source or a trust step sets them): where the
     # definition lives, who authored it, whether a company policy forbids a lower layer to
     # change it, and the hash a person trusted (SJ-trust-authoring).
