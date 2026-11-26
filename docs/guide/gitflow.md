@@ -78,7 +78,8 @@ at first use and followed from then on.
   waiting row says so. `pr_bot_approvals = "signal"` lists bot approvals in the waiting row
   (`bot_approvals`) for a policy or a person to read; no value lets one merge. Set both
   like any knob: the file, `ddflow config --set flow.pr_approvers '["alice"]'`, or
-  `ddflow_configure` over MCP.
+  `ddflow_configure` over MCP. Under `pr_merge = "auto"` the forge's own rules decide, so
+  keep bot apps out of the reviews your branch protection counts (and off its bypass list).
 
 **Gitflow.** Tasks fork from `develop` as `feature/` or `bugfix/` branches (by tag); a
 task tagged `hotfix` forks from production and lands on production **and** develop.
