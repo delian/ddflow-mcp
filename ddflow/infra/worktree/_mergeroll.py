@@ -35,6 +35,11 @@ _OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
 
 
+def _literal(path: str) -> str:
+    """``path`` as a LITERAL pathspec: a file named ``pkg*`` must never match ``pkg-one``."""
+    return f":(literal){path}"
+
+
 def _lost_race(err: str) -> bool:
     return any(words in (err or "") for words in _RACE)
 
@@ -94,7 +99,7 @@ def _is_merge_output(
         return False
     if not want:  # a deletion: gone from the index, so it must be gone from disk too
         return not (tree / path).exists() and not (tree / path).is_symlink()
-    return _W.git(tree, "diff", "--quiet", "--", path).ok
+    return _W.git(tree, "diff", "--quiet", "--", _literal(path)).ok
 
 
 def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
@@ -102,10 +107,10 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
     if _W.git(tree, "cat-file", "-e", f"HEAD:{path}").ok:
-        r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", path)
+        r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", _literal(path))
         return "" if r.ok else f"{path}: {r.err}"
     # Added by the merge and untouched since: git removes the index entry and the file.
-    r = _W.git(tree, "rm", "-f", "--quiet", "--", path)
+    r = _W.git(tree, "rm", "-f", "--quiet", "--", _literal(path))
     return "" if r.ok else f"{path}: {r.err}"
 
 
