@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1029 knobs across 100 sections, every one documented in place and listed, with its default
+1031 knobs across 100 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=e761a9b50d56 -->
-<details><summary>All 1029 knobs across 100 sections</summary>
+<!-- ddflow:begin README/knobs sha=c220d92961fc -->
+<details><summary>All 1031 knobs across 100 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -894,6 +894,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `roadmap.full_review_every_days` | `21.0` |  |
 | `roadmap.mechanical_classes` | (long: see `ddflow config --explain`) |  |
 | `roadmap.max_proposals` | `50` |  |
+| `roadmap.max_bugs_per_run` | `50` |  |
 | `roadmap.check_max_bytes` | `4000000` |  |
 | `roadmap.domain_by` | `"phase"` | `phase` \| `all` |
 | `roadmap.domain_tasks` | `80` |  |
@@ -978,6 +979,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `session.progress_after_complete` | `"on"` | `on` \| `phase` \| `off` |
 | `session.compaction_digest_chars` | `2000` |  |
 | `session.inflight_note` | `true` |  |
+| `session.stop_at_end` | `"auto"` | `auto` \| `off` |
 | `session.interrupted_close_max` | `20` |  |
 | `session.previous_session_chars` | `600` |  |
 | `session.agent_rotate_tokens` | `250000` |  |
