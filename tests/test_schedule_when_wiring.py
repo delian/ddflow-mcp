@@ -10,6 +10,7 @@ write and of `schedule preview`, and the tick, which decides BEFORE it claims an
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -211,8 +212,15 @@ def test_the_stored_text_key_is_defined_once():
     assert CORE.WHEN_EXPR == JW.EXPR_KEY == G.EXPR_KEY == "expr"
     root = Path(__file__).resolve().parents[1] / "ddflow"
     for rel in ("core/schedule_fields.py", "services/jobwhen_grammar.py"):
-        text = (root / rel).read_text(encoding="utf-8")
-        assert '= "expr"' not in text, f"{rel} defines the stored-text key again"
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"))
+        again = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign | ast.AnnAssign)
+            and isinstance(node.value, ast.Constant)
+            and node.value.value == JW.EXPR_KEY
+        ]
+        assert not again, f"{rel} assigns the stored-text key literal again at line(s) {again}"
 
 
 @pytest.mark.parametrize(
