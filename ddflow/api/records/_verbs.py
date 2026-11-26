@@ -12,11 +12,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import defs as D
 from ...core import kindrules as KR
 from ...core import outcome as O
 from ...core import rank, textsim
 from ...core.corrections import corrected as _corrected
+from ...core.daemons import DaemonRecord
 from ...core.textcut import clip
 from ...services import identity as ID
 from ...services.searchcore import SearchError, check_regex
@@ -259,9 +261,6 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
             kind.rules, rid, str(data.get("status", "")), data.get("fields") or {}
         )
     if kind.def_kind == "daemon":
-        from ddflow.config import Config
-        from ddflow.core.daemons import DaemonRecord
-
         config = Config.load(repo)
         typed = DaemonRecord.from_def(st.defs[f"{kind.def_kind}:{rid}"])
         data["daemon_facts"] = typed.facts(
