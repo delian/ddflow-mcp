@@ -342,7 +342,14 @@ def _unrendered(inp: Inputs) -> str:
     """Why the process argv cannot be rendered here ("" = it can): a placeholder only a
     supervised lane fills (`{mcp_config}`, `{session}`, ...), or a `{prompt_file}` with no file."""
     f = inp.facts
-    words = {w for a in (f.argv if f else ()) for w in _PLACEHOLDER.findall(a)}
+    argv = f.argv if f else ()
+    if glued := [a for a in argv if _PLACEHOLDER.search(a) and not _PLACEHOLDER.fullmatch(a)]:
+        return (
+            f"the argv word {glued[0]!r} carries a placeholder inside it; a placeholder must be a "
+            "whole argv element (the descriptor's [headless] argv): fix the descriptor, or "
+            "ddflow spawn --run --template <T> --item <I>"
+        )
+    words = {w for a in argv for w in _PLACEHOLDER.findall(a)}
     if other := sorted(words - RENDERED):
         return (
             f"the argv needs {', '.join(other)}, which only a supervised lane renders: "
@@ -377,12 +384,7 @@ def _run_info(spec: Spec, inp: Inputs) -> dict[str, Any]:
         "broken": [{"template": n, "why": w} for n, w in r.broken],
         "call": None,
     }
-    if inp.remote:
-        out["reason"] = (
-            "ddflow runs remotely (spawn.where): a run would start the worker on the server, not "
-            "where the caller works"
-        )
-    elif r.kill_file_present:
+    if r.kill_file_present:
         out["reason"] = (
             f"the kill file {r.kill_file} exists: spawning is switched off (rm {r.kill_file})"
         )
@@ -406,6 +408,11 @@ def _run_info(spec: Spec, inp: Inputs) -> dict[str, Any]:
             f"ddflow spawn --run can start {spec.worker} from approved template(s) "
             f"{', '.join(r.approved)}" + ("" if spec.item else "; it needs --item")
         )
+        if inp.remote:
+            out["reason"] += (
+                "; ddflow runs remotely (spawn.where): the lane runs on the ddflow host in its own "
+                "worktree there, not on the caller's machine"
+            )
         if spec.item:
             out["call"] = _run_call(r.approved[0], spec.item)
     return out
@@ -581,13 +588,19 @@ def _claim(spec: Spec, name: str, route: str) -> dict[str, Any] | None:
         "argv": ["ddflow", "claim", spec.item, "--agent", name]
         + (["--no-worktree"] if spec.worktree == "none" else []),
         "mcp": {"tool": "ddflow_claim", "arguments": args},
-        "by": (
-            "the caller, before starting the worker: its argv runs in the worktree this claim "
-            "creates"
-            if route == "process"
-            else "the worker, as the first step of its brief"
-        ),
+        "by": _claim_by(spec, route),
     }
+
+
+def _claim_by(spec: Spec, route: str) -> str:
+    if route != "process":
+        return "the worker, as the first step of its brief"
+    if spec.worktree == "none":
+        return "the caller, before starting the worker (no worktree: the argv runs in the checkout)"
+    return (
+        "the caller, before starting the worker: its argv runs in the item's worktree, which "
+        "this claim creates or re-binds"
+    )
 
 
 def _cwd(spec: Spec, inp: Inputs) -> str:
@@ -647,7 +660,9 @@ def _run_body(spec: Spec, p: Plan) -> None:
         "how": (
             "make this call (CLI argv or the MCP arguments): it claims the item for the lane, starts "
             "the worker supervised (private home, MCP door, worktree, budget stop) and returns the "
-            "lane id at once; then poll ddflow spawn status <lane>"
+            "lane id at once; then read ddflow spawn status <lane> at most once a minute "
+            "until its state is no longer live (the supervisor ends it by lanes.run_idle_s and "
+            "lanes.run_wall_s at the latest; ddflow spawn stop <lane> ends it sooner)"
         ),
     }
     p.notes.append(

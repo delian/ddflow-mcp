@@ -21,15 +21,17 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   worktree, budget stop), `native` (the caller's own harness starts a subagent with its built-in call
   and ddflow prints the arguments), `process` (an argv run as a separate process) or `manual` (a
   printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
-  `run` is tried first wherever `process` is allowed, and is usable only when ddflow runs on the
-  caller's machine, `spawn.enabled` is on, the kill file is absent, a person approved a lane template
-  for the worker and an `--item` is named.
+  `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
+  kill file is absent, a person approved a lane template for the worker and an `--item` is named.
+  With a remote ddflow the lane runs on the ddflow host, in its own worktree there (the `reason`
+  says so). The caller reads `spawn status <lane>` at most once a minute until the lane is no
+  longer live (`lanes.run_idle_s` and `lanes.run_wall_s` bound it).
 - `run`: always present. `available` and the `reason` (the knob, the kill file, each template by
   name: not approved -> `ddflow lanes approve <T>`, unsound -> `ddflow lanes`), the approved
   `templates`, and the exact `call` (CLI argv, `ddflow_spawn` and `ddflow_admin action=spawn`
   arguments) once an item is named.
 - `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
-  (the `run` route, or `process` with the binary on this machine; never when the server is remote),
+  (the `run` route, or `process` with the binary on this machine and the server not remote),
   `instruct` is the snippet for the caller (`spawn_run`, `process_argv`, `native_call` or
   `manual_brief`).
 - `mode`: `run` for the `run` route (make the `spawn_run` call; the lane claims the item and its

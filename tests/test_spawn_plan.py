@@ -581,11 +581,35 @@ def test_run_needs_an_item_and_says_so_then_the_process_route_answers():
     assert plan.route == "process"
 
 
-def test_a_remote_server_never_offers_the_run_route():
+def test_a_remote_server_still_offers_the_run_call_and_says_where_the_lane_runs():
     plan = P.plan(
         _spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", ""), remote=True)
     )
-    assert plan.route != "run"
+    assert plan.route == "run" and plan.mode == "run"
+    assert plan.instruct["spawn_run"]["argv"][-4:] == ["--template", "kilo-lan", "--item", "X1"]
+    assert "ddflow host" in plan.run["reason"]
+
+
+def test_a_placeholder_glued_inside_an_argv_word_makes_the_process_route_unusable():
+    from dataclasses import replace
+
+    f = replace(F.load("hermes"), argv=("{binary}", "chat", "--query-file={prompt_file}"))
+    plan = P.plan(_spec("hermes"), _inputs("hermes", facts=f, brief_file=BRIEF_FILE))
+    proc = next(c for c in plan.considered if c["route"] == "process")
+    assert proc["usable"] is False and "whole argv element" in proc["why"]
+    assert plan.route == "manual"
+
+
+def test_the_claim_explains_itself_for_worktree_none():
+    item = P.ItemInfo("X1", "", planned="/work/proj/.ddflow/worktrees/X1")
+    plan = P.plan(_spec("kilo", worktree="none"), _inputs("kilo", item=item))
+    assert "no worktree" in plan.claim["by"] and plan.claim["mcp"]["arguments"]["no_worktree"]
+
+
+def test_the_run_call_bounds_how_the_caller_waits():
+    plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", "")))
+    how = plan.instruct["how"]
+    assert "once a minute" in how and "lanes.run_wall_s" in how
 
 
 def test_the_instruct_argv_runs_in_the_item_worktree_the_printed_claim_creates():
