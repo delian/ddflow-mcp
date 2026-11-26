@@ -15,6 +15,9 @@ from typing import Any
 
 from . import classes as C
 
+#: The finding kind this detector files (always a proposal, `classes.classify`).
+KIND = "obsolete_baseline_red"
+
 
 @dataclass(frozen=True)
 class Recheck:
@@ -80,8 +83,8 @@ def _proposal(
     # (the roadmap review's queue holds work items, not bugs), else the bug itself.
     also = f" and abandoning its fix task {target}" if target and target != bug_id else ""
     finding = C.Finding(
-        "obsolete_baseline_red",
-        C.classify("obsolete_baseline_red"),
+        KIND,
+        C.classify(KIND),
         (target or bug_id,),
         f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete{also}",
         f"{named} passed on {where}",

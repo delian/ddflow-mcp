@@ -278,3 +278,108 @@ def test_the_pass_rechecks_at_most_max_proposals_bugs_and_names_the_rest(repo):
 
     assert asked == ["B-cap0", "B-cap1"]
     assert any("1 more" in n and "B-cap2" in n for n in report.notes)
+
+
+# -- each id has its own verdict; one proposal per fix task; open proposals are not rerun ------
+
+
+def test_a_named_file_that_collects_nothing_is_never_a_pass_beside_a_passing_id(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    (repo / "tests" / "test_empty.py").write_text("# its tests were removed\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "empty test file")
+    ids = ["tests/test_red.py::test_green", "tests/test_empty.py"]
+    with RO.runner(repo, Config.load(repo), {"B": ids}) as recheck:
+        green, empty = (recheck("B", i) for i in ids)
+
+    assert green.status == "passed"
+    assert empty.status == "unavailable"
+
+
+def test_an_id_that_only_errors_on_the_base_is_no_verdict(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+
+    def fake_run(_g, _where):
+        return "failed", {
+            "summary": ["1 error in 0.1s"],
+            "failed_tests": [GREEN_ID],
+            "errored_tests": [GREEN_ID],
+        }
+
+    with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as recheck:
+        outcome = recheck("B", GREEN_ID)
+
+    assert outcome.status == "unavailable"
+    assert "errored" in outcome.detail
+
+
+def test_bugs_sharing_one_fix_task_become_one_proposal_naming_both():
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.services.roadmap_review import obsolete as OBS
+
+    rows = [
+        {
+            "id": b,
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [GREEN_ID],
+            "target": "fix-shared",
+        }
+        for b in ("B-one", "B-two")
+    ]
+    report = OBS.baseline_red(rows, lambda *_a: OBS.Recheck("passed", commit="base-sha"))
+
+    (merged,) = RO._merge_shared(report.findings)
+
+    assert merged.ids == ("fix-shared",)
+    assert "B-one" in merged.detail and "B-two" in merged.detail
+    assert merged.op is None
+
+
+def test_a_bug_with_an_open_proposal_is_not_rechecked_and_the_cap_moves_on(repo):
+    from ddflow.api import roadmap_apply as RA
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import classes as C
+    from ddflow.services.roadmap_review import snapshot as S
+
+    _project(repo)
+    first = _file_red_bug(repo, [GREEN_ID], "B-cap0")
+    _file_red_bug(repo, [GREEN_ID], "B-cap1")
+    run_cli(repo, "config", "--set", "roadmap.max_proposals", "1")
+    key = C.key_of("obsolete_baseline_red", [first], None)
+    RA._file_proposals(
+        repo,
+        [
+            {
+                "key": key,
+                "kind": "obsolete_baseline_red",
+                "ids": [first],
+                "detail": "d",
+                "evidence": "e",
+                "op": None,
+            }
+        ],
+        "probe",
+    )
+    st = _state(repo)
+    asked: list[str] = []
+
+    def fake_runner(_repo, _cfg, wanted, **_kw):
+        import contextlib
+
+        from ddflow.services.roadmap_review import obsolete as OBS
+
+        asked.extend(sorted(wanted))
+        return contextlib.nullcontext(lambda _b, _t: OBS.Recheck("failed", commit="x"))
+
+    report = RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
+
+    assert asked == ["B-cap1"]
+    assert any("already have an open proposal" in n for n in report.notes)
