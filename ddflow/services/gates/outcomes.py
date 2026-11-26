@@ -28,7 +28,6 @@ from .evidence import (
     worktree_entries,
 )
 from .failed_gate import skipped_after_failure
-from .failed_review import held_confirmed_notes, unresolved_review_failure
 from .hand_approve import approve, record  # noqa: F401  (re-exported: `outcomes.approve`/`outcomes.record` stay reachable)
 from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
@@ -289,10 +288,9 @@ def _round_notes(it, rows: list[tuple[str, str]]) -> dict[str, str]:
     return {g: line for g, _o in rows if (line := rounds_line(it, g))}
 
 
-def _triage_notes(it, rows: list[tuple[str, str]], known=None) -> dict[str, str]:
+def _triage_notes(it, rows: list[tuple[str, str]], held: dict[str, str]) -> dict[str, str]:
     """gate -> its review's triage line, plus the confirmed findings `complete` still holds."""
     notes = {g: triage_line(c) + _pass_mark(it, g) for g, _o in rows if (c := triage_counts(it, g))}
-    held = held_confirmed_notes(it, rows, known, is_triageable)
     return {g: " -- ".join(x for x in (notes.get(g), held.get(g)) if x) for g in {**notes, **held}}
 
 
@@ -300,9 +298,7 @@ def _triage_notes(it, rows: list[tuple[str, str]], known=None) -> dict[str, str]
 ANSWERED_REVIEW_NOTE = "all findings triaged: not blocking"
 
 
-def _answered_failed_reviews(
-    it, gates: list[str], defs: Mapping[str, GateDef] | None
-) -> dict[str, str]:
+def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str, str]:
     """gate -> ``ANSWERED_REVIEW_NOTE`` for a review gate recorded FAILED whose findings a
     re-review could no longer change (its failure is answered, `unresolved_review_failure`
     has nothing left), else absent. A failed suite gate (`ci`, `unit_tests`) has no numbered
@@ -314,7 +310,7 @@ def _answered_failed_reviews(
         gd = (defs or {}).get(g)
         if gd is not None and not gd.reviewer:
             continue  # a command gate: a failure is a failure, never an answered one
-        if unresolved_review_failure(it, g):
+        if unresolved(it, g):
             continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
@@ -392,7 +388,10 @@ def status(
     required = required_gates(cfg)
     na = not_applicable(it, gates, defs, required=required, diff=diff)
     rows = [(g, it.gate_outcome(g)) for g in gates]
-    answered = _answered_failed_reviews(it, gates, defs)
+    from .failed_review import _held_confirmed, unresolved_review_failure  # lazy: a cycle
+
+    answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure)
+    held = _held_confirmed(it, rows, {*state.items, *state.bugs}, is_triageable)
     settled = _settled(state, it, gates, required, na, answered, cfg)
     done = [g for g in gates if settled[g] and g not in na]
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
@@ -413,7 +412,7 @@ def status(
         complete=complete,
         rows=rows,
         silent=[g for g, o in rows if not o and g not in na],
-        triage=_triage_notes(it, rows, {*state.items, *state.bugs}),
+        triage=_triage_notes(it, rows, held),
         rounds=_round_notes(it, rows),
         not_applicable=na,
         local_command=local_command_notes(it, rows),

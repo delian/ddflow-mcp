@@ -144,7 +144,7 @@ def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) 
     ]
 
 
-def held_confirmed_notes(it, rows, known: Container[str] | None, is_triageable) -> dict[str, str]:
+def _held_confirmed(it, rows, known: Container[str] | None, is_triageable) -> dict[str, str]:
     """gate -> "complete holds N confirmed finding(s) ..." for a review gate of ``rows`` (not
     skipped: the operator's waiver) whose recorded confirmed findings `complete` still blocks on
     (B4e861b3f09): `gate status` shows them, since its counts describe the latest round only."""
