@@ -44,6 +44,7 @@ from ddflow.services.orchestrator import (
     monitor,
     remaining_resume_attempts,
 )
+from ddflow.surfaces.mcp import Server
 
 
 def _task(log, tid, *, parent, priority, tags=(), globs=None):
@@ -123,6 +124,30 @@ def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
     events = EventLog(repo).read_all()
     assert fold(events).items["STALL"].lease.holder == "controller"
     assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
+
+
+def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
+    """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
+    assert code == 0, out + err
+    LEASES.expire(EventLog(repo, "tester"), "STALL", reason="fixture crash")
+
+    call = dispatch(repo, agent="controller", item="STALL", briefs=False).data["actions"][0][
+        "next_call"
+    ]["mcp"]
+    reply = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": call["tool"], "arguments": call["arguments"]},
+        }
+    )["result"]
+
+    assert not reply.get("isError"), reply
+    assert fold(EventLog(repo).read_all()).items["STALL"].lease.holder == "controller"
 
 
 def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
@@ -754,6 +779,42 @@ def test_b92_missing_cleanliness_keys_do_not_hide_a_nonzero_unclean_count(log, c
 
     assert monitor(cfg, missing)[0].verb == "resume"
     assert monitor(cfg, dirty)[0].verb == "recover"
+
+
+def test_b92_bare_release_preserves_ttl_evidence_for_the_next_acquisition(log, cfg):
+    """Critic#7: release is not an attempt, but it must not erase measured lapse evidence."""
+    now = CLOCK.wall()
+    log.append("task.added", "PAUSED", {"title": "paused"})
+    log.append("item.started", "PAUSED", {})
+    lapsed_ago = now - (10 + cfg.lease.grace_s + 100)
+    log.append(
+        "lease.acquired",
+        "PAUSED",
+        {"holder": "peer", "event": "old", "at": lapsed_ago, "ttl_s": 10},
+    )
+    log.append("lease.released", "PAUSED", {"holder": "peer", "event": "old"})
+    log.append(
+        "lease.acquired",
+        "PAUSED",
+        {"holder": "controller", "event": "new", "at": now, "ttl_s": 1800},
+    )
+
+    events = log.read_all()
+    check_at = CLOCK.wall()
+    acquisitions = [e for e in events if e.kind == "lease.acquired"]
+    assert len(acquisitions) == 2
+    assert acquisitions[1].data["at"] - acquisitions[0].data["at"] > 10 + cfg.lease.grace_s
+    assert check_at - cfg.recovery.window_s <= epoch(acquisitions[1].ts) <= check_at
+    assert remaining_resume_attempts(events, cfg, check_at).get("PAUSED") == 1
+
+    log.append("lease.released", "PAUSED", {"holder": "controller", "event": "new"})
+    immediate_at = CLOCK.wall()
+    log.append(
+        "lease.acquired",
+        "PAUSED",
+        {"holder": "controller", "event": "immediate", "at": immediate_at, "ttl_s": 1800},
+    )
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 1
 
 
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):

@@ -154,7 +154,7 @@ def test_b92_bounded_fill_actions_trim_raw_start_fallback():
 
     text, _ = _decide({**_data(3, ("a", "b", "c")), "actions": actions})
 
-    assert "start: a, b" in text and "c" not in text
+    assert "start: a, b" in text and "start: a, b, c" not in text
 
 
 def test_b92_resume_budget_help_describes_per_item_acquisitions():

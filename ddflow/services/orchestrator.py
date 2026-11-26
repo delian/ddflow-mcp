@@ -195,8 +195,6 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
         when = _epoch(ev.ts, default=now)
         if ev.kind in {"item.paused", "lease.expired"}:
             awaiting.add(item)
-        elif ev.kind == "lease.released":
-            activity.pop(item, None)
         elif ev.kind == "lease.renewed" and item in activity:
             activity[item] = (float(ev.data.get("at", when)), activity[item][1])
         elif ev.kind == "lease.acquired":
