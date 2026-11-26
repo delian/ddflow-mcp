@@ -107,6 +107,32 @@ def test_a_forced_empty_delta_settles_a_clean_pass_without_spending_approval(rep
     assert CONFIRMED_BLOCKER not in _complete(repo)[1]
 
 
+def test_an_explicit_delta_chunk_request_also_settles_an_unchanged_delta(repo, tmp_path):
+    """B-tk delta preflight must cover the supported `--delta --chunk N` combination."""
+    _clean_pass_after_the_fix(repo, tmp_path)
+    before = fold(EventLog(repo, "probe").read_all(), strict=False).items["T1"]
+
+    out = api.review(
+        repo,
+        gate="critic",
+        item="T1",
+        branch="feat",
+        delta=True,
+        chunks=[1],
+    )
+
+    assert out.exit == 0, out.reason
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    item = state.items["T1"]
+    evidence = item.gates["critic"].evidence
+    assert set(evidence["unchanged_delta_fixed"]["digests"]) == set(item.triage["critic"])
+    assert evidence["unchanged_delta_fixed"]["reviewed_head"] == evidence["reviewed_head"]
+    from ddflow.services.gates.rounds import rounds_used
+
+    assert rounds_used(item, "critic") == rounds_used(before, "critic") == 2
+    assert CONFIRMED_BLOCKER not in _complete(repo)[1]
+
+
 def test_a_nonempty_forced_delta_spends_approval_and_counts_one_round(repo, tmp_path):
     """The no-op preflight never turns a real forced reviewer round into a free one."""
     _clean_pass_after_the_fix(repo, tmp_path)

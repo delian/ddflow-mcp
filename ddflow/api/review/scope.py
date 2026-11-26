@@ -233,10 +233,10 @@ def _is_fix_round(cfg, it, a) -> bool:
     )
 
 
-def _delta_preflight(repo, cfg, st, it, a, delta: bool, kind: str) -> tuple[str, str, str, bool]:
+def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, bool]:
     """A delta's diff and whether it is unchanged, before any budget side effect; full rounds
     keep their established budget-first ordering and return empty values here."""
-    if kind != "delta":
+    if not delta:
         return "", "", "", False
     diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
     return diff, how, why, _flagged_unchanged_delta(a, why)
@@ -261,7 +261,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     done = _full_rounds(it, gate) if item else 0
     forced = ""
     # A no-op delta reaches no reviewer and spends neither a round nor its budget grant.
-    diff, how, why, unchanged = _delta_preflight(repo, cfg, st, it, a, delta, kind)
+    diff, how, why, unchanged = _delta_preflight(repo, cfg, st, it, a, delta)
     if (
         kind in ("full", "delta")
         and item
@@ -275,7 +275,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
     if why:
         return kind, done, forced, diff, how, why, None
-    if kind != "delta":
+    if not delta:
         diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
     # Reported only for a round that will really run and count: an unchanged delta is
     # refused below, and saying "rounds used N+1" for it read as the round it burned.
