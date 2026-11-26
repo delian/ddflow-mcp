@@ -36,9 +36,9 @@ HARNESSES = {
 
 
 def _hook(
-    repo: Path, event: str, harness: str, sid: str, agent: str = AGENT
+    repo: Path, event: str, harness: str, sid: str, agent: str = AGENT, reason: str = "exit"
 ) -> tuple[int, str, str]:
-    payload = {HARNESSES[harness]: sid, "reason": "exit", "cwd": str(repo), "prompt": "go on"}
+    payload = {HARNESSES[harness]: sid, "reason": reason, "cwd": str(repo), "prompt": "go on"}
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), "--agent", agent, "hooks", "run",
          event, "--harness", harness],
@@ -133,6 +133,13 @@ def test_of_two_sessions_of_one_agent_the_last_to_end_pauses(held):
     assert code == 0, err
     assert not (_show(held).get("lease") or {}).get("holder")
     assert [e["subject"] for e in _paused(held)] == [ITEM]
+
+
+def test_the_harness_reason_reaches_the_log_only_as_its_fixed_word(held):
+    """The reason is free text from the harness: the pause note keeps only the fixed word."""
+    assert _hook(held, "session_end", "claude", "s-1", reason="free text 4242 from outside")[0] == 0
+    (note,) = [e["data"]["note"] for e in _paused(held)]
+    assert "4242" not in note and "(other)" in note, note
 
 
 def test_the_knob_turns_it_off(held):

@@ -381,9 +381,10 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
             )
         from ..lifecycle.leaving import stop
 
-        out = stop(
-            repo, agent=agent, auto=True, note=f"session {sid} ended ({why or 'no reason given'})"
-        )
+        # The session id and reason come from the harness: the reason is reduced to its fixed
+        # word and the note is redacted for the committed log, as `close_ended` does.
+        note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
+        out = stop(repo, agent=agent, auto=True, note=note)
         paused = list(out.data.get("paused") or [])
         left = list(out.data.get("left") or [])
     except Exception as exc:  # a hook never fails the harness's exit
