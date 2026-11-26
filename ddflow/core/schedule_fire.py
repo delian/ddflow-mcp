@@ -35,20 +35,33 @@ OUTCOMES = (RAN, FAILED, SKIPPED, INTERRUPTED, AWAITING_APPROVAL, UNAVAILABLE)
 RECORDED_AS_RUN = (RAN, FAILED)
 
 #: What a fire runner, a tick stage or a fact may raise without taking the call that asked down with
-#: it: every ordinary error family, never `KeyboardInterrupt` or `SystemExit` (a dying process must
-#: die, and its claim is then recovered as `interrupted`). Named, not `Exception`: the architecture
-#: ratchet counts blind excepts and this is a list of what we expect. It lives in this leaf so that
-#: `services.schedule_tick` and `services.jobfacts` (which the tick reads) share it without a cycle.
+#: it: EVERY ordinary error family -- the operational ones and the programming slips alike, because one
+#: job's bug must not stop the tick for the others; it is recorded (a failed run, an unavailable fact, a
+#: stage note) with its type and message. Never what ends a process: `KeyboardInterrupt`, `SystemExit`,
+#: `GeneratorExit`, and not `MemoryError` (a process out of memory must die; a claim is then recovered as
+#: `interrupted`). Named, not `Exception`: the architecture ratchet counts blind excepts and this is the
+#: list of what we expect (B6fccd69645 added the direct `Exception` subclasses the first list missed, e.g.
+#: a `StopIteration` from `next()` on empty data). It lives in this leaf so that `services.schedule_tick`
+#: and `services.jobfacts` share it without an import cycle.
 NONFATAL = (
     ArithmeticError,
     AssertionError,
     AttributeError,
+    BufferError,
+    EOFError,
     ImportError,
     LookupError,
+    NameError,
     OSError,
+    ReferenceError,
     RuntimeError,
+    StopAsyncIteration,
+    StopIteration,
+    SyntaxError,
+    SystemError,
     TypeError,
     ValueError,
+    Warning,
 )
 HOUR_S = float(clock.AGE_UNITS["h"][0])  # seconds in the hour the hourly cap counts over
 

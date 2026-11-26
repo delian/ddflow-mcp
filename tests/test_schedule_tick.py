@@ -574,3 +574,50 @@ def test_a_skipped_milestone_of_a_never_run_counted_job_fires_at_the_next_milest
     rep = tick(proj, clk)
     assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
     assert runs[0]["key"] != first
+
+
+# -- B6fccd69645: every ordinary error family is tolerated, process death is not ----------------------
+
+
+@pytest.mark.parametrize("exc", [StopIteration, NameError, EOFError, BufferError, LookupError])
+def test_a_runner_raising_any_ordinary_error_is_a_failed_run_and_the_tick_goes_on(proj, exc):
+    define(proj, "a")
+    define(proj, "b")
+
+    def runner(ctx: ST.FireCtx) -> ST.FireResult:
+        if ctx.job.id == "a":
+            raise exc("data ran out")
+        return ST.FireResult(SF.RAN, "ok")
+
+    ST.RUNNERS.register(runner, "note")
+    try:
+        rep = tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")
+    states = {r.job: r.state for r in rep.rows}
+    assert states == {"a": "failed", "b": "ran"}, [r.data() for r in rep.rows]
+
+
+def test_a_fact_raising_stopiteration_is_unavailable_not_a_crash():
+    from ddflow.config import Config
+    from ddflow.core.model import State
+    from ddflow.services import jobfacts as JF
+
+    def boom(ctx, args):
+        return next(iter(()))  # an empty search: StopIteration
+
+    fact = JF.FactDef("t_empty_search", "int", "a test fact", boom)
+    JF.FACTS.register(fact, "t_empty_search")
+    try:
+        ctx = JF.FactCtx(repo=Path("."), cfg=Config(), st=State(), now=0.0)
+        got = JF.evaluate(ctx, "t_empty_search")
+    finally:
+        JF.FACTS.unregister("t_empty_search")
+    assert not got.available and "StopIteration" in got.reason
+
+
+def test_process_death_is_never_swallowed():
+    assert KeyboardInterrupt not in ST.NONFATAL and SystemExit not in ST.NONFATAL
+    assert not any(
+        issubclass(KeyboardInterrupt, e) or issubclass(SystemExit, e) for e in ST.NONFATAL
+    )
