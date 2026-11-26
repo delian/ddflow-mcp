@@ -39,6 +39,20 @@ def _drop_needed_edges(repo: Path, item: str, stranded, agent: str) -> O.Outcome
     return None
 
 
+def _abandon_state(repo: Path, agent: str, repoint_to: str, drop_edges: bool, verified_state):
+    """Reuse a lock-verified state, or load exactly as an ordinary abandon always has."""
+    if verified_state is not None and (repoint_to or drop_edges):
+        raise ValueError("a prevalidated abandon cannot repoint or drop dependency edges")
+    if verified_state is None:
+        return _load_fresh(repo, agent)
+    return EventLog(repo, agent), Config.load(repo), verified_state
+
+
+def _abandon_disposal(repo, cfg, log, item: str, cwd, verified_state) -> dict:
+    """Dispose normally, unless the recovery transaction delegated disposal to its caller."""
+    return {} if verified_state is not None else _dispose(repo, cfg, log, item, cwd)
+
+
 def abandon(
     repo: Path,
     item: str,
@@ -64,14 +78,7 @@ def abandon(
     to that caller immediately after the transaction. Normal callers keep the default load,
     state checks and disposal.
     """
-    if verified_state is not None and (repoint_to or drop_edges):
-        raise ValueError("a prevalidated abandon cannot repoint or drop dependency edges")
-    if verified_state is None:
-        log, cfg, st = _load_fresh(repo, agent)
-    else:
-        log = EventLog(repo, agent)
-        cfg = Config.load(repo)
-        st = verified_state
+    log, cfg, st = _abandon_state(repo, agent, repoint_to, drop_edges, verified_state)
     it = _require(st, item, "item.abandoned", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
         return it
@@ -124,8 +131,7 @@ def abandon(
         "drop_edges": [c for _, c in stranded],
         "repointed": repointed,
     }
-    if verified_state is None:
-        data.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
+    data.update(_abandon_disposal(repo, cfg, log, item, (called_from, shell_cwd), verified_state))
     return O.Outcome(kind="item.abandoned", data=data)
 
 
