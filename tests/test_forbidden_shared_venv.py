@@ -12,6 +12,7 @@ is refused here by the command hook, naming the worktree's own environment inste
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -22,7 +23,14 @@ from ddflow.services import forbidden as FB
 
 
 def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+    """git with the machine's own configuration out of the way (no signing, no global hooks)."""
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
 
 
 @pytest.fixture
@@ -61,6 +69,18 @@ REFUSED = [
     "uv run --active pytest tests/test_x.py",
     "uv sync --active",
     "cd sub && uv pip install -e ..",
+    "uv -q pip install -e .",
+    "uv --offline pip install -e .",
+    "uv --directory . pip install -e .",
+    "uv -q run --active pytest tests/test_x.py",
+    "python -X utf8 -m pip install -e .",
+    "python -W ignore -m pip install -e .",
+    "python3 -mpip install -e .",
+    "python -m pip -q install -e .",
+    "python -m pip --disable-pip-version-check install -e .",
+    "pip --log /tmp/l install -e .",
+    "uv pip install --python python3 -e .",
+    "uv pip install --python 3.12 -e .",
 ]
 
 
@@ -91,6 +111,9 @@ ALLOWED = [
     "pip list",
     "pip show ddflow-mcp",
     "uv pip install --system requests",
+    "uv pip install -t/vendor pkg",
+    "uv -q pip list",
+    "python -c 'import pip'",
 ]
 
 
@@ -126,3 +149,12 @@ def test_the_lift_lets_it_through(trees):
     primary, wt = trees
     env = {"VIRTUAL_ENV": str(primary / ".venv"), "DDFLOW_HOOKS_ALLOW": "shared-venv"}
     assert _check("uv pip install -e .", wt, env) is None
+
+
+def test_an_empty_virtual_env_assignment_clears_it(trees):
+    primary, wt = trees
+    (wt / ".venv").mkdir()
+    (wt / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    env = {"VIRTUAL_ENV": str(primary / ".venv")}
+    assert _check("VIRTUAL_ENV= uv pip install -e .", wt, env) is None
+    assert _check("uv pip install -e .", wt, env) is not None

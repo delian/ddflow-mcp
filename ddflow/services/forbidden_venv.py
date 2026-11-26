@@ -43,6 +43,41 @@ _UV_ACTIVE = frozenset({"run", "sync", "add", "remove"})
 #: Options that name an install target that is no environment, or the system one.
 _NOT_A_VENV = ("--target", "--prefix", "--system", "-t")
 _PY_OPTS = ("--python", "-p")
+#: uv global options (and `uv pip` ones before the subcommand) whose value is the next word.
+_UV_VALUED = frozenset(
+    {
+        "--directory",
+        "--project",
+        "--config-file",
+        "--cache-dir",
+        "--color",
+        "--python-preference",
+        "--python-fetch",
+        "--allow-insecure-host",
+        "--index",
+        "--default-index",
+        "--index-url",
+    }
+)
+#: pip global options whose value is the next word.
+_PIP_VALUED = frozenset(
+    {
+        "--log",
+        "--proxy",
+        "--retries",
+        "--timeout",
+        "--exists-action",
+        "--trusted-host",
+        "--cert",
+        "--client-cert",
+        "--cache-dir",
+        "--python",
+        "--keyring-provider",
+        "--use-feature",
+        "--use-deprecated",
+        "--progress-bar",
+    }
+)
 #: The length of a short option (`-p`), whose value may follow it in the same word.
 _SHORT = 2
 
@@ -53,7 +88,7 @@ def _name(word: str) -> str:
 
 def _assigned(words: list[str]) -> dict[str, str]:
     """The `VAR=x` assignments in front of the command (`VIRTUAL_ENV=/x uv pip install`,
-    `env VIRTUAL_ENV=/x ...`)."""
+    `env VIRTUAL_ENV=/x ...`); an empty one (`VIRTUAL_ENV= ...`) is kept: it clears the variable."""
     out: dict[str, str] = {}
     for w in words:
         if "=" in w and not w.startswith("-") and w.split("=", 1)[0].isidentifier():
@@ -78,28 +113,53 @@ def _value(args: list[str], opts: tuple[str, ...]) -> str | None:
 
 
 def _has(args: list[str], opts: tuple[str, ...]) -> bool:
-    return any(a == o or a.startswith(o + "=") for a in args for o in opts)
+    return any(_value(args, (o,)) is not None for o in opts if o.startswith("-")) or any(
+        a in opts for a in args
+    )
+
+
+def _skip_options(args: list[str], valued: frozenset[str]) -> list[str]:
+    """``args`` from the first word that is not a global option on (`uv -q --directory X pip ...`
+    is `pip ...`; `pip --log f -q install` is `install ...`)."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in valued else 1
+    return args[i:]
 
 
 def _uv(rest: list[str]) -> tuple[str, str, list[str]] | None:
-    if rest[:1] == ["pip"] and len(rest) > 1 and rest[1] in _UV_PIP_WRITES:
-        return "uv-pip", "", rest[2:]
+    rest = _skip_options(rest, _UV_VALUED)
+    if rest[:1] == ["pip"]:
+        sub = _skip_options(rest[1:], _UV_VALUED)
+        if sub and sub[0] in _UV_PIP_WRITES:
+            return "uv-pip", "", sub[1:]
+        return None
     if rest and rest[0] in _UV_ACTIVE and "--active" in rest:
         return "uv-active", "", rest[1:]
     return None
 
 
+def _pip(interp: str, args: list[str]) -> tuple[str, str, list[str]] | None:
+    sub = _skip_options(args, _PIP_VALUED)
+    return (
+        ("pip", interp if "/" in interp else "", sub[1:])
+        if sub[:1] and sub[0] in _PIP_WRITES
+        else None
+    )
+
+
 def _python_pip(head: list[str]) -> tuple[str, str, list[str]] | None:
-    """`python [opts] -m pip install|uninstall ...`."""
+    """`python [opts] -m pip install|uninstall ...` (`-mpip` and valued `-W x` / `-X y` too)."""
     rest = head[1:]
-    for i, w in enumerate(rest[:-1]):
-        if w == "-m":
-            tail = rest[i + 2 :]
-            if _PIP.match(rest[i + 1]) and tail and tail[0] in _PIP_WRITES:
-                return "pip", head[0] if "/" in head[0] else "", tail[1:]
-            return None
-        if not w.startswith("-"):
-            return None
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        w = rest[i]
+        if w in ("-c", "-", "--"):
+            return None  # an inline program, stdin or a script: not a module run
+        if w == "-m" or (w.startswith("-m") and len(w) > _SHORT):
+            mod, tail = (rest[i + 1], rest[i + 2 :]) if w == "-m" else (w[_SHORT:], rest[i + 1 :])
+            return _pip(head[0], tail) if _PIP.match(mod) else None
+        i += 2 if w in ("-W", "-X") else 1
     return None
 
 
@@ -113,9 +173,7 @@ def _classify(head: list[str]) -> tuple[str, str, list[str]] | None:
     if cmd == "uv":
         return _uv(head[1:])
     if _PIP.match(cmd):
-        rest = head[1:]
-        ok = rest[:1] and rest[0] in _PIP_WRITES
-        return ("pip", head[0] if "/" in head[0] else "", rest[1:]) if ok else None
+        return _pip(head[0], head[1:])
     return _python_pip(head) if _PYTHON.match(cmd) else None
 
 
@@ -147,6 +205,11 @@ def _nearest_venv(cwd: Path) -> Path | None:
     return None
 
 
+def _path_like(value: str, cwd: Path) -> bool:
+    """Whether a `--python` value names a path (not a version or a name found on PATH)."""
+    return "/" in value or value.startswith((".", "~")) or (cwd / value).exists()
+
+
 def _target(kind: str, interp: str, args: list[str], cwd: Path, venv: str) -> str | None:
     """The environment the command writes, as a path ("" when unknown, None when it is no
     environment or the project's own)."""
@@ -157,7 +220,9 @@ def _target(kind: str, interp: str, args: list[str], cwd: Path, venv: str) -> st
     if kind == "uv-pip":
         named = _value(args, _PY_OPTS)
         if named is not None:
-            return named
+            # A version or a bare name (`3.12`, `python3`) is found by uv's own discovery,
+            # which searches PATH: unknown, so judged as the activated one.
+            return named if _path_like(named, cwd) else ""
         if venv:
             return venv
         found = _nearest_venv(cwd)
@@ -181,7 +246,8 @@ def refusal(
     top = _linked_top(cwd)
     if top is None:
         return None
-    venv = _assigned(words).get("VIRTUAL_ENV") or env.get("VIRTUAL_ENV", "")
+    assigned = _assigned(words)
+    venv = assigned["VIRTUAL_ENV"] if "VIRTUAL_ENV" in assigned else env.get("VIRTUAL_ENV", "")
     target = _target(kind, interp, args, cwd, venv)
     if target is None or (target and _inside(target, top, cwd)):
         return None
