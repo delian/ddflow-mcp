@@ -26,7 +26,8 @@ def test_the_unit_tests_refusal_names_the_command_that_measures_the_baseline(mon
     assert "ddflow ci run" in why and "does not" in why, why
 
 
-def test_ci_run_says_it_did_not_measure_the_baseline():
+def test_ci_run_says_it_did_not_measure_the_baseline(monkeypatch):
+    monkeypatch.delenv(cirun.IN_GATE_ENV, raising=False)  # the suite may run under `gate run ci`
     data = {"failing_ids": "blob", "failing_ids_note": "a check other than the tests also failed"}
     cirun._note_unmeasured_baseline("T1", data)
     assert "a check other than the tests also failed" in data["failing_ids_note"]
@@ -34,7 +35,8 @@ def test_ci_run_says_it_did_not_measure_the_baseline():
     assert "ddflow gate run T1 ci" in data["failing_ids_note"]
 
 
-def test_no_baseline_note_without_failing_tests_or_an_item():
+def test_no_baseline_note_without_failing_tests_or_an_item(monkeypatch):
+    monkeypatch.delenv(cirun.IN_GATE_ENV, raising=False)
     data: dict = {}
     cirun._note_unmeasured_baseline("T1", data)
     assert "failing_ids_note" not in data
