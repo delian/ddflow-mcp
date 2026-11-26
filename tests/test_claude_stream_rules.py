@@ -1,0 +1,222 @@
+"""AA-claude-stream-rules: ddflow ships stream rules for `claude -p --output-format stream-json`.
+
+The falsifier: before this item `prepare.stream_rules("claude", ...)` found no file, so a claude
+lane reported no events: no session id for resume, no final text, no usage (the budget stop was
+cap-unenforced although claude reports USD in `total_cost_usd`).
+
+claude says the turn's end AND its cost on ONE `result` line, while the lane counts cost from
+`usage` events (budget stop, lane.ended) and a run without `settled` classifies `no_result`. A
+stream rule may therefore emit several events from one line (`emit = ["usage", "settled"]`).
+
+The fixtures are written by hand from the documented line shapes (tests/fixtures/streams/claude/
+meta.json says so, with the open --verbose fact); no real claude runs here, only the fake agent.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import lanes as L
+from ddflow.config import Config
+from ddflow.infra import paths
+from ddflow.services import harnessreg as HR
+from ddflow.services import lane_headless as lh
+from ddflow.services.engines import EngineError
+from ddflow.services.engines import stream_map as SM
+from ddflow.services.lanes import budgetstop as BS
+from ddflow.services.lanes import ended as EN
+from ddflow.services.lanes import prepare as PR
+
+FIX = Path(__file__).parent / "fixtures" / "streams" / "claude"
+FAKE_AGENT = Path(__file__).parent / "fixtures" / "lane_driver" / "fake_agent.py"
+SESSION = "c-sess-0001"
+
+
+def _rules(tmp_path):
+    got = PR.stream_rules("claude", tmp_path, Config())
+    assert isinstance(got, tuple), got
+    return got
+
+
+def _lines(name: str) -> list[str]:
+    return (FIX / name).read_text().splitlines()
+
+
+def _events(tmp_path, name: str) -> list[SM.Event]:
+    rules, _ = _rules(tmp_path)
+    return list(SM.map_stream(_lines(name), rules))
+
+
+# --- the packaged file ---------------------------------------------------------------------------
+
+
+def test_a_project_with_no_stream_file_gets_the_packaged_claude_rules(tmp_path):
+    rules, note = _rules(tmp_path)
+    assert rules and "packaged" in note and "claude.toml" in note
+
+
+def test_a_project_file_still_replaces_the_packaged_claude_rules(tmp_path):
+    d = tmp_path / Config().lanes.stream_rules_dir
+    d.mkdir(parents=True)
+    (d / "claude.toml").write_text(
+        '[[rule]]\nemit = "error"\nwhen = { path = "type", equals = "boom" }\nfields = {}\n'
+    )
+    rules, note = _rules(tmp_path)
+    assert [r.emit for r in rules] == ["error"] and "packaged" not in note
+
+
+# --- the success turn ----------------------------------------------------------------------------
+
+
+def test_the_ok_turn_maps_to_started_progress_tool_then_usage_and_settled(tmp_path):
+    evs = _events(tmp_path, "ok-tool-turn.jsonl")
+    assert [e.event for e in evs] == [
+        "started", "progress", "tool", "progress", "usage", "settled",
+    ]  # fmt: skip
+
+
+def test_the_init_line_carries_the_session_id_and_the_model(tmp_path):
+    started = _events(tmp_path, "ok-tool-turn.jsonl")[0]
+    assert started.fields == {"session": SESSION, "model": "claude-model-x"}
+
+
+def test_a_tool_use_block_names_the_tool_and_its_id(tmp_path):
+    tool = _events(tmp_path, "ok-tool-turn.jsonl")[2]
+    assert tool.fields == {"name": "mcp__ddflow__ddflow_brief", "id": "toolu-1"}
+
+
+def test_assistant_text_is_progress_carrying_the_text(tmp_path):
+    evs = _events(tmp_path, "ok-tool-turn.jsonl")
+    assert evs[1].fields["text"] == "Reading the brief first."
+    assert evs[3].fields["text"] == "Done: nothing ready."
+
+
+def test_the_result_line_is_usage_with_the_usd_cost_and_settled_with_the_final_text(tmp_path):
+    usage, settled = _events(tmp_path, "ok-tool-turn.jsonl")[-2:]
+    assert usage.fields["cost"] == 0.0123
+    assert usage.fields["input_tokens"] == 300 and usage.fields["output_tokens"] == 47
+    assert usage.fields["cache_read"] == 1200
+    assert settled.fields["text"] == "Done: nothing ready."
+    assert settled.fields["session"] == SESSION and settled.fields["status"] == "success"
+
+
+def test_lane_ended_reads_the_usd_cost_so_the_cost_basis_is_usd(tmp_path):
+    use = EN.usage_of(_events(tmp_path, "ok-tool-turn.jsonl"))
+    assert use.cost_usd == pytest.approx(0.0123)
+
+
+# --- the failure turn ----------------------------------------------------------------------------
+
+
+def test_an_is_error_result_is_an_error_with_its_cost_and_never_settled(tmp_path):
+    evs = _events(tmp_path, "error-result.jsonl")
+    assert [e.event for e in evs] == ["started", "error", "usage"]
+    err = evs[1]
+    assert err.fields["message"] == "API Error: 401 authentication failed"
+    assert err.fields["status"] == "error_during_execution"
+    assert evs[2].fields["cost"] == 0
+
+
+def test_unmapped_lines_are_skipped_never_fatal(tmp_path):
+    rules, _ = _rules(tmp_path)
+    for line in (
+        _lines("ok-tool-turn.jsonl")[3],  # the user tool_result line
+        '{"type":"stream_event","event":{"type":"content_block_delta"}}',
+        '{"type":"brand-new","x":1}',
+        "not json",
+        "",
+    ):
+        assert SM.map_line_all(line, rules) == ()
+
+
+def test_the_rules_emit_only_canonical_events():
+    doc = (paths.package_dir() / "templates" / "streams.d" / "claude.toml").read_text()
+    assert "--verbose" in doc and "unverified" in doc  # the open fact is named where it bites
+    rules = SM.parse_rules(__import__("tomllib").loads(doc)["rule"])
+    assert {e for r in rules for e in r.emits} <= set(SM.EVENTS)
+
+
+def test_the_fixture_notes_say_synthetic_and_name_the_open_verbose_fact():
+    meta = json.loads((FIX / "meta.json").read_text())["_meta"]
+    assert meta["recorded"] is False and meta["synthetic"] is True
+    assert any("--verbose" in f for f in meta["open_facts"])
+    h = HR.get("claude")
+    assert any("--verbose" in u for u in h.verified.unverified)
+
+
+# --- a lane: the fake agent replays the fixture through the real headless driver ------------------
+
+
+def _lane(tmp_path, name: str, exit_code: int = 0):
+    rules, _ = _rules(tmp_path)
+    argv = (sys.executable, str(FAKE_AGENT), str(FIX / name), "--exit", str(exit_code))
+    lane = lh.ProcessHeadless()
+    h = lane.start(L.LaunchSpec(name="cl", argv=argv, stream_rules=rules, stop_grace_s=2))
+    assert not isinstance(h, L.Result), h
+    return lane, h
+
+
+def _settle(lane, h):
+    deadline = time.monotonic() + 10
+    while lane.status(h).state == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return lane.status(h)
+
+
+def test_a_claude_lane_advertises_usage_and_tool_events(tmp_path):
+    lane, h = _lane(tmp_path, "ok-tool-turn.jsonl")
+    assert {"usage", "tool_events"} <= h.capabilities
+    lane.stop(h)
+
+
+def test_a_claude_lane_records_every_event_of_the_result_line_and_ends_ok(tmp_path):
+    lane, h = _lane(tmp_path, "ok-tool-turn.jsonl")
+    evs = list(lane.events(h, idle_s=5))
+    assert [e.event for e in evs][-2:] == ["usage", "settled"]
+    assert [e.seq for e in evs] == list(range(1, len(evs) + 1))
+    st = _settle(lane, h)
+    assert (st.state, st.exit_code, st.session) == ("exited", 0, SESSION)
+    assert st.detail != EN.NO_RESULT_DETAIL
+    assert EN.classify(st, usage=EN.usage_of(evs)) == EN.OK
+    lane.stop(h)
+
+
+def test_the_budget_stop_is_enforced_from_the_result_cost(tmp_path):
+    lane, h = _lane(tmp_path, "ok-tool-turn.jsonl")
+    seen = []
+    v = BS.enforce(lane, h, budget_usd=0.01, record=lambda k, d: seen.append(k))
+    assert v.outcome == BS.STOPPED and v.spent == pytest.approx(0.0123)
+    assert BS.RECORD_UNENFORCED not in seen
+    lane.stop(h)
+
+
+# --- the engine: one line may emit several events ------------------------------------------------
+
+
+def _one(emit) -> tuple[SM.Rule, ...]:
+    return SM.parse_rules(
+        [{"when": {"path": "type", "equals": "r"}, "emit": emit, "fields": {"c": "c"}}]
+    )
+
+
+def test_a_rule_may_emit_a_list_of_events_with_the_same_fields():
+    rules = _one(["usage", "settled"])
+    got = SM.map_line_all('{"type":"r","c":2}', rules)
+    assert [(e.event, e.fields) for e in got] == [("usage", {"c": 2}), ("settled", {"c": 2})]
+    assert rules[0].emit == "usage" and rules[0].emits == ("usage", "settled")
+
+
+def test_map_line_keeps_returning_the_first_event():
+    assert SM.map_line('{"type":"r","c":2}', _one(["usage", "settled"])).event == "usage"
+    assert SM.map_line('{"type":"x"}', _one("usage")) is None
+
+
+@pytest.mark.parametrize("bad", [[], ["usage", "usage"], ["usage", "nonsense"], [1], "nonsense"])
+def test_a_bad_emit_list_is_refused(bad):
+    with pytest.raises(EngineError):
+        _one(bad)

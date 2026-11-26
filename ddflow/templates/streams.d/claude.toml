@@ -1,0 +1,46 @@
+# Stream rules for `claude -p --output-format stream-json` (Claude Code headless).
+# Shipped with the package; a project's own `<[lanes].stream_rules_dir>/claude.toml` replaces this file.
+#
+# SOURCE: the documented stream-json line shapes, NOT a probe of a run (fixtures written by hand under
+# tests/fixtures/streams/claude/, meta.json): a `system`/`init` line (session_id, model), `assistant`
+# lines (message.content blocks: text or tool_use {id, name, input}; per-message usage, no cost), `user`
+# lines (tool_result), then ONE `result` line {subtype, is_error, result, session_id, total_cost_usd,
+# usage {input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}}.
+#
+# The result line carries both the turn's end and its USD cost, so its rule emits two events: `usage`
+# (the budget stop and lane.ended read `cost`) and `settled` (or `error` when is_error is true).
+# There is no total token count on the line; the parts are kept as their own fields, `tokens` is not set.
+#
+# unverified (ddflow/harnesses/claude.toml [verified].unverified): whether -p with stream-json still
+# needs --verbose; the shipped [headless] argv does not pass it. The result line of a turn-capped run
+# (subtype error_max_turns) and its is_error value were never seen: no rule depends on them.
+# NOT MAPPED: user/tool_result lines, partial-message stream_event lines, other system subtypes; skipped.
+# Only content block 0 of an assistant line is read: claude prints one block per line in this mode.
+
+[[rule]]
+emit = "started"
+when = { path = "subtype", equals = "init" }
+fields = { session = "session_id", model = "model" }
+
+# a failed turn: its message, and what it cost
+[[rule]]
+emit = ["error", "usage"]
+when = { path = "is_error", equals = true }
+fields = { message = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+# the turn's end: the final text, and what it cost
+[[rule]]
+emit = ["usage", "settled"]
+when = { path = "type", equals = "result" }
+fields = { text = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+[[rule]]
+emit = "tool"
+when = { path = "message.content.0.type", equals = "tool_use" }
+fields = { name = "message.content.0.name", id = "message.content.0.id" }
+
+# any other assistant message (text, thinking): activity, so the idle watchdog sees the lane work
+[[rule]]
+emit = "progress"
+when = { path = "type", equals = "assistant" }
+fields = { text = "message.content.0.text" }
