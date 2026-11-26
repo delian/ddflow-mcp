@@ -237,6 +237,19 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
             head.file_flag, "{prompt_file}")  # fmt: skip
 
 
+def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
+    """``argv_for``, or an ``unavailable`` Result naming the descriptor key to add: a project
+    override written before a field existed (``.ddflow/harnesses.d/<id>.toml`` replaces the whole
+    shipped descriptor) is refused with its fix, before any lane file is written."""
+    try:
+        return argv_for(b, descriptor=descriptor)
+    except ValueError as e:
+        return unavailable(
+            f"{e}: add it to .ddflow/harnesses.d/{b.name}.toml if that override exists "
+            f"(the shipped {b.name}.toml has it; `ddflow harness show {b.name}`)"
+        )
+
+
 @dataclass(frozen=True)
 class LanePrep:
     binary: Binary
@@ -275,6 +288,9 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     b = binary or select()
     if isinstance(b, Result):
         return b
+    argv = lane_argv(b)
+    if isinstance(argv, Result):
+        return argv
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     hooks = LH.prepare(repo, worktree, home, b.name, agent, state=state,
@@ -295,7 +311,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
     spec = LaunchSpec(
         name=agent,
-        argv=argv_for(b),
+        argv=argv,
         values={"model": ep.model, "dir": str(worktree)},
         prompt=prompt,
         cwd=str(worktree),

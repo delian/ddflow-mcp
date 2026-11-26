@@ -104,3 +104,13 @@ def test_an_agent_without_the_flags_launches_as_before():
         "h", hermes.headless, autonomy=hermes.autonomy, cwd="/w", prompt="x"
     )
     assert "--dir" not in spec.argv and "--file" not in spec.argv
+
+
+def test_an_old_override_without_the_file_flag_is_refused_with_its_fix_not_a_traceback():
+    b = OC.Binary("kilo", "/x/kilo", "7.8.27", True)
+    kilo = HR.get("kilo")
+    bare = dataclasses.replace(kilo, headless=dataclasses.replace(kilo.headless, file_flag=""))
+    got = OC.lane_argv(b, descriptor=bare)
+    assert isinstance(got, LD.Result) and got.status == "unavailable"
+    assert "file_flag" in got.detail and ".ddflow/harnesses.d/kilo.toml" in got.detail
+    assert OC.lane_argv(b) == OC.argv_for(b)
