@@ -14,6 +14,14 @@
   ``unavailable`` with the reason -- never a pass.
 
 Nothing here closes a bug or abandons a task: the operator decides each proposal.
+
+Ports and adapters: no new port. The scratch checkout is the existing git-worktree port in
+`ddflow/infra/worktree` (`scratch_tree`, `rev`, `default_branch`); the test command runs through
+the existing gate runner `services.gates.run_command_gate` (the same pair `api.gate_baseline`
+uses to measure a base); the open bugs are read from the folded `State` handed in. This module
+is api-layer orchestration; the judging is the pure service `roadmap_review.obsolete`. Both
+side effects are injectable for tests and fakes: ``runner(..., gates=, run=)`` and
+``findings(..., make_runner=)``.
 """
 
 from __future__ import annotations

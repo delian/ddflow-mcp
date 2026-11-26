@@ -93,8 +93,9 @@ def _proposal(
 
 
 def bug_of(finding: C.Finding) -> str:
-    """The bug a finding of this detector proposes closing: its detail starts with the id
-    (`_proposal` writes it so; a merged finding names its first bug)."""
+    """The bug a finding straight from `baseline_red` proposes closing (its detail starts
+    with the id, as `_proposal` writes it). Read it BEFORE findings are merged per fix task:
+    a merged finding names several bugs."""
     return finding.detail.split(" ", 1)[0]
 
 
