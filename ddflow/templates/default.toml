@@ -987,6 +987,7 @@ replay_verify_diffs = true
 progress_after_complete = "on"
 compaction_digest_chars = 2000
 inflight_note = true
+stop_at_end = "auto"
 interrupted_close_max = 20
 previous_session_chars = 600
 agent_rotate_tokens = 250000

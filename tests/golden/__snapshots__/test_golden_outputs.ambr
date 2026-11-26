@@ -5958,6 +5958,22 @@
           At the Stop and SessionEnd hooks, write what the session is doing (the items
           it holds, the last gate and the next one) as a session note, once per
           change. Off writes none; the hooks still close the session.
+      session.stop_at_end = 'auto'   [default]
+          At the session-END hook (Claude Code and Gemini SessionEnd, kilo/opencode
+          session.deleted, any harness whose descriptor maps session_end), run `ddflow
+          stop --auto` for the hook's agent: every item it holds is paused (WIP
+          committed on the item's branch, lease released, item open) and nothing is
+          merged or completed. Never at the per-turn Stop hook, which fires after
+          every reply (P-agent-parity.continuation decides there). When another
+          session of the same agent has not ended (two sessions sharing one identity),
+          nothing is paused: the item waits for its lease, as before. A contested item
+          (two holders) is left as it is and reported for `ddflow resolve`, as `stop
+          --auto` always does. auto (default) | off. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'auto', the
+          strictest (pauses what an ended session held instead of leaving it to a
+          lapsing lease); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       session.interrupted_close_max = 20   [default]
           Most dead sessions one SessionStart closes as interrupted. A session is dead
           when it is open, its agent holds no live lease, a lease of that agent lapsed
