@@ -91,7 +91,9 @@ def _message(
             "unavailable: the lane's events file could not be read whole (unreadable, over the "
             "read limit, or a malformed row)"
         )
-        return (text, "", why) if text else ("", why, "")
+        if text:  # the text was read; what follows it was not: it may not be the newest
+            return text, "", "possibly stale: " + why.removeprefix("unavailable: ")
+        return "", why, ""
     if text and dropped:
         return (
             text,

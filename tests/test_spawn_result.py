@@ -218,3 +218,11 @@ def test_a_settled_row_with_non_mapping_fields_never_crashes(repo):
     assert out.exit == 0 and out.data["lane"]["result"]["final_message_why"].startswith(
         "unavailable"
     )
+
+
+def test_a_kept_text_before_an_unreadable_row_is_possibly_stale_not_unavailable():
+    res = RS.build(
+        _lane(), _events(), _ended(), RS.Git(), {}, result_chars=100, events_readable=False
+    )
+    assert res["final_message"] and res["final_message_stale"] is True
+    assert res["final_message_why"].startswith("possibly stale")
