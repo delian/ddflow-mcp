@@ -181,7 +181,7 @@ def test_a_skipped_id_beside_a_parametrised_pass_is_never_a_pass(repo):
     with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
         green, skipped = (recheck("B", i) for i in ids)
 
-    assert green.status == "passed"
+    assert green.status == "unavailable", "a skip cannot be pinned to one id: no verdict"
     assert skipped.status == "unavailable"
 
 
@@ -733,3 +733,22 @@ def test_a_file_id_is_never_a_pass_when_the_run_deselected_tests(repo):
 
     assert outcome.status == "unavailable"
     assert "deselected" in outcome.detail
+
+
+def test_a_parameter_skipped_or_deselected_beside_a_passing_one_is_no_verdict(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    tails = (
+        "SKIPPED [1] tests/test_red.py:3: needs db\n",
+        "= 1 passed, 1 deselected in 0.1s =\n",
+    )
+    for tail in tails:
+        text = SUMMARY + f"PASSED {GREEN_ID}[a]\n" + tail
+
+        def fake_run(_g, _where, text=text):
+            return "passed", {"output_text": text}
+
+        with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as rc:
+            assert rc("B", GREEN_ID).status == "unavailable"

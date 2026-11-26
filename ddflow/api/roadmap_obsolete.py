@@ -30,6 +30,7 @@ side effects are injectable for tests and fakes: ``runner(..., gates=, run=)`` a
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -56,6 +57,8 @@ RUN_ID = "obsolete_recheck"
 _HEADER = "short test summary info"
 #: pytest's short-test-summary statuses (`-rA`); a line is ``<STATUS> <node id>[ - reason]``.
 _STATUSES = ("PASSED", "FAILED", "ERROR", "XFAIL", "XPASS", "SKIPPED")
+#: The statuses that are no pass and no failure: one anywhere leaves the run incomplete.
+_NO_VERDICT = ("ERROR", "XFAIL", "XPASS", "SKIPPED")
 Recheck = Callable[[str, str], OBS.Recheck]
 
 
@@ -197,14 +200,6 @@ def _unavailable(why: str) -> OBS.Recheck:
     return OBS.Recheck("unavailable", detail=why)
 
 
-def _skip_belongs(test_id: str) -> bool:
-    """A ``SKIPPED [n] path:line: reason`` line names the frame that called skip (the test's
-    file, a conftest or a helper), never the node, so ANY skip in the run is held against a
-    named FILE id, whose pass would otherwise rest on its siblings. A named node id needs its
-    own PASSED line anyway, so a skip of it already leaves it without a pass."""
-    return "::" not in test_id
-
-
 def _is_header(line: str) -> bool:
     """pytest's banner: ``==== short test summary info ====`` (a result line merely naming
     the words in its reason is not one)."""
@@ -222,13 +217,10 @@ def _summary_section(text: str) -> list[str]:
 
 def _statuses(text: str, test_id: str) -> set[str]:
     """The short-summary statuses of every node that belongs to ``test_id`` (itself, one of
-    its parameters, a test in a named file, or a skip in its file)."""
+    its parameters, or a test in a named file)."""
     found: set[str] = set()
     for line in _summary_section(text):
         status, _sep, rest = line.strip().partition(" ")
-        if status == "SKIPPED" and _skip_belongs(test_id):
-            found.add(status)
-            continue
         if status not in _STATUSES or not rest.startswith(test_id):
             continue
         after = rest[len(test_id) : len(test_id) + 1]
@@ -237,22 +229,33 @@ def _statuses(text: str, test_id: str) -> set[str]:
     return found
 
 
+def _incomplete(section: list[str]) -> str:
+    """Why the run left some test of the named ids without a verdict, or "". A SKIPPED line
+    names the frame that called skip, not the node, and a deselection names nothing, so
+    neither can be pinned to one id: either makes every not-failed id of the run unjudged
+    (the detector needs them ALL to pass, so nothing true is lost)."""
+    seen = Counter(line.strip().partition(" ")[0] for line in section)
+    parts = [f"{seen[s]} {s}" for s in _NO_VERDICT if seen[s]]
+    cut = counts_of(" ".join(section)).get("deselected", 0)
+    parts += [f"{cut} deselected"] * bool(cut)
+    return ", ".join(parts)
+
+
 def _verdicts(ids: list[str], sha: str, outcome: str, text: str) -> dict[str, OBS.Recheck]:
-    """Each id's own verdict from ONE run of them all; a run that produced no short summary
-    (it could not run, or crashed) leaves every id without a verdict."""
+    """Each id's own verdict from ONE run of them all: failed when a FAILED line names it;
+    passed only when PASSED alone names it and the run left nothing unjudged (`_incomplete`);
+    no short summary (it could not run, or crashed) leaves every id without a verdict."""
     where = f"the run on {sha[:8]}"
     if outcome not in ("passed", "failed"):
         return {i: _unavailable(f"{where} ended {outcome or 'without a verdict'}") for i in ids}
-    # A filter (-k, -m, --deselect) that left tests out: a file id's pass would rest on the
-    # subset that ran, so it is no verdict (a node id still needs its own PASSED line).
-    cut = counts_of(" ".join(_summary_section(text))).get("deselected", 0)
+    gap = _incomplete(_summary_section(text))
     out: dict[str, OBS.Recheck] = {}
     for i in ids:
         seen = _statuses(text, i)
         if "FAILED" in seen:
             out[i] = OBS.Recheck("failed", commit=sha)
-        elif cut and "::" not in i:
-            out[i] = _unavailable(f"{where} deselected {cut} test(s): no whole-file verdict")
+        elif gap:
+            out[i] = _unavailable(f"{where} left tests unjudged ({gap}): no verdict")
         elif seen == {"PASSED"}:
             out[i] = OBS.Recheck("passed", commit=sha)
         else:

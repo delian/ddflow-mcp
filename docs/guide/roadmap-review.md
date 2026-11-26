@@ -63,7 +63,8 @@ that share a fix task are named in one proposal). It never closes the bug or aba
 operator does that by hand after reading the evidence, then REJECTS the proposal (it carries no change,
 so `apply` refuses it: "do it by hand, then reject it").
 
-A passing run that skipped, deselected or errored the test, a file that collects no test, a test the
+A run that skipped, deselected, xfailed or errored any test (pytest cannot pin those to one id, so
+no id of that bug passes), a file that collects no test, a test the
 base no longer has, a command that does not run pytest, a missing unit_tests gate or a run with no
 verdict is reported in the run's notes, never read as a pass. A fix task is not proposed while another
 of its open bugs (any bug naming it, tagged or not) still fails or was not rechecked. A bug whose
