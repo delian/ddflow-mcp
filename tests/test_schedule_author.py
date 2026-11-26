@@ -450,6 +450,7 @@ def test_an_empty_or_null_mcp_tz_word_behaves_as_the_cli_pair(proj):
         SXA.run_args(proj, ["add", "z", "cron=0 9 * * *", "tz=Europe/Sofia", note], agent="a").exit
         == 0
     )
+    assert _job(proj, "z").tz == "Europe/Sofia"  # the zone the add was given is the one saved
     emptied = SXA.run_args(proj, ["edit", "z", "tz="], agent="a")
     assert emptied.exit == 0, emptied.reason
     assert _job(proj, "z").tz == ""  # the machine's zone again, as `--tz ""` does
