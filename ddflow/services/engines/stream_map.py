@@ -1,7 +1,9 @@
 """E5 stream_map: JSON-lines from a running agent to canonical lane events.
 
 Rules are data: ``{when = {path, equals | regex | exists}, emit = event, fields = {name = path}}``.
-The first rule that matches a line decides it. Lines that are not objects, are too long or
+The first rule that matches a line decides it. ``emit`` may be a list of distinct events: one line
+then yields each, in order, with the same fields (an agent that reports a turn's end and its cost
+on one line, such as claude's ``result``, gives ``usage`` and ``settled`` from it). Lines that are not objects, are too long or
 too deep are counted as skipped, never an error: an agent's stream is untrusted input.
 """
 
@@ -27,7 +29,10 @@ from .safety import (
     search,
 )
 
-EVENTS = ("started", "tool", "usage", "settled", "limit", "error")
+#: ``progress`` is activity with no other meaning (an assistant message): the idle watchdog sees it.
+EVENTS = ("started", "tool", "usage", "settled", "limit", "error", "progress")
+#: The events that end a turn: in an ``emit`` list, one of them may only come last.
+TERMINAL = ("settled", "error")
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,11 @@ class Rule:
     regex: Any = None  #: a compiled safe pattern
     exists: bool = False
     fields: dict[str, str] = field(default_factory=dict)
+    emits: tuple[str, ...] = ()  #: every event the rule yields; ``emit`` is the first
+
+    def __post_init__(self) -> None:
+        if not self.emits:
+            object.__setattr__(self, "emits", (self.emit,))
 
 
 @dataclass(frozen=True)
@@ -71,15 +81,33 @@ def _check_fields(fields: object, w: str, limits: Limits) -> dict[str, str]:
     return dict(fields)
 
 
+def _check_emit(emit: object, w: str) -> tuple[str, ...]:
+    """One event, or a non-empty list of distinct events, each one of ``EVENTS``."""
+    many = emit if isinstance(emit, list) else [emit]
+    if (
+        not many
+        or len(set(map(repr, many))) != len(many)
+        or any(not isinstance(e, str) or e not in EVENTS for e in many)
+    ):
+        raise EngineError(f"{w}: emit must be one of {list(EVENTS)}, or a list of distinct ones")
+    ends = [i for i, e in enumerate(many) if e in TERMINAL]
+    if ends and ends != [len(many) - 1]:
+        raise EngineError(
+            f"{w}: in an emit list, {' or '.join(TERMINAL)} comes last and only once "
+            "(a reader that stops at the turn's end still sees the line's other events)"
+        )
+    return tuple(many)
+
+
 def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
     r = expect_keys(raw_rule, {"when", "emit", "fields"}, w)
     when = expect_keys(r.get("when"), {"path", "equals", "regex", "exists"}, f"{w}.when")
-    if not isinstance(r.get("emit"), str) or r["emit"] not in EVENTS:
-        raise EngineError(f"{w}: emit must be one of {list(EVENTS)}")
+    emits = _check_emit(r.get("emit"), w)
     _check_when(when, w)
     return Rule(
         path=check_path(when.get("path"), f"{w}.when.path", limits),
-        emit=r["emit"],
+        emit=emits[0],
+        emits=emits,
         equals=when.get("equals"),
         regex=safe_regex(when["regex"], limits) if "regex" in when else None,
         exists=bool(when.get("exists")),
@@ -104,21 +132,29 @@ def _matches(rule: Rule, raw: dict, limits: Limits) -> bool:
     return v is not None and type(v) is type(rule.equals) and v == rule.equals
 
 
-def map_line(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> Event | None:
-    """The canonical event for one stream line, or None (no rule, or hostile input)."""
+def map_line_all(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> tuple[Event, ...]:
+    """Every canonical event of one stream line (the first matching rule's ``emits``), or ``()``
+    (no rule, or hostile input)."""
     if len(line) > limits.max_line_chars or not line.strip():
-        return None
+        return ()
     try:
         raw = json.loads(line, parse_constant=no_constant, parse_float=finite_float)
     except (ValueError, RecursionError):
-        return None
+        return ()
     if not isinstance(raw, dict):
-        return None
+        return ()
     for rule in rules:
         if _matches(rule, raw, limits):
             vals = {n: clip(_dig(raw, p), limits) for n, p in rule.fields.items()}
-            return Event(rule.emit, {n: v for n, v in vals.items() if v is not None})
-    return None
+            kept = {n: v for n, v in vals.items() if v is not None}
+            return tuple(Event(e, dict(kept)) for e in rule.emits)
+    return ()
+
+
+def map_line(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> Event | None:
+    """The first canonical event of one stream line, or None (``map_line_all`` has every one)."""
+    got = map_line_all(line, rules, limits)
+    return got[0] if got else None
 
 
 class _Stream:
@@ -126,16 +162,20 @@ class _Stream:
 
     def __init__(self, lines: Iterable[str], rules: tuple[Rule, ...], limits: Limits):
         self._it, self._rules, self._limits = iter(lines), rules, limits
+        self._pending: list[Event] = []
         self.skipped = 0
 
     def __iter__(self) -> Iterator[Event]:
         return self
 
     def __next__(self) -> Event:
+        if self._pending:
+            return self._pending.pop(0)
         for line in self._it:
-            ev = map_line(line, self._rules, self._limits)
-            if ev is not None:
-                return ev
+            evs = map_line_all(line, self._rules, self._limits)
+            if evs:
+                self._pending = list(evs[1:])
+                return evs[0]
             self.skipped += 1
         raise StopIteration
 

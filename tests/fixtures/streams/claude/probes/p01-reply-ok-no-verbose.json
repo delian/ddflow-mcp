@@ -1,0 +1,27 @@
+{
+  "_meta": {
+    "recorded": true,
+    "date": "2026-11-26",
+    "version": "2.1.330",
+    "consent": "operator, AskUserQuestion 2026-11-26: 'Allow one tiny capture run with my Claude login'",
+    "argv": [
+      "claude",
+      "-p",
+      "reply ok",
+      "--output-format",
+      "stream-json",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--permission-mode",
+      "plan",
+      "--no-session-persistence",
+      "--setting-sources",
+      "project"
+    ],
+    "cwd": "an empty scratch directory, no repository"
+  },
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: When using --print, --output-format=stream-json requires --verbose\n"
+}

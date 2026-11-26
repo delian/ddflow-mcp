@@ -65,7 +65,6 @@ ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
 RESULT = "AA-spawn-result"
-CLAUDE_RULES = "AA-claude-stream-rules"
 COST_ESTIMATE = "XA-cost-estimate"
 DROPPED_TEMPLATE = "B539e13e9db"
 
@@ -276,15 +275,7 @@ def test_run_supervises_the_worker_to_one_end(proj, master, worker):
 
 @pytest.mark.parametrize(
     "worker",
-    [
-        pytest.param(
-            w,
-            marks=(waits(CLAUDE_RULES, "no claude stream rules: no events"),)
-            if w == "claude"
-            else (),
-        )
-        for w in WORKERS
-    ],
+    WORKERS,  # claude included: AA-claude-stream-rules landed (B209cc4d98a)
 )
 def test_status_shows_the_workers_events(proj, worker):
     proj.templates((worker, worker))
@@ -353,7 +344,7 @@ def test_the_workers_final_message_comes_back_to_the_master(proj, worker):
 @pytest.mark.parametrize(
     "worker",
     [
-        pytest.param("claude", marks=waits(CLAUDE_RULES, "no claude usage events: cap unenforced")),
+        "claude",  # AA-claude-stream-rules landed: claude usage events enforce the cap
         "kilo",
         "opencode",
         pytest.param("hermes", marks=waits(COST_ESTIMATE, "hermes reports tokens only, no USD")),

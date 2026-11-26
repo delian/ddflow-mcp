@@ -44,10 +44,11 @@ def _lanes(d: dict) -> list[str]:
             lines.append(f"  {ln['lane']}: (nothing to place)")
             continue
         lines.append(f"  {ln['lane']} (load {ln['load']}): ddflow claim {quote(ln['first'])}")
-        for row in ln["items"]:
+        # Numbered by position (the claim order); the linked group is shown apart (B0de4b26055).
+        for n, row in enumerate(ln["items"], start=1):
             when = "ready" if row["ready"] else "after"
             why = f"  [{'; '.join(row['why'])}]" if row["why"] else ""
-            lines.append(f"    {row['group']}. {row['id']}  ({when}) {row['title']}{why}")
+            lines.append(f"    {n}. [g{row['group']}] {row['id']}  ({when}) {row['title']}{why}")
     lines += _rows("Excluded (a live lease holds their files)", d, "excluded")
     lines += [f"  deferred {r['id']}: {r['why']}" for r in d["deferred"]] + _more(d, "deferred")
     if d["unplaced"]:

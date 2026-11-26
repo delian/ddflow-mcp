@@ -190,8 +190,12 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
             "gate.status", missing_item_hint(f"no such item {item!r}", repo), id=item, text=""
         )
 
+    if it.terminal:
+        # A done or abandoned item is finished: no gate is due, whatever its rows say
+        # (B14bcc6e750: `decide` skips gates and completes, and `next = implement` followed).
+        s.current = ""
     gd = gates.get(s.current)
-    lines = [f"{item}: {'COMPLETE' if s.complete else 'next = ' + (s.current or '—')}", s.render()]
+    lines = [_header(item, it, s), s.render()]
     if gd:
         try:
             lines.append(
@@ -245,6 +249,13 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     if reports:
         lines.append(f"\n  NOTE: {reports}")
     return O.ok("gate.status", id=item, status=plain(s), text="\n".join(lines), readme=readme)
+
+
+def _header(item: str, it, s) -> str:
+    """The first line: the item's state when it is finished, else COMPLETE or the next gate."""
+    if it.terminal:
+        return f"{item}: {it.state.upper()} -- finished; no gate is due"
+    return f"{item}: {'COMPLETE' if s.complete else 'next = ' + (s.current or '—')}"
 
 
 def _glob_notes(cfg, st, item: str, repo: Path, s) -> list[str]:
