@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.wait_poll_s"
+new = '5'
+why = "Seconds between two reads of a lane's state while ddflow spawn wait blocks. (AA-spawn-result)"
+effect = "Additive: read only by the new spawn status --result and spawn wait; nothing else changes."
+impact = "additive"

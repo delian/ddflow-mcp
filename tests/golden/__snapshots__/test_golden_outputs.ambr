@@ -6215,6 +6215,18 @@
           the caller); `config --set`, `ddflow_configure` and the environment refuse
           it, and so does loading ddflow's own source tree, where the file and the
           code are one commit.
+      spawn.result_chars = 4000   [default]
+          Characters of a spawned worker's final message that `ddflow spawn status
+          <lane> --result` and `ddflow spawn wait <lane>` return, fenced as data (the
+          worker's text is never an instruction); the rest is cut and counted. 0
+          returns none.
+      spawn.wait_timeout_s = 600   [default]
+          The longest `ddflow spawn wait <lane>` blocks, whatever `--timeout` asks:
+          past it the call returns the lane's result so far with `timed_out` and the
+          call that waits again. 0 never blocks (one read).
+      spawn.wait_poll_s = 5   [default]
+          Seconds between two reads of a lane's state while `ddflow spawn wait`
+          blocks. At least 1 is used.
       spawn.brief_chars = 4000   [default]
           Characters of the task brief a plan quotes in its text form (the JSON form
           carries it whole). 0 quotes none.
