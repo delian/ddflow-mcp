@@ -210,9 +210,10 @@ def _timer_findings(defs: SV.Definitions) -> Iterable[Finding]:
 
 
 def _watch_findings(repo: Path, cfg: Config, st: State) -> Iterable[Finding]:
-    """A watch whose last `silent_after_reads` reads (or more) could not be made. The key names the last
-    good read, so one silence is one fault however long it lasts, and a new silence after a recovery is
-    a new one."""
+    """A watch whose last `silent_after_reads` reads (or more) could not be made. The key names the time
+    its value was last RECORDED (`watch.observed` ok: a baseline, a change, or the recovery that ends a
+    streak; an ordinary unchanged read writes nothing), so one silence is one fault however long it
+    lasts, and a new silence after a recovery is a new one."""
     n = int(cfg.watch.silent_after_reads)
     if n <= 0 or not st.watch_state:
         return
@@ -222,12 +223,12 @@ def _watch_findings(repo: Path, cfg: Config, st: State) -> Iterable[Finding]:
         if failures < n or wid not in defined:
             continue
         since = row.get("now") or 0.0
-        last_ok = clock.iso_at(float(since)) if since else "never"
+        recorded = clock.iso_at(float(since)) if since else "never"
         yield Finding(
             "watch-silent",
             wid,
             NOTE,
-            f"silent for {failures} read(s) in a row (last good read {last_ok}): "
+            f"silent for {failures} read(s) in a row (value last recorded {recorded}): "
             f"{_short(row.get('reason', '') or 'no reason recorded')}",
             DEFAULT_OWNER,
             f"ddflow schedule watch check {wid}",

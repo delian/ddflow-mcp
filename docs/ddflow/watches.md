@@ -66,5 +66,6 @@ by `[watch].max_per_tick` (the report says `stopped` when it read fewer) and mar
 
 After `[watch].silent_after_reads` (default 3; 0 never) reads in a row that could not be made, `ddflow doctor`
 notes `watch-silent` for the watch: owner `operator`, next call `ddflow schedule watch check <id>`, and the dedupe
-key `schedule:watch-silent:<id>:<last good read>` -- the same for one silence however long it lasts, a new one after
+key `schedule:watch-silent:<id>:<when its value was last recorded>` (a baseline, a change or the recovery that
+ends a streak; an unchanged read writes nothing) -- the same for one silence however long it lasts, a new one after
 the watch has read again. The schedule alert stage delivers it once to an agent subscribed to `schedule_alert`.

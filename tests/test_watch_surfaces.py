@@ -242,4 +242,4 @@ def test_the_key_is_stable_for_one_silence_and_new_after_a_recovery(proj):
         AW.watch_check(proj, "ver", now=NOW + 40 + i)
     assert key() and key() != first  # a new silence is a new fault
     detail = next(f for f in SD.findings(proj, cfg, state(proj), NOW) if f.code == "watch-silent")
-    assert "never" not in detail.detail  # the row's `now` is the last GOOD read (set only on ok)
+    assert "value last recorded" in detail.detail and "never" not in detail.detail
