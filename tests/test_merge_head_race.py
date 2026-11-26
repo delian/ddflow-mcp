@@ -255,3 +255,84 @@ def test_a_conflict_someone_resolved_meanwhile_is_left_for_a_person(tmp_path):
 
     assert any("code.py" in p for p in problems)
     assert (repo / "code.py").read_text() == "resolved by another agent\n"
+
+
+def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypatch):
+    """The winner of the race touched one of the merge's paths too: the staged content was
+    merged against the OLD head, so that is what it is compared with (ORIG_HEAD)."""
+    repo = _repo(tmp_path)
+    (repo / "shared.md").write_text("one\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "shared file")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync")
+    (repo / "shared.md").write_text("one\nitem entry\n")
+    _run(repo, "commit", "-qam", "item entry")
+    _run(repo, "checkout", "-q", "main")
+    real = W.git
+    left = {"races": 2}
+
+    def git(where, *args, **kw):
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            if left["races"]:
+                left["races"] -= 1
+                assert real(where, "merge", "--no-ff", "--no-commit", "item").ok
+                # the winner: another agent commits a change to shared.md on main
+                tmp = tmp_path / "other"
+                if not tmp.exists():
+                    assert real(repo, "worktree", "add", "-q", "--detach", str(tmp), "HEAD").ok
+                    (tmp / "shared.md").write_text("winner\none\n")
+                    assert real(tmp, "commit", "-qam", "winner").ok
+                    sha = real(tmp, "rev-parse", "HEAD").out
+                    assert real(repo, "update-ref", "refs/heads/main", sha).ok
+                return G.GitResult(128, "", RACE)
+        if args[:2] in (("merge", "--abort"), ("reset", "--merge")):
+            return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok
+    assert "is as it was" in r.err, r.err
+    assert _run(repo, "diff", "--cached", "--name-only") == ""
+    assert (repo / "shared.md").read_text() == "winner\none\n"
+
+
+def test_a_staged_resolution_by_another_agent_is_left_alone(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").write_text("resolved and staged by another agent\n")
+    _run(repo, "add", "code.py")
+
+    _paths, problems = RB._put_back(repo, "item")
+
+    assert any("code.py" in p for p in problems)
+    assert _run(repo, "show", ":code.py") == "resolved and staged by another agent"
+
+
+def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    real = W.git
+
+    def git(where, *args, **kw):
+        if args[:1] == ("commit",):
+            return G.GitResult(128, "", RACE)
+        if args[:2] == ("reset", "--merge"):
+            return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    cfg = Config()
+    cfg.worktree.merge_strategy = "squash"
+
+    r = M._merge_here(repo, cfg, "item", "merge item")
+
+    assert not r.ok and "put back" in r.err
+    assert _run(repo, "diff", "--cached", "--name-only") == ""
+    assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()

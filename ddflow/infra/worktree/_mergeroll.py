@@ -42,13 +42,13 @@ def _names(r) -> list[str] | None:
     return [p for p in r.out.split("\0") if p] if r.ok else None
 
 
-def _own_paths(tree: Path, source: str) -> list[str] | None:
+def _own_paths(tree: Path, source: str, start: str = "HEAD") -> list[str] | None:
     """Every path a merge of ``source`` can write: those ``source`` changed since its merge
     base with HEAD, plus where HEAD renamed one of them (git applies the change at the new
     name). None when git cannot say (nothing is then put back)."""
-    own = _names(_W.git(tree, "diff", "--name-only", "--no-renames", "-z", f"HEAD...{source}"))
-    base = _W.git(tree, "merge-base", "HEAD", source)
-    moved = _W.git(tree, "diff", "--name-status", "-M", "-z", base.out, "HEAD") if base.ok else base
+    own = _names(_W.git(tree, "diff", "--name-only", "--no-renames", "-z", f"{start}...{source}"))
+    base = _W.git(tree, "merge-base", start, source)
+    moved = _W.git(tree, "diff", "--name-status", "-M", "-z", base.out, start) if base.ok else base
     if own is None or not moved.ok:
         return None
     fields = moved.out.split("\0")
@@ -63,33 +63,61 @@ def _blob(tree: Path, spec: str) -> str:
     return r.out if r.ok else ""
 
 
-def _merge_result(tree: Path, source: str) -> str | None:
-    """The tree a merge of ``source`` into HEAD produces (conflicted files hold their
+def _started_from(tree: Path) -> str:
+    """The HEAD the failed merge was computed against: git records it as ORIG_HEAD when a
+    merge starts. After a lost race HEAD is already the WINNER's commit, so comparing against
+    it would judge a merge that never happened. HEAD when ORIG_HEAD is missing."""
+    return _blob(tree, "ORIG_HEAD") or "HEAD"
+
+
+def _merge_result(tree: Path, start: str, source: str) -> str | None:
+    """The tree a merge of ``source`` into ``start`` produces (conflicted files hold their
     markers, as the merge wrote them), or None when git cannot compute it (git < 2.38)."""
-    r = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", "HEAD", source)
+    r = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, source)
     first = (r.out or "").splitlines()[0].strip() if r.out else ""
     return first if r.code in (0, 1) and len(first) >= _OID_MIN else None
 
 
-def _is_merge_output(tree: Path, path: str, result: str, conflicted: bool) -> bool:
-    """Does ``path`` still hold exactly what the merge wrote -- the merge result's blob (an
-    auto-combined file, a rename target, a conflict with its markers), or its absence for a
-    deletion? The working copy must equal it, and so must the staged copy unless the path is
-    a conflict (its index holds the stages). A copy someone edited or re-staged is not."""
-    want = _blob(tree, f"{result}:{path}")
+def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
+    """Is the conflicted working file exactly the one the merge wrote? merge-tree labels our
+    side with the commit it was given (``<<<<<<< <start>``) where `git merge` wrote
+    ``<<<<<<< HEAD``; relabel, then hash both with the path's filters."""
     on_disk = tree / path
-    if on_disk.is_file() and not on_disk.is_symlink():
-        have = _W.git(tree, "hash-object", "--", path)
-        if not have.ok or have.out != want:
-            return False
-    elif want or on_disk.exists():
+    if not want or not on_disk.is_file() or on_disk.is_symlink():
         return False
-    return conflicted or _blob(tree, f":{path}") == want
+    text = _W.git(tree, "cat-file", "-p", f"{result}:{path}")
+    if not text.ok:
+        return False
+    body = text.out if start == "HEAD" else text.out.replace(f"<<<<<<< {start}", "<<<<<<< HEAD")
+    expected = _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body + "\n")
+    have = _W.git(tree, "hash-object", "--", path)
+    return expected.ok and have.ok and expected.out == have.out
 
 
-def _put_back_one(tree: Path, path: str, result: str, conflicted: bool) -> str:
+def _is_merge_output(
+    tree: Path, path: str, result: str, conflicted: bool, start: str = "HEAD"
+) -> bool:
+    """Does ``path`` still hold exactly what the merge wrote -- the merge result's entry (an
+    auto-combined file, a rename target, a symlink, a conflict with its markers), or its
+    absence for a deletion? A copy someone edited or re-staged is not.
+
+    Staged: the index entry must be the result's blob and the working copy must equal the
+    index (`git diff --quiet`, which applies the path's filters and compares symlinks as
+    git stores them). A conflict has stages instead of an entry: its working file must hash
+    (with the path's filters) to the result's blob."""
+    want = _blob(tree, f"{result}:{path}")
+    if conflicted:
+        return _conflict_as_written(tree, path, result, start, want)
+    if _blob(tree, f":{path}") != want:
+        return False
+    if not want:  # a deletion: gone from the index, so it must be gone from disk too
+        return not (tree / path).exists() and not (tree / path).is_symlink()
+    return _W.git(tree, "diff", "--quiet", "--", path).ok
+
+
+def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
     """Put back one of the merge's paths; the reason it could not, or ""."""
-    if not _is_merge_output(tree, path, result, conflicted):
+    if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
     if _W.git(tree, "cat-file", "-e", f"HEAD:{path}").ok:
         r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", path)
@@ -102,15 +130,18 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool) -> str:
 def _put_back(tree: Path, source: str) -> tuple[list[str], list[str]]:
     """``(the merge's paths put back, problems)`` after a merge of ``source`` git could not
     commit or abort."""
-    own = _own_paths(tree, source)
+    start = _started_from(tree)
+    own = _own_paths(tree, source, start)
     staged = _names(_W.git(tree, "diff", "--cached", "--name-only", "--no-renames", "-z"))
     unmerged = G.unmerged(tree)
-    result = _merge_result(tree, source)
+    result = _merge_result(tree, start, source)
     if own is None or staged is None or unmerged is None or result is None:
         return [], ["git could not list or recompute the merge's own paths; nothing put back"]
     touched = set(staged) | set(unmerged)
     paths = [p for p in own if p in touched]
-    problems = [m for m in (_put_back_one(tree, p, result, p in unmerged) for p in paths) if m]
+    problems = [
+        m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
+    ]
     if not problems and _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
         quit_ = _W.git(tree, "merge", "--quit")
         if not quit_.ok:
