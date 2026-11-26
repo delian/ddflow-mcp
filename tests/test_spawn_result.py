@@ -178,6 +178,7 @@ def test_a_dropped_settled_event_is_unavailable_not_no_result():
 def test_the_text_says_when_the_knob_omitted_the_message():
     res = _build(chars=0)
     assert "omitted by spawn.result_chars (" in RS.text(res)
+    assert "final message: none" not in RS.text(res)
     assert res["final_message_why"].startswith("omitted by spawn.result_chars")
     stale = RS.build(_lane(), _events(), _ended(), RS.Git(), {}, result_chars=0, dropped=3)
     assert "possibly stale" in stale["final_message_why"] and "possibly stale" in RS.text(stale)

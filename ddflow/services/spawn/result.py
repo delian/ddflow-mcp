@@ -190,6 +190,8 @@ def text(res: Mapping[str, Any]) -> str:
         cut += f" [{res['final_message_why']}]" if res["final_message_stale"] else ""
         lines += [f"final message{cut}:", res["final_message"]]
         lines.append(f"  scan: {res['scan']['status']}: {res['scan']['why']}")
+    elif res["final_message_cut"]:  # the worker answered; the knob hid it
+        lines.append(f"final message: {res['final_message_why']}")
     else:
         lines.append(f"final message: none ({res['final_message_why']})")
     return "\n".join(lines)
