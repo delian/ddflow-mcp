@@ -4,8 +4,14 @@ Given a worker spec (harness, model, route, effort, permissions, worktree, budge
 the facts the caller resolved (`Inputs`: the config knobs, the harness facts, whether the binary is
 here, whether ddflow runs remotely), `plan` returns what to do and refuses what it cannot do:
 
+- ``mode`` ``run`` (route ``run``): ``spawn.enabled`` is on, no kill file, and a person approved a
+  lane template for the worker that honours this spec: the exact supervised
+  ``ddflow spawn --run --template T --item I`` call (CLI argv and MCP arguments); the lane runs
+  where ddflow runs (on a remote server: on that host, in its own worktree there). ``run`` says,
+  in every plan, whether that call is available and why not (the knob, the kill file, the
+  templates by name) (AA-spawn-plan-fixes).
 - ``mode`` ``spawn``: a person at a local shell, the binary present: ``launch`` names the route and
-  the exact launch spec. The verb that runs it is XA-spawn-run, not this one (``run`` says so).
+  the exact launch spec, unsupervised.
 - ``mode`` ``instruct``: the caller is itself an agent, or ddflow runs remotely: the
   ``agent_action`` envelope (r-no-shell): the exact argv, cwd and expected outcome for the caller
   to run, and the call that records the result as ``agent_reported`` (r-remote-instructs-local).
@@ -22,16 +28,13 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.spawn import SpawnConfig
-from .facts import BINARY, BRIEF, Facts
+from . import runroute as RR
+from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
+from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
 ENVELOPE = "agent_action@1"
 WORKTREES = ("new", "adopt", "none")
-#: Why `run` is not offered: the verb that starts a worker is a later item, so this one never does.
-RUN_REASON = (
-    "`ddflow spawn --plan` only plans; the verb that starts a worker is XA-spawn-run, "
-    "which is not shipped yet"
-)
 _NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -55,7 +58,9 @@ class Spec:
 @dataclass(frozen=True)
 class ItemInfo:
     id: str
-    worktree: str = ""  #: the worktree the item's lease already names, "" = none yet
+    worktree: str = ""  #: the worktree the item's lease already names (absolute), "" = none yet
+    planned: str = ""  #: the worktree `ddflow claim` would create for it (absolute), "" = unknown
+    tree: bool = True  #: a claim gives it a worktree (false: worktrees off, or a no-worktree tag)
 
 
 @dataclass(frozen=True)
@@ -87,6 +92,9 @@ class Inputs:
     master_run_with: str = ""
     worker_known: bool = True
     brief_problem: str = ""  #: why the item's lane brief could not be rendered, "" = it was
+    run: RunInfo = field(default_factory=RunInfo)
+    brief_file: str = ""  #: where the brief is for a `{prompt_file}` argv, "" = nowhere
+    brief_written: bool = False  #: the api wrote it there (false: the caller writes it first)
 
 
 @dataclass
@@ -104,7 +112,7 @@ class Plan:
     instruct: dict[str, Any] = field(default_factory=dict)
     agent_action: dict[str, Any] | None = None
     launch: dict[str, Any] | None = None
-    run: dict[str, Any] = field(default_factory=lambda: {"available": False, "reason": RUN_REASON})
+    run: dict[str, Any] = field(default_factory=lambda: {"available": False, "reason": ""})
     record: dict[str, Any] | None = None
     identity: dict[str, Any] = field(default_factory=dict)
     claim: dict[str, Any] | None = None
@@ -185,7 +193,7 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
             "spawn from the top-level caller (depth 0), or raise spawn.max_depth with "
             "`ddflow config spawn.max_depth <n>`",
         )
-    if not model and inp.spawn.require_model:
+    if not model and inp.spawn.require_model and not _run_first(spec, inp):
         _refuse(
             p,
             "model_hidden",
@@ -303,7 +311,8 @@ def _budget_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> None:
 def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: str) -> list[str]:
     f = inp.facts
     assert f is not None
-    argv = [binary if w == BINARY else (inp.brief if w == BRIEF else w) for w in f.argv]
+    words = {BINARY: binary, BRIEF: inp.brief, PROMPT_FILE: inp.brief_file, DIR: cwd}
+    argv = [words.get(w, w) for w in f.argv]
     if model and f.model_flag:
         argv += [f.model_flag, model]
     if spec.effort and f.effort_flag:
@@ -317,42 +326,43 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     return argv
 
 
-def _consider(spec: Spec, inp: Inputs) -> list[dict[str, Any]]:
-    """Each route in the configured order, usable or why not."""
+def _native_why(spec: Spec, inp: Inputs) -> str:
+    """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
+    f = inp.facts
+    if not inp.caller_agent:
+        return "a native call is made by an agent; the caller is a person"
+    if not (f and f.native):
+        return f"{spec.worker} has no native subagent call on record"
+    if inp.master != spec.worker:
+        return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
+    asked = [
+        k
+        for k, v in (
+            ("effort", spec.effort),
+            ("budget", spec.budget_usd),
+            ("permissions", spec.permissions or inp.spawn.default_profile),
+            ("route", inp.route),
+        )
+        if v not in ("", None)
+    ]
+    return f"a native call cannot set {', '.join(asked)} per call" if asked else ""
+
+
+def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Each route in the configured order, usable or why not. The supervised `run` route comes
+    first wherever `process` is allowed: it is a process route ddflow supervises."""
     f = inp.facts
     out = []
+    if run is not None and "process" in inp.spawn.route_order:
+        out.append(RR.run_route(spec, run, inp.spawn.default_profile))
     for r in inp.spawn.route_order:
         if r == "native":
-            why = ""
-            if not inp.caller_agent:
-                why = "a native call is made by an agent; the caller is a person"
-            elif not (f and f.native):
-                why = f"{spec.worker} has no native subagent call on record"
-            elif inp.master != spec.worker:
-                why = (
-                    f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
-                )
-            elif asked := [
-                k
-                for k, v in (
-                    ("effort", spec.effort),
-                    ("budget", spec.budget_usd),
-                    ("permissions", spec.permissions or inp.spawn.default_profile),
-                    ("route", inp.route),
-                )
-                if v not in ("", None)
-            ]:
-                why = f"a native call cannot set {', '.join(asked)} per call"
+            why = _native_why(spec, inp)
             out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
         elif r == "process":
-            ok = bool(f and f.argv)
-            out.append(
-                {
-                    "route": r,
-                    "usable": ok,
-                    "why": "headless argv known" if ok else f"no headless facts for {spec.worker}",
-                }
-            )
+            why = "" if f and f.argv else f"no headless facts for {spec.worker}"
+            why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
+            out.append({"route": r, "usable": not why, "why": why or "headless argv known"})
         elif r == "manual":
             out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
     return out
@@ -459,16 +469,89 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
     }
 
 
-def _claim(spec: Spec, name: str) -> dict[str, Any] | None:
-    """The claim the worker's brief tells it to run first (none without an item, or when adopting)."""
-    if not spec.item or spec.worktree == "adopt":
+def _claim(spec: Spec, name: str, route: str, inp: Inputs) -> dict[str, Any] | None:
+    """The claim for the worker's identity (none without an item, when adopting, or for a run,
+    which claims for its own lane). For a process the CALLER makes it before starting the worker,
+    whose argv runs in the worktree the claim creates; otherwise the worker's brief makes it."""
+    if not spec.item or spec.worktree == "adopt" or route == "run":
         return None
+    args: dict[str, Any] = {"id": spec.item, "as_agent": name}
+    if spec.worktree == "none":
+        args["no_worktree"] = True
     return {
         "argv": ["ddflow", "claim", spec.item, "--agent", name]
         + (["--no-worktree"] if spec.worktree == "none" else []),
-        "mcp": {"tool": "ddflow_claim", "arguments": {"id": spec.item, "as_agent": name}},
-        "by": "the worker, as the first step of its brief",
+        "mcp": {"tool": "ddflow_claim", "arguments": args},
+        "by": _claim_by(spec, route, inp),
     }
+
+
+def _claim_by(spec: Spec, route: str, inp: Inputs) -> str:
+    if route != "process":
+        return "the worker, as the first step of its brief"
+    where = "where the worker runs, " if inp.remote else ""
+    if spec.worktree == "none" or (inp.item is not None and not inp.item.tree):
+        return (
+            f"the caller, {where}before starting the worker (no worktree: the argv runs in the "
+            "checkout)"
+        )
+    if inp.remote:
+        return (
+            "the caller, where the worker runs, before starting it: the argv's cwd is the worktree "
+            "that claim returns (the cwd given is relative to that checkout)"
+        )
+    return (
+        "the caller, before starting the worker: its argv runs in the item's worktree, which "
+        "this claim creates or re-binds"
+    )
+
+
+def _on_launch_failure(spec: Spec, p: Plan) -> dict[str, Any] | None:
+    """The caller claimed for the worker before starting it: when the process never starts, this
+    release gives the item back at once instead of leaving it leased until the lease expires."""
+    if not p.claim:
+        return None
+    name = p.identity["agent"]
+    note = "the worker process never started"
+    return {
+        "when": "the argv could not be started (no binary, no cwd, the shell tool failed)",
+        "argv": ["ddflow", "release", spec.item, "--agent", name, "--note", note],
+        "mcp": {
+            "tool": "ddflow_release",
+            "arguments": {"id": spec.item, "as_agent": name, "note": note},
+        },
+    }
+
+
+def _cwd(spec: Spec, inp: Inputs) -> str:
+    """Where the worker runs: the item's worktree (the existing one, or the one the claim
+    creates), the main checkout only without an item, with worktree=none, or when unknown."""
+    it = inp.item
+    path = inp.repo
+    if it is not None and spec.worktree != "none" and it.tree:
+        path = it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
+    root = inp.repo.rstrip("/")
+    if inp.remote and (path == root or path.startswith(root + "/")):
+        # a remote server's path means nothing where the caller works: relative to its checkout
+        return path[len(root) + 1 :] or "."
+    return path
+
+
+def _withhold_run_call(spec: Spec, inp: Inputs, p: Plan) -> None:
+    """No run call for a spec the run cannot honour (budget, effort, permissions, worktree, model),
+    whatever the route order: running it would drop what the spec asks for."""
+    row = RR.run_route(spec, p.run, inp.spawn.default_profile)
+    if p.run["call"] and not row["usable"]:
+        p.run["call"], p.run["not_for_this_plan"] = None, row["why"]
+
+
+def _run_first(spec: Spec, inp: Inputs) -> bool:
+    """The supervised run will be the route: its template names the model, so the plan's own
+    --model is not required (the run ignores it)."""
+    if "process" not in inp.spawn.route_order:
+        return False
+    run = RR.run_info(spec, inp.remote, inp.run)
+    return bool(RR.run_route(spec, run, inp.spawn.default_profile)["usable"])
 
 
 def plan(spec: Spec, inp: Inputs) -> Plan:
@@ -480,7 +563,9 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     profile = _checks(spec, inp, p, model)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
-    p.considered = _consider(spec, inp)
+    p.run = RR.run_info(spec, inp.remote, inp.run)
+    p.considered = _consider(spec, inp, p.run)
+    _withhold_run_call(spec, inp, p)
     if p.refused:
         return p
     chosen = next((c["route"] for c in p.considered if c["usable"]), "")
@@ -492,12 +577,20 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
             "ddflow config spawn.route_order  (add manual, the route that always works)",
         )
         return p
-    cwd = inp.item.worktree if spec.worktree == "adopt" and inp.item else inp.repo
+    cwd = _cwd(spec, inp)
     p.route, p.ready = chosen, True
-    p.local = bool(not inp.remote and inp.binary and chosen == "process")
-    p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
-    p.claim = _claim(spec, p.identity["agent"])
+    p.local = not inp.remote and (chosen == "run" or (bool(inp.binary) and chosen == "process"))
+    if chosen == "run":
+        p.mode = "run"
+    else:
+        p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
+    p.claim = _claim(spec, p.identity["agent"], chosen, inp)
     _model_note(spec, inp, p, model)
+    if chosen == "run":
+        RR.run_body(p)
+        # the template names the model: the harness-default line is about other routes
+        p.unverified = [u for u in p.unverified if "spawn.require_model" not in u["why"]]
+        return p
     p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
     return p
@@ -549,6 +642,16 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         }
         return
     argv = _argv(spec, inp, model, profile, cwd, f.binary)
+    files = (
+        [{"path": inp.brief_file, "holds": "brief", "written": inp.brief_written}]
+        if PROMPT_FILE in f.argv
+        else []
+    )
+    first = (
+        f"write the plan's `brief` to {inp.brief_file} first (the argv reads it from there); then "
+        if files and not inp.brief_written
+        else ""
+    )
     p.agent_action = {
         "schema": ENVELOPE,
         "argv": argv,
@@ -556,12 +659,18 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         "env": p.identity["env"],
         "background": True,
         "run_with": inp.master_run_with or "your shell tool, in the background",
+        "files": files,
         "expect": (
-            f"{f.binary} starts in {cwd} and exits 0 when the worker's run ends, its stdout the "
+            f"{first}{f.binary} starts in {cwd} and exits 0 when the worker's run ends, its stdout the "
             "worker's result; a non-zero exit is the worker's failure (nothing here was run or "
             "verified by ddflow)"
         ),
         "record": p.record,
+        "on_launch_failure": _on_launch_failure(spec, p),
+        # the claim may bind another tree than the predicted one (the caller's own linked tree)
+        "cwd_from": "the `worktree` field of the claim's result, when it differs"
+        if p.claim
+        else "",
         "trust": "agent_reported",
     }
     p.instruct = {

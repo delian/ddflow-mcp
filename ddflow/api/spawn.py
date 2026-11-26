@@ -2,9 +2,12 @@
 
 XA-spawn-plan. Resolves what the planner needs (the caller's harness, whether ddflow runs
 remotely, the worker's facts and binary, the item and its brief, a model route and the NAME of its
-key) and hands it to the pure planner (`services.spawn.plan`). It starts nothing, claims nothing
-and writes nothing: the run verb is XA-spawn-run. A refused plan is exit 3 with the exact next
-call in each entry (r-no-shell: a caller that cannot run it itself is told what to run).
+key, whether `spawn --run` could start the worker: the knob, the kill file, the approved
+templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spawn.plan`). It starts
+nothing and claims nothing; the one thing it writes is the brief file a `{prompt_file}` argv reads,
+git-ignored under `.ddflow/local/spawn/briefs/` (only when ddflow runs on the caller's machine).
+A refused plan is exit 3 with the exact next call in each entry (r-no-shell: a caller that cannot
+run it itself is told what to run).
 """
 
 from __future__ import annotations
@@ -15,12 +18,19 @@ from typing import Any
 from ..adapters import env as _env
 from ..adapters import fs as _fs
 from ..core import outcome as O
+from ..core.digest import content_digest
+from ..core.schedule import needs_tree
+from ..infra import container as _container
+from ..infra import fsio as _fsio
+from ..infra import worktree as _W
 from ..services import harnessreg, modelreg
 from ..services.lanes import endpoint as E
+from ..services.lanes import launch_template as T
 from ..services.perf.env import in_container
 from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
+from ..services.spawn import run as RUN
 from . import spawn_run as SR
 from ._base import _load
 from .briefing import agent_brief
@@ -28,6 +38,8 @@ from .model_cmds import LOCAL
 
 PERSON = "person"
 AUTO = "auto"
+#: Where a plan keeps the brief a `{prompt_file}` argv reads (git-ignored, one file per worker name).
+BRIEFS = LOCAL / "spawn" / "briefs"
 
 
 def _master(master: str, environ: Any) -> tuple[str, bool]:
@@ -60,7 +72,7 @@ def _route(repo: Path, spec: P.Spec) -> P.RouteInfo | None:
 
 
 def _item_and_brief(
-    repo: Path, st: Any, spec: P.Spec, agent: str
+    repo: Path, cfg: Any, st: Any, spec: P.Spec, agent: str
 ) -> tuple[P.ItemInfo | None, str, str]:
     """(the item, its lane brief, why the brief could not be rendered or "")."""
     if not spec.item:
@@ -71,23 +83,105 @@ def _item_and_brief(
     got = agent_brief(
         repo, item=spec.item, for_agent=P.agent_name(spec), note=spec.task, agent=agent
     )
-    item = P.ItemInfo(spec.item, it.worktree or "")
+    tree = bool(cfg.worktree.enabled) and needs_tree(it)  # what `claim` decides (no-worktree tag)
+    item = P.ItemInfo(
+        spec.item,
+        _worktree(repo, it.worktree or ""),
+        _planned(repo, cfg, spec.item) if tree else "",
+        tree=tree,
+    )
     if got.exit:
         return item, "", got.reason or "the brief renderer refused"
     return item, got.data.get("brief", ""), ""
 
 
+def _worktree(repo: Path, stored: str) -> str:
+    """The item's recorded worktree as an absolute path on this machine ("" = none)."""
+    return str(_W.load_path(Path(repo), stored)) if stored else ""
+
+
+def _planned(repo: Path, cfg: Any, item: str) -> str:
+    """The worktree `ddflow claim` creates for ``item`` (worktree.root / the item's safe name)."""
+    try:
+        root = Path(_W.repo_root(repo))
+        base = (root / _container.default_worktree_root(cfg.worktree.root)).resolve()
+    except (OSError, ValueError, RuntimeError):  # not a git checkout (GitError): the repo
+        return ""
+    return str(base / _W.safe_name(item))
+
+
+#: Refusal codes the plan reports by themselves (the switch) or that only an item can settle.
+_SWITCH = frozenset({"kill_file", "disabled"})
+
+
+def _run_info(
+    repo: Path, cfg: Any, st: Any, worker: str, item: str, caller: str, depth: int
+) -> P.RunInfo:
+    """Whether `spawn --run` could start ``worker``: the knob, the kill file and each lane template
+    for it, judged by the SAME refusals `--run` applies (`spawn_run._inputs` + `services.spawn.run`:
+    approval, template problems, budget ceiling, route and key NAME, endpoint slots, caps)."""
+    templates, notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
+    approved, unapproved, broken, serves = [], [], [], []
+    for name, t in sorted(templates.items()):
+        if t.harness != worker:
+            continue
+        inp, _t = SR._inputs(repo, cfg, st, template=name, item=item, caller=caller, depth=depth)
+        refs = [
+            r for r in RUN.refusals(inp)
+            if r.code not in _SWITCH and not (r.code == "no_item" and not item)
+        ]  # fmt: skip
+        if not refs:
+            approved.append(name)
+            serves.append((name, t.model, t.route))
+        elif all(r.code == "unapproved" for r in refs):
+            unapproved.append((name, "; ".join(r.reason for r in refs)))
+        else:
+            broken.append((name, "; ".join(f"{r.code}: {r.reason}" for r in refs)))
+    return P.RunInfo(
+        enabled=bool(cfg.spawn.enabled),
+        kill_file=cfg.spawn.kill_file,
+        kill_file_present=(repo / cfg.spawn.kill_file).exists(),
+        approved=tuple(approved),
+        unapproved=tuple(unapproved),
+        broken=tuple(broken),
+        serves=tuple(serves),
+        notes=tuple(notes),
+        wait_max_s=cfg.lanes.run_wall_s + cfg.lanes.stop_grace_s if cfg.lanes.run_wall_s else 0,
+    )
+
+
+def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
+    """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
+    relative to the worker's cwd for the caller to write; local: written here, private (0600).
+    Nothing removes them yet: one small file per distinct brief; XA-spawn-prune (open) adds the
+    bound, with the lane files."""
+    if facts is None or F.PROMPT_FILE not in facts.argv:
+        return "", False
+    # named by its content too: two plans for one worker with different briefs never share a file
+    rel = BRIEFS / f"{P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
+    if remote:
+        return rel.as_posix(), False
+    path = (Path(repo) / rel).resolve()
+    try:
+        _fsio.atomic_write(path, brief, mode=0o600)
+    except OSError:
+        return "", False  # the planner then refuses the process route and says why
+    return str(path), True
+
+
 def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> P.Inputs:
-    _log, cfg, st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
-    item, brief, why = _item_and_brief(repo, st, spec, agent)
+    item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
+    far = _remote(cfg.spawn.where, remote)
+    brief_file, written = _brief_file(repo, spec, facts, brief, far) if not why else ("", False)
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),
         master=who,
         caller_agent=by_agent,
-        remote=_remote(cfg.spawn.where, remote),
+        remote=far,
         facts=facts,
         binary=(_fs.which(facts.binary) or "") if facts else "",
         brief=brief,
@@ -97,6 +191,9 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
         master_run_with=F.run_with(who) if who else "",
         worker_known=F.known(spec.worker),
         brief_problem=why,
+        run=_run_info(Path(repo), cfg, st, spec.worker, spec.item, log.agent_id, spec.depth),
+        brief_file=brief_file,
+        brief_written=written,
     )
 
 
