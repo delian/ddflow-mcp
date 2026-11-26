@@ -178,6 +178,8 @@ def test_legacy_scalar_refutation_marker_still_settles_a_pass():
 def test_a_delta_preflight_error_is_not_overwritten_by_budget(repo, tmp_path, monkeypatch):
     """Review finding: an unreadable delta must fail closed, not become an empty-diff review."""
     _setup(repo, tmp_path)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("max_rounds = 0", "max_rounds = 1"))
     _failed_and_confirmed(repo)
 
     def unreadable(*_args, **_kwargs):
