@@ -548,12 +548,12 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
     forge says "approved" but not by a person -- only a bot, the author, ddflow's own
     login, nobody on `[flow].pr_approvers`, or nobody the forge could name."""
     person = PA.judge(
-        [(a.login, a.kind) for a in info.approvals],
+        [(a.login, a.kind, a.at) for a in info.approvals],
         author=info.author,
         viewer=info.viewer,
         allowed=cfg.flow.pr_approvers,
         known=info.approvals_known,
-        undated=info.approvals_undated,
+        head_at=info.head_at,
         note=info.approvals_note,
     )
     if person.ok:

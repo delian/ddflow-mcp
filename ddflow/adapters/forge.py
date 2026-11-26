@@ -62,6 +62,10 @@ class Approval:
 
     login: str
     kind: str = "user"  # user | bot
+    #: When it was given, as the forge's ISO-8601 text, where the forge dates approvals
+    #: instead of tying them to a commit (GitLab); "" otherwise, or when it could not be
+    #: dated. `ddflow.core.pr_approvers` compares it with `PRInfo.head_at`.
+    at: str = ""
 
 
 @dataclass
@@ -105,9 +109,10 @@ class PRInfo:
     #: The request's author and the login ddflow's forge CLI acts as ("" when unread).
     author: str = ""
     viewer: str = ""
-    #: Approvers the forge names but whose approval could not be tied to the current head
-    #: (GitLab: no datable approval note). Never counted; named when nobody else counts.
-    approvals_undated: list[str] = field(default_factory=list)
+    #: When the CURRENT head was pushed, as the forge's ISO-8601 text, for a forge whose
+    #: approvals carry a time rather than a commit (GitLab); "" otherwise. Set: an approval
+    #: older than this, or undated, does not count.
+    head_at: str = ""
     #: Why the approvers are unknown, when `approvals_known` is False ("" otherwise).
     approvals_note: str = ""
 

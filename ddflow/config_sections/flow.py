@@ -118,7 +118,7 @@ class FlowConfig:
     #: never | signal
     pr_bot_approvals: str = knob(
         "never",
-        doc="What a bot's approving review (Claude Approvals, Copilot, any app) is to `pr sync`. 'never' (default): it does not count, and the waiting row says 'approved by a bot only'. 'signal': it still never counts as a person's approval -- nothing merges on it -- but each sync lists it in the waiting row's `bot_approvals`, for a merge policy or a person to read. No value lets a bot approval merge.",
+        doc="What a bot's approving review (an approvals app, a review bot, any app account) is to `pr sync`. 'never' (default): it does not count, and the waiting row says 'approved by a bot only'. 'signal': it still never counts as a person's approval -- nothing merges on it -- but each sync lists it in the waiting row's `bot_approvals`, for a merge policy or a person to read. No value lets a bot approval merge.",
         choices=FLOW_BOT_APPROVALS,
         strictest=("never", "a bot approval is ignored and not reported as a signal"),
     )

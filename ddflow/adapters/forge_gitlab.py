@@ -7,7 +7,6 @@ holds only `GitLab`, and importing it registers it under its `name` ("gitlab").
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,21 +28,12 @@ from .forge import (
 #: more than this and the approvers are "unknown" (nothing merges) rather than N calls.
 APPROVERS_MAX = 20
 
-#: Notes are read newest first, `NOTES_PAGE` a page, at most `NOTES_PAGES` pages, until every
-#: approver's latest "approved this merge request" note is found. An approver still undated
-#: after that is never counted and is named in the waiting row when nobody else counts --
-#: never guessed current. A bound, not a policy: it decides only how far ddflow looks.
+#: Versions and notes are read newest first, `NOTES_PAGE` a page, at most `NOTES_PAGES`
+#: pages. An approver whose "approved this merge request" note is not found by then stays
+#: undated: never counted, named in the waiting row when nobody else counts -- never
+#: guessed current. A bound, not a policy: it decides only how far ddflow looks.
 NOTES_PAGE = 100
 NOTES_PAGES = 5
-
-
-def _when(stamp: Any) -> datetime | None:
-    """GitLab's ISO-8601 timestamp, or None when it is missing or unreadable."""
-    try:
-        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 _GL_PIPELINE = {
@@ -155,42 +145,27 @@ class GitLab:
         names = [str(u.get("username") or "") for u in rows]
         try:
             me = self._api("-X", "GET", "user", what="the login glab acts as")
-            current, undated = self._current_approvers(info, set(names))
-            out = [
-                self._approver(u) for u, name in zip(rows, names, strict=True) if name in current
-            ]
+            info.head_at = self._pushed_at(info.number, info.head_sha)
+            if not info.head_at:
+                raise ForgeUnavailable(
+                    f"!{info.number}: the current head is not among its versions"
+                )
+            times = self._approval_times(info.number, set(names))
+            out = [self._approver(u, times.get(n, "")) for u, n in zip(rows, names, strict=True)]
         except (ForgeUnavailable, ForgeError) as exc:
             info.approvals_note = f"the approvers could not be read: {exc}"[:300]
             return
         info.approvals = out
-        info.approvals_undated = sorted(undated)
         info.author = str((d.get("author") or {}).get("username") or "")
         info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
         info.approvals_known = True
 
-    def _current_approvers(self, info: PRInfo, wanted: set[str]) -> tuple[set[str], set[str]]:
-        """Of `wanted`: (those whose latest approval is no older than the CURRENT head,
-        those whose approval could not be dated).
-
-        GitLab names no commit per approval and keeps approvals across a push unless the
-        project resets them, so an approval of an older head would otherwise count. The
-        MR's versions say when the current head was pushed (``head_commit_sha``,
-        ``created_at``); the "approved this merge request" system notes say when each
-        approval was given. A head not among the versions raises (the approvers are
-        unknown); an approver whose note is not within the bounded pages is UNDATED: never
-        counted, but it does not void a dated person's approval either.
-        """
-        number = info.number
-        pushed = self._pushed_at(number, info.head_sha)
-        if pushed is None:
-            raise ForgeUnavailable(f"!{number}: the current head is not among its versions")
-        latest = self._approval_times(number, wanted)
-        current = {who for who, when in latest.items() if when >= pushed}
-        return current, wanted - set(latest)
-
-    def _pushed_at(self, number: int, head_sha: str) -> datetime | None:
-        """When the version whose head is `head_sha` was created: the MR's versions are
-        paged (`NOTES_PAGE` a page, at most `NOTES_PAGES` pages) until it is found."""
+    def _pushed_at(self, number: int, head_sha: str) -> str:
+        """When the version whose head is `head_sha` was created (the forge's text; "" when
+        not found). The MR's versions are paged (`NOTES_PAGE` a page, at most `NOTES_PAGES`
+        pages) until it is found. GitLab names no commit per approval and keeps approvals
+        across a push unless the project resets them: this is what an approval is dated
+        against (`ddflow.core.pr_approvers`)."""
         for page in range(1, NOTES_PAGES + 1):
             versions = self._api(
                 "-X",
@@ -204,15 +179,16 @@ class GitLab:
             )
             for v in versions or []:
                 if isinstance(v, dict) and v.get("head_commit_sha") == head_sha:
-                    return _when(v.get("created_at"))
+                    return str(v.get("created_at") or "")
             if len(versions or []) < NOTES_PAGE:
                 break
-        return None
+        return ""
 
-    def _approval_times(self, number: int, wanted: set[str]) -> dict[str, datetime]:
-        """Each wanted user's LATEST "approved this merge request" system note time, from
-        the notes newest first, stopping once all are found or the pages run out."""
-        latest: dict[str, datetime] = {}
+    def _approval_times(self, number: int, wanted: set[str]) -> dict[str, str]:
+        """Each wanted user's LATEST "approved this merge request" system note time (the
+        forge's text), from the notes newest first, stopping once all are found or the
+        pages run out. An approver not found stays undated (never counted)."""
+        latest: dict[str, str] = {}
         for page in range(1, NOTES_PAGES + 1):
             notes = self._api(
                 "-X",
@@ -231,15 +207,14 @@ class GitLab:
             for n in notes or []:
                 body = str((n or {}).get("body") or "").strip().lower()
                 who = str((n.get("author") or {}).get("username") or "")
-                when = _when(n.get("created_at"))
                 if n.get("system") and body.startswith("approved this merge request"):
-                    if who in wanted and who not in latest and when is not None:
-                        latest[who] = when
+                    if who in wanted and who not in latest:
+                        latest[who] = str(n.get("created_at") or "")
             if wanted <= set(latest) or len(notes or []) < NOTES_PAGE:
                 break
         return latest
 
-    def _approver(self, user: dict[str, Any]) -> Approval:
+    def _approver(self, user: dict[str, Any], at: str) -> Approval:
         """One approver, its bot flag read from ``GET /users/:id``. A flag that is not a
         plain true/false (no id, an empty body, an older entity without ``bot``) is NOT
         "user": it raises, and the caller leaves every approver unknown."""
@@ -250,7 +225,7 @@ class GitLab:
             bot = full.get("bot") if isinstance(full, dict) else None
         if not isinstance(bot, bool):
             raise ForgeUnavailable(f"GitLab did not say whether approver {login!r} is a bot")
-        return Approval(login, "bot" if bot else "user")
+        return Approval(login, "bot" if bot else "user", at)
 
     def create(self, *, head, base, title, body, draft, labels, reviewers) -> PRInfo:
         argv = ["glab", "mr", "create", "--source-branch", head, "--target-branch", base]

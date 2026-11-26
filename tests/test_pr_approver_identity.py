@@ -164,6 +164,17 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
     assert v.counted == ("alice",) and set(v.bots) == {"project_9_bot_ab12", "svc"}
 
 
+def _verdict(info: PRInfo) -> PA.Verdict:
+    return PA.judge(
+        [(a.login, a.kind, a.at) for a in info.approvals],
+        author=info.author,
+        viewer=info.viewer,
+        known=info.approvals_known,
+        head_at=info.head_at,
+        note=info.approvals_note,
+    )
+
+
 def _note(user: str, when: str, body: str = "approved this merge request") -> dict:
     return {"system": True, "body": body, "author": {"username": user}, "created_at": when}
 
@@ -200,13 +211,15 @@ def test_gitlab_an_approval_of_an_older_head_does_not_count(monkeypatch, tmp_pat
     stale = _gitlab(
         monkeypatch, tmp_path, versions=versions, notes=[_note("alice", "2026-11-25T12:00:00Z")]
     )
-    assert stale.approvals_known and stale.approvals == []
-    v = PA.judge([], author=stale.author, viewer=stale.viewer, known=stale.approvals_known)
+    assert stale.approvals_known and stale.head_at == "2026-11-26T10:00:00Z"
+    assert [(a.login, a.at) for a in stale.approvals] == [("alice", "2026-11-25T12:00:00Z")]
+    v = _verdict(stale)
+    assert dict(v.ignored) == {"alice": "approval of an older head"}
     assert not v.ok
     fresh = _gitlab(
         monkeypatch, tmp_path, versions=versions, notes=[_note("alice", "2026-11-26T10:30:00Z")]
     )
-    assert [a.login for a in fresh.approvals] == ["alice"]
+    assert _verdict(fresh).counted == ("alice",)
     unknown_head = _gitlab(
         monkeypatch, tmp_path, notes=[], versions=[{"head_commit_sha": "other", "created_at": "x"}]
     )
@@ -225,7 +238,9 @@ def test_gitlab_an_approval_of_an_older_head_does_not_count(monkeypatch, tmp_pat
         ],
     )
     # A person's comment that reads like the note is not one: alice's approval is undated.
-    assert not_system.approvals == [] and not_system.approvals_undated == ["alice"]
+    assert dict(_verdict(not_system).ignored) == {
+        "alice": "approval of the current head not datable"
+    }
 
 
 def test_gitlab_an_approval_too_far_back_to_date_is_unknown_not_absent(monkeypatch, tmp_path):
@@ -241,16 +256,26 @@ def test_gitlab_an_approval_too_far_back_to_date_is_unknown_not_absent(monkeypat
         }
     ] * forge_gitlab.NOTES_PAGE
     info = _gitlab(monkeypatch, tmp_path, versions=versions, notes=chatter)
-    assert info.review == "approved" and info.approvals == []
-    assert info.approvals_undated == ["alice"]
-    v = PA.judge([], author="op", viewer="lane", undated=info.approvals_undated)
+    assert info.review == "approved" and info.approvals_known
+    assert [(a.login, a.at) for a in info.approvals] == [("alice", "")]
+    v = _verdict(info)
     assert not v.ok and "alice (approval of the current head not datable)" in v.reason
 
 
 def test_an_undated_approval_does_not_void_a_dated_persons():
     """A lingering bot or stale approval GitLab cannot date is ignored, never a veto."""
-    v = PA.judge([("bob", PA.USER)], author="op", viewer="lane", undated=["claude[bot]"])
+    head = "2026-11-26T10:00:00Z"
+    v = PA.judge(
+        [("bob", PA.USER, "2026-11-26T10:05:00Z"), ("carol", PA.USER, ""), ("dan", PA.USER, "x")],
+        author="op",
+        viewer="lane",
+        head_at=head,
+    )
     assert v.counted == ("bob",)
+    assert dict(v.ignored) == {
+        "carol": "approval of the current head not datable",
+        "dan": "approval of the current head not datable",
+    }
 
 
 def test_the_reason_for_unknown_approvers_reaches_the_verdict():

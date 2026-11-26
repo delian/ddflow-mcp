@@ -1,0 +1,3 @@
+[knob]
+"ddflow/adapters/forge_gitlab.py:APPROVERS_MAX" = 'forge.approvers_max'
+"ddflow/adapters/forge_gitlab.py:NOTES_PAGES" = 'forge.notes_pages'

@@ -20,6 +20,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from .clock import parse_ts
+
 BOT, USER = "bot", "user"
 #: The kinds an approver may carry; anything else a forge reports is read as "user"
 #: only after the bot checks below, which look at the login as well.
@@ -54,20 +56,21 @@ class Verdict:
 
 
 def judge(
-    approvals: Iterable[tuple[str, str]],
+    approvals: Iterable[tuple[str, ...]],
     *,
     author: str,
     viewer: str,
     allowed: Iterable[str] = (),
     known: bool = True,
-    undated: Iterable[str] = (),
+    head_at: str = "",
     note: str = "",
 ) -> Verdict:
-    """Decide which ``(login, kind)`` approvals are a person's approval of the request.
+    """Decide which ``(login, kind[, at])`` approvals are a person's approval of the request.
 
-    ``undated``: approvers the forge names whose approval could not be tied to the current
-    head -- never counted, named in the reason when nobody else counts. ``note``: the
-    adapter's word for why the approvers are unknown."""
+    ``head_at``: when the current head was pushed, for a forge that dates approvals instead
+    of tying them to a commit (GitLab); an approval then counts only when its ``at`` is no
+    older -- an undated or older one is never counted, and never voids another person's.
+    ``note``: the adapter's word for why the approvers are unknown."""
     if not known:
         why = "the forge could not say who approved, so no approval counts"
         return Verdict((), (), f"{why} ({note})" if note else why)
@@ -75,8 +78,9 @@ def judge(
     me = {x.strip().lower() for x in (author, viewer) if x and x.strip()}
     counted: list[str] = []
     ignored: list[tuple[str, str]] = []
-    for login, kind in approvals:
+    for login, kind, *rest in approvals:
         low = login.strip().lower()
+        stale = _not_current(rest[0] if rest else "", head_at)
         if not low:
             ignored.append((login, "no login"))
         elif is_bot(login, kind):
@@ -87,10 +91,22 @@ def judge(
             ignored.append((login, "own login"))
         elif allow and low not in allow:
             ignored.append((login, "not on [flow].pr_approvers"))
+        elif stale:
+            ignored.append((login, stale))
         elif login not in counted:
             counted.append(login)
-    ignored += [(login, "approval of the current head not datable") for login in undated]
     return Verdict(tuple(counted), tuple(ignored), "" if counted else _why(ignored))
+
+
+def _not_current(at: str, head_at: str) -> str:
+    """Why an approval given at ``at`` is not of the head pushed at ``head_at`` ("" when it
+    is, or when the forge ties approvals to a commit and ``head_at`` is empty)."""
+    if not head_at:
+        return ""
+    try:
+        return "approval of an older head" if parse_ts(at) < parse_ts(head_at) else ""
+    except (ValueError, TypeError):
+        return "approval of the current head not datable"
 
 
 def _why(ignored: list[tuple[str, str]]) -> str:
