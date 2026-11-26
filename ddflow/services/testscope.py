@@ -244,8 +244,9 @@ def _ci_not_passed_here(cfg, it, tree: Path) -> str:
         return (
             f"the ci gate {state}: the whole suite has not passed on this tree, so this gate will "
             f"not start it (rerun it with `ddflow gate run {it.id} ci`, which measures whether red "
-            "tests fail on the base too -- `ddflow ci run` does not; a baseline-red ci is then "
-            "partial and a bug fix or small task runs the selection)"
+            "tests fail on the base too -- `ddflow ci run` does not, and neither does while a "
+            "lint/build check fails, so fix that first; a baseline-red ci is then partial and a "
+            "bug fix or small task runs the selection)"
         )
     ran = G.normal_fingerprint((ci.evidence or {}).get("tree_sha", ""))
     if not ran:

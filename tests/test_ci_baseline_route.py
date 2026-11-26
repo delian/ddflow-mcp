@@ -24,6 +24,7 @@ def test_the_unit_tests_refusal_names_the_command_that_measures_the_baseline(mon
     why = testscope._ci_not_passed_here(None, _item("failed"), Path("."))
     assert "ddflow gate run T1 ci" in why, why
     assert "ddflow ci run" in why and "does not" in why, why
+    assert "lint/build check fails" in why, why  # roborev 5269: no measurement then either
 
 
 def test_ci_run_says_it_did_not_measure_the_baseline(monkeypatch):
