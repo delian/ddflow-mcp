@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.digest import content_digest
 from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
@@ -165,7 +166,33 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
             "behind": rec.behind,
             "code_behind": rec.code_behind,
             "head": _tree_head(repo, rec.worktree, rec.branch),
+            "dirty_digest": _tree_fingerprint(repo, rec.worktree),
         }
+
+
+def _tree_fingerprint(repo: Path, worktree: str) -> str:
+    """Git-only identity of every measured tracked/untracked content, never its raw data.
+
+    A binary HEAD diff covers tracked paths, modes, staged and unstaged content. Git's
+    read-only blob hashes then cover non-cache untracked/ignored paths. Empty output means
+    an unmeasurable tree, never permission to abandon unknown content.
+    """
+    wt = W.load_path(repo, worktree) if worktree else None
+    if wt is None or not wt.exists():
+        return ""
+    tracked = W.git(wt, "diff", "--binary", "--no-ext-diff", "HEAD", "--", binary=True)
+    names = W.git_paths(wt, "ls-files", "--others", "--exclude-standard")
+    ignored = W.git_paths(wt, "ls-files", "--others", "--ignored", "--exclude-standard")
+    if not tracked.ok or names is None or ignored is None:
+        return ""
+    names = sorted({name for name in (*names, *ignored) if not W.is_cache(name)})
+    hashed = W.git(wt, "hash-object", "--", *names, binary=True) if names else None
+    if hashed is not None and (not hashed.ok or len(hashed.out.splitlines()) != len(names)):
+        return ""
+    material = b"\0paths\n" + "\n".join(names).encode("utf-8", "surrogatepass")
+    if hashed is not None:
+        material += b"\0blobs\n" + hashed.out_bytes
+    return content_digest(tracked.out_bytes + material)
 
 
 def _tree_head(repo: Path, worktree: str, branch: str) -> str:
@@ -217,6 +244,11 @@ def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
             return f"tree changed since the recovery scan: {field} differs"
     if _tree_head(repo, rec.worktree, rec.branch) != expected["head"]:
         return "tree changed since the recovery scan: HEAD differs"
+    fingerprint = _tree_fingerprint(repo, rec.worktree)
+    if not fingerprint and (rec.worktree or expected["dirty_digest"]):
+        return "tree is unmeasurable since the recovery scan; its content was not compared"
+    if fingerprint != expected["dirty_digest"]:
+        return "tree changed since the recovery scan: dirty content or paths differ"
     if a.evidence.get("effect") == "abandon_stale_backlog":
         for field in ("behind", "code_behind"):
             if getattr(rec, field) != expected[field]:
@@ -226,7 +258,7 @@ def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
     return ""
 
 
-def _fence_problem(repo: Path, log, a, cfg) -> str:
+def _fence_problem(repo: Path, log, a, cfg, *, st=None) -> str:
     """Why the original lease/tree measurement no longer authorises this effect.
 
     The caller holds ``log.transaction()`` for this check and its effect. A missing fence,
@@ -245,10 +277,11 @@ def _fence_problem(repo: Path, log, a, cfg) -> str:
         "behind",
         "code_behind",
         "head",
+        "dirty_digest",
     }
     if not isinstance(expected, dict) or not required <= expected.keys():
         return "stale action has no complete claim/tree fence; rescan instead of expiring"
-    st = L._fold(log)
+    st = st if st is not None else L._fold(log)
     it = st.items.get(a.item)
     if it is None:
         return "item changed since the recovery scan: it no longer exists"
@@ -401,12 +434,13 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     with log.transaction():
-        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+        snapshot = L._fold(log)
+        if changed := _fence_problem(repo, log, a, _config(repo, cfg), st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")
         wt = W.load_path(repo, wt_text) if wt_text else None
         patch = _salvage_dirty_diff(repo, a.item, wt)
-        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+        if changed := _fence_problem(repo, log, a, _config(repo, cfg), st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         return _abandon_with_patch(repo, agent, a, patch)
 

@@ -143,6 +143,25 @@ def test_stale_backlog_is_not_abandoned_after_the_tree_changes(repo, change):
     assert (wt / "new-work.txt").exists()
 
 
+def test_stale_backlog_same_count_content_change_blocks_settlement(repo):
+    """File count and HEAD alone must not equate two materially different dirty trees."""
+    log, wt, _ = _stale_backlog_plan(repo)
+    dirty = wt / "new-work.txt"
+    dirty.write_text("content measured by the recovery scan\n")
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    action = _action(planned.data["found"], "abandon_stale_backlog")
+    dirty.write_text("different content, same path, same HEAD and same file count\n")
+    measured_digest = action.evidence["fence"]["dirty_digest"]
+    assert SR._tree_fingerprint(repo, str(wt)) != measured_digest
+
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert "tree changed since the recovery scan" in rows[0]["note"]
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert dirty.read_text() == "different content, same path, same HEAD and same file count\n"
+
+
 def test_stale_backlog_exports_once_before_final_fence_and_settlement(repo, monkeypatch):
     """No second diff may sit between the final measurement and disposal."""
     log, _wt, action = _stale_backlog_plan(repo)
