@@ -196,21 +196,26 @@ def _unavailable(why: str) -> OBS.Recheck:
     return OBS.Recheck("unavailable", detail=why)
 
 
-def _skip_belongs(rest: str, test_id: str) -> bool:
-    """A ``SKIPPED [n] path:line: reason`` line names a file and line, not a node, so it is
-    held against a named FILE id (whose pass would otherwise rest on its siblings). A named node
-    id needs its own PASSED line anyway, so a skip of it already leaves it without a pass."""
-    if "::" in test_id:
-        return False
-    location = rest.split("] ", 1)[1] if rest.startswith("[") and "] " in rest else rest
-    return location.split(":", 1)[0] == test_id.split("::", 1)[0]
+def _skip_belongs(test_id: str) -> bool:
+    """A ``SKIPPED [n] path:line: reason`` line names the frame that called skip (the test's
+    file, a conftest or a helper), never the node, so ANY skip in the run is held against a
+    named FILE id, whose pass would otherwise rest on its siblings. A named node id needs its
+    own PASSED line anyway, so a skip of it already leaves it without a pass."""
+    return "::" not in test_id
+
+
+def _is_header(line: str) -> bool:
+    """pytest's banner: ``==== short test summary info ====`` (a result line merely naming
+    the words in its reason is not one)."""
+    bare = line.strip()
+    return bare.startswith("=") and bare.endswith("=") and bare.strip("= ") == _HEADER
 
 
 def _summary_section(text: str) -> list[str]:
     """The lines after pytest's LAST ``short test summary info`` header; [] without one, so a
     status-shaped line a test printed (``-s``) is never read as a result."""
     lines = text.splitlines()
-    heads = [n for n, line in enumerate(lines) if _HEADER in line]
+    heads = [n for n, line in enumerate(lines) if _is_header(line)]
     return lines[heads[-1] + 1 :] if heads else []
 
 
@@ -220,7 +225,7 @@ def _statuses(text: str, test_id: str) -> set[str]:
     found: set[str] = set()
     for line in _summary_section(text):
         status, _sep, rest = line.strip().partition(" ")
-        if status == "SKIPPED" and _skip_belongs(rest, test_id):
+        if status == "SKIPPED" and _skip_belongs(test_id):
             found.add(status)
             continue
         if status not in _STATUSES or not rest.startswith(test_id):

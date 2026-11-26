@@ -683,3 +683,36 @@ def test_a_pass_lookalike_printed_by_a_test_is_not_a_result(repo):
     for run in (fake_run, no_summary):
         with RO.runner(repo, Config.load(repo), {"B": [skipped]}, run=run) as recheck:
             assert recheck("B", skipped).status == "unavailable"
+
+
+def test_a_skip_reported_from_another_file_still_blocks_a_file_id(repo):
+    """pytest names the frame that called skip (a conftest, a helper), not the test's file."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    text = SUMMARY + (
+        "PASSED tests/test_red.py::test_green\nSKIPPED [1] tests/conftest.py:8: needs db\n"
+    )
+
+    def fake_run(_g, _where):
+        return "passed", {"output_text": text}
+
+    with RO.runner(repo, Config.load(repo), {"B": ["tests/test_red.py"]}, run=fake_run) as rc:
+        assert rc("B", "tests/test_red.py").status == "unavailable"
+
+
+def test_a_result_reason_mentioning_the_header_does_not_restart_the_summary(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    text = SUMMARY + (
+        f"FAILED {RED_ID} - AssertionError: short test summary info missing\nPASSED {GREEN_ID}\n"
+    )
+
+    def fake_run(_g, _where):
+        return "failed", {"output_text": text, "failed_tests": [RED_ID]}
+
+    with RO.runner(repo, Config.load(repo), {"B": [RED_ID]}, run=fake_run) as rc:
+        assert rc("B", RED_ID).status == "failed"
