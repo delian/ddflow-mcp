@@ -101,20 +101,21 @@ def _read_stdout(run: _Run) -> None:
                 with run.cond:
                     run.skipped += 1
                 continue
-            ev = stream_map.map_line(line, spec.stream_rules)
+            evs = stream_map.map_line_all(line, spec.stream_rules)
             with run.cond:
-                if ev is None:
+                if not evs:
                     run.skipped += 1
                     continue
-                fields = {k: run.redact(v) for k, v in ev.fields.items()}
-                run.seq += 1
-                run.seen.add(ev.event)
-                if ev.event == "started" and isinstance(fields.get("session"), str):
-                    run.session = fields["session"]
-                if len(run.buf) >= max(1, spec.event_buffer):
-                    run.buf.popleft()
-                    run.dropped += 1
-                run.buf.append(LaneEvent(run.seq, spec.name, ev.event, fields))
+                for ev in evs:  # a rule may emit several events from one line
+                    fields = {k: run.redact(v) for k, v in ev.fields.items()}
+                    run.seq += 1
+                    run.seen.add(ev.event)
+                    if ev.event == "started" and isinstance(fields.get("session"), str):
+                        run.session = fields["session"]
+                    if len(run.buf) >= max(1, spec.event_buffer):
+                        run.buf.popleft()
+                        run.dropped += 1
+                    run.buf.append(LaneEvent(run.seq, spec.name, ev.event, fields))
                 run.cond.notify_all()
     except (OSError, ValueError):
         pass
@@ -192,7 +193,7 @@ def _caps(base: frozenset[str], spec: LaunchSpec) -> frozenset[str]:
     caps = set(base)
     if not spec.resume:
         caps.discard("resume")
-    emits = {rule.emit for rule in spec.stream_rules}
+    emits = {e for rule in spec.stream_rules for e in rule.emits}
     for cap, ev in (("usage", "usage"), ("tool_events", "tool")):
         if ev not in emits:
             caps.discard(cap)
