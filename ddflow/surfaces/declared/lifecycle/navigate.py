@@ -225,7 +225,7 @@ def _next(repo, a, agent):
     return _cap(repo, out, token, a)
 
 
-def _plan_next(repo, a, agent, kind, phase, phase_only, tags):  # noqa: PLR0913
+def _plan_next(repo, a, agent, kind, phase, phase_only, tags):
     """`next --related / --independent-of / --lanes` (NX-next-lanes): read only, bounded."""
     import importlib
 

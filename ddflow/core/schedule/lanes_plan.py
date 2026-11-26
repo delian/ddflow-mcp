@@ -229,7 +229,7 @@ def _why_dependent(state, iid, reach, hub) -> tuple[str, list[str]]:
 # -- plan_lanes -----------------------------------------------------------------------------
 
 
-def plan_lanes(  # noqa: PLR0913 -- each keyword is one facet of the plan
+def plan_lanes(
     state: State,
     cfg: Config,
     pool: Sequence[str],
@@ -398,6 +398,7 @@ def _assign(groups, cand, lanes: int, per_lane: int) -> dict[str, Any]:
         count[lane] += len(take)
         load[lane] += sum(size_of(cand[i].tags) for i in take)
         deferred += [
-            {"id": i, "lane": lane, "why": f"same cluster as {lane}; after it"} for i in g[len(take) :]
+            {"id": i, "lane": lane, "why": f"same cluster as {lane}; after it"}
+            for i in g[len(take) :]
         ]
     return {"lanes": [(n, held[n]) for n in names], "deferred": deferred, "unplaced": unplaced}

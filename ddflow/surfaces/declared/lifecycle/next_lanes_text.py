@@ -40,9 +40,7 @@ def _lanes(d: dict) -> list[str]:
             why = f"  [{'; '.join(row['why'])}]" if row["why"] else ""
             lines.append(f"    {row['group']}. {row['id']}  ({when}) {row['title']}{why}")
     lines += _rows("Excluded (a live lease holds their files)", d, "excluded")
-    lines += [
-        f"  deferred {r['id']}: {r['why']}" for r in d["deferred"]
-    ] + _more(d, "deferred")
+    lines += [f"  deferred {r['id']}: {r['why']}" for r in d["deferred"]] + _more(d, "deferred")
     if d["unplaced"]:
         lines.append(f"  unplaced (no room): {', '.join(d['unplaced'])}{_tail(d, 'unplaced')}")
     return lines

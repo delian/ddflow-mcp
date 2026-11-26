@@ -142,9 +142,7 @@ def test_two_clusters_go_to_two_lanes_in_dependency_order_not_merged_by_the_hot_
 
 
 def test_without_the_hot_file_listed_everything_is_one_cluster():
-    got = LP.plan_lanes(
-        _clusters(), Config(), ["A", "B", "A3", "B2"], lanes=2, per_lane=5, live={}
-    )
+    got = LP.plan_lanes(_clusters(), Config(), ["A", "B", "A3", "B2"], lanes=2, per_lane=5, live={})
     non_empty = [ln for ln in got["lanes"] if ln["items"]]
     assert len(non_empty) == 1, got
 
@@ -210,7 +208,12 @@ def test_the_same_state_gives_the_same_plan_whatever_the_insertion_order():
         shuffled = items[:]
         random.Random(seed).shuffle(shuffled)
         got = LP.plan_lanes(
-            _state(*shuffled), _hub_cfg("HUB.md"), ["A", "B", "A3", "B2"], lanes=2, per_lane=5, live={}
+            _state(*shuffled),
+            _hub_cfg("HUB.md"),
+            ["A", "B", "A3", "B2"],
+            lanes=2,
+            per_lane=5,
+            live={},
         )
         assert got == want
 
@@ -236,15 +239,21 @@ def _queue(repo: Path) -> None:
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P", "--title", "p")
     add = ["task", "add"]
-    run_cli(repo, *add, "A", "--title", "a", "--phase", "P", "--globs", "src/a/**", "--tags", "no-deps")
-    run_cli(repo, *add, "A2", "--title", "a2", "--phase", "P", "--globs", "src/a2.py", "--needs", "A")
+    run_cli(
+        repo, *add, "A", "--title", "a", "--phase", "P", "--globs", "src/a/**", "--tags", "no-deps"
+    )
+    run_cli(
+        repo, *add, "A2", "--title", "a2", "--phase", "P", "--globs", "src/a2.py", "--needs", "A"
+    )
     run_cli(repo, *add, "A3", "--title", "a3", "--phase", "P", "--globs", "src/a/x.py")
     run_cli(repo, *add, "B", "--title", "b", "--phase", "P", "--globs", "src/b/**")
     run_cli(repo, *add, "C", "--title", "c", "--phase", "P", "--globs", "src/c.py")
 
 
 def _events(repo: Path) -> int:
-    return sum(len(p.read_text().splitlines()) for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
+    return sum(
+        len(p.read_text().splitlines()) for p in (repo / ".ddflow" / "events").glob("*.jsonl")
+    )
 
 
 def _json(repo, *argv):
@@ -255,13 +264,30 @@ def _json(repo, *argv):
 
 #: The pinned top-level shape of each mode's `--json` answer (g).
 LANES_KEYS = {
-    "mode", "lanes", "per_lane", "excluded", "excluded_total", "deferred", "deferred_total",
-    "unplaced", "unplaced_total", "held_by_cap", "filter", "hint",
+    "mode",
+    "lanes",
+    "per_lane",
+    "excluded",
+    "excluded_total",
+    "deferred",
+    "deferred_total",
+    "unplaced",
+    "unplaced_total",
+    "held_by_cap",
+    "filter",
+    "hint",
 }
 RELATED_KEYS = {"mode", "item", "rows", "rows_total", "held_by_cap", "filter", "hint"}
 INDEPENDENT_KEYS = {
-    "mode", "targets", "rows", "rows_total", "excluded", "excluded_total", "held_by_cap",
-    "filter", "hint",
+    "mode",
+    "targets",
+    "rows",
+    "rows_total",
+    "excluded",
+    "excluded_total",
+    "held_by_cap",
+    "filter",
+    "hint",
 }
 LANE_KEYS = {"lane", "first", "load", "items"}
 LANE_ITEM_KEYS = {"id", "title", "ready", "group", "why"}

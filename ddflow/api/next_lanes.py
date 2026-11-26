@@ -52,7 +52,9 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     chain_max_items`; lists are cut at `[output] max_rows` unless ``full``."""
     asked = [m for m, v in zip(MODES, (related, independent_of, lanes), strict=True) if v]
     if len(asked) != 1:
-        return O.failed("next", "ask exactly one of --related, --independent-of, --lanes", asked=asked)
+        return O.failed(
+            "next", "ask exactly one of --related, --independent-of, --lanes", asked=asked
+        )
     log, cfg, st = _load(repo, agent)
     tags = _clean_tags(tags)
     targets = [related] if related else [t.strip() for t in independent_of if t.strip()]
