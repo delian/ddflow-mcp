@@ -1391,10 +1391,12 @@
           session start, and the one a later dispatch tick shares (D-autodrive-
           answers). 0 takes none.
       dispatch.resume_per_lane_h = 2   [default]
-          Most times one lane is resumed unattended per hour (default 2): `[recovery]
-          session_start = auto` counts the lane's `lane.resume` started events inside
-          `[recovery] window_s` (one hour by default) and skips the lane, with the
-          reason recorded, past this many. 0 resumes none unattended.
+          Most times one item may be reclaimed unattended per hour (default 2): per-
+          item acquisitions following `item.paused`, `lease.expired`, or a measured
+          wall-clock TTL lapse inside `[recovery] window_s` count against this budget,
+          and the item becomes unavailable to autonomous recovery once they are
+          exhausted. Guidance-only dispatch scope and person questions remain
+          separate. 0 resumes none unattended.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
