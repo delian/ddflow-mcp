@@ -41,6 +41,7 @@ from ..services import baseline_summary as BSUM
 from ..services import gates as G
 from ..services import testselect as TS
 from ..services.gates.defs import load_gates
+from ..services.gates.testcmd import counts_of
 from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import obsolete as OBS
 from ..services.roadmap_review import proposals as PR
@@ -242,11 +243,16 @@ def _verdicts(ids: list[str], sha: str, outcome: str, text: str) -> dict[str, OB
     where = f"the run on {sha[:8]}"
     if outcome not in ("passed", "failed"):
         return {i: _unavailable(f"{where} ended {outcome or 'without a verdict'}") for i in ids}
+    # A filter (-k, -m, --deselect) that left tests out: a file id's pass would rest on the
+    # subset that ran, so it is no verdict (a node id still needs its own PASSED line).
+    cut = counts_of(" ".join(_summary_section(text))).get("deselected", 0)
     out: dict[str, OBS.Recheck] = {}
     for i in ids:
         seen = _statuses(text, i)
         if "FAILED" in seen:
             out[i] = OBS.Recheck("failed", commit=sha)
+        elif cut and "::" not in i:
+            out[i] = _unavailable(f"{where} deselected {cut} test(s): no whole-file verdict")
         elif seen == {"PASSED"}:
             out[i] = OBS.Recheck("passed", commit=sha)
         else:

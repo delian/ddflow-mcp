@@ -716,3 +716,20 @@ def test_a_result_reason_mentioning_the_header_does_not_restart_the_summary(repo
 
     with RO.runner(repo, Config.load(repo), {"B": [RED_ID]}, run=fake_run) as rc:
         assert rc("B", RED_ID).status == "failed"
+
+
+def test_a_file_id_is_never_a_pass_when_the_run_deselected_tests(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    text = SUMMARY + f"PASSED {GREEN_ID}\n= 1 passed, 1 deselected in 0.1s =\n"
+
+    def fake_run(_g, _where):
+        return "passed", {"output_text": text, "summary": ["1 passed, 1 deselected in 0.1s"]}
+
+    with RO.runner(repo, Config.load(repo), {"B": ["tests/test_red.py"]}, run=fake_run) as rc:
+        outcome = rc("B", "tests/test_red.py")
+
+    assert outcome.status == "unavailable"
+    assert "deselected" in outcome.detail
