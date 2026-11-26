@@ -281,6 +281,24 @@ def _queue_action(cfg: Config, item: Item, now: float, *, note: str = "") -> Act
     return Act("fill", item.id, note)
 
 
+def _with_pending(state: State, acts: list[Act], now: float) -> list[Act]:
+    pending = _pending_by_item(state, now)
+    covered = {a.item for a in acts}
+    for item_id, approval in pending.items():
+        item = state.items.get(item_id)
+        if item_id not in covered and item is not None and not item.terminal and not item.removed:
+            # A person can answer without a schedule/worktree slot; readiness must not hide it.
+            acts.append(
+                Act("question", item_id, "an exact operator decision is already pending", approval)
+            )
+    return [
+        Act("question", a.item, "an exact operator decision is already pending", pending[a.item])
+        if a.item in pending and a.verb != "complete"  # landed work never parks on a stale ask
+        else a
+        for a in acts
+    ]
+
+
 def monitor(
     cfg: Config,
     state: State,
@@ -366,18 +384,4 @@ def monitor(
         cycles=cycles,
     ):
         acts.append(_queue_action(cfg, it, now))
-    pending = _pending_by_item(state, now)
-    covered = {a.item for a in acts}
-    for item_id, approval in pending.items():
-        item = state.items.get(item_id)
-        if item_id not in covered and item is not None and not item.terminal and not item.removed:
-            # A person can answer without a schedule/worktree slot; readiness must not hide it.
-            acts.append(
-                Act("question", item_id, "an exact operator decision is already pending", approval)
-            )
-    return [
-        Act("question", a.item, "an exact operator decision is already pending", pending[a.item])
-        if a.item in pending and a.verb != "complete"  # landed work must never park on a stale ask
-        else a
-        for a in acts
-    ]
+    return _with_pending(state, acts, now)
