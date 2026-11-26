@@ -491,7 +491,8 @@ def check(
     entries = [e for e in cfg.hooks.forbidden_commands if e.strip()]
     if not command.strip():
         return None
-    everything, lifted = _lifted(os.environ if env is None else env)
+    env = dict(os.environ) if env is None else env
+    everything, lifted = _lifted(env)
     if everything:
         return None
     primary: bool | None = None
@@ -510,7 +511,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, os.environ if env is None else env):
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env):
             return r
     return None
 
