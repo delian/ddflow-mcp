@@ -158,3 +158,35 @@ def test_an_empty_virtual_env_assignment_clears_it(trees):
     env = {"VIRTUAL_ENV": str(primary / ".venv")}
     assert _check("VIRTUAL_ENV= uv pip install -e .", wt, env) is None
     assert _check("uv pip install -e .", wt, env) is not None
+
+
+def test_a_bare_python_dash_m_is_no_install(trees):
+    primary, wt = trees
+    assert _check("python -m", wt, {"VIRTUAL_ENV": str(primary / ".venv")}) is None
+    assert _check("python -X utf8 -m", wt, {}) is None
+
+
+def test_pips_own_python_option_names_the_target(trees):
+    primary, wt = trees
+    env = {"VIRTUAL_ENV": str(primary / ".venv")}
+    assert _check(f"pip --python {primary}/.venv/bin/python install -e .", wt, env) is not None
+    assert _check("pip --python .venv/bin/python install -e .", wt, env) is None
+    assert _check("python -m pip --python .venv/bin/python install -e .", wt, env) is None
+
+
+def test_a_python_version_resolves_to_the_activated_environment(trees):
+    primary, wt = trees
+    (wt / ".venv").mkdir()
+    (wt / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    assert (
+        _check("uv pip install --python 3.12 -e .", wt, {"VIRTUAL_ENV": str(wt / ".venv")}) is None
+    )
+    assert _check("uv pip install --python 3.12 -e .", wt, {"VIRTUAL_ENV": str(primary / ".venv")})
+
+
+def test_uv_directory_moves_the_discovery(trees):
+    primary, wt = trees
+    (wt / ".venv").mkdir()
+    (wt / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    assert _check("uv pip install -e .", wt) is None
+    assert _check(f"uv --directory {primary} pip install -e .", wt) is not None

@@ -140,12 +140,14 @@ def _uv(rest: list[str]) -> tuple[str, str, list[str]] | None:
 
 
 def _pip(interp: str, args: list[str]) -> tuple[str, str, list[str]] | None:
+    """`pip [global opts] install|uninstall ...`; pip's own `--python X` names the target
+    interpreter (kept in the args, where `_target` reads it)."""
     sub = _skip_options(args, _PIP_VALUED)
-    return (
-        ("pip", interp if "/" in interp else "", sub[1:])
-        if sub[:1] and sub[0] in _PIP_WRITES
-        else None
-    )
+    if not (sub[:1] and sub[0] in _PIP_WRITES):
+        return None
+    named = _value(args[: len(args) - len(sub)], ("--python",))
+    extra = ["--python", named] if named is not None else []
+    return "pip", interp if "/" in interp else "", [*extra, *sub[1:]]
 
 
 def _python_pip(head: list[str]) -> tuple[str, str, list[str]] | None:
@@ -156,6 +158,8 @@ def _python_pip(head: list[str]) -> tuple[str, str, list[str]] | None:
         w = rest[i]
         if w in ("-c", "-", "--"):
             return None  # an inline program, stdin or a script: not a module run
+        if w == "-m" and i + 1 >= len(rest):
+            return None  # a bare `python -m`: no module named
         if w == "-m" or (w.startswith("-m") and len(w) > _SHORT):
             mod, tail = (rest[i + 1], rest[i + 2 :]) if w == "-m" else (w[_SHORT:], rest[i + 1 :])
             return _pip(head[0], tail) if _PIP.match(mod) else None
@@ -217,19 +221,18 @@ def _target(kind: str, interp: str, args: list[str], cwd: Path, venv: str) -> st
         return venv or None
     if _has(args, _NOT_A_VENV):
         return None
+    named = _value(args, _PY_OPTS if kind == "uv-pip" else ("--python",))
+    if named is not None:
+        # A version or a bare name (`3.12`, `python3`) is found by the tool's own discovery,
+        # the activated environment first, then PATH: judged as the activated one (unknown
+        # when none is).
+        return named if _path_like(named, cwd) else venv
     if kind == "uv-pip":
-        named = _value(args, _PY_OPTS)
-        if named is not None:
-            # A version or a bare name (`3.12`, `python3`) is found by uv's own discovery,
-            # which searches PATH: unknown, so judged as the activated one.
-            return named if _path_like(named, cwd) else ""
         if venv:
             return venv
         found = _nearest_venv(cwd)
         return str(found) if found else None
-    if interp:
-        return interp
-    return venv or ""
+    return interp or venv
 
 
 def refusal(
@@ -246,12 +249,24 @@ def refusal(
     top = _linked_top(cwd)
     if top is None:
         return None
+    cwd = _uv_directory(_head(words), cwd)
     assigned = _assigned(words)
     venv = assigned["VIRTUAL_ENV"] if "VIRTUAL_ENV" in assigned else env.get("VIRTUAL_ENV", "")
     target = _target(kind, interp, args, cwd, venv)
     if target is None or (target and _inside(target, top, cwd)):
         return None
     return Refusal(ENTRY, " ".join(words)[:200], _instead(top, target), True, shared_venv=True)
+
+
+def _uv_directory(head: list[str], cwd: Path) -> Path:
+    """Where `uv --directory DIR ...` runs: uv changes to DIR before discovery."""
+    if not head or _name(head[0]) != "uv":
+        return cwd
+    d = _value(head[1:], ("--directory",))
+    if not d:
+        return cwd
+    p = Path(d).expanduser()
+    return (p if p.is_absolute() else cwd / p).resolve()
 
 
 def _instead(top: Path, target: str) -> str:
