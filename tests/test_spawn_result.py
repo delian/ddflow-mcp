@@ -354,3 +354,13 @@ def test_ahead_is_counted_from_the_items_recorded_base(repo):
 
     got = SRES._git(repo, Config(), It())
     assert got.base == "dep" and got.ahead == 1  # the dependency's commit is not the item's
+
+
+def test_a_lane_that_never_recorded_a_supervisor_is_gone_after_the_grace(repo, monkeypatch):
+    from ddflow.api import spawn as api
+
+    _register(repo, state="starting", text=None)
+    REG.update(repo, LANE, started_at=time.time() - REG.STARTING_GRACE_S - 5)
+    out = api.spawn(repo, verb="wait", lane=LANE, timeout_s=30)
+    assert out.exit == 0 and out.data["lane"]["result"]["state"] == "gone"
+    assert out.data["lane"]["result"]["over"] is True

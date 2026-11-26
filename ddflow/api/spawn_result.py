@@ -35,8 +35,13 @@ def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
     try:
         root = Path(W.repo_root(repo))
         base = getattr(item, "base", "") or cfg.worktree.base_ref or W.default_branch(root)
-        if not W.git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").ok:
-            base = W.default_branch(root)  # a stacked base deleted after it landed
+        for candidate in (base, cfg.worktree.base_ref, W.default_branch(root)):
+            if (
+                candidate
+                and W.git(root, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}").ok
+            ):
+                base = candidate  # the recorded base, else the configured one, else the default
+                break
         if not branch:
             return RS.Git("", base, -1)
         r = W.git(root, "rev-list", "--count", f"{base}..{branch}")
