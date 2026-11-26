@@ -197,6 +197,8 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     state = e.state
     if state in REG.LIVE_STATES and e.supervisor_pid and not alive:
         state = "gone"  # the supervisor died without recording an end
+    elif state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, CLOCK.wall()):
+        state = "gone"  # never recorded a supervisor within the starting grace: it never started
     events = REG.read_events(repo, lane, TAIL_EVENTS)
     data = {
         **e.to_dict(),

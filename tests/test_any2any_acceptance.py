@@ -64,7 +64,7 @@ PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile},
 ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
-RESULT = "AA-spawn-result"
+EXT_TEXT = "AA-ext-final-text"
 COST_ESTIMATE = "XA-cost-estimate"
 DROPPED_TEMPLATE = "B539e13e9db"
 
@@ -324,7 +324,9 @@ def _find(obj, key: str):
     [
         pytest.param(
             w,
-            marks=(waits(RESULT, "spawn status --result does not exist"),),
+            marks=(waits(EXT_TEXT, "the kilo/opencode stream rules carry no final text"),)
+            if w in ("kilo", "opencode")
+            else (),
         )
         for w in WORKERS
     ],
