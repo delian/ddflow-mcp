@@ -165,6 +165,7 @@ def _run_call(template: str, item: str, depth: int = 0) -> dict[str, Any]:
         argv += ["--depth", str(depth)]
     return {
         "argv": argv,
+        "shell_form": " ".join(argv),  # names and ids only: nothing to quote
         "mcp": {"tool": "ddflow_spawn", "arguments": args},
         "family": {"tool": "ddflow_admin", "arguments": {"action": "spawn", **args}},
     }
