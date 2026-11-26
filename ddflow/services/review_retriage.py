@@ -6,6 +6,11 @@ Only another forced round (an operator approval) was ever named, though a triage
 finding settles the gate from the verdicts on record (passed on refutation, or findings fixed;
 a moved tree or an unfinished finding still holds it, and the triage says so). Pure: callers
 read the gate's counts and rounds; the hint never settles anything itself.
+
+The re-statement settles the gate only while the item's files are what the round reviewed (bug
+B0a88bf1afd): once a fix has changed them, the triage refuses to pass a round that never saw the
+fix, so the hint also names the routes that do settle it then -- an operator-approved round,
+filing each confirmed finding (the triage probe names the bug or task), or the operator's skip.
 """
 
 from __future__ import annotations
@@ -28,6 +33,11 @@ def settled_by_retriage(
         f"every finding of {gate} already has a verdict and its review budget is spent "
         f"({used} of {cap} rounds), so a further round would add nothing: re-state one verdict "
         f"(`ddflow review triage {item} --gate {gate} --finding 1 --refuted|--confirmed "
-        '--probe "..."`) and the gate settles from the verdicts on record. A confirmed verdict '
-        "says the finding is FIXED: fix it first, and the triage names what still holds the gate"
+        '--probe "..."`) and the gate settles from the verdicts on record, as long as the '
+        "item's files are what that round reviewed. Once a fix has changed them, a verdict "
+        "cannot pass the gate (no reviewer saw the fix); then: the operator approves one round "
+        f'that re-checks it (`ddflow review {item} --gate {gate} --delta --force --reason "..." '
+        "--approval request`), or each confirmed finding is filed as a bug or task and its "
+        "triage probe says `filed as <id>`, or the operator waives the gate (`ddflow gate skip "
+        f"{item} {gate} --reason ...`)"
     )
