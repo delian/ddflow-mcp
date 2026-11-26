@@ -155,7 +155,7 @@ def held_confirmed_notes(it, rows, known: Container[str] | None, is_triageable) 
         left = _confirmed_left(it, g, known, is_triageable)
         if left and not isinstance(left, str):
             out[g] = (
-                f"complete holds {len(left)} confirmed finding(s) with no later delta round: "
+                f"complete holds {len(left)} confirmed finding(s) no later delta round cleared: "
                 + ", ".join(repr(t) for t in left)
             )
     return out

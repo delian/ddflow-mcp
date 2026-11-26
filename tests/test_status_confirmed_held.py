@@ -54,3 +54,18 @@ def test_no_hold_note_once_a_delta_round_clears_it(repo, tmp_path):
     _code, out, _err = run_cli(repo, "gate", "status", "T1")
     line = next(ln for ln in out.splitlines() if "] critic" in ln)
     assert "x.py:1" not in line, line
+
+
+def test_a_delta_round_that_raises_it_again_is_not_called_absent(repo, tmp_path):
+    """The note says no later delta round CLEARED the finding: a delta that re-raised it ran."""
+    _setup(repo, tmp_path)
+    out = api.review(repo, gate="critic", item="T1", branch="feat")
+    assert out.data["outcome"] == "failed", out.data
+    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="fixed in x.py")
+    assert t.exit == 0, t.reason
+    _commit(repo, "w.py", "w = 1  # FINDME\n")  # the delta raises the x.py-style finding again
+    api.review(repo, gate="critic", item="T1", branch="feat", delta=True)
+    _code, out, _err = run_cli(repo, "gate", "status", "T1")
+    line = next(ln for ln in out.splitlines() if "] critic" in ln)
+    assert "1 delta round" in line, line
+    assert "no later delta round cleared" in line, line
