@@ -77,6 +77,10 @@ def run_route(spec: Any, run: dict[str, Any]) -> dict[str, Any]:
         )
     elif asked := [k for k in ("effort", "permissions") if getattr(spec, k)]:
         why = f"a run's template fixes {' and '.join(asked)}; --{' --'.join(asked)} ask otherwise"
+    elif spec.task:
+        why = (
+            "spawn --run carries no --task note: the brief that holds it goes by the process route"
+        )
     elif not run["matching"]:
         why = (
             f"no approved template runs model {spec.model or 'any'!r} on route "

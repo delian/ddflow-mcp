@@ -662,6 +662,10 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         ),
         "record": p.record,
         "on_launch_failure": _on_launch_failure(spec, p),
+        # the claim may bind another tree than the predicted one (the caller's own linked tree)
+        "cwd_from": "the `worktree` field of the claim's result, when it differs"
+        if p.claim
+        else "",
         "trust": "agent_reported",
     }
     p.instruct = {

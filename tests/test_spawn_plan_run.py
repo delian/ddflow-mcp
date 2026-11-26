@@ -418,3 +418,11 @@ def test_no_run_call_whatever_the_route_order():
         _inputs("kilo", spawn=cfg, run=_run(), item=P.ItemInfo("X1", "")),
     )
     assert plan.run["call"] is None and "budget" in plan.run["not_for_this_plan"]
+
+
+def test_a_task_note_keeps_the_process_route_and_the_cwd_follows_the_claim():
+    item = P.ItemInfo("X1", "")
+    plan = P.plan(_spec("kilo", task="also do Y"), _inputs("kilo", run=_run(), item=item))
+    assert plan.route == "process" and plan.run["call"] is None
+    assert "task" in plan.run["not_for_this_plan"]
+    assert "claim's result" in plan.agent_action["cwd_from"]
