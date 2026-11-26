@@ -41,14 +41,18 @@ RECORDED_AS_RUN = (RAN, FAILED)
 #: `GeneratorExit`, and not `MemoryError` (a process out of memory must die; a claim is then recovered as
 #: `interrupted`). Named, not `Exception`: the architecture ratchet counts blind excepts and this is the
 #: list of what we expect (B6fccd69645 added the direct `Exception` subclasses the first list missed, e.g.
-#: a `StopIteration` from `next()` on empty data). It lives in this leaf so that `services.schedule_tick`
-#: and `services.jobfacts` share it without an import cycle.
+#: a `StopIteration` from `next()` on empty data, and `ExceptionGroup`, what a task group raises). A
+#: `BaseExceptionGroup` (one carrying a `KeyboardInterrupt` or `SystemExit`) is not an `ExceptionGroup`
+#: and stays fatal; an `ExceptionGroup` that happens to wrap a `MemoryError` is tolerated as the group
+#: it is (the group, not the leaf, is what the except clause sees). It lives in this leaf so that
+#: `services.schedule_tick` and `services.jobfacts` share it without an import cycle.
 NONFATAL = (
     ArithmeticError,
     AssertionError,
     AttributeError,
     BufferError,
     EOFError,
+    ExceptionGroup,
     ImportError,
     LookupError,
     NameError,

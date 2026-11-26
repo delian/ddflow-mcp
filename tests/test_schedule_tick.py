@@ -579,7 +579,13 @@ def test_a_skipped_milestone_of_a_never_run_counted_job_fires_at_the_next_milest
 # -- B6fccd69645: every ordinary error family is tolerated, process death is not ----------------------
 
 
-@pytest.mark.parametrize("exc", [StopIteration, NameError, EOFError, BufferError, LookupError])
+def _group(msg: str) -> ExceptionGroup:
+    return ExceptionGroup(msg, [ValueError("a child task failed")])
+
+
+@pytest.mark.parametrize(
+    "exc", [StopIteration, NameError, EOFError, BufferError, LookupError, _group]
+)
 def test_a_runner_raising_any_ordinary_error_is_a_failed_run_and_the_tick_goes_on(proj, exc):
     define(proj, "a")
     define(proj, "b")
@@ -616,8 +622,17 @@ def test_a_fact_raising_stopiteration_is_unavailable_not_a_crash():
     assert not got.available and "StopIteration" in got.reason
 
 
-def test_process_death_is_never_swallowed():
-    assert KeyboardInterrupt not in ST.NONFATAL and SystemExit not in ST.NONFATAL
-    assert not any(
-        issubclass(KeyboardInterrupt, e) or issubclass(SystemExit, e) for e in ST.NONFATAL
-    )
+@pytest.mark.parametrize(
+    "fatal", [KeyboardInterrupt, SystemExit, GeneratorExit, MemoryError, BaseExceptionGroup]
+)
+def test_process_death_and_out_of_memory_are_never_swallowed(fatal):
+    """The contract the tuple's comment states: what ends a process, and running out of memory, are
+    never turned into a failed run."""
+    assert not any(issubclass(fatal, e) for e in ST.NONFATAL), fatal
+    with pytest.raises(
+        BaseExceptionGroup
+    ):  # a group carrying a process exit is not an ExceptionGroup
+        try:
+            raise BaseExceptionGroup("exit", [SystemExit(1)])
+        except ST.NONFATAL:
+            pytest.fail("a group carrying SystemExit was tolerated")
