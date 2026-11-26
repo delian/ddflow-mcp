@@ -24,7 +24,7 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
   kill file is absent, a person approved a lane template for the worker and an `--item` is named;
   the template names the model and budget, so a run needs no `--model`; a `--model` or `--route`
-  picks the approved template that runs it (none: the `process` route), and an explicit
+  picks the approved template that names exactly it (none: the `process` route), and an explicit
   `--budget-usd`, `--effort` or `--permissions` keeps the `process` route. Each template is judged by the refusals `--run`
   itself applies (route, key NAME, endpoint slots, caps); the call carries the caller's `--depth`.
   With a remote server the lane runs on that host, in its own worktree there (the `reason`

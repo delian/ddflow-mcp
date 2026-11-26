@@ -201,7 +201,7 @@ def test_api_offers_run_for_an_approved_template(repo, monkeypatch):
     )
     monkeypatch.setenv("LAN_ENDPOINT_KEY", "not-a-real-key-value")
     monkeypatch.setattr(T, "problems", lambda t, root=None: [])
-    out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-1")
+    out = api.spawn(repo, plan=True, worker="kilo", master="claude", item="X-1")
     plan = out.data["plan"]
     assert plan["run"]["available"] is True, plan["run"]
     assert plan["route"] == "run"
@@ -355,3 +355,40 @@ def test_the_text_puts_the_callers_claim_before_the_argv_and_prints_the_release(
     text = R.text(P.plan(_spec("kilo"), _inputs("kilo", item=P.ItemInfo("X1", ""))).to_dict())
     assert text.index("claim first") < text.index("argv:")
     assert "if it never starts: ddflow release X1" in text
+
+
+# --- roborev 5216 findings ----------------------------------------------------------------------
+
+
+def test_an_explicit_model_never_picks_a_template_that_names_none():
+    blank = _run(serves=(("kilo-lan", "", "lan"),))
+    item = P.ItemInfo("X1", "")
+    named = P.plan(_spec("kilo", model="m"), _inputs("kilo", run=blank, item=item))
+    assert named.route == "process" and "no approved template" in named.considered[0]["why"]
+    free = P.plan(P.Spec(worker="kilo"), _inputs("kilo", run=blank, item=item))
+    assert free.route == "run"
+
+
+def test_a_treeless_claim_runs_the_worker_in_the_checkout():
+    item = P.ItemInfo("X1", "", planned="", tree=False)
+    plan = P.plan(_spec("kilo"), _inputs("kilo", item=item))
+    assert plan.agent_action["cwd"] == "/work/proj" and "no worktree" in plan.claim["by"]
+
+
+def test_a_remote_plan_gives_a_cwd_relative_to_the_callers_own_claim():
+    item = P.ItemInfo("X1", "", planned="/work/proj/.ddflow/worktrees/X1")
+    plan = P.plan(_spec("kilo"), _inputs("kilo", item=item, remote=True))
+    assert plan.agent_action["cwd"] == ".ddflow/worktrees/X1"
+    assert "where the worker runs" in plan.claim["by"]
+
+
+def test_api_a_no_worktree_item_plans_the_checkout_as_cwd(repo):
+    from ddflow.api import spawn as api
+
+    run_cli(repo, "init")
+    run_cli(
+        repo, "task", "add", "X-2", "--title", "w", "--globs", "src/y/*.py", "--tags", "no-worktree"
+    )
+    out = api.spawn(repo, plan=True, worker="kilo", model="m", master="claude", item="X-2")
+    act = out.data["plan"]["agent_action"]
+    assert act["cwd"] == str(repo.resolve()), act["cwd"]

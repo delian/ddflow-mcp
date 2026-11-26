@@ -85,15 +85,14 @@ def run_route(spec: Any, run: dict[str, Any]) -> dict[str, Any]:
 
 
 def _matching(spec: Any, r: RunInfo) -> list[str]:
-    """The approved templates that honour the model and route ``spec`` names (a template that
-    names no model serves its route's model, which the plan cannot check: it matches)."""
+    """The approved templates that honour the model and route ``spec`` names. A template that
+    names no model serves its route's default, which the plan cannot check, so it matches only a
+    plan that names no model (the process route passes an explicit --model instead)."""
     serves = {n: (m, rt) for n, m, rt in r.serves}
     out = []
     for name in r.approved:
         model, route = serves.get(name, ("", ""))
-        if (not spec.route or route == spec.route) and (
-            not spec.model or model in ("", spec.model)
-        ):
+        if (not spec.route or route == spec.route) and (not spec.model or model == spec.model):
             out.append(name)
     return out
 

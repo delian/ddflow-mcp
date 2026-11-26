@@ -59,6 +59,7 @@ class ItemInfo:
     id: str
     worktree: str = ""  #: the worktree the item's lease already names (absolute), "" = none yet
     planned: str = ""  #: the worktree `ddflow claim` would create for it (absolute), "" = unknown
+    tree: bool = True  #: a claim gives it a worktree (false: worktrees off, or a no-worktree tag)
 
 
 @dataclass(frozen=True)
@@ -467,7 +468,7 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
     }
 
 
-def _claim(spec: Spec, name: str, route: str) -> dict[str, Any] | None:
+def _claim(spec: Spec, name: str, route: str, inp: Inputs) -> dict[str, Any] | None:
     """The claim for the worker's identity (none without an item, when adopting, or for a run,
     which claims for its own lane). For a process the CALLER makes it before starting the worker,
     whose argv runs in the worktree the claim creates; otherwise the worker's brief makes it."""
@@ -480,14 +481,19 @@ def _claim(spec: Spec, name: str, route: str) -> dict[str, Any] | None:
         "argv": ["ddflow", "claim", spec.item, "--agent", name]
         + (["--no-worktree"] if spec.worktree == "none" else []),
         "mcp": {"tool": "ddflow_claim", "arguments": args},
-        "by": _claim_by(spec, route),
+        "by": _claim_by(spec, route, inp),
     }
 
 
-def _claim_by(spec: Spec, route: str) -> str:
+def _claim_by(spec: Spec, route: str, inp: Inputs) -> str:
     if route != "process":
         return "the worker, as the first step of its brief"
-    if spec.worktree == "none":
+    if inp.remote:
+        return (
+            "the caller, where the worker runs, before starting it: the argv's cwd is the worktree "
+            "that claim returns (the cwd given is relative to that checkout)"
+        )
+    if spec.worktree == "none" or (inp.item is not None and not inp.item.tree):
         return "the caller, before starting the worker (no worktree: the argv runs in the checkout)"
     return (
         "the caller, before starting the worker: its argv runs in the item's worktree, which "
@@ -516,9 +522,13 @@ def _cwd(spec: Spec, inp: Inputs) -> str:
     """Where the worker runs: the item's worktree (the existing one, or the one the claim
     creates), the main checkout only without an item, with worktree=none, or when unknown."""
     it = inp.item
-    if it is None or spec.worktree == "none":
+    if it is None or spec.worktree == "none" or not it.tree:
         return inp.repo
-    return it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
+    path = it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
+    if inp.remote and path.startswith(inp.repo.rstrip("/") + "/"):
+        # a remote server's path means nothing where the caller works: relative to its checkout
+        return path[len(inp.repo.rstrip("/")) + 1 :]
+    return path
 
 
 def _run_first(spec: Spec, inp: Inputs) -> bool:
@@ -559,7 +569,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         p.mode = "run"
     else:
         p.mode = "spawn" if p.local and not inp.caller_agent else "instruct"
-    p.claim = _claim(spec, p.identity["agent"], chosen)
+    p.claim = _claim(spec, p.identity["agent"], chosen, inp)
     _model_note(spec, inp, p, model)
     if chosen == "run":
         RR.run_body(p)

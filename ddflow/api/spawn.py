@@ -19,6 +19,7 @@ from ..adapters import env as _env
 from ..adapters import fs as _fs
 from ..core import outcome as O
 from ..core.digest import content_digest
+from ..core.schedule import needs_tree
 from ..infra import container as _container
 from ..infra import fsio as _fsio
 from ..infra import worktree as _W
@@ -82,7 +83,13 @@ def _item_and_brief(
     got = agent_brief(
         repo, item=spec.item, for_agent=P.agent_name(spec), note=spec.task, agent=agent
     )
-    item = P.ItemInfo(spec.item, _worktree(repo, it.worktree or ""), _planned(repo, cfg, spec.item))
+    tree = bool(cfg.worktree.enabled) and needs_tree(it)  # what `claim` decides (no-worktree tag)
+    item = P.ItemInfo(
+        spec.item,
+        _worktree(repo, it.worktree or ""),
+        _planned(repo, cfg, spec.item) if tree else "",
+        tree=tree,
+    )
     if got.exit:
         return item, "", got.reason or "the brief renderer refused"
     return item, got.data.get("brief", ""), ""
