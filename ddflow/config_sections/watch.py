@@ -52,3 +52,8 @@ class WatchConfig:
         doc="The shortest time between two reads of one watch, whatever its own `interval_s` says (a floor against hammering a source). An integer from 60 to 2592000.",
         check=int_between(60, 2_592_000),
     )
+    silent_after_reads: int = knob(
+        3,
+        doc="After this many reads in a row that could not be made (`unavailable`), `ddflow doctor` notes the watch as silent, with its owner, the next call (`ddflow schedule watch check <id>`) and a dedupe key that stays the same until the watch reads again, and the schedule alert stage tells a subscribed agent once. An integer from 0 to 1000; 0 never notes a silent watch.",
+        check=int_between(0, 1000),
+    )

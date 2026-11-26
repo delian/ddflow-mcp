@@ -14,7 +14,7 @@ What is pinned, in order:
    goes running -> ended with ONE `lane.ended`; `spawn stop` interrupts, then stops.
 3. The worker's final message comes back to the master.
 4. A usage stream over the template's budget_usd ends the lane `budget_stopped`.
-5. A worker with no launchable descriptor (codex, gemini, copilot) is refused with the exact next call.
+5. A worker with no launchable descriptor (gemini, copilot) is refused with the exact next call.
 Four ways: the CLI here, and the EXISTING ddflow_spawn MCP tool over a real stdio server (no new tool).
 
 Parts that wait on another lane's item are STRICT xfails naming the item: when it merges the xfail
@@ -55,7 +55,9 @@ from ddflow.services.swarm import lanehooks_plugin as PL
 
 MASTERS = ("person", "claude", "kilo", "opencode")
 WORKERS = ("claude", "kilo", "opencode", "hermes")
-UNLAUNCHABLE = ("codex", "gemini", "copilot")
+#: codex left this list with P-agent-parity.descriptor-data.codex (its [headless] is launchable);
+#: joining WORKERS is P-agent-parity.matrix-test (fake codex stream shape in the matrix).
+UNLAUNCHABLE = ("gemini", "copilot")
 EXAMPLE = paths.package_dir() / "models" / "routes" / "local.example.toml"
 KEY_NAME = "LAN_ENDPOINT_KEY"  # the example route's key variable; a dummy value, never a real key
 PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile}, {item.id}, {p-2}

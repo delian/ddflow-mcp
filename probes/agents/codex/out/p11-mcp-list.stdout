@@ -1,0 +1,2 @@
+Name    Command  Args                Env                 Cwd  Status   Auth       
+ddflow  python3  /probe/fake_mcp.py  DDFLOW_AGENT=*****  -    enabled  Unsupported

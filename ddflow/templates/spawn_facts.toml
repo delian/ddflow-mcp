@@ -71,3 +71,23 @@ auto = ["--auto"]
 
 [harness.kilo.permission_notes]
 auto = "auto-approves every permission not explicitly denied (dangerous, per kilo run --help)"
+
+# The descriptor's [headless] (codex exec) wins for argv, model flag and permissions; this row adds
+# what it has no field for. Container probe of codex-cli 0.172.0, 2026-11-26 (probes/agents/codex).
+[harness.codex]
+binary = "codex"
+argv = ["{binary}", "exec", "{brief}", "--json"]
+model_flag = "--model"
+cwd_flag = "-C"
+cwd = "flag"
+status = "verified"
+source = "codex exec --help, codex-cli 0.172.0 (container probe)"
+read = "2026-11-26"
+unverified = [
+  "codex exec has no budget flag: a cost cap is not enforced by the process",
+  "codex exec has no effort flag: effort is a config value (-c model_reasoning_effort=...)",
+  "resume is the subcommand `codex exec resume <thread_id>`, not a flag",
+]
+
+[harness.codex.permissions]
+workspace-write = ["--sandbox", "workspace-write"]
