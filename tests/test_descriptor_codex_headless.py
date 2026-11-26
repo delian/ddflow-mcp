@@ -126,7 +126,9 @@ def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
     ]
     # plus every fact the three sections carry, empty values included (a documented absence)
     values = sorted({*given, *(k for k in CODEX.facts if k.split(".")[0] in sections)})
-    assert len(given) == 8  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
+    assert (
+        len(given) == 8
+    )  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
     assert {"headless.resume_flag", "headless.output_format"} <= set(values)
     for k in values:
         fact = CODEX.facts.get(k)
@@ -164,4 +166,3 @@ def test_a_codex_lane_gets_the_argv_a_private_codex_home_and_the_task_on_stdin(
     r.release()
     PR.resolve("codex", repo).cleanup(home)
     assert not (home / PR.PRIVATE_DIR).exists()
-
