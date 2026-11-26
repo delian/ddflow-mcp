@@ -409,3 +409,12 @@ def test_no_run_call_is_published_when_the_spec_rules_the_run_out():
 def test_a_broken_templates_file_is_named_in_the_run_reason():
     plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(approved=(), notes=("cannot parse x",))))
     assert "templates file: cannot parse x" in plan.run["reason"]
+
+
+def test_no_run_call_whatever_the_route_order():
+    cfg = SpawnConfig(route_order=["manual"], require_budget_cap=False)
+    plan = P.plan(
+        _spec("kilo", budget_usd=1.0),
+        _inputs("kilo", spawn=cfg, run=_run(), item=P.ItemInfo("X1", "")),
+    )
+    assert plan.run["call"] is None and "budget" in plan.run["not_for_this_plan"]

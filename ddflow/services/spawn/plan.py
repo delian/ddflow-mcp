@@ -532,6 +532,14 @@ def _cwd(spec: Spec, inp: Inputs) -> str:
     return path
 
 
+def _withhold_run_call(spec: Spec, p: Plan) -> None:
+    """No run call for a spec the run cannot honour (budget, effort, permissions, worktree, model),
+    whatever the route order: running it would drop what the spec asks for."""
+    row = RR.run_route(spec, p.run)
+    if p.run["call"] and not row["usable"]:
+        p.run["call"], p.run["not_for_this_plan"] = None, row["why"]
+
+
 def _run_first(spec: Spec, inp: Inputs) -> bool:
     """The supervised run will be the route: its template names the model, so the plan's own
     --model is not required (the run ignores it)."""
@@ -552,9 +560,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
-    if (row := p.considered[0] if p.considered else {}).get("route") == "run" and not row["usable"]:
-        # the call must not be run for THIS spec: it would drop what the spec asks for
-        p.run["call"], p.run["not_for_this_plan"] = None, row["why"]
+    _withhold_run_call(spec, p)
     if p.refused:
         return p
     chosen = next((c["route"] for c in p.considered if c["usable"]), "")

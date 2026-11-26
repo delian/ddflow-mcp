@@ -58,8 +58,8 @@ COMMANDS: tuple[Command, ...] = (
         help_group="Doing the work",
         description=(
             "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status|stop with "
-            "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (native|process|manual), mode "
-            "and the agent_action envelope. A run starts one approved-template worker detached from "
+            "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (run|native|process|manual), "
+            "mode and instruct (the spawn_run call, or for process the agent_action envelope). A run starts one approved-template worker detached from "
             "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "
             "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
         ),
