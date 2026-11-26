@@ -137,6 +137,10 @@ class FlowConfig:
         True,
         doc="Let `ddflow next` run `pr sync` first when items wait in REVIEW or a hotfix's back-merge request is open, so merged work completes and requested changes come back without anyone remembering to ask. Costs one forge call per open request; a forge that cannot be reached is reported, never treated as 'nothing changed'.",
     )
+    release_on_phase: bool = knob(
+        False,
+        doc="After a phase completes, attempt a local version tag through `version cut` with push disabled, and report {version, tag, sha, pushed:false}. Off (default) preserves completion results byte-for-byte. PR integration skips with a reason because a release request is an operator decision. Opt in with `ddflow config --set flow.release_on_phase true`; a failed cut is reported but never fails phase completion.",
+    )
     tag_prefix: str = knob(
         "v",
         doc="Prefix of version tags: `v` makes `v1.4.0`. Tags without it are not versions to ddflow.",

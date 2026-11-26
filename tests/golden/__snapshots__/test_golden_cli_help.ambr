@@ -3814,6 +3814,7 @@
     --to TO
     --text TEXT           the message text
     --reason {message,ready,merge_offer,yield}
+                          the wake kind; free text goes in --text
     --item ITEM
   
   '''

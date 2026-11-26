@@ -116,6 +116,20 @@ def is_triageable(found) -> bool:
     )
 
 
+def _review_evidence(it, gate: str) -> dict[str, Any]:
+    """Latest actual review evidence: a reset/hand record falls back to gate history; a clean
+    review stays authoritative, so it never resurrects an older round's findings."""
+    rec = it.gates.get(gate)
+    current = dict(LB.full(rec.evidence)) if rec and rec.evidence else {}
+    if "review_kind" in current or "chunk_findings" in current:
+        return current
+    for run in reversed(getattr(it, "gate_history", ())):
+        evidence = dict(LB.full(run.evidence or {})) if run.gate == gate else {}
+        if "review_kind" in evidence or "chunk_findings" in evidence:
+            return evidence
+    return current
+
+
 def triage_counts(it, gate: str) -> dict[str, int] | None:
     """How the findings of ``gate``'s recorded review stand: ``{"findings", "refuted",
     "confirmed", "untriaged"}``, or None when it reported none -- or is not a `ddflow
@@ -125,7 +139,7 @@ def triage_counts(it, gate: str) -> dict[str, int] | None:
     so a re-review carries a triage over only when the finding is unchanged.
     """
     rec = it.gates.get(gate)
-    found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
+    found = _review_evidence(it, gate).get("chunk_findings")
     if isinstance(found, B.Unavailable):
         # findings that cannot be read back count as one unsettled finding (the true number is unknown)
         return {"findings": 1, "refuted": 0, "confirmed": 0, "untriaged": 1, "unavailable": 1}
@@ -156,8 +170,7 @@ def _passed_over_carried(rec) -> bool:
 def untriaged_note(it, gate: str) -> str:
     """The findings of ``gate``'s recorded review that still lack a verdict, as a
     warning for a hand record that is about to follow it, or "" (bug B754cfb0c96)."""
-    rec = it.gates.get(gate)
-    found = (rec.evidence or {}).get("chunk_findings") if rec else None
+    found = _review_evidence(it, gate).get("chunk_findings")
     counts = triage_counts(it, gate)
     if not found or not counts or counts.get("settled_by_pass"):
         return ""
