@@ -402,6 +402,48 @@ def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
                    for i in fold(EventLog(repo).read_all(), strict=False).items.values())  # fmt: skip
 
 
+def test_b92_stop_returns_a_bounded_executable_continuation_for_paused_work(repo):
+    """B92d56a6af6: local execution may stop; queue continuation may not become prose-free."""
+    _claimed(repo)
+    code, body, err = _stop(repo, "--note", NOTE)
+
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"]
+    continuation = body["actions"][0].get("continuation", {})
+    assert continuation.get("verb") == "resume" and continuation["item"] == "T1"
+    assert continuation["owner"] == AGENT
+    assert continuation["deadline_at"] > 0 and continuation["attempt_budget"] > 0
+    assert continuation["next_call"]["cli"] == "ddflow claim T1"
+    assert continuation["agent_action"]["call"]["tool"] == "ddflow_claim"
+
+
+def test_b92_stop_surfaces_an_existing_approval_instead_of_resuming_past_it(repo):
+    """B92d56a6af6: stop must not turn a person-only wait into an automatic claim."""
+    _claimed(repo)
+    code, out, err = _as(
+        repo,
+        AGENT,
+        "approvals",
+        "request",
+        "gate.skip.failed_review",
+        "--item",
+        "T1",
+        "--target",
+        "critic",
+        "--reason",
+        "current-tree review",
+    )
+    assert code == 0, out + err
+
+    code, body, err = _stop(repo)
+
+    assert code == 0, (body, err)
+    continuation = body["actions"][0]["continuation"]
+    assert continuation["state"] == "waiting_operator" and continuation["owner"] == "operator"
+    assert continuation["approval"]["id"].startswith("Q")
+    assert continuation["approval"]["digest"] and continuation["approval"]["expires_at"]
+
+
 def test_stop_says_what_it_did(repo):
     _ready_to_land(repo, "DONE", name="a.py")
     _claimed(repo, "WIP", globs="b.py")

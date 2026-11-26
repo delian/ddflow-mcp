@@ -78,6 +78,36 @@ def test_text_is_token_capped():
     assert 0 < len(text) <= 80
 
 
+def test_b92_resume_action_triggers_the_hint_without_a_launch_template_start():
+    """B92d56a6af6: starts=[] used to hide the only continuation the queue offered."""
+    action = {
+        "verb": "resume",
+        "item": "paused-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 2,
+        "next_call": {"cli": "ddflow claim paused-item"},
+    }
+    text, _ = _decide({**_data(1), "actions": [action]})
+    assert "resume paused-item" in text and "ddflow claim paused-item" in text
+    assert "controller" in text and "2000" in text
+
+
+def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
+    action = {
+        "verb": "question",
+        "item": "paused-item",
+        "owner": "operator",
+        "state": "waiting_operator",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow approvals ask Qexact"},
+    }
+    text, _ = _decide({**_data(0), "actions": [action]})
+    assert "question paused-item" in text and "ddflow approvals ask Qexact" in text
+
+
 def test_steer_moves_ride_along_but_never_trigger():
     mv = ({"verb": "RESUME", "lane": "lane-x", "text": ""},)
     assert _decide(_data(0, (), mv))[0] == ""

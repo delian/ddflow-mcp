@@ -33,10 +33,13 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import git as G
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L
+from ...services import orchestrator as ORCH
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -157,7 +160,7 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         },
     )
     _give_back(log, cfg, it)
-    return {
+    result = {
         "id": it.id,
         "paused": True,
         "sha": saved.head,
@@ -171,6 +174,15 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "not_committed": saved.why,
         "woke": waiting,
     }
+    result["continuation"] = ORCH.continuation_row(
+        cfg,
+        fold(log.read_all(), strict=False),
+        it,
+        note=note,
+        owner=log.agent_id,
+        now=CLOCK.wall(),
+    )
+    return result
 
 
 def pause(
@@ -282,6 +294,7 @@ def _paused_row(
         "why": why,
         "committed": done["committed_count"],
         "not_committed": done["not_committed"],
+        "continuation": done["continuation"],
     }
 
 

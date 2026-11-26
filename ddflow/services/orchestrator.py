@@ -22,13 +22,17 @@ accepts the candidates the caller already has.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from typing import Any
 
 from ..adapters.clock import DEFAULT as _CLOCK
 from ..config import Config
+from ..core.clock import epoch as _epoch
 from ..core.graph import find_cycles
 from ..core.model import Item, State
 from ..core.schedule import PlanCtx, bug_items, interrupted, order_key, plan
+from .ask import engine as ASK
 
 #: The fill tiers, highest-value first (their proxies: recover, bug, unphased, ready).
 FILL_ORDER: tuple[str, ...] = ("recover", "bug", "unphased", "ready")
@@ -91,14 +95,182 @@ def fill_order(
 class Act:
     """One action the native coordinator should take next, in value order.
 
-    ``verb`` is ``recover`` (resume an INTERRUPTED item: salvage its work before
-    anything starts from scratch), ``complete`` (record an item that merged but was
-    never completed) or ``fill`` (claim the next ready item). ``item`` is the item id
-    and ``why`` says what the action is for, worded so a caller can print it as-is."""
+    ``verb`` is ``recover`` (salvage an INTERRUPTED item), ``complete`` (record an
+    item that merged but was never completed), ``resume`` (continue a clean paused
+    checkpoint), ``fill`` (claim ready work) or ``question`` (surface an exact pending
+    operator approval). ``item`` is the item id and ``why`` says what the action is for,
+    worded so a caller can print it as-is."""
 
     verb: str
     item: str
     why: str = ""
+    approval: dict[str, Any] | None = None
+
+
+def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
+    """Pending asks keyed to their item; expiry is deliberately not pending."""
+    by_item: dict[str, dict[str, Any]] = {}
+    for row in ASK.pending(state, now):
+        item = ""
+        try:
+            canon = json.loads(str(row.get("canon") or "{}"))
+        except (TypeError, ValueError):
+            canon = {}
+        if isinstance(canon, dict):
+            item = str(canon.get("item") or "")
+        if not item and row.get("subject") in state.items:
+            item = str(row["subject"])
+        if item:
+            by_item.setdefault(item, row)
+    return by_item
+
+
+def _question_row(cfg: Config, act: Act, controller: str, now: float) -> dict[str, Any]:
+    approval = act.approval or {}
+    expires_at = str(approval.get("expires_at") or "")
+    deadline = int(_epoch(expires_at, default=now + cfg.lease.ttl_s))
+    exact = {
+        "id": str(approval.get("id") or ""),
+        "digest": str(approval.get("digest") or ""),
+        "expires_at": expires_at,
+    }
+    text = str(approval.get("text") or act.why)
+    return {
+        "schema": "dispatch_action@1",
+        "id": f"question:{exact['id']}",
+        "kind": "operator_question",
+        "state": "waiting_operator",
+        "verb": "question",
+        "item": act.item,
+        "owner": "operator",
+        "blocker": {"kind": "operator_approval", "detail": act.why},
+        "deadline_at": deadline,
+        "attempt_budget": 0,
+        "approval": exact,
+        "question": f"{text} Waiting until {expires_at} for that exact decision.",
+        "next_call": {
+            "cli": f"ddflow approvals ask {exact['id']}",
+            "mcp": {
+                "tool": "ddflow_session",
+                "arguments": {"action": "asks", "all": True, "as_agent": controller},
+            },
+        },
+        "agent_action": {
+            "schema": "agent_action@1",
+            "trust": "agent_reported",
+            "kind": "operator_question",
+            "question": text,
+            "approval": exact,
+            "waiting_deadline": deadline,
+            "expect": (
+                "surface this exact question through the local harness's chat question tool; "
+                "continue independent actions and never consume the approval automatically"
+            ),
+        },
+    }
+
+
+def action_row(cfg: Config, act: Act, *, owner: str, now: float) -> dict[str, Any]:
+    """Turn one monitor action into its bounded, transport-neutral controller instruction.
+
+    The caller is the temporary owner: it must either make ``next_call`` itself or hand the
+    same instruction to its local agent before ``deadline_at``. The existing lease TTL bounds
+    that handoff and the dispatch knobs bound autonomous attempts; no daemon, model, harness
+    or filesystem is assumed. In particular, a remote caller can forward ``agent_action`` to
+    its local coding agent instead of receiving prose that nobody executes.
+    """
+    controller = owner or cfg.agent.id or "calling-controller"
+    if act.verb == "question":
+        return _question_row(cfg, act, controller, now)
+    attempts = (
+        cfg.dispatch.resume_per_lane_h
+        if act.verb in {"recover", "resume"}
+        else cfg.dispatch.actions_max
+    )
+    available = cfg.dispatch.actions_max > 0 and attempts > 0
+    calls = {
+        "recover": (
+            f"ddflow recover --item {act.item} --plan",
+            "ddflow_recover",
+            {"item": act.item, "plan": True},
+        ),
+        "complete": (
+            f"ddflow complete {act.item}",
+            "ddflow_complete",
+            {"id": act.item},
+        ),
+        "resume": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
+        "fill": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
+    }
+    cli, tool, arguments = calls[act.verb]
+    arguments["as_agent"] = controller
+    row: dict[str, Any] = {
+        "schema": "dispatch_action@1",
+        "id": f"{act.verb}:{act.item}",
+        "kind": {"recover": "recovery", "resume": "continuation"}.get(act.verb, "queue"),
+        "state": "actionable" if available else "operator_unavailable",
+        "verb": act.verb,
+        "item": act.item,
+        "owner": controller if available else "operator",
+        "blocker": {
+            "kind": "clean_pause" if act.verb == "resume" else "queue_action",
+            "detail": act.why or "ready",
+        },
+        "deadline_at": int(now + cfg.lease.ttl_s),
+        "attempt_budget": attempts if available else 0,
+        "next_call": {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}},
+    }
+    if act.verb == "resume":
+        row["agent_action"] = {
+            "schema": "agent_action@1",
+            "trust": "agent_reported",
+            "call": row["next_call"]["mcp"],
+            "prompt": {"name": "implement", "arguments": {"scope": act.item}},
+            "expect": (
+                "claim the preserved worktree, then run the ordinary implement gates; "
+                "a refusal stays visible and no gate or approval is bypassed"
+            ),
+            "record": {
+                "tool": "ddflow_gate",
+                "arguments": {"action": "status", "id": act.item, "as_agent": controller},
+            },
+        }
+    if not available:
+        row["question"] = (
+            f"Resume {act.item} manually before {row['deadline_at']}: the configured "
+            "controller action/attempt budget is zero; no automatic retry is running."
+        )
+    return row
+
+
+def continuation_row(
+    cfg: Config,
+    state: State,
+    item: Item,
+    *,
+    note: str,
+    owner: str,
+    now: float,
+) -> dict[str, Any]:
+    """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
+    approval = _pending_by_item(state, now).get(item.id)
+    if approval is not None:
+        act = Act("question", item.id, "an exact operator decision is already pending", approval)
+    else:
+        act = Act("complete" if item.merged_sha else "resume", item.id, note)
+    return action_row(cfg, act, owner=owner, now=now)
+
+
+def _paused_action(cfg: Config, item: Item, now: float) -> Act:
+    """Resume a recent pause; revalidate an old one instead of resetting its deadline."""
+    paused_at = _epoch(str(item.paused.get("at") or ""), default=now)
+    if paused_at + cfg.lease.ttl_s < now:
+        return Act(
+            "recover",
+            item.id,
+            "clean paused continuation deadline passed; revalidate the checkpoint before resume",
+        )
+    return Act("resume", item.id, "clean paused checkpoint; continue its gates")
 
 
 def monitor(
@@ -124,7 +296,9 @@ def monitor(
          before anything new starts from scratch;
       2. ``complete`` -- an item that merged but was never completed: `ddflow complete
          <id>` records it, releasing what its open state still holds;
-      3. ``fill``     -- a ready item in `fill_order` order, one claim each.
+      3. ``resume``   -- a clean paused item in the ready set: claim its preserved branch
+         and continue the recorded gates rather than treating its checkpoint as new work;
+      4. ``fill``     -- a ready item in `fill_order` order, one claim each.
 
     Refill — how many lanes exist, and when the loop's next wave runs — is advised
     here and performed by the control session (decision D-autodrive-answers; a
@@ -183,5 +357,14 @@ def monitor(
         in_cycle=in_cycle,
         cycles=cycles,
     ):
-        acts.append(Act("fill", it.id))
-    return acts
+        if it.paused and not it.paused.get("uncommitted") and not it.paused.get("not_committed"):
+            acts.append(_paused_action(cfg, it, now))
+        else:
+            acts.append(Act("fill", it.id))
+    pending = _pending_by_item(state, now)
+    return [
+        Act("question", a.item, "an exact operator decision is already pending", pending[a.item])
+        if a.item in pending
+        else a
+        for a in acts
+    ]

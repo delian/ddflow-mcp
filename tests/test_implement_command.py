@@ -66,6 +66,21 @@ def test_the_loop_carries_the_rules_an_unattended_run_depends_on(must_say):
     assert must_say in P.render(P.resolve_command("implement"), scope="")
 
 
+def test_b92_the_loop_consumes_bounded_monitor_actions_instead_of_abandoning_paused_work():
+    """B92d56a6af6: typed dispatch actions must reach the actual unattended calling path."""
+    text = P.render(P.resolve_command("implement"), scope="")
+    for needle in (
+        "ddflow_dispatch",
+        "agent_action",
+        "resume",
+        "question",
+        "operator_unavailable",
+        "deadline_at",
+        "attempt_budget",
+    ):
+        assert needle in text
+
+
 def test_the_reviewer_rules_live_once_in_the_driver_not_in_the_loop():
     """A copied rule drifts. The loop defers to the driver for everything per-item."""
     from ddflow.infra.paths import templates_dir

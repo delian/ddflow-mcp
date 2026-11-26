@@ -41,11 +41,23 @@ COMMANDS: tuple[Command, ...] = (
             "Compute which queue items to start right now from the free slots, the ready "
             "set, conflicts and pin waits: the ordered items (bug fixes first, then "
             "priority), each with the lane to run it, its globs and why; and the lanes to "
-            "RESUME, YIELD or NUDGE. Advise only, idempotent. tick=true also records one "
-            "audit note. Never starts or claims an agent."
+            "RESUME, YIELD or NUDGE. Its bounded actions recover, resume, complete or fill "
+            "work with an owner, deadline, attempt budget and exact CLI/MCP call. Advise only, "
+            "idempotent. tick=true also records one audit note. Never starts or claims an agent."
         ),
         call=_call,
-        payload=("mode", "free", "limit", "starts", "moves", "chains", "text"),
+        payload=(
+            "mode",
+            "free",
+            "limit",
+            "starts",
+            "moves",
+            "actions",
+            "actions_total",
+            "actions_omitted",
+            "chains",
+            "text",
+        ),
         render=_text,
         params=(
             Param(

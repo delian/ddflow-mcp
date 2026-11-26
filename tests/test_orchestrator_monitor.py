@@ -19,8 +19,18 @@ Refill is advised here and performed by the control session (D-autodrive-answers
 
 from __future__ import annotations
 
+import json
+import subprocess
+from pathlib import Path
+
+from conftest import run_cli
+
+from ddflow.api.dispatch import dispatch
+from ddflow.core.clock import epoch
 from ddflow.core.model import fold
-from ddflow.services.orchestrator import monitor
+from ddflow.core.schedule import plan
+from ddflow.services.ask import engine as ASK
+from ddflow.services.orchestrator import Act, action_row, monitor
 
 
 def _task(log, tid, *, parent, priority, tags=(), globs=None):
@@ -105,3 +115,185 @@ def test_recover_orders_same_tier_items_by_priority(log, cfg):
     st = fold(log.read_all())
     recovers = [a.item for a in monitor(cfg, st) if a.verb == "recover"]
     assert recovers == ["P10", "P90"]
+
+
+def test_b92_clean_paused_work_is_a_resume_not_a_raw_fill(log, cfg):
+    """B92d56a6af6: the pause's committed checkpoint must become continuation, not a new fill."""
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "PAUSED", parent="P1", priority=1)
+    log.append(
+        "item.paused",
+        "PAUSED",
+        {
+            "note": "committed checkpoint; next: finish the remaining gates",
+            "sha": "a1b2c3d4e5f67890abcdef12",
+            "branch": "ddflow/PAUSED",
+            "worktree": ".ddflow/worktrees/PAUSED",
+            "uncommitted": 0,
+        },
+    )
+    st = fold(log.read_all())
+
+    assert "PAUSED" in [i.id for i in plan(st, cfg).ready]  # the raw-ready repro precondition
+    (action,) = [a for a in monitor(cfg, st) if a.item == "PAUSED"]
+
+    assert action.verb == "resume"
+
+
+def _committed_paused_worktree(repo: Path) -> Path:
+    """Make the incident through public CLI calls, never by patching queue records."""
+    assert run_cli(repo, "init")[0] == 0
+    subprocess.run(["git", "-C", str(repo), "add", ".ddflow"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt ddflow"], check=True)
+    assert run_cli(repo, "phase", "add", "P1", "--title", "one")[0] == 0
+    assert (
+        run_cli(
+            repo, "task", "add", "PAUSED", "--title", "paused", "--phase", "P1", "--globs", "a.py"
+        )[0]
+        == 0
+    )
+    code, out, err = run_cli(repo, "--json", "claim", "PAUSED", agent="lane-a")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "a.py").write_text("checkpoint = True\n")
+    subprocess.run(["git", "-C", str(tree), "add", "a.py"], check=True)
+    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "checkpoint"], check=True)
+    code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "next: gates", agent="lane-a")
+    assert code == 0, out + err
+    assert (
+        subprocess.run(
+            ["git", "-C", str(tree), "status", "--porcelain"], capture_output=True, text=True
+        ).stdout
+        == ""
+    )
+    return tree
+
+
+def test_b92_dispatch_turns_real_clean_pause_into_executable_resume(repo):
+    """B92d56a6af6: dispatch@1 must expose the monitor's resume route to the local agent."""
+    _committed_paused_worktree(repo)
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert out.exit == 0, out.reason
+    assert out.data["starts"] == []  # no launch template: the old route silently offered nothing
+    rows = out.data.get("actions", [])
+    assert [(r.get("verb"), r.get("item")) for r in rows] == [("resume", "PAUSED")]
+    row = rows[0]
+    assert row["id"] == "resume:PAUSED" and row["kind"] == "continuation"
+    assert row["state"] == "actionable" and row["blocker"]["kind"] == "clean_pause"
+    assert row["owner"] == "controller"
+    assert row["deadline_at"] > 0 and row["attempt_budget"] > 0
+    assert row["agent_action"]["call"] == {
+        "tool": "ddflow_claim",
+        "arguments": {"id": "PAUSED", "as_agent": "controller"},
+    }
+    assert row["agent_action"]["prompt"] == {"name": "implement", "arguments": {"scope": "PAUSED"}}
+
+
+def test_b92_dispatch_phase_does_not_leak_unrelated_monitor_actions(repo):
+    """The new monitor rows must honour dispatch's pre-existing phase scope."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "phase", "add", "P2", "--title", "two")[0] == 0
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "other", "--phase", "P2")[0] == 0
+
+    out = dispatch(repo, agent="controller", phase="P1", briefs=False)
+
+    rows = out.data.get("actions", [])
+    assert [(r.get("verb"), r.get("item")) for r in rows] == [("resume", "PAUSED")]
+
+
+def _paused_with_approval(log, cfg, *, ttl_s: float) -> None:
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "PAUSED", parent="P1", priority=1)
+    _task(log, "INDEPENDENT", parent="P1", priority=2)
+    log.append(
+        "item.paused",
+        "PAUSED",
+        {"note": "next: review", "sha": "abc123", "branch": "ddflow/PAUSED", "uncommitted": 0},
+    )
+    ASK.request(
+        log,
+        cfg,
+        ask_id="Qpaused",
+        subject="PAUSED",
+        text="Approve exactly this paused-item review?",
+        digest="abc123digest",
+        command=ASK.Command(
+            verb="review.force",
+            tier="T2",
+            min_level=1,
+            canon=json.dumps({"item": "PAUSED", "target": "critic"}),
+        ),
+        ttl_s=ttl_s,
+        now=100.0,
+    )
+
+
+def test_b92_pending_approval_is_an_exact_question_not_a_claim(log, cfg):
+    """B92d56a6af6: an existing person decision must carry its own id/digest/expiry."""
+    _paused_with_approval(log, cfg, ttl_s=60.0)
+    st = fold(log.read_all())
+
+    acts = monitor(cfg, st, agent="controller", now=100.0)
+
+    by_item = {a.item: a for a in acts}
+    assert by_item["PAUSED"].verb == "question"
+    assert by_item["INDEPENDENT"].verb == "fill"  # unrelated work does not park globally
+    row = action_row(cfg, by_item["PAUSED"], owner="controller", now=100.0)
+    assert row["state"] == "waiting_operator" and row["owner"] == "operator"
+    assert row["approval"] == {
+        "id": "Qpaused",
+        "digest": "abc123digest",
+        "expires_at": st.asks["Qpaused"]["expires_at"],
+    }
+    assert row["agent_action"]["question"] == "Approve exactly this paused-item review?"
+    assert "Approve exactly this paused-item review?" in row["question"]
+
+
+def test_b92_expired_approval_does_not_create_an_endless_wait(log, cfg):
+    """B92d56a6af6: expiry returns to resume; the ordinary refusal route makes any new ask."""
+    _paused_with_approval(log, cfg, ttl_s=1.0)
+    st = fold(log.read_all())
+
+    (action,) = [a for a in monitor(cfg, st, agent="controller", now=200.0) if a.item == "PAUSED"]
+
+    assert action.verb == "resume"
+
+
+def test_b92_zero_resume_budget_is_an_explicit_operator_unavailable_question(cfg):
+    """B92d56a6af6: an offline/noninteractive policy must never look like a silent retry."""
+    cfg.dispatch.resume_per_lane_h = 0
+    row = action_row(cfg, Act("resume", "PAUSED"), owner="controller", now=100.0)
+
+    assert row["item"] == "PAUSED" and row["state"] == "operator_unavailable"
+    assert row["owner"] == "operator" and row["attempt_budget"] == 0
+    assert row["deadline_at"] == 100 + cfg.lease.ttl_s
+    assert "Resume PAUSED manually" in row["question"]
+
+
+def test_b92_live_peer_pause_is_never_reclaimed(log, cfg):
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "PAUSED", parent="P1", priority=1)
+    log.append("item.paused", "PAUSED", {"uncommitted": 0, "sha": "abc123"})
+    log.append("lease.acquired", "PAUSED", {"holder": "peer", "at": 100.0, "ttl_s": 1800})
+    st = fold(log.read_all())
+
+    assert [a for a in monitor(cfg, st, agent="controller", now=100.0) if a.item == "PAUSED"] == []
+
+
+def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
+    """B92d56a6af6: hours of ownerless pause must not reset the same 'resume' forever."""
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "PAUSED", parent="P1", priority=1)
+    log.append("item.paused", "PAUSED", {"uncommitted": 0, "sha": "abc123"})
+    st = fold(log.read_all())
+    deadline = epoch(st.items["PAUSED"].paused["at"]) + cfg.lease.ttl_s
+
+    (action,) = [a for a in monitor(cfg, st, now=deadline + 1) if a.item == "PAUSED"]
+
+    assert action.verb == "recover"
+    assert "revalidate" in action.why
+    row = action_row(cfg, action, owner="controller", now=deadline + 1)
+    assert row["attempt_budget"] == cfg.dispatch.resume_per_lane_h
+    assert row["next_call"]["cli"] == "ddflow recover --item PAUSED --plan"

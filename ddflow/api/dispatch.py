@@ -17,10 +17,12 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..core.graph import closure
 from ..core.schedule import caps
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import lanes as LN
+from ..services import orchestrator as ORCH
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
 from ..services.swarm import dispatch as D
@@ -35,6 +37,19 @@ from .lifecycle.pull import _world_and_items
 
 #: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
 MODES = ("plan", "tick")
+
+
+def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
+    """Item ids in the phase and, unless hidden, its upstream dependency closure."""
+    if not phase:
+        return None
+    scope = st.descendants(phase) | {phase}
+    if phase_only:
+        return scope
+    with_deps = set(scope)
+    for iid in scope:
+        with_deps.update(closure(iid, lambda n: st.items[n].needs if n in st.items else ()))
+    return with_deps
 
 
 def dispatch(
@@ -101,14 +116,23 @@ def dispatch(
         for s in starts
     ]
     lane_plan = lane_chains(st, cfg, p.ready)
+    monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live)
+    scope = _scope_ids(st, phase, phase_only)
+    if scope is not None:
+        monitored = [a for a in monitored if a.item in scope]
+    shown = monitored[: cfg.dispatch.actions_max] if cfg.dispatch.actions_max else monitored[:1]
+    actions = [ORCH.action_row(cfg, a, owner=me, now=now) for a in shown]
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,
         "limit": parallel.limit,
         "starts": rows,
         "moves": move_rows,
+        "actions": actions,
+        "actions_total": len(monitored),
+        "actions_omitted": max(0, len(monitored) - len(actions)),
         "chains": lane_plan,
-        "text": _render(rows, move_rows, lane_plan["chains"]),
+        "text": _render(rows, move_rows, lane_plan["chains"], actions),
     }
     if mode == "tick":
         log.append(
@@ -127,13 +151,22 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
     return brief.data.get("brief") or "" if not brief.exit else ""
 
 
-def _render(rows: list[dict], moves: list[dict], chain_rows: list[dict] | None = None) -> str:
-    """The human form: one line per start, in order, the lanes to steer, then each lane chain
-    of more than one item (`a > b > c`, with the chains it waits for)."""
+def _render(
+    rows: list[dict],
+    moves: list[dict],
+    chain_rows: list[dict] | None = None,
+    actions: list[dict] | None = None,
+) -> str:
+    """The human form: starts, bounded queue actions, steering, then the lane chains."""
     lines = [
         f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
         for i, r in enumerate(rows)
     ]
+    for a in actions or []:
+        lines.append(
+            f"{a['verb']} {a['item']} [owner {a['owner']}; deadline {a['deadline_at']}; "
+            f"budget {a['attempt_budget']}]: {a['next_call']['cli']}"
+        )
     if moves:
         lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
     for c in chain_rows or []:
