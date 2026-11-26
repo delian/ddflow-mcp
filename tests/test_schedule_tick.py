@@ -549,3 +549,28 @@ def test_a_skipped_first_occurrence_of_a_never_run_cadence_job_does_not_stop_it_
     rep = tick(proj, clk)
     assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
     assert len(runs) == 1 and runs[0]["key"] != first
+
+
+def test_a_skipped_milestone_of_a_never_run_counted_job_fires_at_the_next_milestone(proj, runs):
+    """The counted kinds key an occurrence by its milestone (`<job>#<n>`), not by an instant: a skipped
+    milestone is used up and the job fires at the next one, never stays stuck (Bb9960e3791, every_tasks)."""
+    log = EventLog(proj, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+
+    def complete(start: int, n: int) -> None:
+        for i in range(start, start + n):
+            log.append("task.added", f"T{i}", {"parent": "P1", "title": f"t{i}", "globs": []})
+            log.append("item.completed", f"T{i}", {})
+
+    out = A.schedule_define(proj, "audit", {"cadence": {"every_tasks": 2}, "action": NOTE})
+    assert out.exit == 0, out.reason
+    complete(0, 2)
+    clk = now_clock()
+    first = _skip_first(proj, "audit", clk)
+    assert first.startswith("audit#")
+    assert not tick(proj, clk).rows  # the skipped milestone stays settled
+    complete(2, 2)
+    clk.advance(60)
+    rep = tick(proj, clk)
+    assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
+    assert runs[0]["key"] != first
