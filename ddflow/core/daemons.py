@@ -194,10 +194,27 @@ class DaemonRecord:
 
     def __post_init__(self) -> None:
         """Reject malformed direct projections before callers can rely on them."""
-        if not str(self.kind).strip():
+        for name in _TEXT_FIELDS:
+            if not isinstance(getattr(self, name), str):
+                raise ValueError(f"{name} must be a string")
+        if not self.kind.strip():
             raise ValueError("kind is required")
         if not self.owner.strip():
             raise ValueError("owner is required")
+        if not isinstance(self.enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        for name in ("shards", "findings", "partial_errors"):
+            value = getattr(self, name)
+            if not isinstance(value, tuple) or not all(isinstance(item, str) for item in value):
+                raise ValueError(f"{name} must be a tuple of strings")
+        if (
+            isinstance(self.schema_version, bool)
+            or not isinstance(self.schema_version, int)
+            or self.schema_version != SCHEMA_VERSION
+        ):
+            raise ValueError(
+                f"schema_version must be {SCHEMA_VERSION}; got {self.schema_version!r}"
+            )
 
     @classmethod
     def from_fields(

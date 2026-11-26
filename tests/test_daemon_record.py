@@ -208,6 +208,25 @@ def test_typed_projection_refuses_wrong_raw_json_types(change, message):
         D.DaemonRecord.from_fields("bad", _fields(**change))
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("kind", None, "kind must be a string"),
+        ("kind", False, "kind must be a string"),
+        ("command", None, "command must be a string"),
+        ("enabled", "false", "enabled must be a boolean"),
+        ("shards", ["one"], "shards must be a tuple of strings"),
+        ("schema_version", "1", "schema_version must be 1"),
+    ],
+)
+def test_direct_projection_refuses_malformed_runtime_types(field, value, message):
+    fields = {"id": "bad", "kind": "watch", "command": "", "owner": "operator"}
+    fields[field] = value
+
+    with pytest.raises(ValueError, match=message):
+        D.DaemonRecord(**fields)
+
+
 def test_opaque_dotted_non_bearer_references_remain_valid(repo):
     fields = _fields(
         owner="node1.cluster.prod",
