@@ -54,26 +54,17 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     if len(asked) != 1:
         return O.failed("next", "ask exactly one of --related, --independent-of, --lanes", asked=asked)
     log, cfg, st = _load(repo, agent)
-    if unknown := _unknown_phase(st, phase):
-        return O.failed("next", unknown, phase=phase)
     tags = _clean_tags(tags)
-    if bad := _unknown_tag(st, tags):
-        return O.failed("next", bad, tags=list(tags))
     targets = [related] if related else [t.strip() for t in independent_of if t.strip()]
-    missing = [t for t in targets if t not in st.items or st.items[t].removed]
-    if missing:
-        return O.failed("next", f"no such item: {', '.join(missing)}", items=missing)
-    if lanes and (lanes < 1 or per_lane < 0):
-        return O.failed("next", "--lanes and --per-lane must be whole numbers of one or more")
+    if refused := _refusal(st, phase, tags, targets, lanes, per_lane):
+        return refused
     now = CLOCK.wall()
     me = cfg.agent.id or log.agent_id
     p = plan_for_offer(
         repo, log, cfg, st, kind=kind, phase=phase, agent=me, now=now,
         phase_only=phase_only, tags=tags,
     )  # fmt: skip
-    held = [i for i in p.capped if i in st.items]
-    pool = [i.id for i in p.ready] + [i for i in p.overlapped if i in st.items]
-    pool += held if ignore_cap else []
+    held, pool = _pool(p, st, ignore_cap)
     limit = 0 if full else cfg.output.max_rows
     live = st.active_leases(now, cfg.lease.grace_s)
     common = {
@@ -81,22 +72,55 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
         "filter": {"phase": phase, "tag": list(tags), "ignore_cap": ignore_cap},
     }
     if related:
-        status = dict.fromkeys(pool, "ready")
-        status.update(dict.fromkeys(held, "held"))
-        rest = [b for b in p.blocked if b.item not in status and b.item in st.items]
-        status.update({b.item: f"blocked:{b.reason}" for b in rest})
-        order = pool + [h for h in held if h not in pool] + [b.item for b in rest]
+        order, status = _related_pool(p, st, pool, held)
         data = LP.related(st, cfg, related, order, status, limit=limit)
         return _answer("related", data, common, ["rows"])
     if independent_of:
         data = LP.independent_of(st, cfg, targets, pool, live=live, agent=me, limit=limit)
         return _answer("independent_of", data, common, ["rows", "excluded"])
-    within = {i.id for i in with_tags(st.tasks(phase), tags)} if kind == "task" else None
     data = LP.plan_lanes(
         st, cfg, pool, lanes=lanes, per_lane=per_lane or cfg.lanes.chain_max_items,
-        live=live, agent=me, within=within, limit=limit,
+        live=live, agent=me, within=_within(st, kind, phase, tags), limit=limit,
     )  # fmt: skip
     return _answer("lanes", data, common, ["excluded", "deferred", "unplaced"])
+
+
+def _pool(p, st, ignore_cap: bool) -> tuple[list[str], list[str]]:
+    """``(held, pool)``: the cap-held ids, and the pool best first -- the offered ready items,
+    the ones held back only for overlapping an offered one, the cap-held with ``ignore_cap``."""
+    held = [i for i in p.capped if i in st.items]
+    pool = [i.id for i in p.ready] + [i for i in p.overlapped if i in st.items]
+    return held, pool + (held if ignore_cap else [])
+
+
+def _within(st, kind: str, phase: str, tags) -> set[str] | None:
+    """The items a lane plan may place behind the pool: the call's phase/tag slice of tasks."""
+    return {i.id for i in with_tags(st.tasks(phase), tags)} if kind == "task" else None
+
+
+def _refusal(st, phase: str, tags, targets: list[str], lanes: int, per_lane: int):
+    """The exit-1 answer for an unknown phase, tag or item, or a bad lane count; else None."""
+    if unknown := _unknown_phase(st, phase):
+        return O.failed("next", unknown, phase=phase)
+    if bad := _unknown_tag(st, tags):
+        return O.failed("next", bad, tags=list(tags))
+    missing = [t for t in targets if t not in st.items or st.items[t].removed]
+    if missing:
+        return O.failed("next", f"no such item: {', '.join(missing)}", items=missing)
+    if lanes and (lanes < 1 or per_lane < 0):
+        return O.failed("next", "--lanes and --per-lane must be whole numbers of one or more")
+    return None
+
+
+def _related_pool(p, st, pool: list[str], held: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Every candidate `--related` looks at, ready first, then cap-held, then blocked, with
+    each one's status (``ready``, ``held``, ``blocked:<reason>``)."""
+    status = dict.fromkeys(pool, "ready")
+    status.update(dict.fromkeys((h for h in held if h not in status), "held"))
+    rest = [b for b in p.blocked if b.item not in status and b.item in st.items]
+    status.update({b.item: f"blocked:{b.reason}" for b in rest})
+    order = pool + [h for h in held if h not in pool] + [b.item for b in rest]
+    return order, status
 
 
 def _answer(mode: str, data: dict[str, Any], common: dict[str, Any], lists: list[str]) -> O.Outcome:
