@@ -259,8 +259,10 @@ class _Scan:
             return False
         self.pos += len(chunk)
         text = self.carry + chunk.decode("utf-8", "replace")
-        head, _sep, self.carry = text.rpartition("\n")
-        return bool(pattern.search(head + "\n")) if head else False
+        if pattern.search(text):  # the unfinished last line too: a marker not yet newline-ended
+            return True
+        _head, _sep, self.carry = text.rpartition("\n")  # keep it for a marker split across reads
+        return False
 
 
 def _read(log: str) -> str:

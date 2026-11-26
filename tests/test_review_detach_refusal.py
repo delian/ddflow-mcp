@@ -57,7 +57,7 @@ def test_an_at_once_refusal_is_printed_with_the_reviews_own_exit_code(repo, tmp_
     _setup(repo, tmp_path)
     _spend_the_budget(repo)
     foreground = _launch(repo, detach=False)
-    assert foreground.returncode not in (0, None)
+    assert foreground.returncode == 3  # the review refuses a round past the budget
     p = _launch(repo)
     assert p.returncode == foreground.returncode, (p.stdout, p.stderr)
     assert "review rounds" in p.stderr and "max_rounds" in p.stderr, p.stderr
@@ -70,9 +70,8 @@ def test_under_json_an_at_once_refusal_is_the_json_body(repo, tmp_path):
     _spend_the_budget(repo)
     p = _launch(repo, "--json")
     body = json.loads(p.stdout)
-    assert body["exit"] == p.returncode != 0
-    assert body["refused"] is (body["exit"] == 3)
-    assert body["outcome"] == {3: "refused", 2: "unavailable"}.get(body["exit"], "failed")
+    assert body["exit"] == p.returncode == 3  # a spent round budget is a refusal (exit 3)
+    assert body["refused"] is True and body["outcome"] == "refused"
     assert body["state"] == "exited" and "max_rounds" in body["tail"] and body["log"]
 
 
@@ -144,4 +143,11 @@ def test_a_marker_far_into_a_large_log_is_still_found(tmp_path):
         tmp_path, noise * 30_000 + "→ lan box (deepseek) reviewing 9 chars from main..HEAD\n"
     )
     w = AJ.watch_detached(1, log, REVIEW_STARTED, clock=clock, alive=lambda pid: True)
+    assert w.state == "started"
+
+
+def test_a_marker_not_yet_newline_ended_is_found(tmp_path):
+    """A block-buffered flush can end inside the marker line: the probe still sees it."""
+    log = _log(tmp_path, "prep\n→ r (google) reviewing 10 chars from main..HEAD")
+    w = AJ.watch_detached(1, log, REVIEW_STARTED, clock=FakeClock(), alive=lambda pid: True)
     assert w.state == "started"
