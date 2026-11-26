@@ -29,6 +29,7 @@ from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
+from ..lifecycle.leaving import stop as _leave
 from .session import _check_msg, _record_compaction, _session_start
 
 
@@ -379,15 +380,14 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
                 f"ddflow hooks: another open session of {agent} ({other}) has not ended: nothing "
                 f"paused at the end of {sid}"
             )
-        from ..lifecycle.leaving import stop
-
         # The session id and reason come from the harness: the reason is reduced to its fixed
         # word and the note is redacted for the committed log, as `close_ended` does.
         note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
-        out = stop(repo, agent=agent, auto=True, note=note)
+        out = _leave(repo, agent=agent, auto=True, note=note)
         paused = list(out.data.get("paused") or [])
         left = list(out.data.get("left") or [])
-    except Exception as exc:  # a hook never fails the harness's exit
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        # a hook never fails the harness's exit
         return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
     parts = [
         f"paused {', '.join(paused)}" if paused else "",
