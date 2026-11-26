@@ -409,3 +409,34 @@ def test_the_help_pages_mcp_add_example_saves_its_zone(proj):
         zone = next((w.split("=", 1)[1] for w in args if w.startswith("tz=")), "")
         if zone:
             assert _job(proj, args[1]).tz == zone, args
+
+
+def test_the_mcp_tz_word_wins_over_a_definition_files_zone_like_the_cli(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    tmpl = proj / "tmpl.json"
+    tmpl.write_text(
+        json.dumps(
+            {
+                "triggers": [{"kind": "time", "cron": "0 9 * * mon"}],
+                "tz": "UTC",
+                "action": {"kind": "note", "text": "from a file"},
+            }
+        )
+    )
+    out = SXA.run_args(proj, ["add", "filed", f"@from_file={tmpl}", "tz=Europe/Sofia"], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "filed").tz == "Europe/Sofia"
+    code, _o, err = run_cli(
+        proj,
+        "schedule",
+        "add",
+        "filed-cli",
+        "--from-file",
+        str(tmpl),
+        "--tz",
+        "Europe/Sofia",
+        "--allow-duplicate",
+    )
+    assert code == 0, err
+    assert _job(proj, "filed-cli").tz == "Europe/Sofia"

@@ -174,11 +174,14 @@ _DEFINITION_OPTIONS = ("tz",)
 
 def _body(ns: dict[str, Any]) -> dict[str, Any]:
     """The definition add/edit write: the `field=value` pairs over a file's, plus the words that the
-    MCP parser read as options but that are fields of a job (`tz`); a pair given explicitly wins."""
+    MCP parser read as options but that are fields of a job (`tz`), which also win over the file's value
+    (as the CLI's `--tz` pair does); an explicit pair of the same field wins over the word."""
     base = load_file(ns["from_file"]) if ns.get("from_file") else None
-    spec = spec_of(ns.get("pairs", []), base)
-    for name in _DEFINITION_OPTIONS:
-        if name not in spec and ns.get(name) not in (None, ""):
+    pairs = ns.get("pairs", [])
+    spec = spec_of(pairs, base)
+    given = {str(k).strip().replace("-", "_") for k, _v in pairs}
+    for name in _DEFINITION_OPTIONS:  # over a file's value, as the CLI's --tz pair is
+        if name not in given and ns.get(name) not in (None, ""):
             spec[name] = ns[name]
     return spec
 
