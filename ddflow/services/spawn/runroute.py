@@ -59,7 +59,7 @@ def unrendered(argv: tuple[str, ...] | list[str], brief_file: str) -> str:
     return ""
 
 
-def run_route(spec: Any, run: dict[str, Any]) -> dict[str, Any]:
+def run_route(spec: Any, run: dict[str, Any], default_profile: str = "") -> dict[str, Any]:
     """The supervised `spawn --run` route for ``spec`` (a `plan.Spec`), usable or why not. A run's
     model, route, budget, effort and permissions are its template's: an option the plan names is
     honoured only by a template that matches it (model, route), else the run is not offered and
@@ -75,7 +75,9 @@ def run_route(spec: Any, run: dict[str, Any]) -> dict[str, Any]:
         why = (
             "a run's budget is its template's; --budget-usd asks for a cap the run call cannot set"
         )
-    elif asked := [k for k in ("effort", "permissions") if getattr(spec, k)]:
+    elif asked := [k for k in ("effort", "permissions") if getattr(spec, k)] + (
+        ["permissions (spawn.default_profile)"] if default_profile and not spec.permissions else []
+    ):
         why = f"a run's template fixes {' and '.join(asked)}; --{' --'.join(asked)} ask otherwise"
     elif spec.task:
         why = (

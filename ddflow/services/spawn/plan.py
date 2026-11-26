@@ -354,7 +354,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
     f = inp.facts
     out = []
     if run is not None and "process" in inp.spawn.route_order:
-        out.append(RR.run_route(spec, run))
+        out.append(RR.run_route(spec, run, inp.spawn.default_profile))
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
@@ -523,19 +523,20 @@ def _cwd(spec: Spec, inp: Inputs) -> str:
     """Where the worker runs: the item's worktree (the existing one, or the one the claim
     creates), the main checkout only without an item, with worktree=none, or when unknown."""
     it = inp.item
-    if it is None or spec.worktree == "none" or not it.tree:
-        return inp.repo
-    path = it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
-    if inp.remote and path.startswith(inp.repo.rstrip("/") + "/"):
+    path = inp.repo
+    if it is not None and spec.worktree != "none" and it.tree:
+        path = it.worktree or (it.planned if spec.worktree == "new" else "") or inp.repo
+    root = inp.repo.rstrip("/")
+    if inp.remote and (path == root or path.startswith(root + "/")):
         # a remote server's path means nothing where the caller works: relative to its checkout
-        return path[len(inp.repo.rstrip("/")) + 1 :]
+        return path[len(root) + 1 :] or "."
     return path
 
 
-def _withhold_run_call(spec: Spec, p: Plan) -> None:
+def _withhold_run_call(spec: Spec, inp: Inputs, p: Plan) -> None:
     """No run call for a spec the run cannot honour (budget, effort, permissions, worktree, model),
     whatever the route order: running it would drop what the spec asks for."""
-    row = RR.run_route(spec, p.run)
+    row = RR.run_route(spec, p.run, inp.spawn.default_profile)
     if p.run["call"] and not row["usable"]:
         p.run["call"], p.run["not_for_this_plan"] = None, row["why"]
 
@@ -546,7 +547,7 @@ def _run_first(spec: Spec, inp: Inputs) -> bool:
     if "process" not in inp.spawn.route_order:
         return False
     run = RR.run_info(spec, inp.remote, inp.run)
-    return bool(RR.run_route(spec, run)["usable"])
+    return bool(RR.run_route(spec, run, inp.spawn.default_profile)["usable"])
 
 
 def plan(spec: Spec, inp: Inputs) -> Plan:
@@ -560,7 +561,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
-    _withhold_run_call(spec, p)
+    _withhold_run_call(spec, inp, p)
     if p.refused:
         return p
     chosen = next((c["route"] for c in p.considered if c["usable"]), "")

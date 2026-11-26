@@ -426,3 +426,15 @@ def test_a_task_note_keeps_the_process_route_and_the_cwd_follows_the_claim():
     assert plan.route == "process" and plan.run["call"] is None
     assert "task" in plan.run["not_for_this_plan"]
     assert "claim's result" in plan.agent_action["cwd_from"]
+
+
+def test_the_default_profile_keeps_the_process_route():
+    cfg = SpawnConfig(default_profile="auto")
+    plan = P.plan(_spec("kilo"), _inputs("kilo", spawn=cfg, run=_run(), item=P.ItemInfo("X1", "")))
+    assert plan.route != "run" and "default_profile" in plan.run["not_for_this_plan"]
+
+
+def test_a_remote_checkout_cwd_is_relative_too():
+    item = P.ItemInfo("X1", "", tree=False)
+    plan = P.plan(_spec("kilo"), _inputs("kilo", item=item, remote=True))
+    assert plan.agent_action["cwd"] == "."
