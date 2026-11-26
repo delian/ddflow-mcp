@@ -186,6 +186,7 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         owner=log.agent_id,
         now=now,
         remaining=remaining.get(it.id),
+        repo=str(repo),
     )
     return result
 

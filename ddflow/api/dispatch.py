@@ -59,6 +59,7 @@ def _bounded_action_rows(
     owner: str,
     now: float,
     remaining: dict[str, int] | None = None,
+    repo: Path | None = None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
     rows = [
@@ -68,6 +69,7 @@ def _bounded_action_rows(
             owner=owner,
             now=now,
             remaining=(remaining or {}).get(a.item),
+            repo=str(repo) if repo is not None else None,
         )
         for i, a in enumerate(monitored)
     ]
@@ -159,7 +161,7 @@ def dispatch(
         scope = _scope_ids(st, phase, phase_only)
     monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live, scope=scope)
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
-    actions = _bounded_action_rows(cfg, monitored, me, now, remaining)
+    actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo)
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,

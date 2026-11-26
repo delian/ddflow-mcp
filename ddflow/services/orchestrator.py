@@ -23,6 +23,7 @@ accepts the candidates the caller already has.
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,7 +126,14 @@ def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
     return by_item
 
 
-def _question_row(cfg: Config, act: Act, now: float) -> dict[str, Any]:
+def _cli_in_repo(cli: str, repo: str | None) -> str:
+    """Preserve the target checkout in a local-agent CLI handoff, shell-safely."""
+    if not repo or " --repo " in cli or cli.endswith(" --repo"):
+        return cli
+    return f"{cli} --repo {shlex.quote(repo)}"
+
+
+def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) -> dict[str, Any]:
     approval = act.approval or {}
     expires_at = str(approval.get("expires_at") or "")
     deadline = int(_epoch(expires_at, default=now + cfg.lease.ttl_s))
@@ -149,7 +157,7 @@ def _question_row(cfg: Config, act: Act, now: float) -> dict[str, Any]:
         "approval": exact,
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
-            "cli": f"ddflow approvals ask {exact['id']}",
+            "cli": _cli_in_repo(f"ddflow approvals ask {exact['id']}", repo),
         },
         "agent_action": {
             "schema": "agent_action@1",
@@ -198,6 +206,7 @@ def action_row(
     owner: str,
     now: float,
     remaining: int | None = None,
+    repo: str | None = None,
 ) -> dict[str, Any]:
     """Turn one monitor action into its bounded, transport-neutral controller instruction.
 
@@ -209,7 +218,7 @@ def action_row(
     """
     controller = owner or cfg.agent.id or "calling-controller"
     if act.verb == "question":
-        return _question_row(cfg, act, now)
+        return _question_row(cfg, act, now, repo)
     attempts = (
         cfg.dispatch.resume_per_lane_h
         if act.verb in {"recover", "resume"}
@@ -219,11 +228,7 @@ def action_row(
         attempts = min(attempts, max(0, remaining))
     available = cfg.dispatch.actions_max > 0 and attempts > 0
     calls = {
-        "recover": (
-            f"ddflow recover --item {act.item} --apply",
-            "ddflow_recover",
-            {"item": act.item, "plan": False},
-        ),
+        "recover": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
         "complete": (
             f"ddflow complete {act.item}",
             "ddflow_complete",
@@ -233,6 +238,7 @@ def action_row(
         "fill": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]
+    cli = _cli_in_repo(cli, repo)
     arguments["as_agent"] = controller
     row: dict[str, Any] = {
         "schema": "dispatch_action@1",
@@ -250,7 +256,7 @@ def action_row(
         "attempt_budget": attempts if available else 0,
         "next_call": {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}},
     }
-    if act.verb == "resume" and available:
+    if act.verb in {"recover", "resume"} and available:
         row["agent_action"] = {
             "schema": "agent_action@1",
             "trust": "agent_reported",
@@ -283,13 +289,14 @@ def continuation_row(
     owner: str,
     now: float,
     remaining: int | None = None,
+    repo: str | None = None,
 ) -> dict[str, Any]:
     """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
     approval = _pending_by_item(state, now).get(item.id)
     act = _queue_action(item, note=note)
     if approval is not None and act.verb != "complete":
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
-    return action_row(cfg, act, owner=owner, now=now, remaining=remaining)
+    return action_row(cfg, act, owner=owner, now=now, remaining=remaining, repo=repo)
 
 
 def _paused_action(item: Item) -> Act:

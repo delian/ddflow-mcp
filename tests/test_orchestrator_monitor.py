@@ -78,19 +78,19 @@ def test_monitor_recover_names_the_reason(log, cfg):
     assert "no live lease" in first.why
 
 
-def test_b92_autonomous_recover_applies_only_the_safe_recovery_engine(log, cfg):
-    """A controller action must advance state, not repeat the same plan-only dry run."""
+def test_b92_autonomous_recover_claims_and_revalidates_the_preserved_work(log, cfg):
+    """A controller action must reach acquisition, not repeat plan/apply without progress."""
     st = _state(log)
     (act,) = [a for a in monitor(cfg, st) if a.item == "STALL"]
 
     row = action_row(cfg, act, owner="controller", now=100.0)
 
-    assert row["next_call"]["cli"] == "ddflow recover --item STALL --apply"
-    assert row["next_call"]["mcp"]["arguments"] == {
-        "item": "STALL",
-        "plan": False,
-        "as_agent": "controller",
+    assert row["next_call"]["cli"] == "ddflow claim STALL"
+    assert row["next_call"]["mcp"] == {
+        "tool": "ddflow_claim",
+        "arguments": {"id": "STALL", "as_agent": "controller"},
     }
+    assert row["agent_action"]["call"]["tool"] == "ddflow_claim"
 
 
 def test_monitor_complete_keeps_the_merged_sha(log, cfg):
@@ -404,6 +404,10 @@ def test_b92_pending_approval_is_an_exact_question_not_a_claim(log, cfg):
     # Embedded cross-agent route: the controller differs from the requesting lane.
     assert "mcp" not in row["next_call"]
     assert row["agent_action"]["approval"]["id"] == "Qpaused"
+    targeted = action_row(
+        cfg, by_item["PAUSED"], owner="controller", now=100.0, repo="/tmp/target with space"
+    )
+    assert targeted["next_call"]["cli"].endswith(" --repo '/tmp/target with space'")
 
 
 def test_b92_merged_item_completes_despite_a_stale_pending_approval(log, cfg):
@@ -516,7 +520,8 @@ def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
     row = dispatch(repo, agent="controller", item="NOSTALE", now=future, briefs=False).data[
         "actions"
     ][0]
-    assert row["verb"] == "resume" and row["next_call"]["cli"] == "ddflow claim NOSTALE"
+    assert row["verb"] == "resume"
+    assert row["next_call"]["cli"] == f"ddflow claim NOSTALE --repo {repo}"
     code, out, err = run_cli(repo, "claim", "NOSTALE", agent="next-lane")
     assert code == 0, out + err
 
@@ -529,7 +534,8 @@ def test_b92_stale_worktree_pause_executes_its_claim_and_spends_budget(repo):
     row = dispatch(repo, agent="controller", item="PAUSED", now=future, briefs=False).data[
         "actions"
     ][0]
-    assert row["verb"] == "resume" and row["next_call"]["cli"] == "ddflow claim PAUSED"
+    assert row["verb"] == "resume"
+    assert row["next_call"]["cli"] == f"ddflow claim PAUSED --repo {repo}"
     code, out, err = run_cli(repo, "claim", "PAUSED", agent="next-lane")
     assert code == 0, out + err
     code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "revalidated", agent="next-lane")
