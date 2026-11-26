@@ -425,6 +425,28 @@ def _run_call(template: str, item: str) -> dict[str, Any]:
     }
 
 
+def _native_why(spec: Spec, inp: Inputs) -> str:
+    """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
+    f = inp.facts
+    if not inp.caller_agent:
+        return "a native call is made by an agent; the caller is a person"
+    if not (f and f.native):
+        return f"{spec.worker} has no native subagent call on record"
+    if inp.master != spec.worker:
+        return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
+    asked = [
+        k
+        for k, v in (
+            ("effort", spec.effort),
+            ("budget", spec.budget_usd),
+            ("permissions", spec.permissions or inp.spawn.default_profile),
+            ("route", inp.route),
+        )
+        if v not in ("", None)
+    ]
+    return f"a native call cannot set {', '.join(asked)} per call" if asked else ""
+
+
 def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Each route in the configured order, usable or why not. The supervised `run` route comes
     first wherever `process` is allowed: it is a process route ddflow supervises."""
@@ -434,26 +456,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
         out.append(_run_route(spec, inp, run))
     for r in inp.spawn.route_order:
         if r == "native":
-            why = ""
-            if not inp.caller_agent:
-                why = "a native call is made by an agent; the caller is a person"
-            elif not (f and f.native):
-                why = f"{spec.worker} has no native subagent call on record"
-            elif inp.master != spec.worker:
-                why = (
-                    f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
-                )
-            elif asked := [
-                k
-                for k, v in (
-                    ("effort", spec.effort),
-                    ("budget", spec.budget_usd),
-                    ("permissions", spec.permissions or inp.spawn.default_profile),
-                    ("route", inp.route),
-                )
-                if v not in ("", None)
-            ]:
-                why = f"a native call cannot set {', '.join(asked)} per call"
+            why = _native_why(spec, inp)
             out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"

@@ -21,14 +21,10 @@ def refusals(plan: dict[str, Any]) -> str:
     )
 
 
-def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
-    """The plan for a person or an agent reading text: route, what to run, caps, what is unknown."""
-    head = f"spawn plan: {plan['worker']} worker"
-    if plan["master"]:
-        head += f" for a {plan['master']} caller"
-    lines = [head + (f", route {plan['route']}, mode {plan['mode']}" if plan["route"] else "")]
-    if plan["refused"]:
-        lines.append(refusals(plan))
+def _instruct_lines(plan: dict[str, Any], brief_chars: int) -> list[str]:
+    """What the caller does: the argv (and files to write), the run call, the native call or the
+    brief."""
+    lines: list[str] = []
     ins, act = plan["instruct"], plan["agent_action"]
     if act:
         lines += [
@@ -56,8 +52,22 @@ def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
         lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
     elif ins.get("manual_brief"):
         lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
+    return lines
+
+
+def text(plan: dict[str, Any], brief_chars: int = 4000) -> str:
+    """The plan for a person or an agent reading text: route, what to run, caps, what is unknown."""
+    head = f"spawn plan: {plan['worker']} worker"
+    if plan["master"]:
+        head += f" for a {plan['master']} caller"
+    lines = [head + (f", route {plan['route']}, mode {plan['mode']}" if plan["route"] else "")]
+    if plan["refused"]:
+        lines.append(refusals(plan))
+    ins = plan["instruct"]
+    lines += _instruct_lines(plan, brief_chars)
     if plan["claim"]:
-        lines.append(f"worker claims first: {' '.join(plan['claim']['argv'])}")
+        cl = plan["claim"]
+        lines.append(f"claim first ({cl['by']}): {' '.join(cl['argv'])}")
     if plan["record"]:
         c = plan["record"]["call"]
         lines.append(
