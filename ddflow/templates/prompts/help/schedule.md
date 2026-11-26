@@ -32,6 +32,9 @@ MCP: `ddflow_task action=schedule args=[VERB, words..., field=value..., @option=
 `["disable","nightly","@reason=release week"]`, `["preview","cron","0 9 * * mon"]`,
 `["watch","check","pypi","@dry_run=true"]`.
 
+The MCP prompt `schedule` (`ddflow prompts get schedule`) walks an agent from plain words to a
+previewed `schedule add`.
+
 Ask your agent, in plain words:
 
 - "What is scheduled, and what is due now?"  (it runs `ddflow schedule list` and `schedule due`)
