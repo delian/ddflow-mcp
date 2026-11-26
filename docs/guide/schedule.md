@@ -18,6 +18,7 @@ one line carrying an owner, the command to run next and a dedupe key:
 | `orphan` | note | a claim is open for a job that is no longer defined, or is disabled | `ddflow schedule show <job>` |
 | `clock` | problem | the wall clock reads behind the newest recorded fire by more than `[scheduler].clock_skew_s`: the tick fires nothing | `ddflow schedule tick --dry-run` |
 | `paused` | problem | the job failed (or was interrupted) `[scheduler].pause_after_failures` times in a row; its occurrences are skipped, with the last reason | `ddflow schedule show <job>`; editing the job resumes it |
+| `paused-until` | note | a person or agent paused the job with `schedule pause --until`; its occurrences until the instant are skipped and it resumes by itself | `ddflow schedule enable <job>` ends it now |
 | `overdue` | note | a due occurrence is later than the job's grace and nothing has run it | `ddflow schedule tick` |
 | `breaker` | note | an event trigger's circuit breaker is open | `ddflow schedule trigger show <id>` |
 | `os-timer` | note | one-shot jobs wait for the next ddflow call and no OS timer is installed: reported `unavailable`, never `ok` (CTL-os-timers does not exist yet) | `ddflow schedule tick` from cron or a systemd timer |
@@ -48,5 +49,18 @@ row (`--json`), and both verbs append nothing:
 
 The list rows carry the same fields without the history (a `history_count` instead); `show` carries the
 history. A paused job says why and that editing it resumes it; `ddflow doctor` carries the same findings.
+## Pause until an instant
+
+    ddflow schedule pause ID --until 3d [--reason WHY]                 a duration from now
+    ddflow schedule pause ID --until 2026-12-01T09:00Z [--reason WHY]  an instant (the time grammar's `at`)
+
+The job stays ENABLED: the tick records each occurrence before the instant `skipped(paused until X)` and, once
+the instant has passed, writes ONE `schedule.updated` that ends the pause (`resumed`), after which the job
+fires from its next occurrence. `list` shows `PAUSED until ...`, `show` says when it resumes, `ddflow doctor`
+notes `paused-until`, and the pause echoes the next fire times from the end of the pause on. An agent may
+pause a job or extend a person's pause, never end or shorten it; a person's `schedule enable ID` ends it
+now. Editing the job keeps the pause; defining it again starts it unpaused. `pause` without `--until` is
+still `disable` with a reason. MCP: `["pause","nightly","@until=3d","@reason=release week"]`.
+
 `ddflow schedule run ID` (a manual run, under its own key `ID@manual-<instant>`, so the next scheduled
 occurrence stays due) goes through the public `schedule_tick.fire_now`.
