@@ -136,6 +136,7 @@ def _run_info(
         approved=tuple(approved),
         unapproved=tuple(unapproved),
         broken=tuple(broken),
+        wait_max_s=cfg.lanes.run_wall_s + cfg.lanes.stop_grace_s if cfg.lanes.run_wall_s else 0,
     )
 
 

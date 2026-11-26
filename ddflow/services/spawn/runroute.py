@@ -18,7 +18,9 @@ from .facts import BINARY, BRIEF, PROMPT_FILE
 #: The argv placeholders the plan renders itself; any other one only a supervised lane renders.
 DIR = "{dir}"
 RENDERED = frozenset({BINARY, BRIEF, PROMPT_FILE, DIR})
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+#: Any brace token at all: one the plan does not know (`{prompt-file}`, `{promptFile}`) fails
+#: closed, as an unrenderable placeholder, never as a literal word handed to the harness.
+_BRACE = re.compile(r"\{[^{}\s]*\}")
 
 
 @dataclass(frozen=True)
@@ -31,18 +33,19 @@ class RunInfo:
     approved: tuple[str, ...] = ()  #: templates for this worker a person approved, sound
     unapproved: tuple[tuple[str, str], ...] = ()  #: (template, why) not approved at its digest
     broken: tuple[tuple[str, str], ...] = ()  #: (template, problem) a run would refuse
+    wait_max_s: int = 0  #: lanes.run_wall_s + lanes.stop_grace_s; 0 = no wall bound is set
 
 
 def unrendered(argv: tuple[str, ...] | list[str], brief_file: str) -> str:
     """Why the process argv cannot be rendered here ("" = it can): a placeholder only a
     supervised lane fills (`{mcp_config}`, `{session}`, ...), or a `{prompt_file}` with no file."""
-    if glued := [a for a in argv if _PLACEHOLDER.search(a) and not _PLACEHOLDER.fullmatch(a)]:
+    if glued := [a for a in argv if _BRACE.search(a) and not _BRACE.fullmatch(a)]:
         return (
             f"the argv word {glued[0]!r} carries a placeholder inside it; a placeholder must be a "
             "whole argv element (the descriptor's [headless] argv): fix the descriptor, or "
             "ddflow spawn --run --template <T> --item <I>"
         )
-    words = {w for a in argv for w in _PLACEHOLDER.findall(a)}
+    words = {w for a in argv for w in _BRACE.findall(a)}
     if other := sorted(words - RENDERED):
         return (
             f"the argv needs {', '.join(other)}, which only a supervised lane renders: "
@@ -83,6 +86,7 @@ def run_info(worker: str, item: str, remote: bool, r: RunInfo, depth: int = 0) -
         "unapproved": [{"template": n, "why": w} for n, w in r.unapproved],
         "broken": [{"template": n, "why": w} for n, w in r.broken],
         "call": None,
+        "wait_max_s": r.wait_max_s,
     }
     if r.kill_file_present:
         out["reason"] = (
@@ -133,6 +137,23 @@ def _run_call(template: str, item: str, depth: int = 0) -> dict[str, Any]:
     }
 
 
+#: Reads of `spawn status` a caller makes when no wall bound is configured (one a minute).
+UNBOUNDED_READS = 60
+
+
+def _deadline(wait_max_s: int) -> str:
+    """The caller's stop condition: the configured wall bound, else a fixed number of reads."""
+    if wait_max_s > 0:
+        return (
+            f"for at most {wait_max_s}s (lanes.run_wall_s + lanes.stop_grace_s: the supervisor "
+            "has ended the lane by then); ddflow spawn stop <lane> ends it sooner"
+        )
+    return (
+        f"for at most {UNBOUNDED_READS} reads: lanes.run_wall_s is 0, so no wall bound holds; "
+        "then ddflow spawn stop <lane>, or set lanes.run_wall_s"
+    )
+
+
 def run_body(p: Any) -> None:
     """The supervised run: the exact call; the lane claims, the supervisor records the end."""
     call = p.run["call"]
@@ -143,8 +164,7 @@ def run_body(p: Any) -> None:
             "make this call (CLI argv or the MCP arguments): it claims the item for the lane, starts "
             "the worker supervised (private home, MCP door, worktree, budget stop) and returns the "
             "lane id at once; then read ddflow spawn status <lane> at most once a minute "
-            "until its state is no longer live (the supervisor ends it by lanes.run_idle_s and "
-            "lanes.run_wall_s at the latest; ddflow spawn stop <lane> ends it sooner)"
+            f"until its state is no longer live, {_deadline(p.run.get('wait_max_s', 0))}"
         ),
     }
     p.notes.append(

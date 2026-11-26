@@ -132,7 +132,11 @@ def test_the_claim_explains_itself_for_worktree_none():
 def test_the_run_call_bounds_how_the_caller_waits():
     plan = P.plan(_spec("kilo"), _inputs("kilo", run=_run(), item=P.ItemInfo("X1", "")))
     how = plan.instruct["how"]
-    assert "once a minute" in how and "lanes.run_wall_s" in how
+    assert "once a minute" in how and "at most 60 reads" in how and "lanes.run_wall_s" in how
+    walled = P.plan(
+        _spec("kilo"), _inputs("kilo", run=_run(wait_max_s=630), item=P.ItemInfo("X1", ""))
+    )
+    assert "at most 630s" in walled.instruct["how"]
 
 
 def test_the_instruct_argv_runs_in_the_item_worktree_the_printed_claim_creates():
@@ -298,3 +302,14 @@ def test_a_model_free_run_lists_no_harness_default_model():
     )
     assert plan.route == "run"
     assert not any("spawn.require_model" in u["why"] for u in plan.unverified)
+
+
+def test_a_brace_token_outside_the_known_spelling_fails_closed():
+    """review #8: `{prompt-file}` or `{promptFile}` must not reach the harness as a literal."""
+    from dataclasses import replace
+
+    for word in ("{prompt-file}", "--query-file={promptFile}"):
+        f = replace(F.load("hermes"), argv=("{binary}", "chat", "--query-file", word))
+        plan = P.plan(_spec("hermes"), _inputs("hermes", facts=f, brief_file="/b.md"))
+        proc = next(c for c in plan.considered if c["route"] == "process")
+        assert proc["usable"] is False, word
