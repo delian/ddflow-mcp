@@ -402,6 +402,34 @@ def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
                    for i in fold(EventLog(repo).read_all(), strict=False).items.values())  # fmt: skip
 
 
+def test_b92_standalone_pause_exposes_continuation_over_json_and_mcp(repo):
+    """Roborev: the declared projections must not drop the API's only resume route."""
+    _claimed(repo)
+    code, out, err = run_cli(repo, "--json", "pause", "T1", "--note", NOTE, agent=AGENT)
+    assert code == 0, out + err
+    cli = json.loads(out)
+    assert cli["continuation"]["verb"] == "resume"
+    assert cli["continuation"]["next_call"]["cli"] == "ddflow claim T1"
+
+    code, out, err = run_cli(repo, "claim", "T1", agent=AGENT)
+    assert code == 0, out + err
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_pause",
+                "arguments": {"id": "T1", "note": NOTE, "as_agent": AGENT},
+            },
+        }
+    )["result"]
+    assert not reply.get("isError"), reply
+    body = json.loads(reply["content"][0]["text"])
+    assert body["continuation"]["verb"] == "resume"
+    assert body["continuation"]["agent_action"]["call"]["tool"] == "ddflow_claim"
+
+
 def test_b92_stop_returns_a_bounded_executable_continuation_for_paused_work(repo):
     """B92d56a6af6: local execution may stop; queue continuation may not become prose-free."""
     _claimed(repo)
