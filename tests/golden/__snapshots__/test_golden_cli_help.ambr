@@ -3712,12 +3712,48 @@
   
   '''
 # ---
-# name: test_help[ddflow schedule]
+# name: test_help[ddflow schedule watch check]
   '''
-  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger} ...
+  usage: ddflow schedule watch check [-h] [--dry-run] [id]
   
   positional arguments:
-    {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger}
+    id          the watch (default: every enabled one)
+  
+  options:
+    -h, --help  show this help message and exit
+    --dry-run   say what it would read, write nothing
+  
+  '''
+# ---
+# name: test_help[ddflow schedule watch list]
+  '''
+  usage: ddflow schedule watch list [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule watch]
+  '''
+  usage: ddflow schedule watch [-h] {list,check} ...
+  
+  positional arguments:
+    {list,check}
+      list        every watch: source, last value, failures in a row, next read
+      check       read one watch (or every enabled one) now, whatever its throttle
+  
+  options:
+    -h, --help    show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule]
+  '''
+  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger,watch} ...
+  
+  positional arguments:
+    {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger,watch}
       list                every job, merged from the log, files and [cadence]
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
@@ -3740,6 +3776,8 @@
       binding             bindings (moment -> action), the same verbs as jobs: arrives with SJ-
                           moments
       trigger             event triggers: list, show, evaluate
+      watch               upstream-change watches (.ddflow/watches/): list, check (`ddflow watch`
+                          waits)
   
   options:
     -h, --help            show this help message and exit
@@ -5094,6 +5132,9 @@
     'ddflow schedule trigger evaluate',
     'ddflow schedule trigger list',
     'ddflow schedule trigger show',
+    'ddflow schedule watch',
+    'ddflow schedule watch check',
+    'ddflow schedule watch list',
     'ddflow search',
     'ddflow session',
     'ddflow session adopt-orphans',
