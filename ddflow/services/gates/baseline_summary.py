@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+#: The tag a baseline-red bug is filed with (`api.gate_baseline`); readers match it.
+TAG = "baseline-red"
 _HEAD = " is red: "
 _TAIL = " fail on it as well as in "
 

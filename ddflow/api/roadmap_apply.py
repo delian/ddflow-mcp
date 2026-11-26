@@ -86,7 +86,7 @@ def _gather(cfg, st, repo: Path | None = None):
     report.findings += obsolete.findings
     report.notes += obsolete.notes
     if obsolete.findings:
-        report.counts["obsolete_baseline_red"] = len(obsolete.findings)
+        report.counts[RO.OBS.KIND] = len(obsolete.findings)
     checked = check_findings(cfg, st, snap, [f.as_dict() for f in report.findings])
     return snap, scope, report, checked
 

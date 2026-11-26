@@ -45,7 +45,7 @@ from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import obsolete as OBS
 from ..services.roadmap_review import proposals as PR
 
-TAG = "baseline-red"
+TAG = OBS.TAG
 #: How many deferred bug ids a note names before it only counts the rest.
 SHOWN = 20
 #: pytest's short-test-summary statuses (`-rA`); a line is ``<STATUS> <node id>[ - reason]``.
@@ -137,30 +137,40 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
         rows = rows[:cap]
     if not rows:
         return OBS.Report(notes=notes)
-    report = _judged(repo, cfg, rows, make_runner or runner, siblings=everyone)
+    report = _judged(repo, cfg, rows, make_runner or runner, siblings=open_bugs_by_task(st))
     report.notes[:0] = notes
     return report
 
 
+def open_bugs_by_task(st) -> list[dict[str, str]]:
+    """Every open bug that names a fix task, whatever its tags or summary: each one holds that
+    task back from an obsolete proposal until it too is shown obsolete."""
+    return [
+        {"id": b.id, "target": b.fix_task}
+        for b in sorted(st.bugs.values(), key=lambda b: b.id)
+        if b.fix_task and not (b.fixed_at or b.invalid_at)
+    ]
+
+
 def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner, siblings=None) -> OBS.Report:
     """The detector over ``rows``, with one proposal per fix task -- and none for a fix task
-    another of its bugs still needs: that bug still fails, could not be judged, or was not
-    rechecked this pass (``siblings``: every candidate, before the cap)."""
+    another of its open bugs still needs (``siblings``: every open bug naming a fix task):
+    that bug still fails or could not be judged, or was not rechecked this pass."""
     wanted = {r["id"]: list(r["regression_tests"]) for r in rows}
     with make_runner(repo, cfg, wanted) as recheck:
         report = OBS.baseline_red(rows, recheck)
     proposed = {OBS.bug_of(f) for f in report.findings}
-    held: dict[str, list[str]] = {}
+    ran = set(wanted)
+    held: dict[str, dict[str, list[str]]] = {}
     for r in siblings if siblings is not None else rows:
         if r["id"] not in proposed:
-            held.setdefault(r["target"], []).append(r["id"])
+            why = "did not pass on the base" if r["id"] in ran else "not rechecked this pass"
+            held.setdefault(r["target"], {}).setdefault(why, []).append(r["id"])
     kept = []
     for f in report.findings:
         if f.ids[0] in held:
-            report.notes.append(
-                f"{f.ids[0]}: not proposed: its other bug(s) {', '.join(held[f.ids[0]])} "
-                "did not pass on the base this pass"
-            )
+            reasons = "; ".join(f"{', '.join(ids)} {why}" for why, ids in held[f.ids[0]].items())
+            report.notes.append(f"{f.ids[0]}: not proposed: its other bug(s) {reasons}")
             continue
         kept.append(f)
     report.findings = _merge_shared(kept)

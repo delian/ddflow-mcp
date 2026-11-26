@@ -13,10 +13,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..gates import baseline_summary as BSUM
 from . import classes as C
 
 #: The finding kind this detector files (always a proposal, `classes.classify`).
 KIND = "obsolete_baseline_red"
+#: The tag the baseline-red filer puts on the bugs this detector reads (one definition).
+TAG = BSUM.TAG
 
 
 @dataclass(frozen=True)
@@ -133,7 +136,7 @@ def baseline_red(
         if missing:
             report.notes.append(f"{bug_id}: cannot judge; missing {', '.join(missing)}")
             continue
-        if bug.get("state") != "open" or "baseline-red" not in _strings(bug.get("tags")):
+        if bug.get("state") != "open" or TAG not in _strings(bug.get("tags")):
             continue
         if bug.get("regression_tests") is None and bug.get("regression_test") is None:
             report.notes.append(f"{bug_id}: cannot judge; no recorded regression fields")

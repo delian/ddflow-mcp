@@ -204,7 +204,7 @@ def _file(
         item=item,
         agent=agent,
         severity="high",
-        tags="baseline-red",
+        tags=BSUM.TAG,
         globs=_fix_globs(repo, ids),
         summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
     )

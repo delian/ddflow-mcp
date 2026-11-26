@@ -541,3 +541,46 @@ def test_a_rejected_obsolete_proposal_is_not_rechecked_every_pass(repo):
     RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
 
     assert asked == []
+
+
+def test_an_untagged_open_bug_on_the_same_fix_task_holds_it_back(repo):
+    """Every open bug on the fix task counts, whatever its tags or summary."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import obsolete as OBS
+
+    rows = [
+        {
+            "id": "B-green",
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [GREEN_ID],
+            "target": "fix-shared",
+        }
+    ]
+    siblings = [
+        {"id": "B-green", "target": "fix-shared"},
+        {"id": "B-plain", "target": "fix-shared"},
+    ]
+
+    def fake_runner(_repo, _cfg, _wanted, **_kw):
+        import contextlib
+
+        return contextlib.nullcontext(lambda _b, _t: OBS.Recheck("passed", commit="sha"))
+
+    report = RO._judged(repo, Config.load(repo), rows, fake_runner, siblings=siblings)
+
+    assert report.findings == []
+    (note,) = [n for n in report.notes if "B-plain" in n]
+    assert "not rechecked" in note and "did not pass" not in note
+
+
+def test_the_pass_holds_a_fix_task_for_every_open_bug_that_names_it(repo):
+    from ddflow.api import roadmap_obsolete as RO
+
+    _project(repo)
+    fix = _file_red_bug(repo, [GREEN_ID], "B-green")
+    st = _state(repo)
+    others = RO.open_bugs_by_task(st)
+
+    assert [b["id"] for b in others if b["target"] == fix] == ["B-green"]

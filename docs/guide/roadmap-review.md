@@ -66,7 +66,8 @@ so `apply` refuses it: "do it by hand, then reject it").
 A passing run that skipped, deselected or errored the test, a file that collects no test, a test the
 base no longer has, a command that does not run pytest, a missing unit_tests gate or a run with no
 verdict is reported in the run's notes, never read as a pass. A fix task is not proposed while another
-of its bugs still fails or was not rechecked. A bug whose proposal is still open is not rechecked again; at most `[roadmap].max_proposals` bugs are rechecked per run and the rest are named in
+of its open bugs (any bug naming it, tagged or not) still fails or was not rechecked. A bug whose
+proposal is open, accepted or rejected is not rechecked again (expire the proposal to re-arm it); at most `[roadmap].max_proposals` bugs are rechecked per run and the rest are named in
 the notes.
 
 ## Proposals and the approval route
