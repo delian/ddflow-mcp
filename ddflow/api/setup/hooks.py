@@ -386,12 +386,19 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
         out = _leave(repo, agent=agent, auto=True, note=note)
         paused = list(out.data.get("paused") or [])
         left = list(out.data.get("left") or [])
+        # a WIP commit a hook or the tree refused stays in the tree: say so, by item
+        unsaved = [
+            f"{r.get('item')} kept its work uncommitted in its tree ({r.get('not_committed')})"
+            for r in out.data.get("actions") or []
+            if isinstance(r, dict) and r.get("not_committed")
+        ]
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         # a hook never fails the harness's exit
         return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
     parts = [
         f"paused {', '.join(paused)}" if paused else "",
         f"left {', '.join(left)}" if left else "",
+        *unsaved,
     ]
     text = "; ".join(x for x in parts if x)
     return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""

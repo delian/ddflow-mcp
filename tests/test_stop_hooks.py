@@ -167,6 +167,18 @@ def test_the_harness_reason_reaches_the_log_only_as_its_fixed_word(held):
     assert "4242" not in note and "(other)" in note, note
 
 
+def test_a_refused_wip_commit_is_named_on_stderr(held):
+    """A commit hook refuses the WIP: the item is still paused, its files stay in the tree and
+    the hook's note says so, by item (never a silent "paused")."""
+    hook = held / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho refused by the test hook >&2\nexit 1\n")
+    hook.chmod(0o755)
+    code, _o, err = _hook(held, "session_end", "claude", "s-1")
+    assert code == 0, err
+    assert [e["subject"] for e in _paused(held)] == [ITEM]
+    assert f"{ITEM} kept its work uncommitted" in err, err
+
+
 def test_the_knob_turns_it_off(held):
     _set(held, "session.stop_at_end", "off")
     code, _o, err = _hook(held, "session_end", "claude", "s-1")
