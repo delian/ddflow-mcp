@@ -27,15 +27,13 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.spawn import SpawnConfig
+from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
+from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
 ENVELOPE = "agent_action@1"
 WORKTREES = ("new", "adopt", "none")
-#: The argv placeholders the plan renders itself; any other one only a supervised lane renders.
-DIR = "{dir}"
-RENDERED = frozenset({BINARY, BRIEF, PROMPT_FILE, DIR})
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -61,18 +59,6 @@ class ItemInfo:
     id: str
     worktree: str = ""  #: the worktree the item's lease already names (absolute), "" = none yet
     planned: str = ""  #: the worktree `ddflow claim` would create for it (absolute), "" = unknown
-
-
-@dataclass(frozen=True)
-class RunInfo:
-    """What decides whether `ddflow spawn --run` can start this worker (read by the api)."""
-
-    enabled: bool = False  #: spawn.enabled
-    kill_file: str = ""  #: spawn.kill_file as configured
-    kill_file_present: bool = False
-    approved: tuple[str, ...] = ()  #: templates for this worker a person approved, sound
-    unapproved: tuple[tuple[str, str], ...] = ()  #: (template, why) not approved at its digest
-    broken: tuple[tuple[str, str], ...] = ()  #: (template, problem) a run would refuse
 
 
 @dataclass(frozen=True)
@@ -338,100 +324,6 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     return argv
 
 
-def _unrendered(inp: Inputs) -> str:
-    """Why the process argv cannot be rendered here ("" = it can): a placeholder only a
-    supervised lane fills (`{mcp_config}`, `{session}`, ...), or a `{prompt_file}` with no file."""
-    f = inp.facts
-    argv = f.argv if f else ()
-    if glued := [a for a in argv if _PLACEHOLDER.search(a) and not _PLACEHOLDER.fullmatch(a)]:
-        return (
-            f"the argv word {glued[0]!r} carries a placeholder inside it; a placeholder must be a "
-            "whole argv element (the descriptor's [headless] argv): fix the descriptor, or "
-            "ddflow spawn --run --template <T> --item <I>"
-        )
-    words = {w for a in argv for w in _PLACEHOLDER.findall(a)}
-    if other := sorted(words - RENDERED):
-        return (
-            f"the argv needs {', '.join(other)}, which only a supervised lane renders: "
-            "ddflow spawn --run --template <T> --item <I> (spawn.enabled and a template a person "
-            "approved)"
-        )
-    if PROMPT_FILE in words and not inp.brief_file:
-        return f"the argv reads the brief from {PROMPT_FILE} and no brief file could be named"
-    return ""
-
-
-def _run_route(spec: Spec, inp: Inputs, run: dict[str, Any]) -> dict[str, Any]:
-    """The supervised `spawn --run` route, usable or why not."""
-    why = ""
-    if not run["available"]:
-        why = run["reason"]
-    elif not spec.item:
-        why = "spawn --run needs --item: a lane works one claimed item"
-    elif spec.worktree != "new":
-        why = f"spawn --run claims a worktree of its own; worktree={spec.worktree} asks otherwise"
-    return {"route": "run", "usable": not why, "why": why or "supervised lane, approved template"}
-
-
-def _run_info(spec: Spec, inp: Inputs) -> dict[str, Any]:
-    """The `run` field: whether `ddflow spawn --run` can start this worker, and why not."""
-    r = inp.run
-    out: dict[str, Any] = {
-        "available": False,
-        "reason": "",
-        "templates": list(r.approved),
-        "unapproved": [{"template": n, "why": w} for n, w in r.unapproved],
-        "broken": [{"template": n, "why": w} for n, w in r.broken],
-        "call": None,
-    }
-    if r.kill_file_present:
-        out["reason"] = (
-            f"the kill file {r.kill_file} exists: spawning is switched off (rm {r.kill_file})"
-        )
-    elif not r.enabled:
-        out["reason"] = (
-            "spawn.enabled is false: ddflow starts no worker by itself (a person turns it on: "
-            "ddflow config spawn.enabled true --local)"
-        )
-    elif not r.approved:
-        why = [
-            f"template {n}: {w} (a person runs: ddflow lanes approve {n})" for n, w in r.unapproved
-        ]
-        why += [f"template {n}: {w} (ddflow lanes)" for n, w in r.broken]
-        out["reason"] = "; ".join(why) or (
-            f"no lane template for {spec.worker} (swarm.launch_templates_file): a person writes "
-            "one, then runs ddflow lanes approve <name>"
-        )
-    else:
-        out["available"] = True
-        out["reason"] = (
-            f"ddflow spawn --run can start {spec.worker} from approved template(s) "
-            f"{', '.join(r.approved)}" + ("" if spec.item else "; it needs --item")
-        )
-        if inp.remote:
-            out["reason"] += (
-                "; ddflow runs remotely (spawn.where): the lane runs on the ddflow host in its own "
-                "worktree there, not on the caller's machine"
-            )
-        if spec.item:
-            out["call"] = _run_call(r.approved[0], spec.item)
-    return out
-
-
-def _run_call(template: str, item: str) -> dict[str, Any]:
-    return {
-        "argv": ["ddflow", "spawn", "--run", "--template", template, "--item", item],
-        "mcp": {
-            "tool": "ddflow_spawn",
-            "arguments": {"run": True, "template": template, "item": item},
-        },
-        "family": {
-            "tool": "ddflow_admin",
-            "arguments": {"action": "spawn", "run": True, "template": template, "item": item},
-        },
-    }
-
-
 def _native_why(spec: Spec, inp: Inputs) -> str:
     """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
     f = inp.facts
@@ -460,14 +352,14 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
     f = inp.facts
     out = []
     if run is not None and "process" in inp.spawn.route_order:
-        out.append(_run_route(spec, inp, run))
+        out.append(RR.run_route(spec.item, spec.worktree, run))
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
             out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"
-            why = why or _unrendered(inp)
+            why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
             out.append({"route": r, "usable": not why, "why": why or "headless argv known"})
         elif r == "manual":
             out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
@@ -621,7 +513,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     profile = _checks(spec, inp, p, model)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
-    p.run = _run_info(spec, inp)
+    p.run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
     if p.refused:
         return p
@@ -644,31 +536,11 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     p.claim = _claim(spec, p.identity["agent"], chosen)
     _model_note(spec, inp, p, model)
     if chosen == "run":
-        _run_body(spec, p)
+        RR.run_body(p)
         return p
     p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
     return p
-
-
-def _run_body(spec: Spec, p: Plan) -> None:
-    """The supervised run: the exact call; the lane claims, the supervisor records the end."""
-    call = p.run["call"]
-    p.instruct = {
-        "kind": "spawn_run",
-        "spawn_run": {**call, "template": call["argv"][4], "templates": p.run["templates"]},
-        "how": (
-            "make this call (CLI argv or the MCP arguments): it claims the item for the lane, starts "
-            "the worker supervised (private home, MCP door, worktree, budget stop) and returns the "
-            "lane id at once; then read ddflow spawn status <lane> at most once a minute "
-            "until its state is no longer live (the supervisor ends it by lanes.run_idle_s and "
-            "lanes.run_wall_s at the latest; ddflow spawn stop <lane> ends it sooner)"
-        ),
-    }
-    p.notes.append(
-        f"the template {call['argv'][4]} fixes the worker's model, route and budget; "
-        "--model, --effort and --permissions of this plan do not apply to a run"
-    )
 
 
 def _model_note(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
