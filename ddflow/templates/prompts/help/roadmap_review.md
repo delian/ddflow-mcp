@@ -38,7 +38,7 @@ becomes claimable and weekly while it changes.
 ## Knobs
 
 `[roadmap]`: `mode`, `review_every_days`, `full_review_every_days`, `phase_review_every_days`,
-`phase_review_on_start`, `phase_review_max_due`, `mechanical_classes`, `max_mechanical`, `max_proposals`,
+`phase_review_on_start`, `phase_review_max_due`, `mechanical_classes`, `max_mechanical`, `max_proposals`, `max_bugs_per_run`,
 `check_max_bytes`, `domain_by`, `domain_tasks`, `body_max_chars`, `max_findings`, `reviews_dir`,
 `reviewer_launch`, `max_reviewers`, `reviewer_timeout_s`. `ddflow config --explain` documents each.
 Over MCP: `ddflow_view action=roadmap op=<lint|check|run|plan|apply|rollback|list|prepare|full|collect|stop>`.
