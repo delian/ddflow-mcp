@@ -122,6 +122,49 @@ def test_b92_nudge_knob_documents_zero_slot_continuations():
     assert "question" in doc
 
 
+def test_b92_zero_global_budget_never_falls_back_to_raw_starts():
+    action = {
+        "verb": "fill",
+        "item": "fix-A",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow claim fix-A --agent controller"},
+        "question": "Fill fix-A manually; no automatic retry is running.",
+    }
+
+    text, _ = _decide({**_data(2, ("fix-A",)), "actions": [action]})
+
+    assert "start:" not in text
+    assert "question fix-A" in text
+
+
+def test_b92_bounded_fill_actions_trim_raw_start_fallback():
+    actions = [
+        {
+            "verb": "fill",
+            "item": item,
+            "owner": "controller",
+            "state": "actionable",
+            "next_call": {"cli": f"ddflow claim {item}"},
+        }
+        for item in ("a", "b")
+    ]
+
+    text, _ = _decide({**_data(3, ("a", "b", "c")), "actions": actions})
+
+    assert "start: a, b" in text and "c" not in text
+
+
+def test_b92_resume_budget_help_describes_per_item_acquisitions():
+    doc = DispatchConfig.__dataclass_fields__["resume_per_lane_h"].metadata["ddflow.knob"].doc
+
+    assert "per-item acquisitions" in doc
+    assert "item.paused" in doc and "lease.expired" in doc
+    assert "lane.resume" not in doc
+
+
 def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
     action = {
         "verb": "question",

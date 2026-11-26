@@ -24,11 +24,12 @@ import shlex
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from conftest import append_config, run_cli
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
-from ddflow.api.dispatch import _bounded_action_rows, dispatch
+from ddflow.api.dispatch import _bounded_action_rows, _foreign_recovery_blocks, dispatch
 from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.model import fold
@@ -182,6 +183,37 @@ def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkey
     assert by_item["OTHER"]["state"] == "actionable"
 
 
+def test_b92_foreign_safety_does_not_downgrade_controller_owned_recovery(cfg, monkeypatch):
+    """RD#11: only the monitored foreign recover actions need an adoption safety block."""
+    records = [
+        SimpleNamespace(
+            item=item,
+            kind="expired_lease",
+            holder=holder,
+            salvageable=True,
+            dirty_files=1,
+        )
+        for item, holder in (("STALL", "foreign-lane"), ("OWN", "controller"))
+    ]
+
+    def measured(*_args, **kwargs):
+        assert kwargs["view"] is True
+        return records
+
+    monkeypatch.setattr(LEASES, "scan", measured)
+    monitored = [
+        Act("recover", "STALL", holder="foreign-lane"),
+        Act("recover", "OWN", holder="controller"),
+    ]
+
+    blocks = _foreign_recovery_blocks(
+        object(), cfg, Path("unused"), object(), monitored, "controller", 100.0
+    )
+
+    assert set(blocks) == {"STALL"}
+    assert "uncommitted" in blocks["STALL"]
+
+
 def test_monitor_complete_keeps_the_merged_sha(log, cfg):
     st = _state(log)
     (rec,) = [a for a in monitor(cfg, st) if a.item == "MERGE"]
@@ -307,6 +339,25 @@ def _committed_paused_worktree(repo: Path) -> Path:
     return tree
 
 
+def _unclean_paused_worktree(repo: Path) -> Path:
+    """Pause through the public CLI with a real pre-commit refusal preserving dirty work."""
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "PAUSED", "--title", "paused", "--globs", "a.py")[0] == 0
+    code, out, err = run_cli(repo, "--json", "claim", "PAUSED", agent="lane-a")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "a.py").write_text("unsaved = True\n")
+    hooks = repo / "refusing-hooks"
+    hooks.mkdir()
+    (hooks / "pre-commit").write_text("#!/bin/sh\nexit 1\n")
+    (hooks / "pre-commit").chmod(0o755)
+    subprocess.run(["git", "-C", str(tree), "config", "core.hooksPath", str(hooks)], check=True)
+    code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "repair the commit", agent="lane-a")
+    assert code == 0, out + err
+    assert (tree / "a.py").is_file()
+    return tree
+
+
 def test_b92_dispatch_turns_real_clean_pause_into_executable_resume(repo):
     """B92d56a6af6: dispatch@1 must expose the monitor's resume route to the local agent."""
     _committed_paused_worktree(repo)
@@ -383,6 +434,26 @@ def test_b92_resume_budget_decrements_from_real_pause_resume_attempts(repo):
     assert row["attempt_budget"] == 0 and row["state"] == "operator_unavailable"
     assert "ddflow claim PAUSED" in row["question"]
     assert "agent_action" not in row
+
+
+def test_b92_unclean_pause_reclaims_consume_the_same_durable_budget(repo):
+    """Roborev 5340: an unclean checkpoint is recovery, never an unlimited generic fill."""
+    _unclean_paused_worktree(repo)
+    cap = Config.load(repo).dispatch.resume_per_lane_h
+    for expected in range(cap, 0, -1):
+        row = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
+        assert row["verb"] == "recover"
+        assert row["attempt_budget"] == expected and row["state"] == "actionable"
+        agent = f"worker-{expected}"
+        code, out, err = run_cli(repo, "claim", "PAUSED", agent=agent)
+        assert code == 0, out + err
+        code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "still refused", agent=agent)
+        assert code == 0, out + err
+
+    row = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
+    assert row["verb"] == "recover"
+    assert row["attempt_budget"] == 0 and row["state"] == "operator_unavailable"
+    assert "agent_action" not in row and "ddflow claim PAUSED" in row["question"]
 
 
 def _request_paused_approval(repo: Path, item: str = "PAUSED") -> None:
@@ -645,7 +716,7 @@ def test_b92_stale_worktree_pause_executes_its_claim_and_spends_budget(repo):
 
 
 def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
-    """RD#3: pause/stop must use exactly the monitor's unclean-checkpoint guard."""
+    """RD#3: an unclean pause is budgeted recovery, never a clean resume or raw fill."""
     log.append("task.added", "PAUSED", {"title": "paused"})
     log.append("item.paused", "PAUSED", {"uncommitted": 1, "not_committed": "git refused"})
     st = fold(log.read_all())
@@ -653,7 +724,7 @@ def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
 
     assert (
         continuation_row(cfg, st, item, note="stop", owner="controller", now=100.0)["verb"]
-        == "fill"
+        == "recover"
     )
 
 
@@ -682,7 +753,7 @@ def test_b92_missing_cleanliness_keys_do_not_hide_a_nonzero_unclean_count(log, c
     dirty = fold(log.read_all())
 
     assert monitor(cfg, missing)[0].verb == "resume"
-    assert monitor(cfg, dirty)[0].verb == "fill"
+    assert monitor(cfg, dirty)[0].verb == "recover"
 
 
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):

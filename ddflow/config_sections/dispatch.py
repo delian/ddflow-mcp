@@ -45,6 +45,6 @@ class DispatchConfig:
     )
     resume_per_lane_h: int = knob(
         2,
-        doc="Most times one lane is resumed unattended per hour (default 2): `[recovery] session_start = auto` counts the lane's `lane.resume` started events inside `[recovery] window_s` (one hour by default) and skips the lane, with the reason recorded, past this many. 0 resumes none unattended.",
+        doc="Most times one item may be reclaimed unattended per hour (default 2): per-item acquisitions following `item.paused`, `lease.expired`, or a measured wall-clock TTL lapse inside `[recovery] window_s` count against this budget, and the item becomes unavailable to autonomous recovery once they are exhausted. Guidance-only dispatch scope and person questions remain separate. 0 resumes none unattended.",
         check=_whole,
     )

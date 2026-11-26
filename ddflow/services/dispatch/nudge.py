@@ -105,9 +105,17 @@ def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     continuation = _continuation(data.get("actions") or [], free)
     if continuation:
         return continuation
-    ready = [str(r.get("item")) for r in data.get("starts") or [] if r.get("item")]
+    actions = data.get("actions") or []
+    fills = [a for a in actions if a.get("verb") == "fill"]
+    # Once dispatch supplies bounded fills, raw starts must not bypass their autonomous
+    # budget. Legacy launch plans without fill rows retain their independent fallback.
+    ready = (
+        [str(a.get("item")) for a in fills if a.get("state") == "actionable" and a.get("item")]
+        if fills
+        else [str(r.get("item")) for r in data.get("starts") or [] if r.get("item")]
+    )
     if free <= 0 or not ready:
-        return _manual_question(data.get("actions") or [])
+        return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
     return _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
 

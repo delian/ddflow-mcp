@@ -85,6 +85,14 @@ def test_b92_the_loop_consumes_bounded_monitor_actions_instead_of_abandoning_pau
     assert "guidance-only scope omits `item`" in scoped
 
 
+def test_b92_phase_prompt_consumes_dispatch_child_actions_without_a_second_id_filter():
+    """Roborev 5340: dispatch(item=P1) already scopes actions to P1's descendants."""
+    text = P.render(P.resolve_command("implement"), scope="P1")
+
+    assert "already scoped to the requested task or phase and its descendants" in text
+    assert "ignoring every action outside that resolved id" not in text
+
+
 def test_the_reviewer_rules_live_once_in_the_driver_not_in_the_loop():
     """A copied rule drifts. The loop defers to the driver for everything per-item."""
     from ddflow.infra.paths import templates_dir

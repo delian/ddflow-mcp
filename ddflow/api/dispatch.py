@@ -94,11 +94,14 @@ def _bounded_action_rows(
 
 def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
     """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
-    if not any(a.verb == "recover" and a.holder and a.holder != controller for a in monitored):
+    foreign = {
+        a.item for a in monitored if a.verb == "recover" and a.holder and a.holder != controller
+    }
+    if not foreign:
         return {}
     blocks = {}
     for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
-        if rec.kind != "expired_lease":
+        if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
             continue
         if rec.salvageable is None:
             blocks[rec.item] = (

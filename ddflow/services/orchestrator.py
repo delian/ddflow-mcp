@@ -348,6 +348,14 @@ def _queue_action(item: Item, *, note: str = "") -> Act:
         return Act("complete", item.id, f"merged ({item.merged_sha[:12]}) but not completed")
     if item.paused and not item.paused.get("uncommitted") and not item.paused.get("not_committed"):
         return _paused_action(item)
+    if item.paused:
+        return Act(
+            "recover",
+            item.id,
+            note
+            or f"checkpoint left {item.paused.get('uncommitted', 0)} file(s) uncommitted: "
+            "inspect and salvage before resuming",
+        )
     return Act("fill", item.id, note)
 
 

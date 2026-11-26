@@ -92,7 +92,8 @@ keep `propose` (report-only).
 ### A clean pause is a continuation, not a terminal state
 
 `ddflow dispatch` includes the shared orchestrator monitor's bounded actions. A clean paused
-item is `resume`, not an anonymous new fill. Each action has a stable `id`, explicit `kind`,
+item is `resume`, not an anonymous new fill; an unclean paused checkpoint is budgeted `recover`
+so repeated re-claims spend the same per-item attempts. Each action has a stable `id`, explicit `kind`,
 `state`, non-null `blocker`, `owner`, `deadline_at`, `attempt_budget` and exact CLI/MCP
 `next_call`. Its `agent_action` gives a remote or filesystem-less MCP caller a native claim plus
 the scoped `implement` prompt for its local coding agent; it is an instruction to run normal
