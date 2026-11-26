@@ -70,7 +70,9 @@ def test_under_json_an_at_once_refusal_is_the_json_body(repo, tmp_path):
     _spend_the_budget(repo)
     p = _launch(repo, "--json")
     body = json.loads(p.stdout)
-    assert body["refused"] is True and body["exit"] == p.returncode != 0
+    assert body["exit"] == p.returncode != 0
+    assert body["refused"] is (body["exit"] == 3)
+    assert body["outcome"] == {3: "refused", 2: "unavailable"}.get(body["exit"], "failed")
     assert body["state"] == "exited" and "max_rounds" in body["tail"] and body["log"]
 
 
@@ -132,3 +134,14 @@ def test_the_watch_is_bounded_and_waits_on_the_injected_clock(tmp_path):
     w = AJ.watch_detached(1, log, REVIEW_STARTED, watch_s=3.0, clock=clock, alive=lambda pid: True)
     assert w.state == "waiting" and w.waited_s >= 3.0
     assert 0 < len(clock.slept) <= 3.0 / 0.2 + 1  # bounded polls, no real sleep
+
+
+def test_a_marker_far_into_a_large_log_is_still_found(tmp_path):
+    """Pre-review output larger than one read must not hide the marker (the probe reads forward)."""
+    clock = FakeClock()
+    noise = "x" * 100 + "\n"
+    log = _log(
+        tmp_path, noise * 30_000 + "→ lan box (deepseek) reviewing 9 chars from main..HEAD\n"
+    )
+    w = AJ.watch_detached(1, log, REVIEW_STARTED, clock=clock, alive=lambda pid: True)
+    assert w.state == "started"

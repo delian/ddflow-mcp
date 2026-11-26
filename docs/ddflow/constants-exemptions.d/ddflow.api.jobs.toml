@@ -2,4 +2,4 @@
 "ddflow/api/jobs.py:DETACH_WATCH_S" = "the upper bound on how long `review --detach` waits for the run it launched to start reviewing, end or die (B48e878f20c); the launcher normally returns at the first of those, so this only caps a run still preparing a large diff; it decides whether the launcher reports the verdict, never what the review does"
 "ddflow/api/jobs.py:_DETACH_POLL_S" = "the poll interval inside that bounded watch; changes how often the log is read, not what ddflow does"
 "ddflow/api/jobs.py:_DETACH_TAIL_LINES" = "how many job-log lines accompany an early end; message shape only, the full log path is always named"
-"ddflow/api/jobs.py:_DETACH_HEAD_BYTES" = "how much of the job log head the started probe reads per poll; bounds the IO of the watch, not what ddflow does (the marker precedes any reviewer output)"
+"ddflow/api/jobs.py:_DETACH_READ_BYTES" = "the most bytes the started probe reads per poll (it reads only what the log grew by); bounds the IO of the watch, not what ddflow does"

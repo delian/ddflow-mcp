@@ -305,7 +305,11 @@ def _detach(a, c: Ctx) -> int:
         tail = AJ.log_tail(log)
         human = f"{tail}\n(the detached review {why} before it started reviewing; log: {log})"
         if c.json:
-            c.out(human, {**data, "refused": True, "exit": code, "state": seen.state, "tail": tail})
+            outcome = {REFUSED: "refused", NOTHING: "unavailable"}.get(code, "failed")
+            if seen.state == "died":
+                outcome = "died"
+            c.out(human, {**data, "outcome": outcome, "refused": code == REFUSED and seen.state == "exited",
+                          "exit": code, "state": seen.state, "tail": tail})  # fmt: skip
         else:
             print(human, file=sys.stderr)
         return code

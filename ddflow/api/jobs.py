@@ -192,9 +192,9 @@ DETACH_WATCH_S = 15.0
 _DETACH_POLL_S = 0.2
 #: Lines of the job log shown with an early end (the refusal itself, never the whole log).
 _DETACH_TAIL_LINES = 12
-#: Bytes of the job log's head the started probe reads: the marker comes before any reviewer
-#: output, so the probe never re-reads a large, growing log in full.
-_DETACH_HEAD_BYTES = 256 * 1024
+#: Most bytes the started probe reads per poll: it reads only what the log GREW by since the last
+#: poll (wherever the marker lands), so a large, growing log is never re-read in full.
+_DETACH_READ_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -223,12 +223,13 @@ def watch_detached(
     most ``watch_s / poll`` checks). The clock and the liveness probe are ports, so a test
     drives the loop without waiting."""
     begin = clock.monotonic()
+    scan = _Scan(log)
     while True:
         waited = clock.monotonic() - begin
         code = J.logged_exit(log)
         if code is not None:
             return Watched("exited", code, waited)
-        if started is not None and started.search(_head(log)):
+        if started is not None and scan.found(started):
             return Watched("started", None, waited)
         if not alive(pid):
             code = J.logged_exit(log)  # the mark may land between the two reads
@@ -242,12 +243,24 @@ def watch_detached(
         clock.sleep(_DETACH_POLL_S)
 
 
-def _head(log: str) -> str:
-    try:
-        with Path(log).open("rb") as f:
-            return f.read(_DETACH_HEAD_BYTES).decode("utf-8", "replace")
-    except OSError:
-        return ""
+class _Scan:
+    """Reads a growing log forward from where it stopped, carrying an unfinished last line, so a
+    marker is found wherever it lands and each byte is read once."""
+
+    def __init__(self, log: str) -> None:
+        self.log, self.pos, self.carry = log, 0, ""
+
+    def found(self, pattern: re.Pattern[str]) -> bool:
+        try:
+            with Path(self.log).open("rb") as f:
+                f.seek(self.pos)
+                chunk = f.read(_DETACH_READ_BYTES)
+        except OSError:
+            return False
+        self.pos += len(chunk)
+        text = self.carry + chunk.decode("utf-8", "replace")
+        head, _sep, self.carry = text.rpartition("\n")
+        return bool(pattern.search(head + "\n")) if head else False
 
 
 def _read(log: str) -> str:
