@@ -438,3 +438,9 @@ def test_a_remote_checkout_cwd_is_relative_too():
     item = P.ItemInfo("X1", "", tree=False)
     plan = P.plan(_spec("kilo"), _inputs("kilo", item=item, remote=True))
     assert plan.agent_action["cwd"] == "."
+
+
+def test_a_remote_treeless_claim_says_no_worktree():
+    item = P.ItemInfo("X1", "", tree=False)
+    plan = P.plan(_spec("kilo"), _inputs("kilo", item=item, remote=True))
+    assert "no worktree" in plan.claim["by"] and "where the worker runs" in plan.claim["by"]

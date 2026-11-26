@@ -489,13 +489,17 @@ def _claim(spec: Spec, name: str, route: str, inp: Inputs) -> dict[str, Any] | N
 def _claim_by(spec: Spec, route: str, inp: Inputs) -> str:
     if route != "process":
         return "the worker, as the first step of its brief"
+    where = "where the worker runs, " if inp.remote else ""
+    if spec.worktree == "none" or (inp.item is not None and not inp.item.tree):
+        return (
+            f"the caller, {where}before starting the worker (no worktree: the argv runs in the "
+            "checkout)"
+        )
     if inp.remote:
         return (
             "the caller, where the worker runs, before starting it: the argv's cwd is the worktree "
             "that claim returns (the cwd given is relative to that checkout)"
         )
-    if spec.worktree == "none" or (inp.item is not None and not inp.item.tree):
-        return "the caller, before starting the worker (no worktree: the argv runs in the checkout)"
     return (
         "the caller, before starting the worker: its argv runs in the item's worktree, which "
         "this claim creates or re-binds"
