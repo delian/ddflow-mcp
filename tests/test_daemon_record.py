@@ -72,7 +72,7 @@ def test_record_create_read_and_repeated_update_are_durable_and_idempotent(repo)
 
     repeated = R.record_edit(repo, kind, "tick", {"state": "running"})
     assert repeated.exit == O.NOTHING
-    assert shown.data["history_total"] == 3
+    assert R.record_show(repo, kind, "tick").data["history_total"] == 3
 
 
 def test_tombstone_history_contains_each_causal_transition(repo):
@@ -175,6 +175,14 @@ def test_missing_command_and_unknown_native_capability_are_unavailable():
         ({"handle_ref": "token=secret"}, "handle_ref is a non-secret"),
         ({"checkpoint_ref": "secret=secret"}, "checkpoint_ref is a non-secret"),
         ({"shards": ["/host/private.mark"]}, "each shard is a non-secret"),
+        ({"job": "job token=secret"}, "job is an opaque existing job-record id"),
+        (
+            {"handle_ref": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln"},
+            "handle_ref is a non-secret",
+        ),
+        ({"checkpoint_ref": "AKIA0000000000000000"}, "checkpoint_ref is a non-secret"),
+        ({"handle_ref": "user:hunter2@db.internal"}, "handle_ref is a non-secret"),
+        ({"shards": ["C:/Windows/System32/drivers"]}, "each shard is a non-secret"),
     ],
 )
 def test_invalid_values_and_secret_shaped_references_are_refused(repo, change, message):

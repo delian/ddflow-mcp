@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -32,6 +33,8 @@ def test_knobs_are_declared_for_the_common_config_routes():
 
 
 def test_cli_config_changes_only_local_record_settings(repo):
+    project_file = repo / ".ddflow" / "config.toml"
+    project_before = project_file.read_bytes() if project_file.exists() else None
     code, _out, err = run_cli(
         repo,
         "config",
@@ -50,9 +53,23 @@ def test_cli_config_changes_only_local_record_settings(repo):
     assert cfg.daemon.restart_max == 0
     assert cfg.daemon.enabled is False
     assert cfg.scheduler.tick == "lazy"
+    project_after = project_file.read_bytes() if project_file.exists() else None
+    assert project_after == project_before
 
 
-def test_mcp_config_write_is_reversible_without_launching(repo):
+def test_mcp_config_write_is_reversible_without_launching(repo, monkeypatch):
+    real_popen = subprocess.Popen
+
+    def permit_only_git(*args, **kwargs):
+        argv = args[0] if args else kwargs.get("args", ())
+        program = Path(str(argv[0])).name if argv else ""
+        if program != "git":
+            raise AssertionError("unexpected non-git process launch")
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", permit_only_git)
+    monkeypatch.setattr("ddflow.services.jobs.launch", permit_only_git)
+
     def configure(**arguments):
         reply = Server(repo).handle(
             {
@@ -78,7 +95,11 @@ def test_upgrade_fragments_preserve_disabled_startup():
     expected = {"enabled": False, "restart_max": 3, "restart_window_s": 60}
     for name, default in expected.items():
         path = root / f"ddflow/templates/upgrade/unreleased/knob_added.daemon.{name}.toml"
-        change = tomllib.loads(path.read_text())["change"][0]
-        assert json.loads(change["new"]) == default
+        changes = tomllib.loads(path.read_text())["change"]
+        assert len(changes) == 1
+        change = changes[0]
+        actual = json.loads(change["new"])
+        assert type(actual) is type(default) and actual == default
+        assert change["key"] == f"daemon.{name}"
         assert change["impact"] == "additive"
-        assert "no" in change["effect"].lower() and "launch" in change["effect"].lower()
+        assert change["effect"].startswith("No process launch occurs;")
