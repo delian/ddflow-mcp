@@ -182,6 +182,17 @@ COMMANDS: dict[str, tuple[str, str, list[str]]] = {
         "Scope: what the operator asked for, in their words.",
         ["scope"],
     ),
+    "delegate": (
+        "Delegate an item to another coding agent through ddflow spawn",
+        "The master-side workflow for any agent (Claude Code, Kilo, opencode, Hermes, Codex, "
+        "...): pin the work to one item, ask `ddflow spawn --plan --master auto` for the route "
+        "(supervised `run`, the agent's own `native` call, a `process` argv, or a `manual` "
+        "brief), show the operator what the worker gets, start it on their yes, watch it with "
+        "`spawn status` without blocking, stop it with `spawn stop`, report. adopt also writes "
+        "it as the `ddflow-delegate` skill into each agent's skills directory. Scope it to an "
+        "item id or a worker, or leave it empty.",
+        ["scope"],
+    ),
     "perf_report": (
         "Answer performance questions from the perf report",
         "When the operator asks how slow, how expensive or how a gate, reviewer, model or "

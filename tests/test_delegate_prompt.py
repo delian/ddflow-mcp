@@ -50,9 +50,9 @@ def test_the_command_names_only_spawn_arguments_the_tool_declares(tmp_path):
     text = P.render_command("delegate", tmp_path)
     used = set()
     for call in re.findall(r"`ddflow_spawn ([^`]*)`", text):
-        used |= set(re.findall(r"\b([a-z_]+)(?==|\b)", call))
+        used |= {tok.split("=", 1)[0] for tok in re.split(r"[\s,]+", call) if tok}
     assert used, "the prompt shows no ddflow_spawn call"
-    assert used <= declared | {"true"}, used - declared
+    assert used <= declared, used - declared
 
 
 def test_a_scope_reaches_the_text(tmp_path):
