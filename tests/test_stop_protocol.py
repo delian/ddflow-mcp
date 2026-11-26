@@ -409,7 +409,9 @@ def test_b92_standalone_pause_exposes_continuation_over_json_and_mcp(repo):
     assert code == 0, out + err
     cli = json.loads(out)
     assert cli["continuation"]["verb"] == "resume"
-    assert cli["continuation"]["next_call"]["cli"] == f"ddflow claim T1 --agent lane-a --repo {repo}"
+    assert (
+        cli["continuation"]["next_call"]["cli"] == f"ddflow claim T1 --agent lane-a --repo {repo}"
+    )
 
     code, out, err = run_cli(repo, "claim", "T1", agent=AGENT)
     assert code == 0, out + err

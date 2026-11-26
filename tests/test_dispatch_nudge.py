@@ -160,7 +160,9 @@ def _unavailable_resume():
 
 
 def test_b92_unavailable_resume_falls_through_to_independent_work():
-    text, _ = _decide({**_data(1), "actions": [_unavailable_resume()], "starts": [{"item": "fix-C"}]})
+    text, _ = _decide(
+        {**_data(1), "actions": [_unavailable_resume()], "starts": [{"item": "fix-C"}]}
+    )
     assert "fix-C" in text and "resume PAUSED" not in text and "question PAUSED" not in text
 
 

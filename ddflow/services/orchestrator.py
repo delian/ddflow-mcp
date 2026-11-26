@@ -406,7 +406,12 @@ def monitor(
         cycles=cycles,
     ):
         acts.append(
-            Act("recover", it.id, interrupted(state, it, live), holder=it.lease.holder if it.lease else "")
+            Act(
+                "recover",
+                it.id,
+                interrupted(state, it, live),
+                holder=it.lease.holder if it.lease else "",
+            )
         )
     for it in fill_order(
         cfg,
