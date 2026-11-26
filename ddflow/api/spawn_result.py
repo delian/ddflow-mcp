@@ -14,6 +14,7 @@ of the existing `spawn` command (`ddflow_spawn`, `ddflow_admin action=spawn`).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,26 @@ def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
     return RS.Git(branch, base, ahead)
 
 
+_NOT_KEPT = re.compile(r"(\d+) event\(s\) not kept")
+
+
+def _dropped(detail: str) -> int:
+    """Events the supervisor did not keep, from its end detail (``spawn_supervise``)."""
+    m = _NOT_KEPT.search(detail or "")
+    return int(m.group(1)) if m else 0
+
+
+def _readable(path: Path) -> bool:
+    """The events file can be read (a lane that streamed nothing yet has none: that is fine)."""
+    try:
+        if path.exists():
+            with path.open("rb"):
+                pass
+    except OSError:
+        return False
+    return True
+
+
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
     st_out = SR.status(repo, lane, agent)
     if st_out.exit != O.OK:
@@ -60,6 +81,8 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
         _git(repo, cfg, item),
         item.gates if item else {},
         result_chars=cfg.spawn.result_chars,
+        dropped=_dropped(data.get("detail", "")),
+        events_readable=_readable(REG.events_path(repo, lane)),
     )
     return st_out, res
 

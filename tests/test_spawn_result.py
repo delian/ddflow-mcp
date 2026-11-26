@@ -165,3 +165,23 @@ def test_cli_and_mcp_forms(repo):
     assert code == 0 and "final message" in out, out + err
     got = tool_json(rpc_call(Server(repo), "ddflow_admin", action="spawn", verb="wait", lane=LANE))
     assert got["lane"]["result"]["class"] == "ok"
+
+
+def test_a_dropped_settled_event_is_unavailable_not_no_result():
+    res = RS.build(_lane(), _events(None)[:1], _ended(), RS.Git(), {}, result_chars=100, dropped=7)
+    assert res["final_message"] is None and res["final_message_why"].startswith("unavailable")
+    unread = RS.build(_lane(), [], _ended(), RS.Git(), {}, result_chars=100, events_readable=False)
+    assert "could not be read" in unread["final_message_why"]
+
+
+def test_the_text_says_when_the_knob_omitted_the_message():
+    assert "omitted by spawn.result_chars (" in RS.text(_build(chars=0))
+
+
+def test_the_api_reads_the_dropped_count_from_the_end_detail(repo):
+    from ddflow.api import spawn as api
+
+    _register(repo, text=None)
+    REG.update(repo, LANE, detail="ok; 12 event(s) not kept")
+    res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
+    assert "12 event(s) were not kept" in res["final_message_why"]

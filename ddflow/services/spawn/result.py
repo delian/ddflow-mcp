@@ -87,10 +87,22 @@ def build(
     gates: Mapping[str, Any],
     *,
     result_chars: int,
+    dropped: int = 0,
+    events_readable: bool = True,
 ) -> dict[str, Any]:
-    """The result of one lane; every key is always present (null or empty when unknown)."""
+    """The result of one lane; every key is always present (null or empty when unknown).
+    ``dropped``: events the supervisor did not keep (spawn.event_log_bytes); ``events_readable``:
+    the events file could be read. Either makes a missing final message UNAVAILABLE, never
+    "the worker gave none"."""
     end = dict(ended or {})
     text, why = final_message(events)
+    if not text and not events_readable:
+        why = "unavailable: the lane's events file could not be read"
+    elif not text and dropped:
+        why = (
+            f"unavailable: {dropped} event(s) were not kept (spawn.event_log_bytes filled), "
+            "so the worker's settled event may be among them"
+        )
     kept, cut = _bounded(text, result_chars)
     name = str(lane.get("id") or lane.get("lane") or "")
     fenced = (
@@ -150,6 +162,10 @@ def text(res: Mapping[str, Any]) -> str:
         cut = f" ({res['final_message_cut']} characters cut)" if res["final_message_cut"] else ""
         lines += [f"final message{cut}:", res["final_message"]]
         lines.append(f"  scan: {res['scan']['status']}: {res['scan']['why']}")
+    elif res["final_message_cut"]:
+        lines.append(
+            f"final message: omitted by spawn.result_chars ({res['final_message_cut']} characters)"
+        )
     else:
         lines.append(f"final message: none ({res['final_message_why']})")
     return "\n".join(lines)
