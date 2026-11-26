@@ -159,6 +159,26 @@ def test_the_cli_previews_a_condition_and_shows_it(proj):
     assert code == 0 and "when      facts.open_bugs >= 3" in out
 
 
+def test_an_add_with_a_trigger_and_a_condition_echoes_both(proj):
+    code, out, err = run_cli(
+        proj,
+        "schedule",
+        "add",
+        "weekly",
+        "--cron",
+        "30 4 * * mon",
+        "--tz",
+        "UTC",
+        "--action",
+        '{"kind":"note","text":"audit"}',
+        "--set",
+        'when={"expr":"facts.open_bugs >= 3"}',
+    )
+    assert code == 0, err
+    assert out.count("  next: ") == 5  # the five fire times are still there
+    assert "  when: facts.open_bugs >= 3" in out
+
+
 # -- the tick ---------------------------------------------------------------------------------------
 
 
