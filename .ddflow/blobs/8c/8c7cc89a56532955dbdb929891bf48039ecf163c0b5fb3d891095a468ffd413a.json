@@ -1,0 +1,1 @@
+{"ids":["tests/test_any2any_acceptance.py::test_status_shows_the_workers_events[claude]","tests/test_any2any_acceptance.py::test_usage_over_budget_stops_the_worker[claude]"],"sha":"720e042979dbc22860d9c6b215998d32f312b547"}
