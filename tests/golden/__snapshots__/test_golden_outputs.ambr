@@ -1861,6 +1861,24 @@
           'human', the strictest (ddflow never merges; a person does); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      flow.pr_approvers = []   [default]
+          Under `pr_merge = 'on_approval'`: the logins whose approval lets `pr sync`
+          merge (case-insensitive). Empty (default): any person -- never a bot, the
+          request's author, or the login the forge CLI acts as, whatever this list
+          says (SH-bot-approval-guard). A list only narrows who counts; a forge that
+          cannot say who approved merges nothing.
+      flow.pr_bot_approvals = 'never'   [default]
+          What a bot's approving review (an approvals app, a review bot, any app
+          account) is to `pr sync`. 'never' (default): it does not count, and the
+          waiting row says 'approved by a bot only'. 'signal': it still never counts
+          as a person's approval -- nothing merges on it -- but each sync lists it in
+          the waiting row's `bot_approvals`, for a merge policy or a person to read.
+          No value lets a bot approval merge. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'never', the
+          strictest (a bot approval is ignored and not reported as a signal); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
       flow.pr_draft = False   [default]
           Open pull requests as drafts.
       flow.pr_labels = []   [default]
@@ -1889,6 +1907,13 @@
           changes come back without anyone remembering to ask. Costs one forge call
           per open request; a forge that cannot be reached is reported, never treated
           as 'nothing changed'.
+      flow.release_on_phase = False   [default]
+          After a phase completes, attempt a local version tag through `version cut`
+          with push disabled, and report {version, tag, sha, pushed:false}. Off
+          (default) preserves completion results byte-for-byte. PR integration skips
+          with a reason because a release request is an operator decision. Opt in with
+          `ddflow config --set flow.release_on_phase true`; a failed cut is reported
+          but never fails phase completion.
       flow.tag_prefix = 'v'   [default]
           Prefix of version tags: `v` makes `v1.4.0`. Tags without it are not versions
           to ddflow.
