@@ -193,6 +193,40 @@ def test_invalid_values_and_secret_shaped_references_are_refused(repo, change, m
     assert R.record_show(repo, R.KINDS["daemon"], "bad").exit == O.FAIL
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"enabled": "false"}, "enabled must be a boolean"),
+        ({"command": None}, "command must be a string"),
+        ({"shards": "web"}, "shards must be a sequence of strings"),
+        ({"findings": "finding"}, "findings must be a sequence of strings"),
+        ({"partial_errors": "error"}, "partial_errors must be a sequence of strings"),
+    ],
+)
+def test_typed_projection_refuses_wrong_raw_json_types(change, message):
+    with pytest.raises(ValueError, match=message):
+        D.DaemonRecord.from_fields("bad", _fields(**change))
+
+
+def test_opaque_dotted_non_bearer_references_remain_valid(repo):
+    fields = _fields(
+        owner="node1.cluster.prod",
+        supervisor="node1.cluster.prod",
+        job="jobs.daily.prod",
+        owner_epoch="2026.11.25",
+        idempotency_key="job.42.attempt",
+        handle_ref="cap.42.v1",
+        checkpoint_ref="checkpoints.42.v1",
+        shards=["events.42.v1"],
+    )
+
+    out = R.record_add(repo, R.KINDS["daemon"], "dotted", fields)
+
+    assert out.exit == O.OK, out.reason
+    shown = R.record_show(repo, R.KINDS["daemon"], "dotted").data["fields"]
+    assert {key: shown[key] for key in fields} == fields
+
+
 def test_new_record_cannot_claim_running_or_unknown_fields(repo):
     running = R.record_add(repo, R.KINDS["daemon"], "live", _fields(state="running"))
     unknown = R.record_add(repo, R.KINDS["daemon"], "unknown", _fields(token="secret"))
@@ -269,8 +303,11 @@ def test_kind_supports_bounded_participation_and_export_metadata(repo):
     )
     assert kind.feed is not None and kind.feed.binding is False
 
-    assert R.record_add(repo, kind, "tick", _fields()).exit == 0
+    assert R.record_add(repo, kind, "tick", _fields()).exit == O.OK
+    assert R.record_add(repo, kind, "backup", _fields()).exit == O.OK
     resources = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
     assert "ddflow://records/daemon" in [r["uri"] for r in resources["result"]["resources"]]
     listed = R.record_list(repo, kind, limit=1)
-    assert listed.data["limit"] == 1 and listed.data["total"] == 1
+    assert listed.data["limit"] == 1
+    assert listed.data["total"] == 2
+    assert len(listed.data["rows"]) == 1

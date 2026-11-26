@@ -111,6 +111,40 @@ _FIELD_NAMES = frozenset(
 )
 
 
+_TEXT_FIELDS = (
+    "kind",
+    "command",
+    "owner",
+    "supervisor",
+    "job",
+    "owner_epoch",
+    "idempotency_key",
+    "handle_ref",
+    "checkpoint_ref",
+)
+
+
+def _text_values(data: Mapping[str, Any]) -> dict[str, str]:
+    """Validate raw JSON text without turning nulls into meaningful commands."""
+    values = {}
+    for name in _TEXT_FIELDS:
+        if name not in data and name in {"kind", "owner"}:
+            raise ValueError(f"{name} is required")
+        value = data.get(name, "")
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be a string")
+        values[name] = value
+    return values
+
+
+def _string_sequence(data: Mapping[str, Any], name: str) -> tuple[str, ...]:
+    """Reject a scalar string instead of exploding it into character elements."""
+    value = data.get(name, ())
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{name} must be a sequence of strings")
+    return tuple(value)
+
+
 def migrate_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     """Migrate an unversioned daemon declaration to schema version 1.
 
@@ -180,29 +214,33 @@ class DaemonRecord:
         data = migrate_fields(fields)
         if unknown := sorted(set(data) - _FIELD_NAMES):
             raise ValueError(f"unknown daemon field(s): {', '.join(unknown)}")
+        text = _text_values(data)
+        enabled = data.get("enabled", False)
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
         return cls(
             id=rid,
-            kind=str(data["kind"]),
-            command=str(data.get("command", "")),
-            owner=str(data["owner"]),
+            kind=text["kind"],
+            command=text["command"],
+            owner=text["owner"],
             started_by=StartedBy(data.get("started_by", StartedBy.OPERATOR)),
-            supervisor=str(data.get("supervisor", "")),
+            supervisor=text["supervisor"],
             scope=DaemonScope(data.get("scope", DaemonScope.PROJECT)),
             policy=DaemonPolicy(data.get("policy", DaemonPolicy.OFF)),
             state=DaemonState(data.get("state", DaemonState.STOPPED)),
-            enabled=data.get("enabled", False),
-            job=str(data.get("job", "")),
-            owner_epoch=str(data.get("owner_epoch", "")),
-            idempotency_key=str(data.get("idempotency_key", "")),
-            handle_ref=str(data.get("handle_ref", "")),
-            checkpoint_ref=str(data.get("checkpoint_ref", "")),
-            shards=tuple(data.get("shards", ())),
+            enabled=enabled,
+            job=text["job"],
+            owner_epoch=text["owner_epoch"],
+            idempotency_key=text["idempotency_key"],
+            handle_ref=text["handle_ref"],
+            checkpoint_ref=text["checkpoint_ref"],
+            shards=_string_sequence(data, "shards"),
             native_attach=Capability(data.get("native_attach", Capability.UNSUPPORTED)),
             subscription=Capability(data.get("subscription", Capability.UNSUPPORTED)),
             checkpoint=Capability(data.get("checkpoint", Capability.UNSUPPORTED)),
             evidence=Evidence(data.get("evidence", Evidence.DECLARED)),
-            findings=tuple(data.get("findings", ())),
-            partial_errors=tuple(data.get("partial_errors", ())),
+            findings=_string_sequence(data, "findings"),
+            partial_errors=_string_sequence(data, "partial_errors"),
             schema_version=data["schema_version"],
             actor=actor,
             provenance=MappingProxyType(dict(provenance or {})),

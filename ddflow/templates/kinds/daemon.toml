@@ -33,38 +33,38 @@ summary = "daemon {kind} declaration is {state}; no liveness implied"
 
 # Opaque relative references only. Syntax is not semantic secret detection: callers
 # must never put credentials here. Reject URI/userinfo/absolute-drive syntax, AWS
-# access-key-id and three-part bearer-token shapes at this record trust boundary.
+# access-key-id and eyJ-prefixed JWT shapes at this record trust boundary.
 [[validator]]
 field = "owner"
-pattern = '^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "owner is an opaque identity, not a credential or assignment"
 [[validator]]
 field = "supervisor"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "supervisor is an opaque id without whitespace or credential assignments"
 [[validator]]
 field = "job"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "job is an opaque existing job-record id, not a credential"
 [[validator]]
 field = "owner_epoch"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "owner_epoch is an opaque epoch reference; never provide secret material"
 [[validator]]
 field = "idempotency_key"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "idempotency_key is an opaque key; never provide secret material"
 [[validator]]
 field = "handle_ref"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "handle_ref is a non-secret capability reference with relative opaque syntax, not handle contents or a credential"
 [[validator]]
 field = "checkpoint_ref"
-pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^$|^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "checkpoint_ref is a non-secret durable reference with relative opaque syntax, not checkpoint contents or a credential"
 [[validator]]
 field = "shards"
-pattern = '^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?![A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
+pattern = '^(?!(?:AKIA|ASIA)[A-Z0-9]{16}$)(?!eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$)[A-Za-z0-9][A-Za-z0-9._/@+-]*$'
 message = "each shard is a non-secret durable relative reference, not a credential or absolute host path"
 [[validator]]
 field = "schema_version"
