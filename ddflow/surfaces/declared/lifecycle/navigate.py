@@ -327,7 +327,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "state",
-                help="List the items in one report state.",
+                help="One state: interrupted, running, blocked, ready, merged, held, review, blocking_deps.",
                 cli_help="list the items in one report state: interrupted, running, "
                 "blocked, ready, merged, held, review or blocking_deps",
                 default="",
@@ -348,7 +348,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "related",
-                help="Items linked to this id by needs or globs.",
+                help="Items tied to this id by needs or globs.",
                 cli_help="items with a dependency path to/from ITEM or overlapping its globs "
                 "(what the same lane does next); read only",
                 default="",
@@ -371,7 +371,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "per_lane",
                 type="integer",
-                help="With lanes: items per lane.",
+                help="Items per lane.",
                 cli_help="with --lanes: most items per lane (default [lanes] chain_max_items)",
                 default=None,
             ),
