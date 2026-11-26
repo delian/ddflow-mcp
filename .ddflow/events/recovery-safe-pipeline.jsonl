@@ -112,3 +112,5 @@
 {"agent":"recovery-safe-pipeline","data":{"gate":"ci"},"id":"e61f04b9d702c5a4884e0ce50","kind":"gate.started","lamport":237590,"schema":1,"subject":"DX-recovery-safe-pass","ts":"2026-11-26T20:03:12.004972Z"}
 {"agent":"recovery-safe-pipeline","data":{"tags":["wave:0"]},"id":"ecff94c32632ce730b8d7ebd3","kind":"task.updated","lamport":237591,"schema":1,"subject":"P-agent-parity.continuation","ts":"2026-11-26T20:03:17.795634Z"}
 {"agent":"recovery-safe-pipeline","data":{"tags":["wave:1"]},"id":"eaede52acf1f97e11a02ed73b","kind":"task.updated","lamport":237592,"schema":1,"subject":"P-agent-parity.suite","ts":"2026-11-26T20:03:17.908977Z"}
+{"agent":"recovery-safe-pipeline","data":{"at":1795724009.1877093,"holder":"recovery-safe-pipeline"},"id":"e7da34995d7d4449ace68e76f","kind":"lease.renewed","lamport":237663,"schema":1,"subject":"DX-recovery-safe-pass","ts":"2026-11-26T20:13:29.303408Z"}
+{"agent":"recovery-safe-pipeline","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e30fbe3f74991ab416f4f9dd8","kind":"cadence.ran","lamport":237664,"schema":1,"subject":"recall_recheck:DX-recovery-safe-pass","ts":"2026-11-26T20:13:36.960814Z"}
