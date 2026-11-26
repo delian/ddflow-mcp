@@ -164,6 +164,22 @@ def test_typed_projection_roundtrip_migration_and_unavailable_facts(repo):
     assert any("native_attach" in reason for reason in facts.reasons)
 
 
+def test_shared_sensitivity_label_roundtrips_without_inventing_one(repo):
+    kind = R.KINDS["daemon"]
+    assert R.record_add(repo, kind, "labelled", _fields(sensitivity="restricted")).exit == O.OK
+    assert R.record_add(repo, kind, "plain", _fields()).exit == O.OK
+
+    st = _base._load(repo)[2]
+    labelled = D.DaemonRecord.from_def(st.defs["daemon:labelled"])
+    plain = D.DaemonRecord.from_def(st.defs["daemon:plain"])
+
+    assert labelled.sensitivity == "restricted"
+    assert labelled.to_fields()[D.LABEL_FIELD] == "restricted"
+    assert D.DaemonRecord.from_fields("labelled", labelled.to_fields()).sensitivity == "restricted"
+    assert plain.sensitivity is None
+    assert D.LABEL_FIELD not in plain.to_fields()
+
+
 def test_missing_command_and_unknown_native_capability_are_unavailable():
     record = D.DaemonRecord.from_fields(
         "missing", _fields(command="", native_attach="unknown", subscription="supported")
@@ -234,6 +250,7 @@ def test_typed_projection_refuses_wrong_raw_json_types(change, message):
         ("shards", ["one"], "shards must be a tuple of strings"),
         ("schema_version", "1", "schema_version must be 1"),
         ("started_by", "root", "StartedBy"),
+        ("sensitivity", 2, "sensitivity must be a string"),
     ],
 )
 def test_direct_projection_refuses_malformed_runtime_types(field, value, message):

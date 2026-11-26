@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .defs import DefRecord
+from .sensitivity import LABEL_FIELD
 
 SCHEMA_VERSION = 1
 
@@ -106,6 +107,7 @@ _FIELD_NAMES = frozenset(
         "evidence",
         "findings",
         "partial_errors",
+        LABEL_FIELD,
         "schema_version",
     }
 )
@@ -198,6 +200,7 @@ class DaemonRecord:
     evidence: Evidence = Evidence.DECLARED
     findings: tuple[str, ...] = ()
     partial_errors: tuple[str, ...] = ()
+    sensitivity: str | None = None
     schema_version: int = SCHEMA_VERSION
     actor: str = field(default="", compare=False)
     provenance: Mapping[str, Any] = field(default_factory=dict, compare=False)
@@ -213,6 +216,8 @@ class DaemonRecord:
         for name in _TEXT_FIELDS:
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"{name} must be a string")
+        if self.sensitivity is not None and not isinstance(self.sensitivity, str):
+            raise ValueError("sensitivity must be a string")
         if not self.kind.strip():
             raise ValueError("kind is required")
         if not self.owner.strip():
@@ -274,6 +279,7 @@ class DaemonRecord:
             evidence=Evidence(data.get("evidence", Evidence.DECLARED)),
             findings=_string_sequence(data, "findings"),
             partial_errors=_string_sequence(data, "partial_errors"),
+            sensitivity=data.get(LABEL_FIELD),
             schema_version=data["schema_version"],
             actor=actor,
             provenance=MappingProxyType(dict(provenance or {})),
@@ -321,6 +327,8 @@ class DaemonRecord:
             "partial_errors": list(self.partial_errors),
             "schema_version": self.schema_version,
         }
+        if self.sensitivity is not None:
+            result[LABEL_FIELD] = self.sensitivity
         return result
 
 
