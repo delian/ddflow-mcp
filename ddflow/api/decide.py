@@ -226,6 +226,6 @@ def decide(
         worktree_removed=removed,
         kept_reason=kept,
         text=f"{item} decided by {decision_id}: {rel} landed as {sha[:8]}"
-        + ("\n  worktree and branch removed" if removed else "")
+        + ("\n  worktree removed" if removed else "")  # a kept branch is in `kept`
         + (f"\n{kept}" if kept else ""),
     )
