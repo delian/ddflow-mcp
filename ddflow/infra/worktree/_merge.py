@@ -156,11 +156,14 @@ def _premerge(tree: Path) -> tuple[G.GitResult | None, bool | None]:
     return None, False
 
 
-def _after_lost_race(tree: Path, args: list[str], cfg: Config, r: G.GitResult) -> G.GitResult:
+def _after_lost_race(
+    tree: Path, args: list[str], cfg: Config, r: G.GitResult, was_merging: bool | None
+) -> G.GitResult:
     """``r``, or ONE more attempt when the merge commit lost the race for HEAD to another
     commit (an agent's event log on shared main): what this merge staged is put back first,
-    so the retry starts from a clean index (Bb7272fbc5d). Bounded: one retry, never a loop."""
-    if r.ok or not _lost_race(r.err or r.out):
+    so the retry starts from a clean index (Bb7272fbc5d). Bounded: one retry, never a loop.
+    Only a merge this call began (``was_merging`` False) is ever put back."""
+    if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
         return r
     _, problems = _put_back(tree)
     return r if problems else _merge_retrying_stash(tree, args, cfg)
@@ -187,8 +190,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     if refusal is not None:
         return refusal
     r = _merge_retrying_stash(tree, args, cfg)
-    if was_merging is False:
-        r = _after_lost_race(tree, args, cfg, r)
+    r = _after_lost_race(tree, args, cfg, r, was_merging)
     if not r.ok and was_merging is True:
         r = G.GitResult(r.code, r.out, r.err, attempted=False)  # someone else's merge is open
     # Not `not was_merging`: None ("could not tell" before) still gets the re-probe and
