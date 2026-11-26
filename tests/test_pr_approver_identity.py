@@ -128,12 +128,15 @@ def test_gitlab_reads_approved_by_usernames_and_marks_bots(monkeypatch, tmp_path
         "projects/:id/merge_requests/7/approvals": {
             "approved": True,
             "approved_by": [
-                {"user": {"username": "project_9_bot_ab12"}},
+                {"user": {"id": 4, "username": "project_9_bot_ab12"}},
                 {"user": {"id": 5, "username": "svc"}},
                 {"user": {"id": 6, "username": "alice"}},
             ],
         },
         "user": {"username": "lane"},
+        # an entity without `bot` would be "unknown"; a bot user by its name shape says False
+        # here on purpose: core still reads the login's shape
+        "users/4": {"id": 4, "username": "project_9_bot_ab12", "bot": False},
         "users/5": {"id": 5, "username": "svc", "bot": True},  # the payload lacks `bot`
         "users/6": {"id": 6, "username": "alice", "bot": False},
     }
@@ -172,6 +175,22 @@ def test_gitlab_a_failed_lookup_or_too_many_approvers_is_unknown(monkeypatch, tm
 
     monkeypatch.setattr(gl, "_api", answer)
     assert not gl.view(7).approvals_known
+
+    # A lookup that answers but does not say "bot" true/false is unknown, never "user".
+    for body in ({}, None, {"id": 1, "username": "x"}):
+        answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}
+        monkeypatch.setattr(
+            gl,
+            "_api",
+            lambda *a, what, body=body, answers=answers: (
+                body if a[2] == "users/1" else answers.get(a[2], one)
+            ),
+        )
+        assert not gl.view(7).approvals_known, body
+    nameless = {"approved": True, "approved_by": [{"user": {"username": "noid"}}]}
+    answers = {"projects/:id/merge_requests/7": mr, "user": {"username": "lane"}}
+    monkeypatch.setattr(gl, "_api", lambda *a, what: answers.get(a[2], nameless))
+    assert not gl.view(7).approvals_known, "no id to look up: unknown"
 
 
 def test_github_asks_for_opinionated_reviews_only():

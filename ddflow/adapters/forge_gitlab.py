@@ -144,12 +144,17 @@ class GitLab:
         info.approvals_known = True
 
     def _approver(self, user: dict[str, Any]) -> Approval:
+        """One approver, its bot flag read from ``GET /users/:id``. A flag that is not a
+        plain true/false (no id, an empty body, an older entity without ``bot``) is NOT
+        "user": it raises, and the caller leaves every approver unknown."""
         login = str(user.get("username") or "")
         bot = user.get("bot")
-        if bot is None and user.get("id") is not None:
+        if not isinstance(bot, bool) and user.get("id") is not None:
             full = self._api("-X", "GET", f"users/{user['id']}", what=f"user {login}")
-            bot = (full or {}).get("bot") if isinstance(full, dict) else None
-        return Approval(login, "bot" if bot is True else "user")
+            bot = full.get("bot") if isinstance(full, dict) else None
+        if not isinstance(bot, bool):
+            raise ForgeUnavailable(f"GitLab did not say whether approver {login!r} is a bot")
+        return Approval(login, "bot" if bot else "user")
 
     def create(self, *, head, base, title, body, draft, labels, reviewers) -> PRInfo:
         argv = ["glab", "mr", "create", "--source-branch", head, "--target-branch", base]
