@@ -625,7 +625,7 @@ def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, I
             item.id,
             lease.holder,
             "expired_lease",
-            lease.worktree,
+            lease.worktree or item.worktree,
             branch=lease.branch or item.branch,
             adopted=item.adopted,
         )

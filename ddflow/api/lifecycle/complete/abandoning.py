@@ -55,6 +55,14 @@ def _abandon_disposal(repo, cfg, log, item: str, cwd, verified_state) -> dict:
     return {} if verified_state is not None else _dispose(repo, cfg, log, item, cwd)
 
 
+def _abandon_release(log, item: str, reason: str, verified_state) -> None:
+    """Release from a caller-verified snapshot only; always re-decide ordinary ownership."""
+    if verified_state is not None:
+        L.release(log, item, note=f"abandoned: {reason}", verified_state=verified_state)
+    else:
+        L.release(log, item, note=f"abandoned: {reason}")
+
+
 def abandon(
     repo: Path,
     item: str,
@@ -125,7 +133,7 @@ def abandon(
     log.append("item.abandoned", item, {"reason": reason, "kind": it.kind})
     SF.settle(log, st, cfg, item)
     if it.lease:
-        L.release(log, item, note=f"abandoned: {reason}", verified_state=st)
+        _abandon_release(log, item, reason, verified_state)
     data = {
         "id": item,
         "reason": reason,

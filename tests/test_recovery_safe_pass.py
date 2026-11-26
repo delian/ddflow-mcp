@@ -15,6 +15,8 @@ from conftest import run_cli
 
 from ddflow.api import lifecycle as LC
 from ddflow.api import reporting as REPORTING
+from ddflow.api.lifecycle.complete import abandoning as abandon_ops
+from ddflow.config import Config
 from ddflow.core import recovery_plan as RP
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
@@ -145,6 +147,80 @@ def test_repeated_apply_records_one_expiry_and_one_attempt(repo, monkeypatch):
     expiries = [e for e in log.read_all() if e.kind == "lease.expired" and e.subject == "T1"]
     assert len(expiries) == 1
     assert SR.attempt_counts(log)["T1"] == 1
+
+
+@pytest.mark.parametrize("route", ["plan", "plain"])
+def test_empty_lease_worktree_uses_the_item_tree_snapshot(repo, monkeypatch, route):
+    """An empty lease path uses the same item fallback at scan and at final expiry."""
+    log, _planned, _ = _expired_plan(repo, monkeypatch)
+    previous = fold(log.read_all()).items["T1"]
+    created = L._acquire_locked(
+        log,
+        Config.load(repo),
+        "T1",
+        holder="current-owner",
+        worktree="",
+        branch=previous.lease.branch,
+        force=True,
+    )
+    assert created.worktree == ""
+    expired_at = time.time() + 20.0
+    monkeypatch.setattr(L.time, "time", lambda: expired_at)
+    measured_item = fold(log.read_all()).items["T1"]
+    assert measured_item.worktree
+    assert measured_item.lease is not None
+    assert measured_item.state != "done"
+    assert not measured_item.lease.live(time.time(), 0), measured_item
+
+    if route == "plan":
+        planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+        action = _action(planned.data["found"], "expire")
+        rows = SR.apply(repo, log, "recovery-test", [action])
+        assert rows[0]["applied"] is True, rows
+    else:
+        result = REPORTING.recover(repo, apply=True, agent="recovery-test")
+        assert result.exit == 0, result.reason
+    current = fold(log.read_all()).items["T1"].lease
+    assert current.expired_at
+    assert len([e for e in log.read_all() if e.kind == "lease.expired"]) == 1
+
+
+def test_ordinary_abandon_does_not_release_from_an_unverified_stale_snapshot(repo, monkeypatch):
+    """Ordinary abandon re-decides ownership instead of releasing an old claim epoch."""
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
+    claimed = LC.claim(repo, "T1", agent="old-owner")
+    assert claimed.exit == 0, claimed.reason
+    current = fold(log.read_all()).items["T1"].lease
+    assert L.expire(log, "T1", reason="settle the regression fixture")
+    real_state = abandon_ops._abandon_state
+    changed = False
+
+    def changing_state(*args):
+        nonlocal changed
+        context = real_state(*args)
+        if not changed:
+            changed = True
+            acquire_log, cfg, _st = context
+            acquired = L._acquire_locked(
+                acquire_log,
+                cfg,
+                "T1",
+                holder="new-owner",
+                worktree=current.worktree,
+                branch=current.branch,
+                force=True,
+            )
+            assert acquired.holder == "new-owner"
+        return context
+
+    monkeypatch.setattr(abandon_ops, "_abandon_state", changing_state)
+    out = LC.abandon(repo, "T1", reason="ordinary-abandon", agent="operator")
+
+    assert out.exit == 0, out.reason
+    assert fold(log.read_all()).items["T1"].lease is None
 
 
 def test_expiry_fence_reuses_the_decider_supplied_state(repo, monkeypatch):

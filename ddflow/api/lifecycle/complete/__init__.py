@@ -22,6 +22,7 @@ _SUBMODULE_OF = {
     "_abandon_refused": "abandoning",
     "_abandon_state": "abandoning",
     "_abandon_disposal": "abandoning",
+    "_abandon_release": "abandoning",
     "_drop_needed_edges": "abandoning",
     "_rename": "abandoning",
     "_approved_force": "approval",

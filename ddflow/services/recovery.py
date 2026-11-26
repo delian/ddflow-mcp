@@ -209,7 +209,7 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
         it.id,
         lease.holder if lease is not None else "(none)",
         kind,
-        lease.worktree if lease is not None else it.worktree,
+        (lease.worktree if lease is not None else "") or it.worktree,
         branch=(lease.branch if lease is not None else it.branch) or it.branch,
         adopted=it.adopted,
     )
