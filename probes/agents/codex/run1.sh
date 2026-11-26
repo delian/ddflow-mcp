@@ -15,5 +15,5 @@ X codex exec --help > $P/out/p02-exec-help.txt 2>&1
 X codex exec resume --help > $P/out/p03-resume-help.txt 2>&1
 X codex mcp --help > $P/out/p04-mcp-help.txt 2>&1
 X codex sandbox --help > $P/out/p05-sandbox-help.txt 2>&1
-X sh -c 'getent hosts api.openai.com; python3 -c "import socket;socket.create_connection((\"1.1.1.1\",443),3)"' > $P/out/p06-netcheck.txt 2>&1
-echo "exit $?" >> $P/out/p06-netcheck.txt
+X sh -c 'getent hosts api.openai.com' > $P/out/p06-netcheck.txt 2>&1; echo "dns exit $?" >> $P/out/p06-netcheck.txt
+X python3 -c 'import socket; socket.create_connection(("1.1.1.1", 443), 3)' >> $P/out/p06-netcheck.txt 2>&1; echo "tcp exit $?" >> $P/out/p06-netcheck.txt
