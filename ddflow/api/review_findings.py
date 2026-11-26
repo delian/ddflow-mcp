@@ -15,15 +15,16 @@ from typing import Any
 from ..core import blobref as B
 from ..core import outcome as O
 from ..services import gates as GD
-from ..services import logblobs as LB
+from ..services import logblobs as LB  # noqa: F401  (tests replace this blob reader)
+from ..services.gates.outcomes import _review_evidence
 from ..services.gates.rounds import delta_rounds, full_rounds, rounds_used
 from ._base import _load
+from .review.findings import _review_gate_ids
 
 
 def _rows(it, gate: str) -> list[dict[str, Any]] | str:
     """The findings of ``gate`` as rows, or why there are none to list."""
-    rec = it.gates.get(gate)
-    found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
+    found = _review_evidence(it, gate).get("chunk_findings")
     if isinstance(found, B.Unavailable):
         return f"the findings of {it.id}.{gate} are {found}: the blob must be restored first"
     if not GD.is_triageable(found):
@@ -90,11 +91,11 @@ def show(repo: Path, item: str, *, gate: str = "", agent: str = "") -> O.Outcome
     if it is None:
         return bad(f"no such item {item!r}")
 
-    def has_round(r) -> bool:
-        found = LB.full(r.evidence or {}).get("chunk_findings")
+    def has_round(g: str) -> bool:
+        found = _review_evidence(it, g).get("chunk_findings")
         return isinstance(found, B.Unavailable) or GD.is_triageable(found)
 
-    gates = [gate] if gate else sorted(g for g, r in it.gates.items() if has_round(r))
+    gates = [gate] if gate else [g for g in _review_gate_ids(it) if has_round(g)]
     if not gates:
         return bad(f"{item} has no `ddflow review` with numbered findings on any gate")
     listing: dict[str, list[dict[str, Any]]] = {}
