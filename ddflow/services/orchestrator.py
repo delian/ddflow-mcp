@@ -149,7 +149,7 @@ def _question_row(cfg: Config, act: Act, now: float) -> dict[str, Any]:
         "approval": exact,
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
-                "cli": f"ddflow approvals ask {exact['id']}",
+            "cli": f"ddflow approvals ask {exact['id']}",
         },
         "agent_action": {
             "schema": "agent_action@1",
@@ -295,7 +295,9 @@ def continuation_row(
 def _paused_action(cfg: Config, item: Item, now: float) -> Act:
     """Resume a recent pause; revalidate an old one instead of resetting its deadline."""
     paused_at = _epoch(str(item.paused.get("at") or ""), default=now)
-    if paused_at + cfg.lease.ttl_s < now:
+    if (
+        item.paused.get("worktree") or item.paused.get("branch")
+    ) and paused_at + cfg.lease.ttl_s < now:
         return Act(
             "recover",
             item.id,

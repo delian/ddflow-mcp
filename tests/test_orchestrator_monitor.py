@@ -25,7 +25,9 @@ from pathlib import Path
 
 from conftest import append_config, run_cli
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.api.dispatch import _bounded_action_rows, dispatch
+from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
@@ -140,8 +142,7 @@ def test_b92_clean_paused_work_is_a_resume_not_a_raw_fill(log, cfg):
     assert action.verb == "resume"
 
 
-def _committed_paused_worktree(repo: Path) -> Path:
-    """Make the incident through public CLI calls, never by patching queue records."""
+def _init_repo(repo: Path) -> None:
     assert run_cli(repo, "init")[0] == 0
     subprocess.run(["git", "-C", str(repo), "add", ".ddflow"], check=True)
     subprocess.run(
@@ -159,6 +160,11 @@ def _committed_paused_worktree(repo: Path) -> Path:
         ],
         check=True,
     )
+
+
+def _committed_paused_worktree(repo: Path) -> Path:
+    """Make the incident through public CLI calls, never by patching queue records."""
+    _init_repo(repo)
     assert run_cli(repo, "phase", "add", "P1", "--title", "one")[0] == 0
     assert (
         run_cli(
@@ -459,7 +465,11 @@ def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
     """B92d56a6af6: hours of ownerless pause must not reset the same 'resume' forever."""
     log.append("phase.added", "P1", {"title": "phase"})
     _task(log, "PAUSED", parent="P1", priority=1)
-    log.append("item.paused", "PAUSED", {"uncommitted": 0, "sha": "abc123"})
+    log.append(
+        "item.paused",
+        "PAUSED",
+        {"uncommitted": 0, "sha": "abc123", "branch": "ddflow/PAUSED"},
+    )
     st = fold(log.read_all())
     deadline = epoch(st.items["PAUSED"].paused["at"]) + cfg.lease.ttl_s
 
@@ -470,6 +480,28 @@ def test_b92_expired_pause_deadline_changes_to_bounded_revalidation(log, cfg):
     row = action_row(cfg, action, owner="controller", now=deadline + 1)
     assert row["attempt_budget"] == cfg.dispatch.resume_per_lane_h
     assert row["next_call"]["cli"] == "ddflow recover --item PAUSED --plan"
+
+
+def test_b92_stale_no_worktree_pause_keeps_an_executable_claim(repo):
+    """Roborev: no recovery artifact means claim, never a recover exit-2 loop."""
+    _init_repo(repo)
+    assert (
+        run_cli(repo, "task", "add", "NOSTALE", "--title", "no tree", "--tag", "no-worktree")[0]
+        == 0
+    )
+    code, out, err = run_cli(repo, "--json", "claim", "NOSTALE", agent="lane-no-tree")
+    assert code == 0, out + err
+    assert not json.loads(out).get("worktree")
+    code, out, err = run_cli(repo, "pause", "NOSTALE", "--note", "continue", agent="lane-no-tree")
+    assert code == 0, out + err
+    future = CLOCK.wall() + Config.load(repo).lease.ttl_s + 1
+
+    row = dispatch(repo, agent="controller", item="NOSTALE", now=future, briefs=False).data[
+        "actions"
+    ][0]
+    assert row["verb"] == "resume" and row["next_call"]["cli"] == "ddflow claim NOSTALE"
+    code, out, err = run_cli(repo, "claim", "NOSTALE", agent="next-lane")
+    assert code == 0, out + err
 
 
 def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
@@ -487,7 +519,11 @@ def test_b92_stop_handoff_does_not_resume_an_unclean_checkpoint(log, cfg):
 
 def test_b92_stop_handoff_revalidates_a_stale_checkpoint(log, cfg):
     log.append("task.added", "PAUSED", {"title": "paused"})
-    log.append("item.paused", "PAUSED", {"uncommitted": 0, "sha": "abc123"})
+    log.append(
+        "item.paused",
+        "PAUSED",
+        {"uncommitted": 0, "sha": "abc123", "branch": "ddflow/PAUSED"},
+    )
     st = fold(log.read_all())
     item = st.items["PAUSED"]
     now = epoch(item.paused["at"]) + cfg.lease.ttl_s + 1

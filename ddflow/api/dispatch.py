@@ -96,12 +96,13 @@ def dispatch(
     phase_only: bool = False,
     item: str = "",
     briefs: bool = True,
+    now: float | None = None,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
     if mode not in MODES:
         return O.failed("dispatch", f"unknown mode {mode!r}: one of {', '.join(MODES)}")
     log, cfg, st = _load(repo, agent)
-    now = CLOCK.wall()
+    now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
     p = plan_for(
         repo,
