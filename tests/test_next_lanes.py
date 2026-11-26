@@ -4,7 +4,7 @@
 One pure engine (`core.schedule.lanes_plan`) over the folded state and the scheduler's ready
 set; read only, zero events. Items that depend on each other or write the same files go to ONE
 lane in dependency order; independent groups spread across lanes in the optimizer's order. Hub
-files (`[lease] shared_globs`, `[lanes] chain_exclude_globs`) never join two items, and an item
+files (`[lease] shared_globs`, `[next] shared_ok_globs`) never join two items, and an item
 whose files a live lease holds is left out and named.
 """
 
@@ -44,7 +44,7 @@ def _state(*items):
 
 def _hub_cfg(*hub):
     cfg = Config()
-    cfg.lanes.chain_exclude_globs = list(hub)
+    cfg.next.shared_ok_globs = list(hub)
     return cfg
 
 
@@ -182,6 +182,23 @@ def test_a_group_goes_whole_to_a_lane_with_room_rather_than_cut_in_the_lighter_o
     got = LP.plan_lanes(st, Config(), ["a", "c", "d", "b", "e"], lanes=2, per_lane=3, live={})
     assert [_ids(ln["items"]) for ln in got["lanes"]] == [["a", "b"], ["c", "d", "e"]], got
     assert got["deferred"] == []
+
+
+def test_the_size_weights_and_the_unsized_weight_are_the_projects_knobs():
+    cfg = Config()
+    cfg.next.size_weights = {"XL": 5, "S": 1}
+    cfg.next.unsized_weight = 1
+    st = _state(_it("BIG", tags=["size:xl"]), _it("U1"), _it("U2"), _it("U3"))
+    got = LP.plan_lanes(st, cfg, ["BIG", "U1", "U2", "U3"], lanes=2, per_lane=4, live={})
+    assert [_ids(ln["items"]) for ln in got["lanes"]] == [["BIG"], ["U1", "U2", "U3"]]
+    assert [ln["load"] for ln in got["lanes"]] == [5, 3]
+
+
+def test_per_lane_defaults_to_the_next_knob(repo):
+    _queue(repo)
+    run_cli(repo, "config", "next.per_lane", "1")
+    got = _json(repo, "--lanes", "1")
+    assert got["per_lane"] == 1 and len(got["lanes"][0]["items"]) == 1
 
 
 # -- (d) live leases -------------------------------------------------------------------------

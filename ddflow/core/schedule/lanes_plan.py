@@ -16,8 +16,8 @@ One engine, three views, all read only:
   which would put two lanes on one file).
 
 Hub files never join two items: `[lease] shared_globs` (the pins, regenerated and never leased)
-and `[lanes] chain_exclude_globs` -- the same list the lane chains read (`_pipeline.chains`), so
-the two views agree on what a hot shared file is. An item overlapping a live lease of another
+and `[next] shared_ok_globs` (hot files that are leased as usual but must not decide placement).
+Balancing reads `[next] size_weights` for a `size:<label>` tag and `[next] unsized_weight`. An item overlapping a live lease of another
 agent is excluded and named (`admission.glob_conflict`, the rule `claim` refuses by).
 
 Pure: it reads the state, the config and the arguments it is given; no clock, no I/O.
@@ -34,26 +34,25 @@ from ..admission import conflicts, glob_conflict, shared_globs
 from ..model import OPEN, Item, Lease, State
 from ._pipeline import _deps, _overlaps
 
-#: The weight of a `size:S|M|L` tag when lanes are balanced; an item without one counts as M.
-SIZE_WEIGHT = {"S": 1, "M": 2, "L": 3}
 _SIZE_TAG = "size:"
-_UNSIZED = SIZE_WEIGHT["M"]
 
 
-def size_of(tags: Sequence[str]) -> int:
-    """The balancing weight of an item: its `size:S|M|L` tag, else M."""
+def size_of(cfg: Config, tags: Sequence[str]) -> int:
+    """The balancing weight of an item: its `size:<label>` tag in `[next] size_weights`
+    (labels case-insensitive), else `[next] unsized_weight`."""
+    weights = {k.strip().upper(): w for k, w in cfg.next.size_weights.items()}
     for t in tags:
         if t.startswith(_SIZE_TAG):
-            w = SIZE_WEIGHT.get(t[len(_SIZE_TAG) :].strip().upper())
+            w = weights.get(t[len(_SIZE_TAG) :].strip().upper())
             if w is not None:
                 return w
-    return _UNSIZED
+    return cfg.next.unsized_weight
 
 
 def hub_globs(cfg: Config) -> list[str]:
     """The globs that never join two items: `[lease] shared_globs` (and the other shared
-    lists) plus `[lanes] chain_exclude_globs`."""
-    return [*shared_globs(cfg), *cfg.lanes.chain_exclude_globs]
+    lists) plus `[next] shared_ok_globs`."""
+    return [*shared_globs(cfg), *cfg.next.shared_ok_globs]
 
 
 def _bounded(rows: list, limit: int) -> list:
@@ -264,7 +263,7 @@ def plan_lanes(
     cand = {i: state.items[i] for i in order}
     touching = _overlaps(cand, order, hub_globs(cfg))
     groups = _groups(order, needs, touching)
-    plan = _assign(groups, cand, lanes, per_lane)
+    plan = _assign(groups, cand, lanes, per_lane, cfg)
     out_lanes = []
     for name, members in plan["lanes"]:
         items = []
@@ -289,7 +288,7 @@ def plan_lanes(
             {
                 "lane": name,
                 "first": items[0]["id"] if items else "",
-                "load": sum(size_of(cand[r["id"]].tags) for r in items),
+                "load": sum(size_of(cfg, cand[r["id"]].tags) for r in items),
                 "items": items,
             }
         )
@@ -378,7 +377,7 @@ def _groups(order, needs, touching) -> list[list[str]]:
     return list(groups.values())
 
 
-def _assign(groups, cand, lanes: int, per_lane: int) -> dict[str, Any]:
+def _assign(groups, cand, lanes: int, per_lane: int, cfg: Config) -> dict[str, Any]:
     """Each group, best first, to the least-loaded lane that can hold it whole (ties: the lower
     lane); when none can, to the lane with the most room, the group cut there and its tail
     deferred behind that lane."""
@@ -401,7 +400,7 @@ def _assign(groups, cand, lanes: int, per_lane: int) -> dict[str, Any]:
         take = g[: per_lane - count[lane]]
         held[lane].append(take)
         count[lane] += len(take)
-        load[lane] += sum(size_of(cand[i].tags) for i in take)
+        load[lane] += sum(size_of(cfg, cand[i].tags) for i in take)
         deferred += [
             {"id": i, "lane": lane, "why": f"same cluster as {lane}; after it"}
             for i in g[len(take) :]

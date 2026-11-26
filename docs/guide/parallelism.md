@@ -371,18 +371,21 @@ $ ddflow next --independent-of A,B # a new parallel lane
   open items that wait only on that pool (marked `after`), behind what they need.
 - **Grouping.** Items with a needs edge or a direct glob overlap form one group, which goes to
   ONE lane in dependency order (`why` names the edge). Groups go, best-ranked first, to the
-  least-loaded lane with room; a `size:S|M|L` tag weighs 1/2/3 (none counts as M). A group longer
-  than the room left is cut and its tail listed under `deferred` behind that lane, never spread
-  to another; groups with no room left are `unplaced`.
-- **Hot shared files** never join two items: `[lease] shared_globs` and `[lanes]
-  chain_exclude_globs`, the same list the lane chains use.
+  least-loaded lane that can hold the whole group (none can: the lane with the most room). A
+  `size:<label>` tag weighs what `[next] size_weights` says (default S/M/L = 1/2/3; no known
+  tag: `[next] unsized_weight`, 2). A group longer than any lane's room is cut and its tail
+  listed under `deferred` behind that lane, never spread to another; groups with no room left
+  are `unplaced`.
+- **Hot shared files** never join two items: `[lease] shared_globs` and `[next]
+  shared_ok_globs` (the second stays leased as usual; it only stops deciding placement).
 - **Live leases.** An item whose globs overlap another agent's live lease is `excluded`, naming
   the lease and its holder; your own leases never exclude your work.
-- **Bounds.** `--per-lane` defaults to `[lanes] chain_max_items`; the `excluded`, `deferred`,
+- **Bounds.** `--per-lane` defaults to `[next] per_lane`; the `excluded`, `deferred`,
   `unplaced` and `rows` lists are cut at `[output] max_rows` with a `*_total` and a hint naming
   `--phase`/`--tag`/`--full`.
 - **Surfaces.** CLI flags above; MCP `ddflow_next` with `lanes`, `per_lane`, `related`,
-  `independent_of` (no new tool); config via `ddflow config lanes.chain_exclude_globs ...` or
+  `independent_of` (no new tool); the `[next]` knobs (`shared_ok_globs`, `per_lane`,
+  `size_weights`, `unsized_weight`) via the config file, `ddflow config next.<knob> ...` or
   `ddflow_configure`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
 
 ### Adaptive parallelism: configuration

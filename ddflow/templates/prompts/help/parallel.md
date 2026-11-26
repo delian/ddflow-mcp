@@ -90,11 +90,11 @@ priority orders each group. `bugs_first = false` orders by priority alone.
     ddflow next --independent-of A,B                   what a NEW parallel lane can take
 
 Items linked by needs or overlapping globs share ONE lane in dependency order; independent
-groups spread over the lanes in the optimizer's order (`size:S|M|L` tags balance them). Hub
-files (`[lease] shared_globs`, `[lanes] chain_exclude_globs`) join nothing; an item a live lease
-holds is excluded and named; `--ignore-cap` plans the cap-held items too. `--per-lane` defaults
-to `[lanes] chain_max_items`. MCP: `ddflow_next` with `lanes`, `per_lane`, `related` or
-`independent_of`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
+groups spread over the lanes in the optimizer's order, balanced by `size:` tags (`[next]
+size_weights`, `unsized_weight`). Hub files (`[lease] shared_globs`, `[next] shared_ok_globs`)
+join nothing; an item a live lease holds is excluded and named; `--ignore-cap` plans the
+cap-held items too. `--per-lane` defaults to `[next] per_lane`. MCP: `ddflow_next` with
+`lanes`, `per_lane`, `related` or `independent_of`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
 
 ## Whole suites queue, and wait for load
 

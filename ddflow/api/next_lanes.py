@@ -48,8 +48,8 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     agent: str = "",
 ) -> O.Outcome:
     """Answer exactly one of ``related``, ``independent_of`` or ``lanes`` (exit 1 when none,
-    or more than one, is asked, or an id names no item). ``per_lane`` 0 is `[lanes]
-    chain_max_items`; lists are cut at `[output] max_rows` unless ``full``."""
+    or more than one, is asked, or an id names no item). ``per_lane`` 0 is `[next]
+    per_lane`; lists are cut at `[output] max_rows` unless ``full``."""
     given = (bool(related), bool(independent_of), lanes is not None)
     asked = [m for m, v in zip(MODES, given, strict=True) if v]
     if len(asked) != 1:
@@ -82,7 +82,7 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
         data = LP.independent_of(st, cfg, targets, pool, live=live, agent=me, limit=limit)
         return _answer("independent_of", data, common, ["rows", "excluded"])
     data = LP.plan_lanes(
-        st, cfg, pool, lanes=int(lanes or 0), per_lane=per_lane or cfg.lanes.chain_max_items,
+        st, cfg, pool, lanes=int(lanes or 0), per_lane=per_lane or cfg.next.per_lane,
         live=live, agent=me, within=_within(st, kind, phase, tags), limit=limit,
     )  # fmt: skip
     return _answer("lanes", data, common, ["excluded", "deferred", "unplaced"])

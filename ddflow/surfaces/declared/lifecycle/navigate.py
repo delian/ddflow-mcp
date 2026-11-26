@@ -373,7 +373,7 @@ COMMANDS: tuple[Command, ...] = (
                 "per_lane",
                 type="integer",
                 help="Items per lane.",
-                cli_help="with --lanes: most items per lane (default [lanes] chain_max_items)",
+                cli_help="with --lanes: most items per lane (default [next] per_lane)",
                 default=None,
             ),
             *capped(True),
