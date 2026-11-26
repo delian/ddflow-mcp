@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "next.unsized_weight"
+new = '2'
+why = "ddflow next --lanes balances lanes by item size (NX-next-lanes); an item with no known size: tag weighs this much."
+effect = "An unsized item counts as an M (2) when lanes are balanced."
+impact = "additive"
