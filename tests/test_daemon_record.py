@@ -293,6 +293,9 @@ def test_missing_command_and_unknown_native_capability_are_unavailable():
         ({"checkpoint_ref": "AKIA0000000000000000"}, "checkpoint_ref is a non-secret"),
         ({"handle_ref": "user:hunter2@db.internal"}, "handle_ref is a non-secret"),
         ({"shards": ["C:/Windows/System32/drivers"]}, "each shard is a non-secret"),
+        ({"owner": "owner\n"}, "owner is an opaque identity"),
+        ({"supervisor": "native\n"}, "supervisor is an opaque id"),
+        ({"shards": ["events/one\n"]}, "each shard is a non-secret"),
     ],
 )
 def test_invalid_values_and_secret_shaped_references_are_refused(repo, change, message):
