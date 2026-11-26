@@ -83,7 +83,11 @@ def alive(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except (FileNotFoundError, ProcessLookupError):
-        return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        raise  # procfs is unavailable or hides this still-live process
 
 
 @pytest.fixture(autouse=True)
@@ -122,13 +126,33 @@ def test_b2a16e34510_alive_treats_proc_stat_disappearing_as_exit(monkeypatch, er
     pid = os.getpid()
     assert alive(pid)
 
-    monkeypatch.setattr(os, "kill", lambda _pid, _signal: None)
+    probes = 0
+
+    def exited_before_second_probe(_pid, _signal):
+        nonlocal probes
+        probes += 1
+        if probes == 2:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(os, "kill", exited_before_second_probe)
 
     def disappear(_path):
         raise error
 
     monkeypatch.setattr(Path, "read_text", disappear)
     assert not alive(pid)
+
+
+def test_b2a16e34510_alive_does_not_hide_an_unreadable_live_process(monkeypatch):
+    """A missing procfs entry is not an exit when the process still answers kill(0)."""
+    monkeypatch.setattr(os, "kill", lambda _pid, _signal: None)
+
+    def no_procfs_entry(_path):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(Path, "read_text", no_procfs_entry)
+    with pytest.raises(FileNotFoundError):
+        alive(os.getpid())
 
 
 def test_b2a16e34510_alive_does_not_hide_other_stat_errors(monkeypatch):
