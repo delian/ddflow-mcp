@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "forbidden-shared-venv"
+why = "An install run from a lane's worktree (uv pip install -e ., pip install -e ., uv run --active) wrote the primary checkout's shared .venv and repointed its editable ddflow at the lane's tree, so every plain ddflow call refused (bug B1e537cfe24)."
+effect = "The command hook refuses, from a linked worktree, uv pip install/sync/uninstall, pip install/uninstall and uv run/sync/add/remove --active when the environment they write lies outside the worktree, naming the worktree's own environment instead. DDFLOW_HOOKS_ALLOW=shared-venv lifts it; docs/guide/security.md lists what is allowed."
+impact = "additive"
