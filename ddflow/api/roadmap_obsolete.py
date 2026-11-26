@@ -51,6 +51,8 @@ SHOWN = 20
 #: The id the recheck runs under: NOT a cached gate (`resultcache.GATES`), so neither the result
 #: cache nor a shared in-flight run can hand back an outcome without the output it is read from.
 RUN_ID = "obsolete_recheck"
+#: The header pytest prints before the short test summary that `-rA` fills.
+_HEADER = "short test summary info"
 #: pytest's short-test-summary statuses (`-rA`); a line is ``<STATUS> <node id>[ - reason]``.
 _STATUSES = ("PASSED", "FAILED", "ERROR", "XFAIL", "XPASS", "SKIPPED")
 Recheck = Callable[[str, str], OBS.Recheck]
@@ -204,11 +206,19 @@ def _skip_belongs(rest: str, test_id: str) -> bool:
     return location.split(":", 1)[0] == test_id.split("::", 1)[0]
 
 
+def _summary_section(text: str) -> list[str]:
+    """The lines after pytest's LAST ``short test summary info`` header; [] without one, so a
+    status-shaped line a test printed (``-s``) is never read as a result."""
+    lines = text.splitlines()
+    heads = [n for n, line in enumerate(lines) if _HEADER in line]
+    return lines[heads[-1] + 1 :] if heads else []
+
+
 def _statuses(text: str, test_id: str) -> set[str]:
     """The short-summary statuses of every node that belongs to ``test_id`` (itself, one of
     its parameters, a test in a named file, or a skip in its file)."""
     found: set[str] = set()
-    for line in text.splitlines():
+    for line in _summary_section(text):
         status, _sep, rest = line.strip().partition(" ")
         if status == "SKIPPED" and _skip_belongs(rest, test_id):
             found.add(status)

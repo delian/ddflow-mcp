@@ -21,6 +21,8 @@ from ddflow.services import baseline_summary as BS
 
 RED_ID = "tests/test_red.py::test_red"
 GREEN_ID = "tests/test_red.py::test_green"
+#: The header pytest prints before its short test summary (`-rA`); only what follows it counts.
+SUMMARY = "=========================== short test summary info ============================\n"
 
 
 # -- the filed summary is a machine-readable contract ---------------------------------------
@@ -166,7 +168,7 @@ def test_a_skipped_id_beside_a_parametrised_pass_is_never_a_pass(repo):
 
     _project(repo)
     ids = ["tests/test_red.py::test_green", "tests/test_red.py::test_skipped"]
-    text = (
+    text = SUMMARY + (
         "PASSED tests/test_red.py::test_green[a]\n"
         "PASSED tests/test_red.py::test_green[b]\n"
         "SKIPPED [1] tests/test_red.py:9: unconditional skip\n"
@@ -191,7 +193,7 @@ def test_a_skipped_id_in_a_failing_run_is_never_a_pass(repo):
     ids = [RED_ID, "tests/test_red.py::test_skipped"]
 
     def fake_run(_g, _where):
-        text = f"SKIPPED [1] tests/test_red.py:9: skip\nFAILED {RED_ID} - assert False\n"
+        text = SUMMARY + f"SKIPPED [1] tests/test_red.py:9: skip\nFAILED {RED_ID} - assert False\n"
         return "failed", {"failed_tests": [RED_ID], "output_text": text}
 
     with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
@@ -316,7 +318,7 @@ def test_an_id_that_only_errors_on_the_base_is_no_verdict(repo):
         return "failed", {
             "failed_tests": [GREEN_ID],
             "errored_tests": [GREEN_ID],
-            "output_text": f"ERROR {GREEN_ID} - fixture boom\n1 error in 0.1s\n",
+            "output_text": SUMMARY + f"ERROR {GREEN_ID} - fixture boom\n1 error in 0.1s\n",
         }
 
     with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as recheck:
@@ -608,7 +610,9 @@ def test_a_skip_in_a_named_file_keeps_the_file_id_from_passing(repo):
 
     _project(repo)
     ids = ["tests/test_red.py"]
-    text = "PASSED tests/test_red.py::test_green\nSKIPPED [1] tests/test_red.py:12: needs db\n"
+    text = SUMMARY + (
+        "PASSED tests/test_red.py::test_green\nSKIPPED [1] tests/test_red.py:12: needs db\n"
+    )
 
     def fake_run(_g, _where):
         return "passed", {"output_text": text}
@@ -658,3 +662,24 @@ def test_a_decided_proposal_says_how_to_recheck_the_bug_again(repo):
 
     (note,) = [n for n in report.notes if "B-rejected" in n]
     assert pid in note and "rejected" in note and "expire" in note
+
+
+def test_a_pass_lookalike_printed_by_a_test_is_not_a_result(repo):
+    """Only pytest's short test summary counts, not status-shaped lines a test printed."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    skipped = "tests/test_red.py::test_skipped"
+    printed = f"PASSED {skipped}\n"
+    summary = SUMMARY + "SKIPPED [1] tests/test_red.py:9: skip\n1 skipped in 0.1s\n"
+
+    def fake_run(_g, _where):
+        return "passed", {"output_text": printed + summary}
+
+    def no_summary(_g, _where):
+        return "passed", {"output_text": printed}
+
+    for run in (fake_run, no_summary):
+        with RO.runner(repo, Config.load(repo), {"B": [skipped]}, run=run) as recheck:
+            assert recheck("B", skipped).status == "unavailable"
