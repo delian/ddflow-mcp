@@ -8,8 +8,9 @@ now code. `fill_order` is that policy as a pure, testable function, so the fill 
 coordination loop follows is one derivation, not a comment that drifts:
 
   1. ``recover``  -- an interrupted/orphaned item (RUNNING with no live lease):
-     `ddflow recover --item <id> --plan` then `claim --force`, so a crash's uncommitted
-     work is salvaged before anything new starts from scratch;
+     consume `action_row`'s bounded `next_call`, claiming missing/same-holder work and
+     using `recover --adopt` for a foreign lease, so a crash's preserved work is
+     recovered before anything new starts from scratch;
   2. ``bug``      -- an open-bug fix (bugs-first);
   3. ``unphased`` -- a task under no phase;
   4. ``ready``    -- the remaining ready items, by priority then id.
@@ -375,9 +376,9 @@ def monitor(
     holds and derives the ACTIONS that resume the loop, once, in code — the monitor
     the harness cron used to substitute for:
 
-      1. ``recover``  -- an INTERRUPTED item (RUNNING with no live lease): `ddflow
-         recover --item <id>` resumes it, so a crash's uncommitted work is salvaged
-         before anything new starts from scratch;
+      1. ``recover``  -- an INTERRUPTED item (RUNNING with no live lease): `action_row`
+         emits the bounded route, `ddflow claim <id>` for missing/same-holder work or
+         `ddflow recover --item <id> --adopt` for a foreign lease, before new work starts;
       2. ``complete`` -- an item that merged but was never completed: `ddflow complete
          <id>` records it, releasing what its open state still holds;
       3. ``resume``   -- a clean paused item in the ready set: claim its preserved branch
