@@ -22,6 +22,12 @@ What is passed, and how:
   listed in the lane's private manifest and ``remove`` deletes them with the lane;
 * the record: the launch note and ``doctor`` name the files, never their contents.
 
+Ports and adapters: the consent is the ``approval`` primitive (no new event kind); the file list
+is a ``Config`` knob (the layered config is the port); writes go through ``infra.fsio``
+(``atomic_write``); the operator's home comes from the ``adapters.env`` port in ``prepare``, and
+this module takes it as an argument, so tests pass a fake home. The rest is ``pathlib`` reads,
+``chmod`` and ``unlink`` inside the lane's own home, as the other lane prepares do.
+
 A lane whose template says ``auth = "harness_login"`` launches only when all of this holds; the
 refusal names the call that fixes it. The template field is the harness-agnostic part; which
 harness may use it is the operator's consent, one harness at a time.
@@ -30,7 +36,6 @@ harness may use it is the operator's consent, one harness at a time.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -144,77 +149,117 @@ def revoke(log: Any, harness: str, *, requested_agent: str = "") -> approval.App
     )
 
 
+def _lexical(p: Path) -> Path:
+    """``p`` with ``.`` and ``..`` collapsed by name (nothing resolved)."""
+    parts: list[str] = []
+    for part in p.parts[1:]:
+        if part == "..":
+            if parts:
+                parts.pop()
+        elif part != ".":
+            parts.append(part)
+    return Path(p.anchor, *parts)
+
+
 def _source(path: str, real_home: Path) -> tuple[Path, Path]:
-    """``(the file in the real home, its path relative to that home)``; refused outside it."""
+    """``(the file in the real home, its path relative to that home)``. Refused unless BOTH the
+    path as written and the file it resolves to (through any symlink) are under the home: a
+    symlink inside the home cannot hand a lane a file from outside it."""
     p = Path(path)
     if path == "~" or path.startswith("~/"):
         p = real_home / path[2:]
     if not p.is_absolute():
         raise AuthError(f"{path}: give a path under the home (`~/...` or absolute)")
-    full = Path(os.path.normpath(p))  # lexical: a `..` cannot climb out of the home
-    rel = None
-    for base, target in (
-        (Path(os.path.normpath(real_home)), full),
-        (real_home.resolve(), full.resolve()),
-    ):
-        try:
-            rel = target.relative_to(base)
-            break
-        except ValueError:
-            continue
-    if rel is None:
+    full = _lexical(p)
+    try:
+        rel = full.relative_to(_lexical(real_home))
+        full.resolve().relative_to(real_home.resolve())
+    except ValueError:
         raise AuthError(
             f"{path}: not under the home {real_home}, so it has no place in a lane's home"
-        )
-    if not rel.parts or ".." in rel.parts:
+        ) from None
+    if not rel.parts:
         raise AuthError(f"{path}: not a file under the home")
     return full, rel
 
 
+def _inside(home: Path, rel: Path) -> Path:
+    """``home / rel`` when no existing component below ``home`` is a symlink (the lane's agent
+    owns its home between launches and could point one at the real home); else ``AuthError``."""
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        raise AuthError(f"{rel}: not a path inside the lane's home")
+    cur = home
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            raise AuthError(f"{rel}: {cur.relative_to(home)} in the lane's home is a symlink")
+    return home / rel
+
+
+def _read_manifest(private_dir: Path) -> list[str]:
+    manifest = Path(private_dir) / MANIFEST
+    try:
+        got = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else []
+    except (OSError, ValueError):
+        got = []
+    return [str(x) for x in got] if isinstance(got, list) else []
+
+
+def _record(private_dir: Path, names: list[str]) -> None:
+    private_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fsio.atomic_write(private_dir / MANIFEST, json.dumps(names) + "\n", mode=0o600)
+
+
 def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) -> tuple[str, ...]:
     """Copy each file READ-ONLY (0400) from ``real_home`` to the same relative path under the
-    lane's ``home``; record the copies in ``private_dir``'s manifest. Returns the relative names.
-    Reads the real home only; raises ``AuthError`` naming the file (never its contents)."""
-    home = Path(home)
-    if home.resolve() == Path(real_home).resolve():
+    lane's ``home``. The copies of an earlier launch go first (a shrunk list leaves none behind),
+    and each copy is in the manifest BEFORE it is written, so a failure half-way leaves nothing
+    ``remove`` cannot find. Reads the real home only; raises ``AuthError`` naming the file, never
+    its contents."""
+    home, real_home = Path(home), Path(real_home)
+    if home.resolve() == real_home.resolve():
         raise AuthError("the lane's home is the real home: nothing is copied into it")
+    remove(home, private_dir)
     placed: list[str] = []
     for path in files:
-        src, rel = _source(path, Path(real_home))
+        src, rel = _source(path, real_home)
         if not src.is_file():
             raise AuthError(f"{path}: no such file")
         try:
             data = src.read_bytes()
         except OSError as e:
             raise AuthError(f"{path}: cannot be read ({e.strerror or e})") from None
-        dst = home / rel
-        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if dst.exists():
-            dst.chmod(0o600)  # a copy of an earlier launch: replaced, never appended to
-        fsio.atomic_write(dst, data, mode=COPY_MODE)
+        dst = _inside(home, rel)
         placed.append(str(rel))
-    private_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fsio.atomic_write(private_dir / MANIFEST, json.dumps(placed) + "\n", mode=0o600)
+        _record(private_dir, placed)
+        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _inside(home, rel)  # nothing became a symlink while the directories were made
+        if dst.is_symlink():
+            dst.unlink()  # the link itself, never what it points at
+        elif dst.exists():
+            dst.chmod(0o600)  # a stale copy: replaced, never appended to
+        fsio.atomic_write(dst, data, mode=COPY_MODE)
     return tuple(placed)
 
 
 def remove(home: Path, private_dir: Path) -> int:
-    """Delete the copies the manifest lists (inside ``home`` only). Returns how many."""
-    manifest = Path(private_dir) / MANIFEST
-    try:
-        got = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else []
-    except (OSError, ValueError):
-        got = []
-    names = got if isinstance(got, list) else []
+    """Delete the copies the manifest lists, inside ``home`` only: an entry under a symlinked
+    directory is skipped, a symlink in a copy's place is unlinked itself (never followed).
+    Returns how many files went."""
+    home = Path(home)
     gone = 0
-    for rel in names:
-        p = Path(home) / str(rel)
-        if ".." in Path(str(rel)).parts or Path(str(rel)).is_absolute():
+    for name in _read_manifest(private_dir):
+        try:
+            p = _inside(home, Path(name))
+        except AuthError:
             continue
-        if p.is_file():
+        if p.is_symlink():
+            p.unlink()
+        elif p.is_file():
             p.chmod(0o600)
             p.unlink()
             gone += 1
+    manifest = Path(private_dir) / MANIFEST
     if manifest.is_file():
         manifest.unlink()
     return gone

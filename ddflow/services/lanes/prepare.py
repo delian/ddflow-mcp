@@ -382,8 +382,12 @@ def _route_values(ep: Any, key: Any, r: PrepareRequest) -> dict[str, Any]:
 
 
 def _real_home() -> Path:
-    """The operator's home, which a login pass-through only READS (never the lane's)."""
-    return Path(ENV.DEFAULT.get("HOME") or Path.home())
+    """The operator's home (the ``env`` port's ``HOME``), which a pass-through only READS;
+    ``AuthError`` when it is unset (it is never guessed)."""
+    home = ENV.DEFAULT.get("HOME") or ""
+    if not home:
+        raise AuthError("HOME is not set, so the operator's login files cannot be found")
+    return Path(home)
 
 
 def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:

@@ -141,9 +141,8 @@ def _login_consent(name: str, cfg, log, agent: str) -> O.Outcome:
     revoking = name.startswith(AU.REVOKE_NAME)
     harness = name[len(AU.REVOKE_NAME if revoking else AU.GRANT_NAME) :]
     if not harness:
-        return O.failed(
-            "lanes", f"name the harness: `ddflow lanes approve {AU.GRANT_NAME}<harness>`"
-        )
+        prefix = AU.REVOKE_NAME if revoking else AU.GRANT_NAME
+        return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
     files = AU.files_for(cfg.lanes.auth, harness)
     try:
         if revoking:

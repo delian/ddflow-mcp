@@ -115,6 +115,10 @@ def problems(t: Template, root: Path | None = None) -> list[str]:
         out.append(f"auth must be one of {list(AU.AUTH_MODES)}")
     if t.name and ("/" in t.name or any(c.isspace() for c in t.name)):
         out.append("name must not contain whitespace or a slash")
+    if t.name.startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
+        out.append(
+            f"name must not start with {AU.GRANT_NAME!r} or {AU.REVOKE_NAME!r} (reserved for login consents)"
+        )
     out += _harness_problems(t, root)
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")

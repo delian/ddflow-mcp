@@ -377,3 +377,110 @@ def test_doctor_names_the_pass_through(repo):
     (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
     code, out, err = run_cli(repo, "doctor")
     assert "lane login pass-through claude: NOT consented" in out + err
+
+
+# --- review round 1: symlinks, stale copies, half-way failures, the env port ------------------
+
+
+def test_a_symlink_inside_the_real_home_pointing_outside_is_refused(tmp_path, real_home):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "token").write_text("not-the-operators")
+    (real_home / ".app").symlink_to(outside)
+    with pytest.raises(AU.AuthError, match="not under the home"):
+        AU.place(tmp_path / "lane", tmp_path / "lane" / "p", ("~/.app/token",), real_home)
+
+
+def test_a_symlinked_directory_in_the_lane_home_is_never_written_through(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (lane / ".claude").symlink_to(real_home / ".claude")  # the lane's agent planted it
+    before = (real_home / REL).stat().st_mode
+    with pytest.raises(AU.AuthError, match="symlink"):
+        AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    assert (real_home / REL).read_text() == LOGIN and (real_home / REL).stat().st_mode == before
+    assert sorted(p.name for p in (real_home / ".claude").iterdir()) == [".credentials.json"]
+
+
+def test_a_symlink_in_the_copys_place_is_replaced_not_followed(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    (lane / ".claude").mkdir(parents=True)
+    target = tmp_path / "victim"
+    target.write_text("keep")
+    target.chmod(0o644)
+    (lane / REL).symlink_to(target)
+    AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    assert not (lane / REL).is_symlink() and (lane / REL).read_text() == LOGIN
+    assert target.read_text() == "keep" and (target.stat().st_mode & 0o777) == 0o644
+
+
+def test_a_shrunk_list_leaves_no_stale_copy(tmp_path, real_home):
+    (real_home / ".other").write_text("second")
+    lane = tmp_path / "lane"
+    AU.place(lane, lane / "p", ("~/" + REL, "~/.other"), real_home)
+    AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    assert (lane / REL).exists() and not (lane / ".other").exists()
+
+
+def test_a_failure_half_way_leaves_nothing_remove_cannot_find(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    with pytest.raises(AU.AuthError):
+        AU.place(lane, lane / "p", ("~/" + REL, "~/.missing"), real_home)
+    assert (lane / REL).exists()
+    AU.remove(lane, lane / "p")
+    assert not (lane / REL).exists()
+
+
+def test_remove_never_deletes_through_a_symlinked_directory(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    (lane / REL).chmod(0o600)
+    (lane / REL).unlink()
+    (lane / ".claude").rmdir()
+    (lane / ".claude").symlink_to(real_home / ".claude")
+    AU.remove(lane, lane / "p")
+    assert (real_home / REL).read_text() == LOGIN
+
+
+def test_no_home_in_the_env_port_refuses_never_guesses(
+    tmp_path, tree, real_home, person, monkeypatch
+):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    monkeypatch.delenv("HOME")
+    r = LN.launch(_request(tmp_path, tree, tpl(), rec, cfg_with()))
+    assert isinstance(r, LN.Refused) and "HOME is not set" in " ".join(r.reasons)
+
+
+def test_a_consent_without_a_file_list_still_refuses(tmp_path, tree, real_home, person):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    cfg = cfg_with()
+    cfg.lanes.auth = {"claude-code": ["~/" + REL]}  # keyed under another name: no list for claude
+    r = LN.launch(_request(tmp_path, tree, tpl(), rec, cfg))
+    assert isinstance(r, LN.Refused) and "no files in [lanes].auth.claude" in " ".join(r.reasons)
+
+
+def test_template_names_cannot_take_the_consent_prefixes(tree):
+    repo, _, _ = tree
+    descriptor(repo)
+    for name in ("auth:claude", "revoke-auth:claude"):
+        assert any("reserved" in p for p in T.problems(tpl(name=name), root=repo))
+
+
+def test_an_empty_revoke_names_the_revoke_command(repo):
+    from ddflow.api import lane_views  # noqa: PLC0415
+    from ddflow.api._base import _load  # noqa: PLC0415
+
+    from conftest import run_cli  # noqa: PLC0415
+
+    run_cli(repo, "init")
+    log, cfg, st = _load(repo, "")
+    got = lane_views.lane_template_approve(repo, "revoke-auth:", cfg, log, st)
+    assert not got.ok and "revoke-auth:<harness>" in got.reason
