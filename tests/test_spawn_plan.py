@@ -656,3 +656,16 @@ def test_the_text_prints_the_run_call_and_why_run_is_not_available():
     assert "run (not available): spawn.enabled is false" in off
     unwritten = P.plan(_spec("hermes"), _inputs("hermes", brief_file="rel/b.md", remote=True))
     assert "write first: rel/b.md" in R.text(unwritten.to_dict())
+
+
+def test_two_plans_with_different_briefs_never_share_a_brief_file(repo):
+    from ddflow.api import spawn as api
+
+    run_cli(repo, "init")
+    a = api.spawn(repo, plan=True, worker="hermes", model="m", master="claude", task="brief A")
+    b = api.spawn(repo, plan=True, worker="hermes", model="m", master="claude", task="brief B")
+    pa, pb = (o.data["plan"]["agent_action"]["files"][0]["path"] for o in (a, b))
+    from pathlib import Path
+
+    assert pa != pb and Path(pa).read_text() == "brief A" and Path(pb).read_text() == "brief B"
+    assert oct(Path(pa).stat().st_mode & 0o777) == "0o600"

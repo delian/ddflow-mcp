@@ -18,6 +18,7 @@ from typing import Any
 from ..adapters import env as _env
 from ..adapters import fs as _fs
 from ..core import outcome as O
+from ..core.digest import content_digest
 from ..infra import container as _container
 from ..infra import fsio as _fsio
 from ..infra import worktree as _W
@@ -131,10 +132,12 @@ def _run_info(repo: Path, cfg: Any, st: Any, worker: str) -> P.RunInfo:
 
 def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
-    relative to the worker's cwd for the caller to write; local: written here, private (0600)."""
+    relative to the worker's cwd for the caller to write; local: written here, private (0600).
+    The files are bounded by XA-spawn-prune (spawn.keep_ended), with the lane files."""
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
-    rel = BRIEFS / f"{P.agent_name(spec)}.md"
+    # named by its content too: two plans for one worker with different briefs never share a file
+    rel = BRIEFS / f"{P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
     if remote:
         return rel.as_posix(), False
     path = (Path(repo) / rel).resolve()
