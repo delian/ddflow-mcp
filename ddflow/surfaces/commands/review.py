@@ -261,7 +261,7 @@ def _detach_note(pid: int, log: str) -> str:
 
 #: The progress line a review prints when its first reviewer starts (`api/review/run.py`): past it,
 #: every guard that could refuse the round has passed.
-REVIEW_STARTED = re.compile(r"^→ \S+ \(\S*\) reviewing \d+ chars from ", re.M)
+REVIEW_STARTED = re.compile(r"^→ .+? \(\S*\) reviewing \d+ chars from ", re.M)
 
 
 def _detach(a, c: Ctx) -> int:

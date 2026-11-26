@@ -95,6 +95,9 @@ def test_the_started_marker_matches_the_reviews_progress_line():
     line = "→ lan-x (deepseek) reviewing 4793 chars from delta review of 2 commits since abc"
     assert REVIEW_STARTED.search("noise\n" + line + "\n")
     assert not REVIEW_STARTED.search("→ order (cross-family first, then priority): a, b\n")
+    assert REVIEW_STARTED.search(
+        "→ lan box (deepseek) reviewing 10 chars from main..HEAD\n"
+    )  # spaced name
 
 
 def _log(tmp_path, text: str) -> str:

@@ -217,12 +217,14 @@ def test_detach_relaunches_the_review_as_the_resolved_holder(monkeypatch):
         return SimpleNamespace(exit=0, data={"id": "j", "pid": 1, "log": "/tmp/l"}, reason="")
 
     monkeypatch.setattr(CR.AJ, "job_detach", fake_detach)
+    monkeypatch.setattr(CR.AJ, "watch_detached", lambda *a, **k: CR.AJ.Watched("started"))
     a = SimpleNamespace(_argv=["--detach", "T1", "--gate", "critic"], id=["T1"])
     c = SimpleNamespace(
         repo=Path("."),
         called_from=Path("."),
         log=SimpleNamespace(agent_id="role"),
         out=lambda *a, **k: None,
+        json=False,
     )
     assert CR._detach(a, c) == CR.OK
     assert "--agent=role" in called["command"], called
