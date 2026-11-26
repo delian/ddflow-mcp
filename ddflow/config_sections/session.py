@@ -11,6 +11,8 @@ from ._docs import declare, int_at_least, knob
 
 #: What `[session].progress_after_complete` accepts (services/progress_line).
 PROGRESS_MODES = ("on", "phase", "off")
+#: What the session-END hook does with the items its agent holds (D-stop-auto-at-session-end-2026-11-26).
+STOP_AT_END_MODES = ("auto", "off")
 
 #: The Claude Code auto-compact window range the docs spell (0 = harness default).
 CLAUDE_WINDOW_OFF = 0
@@ -169,6 +171,12 @@ class SessionConfig:
     inflight_note: bool = knob(
         True,
         doc="At the Stop and SessionEnd hooks, write what the session is doing (the items it holds, the last gate and the next one) as a session note, once per change. Off writes none; the hooks still close the session.",
+    )
+    stop_at_end: str = knob(
+        "auto",
+        doc="At the session-END hook (Claude Code and Gemini SessionEnd, kilo/opencode session.deleted, any harness whose descriptor maps session_end), run `ddflow stop --auto` for the hook's agent: every item it holds is paused (WIP committed on the item's branch, lease released, item open) and nothing is merged or completed. Never at the per-turn Stop hook, which fires after every reply (P-agent-parity.continuation decides there). When another open session of the same agent was active within lease.ttl_s, nothing is paused. auto (default) | off.",
+        choices=STOP_AT_END_MODES,
+        strictest=("auto", "leaves no item RUNNING under a lapsing lease"),
     )
     interrupted_close_max: int = knob(
         20,

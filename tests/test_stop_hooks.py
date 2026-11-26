@@ -1,0 +1,136 @@
+"""B-hy-stop-hooks: the session-END hook leaves the agent's items correct (`ddflow stop --auto`).
+
+Decision D-stop-auto-at-session-end-2026-11-26: the canonical `session_end` event (Claude Code and
+Gemini SessionEnd, kilo/opencode `session.deleted`) pauses what the hook's agent holds and lands
+nothing; the per-turn `stop` event (Claude Stop, kilo/opencode `session.idle`) pauses nothing (a turn
+end is not a session end; continuing or stopping there is P-agent-parity.continuation's call). Two
+sessions sharing one identity: the one ending does not pause the other's work. Knob
+[session].stop_at_end auto|off. Driven through the real CLI entry point the harness hooks call.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _cli_helpers import run_cli
+
+AGENT = "lane-a"
+ITEM = "X-1"
+#: The harnesses whose descriptor maps the canonical session_end and per-turn stop events, and
+#: the key the hook's stdin names the session by. kilo/opencode have no project-level plugin
+#: routing session.deleted / session.idle to `ddflow hooks run` yet (XA-opencode-project-plugin):
+#: the entry point is pinned here with the payload that plugin will send.
+HARNESSES = {
+    "claude": "session_id",
+    "gemini": "session_id",
+    "kilo": "session_id",
+    "opencode": "session_id",
+}
+
+
+def _hook(
+    repo: Path, event: str, harness: str, sid: str, agent: str = AGENT
+) -> tuple[int, str, str]:
+    payload = {HARNESSES[harness]: sid, "reason": "exit", "cwd": str(repo), "prompt": "go on"}
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), "--agent", agent, "hooks", "run",
+         event, "--harness", harness],
+        input=json.dumps(payload), capture_output=True, text=True, cwd=repo, timeout=300,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )  # fmt: skip
+    return p.returncode, p.stdout, p.stderr
+
+
+def _show(repo: Path, item: str = ITEM) -> dict:
+    _c, out, _e = run_cli(repo, "--json", "show", item)
+    return json.loads(out)
+
+
+def _paused(repo: Path) -> list[dict]:
+    return [
+        json.loads(ln)
+        for f in (repo / ".ddflow" / "events").glob("*.jsonl")
+        for ln in f.read_text().splitlines()
+        if '"item.paused"' in ln and json.loads(ln)["kind"] == "item.paused"
+    ]
+
+
+@pytest.fixture
+def held(repo, monkeypatch, tmp_path):
+    """An initialised project where AGENT holds ITEM in its worktree, with uncommitted work."""
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    (tmp_path / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
+    run_cli(repo, "init")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt", "--no-verify"], check=True)
+    run_cli(repo, "task", "add", ITEM, "--title", "work", "--globs", "src/*.py")
+    code, out, err = run_cli(repo, "--json", "claim", ITEM, agent=AGENT)
+    assert code == 0, out + err
+    wt = Path(json.loads(out)["worktree"])
+    (wt / "src").mkdir(exist_ok=True)
+    (wt / "src" / "wip.py").write_text("x = 1\n")
+    return repo
+
+
+def _set(repo: Path, key: str, value: str) -> None:
+    code, out, err = run_cli(repo, "config", key, value)
+    assert code == 0, out + err
+
+
+@pytest.mark.parametrize("harness", list(HARNESSES))
+def test_the_session_end_hook_pauses_what_the_agent_holds(held, harness):
+    code, _out, err = _hook(held, "session_end", harness, f"s-{harness}")
+    assert code == 0, err
+    it = _show(held)
+    assert not (it.get("lease") or {}).get("holder"), it  # the lease is given back
+    assert it["state"] == "open", it["state"]  # paused, never merged or completed
+    paused = [e for e in _paused(held) if e["subject"] == ITEM]
+    assert len(paused) == 1 and "stop --auto" in paused[0]["data"]["note"], paused
+    branch = f"ddflow/{ITEM}"
+    files = subprocess.run(
+        ["git", "-C", str(held), "show", "--name-only", "--format=", branch],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert "src/wip.py" in files, files  # the WIP is committed on the item's branch, not lost
+
+
+@pytest.mark.parametrize("harness", list(HARNESSES))
+def test_the_per_turn_stop_hook_pauses_nothing(held, harness):
+    code, _out, err = _hook(held, "stop", harness, f"s-{harness}")
+    assert code == 0, err
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
+    assert _paused(held) == []
+
+
+def test_another_open_session_of_the_same_agent_keeps_its_work(held):
+    """Two sessions share one identity (the tree-derived default does this): the one ending must
+    not pause what the live one is working on."""
+    code, _o, err = _hook(held, "prompt", "claude", "s-live")  # the other session is active
+    assert code == 0, err
+    code, _o, err = _hook(held, "session_end", "claude", "s-ending")
+    assert code == 0, err
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
+    assert _paused(held) == []
+    assert "another open session" in err, err
+
+
+def test_the_knob_turns_it_off(held):
+    _set(held, "session.stop_at_end", "off")
+    code, _o, err = _hook(held, "session_end", "claude", "s-1")
+    assert code == 0, err
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
+    assert _paused(held) == []
+
+
+def test_an_agent_that_holds_nothing_ends_quietly(held):
+    code, _o, err = _hook(held, "session_end", "claude", "s-other", agent="someone-else")
+    assert code == 0 and "Traceback" not in err, err
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
