@@ -48,9 +48,11 @@ from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
+from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
 from . import opencode as OC
+from .auth import AuthError
 
 #: The private files of a generic lane, under ``<home>/<PRIVATE_DIR>``.
 PRIVATE_DIR = "ddflow-lane"
@@ -338,8 +340,25 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     hl = h.headless
     return {
         "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
-        "base_url": ep.base_url if hl.base_url_flag else "",
+        "base_url": ep.base_url if hl.base_url_flag and ep is not None else "",
     }
+
+
+def _real_home() -> Path:
+    """The operator's home, which a login pass-through only READS (never the lane's)."""
+    return Path(ENV.DEFAULT.get("HOME") or Path.home())
+
+
+def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
+    """The consented login files of a ``harness_login`` template, ``None`` for a route template,
+    or an ``unavailable`` Result naming the call that fixes it (no list, no consent)."""
+    if getattr(r.template, "auth", AU.ROUTE) != AU.HARNESS_LOGIN:
+        return None
+    files = AU.files_for(r.cfg.lanes.auth, r.harness)
+    v = AU.consent(r.state, r.harness, files)
+    if not v.ok:
+        return unavailable(f"login pass-through refused: {v.why}")
+    return files
 
 
 def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
@@ -375,14 +394,28 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(got_rules, Result):
         return got_rules
     rules, rules_note = got_rules
-    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
-    if isinstance(ep, Result):
-        return ep
-    key = E.resolve_key(ep) if ep.api_key_env else None
-    if ep.api_key_env and not key:
-        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    login = _login_files(r)
+    if isinstance(login, Result):
+        return login
+    ep, key = None, None
+    if login is None or r.route:  # a harness login may still name a route (its model, its URL)
+        ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
+        if isinstance(ep, Result):
+            return ep
+        key = E.resolve_key(ep) if ep.api_key_env else None
+        if ep.api_key_env and not key:
+            return unavailable(
+                key.reason or f"no API key: set ${ep.api_key_env} in the environment"
+            )
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    login_note = ""
+    if login is not None:
+        try:
+            placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
+        except AuthError as e:
+            return unavailable(f"login pass-through for {r.harness}: {e}")
+        login_note = AU.note(r.harness, placed)
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
     if not isinstance(hooks, LH.Prepared):
         return hooks
@@ -409,14 +442,14 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         hl,
         autonomy=h.autonomy,
         stream_rules=rules,
-        model=ep.model,
+        model=ep.model if ep is not None else (r.model or getattr(t, "model", "")),
         effort=getattr(t, "effort", ""),
         **_route_args(h, ep, t),
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        env=E.launch_env(ep, key),
-        secret_env=E.secret_env(ep, key),
+        env=E.launch_env(ep, key) if ep is not None else {},
+        secret_env=E.secret_env(ep, key) if ep is not None else {},
         fixed_env={**hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
@@ -427,7 +460,12 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return spec
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
-    notes = (f"headless.argv fact: {fact}", rules_note, hooks.note)
+    notes = (
+        f"headless.argv fact: {fact}",
+        rules_note,
+        hooks.note,
+        *([login_note] if login_note else []),
+    )
     return Prep(b, spec, hooks, None, home, notes)
 
 
@@ -436,6 +474,7 @@ def cleanup(home: Path) -> str:
     (the home itself is the caller's)."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
+    AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
     if private.is_dir():
         fsio.rmtree_owned(private)
     return out

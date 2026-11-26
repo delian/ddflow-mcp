@@ -1,0 +1,331 @@
+"""AA-lane-native-auth: a lane may use its harness's own login, READ-ONLY, once a PERSON consented
+for THAT harness (D-any-to-any-answers-2026-11-26; operator consent for claude 2026-11-26).
+
+The falsifier: before this item a template had no `auth` field, a lane needed a model-catalog
+route, and lane_headless gave the lane a private HOME with nothing in it, so a claude lane could
+not use the operator's Claude login at all.
+
+Only fakes run: a fake home with a fake login file, the fake agent behind a `claude` wrapper.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.config._errors import InvalidValue
+from ddflow.core.events import Event
+from ddflow.core.model import fold
+from ddflow.services import approval
+from ddflow.services.lanes import auth as AU
+from ddflow.services.lanes import launch as LN
+from ddflow.services.lanes import launch_template as T
+from ddflow.services.lanes import prepare as PR
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lanes_fixture import T0, Log, iso
+from test_lane_launch_generic import (  # noqa: F401  (tree is a fixture)
+    FAKE_AGENT,
+    _env,
+    cat,
+    descriptor,
+    streams,
+    tree,
+)
+
+LOGIN = "FAKE-LOGIN-0"  # not a credential: the fake home's login file
+REL = ".claude/.credentials.json"
+#: A fake `claude`: records what its HOME holds at the login path, then replays one line.
+WRAPPER = """#!{py}
+import json, os, stat, sys
+if "--version" in sys.argv:
+    print("2.1.0"); sys.exit(0)
+p = os.path.join(os.environ["HOME"], {rel!r})
+seen = {{"home": os.environ["HOME"], "argv": sys.argv[1:],
+        "login": open(p).read() if os.path.exists(p) else None,
+        "mode": oct(stat.S_IMODE(os.stat(p).st_mode)) if os.path.exists(p) else None}}
+json.dump(seen, open({rec!r}, "w"))
+os.execv({py!r}, [{py!r}, {fake!r}, {recording!r}])
+"""
+
+
+class Rec:
+    """A log `approval.grant` can append to and `fold` can read."""
+
+    def __init__(self, base: Log | None = None) -> None:
+        self.log = base or Log()
+
+    def append(self, kind, subject, data):
+        self.add(kind, subject, "op", data)
+
+    def add(self, kind, subject, agent, data):
+        e = Event(kind=kind, subject=subject, data=dict(data), agent=agent,
+                  lamport=len(self.log.events) + 1, ts=iso(T0 + len(self.log.events)))  # fmt: skip
+        self.log.events.append(Event(**{**e.__dict__, "id": e.compute_id()}))
+
+    def state(self):
+        return fold(list(self.log.events), strict=False)
+
+
+@pytest.fixture
+def person(monkeypatch):
+    monkeypatch.setattr(approval, "agent_marker", lambda who="": "")
+
+
+@pytest.fixture
+def real_home(tmp_path, monkeypatch):
+    h = tmp_path / "real-home"
+    (h / ".claude").mkdir(parents=True)
+    (h / REL).write_text(LOGIN)
+    monkeypatch.setenv("HOME", str(h))
+    return h
+
+
+def cfg_with(files=("~/" + REL,)) -> Config:
+    cfg = Config()
+    cfg.swarm.launch_enabled = True
+    cfg.lanes.auth = {"claude": list(files)}
+    return cfg
+
+
+def tpl(**kw) -> T.Template:
+    base = {"name": "cl-login", "harness": "claude", "route": "", "family": "anthropic",
+            "budget_usd": 1.0, "trust": 1, "auth": AU.HARNESS_LOGIN,
+            "price_in": 3.0, "price_out": 15.0}  # the operator's estimate: the budget stays enforced  # fmt: skip
+    return T.Template(**{**base, **kw})
+
+
+# --- the consent: per harness, a person's, bound to the list, revocable ------------------------
+
+
+def test_no_consent_is_no_and_names_the_person_command():
+    v = AU.consent(Rec().state(), "claude", ("~/" + REL,))
+    assert not v.ok and "ddflow lanes approve auth:claude" in v.why
+
+
+def test_an_agent_cannot_consent():
+    rec = Rec()
+    with pytest.raises(approval.ApprovalRefused):
+        AU.grant(rec, "claude", ("~/" + REL,), requested_agent="impl-x")
+    assert rec.log.events == []
+
+
+def test_a_person_consents_to_exactly_the_list(person):
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    assert AU.consent(rec.state(), "claude", ("~/" + REL,)).ok
+    changed = AU.consent(rec.state(), "claude", ("~/" + REL, "~/.claude.json"))
+    assert not changed.ok and "changed since" in changed.why
+
+
+def test_consent_is_per_harness_never_blanket(person):
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    assert not AU.consent(rec.state(), "codex", ("~/" + REL,)).ok
+
+
+def test_a_revocation_withdraws_it_and_a_new_grant_restores_it(person):
+    rec = Rec()
+    files = ("~/" + REL,)
+    AU.grant(rec, "claude", files)
+    AU.revoke(rec, "claude")
+    v = AU.consent(rec.state(), "claude", files)
+    assert not v.ok and "revoked" in v.why
+    AU.grant(rec, "claude", files)
+    assert AU.consent(rec.state(), "claude", files).ok
+
+
+def test_an_empty_list_cannot_be_consented(person):
+    with pytest.raises(approval.ApprovalRefused):
+        AU.grant(Rec(), "claude", ())
+
+
+def test_a_grant_made_by_hand_without_the_human_mark_consents_nothing():
+    rec = Rec()
+    rec.add("approval.granted", AU.subject("claude"), "impl",
+            {"subject": AU.subject("claude"), "digest": AU.digest("claude", ["~/" + REL]),
+             "user": "impl", "host": "h", "human": False, "note": ""})  # fmt: skip
+    assert not AU.consent(rec.state(), "claude", ("~/" + REL,)).ok
+
+
+# --- the copy: read-only, inside the lane home, never the real home ---------------------------
+
+
+def test_place_copies_read_only_and_never_writes_the_real_home(tmp_path, real_home):
+    before = sorted(p.name for p in real_home.rglob("*"))
+    lane = tmp_path / "lane-home"
+    got = AU.place(lane, lane / PR.PRIVATE_DIR, ("~/" + REL,), real_home)
+    assert got == (REL,)
+    copy = lane / REL
+    assert copy.read_text() == LOGIN and (copy.stat().st_mode & 0o777) == 0o400
+    assert sorted(p.name for p in real_home.rglob("*")) == before
+    assert (real_home / REL).read_text() == LOGIN
+    assert AU.remove(lane, lane / PR.PRIVATE_DIR) == 1 and not copy.exists()
+
+
+@pytest.mark.parametrize("bad", ["/etc/hostname", "~/../outside", "relative/path"])
+def test_a_path_outside_the_home_is_refused(tmp_path, real_home, bad):
+    with pytest.raises(AU.AuthError):
+        AU.place(tmp_path / "lane", tmp_path / "lane" / "p", (bad,), real_home)
+
+
+def test_a_missing_file_is_refused_by_name(tmp_path, real_home):
+    with pytest.raises(AU.AuthError, match="no such file"):
+        AU.place(tmp_path / "lane", tmp_path / "lane" / "p", ("~/.nope",), real_home)
+
+
+def test_the_real_home_as_the_lane_home_is_refused(real_home):
+    with pytest.raises(AU.AuthError, match="real home"):
+        AU.place(real_home, real_home / "p", ("~/" + REL,), real_home)
+
+
+# --- the template ---------------------------------------------------------------------------
+
+
+def test_a_route_template_keeps_its_digest():
+    """`auth` at its default stays out of the canonical form: approvals made before survive."""
+    t = T.Template(name="a", harness="claude", route="r", family="x", budget_usd=1.0)
+    assert "auth" not in t.canonical()
+
+
+def test_harness_login_may_leave_the_route_empty_and_is_in_the_digest(tree):
+    repo, _, _ = tree
+    descriptor(repo)
+    assert T.problems(tpl(), root=repo) == []
+    assert "harness_login" in tpl().canonical()
+    assert "route is empty" in " ".join(T.problems(tpl(auth=AU.ROUTE), root=repo))
+
+
+def test_an_unknown_auth_mode_is_refused(tree):
+    repo, _, _ = tree
+    descriptor(repo)
+    assert any("auth must be one of" in p for p in T.problems(tpl(auth="magic"), root=repo))
+
+
+def test_a_registered_extension_refuses_harness_login(tree):
+    repo, _, _ = tree
+    bad = T.problems(tpl(harness="kilo", route="r"), root=repo)
+    assert any("auth" in p and "not supported" in p for p in bad)
+
+
+def test_the_committed_config_cannot_set_the_auth_table_and_the_local_layer_can(tmp_path):
+    """A cloned project must not make ddflow read a credential: operator-only."""
+    (tmp_path / ".ddflow" / "local").mkdir(parents=True)
+    (tmp_path / ".ddflow" / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.x"]\n')
+    with pytest.raises(InvalidValue, match="operator-only"):
+        Config.load(tmp_path)
+    (tmp_path / ".ddflow" / "config.toml").write_text("")
+    (tmp_path / ".ddflow" / "local" / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.x"]\n')
+    assert Config.load(tmp_path).lanes.auth == {"claude": ["~/.x"]}
+
+
+# --- the launch -------------------------------------------------------------------------------
+
+
+def _fake_claude(tmp_path):
+    from ddflow.services.lanes import opencode as OC  # noqa: PLC0415
+
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    (tmp_path / "recording.jsonl").write_text(
+        '{"type":"system","subtype":"init","session_id":"s"}\n'
+    )
+    p = d / "claude"
+    p.write_text(WRAPPER.format(py=sys.executable, rel=REL, rec=str(tmp_path / "seen.json"),
+                                fake=str(FAKE_AGENT), recording=str(tmp_path / "recording.jsonl")))  # fmt: skip
+    p.chmod(0o755)
+    return OC.Binary("claude", str(p), "2.1.0", True)
+
+
+def _request(tmp_path, tree, t, rec, cfg):
+    from ddflow.services.swarm import score  # noqa: PLC0415
+
+    repo, wt, home = tree
+    rec.log.task("X-1", "src/a/*.py")
+    rec.add("approval.granted", t.subject, "op", {"subject": t.subject, "digest": t.digest(),
+            "human": True, "user": "op", "host": "h", "note": ""})  # fmt: skip
+    return LN.Request(template=t, item="X-1", agent="lane-7", repo=repo, worktree=wt, home=home,
+                      state=rec.state(), cat=cat(tmp_path), cfg=cfg, binary=_fake_claude(tmp_path),
+                      world=score.World())  # fmt: skip
+
+
+def test_a_consented_claude_login_reaches_the_lane_read_only(tmp_path, tree, real_home, person):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    r = LN.launch(_request(tmp_path, tree, tpl(), rec, cfg_with()))
+    assert isinstance(r, LN.Launched), r
+    list(r.driver.events(r.handle, idle_s=5))
+    r.driver.stop(r.handle)
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen["home"] == str(home) and seen["login"] == LOGIN and seen["mode"] == "0o400"
+    note = " ".join(r.prep.notes)
+    assert REL in note and LOGIN not in note and LOGIN not in repr(r)
+    assert (real_home / REL).read_text() == LOGIN
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)
+    assert not (home / REL).exists()
+
+
+def test_without_consent_the_lane_does_not_start_and_nothing_is_copied(tmp_path, tree, real_home):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    r = LN.launch(_request(tmp_path, tree, tpl(), Rec(), cfg_with()))
+    assert isinstance(r, LN.Refused)
+    assert "ddflow lanes approve auth:claude" in " ".join(r.reasons)
+    assert not (home / REL).exists() and not (tmp_path / "seen.json").exists()
+
+
+def test_a_revoked_consent_stops_the_next_launch(tmp_path, tree, real_home, person):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    AU.revoke(rec, "claude")
+    r = LN.launch(_request(tmp_path, tree, tpl(), rec, cfg_with()))
+    assert isinstance(r, LN.Refused) and "revoked" in " ".join(r.reasons)
+
+
+def test_a_route_template_copies_no_login(tmp_path, tree, real_home, person):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    rec = Rec()
+    AU.grant(rec, "claude", ("~/" + REL,))
+    t = tpl(route="lan-vllm", auth=AU.ROUTE, family="deepseek", price_in=1.0, price_out=2.0)
+    r = LN.launch(_request(tmp_path, tree, t, rec, cfg_with()))
+    assert isinstance(r, LN.Launched), r
+    list(r.driver.events(r.handle, idle_s=5))
+    r.driver.stop(r.handle)
+    assert json.loads((tmp_path / "seen.json").read_text())["login"] is None
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)
+
+
+# --- doctor --------------------------------------------------------------------------------
+
+
+def test_doctor_lists_every_pass_through_and_its_consent(person):
+    rec = Rec()
+    table = {"claude": ["~/" + REL], "codex": ["~/.codex/auth.json"]}
+    AU.grant(rec, "claude", table["claude"])
+    notes = AU.doctor_notes(table, rec.state())
+    assert len(notes) == 2
+    claude = next(n for n in notes if " claude:" in n)
+    codex = next(n for n in notes if " codex:" in n)
+    assert "CONSENTED" in claude and REL in claude
+    assert "NOT consented" in codex
+    AU.revoke(rec, "claude")
+    assert "NOT consented" in AU.doctor_notes(table, rec.state())[0]
+
+
+def test_doctor_says_nothing_when_no_harness_login_is_set():
+    assert AU.doctor_notes({}, Rec().state()) == []

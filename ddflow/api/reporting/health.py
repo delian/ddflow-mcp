@@ -59,6 +59,7 @@ from ...services.completion import verdict
 from ...services.export import select as export_select
 from ...services.gates import load_gates
 from ...services.guidance import ruleview as RULEVIEW
+from ...services.lanes import auth as LAUTH
 from ...services.review import degraded_notes, load_reviewers
 from ...views import human
 from ...views.markdown import render_views
@@ -422,6 +423,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     # [session].agent_rotate_tokens, and the auto-compact window alternative when the
     # operator chose it. Silent while the context is unmeasured (B-gap-spend is the feed).
     notes.extend(LROT.doctor_notes(cfg))
+    notes.extend(
+        LAUTH.doctor_notes(cfg.lanes.auth, st)
+    )  # every lane login pass-through, consented or not
 
     # The ring the adaptive limit is folded from: unwritable or not git-ignored (notes).
     notes += [*FL.doctor_notes(repo), *FL.history_notes(cfg, events)]  # history: too little yet

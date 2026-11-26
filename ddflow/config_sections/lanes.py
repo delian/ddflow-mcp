@@ -167,6 +167,11 @@ class LanesConfig:
         ".ddflow/streams.d",
         doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
     )
+    auth: dict[str, list[str]] = knob(
+        factory=dict,
+        doc="Login files a lane may take READ-ONLY from the operator's home, per harness (AA-lane-native-auth): a table `[lanes.auth]` whose keys are harness ids and values lists of `~/` paths, e.g. `claude = [\"~/.claude/.credentials.json\"]`. A template with `auth = \"harness_login\"` copies them 0400 into the lane's private home (the real home is only read; the copies go with the lane) once a PERSON consented to exactly that list (`ddflow lanes approve auth:<harness>`; `revoke-auth:<harness>` withdraws it; `doctor` lists every pass-through). Empty (the default): no lane uses a harness login, only routes. Operator-only: a committed project file cannot set it, so a cloned project cannot make ddflow read a credential.",
+        operator_only=True,
+    )
     endpoint_slots: int = knob(
         1,
         doc="Lanes a local endpoint serves at once when its route declares no `concurrency` fact and `[schedule] resources` names no capacity for it (pool `ep-<route>`). The scheduler never plans more lanes than this on one endpoint, and a launched lane takes one flock slot of it.",
