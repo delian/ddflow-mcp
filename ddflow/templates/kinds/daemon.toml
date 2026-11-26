@@ -1,0 +1,169 @@
+# A daemon DECLARATION, never evidence that a process is live. DM-record owns no launcher.
+name = "daemon"
+summary = "a durable daemon declaration whose recorded state is not proof of liveness"
+title = "command"
+text = ["command", "supervisor", "findings", "partial_errors"]
+columns = ["kind", "state", "enabled", "owner", "started_by", "supervisor"]
+filters = ["kind", "state", "enabled", "owner", "started_by", "scope", "policy", "native_attach"]
+recall_hint = "daemon state and owner are declarations from the event log; they do not prove a live process"
+stamp = 1
+surfaced = false
+render = "{kind} {state} enabled={enabled} owner={owner} started_by={started_by} scope={scope} policy={policy}"
+
+[lifecycle]
+field = "state"
+initial = "stopped"
+[lifecycle.transitions]
+stopped = ["starting", "detached"]
+starting = ["running", "failed", "stopped", "detached"]
+running = ["degraded", "stopping", "failed", "detached"]
+degraded = ["running", "stopping", "failed", "detached"]
+stopping = ["stopped", "failed", "detached"]
+failed = ["starting", "stopped", "detached"]
+detached = ["starting", "stopped", "failed"]
+
+[export]
+text = ["kind", "command", "findings", "partial_errors"]
+meta = ["owner", "started_by", "supervisor", "scope", "policy", "state", "enabled"]
+title = "{kind} ({state})"
+
+[feed]
+binding = false
+summary = "daemon {kind} declaration is {state}; no liveness implied"
+
+[[validator]]
+field = "owner"
+pattern = "^[^\\s=]+$"
+message = "owner is an opaque identity, not a credential or assignment"
+[[validator]]
+field = "supervisor"
+pattern = "^$|^[^\\s=]+$"
+message = "supervisor is an opaque id without whitespace or credential assignments"
+[[validator]]
+field = "owner_epoch"
+pattern = "^$|^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+message = "owner_epoch is an opaque epoch, not secret material"
+[[validator]]
+field = "handle_ref"
+pattern = "^$|^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+message = "handle_ref is a non-secret capability reference, not handle contents or a credential"
+[[validator]]
+field = "checkpoint_ref"
+pattern = "^$|^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+message = "checkpoint_ref is a non-secret durable reference, not checkpoint contents or a credential"
+[[validator]]
+field = "idempotency_key"
+pattern = "^$|^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+message = "idempotency_key is an opaque key, not secret material"
+[[validator]]
+field = "shards"
+pattern = "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$"
+message = "each shard is a non-secret durable reference, not a credential or absolute host path"
+[[validator]]
+field = "schema_version"
+min = 1
+max = 1
+message = "schema_version must be 1; a newer daemon schema needs an explicit migration"
+
+[[field]]
+name = "kind"
+required = true
+choices = ["scheduler", "watch", "serve", "lane_supervisor", "hub_mirror"]
+help = "Shipped kind vocabulary; a project kind descriptor may override it without adding code."
+[[field]]
+name = "command"
+default = ""
+help = "Declared future command text only; never run by the record engine."
+[[field]]
+name = "owner"
+required = true
+help = "Declared owner identity; not authentication and not external-operation authority."
+[[field]]
+name = "started_by"
+choices = ["ddflow", "operator"]
+default = "operator"
+help = "Which actor class declared the start; this is provenance, not live-launch evidence."
+[[field]]
+name = "supervisor"
+default = ""
+help = "Opaque supervisor id only, without credentials."
+[[field]]
+name = "scope"
+choices = ["project", "user", "system", "org"]
+default = "project"
+help = "Configuration authority scope represented by the record."
+[[field]]
+name = "policy"
+choices = ["off", "listed", "ask"]
+default = "off"
+help = "Declared policy mode reserved for DM-policy; it grants no permission by itself."
+[[field]]
+name = "state"
+choices = ["stopped", "starting", "running", "degraded", "stopping", "failed", "detached"]
+default = "stopped"
+help = "Last recorded lifecycle state; stale and never independent proof of liveness."
+[[field]]
+name = "enabled"
+type = "boolean"
+default = false
+help = "Future explicit enable intent; registration or a true value executes nothing by itself."
+[[field]]
+name = "job"
+default = ""
+help = "Optional existing job-record id; no second process table is created."
+[[field]]
+name = "owner_epoch"
+default = ""
+help = "Opaque owner epoch reference for future CAS fencing; not enforced by DM-record."
+[[field]]
+name = "idempotency_key"
+default = ""
+help = "Stable future occurrence key; registration does not claim occurrence execution."
+[[field]]
+name = "handle_ref"
+default = ""
+help = "Non-secret future native handle reference, never a native handle or credential."
+[[field]]
+name = "checkpoint_ref"
+default = ""
+help = "Non-secret future durable checkpoint reference, not its contents."
+[[field]]
+name = "shards"
+type = "array"
+default = []
+help = "Non-secret per-shard durable references for future checkpoint implementations."
+[[field]]
+name = "native_attach"
+choices = ["supported", "unsupported", "unknown"]
+default = "unsupported"
+help = "Declared native-attach capability, distinct from proof of a successful attach."
+[[field]]
+name = "subscription"
+choices = ["supported", "unsupported", "unknown"]
+default = "unsupported"
+help = "Declared event-subscription capability; polling fallback is not an event subscription."
+[[field]]
+name = "checkpoint"
+choices = ["supported", "unsupported", "unknown"]
+default = "unsupported"
+help = "Declared native-checkpoint capability; a reference is not a restored checkpoint."
+[[field]]
+name = "evidence"
+choices = ["declared", "historical", "unavailable"]
+default = "declared"
+help = "Confidence class of the declaration; verified live execution is not a DM-record value."
+[[field]]
+name = "findings"
+type = "array"
+default = []
+help = "Durable findings about the declaration or unavailable behavior."
+[[field]]
+name = "partial_errors"
+type = "array"
+default = []
+help = "Durable partial failures; never silently discarded or converted to passes."
+[[field]]
+name = "schema_version"
+type = "integer"
+default = 1
+help = "Daemon record schema version. Version 1 is the initial data-kind migration stamp."

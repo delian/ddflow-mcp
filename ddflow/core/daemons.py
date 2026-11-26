@@ -1,0 +1,289 @@
+"""Typed projections of daemon records stored by the shared definition engine.
+
+A :class:`DaemonRecord` is a view of a ``DefRecord`` produced by the existing
+``def.*`` fold. It is neither another process table nor proof of current
+liveness. Capability, owner and policy values describe what somebody recorded;
+DM-record deliberately grants no permission to execute them.
+
+This module is pure: it opens no files, starts no process and imports no adapter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any
+
+from .defs import DefRecord
+
+SCHEMA_VERSION = 1
+
+
+class DaemonKind(StrEnum):
+    """Kinds shipped by the overridable ``daemon.toml`` data descriptor."""
+
+    SCHEDULER = "scheduler"
+    WATCH = "watch"
+    SERVE = "serve"
+    LANE_SUPERVISOR = "lane_supervisor"
+    HUB_MIRROR = "hub_mirror"
+
+
+class StartedBy(StrEnum):
+    """The actor class a declaration attributes its start to."""
+
+    DDFLOW = "ddflow"
+    OPERATOR = "operator"
+
+
+class DaemonScope(StrEnum):
+    """Configuration authority scope represented by a declaration."""
+
+    PROJECT = "project"
+    USER = "user"
+    SYSTEM = "system"
+    ORG = "org"
+
+
+class DaemonPolicy(StrEnum):
+    """Policy modes reserved for DM-policy, never authorization themselves."""
+
+    OFF = "off"
+    LISTED = "listed"
+    ASK = "ask"
+
+
+class DaemonState(StrEnum):
+    """Last recorded lifecycle state, which remains historical evidence."""
+
+    STOPPED = "stopped"
+    STARTING = "starting"
+    RUNNING = "running"
+    DEGRADED = "degraded"
+    STOPPING = "stopping"
+    FAILED = "failed"
+    DETACHED = "detached"
+
+
+class Capability(StrEnum):
+    """Three-valued capability evidence; supported is not an execution result."""
+
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+
+
+class Evidence(StrEnum):
+    """The confidence an actor may claim without a live DM-lifecycle probe."""
+
+    DECLARED = "declared"
+    HISTORICAL = "historical"
+    UNAVAILABLE = "unavailable"
+
+
+_FIELD_NAMES = frozenset(
+    {
+        "kind",
+        "command",
+        "owner",
+        "started_by",
+        "supervisor",
+        "scope",
+        "policy",
+        "state",
+        "enabled",
+        "job",
+        "owner_epoch",
+        "idempotency_key",
+        "handle_ref",
+        "checkpoint_ref",
+        "shards",
+        "native_attach",
+        "subscription",
+        "checkpoint",
+        "evidence",
+        "findings",
+        "partial_errors",
+        "schema_version",
+    }
+)
+
+
+def migrate_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """Migrate an unversioned daemon declaration to schema version 1.
+
+    Version 1 adds only additive fields, so an unversioned record needs no
+    field rewriting. Unknown older values and future versions fail explicitly
+    rather than being silently accepted or downgraded.
+    """
+    version = fields.get("schema_version", SCHEMA_VERSION)
+    if isinstance(version, bool) or not isinstance(version, int) or version != SCHEMA_VERSION:
+        raise ValueError(f"schema_version must be {SCHEMA_VERSION}; got {version!r}")
+    migrated = dict(fields)
+    migrated["schema_version"] = SCHEMA_VERSION
+    return migrated
+
+
+@dataclass(frozen=True)
+class DaemonRecord:
+    """One typed daemon declaration and its shared record provenance."""
+
+    id: str
+    kind: DaemonKind | str
+    command: str
+    owner: str
+    started_by: StartedBy = StartedBy.OPERATOR
+    supervisor: str = ""
+    scope: DaemonScope = DaemonScope.PROJECT
+    policy: DaemonPolicy = DaemonPolicy.OFF
+    state: DaemonState = DaemonState.STOPPED
+    enabled: bool = False
+    job: str = ""
+    owner_epoch: str = ""
+    idempotency_key: str = ""
+    handle_ref: str = ""
+    checkpoint_ref: str = ""
+    shards: tuple[str, ...] = ()
+    native_attach: Capability = Capability.UNSUPPORTED
+    subscription: Capability = Capability.UNSUPPORTED
+    checkpoint: Capability = Capability.UNSUPPORTED
+    evidence: Evidence = Evidence.DECLARED
+    findings: tuple[str, ...] = ()
+    partial_errors: tuple[str, ...] = ()
+    schema_version: int = SCHEMA_VERSION
+    actor: str = field(default="", compare=False)
+    provenance: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    history: tuple[Mapping[str, Any], ...] = field(default=(), compare=False)
+    definition_status: str = field(default="active", compare=False)
+
+    def __post_init__(self) -> None:
+        """Reject malformed direct projections before callers can rely on them."""
+        if not str(self.kind).strip():
+            raise ValueError("kind is required")
+        if not self.owner.strip():
+            raise ValueError("owner is required")
+
+    @classmethod
+    def from_fields(
+        cls,
+        rid: str,
+        fields: Mapping[str, Any],
+        *,
+        actor: str = "",
+        provenance: Mapping[str, Any] | None = None,
+        history: tuple[Mapping[str, Any], ...] = (),
+        definition_status: str = "active",
+    ) -> DaemonRecord:
+        """Build a typed declaration from field JSON, applying its migration."""
+        data = migrate_fields(fields)
+        if unknown := sorted(set(data) - _FIELD_NAMES):
+            raise ValueError(f"unknown daemon field(s): {', '.join(unknown)}")
+        return cls(
+            id=rid,
+            kind=str(data["kind"]),
+            command=str(data.get("command", "")),
+            owner=str(data["owner"]),
+            started_by=StartedBy(data.get("started_by", StartedBy.OPERATOR)),
+            supervisor=str(data.get("supervisor", "")),
+            scope=DaemonScope(data.get("scope", DaemonScope.PROJECT)),
+            policy=DaemonPolicy(data.get("policy", DaemonPolicy.OFF)),
+            state=DaemonState(data.get("state", DaemonState.STOPPED)),
+            enabled=data.get("enabled", False),
+            job=str(data.get("job", "")),
+            owner_epoch=str(data.get("owner_epoch", "")),
+            idempotency_key=str(data.get("idempotency_key", "")),
+            handle_ref=str(data.get("handle_ref", "")),
+            checkpoint_ref=str(data.get("checkpoint_ref", "")),
+            shards=tuple(data.get("shards", ())),
+            native_attach=Capability(data.get("native_attach", Capability.UNSUPPORTED)),
+            subscription=Capability(data.get("subscription", Capability.UNSUPPORTED)),
+            checkpoint=Capability(data.get("checkpoint", Capability.UNSUPPORTED)),
+            evidence=Evidence(data.get("evidence", Evidence.DECLARED)),
+            findings=tuple(data.get("findings", ())),
+            partial_errors=tuple(data.get("partial_errors", ())),
+            schema_version=data["schema_version"],
+            actor=actor,
+            provenance=MappingProxyType(dict(provenance or {})),
+            history=history,
+            definition_status=definition_status,
+        )
+
+    @classmethod
+    def from_def(cls, record: DefRecord) -> DaemonRecord:
+        """Project one folded definition while retaining its author and history."""
+        if record.kind != "daemon":
+            raise ValueError(f"expected a daemon record, got {record.kind!r}")
+        return cls.from_fields(
+            record.id,
+            record.fields,
+            actor=record.by,
+            provenance=record.provenance,
+            history=tuple(record.history),
+            definition_status=record.status,
+        )
+
+    def to_fields(self) -> dict[str, Any]:
+        """Render the declaration as JSON fields accepted by the shared writer."""
+        result: dict[str, Any] = {
+            "kind": str(self.kind),
+            "command": self.command,
+            "owner": self.owner,
+            "started_by": self.started_by.value,
+            "supervisor": self.supervisor,
+            "scope": self.scope.value,
+            "policy": self.policy.value,
+            "state": self.state.value,
+            "enabled": self.enabled,
+            "job": self.job,
+            "owner_epoch": self.owner_epoch,
+            "idempotency_key": self.idempotency_key,
+            "handle_ref": self.handle_ref,
+            "checkpoint_ref": self.checkpoint_ref,
+            "shards": list(self.shards),
+            "native_attach": self.native_attach.value,
+            "subscription": self.subscription.value,
+            "checkpoint": self.checkpoint.value,
+            "evidence": self.evidence.value,
+            "findings": list(self.findings),
+            "partial_errors": list(self.partial_errors),
+            "schema_version": self.schema_version,
+        }
+        return result
+
+
+@dataclass(frozen=True)
+class DaemonFacts:
+    """Derived, non-authoritative truth about a stored daemon declaration."""
+
+    command_available: bool
+    liveness: str
+    availability: str
+    launch_authorized: bool
+    actor_confidence: str
+    reasons: tuple[str, ...]
+    capabilities: Mapping[str, str]
+
+
+def facts_for(record: DaemonRecord) -> DaemonFacts:
+    """Report unsupported capabilities and stale history without claiming liveness."""
+    reasons = [] if record.command.strip() else ["command is missing: unavailable"]
+    for name in ("native_attach", "subscription", "checkpoint"):
+        capability = getattr(record, name)
+        if capability is not Capability.SUPPORTED:
+            reasons.append(f"{name} is {capability.value}: unavailable")
+    return DaemonFacts(
+        command_available=bool(record.command.strip()),
+        liveness="stale_not_live",
+        availability="unavailable" if reasons else "declared_only",
+        launch_authorized=False,
+        actor_confidence=record.evidence.value,
+        reasons=tuple(reasons),
+        capabilities=MappingProxyType(
+            {
+                name: getattr(record, name).value
+                for name in ("native_attach", "subscription", "checkpoint")
+            }
+        ),
+    )

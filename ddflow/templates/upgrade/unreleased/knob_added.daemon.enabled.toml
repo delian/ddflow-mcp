@@ -1,0 +1,9 @@
+# DM-record: daemon settings are records, never process authority.
+
+[[change]]
+kind = "knob_added"
+key = "daemon.enabled"
+new = "false"
+why = "Future managed-daemon lifecycle work needs an explicit, persisted enable intent that cannot become residence merely through record-kind registration."
+effect = "No timer, daemon, helper, agent or session launch occurs; the default false preserves existing lazy scheduler and clock-helper behavior. Later explicit DM-policy/DM-lifecycle authorization remains separate."
+impact = "additive"

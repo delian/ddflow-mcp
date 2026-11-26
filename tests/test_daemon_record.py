@@ -1,0 +1,250 @@
+"""DM-record: daemon declarations use the shared data-kind/event-record engine.
+
+No test in this module starts, stops, attaches to or inspects a real helper process.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import _base
+from ddflow.api import record_lifecycle as LC
+from ddflow.api import records as R
+from ddflow.core import daemons as D
+from ddflow.core import outcome as O
+from ddflow.core.model import fold
+from ddflow.surfaces.mcp import Server
+
+
+def _fields(**overrides):
+    fields = {
+        "kind": "scheduler",
+        "command": "ddflow schedule tick",
+        "owner": "owner-a",
+        "started_by": "ddflow",
+        "supervisor": "detached-child",
+        "scope": "project",
+        "policy": "off",
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_shipped_daemon_kind_declares_safe_record_defaults():
+    kind = R.KINDS["daemon"]
+
+    assert kind.def_kind == "daemon"
+    assert kind.surfaced is False
+    fields = {f.name: f for f in kind.fields}
+    assert fields["state"].default == "stopped"
+    assert fields["enabled"].default is False
+    assert fields["started_by"].choices == ("ddflow", "operator")
+    assert fields["native_attach"].default == "unsupported"
+    assert fields["subscription"].default == "unsupported"
+    assert fields["checkpoint"].default == "unsupported"
+    assert kind.rules is not None
+    assert kind.rules.lifecycle is not None
+    assert kind.rules.lifecycle.initial == "stopped"
+
+
+def test_record_lifecycle_history_restore_and_replay_use_shared_events(repo):
+    kind = R.KINDS["daemon"]
+    added = R.record_add(
+        repo, kind, "tick", _fields(findings=["declaration only"]), agent="agent-a"
+    )
+    assert added.exit == O.OK, added.reason
+
+    shown = R.record_show(repo, kind, "tick")
+    assert shown.data["fields"]["state"] == "stopped"
+    assert shown.data["fields"]["enabled"] is False
+    assert shown.data["fields"]["findings"] == ["declaration only"]
+    assert shown.data["by"] == "agent-a"
+
+    assert R.record_edit(repo, kind, "tick", {"state": "starting"}).exit == O.OK
+    assert R.record_edit(repo, kind, "tick", {"state": "running"}).exit == O.OK
+    repeated = R.record_edit(repo, kind, "tick", {"state": "running"})
+    assert repeated.exit == O.NOTHING
+    assert R.record_show(repo, kind, "tick").data["history_total"] == 3
+
+    removed = R.record_remove(repo, kind, "tick", reason="declaration archived")
+    assert removed.exit == O.OK
+    history = LC.record_history(repo, kind, "tick", diff=True)
+    assert history.data["total"] == 4
+    assert [e["event"] for e in history.data["entries"]] == [
+        "def.recorded",
+        "def.updated",
+        "def.updated",
+        "def.retired",
+    ]
+
+    log = _base._load(repo)[0]
+    events = log.read_all()
+    first = fold(events, strict=False)
+    second = fold(list(events), strict=False)
+    assert first.defs == second.defs
+    assert first.defs["daemon:tick"].history == second.defs["daemon:tick"].history
+
+    restored = LC.record_restore(repo, kind, "tick", to=1, reason="review original declaration")
+    assert restored.exit == O.OK, restored.reason
+    assert R.record_show(repo, kind, "tick").data["fields"]["state"] == "stopped"
+    assert LC.record_history(repo, kind, "tick").data["total"] == 5
+
+
+def test_typed_projection_roundtrip_migration_and_unavailable_facts(repo):
+    kind = R.KINDS["daemon"]
+    fields = _fields(
+        state="stopped",
+        enabled=False,
+        handle_ref="lane/native-1",
+        checkpoint_ref="checkpoints/tick-1",
+        shards=["events/a.mark", "events/b.mark"],
+        findings=["not a launch"],
+        partial_errors=["native attach unavailable"],
+    )
+    assert R.record_add(repo, kind, "tick", fields, agent="agent-a").exit == O.OK
+    stored = _base._load(repo)[2].defs["daemon:tick"]
+    del stored.fields["schema_version"]  # an unversioned historical record needs migration
+
+    record = D.DaemonRecord.from_def(stored)
+    assert record.started_by is D.StartedBy.DDFLOW
+    assert record.state is D.DaemonState.STOPPED
+    assert record.scope is D.DaemonScope.PROJECT
+    assert record.policy is D.DaemonPolicy.OFF
+    assert record.schema_version == D.SCHEMA_VERSION
+    assert record.actor == "agent-a"
+
+    rendered = record.to_fields()
+    assert rendered["checkpoint_ref"] == "checkpoints/tick-1"
+    assert rendered["shards"] == ["events/a.mark", "events/b.mark"]
+    again = D.DaemonRecord.from_fields("tick", rendered)
+    assert again.to_fields() == rendered
+
+    facts = D.facts_for(again)
+    assert facts.liveness == "stale_not_live"
+    assert facts.launch_authorized is False
+    assert facts.actor_confidence == "declared"
+    assert facts.availability == "unavailable"
+    assert any("native_attach" in reason for reason in facts.reasons)
+
+
+def test_missing_command_and_unknown_native_capability_are_unavailable():
+    record = D.DaemonRecord.from_fields(
+        "missing", _fields(command="", native_attach="unknown", subscription="supported")
+    )
+
+    facts = D.facts_for(record)
+
+    assert facts.command_available is False
+    assert facts.availability == "unavailable"
+    assert any("command" in reason for reason in facts.reasons)
+    assert any("native_attach" in reason for reason in facts.reasons)
+    assert not any("subscription" in reason for reason in facts.reasons)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"state": "alive"}, "state must be one of"),
+        ({"started_by": "root"}, "started_by must be one of"),
+        ({"policy": "allow-all"}, "policy must be one of"),
+        ({"native_attach": "attached"}, "native_attach must be one of"),
+        ({"schema_version": 2}, "schema_version must be 1"),
+        ({"owner": "owner token=secret"}, "owner is an opaque identity"),
+        ({"supervisor": "native password=secret"}, "supervisor is an opaque id"),
+        ({"handle_ref": "token=secret"}, "handle_ref is a non-secret"),
+        ({"checkpoint_ref": "secret=secret"}, "checkpoint_ref is a non-secret"),
+        ({"shards": ["/host/private.mark"]}, "each shard is a non-secret"),
+    ],
+)
+def test_invalid_values_and_secret_shaped_references_are_refused(repo, change, message):
+    out = R.record_add(repo, R.KINDS["daemon"], "bad", _fields(**change))
+
+    assert out.exit == O.FAIL
+    assert message in out.reason
+    assert R.record_show(repo, R.KINDS["daemon"], "bad").exit == O.FAIL
+
+
+def test_new_record_cannot_claim_running_or_unknown_fields(repo):
+    running = R.record_add(repo, R.KINDS["daemon"], "live", _fields(state="running"))
+    unknown = R.record_add(repo, R.KINDS["daemon"], "unknown", _fields(token="secret"))
+    with pytest.raises(ValueError, match="schema_version"):
+        D.migrate_fields(_fields(schema_version=99))
+
+    assert running.exit == O.FAIL and "starts state 'stopped'" in running.reason
+    assert unknown.exit == O.FAIL and "has no field 'token'" in unknown.reason
+
+
+def test_generic_cli_and_mcp_share_the_daemon_record(repo):
+    args = (
+        "record",
+        "daemon",
+        "add",
+        "watch-local",
+        "--set",
+        "kind=watch",
+        "--set",
+        "owner=operator-a",
+        "--set",
+        "started_by=operator",
+        "--set",
+        "supervisor=disabled",
+        "--set",
+        "command=ddflow tick",
+    )
+    code, _out, err = run_cli(repo, *args, agent="operator")
+    assert code == 0, err
+
+    code, out, err = run_cli(repo, "--json", "record", "daemon", "show", "watch-local")
+    assert code == 0, err
+    fields = json.loads(out)["fields"]
+    assert fields["started_by"] == "operator"
+    assert fields["supervisor"] == "disabled"
+    assert fields["state"] == "stopped" and fields["enabled"] is False
+
+    def call(**arguments):
+        reply = Server(repo).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "ddflow_record", "arguments": arguments},
+            }
+        )
+        result = reply["result"]
+        assert not result.get("isError"), result
+        return json.loads(result["content"][0]["text"])
+
+    edited = call(args=["daemon", "edit", "watch-local", "state=starting"])
+    assert edited["changed"] == ["state"]
+    found = call(args=["daemon", "search", "@query=ddflow tick", "@mode=exact"])
+    assert [row["id"] for row in found["rows"]] == ["watch-local"]
+    removed = call(args=["daemon", "remove", "watch-local", "@reason=test archive"])
+    assert removed["id"] == "watch-local"
+    history = call(args=["daemon", "history", "watch-local"])
+    assert history["total"] == 3
+    assert history["entries"][-1]["event"] == "def.retired"
+
+
+def test_kind_supports_bounded_participation_and_export_metadata(repo):
+    kind = R.KINDS["daemon"]
+    assert kind.resource and kind.recall
+    assert kind.export is not None
+    assert kind.export.meta == (
+        "owner",
+        "started_by",
+        "supervisor",
+        "scope",
+        "policy",
+        "state",
+        "enabled",
+    )
+    assert kind.feed is not None and kind.feed.binding is False
+
+    assert R.record_add(repo, kind, "tick", _fields()).exit == O.OK
+    resources = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+    assert "ddflow://records/daemon" in [r["uri"] for r in resources["result"]["resources"]]
+    listed = R.record_list(repo, kind, limit=1)
+    assert listed.data["limit"] == 1 and listed.data["total"] == 1

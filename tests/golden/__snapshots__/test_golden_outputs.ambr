@@ -1298,6 +1298,22 @@
           The most live members the manifest may hold, over all constellations. An add
           past it is refused, naming this knob; the cap keeps a manifest a reviewer
           can read and every sibling read bounded.
+      daemon.enabled = False   [default]
+          Persist the future explicit daemon-enable intent. Off by default. DM-record
+          writes only record/config events; neither registering a daemon kind nor
+          changing this knob starts a timer, process, resident helper, agent or
+          session. A later DM-policy/DM-lifecycle gate must authorize any actual
+          invocation separately.
+      daemon.restart_max = 3   [default]
+          Most restarts a future lifecycle policy may allow in `restart_window_s`; the
+          initial start is not counted. Configurable because 3 is a policy default,
+          not an invariant. Zero disables restarts. DM-record does not execute this
+          budget. An integer from 0 to 100.
+      daemon.restart_window_s = 60   [default]
+          Seconds of the future rolling window in which `restart_max` applies. The
+          window and restart budget are separate knobs. Changing either changes only
+          daemon declaration settings today, never existing scheduler ticks, clock
+          launch helpers, host units or process lifetime. An integer from 1 to 86400.
       dedupe.on_match = 'off'   [env]
           What an add does when it looks like an existing record. 'ask' (default): it
           is refused until answered new / extends X / duplicate of X / related X --

@@ -1,0 +1,9 @@
+# DM-record: the restart window is independently configurable.
+
+[[change]]
+kind = "knob_added"
+key = "daemon.restart_window_s"
+new = "60"
+why = "A restart cap is meaningful only within a configurable rolling window; keeping this separate from the cap avoids a hard-coded host lifetime policy."
+effect = "No process launch, stop, host-unit mutation or scheduler-timing change occurs. The value records a future policy default only and preserves existing lazy timing."
+impact = "additive"

@@ -15,6 +15,7 @@ Capabilities, in column order: create, edit, append, filter, revise, supersede, 
 | commlog | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | constellation_member | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | contract | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
+| daemon | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | yes | yes | - | yes | - |
 | evalfixture | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | fitness | yes | yes | - | yes | yes | - | - | - | - | yes | - | yes | yes | yes | - | - | - | yes | - |
 | proposal | yes | yes | - | yes | yes | - | - | - | - | declined | - | - | yes | yes | - | - | - | yes | - |
@@ -46,7 +47,7 @@ Capabilities, in column order: create, edit, append, filter, revise, supersede, 
 
 ## Reading
 
-- The 13 declared RecordKinds (rule, assumption ... vendor) share almost one gap set (rule and proposal differ, below), so each common gap is one engine task, not 13: the generic `record` surface offers only list show add edit remove search revise history (merge, split, supersede, restore exist in `api/record_lifecycle.py` but are not offered: RP-gap-surface-lifecycle-verbs); no append verb (RP-gap-append-verb); no ExportSpec, FeedSpec or `applies` is declared by any kind (B-rc-rag-export, B-rc-changes, B-rc-context, all open). Proposal also lacks history (RP-gap-proposal-history); `ddflow correct` does not take the data kinds (RP-gap-correct-data-kinds); rule keeps its own surface (B-rules-onto-record-surface).
+- The shipped data RecordKinds share almost one gap set (rule, proposal and daemon differ, below), so each common gap is one engine task, not one per kind: the generic `record` surface offers only list show add edit remove search revise history (merge, split, supersede, restore exist in `api/record_lifecycle.py` but are not offered: RP-gap-surface-lifecycle-verbs); no append verb (RP-gap-append-verb). Daemon is the first kind to declare an ExportSpec and FeedSpec; the other kinds leave those to B-rc-rag-export and B-rc-changes, and no kind declares `applies` (B-rc-context, all open). Proposal also lacks history (RP-gap-proposal-history); `ddflow correct` does not take the data kinds (RP-gap-correct-data-kinds); rule keeps its own surface (B-rules-onto-record-surface).
 - Kinds that are not RecordKinds yet (task, phase, bug, decision, lesson, memory, research, session, gate, job, template, lens, role, pack and the stored definition kinds doctype, schedule, trigger, skill, agent, claim) each have a hand-written subset. Their gap is one task each, RP-engine-<kind>: declare the kind and the capabilities follow from the engine. Template, lens, role and pack are config or prompt concepts today, with at most a list command.
 - The agent permission route is the approval flow of `ddflow correct`. The `ddflow export` documents (BUGS.md, DECISIONS.md ...) are rendered views, not RAG chunks, so they do not count as export.
 - Search reaches memory by recall only (not `ddflow search`), and job, schedule, skill and agent by search only (no recall).
