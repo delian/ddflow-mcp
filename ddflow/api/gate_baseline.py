@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
+from ..services import baseline_summary as BSUM
 from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
 from ..services.gates import baseline as BL
 from ..services.gates import baseline_red as BR
-from ..services.gates import baseline_summary as BSUM
 from ..services.gates.defs import load_gates
 from . import gate_passed_failures as PF
 from ._base import _load

@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..gates import baseline_summary as BSUM
+from .. import baseline_summary as BSUM
 from . import classes as C
 
 #: The finding kind this detector files (always a proposal, `classes.classify`).

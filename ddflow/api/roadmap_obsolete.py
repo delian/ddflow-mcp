@@ -3,7 +3,7 @@
 `services.roadmap_review.obsolete` JUDGES; this module reads the queue and runs the tests:
 
 * ``findings`` picks the open bugs tagged ``baseline-red``, reads each one's failing test ids
-  back from the summary the baseline-red filer wrote (`services.gates.baseline_summary`), and
+  back from the summary the baseline-red filer wrote (`services.baseline_summary`), and
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
   at most `[roadmap].max_proposals` bugs are rechecked per pass; the rest are named in a note.
@@ -37,9 +37,9 @@ from typing import Any
 
 from ..core import defs as D
 from ..infra import worktree as W
+from ..services import baseline_summary as BSUM
 from ..services import gates as G
 from ..services import testselect as TS
-from ..services.gates import baseline_summary as BSUM
 from ..services.gates.defs import load_gates
 from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import obsolete as OBS

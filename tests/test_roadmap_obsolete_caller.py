@@ -17,7 +17,7 @@ from conftest import run_cli
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
-from ddflow.services.gates import baseline_summary as BS
+from ddflow.services import baseline_summary as BS
 
 RED_ID = "tests/test_red.py::test_red"
 GREEN_ID = "tests/test_red.py::test_green"
