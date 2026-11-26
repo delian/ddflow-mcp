@@ -190,3 +190,18 @@ def test_uv_directory_moves_the_discovery(trees):
     (wt / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
     assert _check("uv pip install -e .", wt) is None
     assert _check(f"uv --directory {primary} pip install -e .", wt) is not None
+
+
+def test_pip_python_by_bare_name_is_unknown_and_refused(trees):
+    _primary, wt = trees
+    (wt / ".venv").mkdir()
+    (wt / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    env = {"VIRTUAL_ENV": str(wt / ".venv")}
+    assert _check("pip --python python3 install -e .", wt, env) is not None
+
+
+def test_an_unknown_home_in_uv_directory_is_a_verdict_not_a_crash(trees):
+    _primary, wt = trees
+    # The literal `~nosuchuser-xyz` stays a relative directory under the tree (as bash leaves
+    # it); with no .venv there discovery walks up to the shared one: a refusal, not a traceback.
+    assert _check("uv --directory ~nosuchuser-xyz/proj pip install -e .", wt) is not None
