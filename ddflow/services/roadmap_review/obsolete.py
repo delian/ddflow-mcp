@@ -47,7 +47,7 @@ def _tests(bug: Mapping[str, Any]) -> list[str]:
 
 
 def _proposal(
-    bug_id: str, tests: list[str], outcomes: list[tuple[str, Recheck]]
+    bug_id: str, tests: list[str], outcomes: list[tuple[str, Recheck]], target: str = ""
 ) -> tuple[C.Finding | None, list[str]]:
     """One bug's proposal when its evidence supports it, plus every unavailable note."""
     unavailable = [pair for pair in outcomes if pair[1].status not in ("passed", "failed")]
@@ -76,11 +76,14 @@ def _proposal(
         return None, notes
     where = next(iter(commits))
     named = ", ".join(tests)
+    # A proposal is filed on a live queue item: the bug's fix task when the caller names one
+    # (the roadmap review's queue holds work items, not bugs), else the bug itself.
+    also = f" and abandoning its fix task {target}" if target and target != bug_id else ""
     finding = C.Finding(
         "obsolete_baseline_red",
         C.classify("obsolete_baseline_red"),
-        (bug_id,),
-        f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete",
+        (target or bug_id,),
+        f"{bug_id} no longer reproduces on {where}: propose closing it as obsolete{also}",
         f"{named} passed on {where}",
     )
     return finding, notes
@@ -129,7 +132,10 @@ def baseline_red(
         if not tests:
             continue
         outcomes = _outcomes(bug_id, tests, recheck)
-        finding, notes = _proposal(bug_id, tests, outcomes)
+        target = bug.get("target")
+        finding, notes = _proposal(
+            bug_id, tests, outcomes, target.strip() if isinstance(target, str) else ""
+        )
         report.notes.extend(notes)
         if finding is not None:
             report.findings.append(finding)

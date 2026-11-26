@@ -15,6 +15,7 @@ from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
 from ..services.gates import baseline as BL
 from ..services.gates import baseline_red as BR
+from ..services.gates import baseline_summary as BSUM
 from ..services.gates.defs import load_gates
 from . import gate_passed_failures as PF
 from ._base import _load
@@ -205,10 +206,7 @@ def _file(
         severity="high",
         tags="baseline-red",
         globs=_fix_globs(repo, ids),
-        summary=(
-            f"{found['base']} ({sha[:8]}) is red: {', '.join(ids)} fail on it as well as in "
-            f"{item}'s {gate} gate (baseline-red)"
-        ),
+        summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
     )
     if out.exit == 0:
         return str(out.data.get("id", ""))

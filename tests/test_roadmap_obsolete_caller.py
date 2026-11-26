@@ -1,0 +1,232 @@
+"""B1f7c53e77e: the periodic roadmap review rechecks open baseline-red bugs on the base.
+
+The detector (`services.roadmap_review.obsolete`) judges; these tests cover what the operator
+asked for on top of it (2026-11-26, widen the fix): the failing test ids a baseline-red bug was
+filed with are machine-readable, a real runner rechecks them in a scratch checkout of the base,
+and `ddflow roadmap review run` -- the scheduled pass -- files every candidate as a PROPOSAL on
+the bug's fix task. Nothing is ever closed or abandoned automatically.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.gates import baseline_summary as BS
+
+RED_ID = "tests/test_red.py::test_red"
+GREEN_ID = "tests/test_red.py::test_green"
+
+
+# -- the filed summary is a machine-readable contract ---------------------------------------
+
+
+def test_the_baseline_red_summary_gives_back_the_test_ids_it_was_filed_with():
+    ids = [GREEN_ID, "tests/golden/test_golden_outputs.py::test_output[config --explain]"]
+    text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "unit_tests")
+
+    assert text == (
+        "main (e2a63532) is red: " + ", ".join(ids) + " fail on it as well as in fix-X's "
+        "unit_tests gate (baseline-red)"
+    )
+    assert BS.ids_of_summary(text) == ids
+
+
+def test_a_summary_not_written_by_the_filer_names_no_ids():
+    assert BS.ids_of_summary("B175 phase-release config is missing from snapshots") == []
+    assert BS.ids_of_summary("") == []
+
+
+def test_the_filer_writes_its_summary_through_the_shared_contract(monkeypatch):
+    from types import SimpleNamespace
+
+    from ddflow.api import gate_baseline as GB
+
+    recorded: dict = {}
+
+    def fake_found(_repo, **kw):
+        recorded.update(kw)
+        return SimpleNamespace(exit=0, data={"id": kw["id"]}, reason="")
+
+    monkeypatch.setattr(GB, "bug_found", fake_found)
+    monkeypatch.setattr(GB, "_fix_globs", lambda _repo, ids: list(ids))
+    found = {"base": "main", "base_sha": "e2a6353240aa"}
+    GB._file(Path("/unused"), "a", "fix-X", "ci", [GREEN_ID], found)
+
+    assert recorded["tags"] == "baseline-red"
+    assert BS.ids_of_summary(recorded["summary"]) == [GREEN_ID]
+
+
+# -- a real recheck in a scratch checkout of the base -----------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _project(repo: Path) -> str:
+    """An initialised project whose unit_tests gate runs pytest; one red and one green test on
+    main. Returns main's sha."""
+    run_cli(repo, "init")
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+    code, _out, err = run_cli(repo, "config", "--set", "gate.unit_tests.command", cmd)
+    assert code == 0, err
+    tests = repo / "tests"
+    tests.mkdir(exist_ok=True)
+    (tests / "test_red.py").write_text(
+        "def test_red():\n    assert False\n\n\ndef test_green():\n    assert True\n"
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "tests")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _state(repo: Path):
+    return fold(EventLog(repo, "probe").read_all(), strict=False)
+
+
+def _file_red_bug(repo: Path, ids: list[str], bug_id: str = "B-red") -> str:
+    from ddflow.api.knowledge.bugs import bug_found
+
+    out = bug_found(
+        repo,
+        id=bug_id,
+        agent="probe",
+        severity="high",
+        tags="baseline-red",
+        globs=["tests/test_red.py"],
+        summary=BS.summary_text("main", _git(repo, "rev-parse", "HEAD"), ids, "T", "ci"),
+    )
+    assert out.exit == 0, out.reason
+    return str(out.data.get("fix_task") or _state(repo).bugs[bug_id].fix_task)
+
+
+def test_the_runner_reports_a_passing_red_with_the_base_commit(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    sha = _project(repo)
+    with RO.runner(repo, Config.load(repo), {"B-green": [GREEN_ID]}) as recheck:
+        outcome = recheck("B-green", GREEN_ID)
+
+    assert outcome.status == "passed"
+    assert outcome.commit == sha
+
+
+def test_the_runner_reports_a_still_failing_red_as_failed(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    with RO.runner(repo, Config.load(repo), {"B-red": [RED_ID, GREEN_ID]}) as recheck:
+        red, green = recheck("B-red", RED_ID), recheck("B-red", GREEN_ID)
+
+    assert red.status == "failed"
+    assert green.status != "unavailable" or "fail-fast" in green.detail
+
+
+def test_a_test_the_base_no_longer_has_is_never_a_pass(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    gone = "tests/test_red.py::test_deleted"
+    with RO.runner(repo, Config.load(repo), {"B-gone": [gone]}) as recheck:
+        outcome = recheck("B-gone", gone)
+
+    assert outcome.status == "unavailable"
+    assert outcome.detail
+
+
+def test_without_a_unit_tests_gate_the_recheck_is_unavailable_not_a_pass(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    with RO.runner(repo, cfg, {"B": [GREEN_ID]}, gates={}) as recheck:
+        outcome = recheck("B", GREEN_ID)
+
+    assert outcome.status == "unavailable"
+    assert "unit_tests" in outcome.detail
+
+
+# -- the production caller: the scheduled roadmap review pass -------------------------------
+
+
+def test_the_roadmap_review_run_files_a_passing_red_as_a_proposal_and_closes_nothing(repo):
+    from ddflow.api import roadmap as R
+
+    sha = _project(repo)
+    fix_green = _file_red_bug(repo, [GREEN_ID], "B-green")
+    fix_red = _file_red_bug(repo, [RED_ID], "B-red")
+
+    out = R.review(repo, {"action": "run"})
+
+    assert out.exit == 0, out.reason
+    st = _state(repo)
+    proposals = [
+        rec
+        for rec in st.defs.values()
+        if rec.kind == "proposal" and "obsolete_baseline_red" in (rec.fields.get("tags") or [])
+    ]
+    assert [p.fields["target"] for p in proposals] == [fix_green]
+    body = proposals[0].fields["body"]
+    assert "B-green" in body and sha[:8] in body and GREEN_ID in body
+    assert "Change:" not in body, "closing a bug is never a mechanical change"
+    # nothing was closed or abandoned: the bug and both fix tasks stay open
+    assert not st.bugs["B-green"].fixed_at and not st.bugs["B-green"].invalid_at
+    assert st.items[fix_green].state == "open" and st.items[fix_red].state == "open"
+
+
+def test_a_baseline_red_bug_whose_ids_cannot_be_read_is_noted_not_skipped_silently(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.api.knowledge.bugs import bug_found
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import snapshot as S
+
+    _project(repo)
+    out = bug_found(
+        repo, id="B-prose", agent="probe", tags="baseline-red", summary="main is red somewhere"
+    )
+    assert out.exit == 0, out.reason
+    st = _state(repo)
+
+    report = RO.findings(repo, Config.load(repo), st, S.snapshot(st))
+
+    assert report.findings == []
+    assert any("B-prose" in n and "test id" in n for n in report.notes)
+
+
+def test_the_pass_rechecks_at_most_max_proposals_bugs_and_names_the_rest(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import snapshot as S
+
+    _project(repo)
+    for n in range(3):
+        _file_red_bug(repo, [GREEN_ID], f"B-cap{n}")
+    run_cli(repo, "config", "--set", "roadmap.max_proposals", "2")
+    st = _state(repo)
+    asked: list[str] = []
+
+    def fake_runner(_repo, _cfg, wanted, **_kw):
+        import contextlib
+
+        from ddflow.services.roadmap_review import obsolete as OBS
+
+        asked.extend(sorted(wanted))
+        return contextlib.nullcontext(lambda _b, _t: OBS.Recheck("failed", commit="x"))
+
+    report = RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
+
+    assert len(asked) == 2
+    assert any("1 more" in n for n in report.notes)

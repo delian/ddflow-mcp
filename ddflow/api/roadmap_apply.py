@@ -41,6 +41,7 @@ from ..services.roadmap_review import runs as RN
 from ..services.roadmap_review import snapshot as S
 from . import batch as B
 from . import defs as DEFS
+from . import roadmap_obsolete as RO
 from ._base import _load
 
 KIND = "roadmap.review"
@@ -75,11 +76,17 @@ def _stage(items: dict[str, Any]) -> dict[str, Any]:
     return {"key": items["key"], "kind": items["kind"], "op": items.get("op")}
 
 
-def _gather(cfg, st):
-    """Lint and check the queue: ``(snap, scope, report, checked)``."""
+def _gather(cfg, st, repo: Path | None = None):
+    """Lint and check the queue: ``(snap, scope, report, checked)``. With ``repo`` (the run)
+    the baseline-red bugs are rechecked on the base too (proposals only, `roadmap_obsolete`)."""
     snap = S.snapshot(st)
     scope = S.scope(snap)
     report = L.lint_state(st, cfg)
+    obsolete = RO.findings(repo, cfg, st, snap) if repo is not None else RO.OBS.Report()
+    report.findings += obsolete.findings
+    report.notes += obsolete.notes
+    if obsolete.findings:
+        report.counts["obsolete_baseline_red"] = len(obsolete.findings)
     checked = check_findings(cfg, st, snap, [f.as_dict() for f in report.findings])
     return snap, scope, report, checked
 
@@ -116,7 +123,7 @@ def run(repo: Path, args: dict[str, Any], agent: str = "") -> O.Outcome:
     dry = bool(args.get("dry_run"))
     if cfg.roadmap.mode == "off":
         return O.nothing(KIND, "roadmap review is off ([roadmap].mode = off)", action="run")
-    snap, scope, report, checked = _gather(cfg, st)
+    snap, scope, report, checked = _gather(cfg, st, repo)
     if not report.items:
         return O.nothing(KIND, "no live work to review", action="run")
     mech, found = _split(cfg, checked)
