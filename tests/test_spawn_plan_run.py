@@ -313,7 +313,7 @@ def test_a_brace_token_outside_the_known_spelling_fails_closed():
     """review #8: `{prompt-file}` or `{promptFile}` must not reach the harness as a literal."""
     from dataclasses import replace
 
-    for word in ("{prompt-file}", "--query-file={promptFile}"):
+    for word in ("{prompt-file}", "--query-file={promptFile}", "{prompt_file:}"):
         f = replace(F.load("hermes"), argv=("{binary}", "chat", "--query-file", word))
         plan = P.plan(_spec("hermes"), _inputs("hermes", facts=f, brief_file="/b.md"))
         proc = next(c for c in plan.considered if c["route"] == "process")
@@ -324,7 +324,9 @@ def test_inline_json_in_an_argv_is_not_mistaken_for_a_placeholder():
     """critic #6: only a name in braces is a placeholder; `{"model":"x"}` is an argument."""
     from dataclasses import replace
 
-    f = replace(F.load("kilo"), argv=("{binary}", "run", "--settings", '{"model":"x"}', "{brief}"))
+    f = replace(
+        F.load("kilo"), argv=("{binary}", "run", "--settings", '{"model":"x"}', "{}", "{brief}")
+    )
     plan = P.plan(_spec("kilo"), _inputs("kilo", facts=f))
     assert plan.route == "process" and '{"model":"x"}' in plan.agent_action["argv"]
 

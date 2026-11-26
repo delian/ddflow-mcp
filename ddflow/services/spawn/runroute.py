@@ -18,9 +18,10 @@ from .facts import BINARY, BRIEF, PROMPT_FILE
 #: The argv placeholders the plan renders itself; any other one only a supervised lane renders.
 DIR = "{dir}"
 RENDERED = frozenset({BINARY, BRIEF, PROMPT_FILE, DIR})
-#: Any brace token at all: one the plan does not know (`{prompt-file}`, `{promptFile}`) fails
-#: closed, as an unrenderable placeholder, never as a literal word handed to the harness.
-_BRACE = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # a name; inline JSON (quotes, colons) stays literal
+#: A brace token with no quote and no space is a placeholder: one the plan does not know
+#: (`{prompt-file}`, `{promptFile}`, a typo such as `{prompt_file:}`) fails closed, never reaching
+#: the harness as a literal word. Inline JSON (`{"model":"x"}`: quoted keys) and `{}` stay literal.
+_BRACE = re.compile(r"\{[^{}\s\"']+\}")
 
 
 @dataclass(frozen=True)
