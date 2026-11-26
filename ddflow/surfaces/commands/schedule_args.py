@@ -167,9 +167,20 @@ def _at(ns: dict[str, Any]) -> tuple[float | None, str]:
     return got, ""
 
 
+#: Words that are an OPTION of a read verb (`preview ... tz=`) and a definition FIELD of add/edit: an MCP
+#: `tz=UTC` word lands in the options, so add/edit take it back into the definition (B5380d7a672).
+_DEFINITION_OPTIONS = ("tz",)
+
+
 def _body(ns: dict[str, Any]) -> dict[str, Any]:
+    """The definition add/edit write: the `field=value` pairs over a file's, plus the words that the
+    MCP parser read as options but that are fields of a job (`tz`); a pair given explicitly wins."""
     base = load_file(ns["from_file"]) if ns.get("from_file") else None
-    return spec_of(ns.get("pairs", []), base)
+    spec = spec_of(ns.get("pairs", []), base)
+    for name in _DEFINITION_OPTIONS:
+        if name not in spec and ns.get(name) not in (None, ""):
+            spec[name] = ns[name]
+    return spec
 
 
 def _need(ns: dict[str, Any], *names: str) -> str:

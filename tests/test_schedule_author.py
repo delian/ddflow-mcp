@@ -372,3 +372,40 @@ def test_the_flag_list_the_parser_takes_is_the_list_the_tool_exempts():
     walk(sub.choices["schedule"])
     assert set(SX.FLAGS) <= seen, sorted(set(SX.FLAGS) - seen)
     assert mcp.TOOLS["ddflow_schedule"]
+
+
+# -- B5380d7a672: the MCP action keeps tz= on add and edit ------------------------------------------------
+
+
+def _job(repo: Path, jid: str):
+    return fold(EventLog(repo, "r").read_all(), strict=False).schedules[jid]
+
+
+def test_the_mcp_add_and_edit_keep_the_tz_word_and_preview_still_takes_it(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    note = 'action={"kind":"note","text":"nightly audit"}'
+    out = SXA.run_args(proj, ["add", "nightly", "cron=30 2 * * *", "tz=UTC", note], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "nightly").tz == "UTC"
+    out = SXA.run_args(proj, ["edit", "nightly", "tz=Europe/Sofia"], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "nightly").tz == "Europe/Sofia"
+    shown = SXA.run_args(proj, ["preview", "cron", "0 9 * * mon", "tz=Europe/Sofia"], agent="a")
+    assert shown.exit == 0, shown.reason
+    assert shown.data["next_fires"][0]["local"].endswith(("+02:00", "+03:00"))  # Sofia, not UTC
+
+
+def test_the_help_pages_mcp_add_example_saves_its_zone(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    help_text = (
+        Path(__file__).resolve().parents[1] / "ddflow/templates/prompts/help/schedule.md"
+    ).read_text(encoding="utf-8")
+    examples = [json.loads(m) for m in __import__("re").findall(r"`(\[\"add\"[^`]*\])`", help_text)]
+    assert examples
+    for args in examples:
+        assert SXA.run_args(proj, args, agent="a").exit == 0
+        zone = next((w.split("=", 1)[1] for w in args if w.startswith("tz=")), "")
+        if zone:
+            assert _job(proj, args[1]).tz == zone, args
