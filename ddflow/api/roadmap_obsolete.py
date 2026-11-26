@@ -137,23 +137,30 @@ def _names(failed: str, test_id: str) -> bool:
     return failed == test_id or failed.startswith((f"{test_id}[", f"{test_id}::"))
 
 
+def _strs(ev: dict[str, Any], key: str) -> list[str]:
+    return [str(f) for f in ev.get(key) or ()]
+
+
+def _clean_pass(sha: str, where: str, ev: dict[str, Any]) -> OBS.Recheck:
+    """A passing run of one id: passed only with at least one pass and nothing else counted
+    (no skip, deselect, xfail or error: an empty file collects nothing and never passes)."""
+    counts = counts_of(" ".join(_strs(ev, "summary")))
+    other = sorted(k for k in counts if k not in _CLEAN)
+    if not other and counts.get("passed", 0) >= 1:
+        return OBS.Recheck("passed", commit=sha)
+    why = ", ".join(f"{counts[k]} {k}" for k in other) or "no test passed"
+    return _unavailable(f"{where} passed without running it to a pass: {why}")
+
+
 def _verdict(test_id: str, sha: str, outcome: str, ev: dict[str, Any]) -> OBS.Recheck:
-    """The outcome of ``test_id`` run ALONE. Passed only when the run passed, counted at least
-    one pass and nothing else (no skip, deselect, xfail or error: an empty file collects
-    nothing and never passes); failed only when a failure (not an error alone) names it."""
-    counts = counts_of(" ".join(str(s) for s in ev.get("summary") or ()))
-    failing = [str(f) for f in ev.get("failed_tests") or ()]
-    errored = {str(f) for f in ev.get("errored_tests") or ()}
-    also = {str(f) for f in ev.get("failed_also") or ()}
+    """The outcome of ``test_id`` run ALONE: failed only when a failure (not an error alone)
+    names it; a run that neither passed cleanly nor failed it is no verdict."""
     where = f"the run on {sha[:8]}"
+    failing = _strs(ev, "failed_tests")
     if outcome == "passed" and not failing:
-        other = sorted(k for k in counts if k not in _CLEAN)
-        if not other and counts.get("passed", 0) >= 1:
-            return OBS.Recheck("passed", commit=sha)
-        why = ", ".join(f"{counts[k]} {k}" for k in other) or "no test passed"
-        return _unavailable(f"{where} passed without running it to a pass: {why}")
-    real = [f for f in failing if f not in errored or f in also]
-    if outcome == "failed" and any(_names(f, test_id) for f in real):
+        return _clean_pass(sha, where, ev)
+    errored = set(_strs(ev, "errored_tests")) - set(_strs(ev, "failed_also"))
+    if outcome == "failed" and any(_names(f, test_id) for f in failing if f not in errored):
         return OBS.Recheck("failed", commit=sha)
     if any(_names(f, test_id) for f in errored):
         return _unavailable(f"{where}: it errored (setup, import or teardown), not a verdict")
