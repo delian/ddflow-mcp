@@ -221,7 +221,7 @@ def _tree_fence_problem(repo: Path, rec, a, expected) -> str:
     return ""
 
 
-def _fence_problem(repo: Path, log, a, cfg, *, st=None) -> str:
+def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
     """Why the original lease/tree measurement no longer authorises this effect.
 
     The caller holds ``log.transaction()`` for this check and its effect. A missing fence,
@@ -244,7 +244,6 @@ def _fence_problem(repo: Path, log, a, cfg, *, st=None) -> str:
     }
     if not isinstance(expected, dict) or not required <= expected.keys():
         return "stale action has no complete claim/tree fence; rescan instead of expiring"
-    st = st if st is not None else L._fold(log)
     it = st.items.get(a.item)
     if it is None:
         return "item changed since the recovery scan: it no longer exists"
@@ -266,8 +265,9 @@ def _fence_problem(repo: Path, log, a, cfg, *, st=None) -> str:
 
 def _expire(repo: Path, log, a, cfg) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
-    with log.transaction():
-        if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
+    config = _config(repo, cfg)
+    with log.decide_then_append(lambda: L._fold(log)) as snapshot:
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         recorded = L.expire(log, a.item, reason="recovery-plan sweep: clean tree")
     return {
@@ -396,14 +396,14 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # Preserve the legacy isolated-helper contract for a fake item with no owner/tree
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
-    with log.transaction():
-        snapshot = L._fold(log)
-        if changed := _fence_problem(repo, log, a, _config(repo, cfg), st=snapshot):
+    config = _config(repo, cfg)
+    with log.decide_then_append(lambda: L._fold(log)) as snapshot:
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")
         wt = W.load_path(repo, wt_text) if wt_text else None
         patch = _salvage_dirty_diff(repo, a.item, wt)
-        if changed := _fence_problem(repo, log, a, _config(repo, cfg), st=snapshot):
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         return _abandon_with_patch(repo, agent, a, patch)
 

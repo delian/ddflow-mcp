@@ -104,6 +104,24 @@ def test_repeated_apply_records_one_expiry_and_one_attempt(repo, monkeypatch):
     assert SR.attempt_counts(log)["T1"] == 1
 
 
+def test_expiry_fence_reuses_the_decider_supplied_state(repo, monkeypatch):
+    """The new fence never folds the whole event log while holding the append lock."""
+    log, action, _ = _expired_plan(repo, monkeypatch)
+    real_problem = SR._fence_problem
+    snapshots = []
+
+    def supplied(repo_, log_, action_, cfg_, *, st):
+        snapshots.append(st)
+        assert st is not None
+        return real_problem(repo_, log_, action_, cfg_, st=st)
+
+    monkeypatch.setattr(SR, "_fence_problem", supplied)
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is True, rows
+    assert len(snapshots) == 1
+
+
 def _stale_backlog_plan(repo: Path):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")
