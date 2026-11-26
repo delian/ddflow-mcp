@@ -8,15 +8,15 @@ import pytest
 
 from ddflow.services import help as H
 from ddflow.surfaces.mcp import Server
-from ddflow.surfaces.mcp import _server as server_module
 from ddflow.surfaces.tools import profiles as P
 
 _DEFAULT_PROFILE_COUNT = re.compile(r"default `lean` profile lists (\d+) tools")
 
 
 def _default_listing(repo, monkeypatch):
+    # The real default resolution ([mcp].tools default -> settle), not a forced profile:
+    # a change to the knob default or to settle() must fail here, not pass silently.
     monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
-    monkeypatch.setattr(server_module, "resolve_tier", lambda _repo: P.DEFAULT_PROFILE)
     server = Server(repo)
     assert server.tier == P.DEFAULT_PROFILE
     return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
