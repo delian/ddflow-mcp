@@ -86,3 +86,20 @@ def test_unreadable_findings_get_a_note_not_silence(repo, tmp_path, monkeypatch)
     )
     notes = FR._held_confirmed(it, [("critic", "failed")], set(), lambda f: True)
     assert "cannot be read back" in notes.get("critic", ""), notes
+
+
+def test_a_gate_without_a_reviewer_now_gets_no_hold_note(repo, tmp_path):
+    """roborev 5241: complete asks only gates whose current definition has a reviewer."""
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+    from ddflow.services.gates import failed_review as FR
+    from ddflow.services.gates.defs import GateDef
+    from ddflow.services.gates.outcomes import is_triageable
+
+    _setup(repo, tmp_path)
+    _confirmed_then_a_clean_full_round(repo)
+    it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
+    rows = [("critic", "failed")]
+    assert "critic" in FR._held_confirmed(it, rows, set(), is_triageable)
+    defs = {"critic": GateDef(id="critic", command="true")}  # reconfigured as a command gate
+    assert FR._held_confirmed(it, rows, set(), is_triageable, defs) == {}

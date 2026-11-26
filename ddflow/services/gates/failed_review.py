@@ -144,13 +144,16 @@ def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) 
     ]
 
 
-def _held_confirmed(it, rows, known: Container[str] | None, is_triageable) -> dict[str, str]:
+def _held_confirmed(
+    it, rows, known: Container[str] | None, is_triageable, defs=None
+) -> dict[str, str]:
     """gate -> "complete holds N confirmed finding(s) ..." for a review gate of ``rows`` (not
     skipped: the operator's waiver) whose recorded confirmed findings `complete` still blocks on
     (B4e861b3f09): `gate status` shows them, since its counts describe the latest round only."""
     out: dict[str, str] = {}
     for g, o in rows:
-        if o in ("skipped", None) or not it.triage.get(g):
+        gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)  # complete asks review gates only
+        if o in ("skipped", None) or not it.triage.get(g) or gd is None or not gd.reviewer:
             continue
         left = _confirmed_left(it, g, known, is_triageable)
         if isinstance(left, str):  # complete refuses on these too: never silence
