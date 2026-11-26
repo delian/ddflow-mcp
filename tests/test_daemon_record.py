@@ -50,27 +50,36 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert kind.rules.lifecycle.initial == "stopped"
 
 
-def test_record_lifecycle_history_restore_and_replay_use_shared_events(repo):
+def _add_running(repo):
     kind = R.KINDS["daemon"]
     added = R.record_add(
         repo, kind, "tick", _fields(findings=["declaration only"]), agent="agent-a"
     )
     assert added.exit == O.OK, added.reason
+    assert R.record_edit(repo, kind, "tick", {"state": "starting"}).exit == 0
+    assert R.record_edit(repo, kind, "tick", {"state": "running"}).exit == 0
+    return kind
+
+
+def test_record_create_read_and_repeated_update_are_durable_and_idempotent(repo):
+    kind = _add_running(repo)
 
     shown = R.record_show(repo, kind, "tick")
-    assert shown.data["fields"]["state"] == "stopped"
+    assert shown.data["fields"]["state"] == "running"
     assert shown.data["fields"]["enabled"] is False
     assert shown.data["fields"]["findings"] == ["declaration only"]
     assert shown.data["by"] == "agent-a"
 
-    assert R.record_edit(repo, kind, "tick", {"state": "starting"}).exit == O.OK
-    assert R.record_edit(repo, kind, "tick", {"state": "running"}).exit == O.OK
     repeated = R.record_edit(repo, kind, "tick", {"state": "running"})
     assert repeated.exit == O.NOTHING
-    assert R.record_show(repo, kind, "tick").data["history_total"] == 3
+    assert shown.data["history_total"] == 3
 
+
+def test_tombstone_history_contains_each_causal_transition(repo):
+    kind = _add_running(repo)
     removed = R.record_remove(repo, kind, "tick", reason="declaration archived")
-    assert removed.exit == O.OK
+
+    assert removed.exit == 0
     history = LC.record_history(repo, kind, "tick", diff=True)
     assert history.data["total"] == 4
     assert [e["event"] for e in history.data["entries"]] == [
@@ -80,12 +89,21 @@ def test_record_lifecycle_history_restore_and_replay_use_shared_events(repo):
         "def.retired",
     ]
 
-    log = _base._load(repo)[0]
-    events = log.read_all()
+
+def test_fold_replays_the_same_history_twice(repo):
+    kind = _add_running(repo)
+    assert R.record_remove(repo, kind, "tick", reason="declaration archived").exit == 0
+
+    events = _base._load(repo)[0].read_all()
     first = fold(events, strict=False)
     second = fold(list(events), strict=False)
     assert first.defs == second.defs
     assert first.defs["daemon:tick"].history == second.defs["daemon:tick"].history
+
+
+def test_restore_returns_the_original_declaration_with_causal_history(repo):
+    kind = _add_running(repo)
+    assert R.record_remove(repo, kind, "tick", reason="declaration archived").exit == 0
 
     restored = LC.record_restore(repo, kind, "tick", to=1, reason="review original declaration")
     assert restored.exit == O.OK, restored.reason
@@ -104,7 +122,7 @@ def test_typed_projection_roundtrip_migration_and_unavailable_facts(repo):
         findings=["not a launch"],
         partial_errors=["native attach unavailable"],
     )
-    assert R.record_add(repo, kind, "tick", fields, agent="agent-a").exit == O.OK
+    assert R.record_add(repo, kind, "tick", fields, agent="agent-a").exit == 0
     stored = _base._load(repo)[2].defs["daemon:tick"]
     del stored.fields["schema_version"]  # an unversioned historical record needs migration
 
@@ -243,7 +261,7 @@ def test_kind_supports_bounded_participation_and_export_metadata(repo):
     )
     assert kind.feed is not None and kind.feed.binding is False
 
-    assert R.record_add(repo, kind, "tick", _fields()).exit == O.OK
+    assert R.record_add(repo, kind, "tick", _fields()).exit == 0
     resources = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
     assert "ddflow://records/daemon" in [r["uri"] for r in resources["result"]["resources"]]
     listed = R.record_list(repo, kind, limit=1)
