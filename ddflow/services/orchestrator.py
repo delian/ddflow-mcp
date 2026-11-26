@@ -237,8 +237,9 @@ def action_row(cfg: Config, act: Act, *, owner: str, now: float) -> dict[str, An
         }
     if not available:
         row["question"] = (
-            f"Resume {act.item} manually before {row['deadline_at']}: the configured "
-            "controller action/attempt budget is zero; no automatic retry is running."
+            f"{act.verb.capitalize()} {act.item} manually before {row['deadline_at']}: "
+            f"{row['next_call']['cli']}. The configured controller action/attempt budget "
+            "is zero; no automatic retry is running."
         )
     return row
 

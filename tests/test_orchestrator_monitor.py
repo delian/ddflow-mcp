@@ -144,7 +144,21 @@ def _committed_paused_worktree(repo: Path) -> Path:
     """Make the incident through public CLI calls, never by patching queue records."""
     assert run_cli(repo, "init")[0] == 0
     subprocess.run(["git", "-C", str(repo), "add", ".ddflow"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt ddflow"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.com",
+            "commit",
+            "-qm",
+            "adopt ddflow",
+        ],
+        check=True,
+    )
     assert run_cli(repo, "phase", "add", "P1", "--title", "one")[0] == 0
     assert (
         run_cli(
@@ -157,7 +171,21 @@ def _committed_paused_worktree(repo: Path) -> Path:
     tree = Path(json.loads(out)["worktree"])
     (tree / "a.py").write_text("checkpoint = True\n")
     subprocess.run(["git", "-C", str(tree), "add", "a.py"], check=True)
-    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "checkpoint"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tree),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.com",
+            "commit",
+            "-qm",
+            "checkpoint",
+        ],
+        check=True,
+    )
     code, out, err = run_cli(repo, "pause", "PAUSED", "--note", "next: gates", agent="lane-a")
     assert code == 0, out + err
     assert (
@@ -299,6 +327,15 @@ def test_b92_zero_resume_budget_is_an_explicit_operator_unavailable_question(cfg
     assert "Resume PAUSED manually" in row["question"]
 
 
+def test_b92_zero_budget_question_names_each_exact_operation(cfg):
+    """Critic-followup: complete/fill/recover must not be told to resume a checkpoint."""
+    cfg.dispatch.actions_max = 0
+    for verb in ("complete", "fill", "recover", "resume"):
+        row = action_row(cfg, Act(verb, "PAUSED"), owner="controller", now=100.0)
+        assert row["question"].startswith(f"{verb.capitalize()} PAUSED manually")
+        assert row["next_call"]["cli"] in row["question"]
+
+
 def test_b92_live_peer_pause_is_never_reclaimed(log, cfg):
     log.append("phase.added", "P1", {"title": "phase"})
     _task(log, "PAUSED", parent="P1", priority=1)
@@ -349,3 +386,15 @@ def test_b92_stop_handoff_revalidates_a_stale_checkpoint(log, cfg):
     row = continuation_row(cfg, st, item, note="stop", owner="controller", now=now)
 
     assert row["verb"] == "recover" and "revalidate" in row["blocker"]["detail"]
+
+
+def test_b92_missing_cleanliness_keys_do_not_hide_a_nonzero_unclean_count(log, cfg):
+    """Critic#1 falsifier: missing keys mean no dirty files; a nonzero count still blocks resume."""
+    log.append("task.added", "PAUSED", {"title": "paused"})
+    log.append("item.paused", "PAUSED", {})
+    missing = fold(log.read_all())
+    log.append("item.paused", "PAUSED", {"uncommitted": 2, "not_committed": "dirty"})
+    dirty = fold(log.read_all())
+
+    assert monitor(cfg, missing)[0].verb == "resume"
+    assert monitor(cfg, dirty)[0].verb == "fill"
