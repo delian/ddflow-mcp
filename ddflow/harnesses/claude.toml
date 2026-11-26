@@ -74,7 +74,7 @@ env = ["CLAUDECODE"]
 client_names = ["claude-code"]
 
 [headless]
-argv = ["claude", "-p"]
+argv = ["claude", "-p", "--verbose"]
 model_flag = "--model"
 effort_flag = "--effort"
 mcp_flag = "--mcp-config"
@@ -121,7 +121,7 @@ d = "2026-11-14"
 ver = "2.1.323"
 probe = "claude --help"
 by = "read-only probe, lane-xa-headless-facts"
-note = "-p, --print: print the response and exit; the prompt is the last argument; the workspace trust dialog is skipped in this mode"
+note = "-p, --print: print the response and exit; the prompt is the last argument; the workspace trust dialog is skipped in this mode. --verbose: required by -p with --output-format stream-json (probe 2026-11-26, 2.1.330: without it exit 1, no stdout, stderr 'When using --print, --output-format=stream-json requires --verbose'; tests/fixtures/streams/claude/probes/)"
 
 [facts."headless.model_flag"]
 s = "verified"
@@ -166,7 +166,7 @@ d = "2026-11-14"
 ver = "2.1.323"
 probe = "claude --help"
 by = "read-only probe, lane-xa-headless-facts"
-note = "choices text (default), json (single result), stream-json (realtime); with -p the stream needs --verbose in older builds: not run, see [verified].unverified"
+note = "choices text (default), json (single result), stream-json (realtime); with -p the stream needs --verbose (probed 2026-11-26 on 2.1.330 with the operator's consent: p01 without it exits 1, p02 with it streams system/init, assistant, rate_limit_event and result lines)"
 
 [facts."headless.resume_flag"]
 s = "verified"
@@ -201,7 +201,6 @@ probe = "claude --version -> 2.1.323; claude --help; claude mcp --help; claude a
 unverified = [
   "[headless] max_turns_flag: --max-turns is NOT in claude --help 2.1.323, so it is left out; probe: claude -p --max-turns 1 \"say ok\" (one model call; a person runs it)",
   "[headless] exit codes of a -p run (success, max turns, error, permission denied); probe: claude -p --output-format json \"say ok\"; echo $? (one model call)",
-  "[headless] whether --output-format stream-json under -p still needs --verbose; probe: claude -p --output-format stream-json \"say ok\" (one model call)",
   "[autonomy] that --permission-mode dontAsk with --allowedTools mcp__ddflow lets an MCP call run and denies the rest in a -p run; probe: claude -p --permission-mode dontAsk --allowedTools mcp__ddflow \"list the ddflow tools\" (one model call)",
 ]
 

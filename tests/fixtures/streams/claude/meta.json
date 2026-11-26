@@ -1,20 +1,22 @@
 {
   "_meta": {
-    "recorded": false,
-    "synthetic": true,
-    "redacted": "no capture to redact: written by hand",
+    "recorded": "partly: probes/ only",
+    "synthetic": "the top-level .jsonl files",
+    "redacted": "probes/p02: see source",
     "date": "2026-11-26",
     "version": "unversioned",
-    "source": "written from the documented claude -p --output-format stream-json line shapes (system/init, assistant message with content blocks and per-message usage, user tool_result, result with subtype, is_error, result, session_id, total_cost_usd and usage); the same shapes as tests/fixtures/xagent/claude/ok.jsonl; NOT a capture of a run of claude",
+    "source": "probes/ is a RECORDED run (2026-11-26, claude 2.1.330, operator-consented: 'Allow one tiny capture run with my Claude login'; an empty scratch directory, -p 'reply ok', --tools '' --strict-mcp-config --permission-mode plan --no-session-persistence --setting-sources project), redacted: paths, socket, memory paths, the installed slash commands/agents/skills/plugins/capabilities lists, the thinking text and signature, rate-limit utilization and reset times, credential_expires_at; session ids kept. The other files are hand-written from the documented shapes for the paths one tiny run cannot show (a tool call, an is_error result).",
     "open_facts": [
-      "whether --output-format stream-json under -p still needs --verbose (ddflow/harnesses/claude.toml [verified].unverified): the shipped [headless] argv does not pass --verbose; if a probe shows it is needed, the descriptor gains it and these fixtures stay valid (the line shapes do not change)",
-      "the result line of a run stopped by a turn cap (subtype error_max_turns) and its is_error value were not probed: no fixture invents it",
-      "that claude prints one content block per assistant line in this mode: the rules read block 0 as text or tool_use and block 1 as tool_use only; a line with more blocks maps its first tool call at most",
-      "probe (one model call, a person runs it, with operator consent): claude -p --output-format stream-json --verbose \"say ok\""
+      "the result line of a turn-capped run (subtype error_max_turns) and its is_error value were not probed: a subtype starting with 'error' is an error either way",
+      "a tool call line and an is_error result were not probed (one tiny run with tools disabled cannot show them); the hand-written lines give their documented shape",
+      "that claude prints one content block per assistant line: the capture shows it (a thinking line and a text line sharing one message id); the rules also read a tool_use in block 1",
+      "rate_limit_event status values other than 'allowed' were not seen: the line is not mapped (no `limit` rule invented)"
     ]
   },
   "files": {
-    "ok-tool-turn.jsonl": "init, a text block, an MCP tool call, its result, a final text block, a success result; msg-1 spans two lines (one content block each, its usage cumulative), so the result counts it once: input 120+180, output 31+7",
-    "error-result.jsonl": "init, then an is_error result (an auth failure) with zero cost"
+    "probes/p01-reply-ok-no-verbose.json": "RECORDED: without --verbose, exit 1, no stdout, stderr names --verbose",
+    "probes/p02-reply-ok-verbose.jsonl": "RECORDED (redacted): system/init, system/thinking_tokens x2, assistant thinking block, assistant text block, rate_limit_event, system/post_turn_summary, result success with total_cost_usd and usage",
+    "ok-tool-turn.jsonl": "hand-written: init, a text block, an MCP tool call, its result, a final text block, a success result; msg-1 spans two lines (one content block each, its usage cumulative), so the result counts it once: input 120+180, output 31+7",
+    "error-result.jsonl": "hand-written: init, then an is_error result (an auth failure) with zero cost"
   }
 }

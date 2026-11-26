@@ -33,6 +33,7 @@ from ddflow.services.lanes import ended as EN
 from ddflow.services.lanes import prepare as PR
 
 FIX = Path(__file__).parent / "fixtures" / "streams" / "claude"
+PROBES = FIX / "probes"
 FAKE_AGENT = Path(__file__).parent / "fixtures" / "lane_driver" / "fake_agent.py"
 SESSION = "c-sess-0001"
 
@@ -149,17 +150,78 @@ def test_unmapped_lines_are_skipped_never_fatal(tmp_path):
 
 def test_the_rules_emit_only_canonical_events():
     doc = (paths.package_dir() / "templates" / "streams.d" / "claude.toml").read_text()
-    assert "--verbose" in doc and "unverified" in doc  # the open fact is named where it bites
+    assert "--verbose" in doc and "2026-11-26" in doc  # the probed fact is named where it bites
     rules = SM.parse_rules(__import__("tomllib").loads(doc)["rule"])
     assert {e for r in rules for e in r.emits} <= set(SM.EVENTS)
 
 
-def test_the_fixture_notes_say_synthetic_and_name_the_open_verbose_fact():
-    meta = json.loads((FIX / "meta.json").read_text())["_meta"]
-    assert meta["recorded"] is False and meta["synthetic"] is True
-    assert any("--verbose" in f for f in meta["open_facts"])
+def test_the_fixture_notes_separate_the_capture_from_the_hand_written_lines():
+    meta = json.loads((FIX / "meta.json").read_text())
+    assert meta["files"]["probes/p02-reply-ok-verbose.jsonl"].startswith("RECORDED")
+    assert "hand-written" in meta["files"]["ok-tool-turn.jsonl"]
+    assert not any("--verbose" in f for f in meta["_meta"]["open_facts"])
+
+
+# --- the recorded capture (operator-consented, 2026-11-26, claude 2.1.330, redacted) --------------
+
+
+def _probe_lines() -> list[str]:
+    return (PROBES / "p02-reply-ok-verbose.jsonl").read_text().splitlines()
+
+
+def test_without_verbose_claude_prints_nothing_so_the_descriptor_passes_verbose():
+    p01 = json.loads((PROBES / "p01-reply-ok-no-verbose.json").read_text())
+    assert p01["exit_code"] == 1 and p01["stdout"] == "" and "--verbose" in p01["stderr"]
     h = HR.get("claude")
-    assert any("--verbose" in u for u in h.verified.unverified)
+    assert "--verbose" in h.headless.argv
+    assert not any("--verbose" in u for u in h.verified.unverified)
+
+
+def test_the_capture_maps_to_started_progress_then_usage_and_settled(tmp_path):
+    rules, _ = _rules(tmp_path)
+    evs = list(SM.map_stream(_probe_lines(), rules))
+    assert [e.event for e in evs] == ["started", "progress", "progress", "usage", "settled"]
+    started, usage, settled = evs[0], evs[3], evs[4]
+    assert started.fields["session"] == settled.fields["session"]
+    assert started.fields["model"]
+    assert usage.fields["cost"] > 0 and usage.fields["output_tokens"] > 0
+    assert settled.fields["text"] == "ok" and settled.fields["status"] == "success"
+    assert EN.usage_of(evs).cost_usd == pytest.approx(usage.fields["cost"])
+
+
+def test_the_captures_other_lines_are_skipped_not_misread(tmp_path):
+    """thinking_tokens and post_turn_summary system lines and the rate_limit_event carry no
+    canonical event; the thinking block is progress with no text (its text is not kept)."""
+    rules, _ = _rules(tmp_path)
+    by_type = {}
+    for ln in _probe_lines():
+        raw = json.loads(ln)
+        by_type.setdefault((raw["type"], raw.get("subtype")), []).append(SM.map_line_all(ln, rules))
+    for key in (("system", "thinking_tokens"), ("system", "post_turn_summary"),
+                ("rate_limit_event", None)):  # fmt: skip
+        assert all(got == () for got in by_type[key]), key
+    thinking = by_type[("assistant", None)][0]
+    assert [e.event for e in thinking] == ["progress"] and "text" not in thinking[0].fields
+
+
+def test_the_capture_is_redacted():
+    raw = (PROBES / "p02-reply-ok-verbose.jsonl").read_text()
+    assert "/home/" not in raw and '"credential_expires_at":null' in raw
+    assert '"signature":"<redacted>"' in raw
+
+
+def test_a_lane_replaying_the_capture_ends_ok_with_its_session(tmp_path):
+    rules, _ = _rules(tmp_path)
+    argv = (sys.executable, str(FAKE_AGENT), str(PROBES / "p02-reply-ok-verbose.jsonl"))
+    lane = lh.ProcessHeadless()
+    h = lane.start(L.LaunchSpec(name="cl", argv=argv, stream_rules=rules, stop_grace_s=2))
+    assert not isinstance(h, L.Result), h
+    evs = list(lane.events(h, idle_s=5))
+    st = _settle(lane, h)
+    assert (
+        st.session == evs[0].fields["session"] and EN.classify(st, usage=EN.usage_of(evs)) == EN.OK
+    )
+    lane.stop(h)
 
 
 # --- a lane: the fake agent replays the fixture through the real headless driver ------------------

@@ -42,7 +42,7 @@ READ = {"verified", "documented"}
 def test_claude_headless_flags_are_the_ones_its_help_lists():
     h = CLAUDE.headless
     assert h is not None
-    assert h.argv == ("claude", "-p")
+    assert h.argv == ("claude", "-p", "--verbose")  # required with stream-json (probe 2026-11-26)
     assert h.model_flag == "--model" and h.effort_flag == "--effort"
     assert h.mcp_flag == "--mcp-config"
     assert (h.output_flag, h.output_format) == ("--output-format", "stream-json")
