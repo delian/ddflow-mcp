@@ -50,3 +50,12 @@ def test_no_baseline_note_under_gate_run_ci(monkeypatch):
     data = {"failing_ids": "blob"}
     cirun._note_unmeasured_baseline("T1", data)
     assert "failing_ids_note" not in data
+
+
+def test_a_failing_non_test_check_is_named_before_the_baseline_route(monkeypatch):
+    """roborev 5267: gate run ci does not measure while a lint/build check fails beside tests."""
+    monkeypatch.delenv(cirun.IN_GATE_ENV, raising=False)
+    lint = SimpleNamespace(id="ruff check (CI: Lint)", ok=False, detail="")
+    data = {"failing_ids": "blob"}
+    cirun._note_unmeasured_baseline("T1", data, [lint])
+    assert "fix the failing non-test check first" in data["failing_ids_note"], data
