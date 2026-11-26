@@ -76,7 +76,7 @@ WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
 #: A due occurrence whose condition is false: not claimed, nothing recorded, still due.
 CONDITION_FALSE = "condition-false"
 #: Row states that never land in the log.
-UNWRITTEN = (WOULD_FIRE, NO_RUNNER, CONDITION_FALSE)
+UNWRITTEN = (WOULD_FIRE, NO_RUNNER, BLOCKED, CONDITION_FALSE)
 
 
 @dataclass

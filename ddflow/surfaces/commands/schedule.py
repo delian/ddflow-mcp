@@ -14,6 +14,7 @@ import argparse
 import sys
 from typing import Any
 
+from ...api.schedule import WHEN_FORM
 from ...core import clock
 from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
@@ -55,7 +56,7 @@ def add_schedule_parser(sub) -> None:
     )
     pv.add_argument(
         "form",
-        choices=(*SS.FORMS, "when"),
+        choices=(*SS.FORMS, WHEN_FORM),
         help="at | in | every | cron | calendar, or when (a condition over facts)",
     )
     pv.add_argument(
@@ -388,7 +389,7 @@ def _write_lines(verb: str, out) -> list[str]:
 
 
 def _json_field(verb: str, a) -> str:
-    if verb == "preview" and getattr(a, "form", "") == "when":
+    if verb == "preview" and getattr(a, "form", "") == WHEN_FORM:
         return (
             ""  # a condition echo is the whole reply, as MCP returns it (there are no fire times)
         )

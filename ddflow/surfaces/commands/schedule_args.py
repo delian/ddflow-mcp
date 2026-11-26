@@ -128,7 +128,7 @@ def _condition_preview(items: list[str]) -> dict[str, Any]:
 def namespace(verb: str, items: Iterable[str]) -> dict[str, Any]:
     """The fields `run_verb` reads, from an MCP `args` array's tokens after the verb."""
     items = [str(i) for i in items]
-    if verb == "preview" and items and items[0] == "when":
+    if verb == "preview" and items and items[0] == A.WHEN_FORM:
         return _condition_preview(items)
     words, pairs, opts = parse_items(items)
     ns: dict[str, Any] = {"pairs": pairs, **opts}
