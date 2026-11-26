@@ -1,9 +1,11 @@
-"""The `spawn` command, declared once: a plan for starting a worker agent (XA-spawn-plan).
+"""The `spawn` command, declared once: plan a worker agent (XA-spawn-plan) or start one (XA-spawn-run).
 
-Read-only by construction: it starts nothing and claims nothing. The MCP form is the `spawn` action of
-the existing `ddflow_admin` family (a wide family the lean profile does not list, so the lean tools list
-does not grow; its 12 arguments would cost the `ddflow_view` family ~1 KB in both the lean and the families
-listings, past the headroom those ratchets leave). The verb that runs a worker is XA-spawn-run.
+A plan starts and claims nothing; for a `{prompt_file}` worker it writes one private brief file
+under `.ddflow/local/spawn/briefs/` (AA-spawn-plan-fixes). `--run` starts one supervised worker from
+an approved template; `status`/`stop` read and stop it. The MCP form is the `spawn` action of the
+existing `ddflow_admin` family (a wide family the lean profile does not list, so the lean tools list
+does not grow; its 12 arguments would cost the `ddflow_view` family ~1 KB in both the lean and the
+families listings, past the headroom those ratchets leave).
 """
 
 from __future__ import annotations
@@ -58,8 +60,8 @@ COMMANDS: tuple[Command, ...] = (
         help_group="Doing the work",
         description=(
             "Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status|stop with "
-            "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (native|process|manual), mode "
-            "and the agent_action envelope. A run starts one approved-template worker detached from "
+            "lane reads or stops one (interrupt, then stop after lanes.stop_grace_s). A plan starts nothing: it returns route (run|native|process|manual), "
+            "mode and instruct (the spawn_run call, or for process the agent_action envelope). A run starts one approved-template worker detached from "
             "the caller and returns lane, pid, log, worktree, holder at once; refused (exit 3) "
             "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
         ),

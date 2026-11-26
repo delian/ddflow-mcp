@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"c-sess-0001","model":"claude-model-x","cwd":"/work/lane","tools":["Edit","Read","Bash","mcp__ddflow__ddflow_brief"],"permissionMode":"dontAsk"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":800,"duration_api_ms":0,"num_turns":0,"result":"API Error: 401 authentication failed","session_id":"c-sess-0001","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}

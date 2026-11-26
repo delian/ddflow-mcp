@@ -65,7 +65,6 @@ ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
 RESULT = "AA-spawn-result"
-CLAUDE_RULES = "AA-claude-stream-rules"
 COST_ESTIMATE = "XA-cost-estimate"
 DROPPED_TEMPLATE = "B539e13e9db"
 
@@ -189,9 +188,11 @@ def proj(repo, monkeypatch, tmp_path):
     _stop_all(repo)
 
 
-def _plan(p: Proj, master: str, worker: str) -> dict:
+def _plan(p: Proj, master: str, worker: str, model: str = "m1") -> dict:
+    """A plan for ``worker``; model "" names none (a run's template names it)."""
+    picked = ("--model", model) if model else ()
     code, got, raw = p.spawn(
-        "--plan", "--worker", worker, "--master", master, "--model", "m1", "--item", ITEM
+        "--plan", "--worker", worker, "--master", master, *picked, "--item", ITEM
     )
     assert code == 0, raw
     return got["plan"]
@@ -203,8 +204,7 @@ def _plan(p: Proj, master: str, worker: str) -> dict:
 def _plan_pairs():
     for m in MASTERS:
         for w in WORKERS:
-            marks = (waits(PLAN_FIXES, "{prompt_file} is not rendered in the hermes argv"),)
-            yield pair(m, w, *(marks if w == "hermes" else ()))
+            yield pair(m, w)
 
 
 @pytest.mark.parametrize(("master", "worker"), list(_plan_pairs()))
@@ -224,12 +224,7 @@ def test_the_plan_is_ready_and_fully_rendered(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "instruct argv cwd is the main checkout"))
-        for m in MASTERS
-        for w in WORKERS
-        if m != w
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS if m != w],
 )
 def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
     plan = _plan(proj, master, worker)
@@ -239,15 +234,11 @@ def test_the_plan_runs_the_worker_in_the_items_worktree(proj, master, worker):
 
 @pytest.mark.parametrize(
     ("master", "worker"),
-    [
-        pair(m, w, waits(PLAN_FIXES, "run.available is always false"))
-        for m in MASTERS
-        for w in WORKERS
-    ],
+    [pair(m, w) for m in MASTERS for w in WORKERS],
 )
 def test_with_an_approved_template_the_plan_offers_the_supervised_run(proj, master, worker):
     proj.templates((worker, worker))
-    plan = _plan(proj, master, worker)
+    plan = _plan(proj, master, worker, model="")  # the template names the model (it names none)
     assert plan["run"]["available"], plan["run"]
     assert f"spawn --run --template {worker} --item {ITEM}" in json.dumps(plan["run"])
 
@@ -284,15 +275,7 @@ def test_run_supervises_the_worker_to_one_end(proj, master, worker):
 
 @pytest.mark.parametrize(
     "worker",
-    [
-        pytest.param(
-            w,
-            marks=(waits(CLAUDE_RULES, "no claude stream rules: no events"),)
-            if w == "claude"
-            else (),
-        )
-        for w in WORKERS
-    ],
+    WORKERS,  # claude included: AA-claude-stream-rules landed (B209cc4d98a)
 )
 def test_status_shows_the_workers_events(proj, worker):
     proj.templates((worker, worker))
@@ -361,7 +344,7 @@ def test_the_workers_final_message_comes_back_to_the_master(proj, worker):
 @pytest.mark.parametrize(
     "worker",
     [
-        pytest.param("claude", marks=waits(CLAUDE_RULES, "no claude usage events: cap unenforced")),
+        "claude",  # AA-claude-stream-rules landed: claude usage events enforce the cap
         "kilo",
         "opencode",
         pytest.param("hermes", marks=waits(COST_ESTIMATE, "hermes reports tokens only, no USD")),
