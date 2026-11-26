@@ -12,6 +12,7 @@ what it does (an action) and how it behaves when late, busy or failing. Detached
     ddflow schedule disable ID --reason WHY | enable ID | pause ID | remove ID --reason WHY
     ddflow schedule run ID [--dry-run]           run ONE job now, due or not
     ddflow schedule tick                         the entry an external timer calls
+    ddflow schedule watch list | check [ID] [--dry-run]    upstream-change watches (`ddflow watch` waits)
 
 Time triggers (one form each; any may end with an IANA zone): `at` (an instant), `in` (a duration
 from creation), `every` (`15m`, `3w from 2026-03-02 09:00`), `cron` (five fields; both day fields set
@@ -28,7 +29,8 @@ verbs under `schedule binding` and arrive with SJ-moments.
 
 MCP: `ddflow_task action=schedule args=[VERB, words..., field=value..., @option=value...]`, e.g.
 `["add","nightly","cron=30 2 * * *","tz=UTC","action={\"kind\":\"note\",\"text\":\"x\"}"]`,
-`["disable","nightly","@reason=release week"]`, `["preview","cron","0 9 * * mon"]`.
+`["disable","nightly","@reason=release week"]`, `["preview","cron","0 9 * * mon"]`,
+`["watch","check","pypi","@dry_run=true"]`.
 
 Ask your agent, in plain words:
 
@@ -36,3 +38,4 @@ Ask your agent, in plain words:
 - "Run the lessons pass every Monday at 9 Sofia time."  (it runs `ddflow schedule add ... --cron ... --tz Europe/Sofia`, shows the five fire times)
 - "Pause the nightly audit until the release is out."  (it runs `ddflow schedule pause nightly --reason ...`)
 - "Delete the one-shot reminder for Friday."  (it runs `ddflow schedule remove ID --reason ...`)
+- "Did anything change upstream? Check the release watches now."  (it runs `ddflow schedule watch check`, then `schedule watch list`)

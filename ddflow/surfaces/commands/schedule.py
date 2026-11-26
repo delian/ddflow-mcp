@@ -1,5 +1,5 @@
 """`ddflow schedule` -- manage scheduled jobs like everything else: list, show, search, due, preview,
-add, edit, remove, enable, disable, pause, append, run, tick, trigger, binding. `ddflow jobs` is the
+add, edit, remove, enable, disable, pause, append, run, tick, trigger, watch, binding. `ddflow jobs` is the
 same command under its other name.
 
 The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`. Every
@@ -89,6 +89,21 @@ def add_schedule_parser(sub) -> None:
     tr_ev.add_argument("--now", default="", help="ISO timestamp to evaluate at (default: now)")
     tr_ev.add_argument("--dry-run", action="store_true", help="decide, write nothing")
     tr.set_defaults(trigger_cmd="list", now="", dry_run=False)
+    # Under `schedule`, not `ddflow watch` (the wait command): a watch is a stage of the schedule tick.
+    wa = verbs.add_parser(
+        "watch",
+        help="upstream-change watches (.ddflow/watches/): list, check (`ddflow watch` waits)",
+    )
+    wa_s = wa.add_subparsers(dest="watch_cmd")
+    wa_s.add_parser("list", help="every watch: source, last value, failures in a row, next read")
+    wa_ck = wa_s.add_parser(
+        "check", help="read one watch (or every enabled one) now, whatever its throttle"
+    )
+    wa_ck.add_argument("id", nargs="?", default="", help="the watch (default: every enabled one)")
+    wa_ck.add_argument(
+        "--dry-run", action="store_true", help="say what it would read, write nothing"
+    )
+    wa.set_defaults(watch_cmd="list", id="", now="", dry_run=False)
     # `ddflow schedule` with no verb lists: its options need defaults on the group too.
     sc.set_defaults(
         fn=cmd_schedule, tag="", enabled=False, due_all=False, now="", tz="", count=5, pairs=[]
@@ -317,6 +332,25 @@ def _trigger_text(verb: str, out) -> str:
     return "\n".join(lines) or out.reason
 
 
+def _watch_text(sub: str, out) -> str:
+    """What `schedule watch <sub>` prints: one line per read, or one line per watch."""
+    d = out.data
+    if sub == "check":
+        lines = [r["line"] for r in d.get("results", [])]
+        if d.get("stopped"):
+            lines.append(f"stopped: {d['stopped']}")
+        return "\n".join(lines) or out.reason
+    lines = []
+    for r in d.get("rows", []):
+        seen = r["value"] if r["value"] is not None else "-"
+        fails = f"  {r['failures']} unavailable in a row: {r['reason']}" if r["failures"] else ""
+        off = "" if r["enabled"] else "  (disabled)"
+        lines.append(
+            f"{r['id']:<22} {r['source']:<40} last {seen}  next {r['next_read']}{off}{fails}"
+        )
+    return "\n".join(lines) or out.reason
+
+
 def _due_lines(data: dict[str, Any]) -> list[str]:
     lines = []
     for d in data.get("due", []):
@@ -397,6 +431,8 @@ def _json_field(verb: str, a) -> str:
         return "jobs" if a.due_all else "due"
     if verb == "trigger":
         return "rows" if (a.trigger_cmd or "list") == "list" else ""
+    if verb == "watch":
+        return "rows" if (a.watch_cmd or "list") == "list" else "results"
     return _PAYLOADS.get(verb, "")
 
 
@@ -411,6 +447,8 @@ def _print(verb: str, out, a) -> None:
         print("\n".join(_tick_lines(out.data)) or out.reason)
     elif verb == "trigger":
         print(_trigger_text(a.trigger_cmd or "list", out))
+    elif verb == "watch":
+        print(_watch_text(a.watch_cmd or "list", out))
     elif verb in SX.WRITE_VERBS:
         print("\n".join(_write_lines(verb, out)))
     elif out.data.get("rows"):
@@ -421,7 +459,8 @@ def _print(verb: str, out, a) -> None:
 
 def cmd_schedule(a, c: Ctx) -> int:
     verb = a.schedule_cmd or "list"
-    ns = {**vars(a), "sub": a.trigger_cmd if verb == "trigger" else getattr(a, "sub", None)}
+    subs = {"trigger": getattr(a, "trigger_cmd", None), "watch": getattr(a, "watch_cmd", None)}
+    ns = {**vars(a), "sub": subs[verb] if verb in subs else getattr(a, "sub", None)}
     out = SX.run_verb(c.repo, verb, ns, agent=c.requested_agent, via_mcp=False)
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)

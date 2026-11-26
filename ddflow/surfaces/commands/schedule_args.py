@@ -22,6 +22,7 @@ from ...adapters.toml import DEFAULT as TOML
 from ...api import schedule as A
 from ...api import schedule_author as SA
 from ...api import schedule_tick as ST
+from ...api import watches as AW
 from ...core import clock
 from ...core import outcome as O
 from ...core import schedule_spec as SS
@@ -33,6 +34,7 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
     "search": ("query",),
     "preview": ("form", "text"),
     "trigger": ("sub", "id"),
+    "watch": ("sub", "id"),
     "add": ("id",),
     "edit": ("id",),
     "remove": ("id",),
@@ -217,6 +219,19 @@ def _trigger(repo, ns, agent, via_mcp):
     return A.trigger_list(repo)
 
 
+def _watch(repo, ns, agent, via_mcp):
+    """`schedule watch list|check [ID] [--dry-run]`: under `schedule` because a watch is a tick stage;
+    `ddflow watch` is the wait command."""
+    at, bad = _at(ns)
+    if bad:
+        return O.failed("watch.check", bad)
+    if (ns.get("sub") or "list") == "check":
+        return AW.watch_check(
+            repo, ns.get("id") or "", dry_run=bool(ns.get("dry_run")), agent=agent, now=at
+        )
+    return AW.watch_list(repo, agent=agent, now=at)
+
+
 def _add(repo, ns, agent, via_mcp):
     return SA.job_add(
         repo,
@@ -280,6 +295,7 @@ _HANDLERS = {
     "preview": _preview,
     "tick": _tick,
     "trigger": _trigger,
+    "watch": _watch,
     "add": _add,
     "edit": _edit,
     "remove": _remove,
