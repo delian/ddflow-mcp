@@ -482,6 +482,9 @@ COMMANDS: tuple[Command, ...] = (
             "broke",
             "bug",
             "claim_notes",
+            # A paused item's note (B-hy-stop-protocol), as the CLI claim shows it: over MCP the
+            # payload is the only place an agent that read no brief learns it (DX-claim-paused-mcp).
+            "paused",
         ),
         # `claim` is the one operation that needs to know WHERE THE CALLER IS, not just
         # which repo: adoption turns on whether the caller was already standing in a
