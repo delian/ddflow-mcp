@@ -126,7 +126,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template> (or auth:<harness> / revoke-auth:<harness>: a person's consent to a harness login pass-through).",
+                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
                 cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: a person consents to, or withdraws, a harness's read-only login pass-through)",
                 positional=True,
                 nargs="?",
