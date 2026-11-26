@@ -22,7 +22,6 @@ the primary checkout itself. Lifted with `DDFLOW_HOOKS_ALLOW=shared-venv`.
 
 from __future__ import annotations
 
-import os.path
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -196,8 +195,16 @@ def _linked_top(cwd: Path) -> Path | None:
     return Path(top).resolve()
 
 
+def _expand(word: str) -> Path:
+    """``word`` with a leading `~` expanded; an unknown `~user` stays literal (as bash leaves it)."""
+    try:
+        return Path(word).expanduser()
+    except RuntimeError:
+        return Path(word)
+
+
 def _inside(path: str | Path, top: Path, cwd: Path) -> bool:
-    p = Path(os.path.expanduser(str(path)))
+    p = _expand(str(path))
     p = (p if p.is_absolute() else cwd / p).resolve()
     return p == top or top in p.parents
 
@@ -268,7 +275,7 @@ def _uv_directory(head: list[str], cwd: Path) -> Path:
     d = _value(head[1:], ("--directory",))
     if not d:
         return cwd
-    p = Path(os.path.expanduser(d))
+    p = _expand(d)
     return (p if p.is_absolute() else cwd / p).resolve()
 
 
