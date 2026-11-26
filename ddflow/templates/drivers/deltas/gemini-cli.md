@@ -23,6 +23,15 @@ MCP registration in `.gemini/settings.json`:
     "command": "python3", "args": ["-m", "ddflow", "--repo", ".", "mcp"] } } }
 ```
 
+**As a ddflow lane** (`ddflow lanes`, `spawn --run`): the descriptor's `[headless]` runs
+`gemini --skip-trust --model <m> --approval-mode yolo --output-format stream-json` in the lane
+worktree with the task on stdin, and a lane-private `GEMINI_CLI_HOME` whose `.gemini/settings.json`
+holds only ddflow's MCP server and `security.auth.selectedType = gemini-api-key` (probed on 0.71.1,
+2026-11-26). An untrusted folder disables every MCP server, hence `--skip-trust`; headless
+`auto_edit` hides the shell and every MCP tool, hence `yolo`, as kilo lanes use `--auto`. The home
+holds no Google login, so the lane needs an API-key route; a route endpoint is not handed over yet
+(`GOOGLE_GEMINI_BASE_URL`, B7921b946e6).
+
 **Cross-family note:** when Gemini is the author, a Gemini reviewer does not satisfy
 gate 4. Configure a non-Google reviewer, or record `unavailable` honestly.
 
