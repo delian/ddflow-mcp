@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.wait_timeout_s"
+new = '600'
+why = "The longest ddflow spawn wait blocks, whatever --timeout asks. (AA-spawn-result)"
+effect = "Additive: read only by the new spawn status --result and spawn wait; nothing else changes."
+impact = "additive"

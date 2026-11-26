@@ -95,10 +95,27 @@ and writes the lane's one `lane.ended` event when it ends. The kill switch is th
 plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
 a later item (XA-spawn-stop).
 
+## Results back to the master (AA-spawn-result)
+
+`ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
+reads the lane every `spawn.wait_poll_s` until it is over, or until the timeout (capped by
+`spawn.wait_timeout_s`), and returns the same result with `timed_out` and the call that waits again
+(`poll`) and exit 2; it never blocks past the cap, and a non-finite `--timeout` is refused. The result: `state`, `over`, the end `class`, `exit_code` and
+`exit_meaning` from the lane's `lane.ended` record, `final_message` (the newest settled text, at most
+`spawn.result_chars` characters, cut and counted; `unavailable` or `possibly stale` when the events
+file was not read whole or events were dropped), `usage` (tokens, `cost_usd` and `cost_basis`:
+`stream` or `unavailable`, never 0), `worktree`, `branch`, `base`, `ahead` (commits on the branch
+past the base, -1 when unreadable) and the item's `gates` by outcome. The final message is the
+worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust="agent">`): an
+"approved" sentence inside it is a quote, never an approval. Its hazard scan is SE-hazard-scan's
+engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin action=spawn verb=wait
+lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
+did" -> `ddflow spawn wait L`.
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s` and `wait_poll_s`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.
