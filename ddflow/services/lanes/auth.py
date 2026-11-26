@@ -221,6 +221,8 @@ def _read_manifest(private_dir: Path) -> list[str]:
     """The copies an earlier launch recorded (``[]`` when none was recorded). A manifest that
     exists but cannot be read is ``AuthError``: treating it as empty would orphan its copies."""
     manifest = Path(private_dir) / MANIFEST
+    if manifest.is_symlink():  # dangling or not: never followed, never read as "no copies"
+        raise AuthError(f"{manifest} is a symlink; remove the lane's home")
     if not manifest.exists():
         return []
     try:
@@ -319,12 +321,14 @@ def remove(home: Path, private_dir: Path) -> int:
             elif p.is_file():
                 p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
                 gone += 1
+            elif p.exists():  # a directory (or other) in a copy's place: kept on the record
+                skipped.append(name)
         except OSError as e:
             raise AuthError(f"{name}: the copy cannot be removed ({e.strerror or e})") from None
     if skipped:
         _record(Path(private_dir), skipped)
         raise AuthError(
-            f"copies under a symlinked directory were not removed: {', '.join(skipped)}"
+            f"copies under a symlinked directory or replaced by a directory were not removed: {', '.join(skipped)}"
         )
     manifest = Path(private_dir) / MANIFEST
     try:

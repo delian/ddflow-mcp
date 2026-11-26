@@ -645,3 +645,46 @@ def test_a_symlinked_private_dir_is_refused_and_nothing_lands_outside(tmp_path, 
         AU.remove(lane, lane / PR.PRIVATE_DIR)
     assert list((real_home / ".somewhere").iterdir()) == []
     assert not (lane / REL).exists()
+
+
+# --- critic round 5 (operator-approved): dangling manifest link, a directory in a copy's place,
+# --- and a route template clearing an earlier launch's copies
+
+
+def test_a_dangling_symlink_manifest_is_refused_not_read_as_no_copies(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    private = lane / PR.PRIVATE_DIR
+    AU.place(lane, private, ("~/" + REL,), real_home)
+    (private / AU.MANIFEST).unlink()
+    (private / AU.MANIFEST).symlink_to(tmp_path / "nonexistent")
+    with pytest.raises(AU.AuthError, match="symlink"):
+        AU.place(lane, private, ("~/" + REL,), real_home)
+
+
+def test_a_directory_replacing_a_copy_stays_on_the_record(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    private = lane / PR.PRIVATE_DIR
+    AU.place(lane, private, ("~/" + REL,), real_home)
+    (lane / REL).unlink()
+    (lane / REL).mkdir()
+    with pytest.raises(AU.AuthError, match="replaced by a directory"):
+        AU.remove(lane, private)
+    assert REL in (private / AU.MANIFEST).read_text()
+
+
+def test_a_route_template_clears_an_earlier_launchs_copies(tmp_path, tree, real_home, person):
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    AU.place(home, home / PR.PRIVATE_DIR, ("~/" + REL,), real_home)  # an earlier login launch
+    assert (home / REL).exists()
+    rec = Rec()
+    t = tpl(route="lan-vllm", auth=AU.ROUTE, family="deepseek", price_in=1.0, price_out=2.0)
+    r = LN.launch(_request(tmp_path, tree, t, rec, cfg_with()))
+    assert isinstance(r, LN.Launched), r
+    list(r.driver.events(r.handle, idle_s=5))
+    r.driver.stop(r.handle)
+    assert json.loads((tmp_path / "seen.json").read_text())["login"] is None
+    assert not (home / REL).exists()
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)

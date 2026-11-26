@@ -363,8 +363,13 @@ def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result
 
 
 def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -> str | Result:
-    """The launch note of the read-only login copies placed in ``home`` ("" for none)."""
+    """The launch note of the read-only login copies placed in ``home`` ("" for none). A route
+    template still clears the copies an earlier harness-login launch left in a reused home."""
     if login is None:
+        try:
+            AU.remove(home, home / PRIVATE_DIR)
+        except AuthError as e:
+            return unavailable(f"earlier login copies in the lane's home cannot be removed: {e}")
         return ""
     try:
         placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
