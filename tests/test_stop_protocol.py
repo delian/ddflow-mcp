@@ -670,9 +670,15 @@ def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
         return P.Saved()
 
     monkeypatch.setattr(P, "_save", taken_meanwhile)
-    assert A.pause(repo, "T1", note=NOTE, agent=AGENT).exit == O.OK
+    out = A.pause(repo, "T1", note=NOTE, agent=AGENT)
+    assert out.exit == O.OK
     it = _item(repo)
     assert it.lease is not None and it.lease.holder == OTHER and it.state == "running"
+    continuation = out.data["continuation"]
+    assert continuation["state"] == "already_claimed"
+    assert continuation["owner"] == OTHER and continuation["attempt_budget"] == 0
+    assert "agent_action" not in continuation
+    assert "claim T1" not in continuation["next_call"]["cli"]
 
 
 def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):

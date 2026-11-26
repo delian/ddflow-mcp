@@ -178,16 +178,45 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
     current = fold(events, strict=False)
     now = CLOCK.wall()
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
-    result["continuation"] = ORCH.continuation_row(
+    current_item = current.items.get(it.id, it)
+    continuation = ORCH.continuation_row(
         cfg,
         current,
-        current.items.get(it.id, it),
+        current_item,
         note=note,
         owner=log.agent_id,
         now=now,
         remaining=remaining.get(it.id),
         repo=str(repo),
     )
+    lease = current_item.lease
+    peer = lease and lease.live(now, cfg.lease.grace_s) and lease.holder != log.agent_id
+    if continuation["verb"] != "question" and (
+        peer or current_item.terminal or current_item.removed
+    ):
+        holder = lease.holder if peer else "operator"
+        state = "already_claimed" if peer else "terminal"
+        detail = f"owned by live peer {holder}" if peer else "terminal or removed in the fresh fold"
+        continuation = {
+            "schema": "dispatch_action@1",
+            "id": f"owned:{it.id}",
+            "kind": "ownership",
+            "state": state,
+            "verb": "none",
+            "item": it.id,
+            "owner": holder,
+            "blocker": {"kind": "peer_lease" if peer else "terminal", "detail": detail},
+            "deadline_at": int(now + cfg.lease.ttl_s),
+            "attempt_budget": 0,
+            "next_call": {
+                "cli": ORCH._cli_in_repo(f"ddflow show {it.id}", str(repo), owner=log.agent_id),
+                "mcp": {
+                    "tool": "ddflow_show",
+                    "arguments": {"id": it.id, "as_agent": log.agent_id},
+                },
+            },
+        }
+    result["continuation"] = continuation
     return result
 
 
