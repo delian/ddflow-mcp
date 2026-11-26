@@ -8,12 +8,14 @@
 # usage {input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}}.
 #
 # The result line carries both the turn's end and its USD cost, so its rule emits two events: `usage`
-# (the budget stop and lane.ended read `cost`) and `settled` (or `error` when is_error is true).
+# (the budget stop and lane.ended read `cost`) and `settled`, or `error` when is_error is true or the
+# subtype starts with "error" (a terminal event comes last in an emit list: the engine refuses otherwise).
 # There is no total token count on the line; the parts are kept as their own fields, `tokens` is not set.
 #
 # unverified (ddflow/harnesses/claude.toml [verified].unverified): whether -p with stream-json still
 # needs --verbose; the shipped [headless] argv does not pass it. The result line of a turn-capped run
-# (subtype error_max_turns) and its is_error value were never seen: no rule depends on them.
+# (subtype error_max_turns) and its is_error value were never seen: a subtype starting with "error" is
+# an error either way, so the success rule never depends on is_error being present.
 # NOT MAPPED: user/tool_result lines, partial-message stream_event lines, other system subtypes; skipped.
 # Only content block 0 of an assistant line is read: claude prints one block per line in this mode.
 
@@ -24,8 +26,15 @@ fields = { session = "session_id", model = "model" }
 
 # a failed turn: its message, and what it cost
 [[rule]]
-emit = ["error", "usage"]
+emit = ["usage", "error"]
 when = { path = "is_error", equals = true }
+fields = { message = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+# a result whose subtype names an error (error_max_turns, error_during_execution) is a failure
+# whatever is_error says: is_error on such a line was never seen, so it does not decide
+[[rule]]
+emit = ["usage", "error"]
+when = { path = "subtype", regex = "^error" }
 fields = { message = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
 
 # the turn's end: the final text, and what it cost

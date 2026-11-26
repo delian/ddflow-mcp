@@ -159,7 +159,8 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   documented line shapes, not a probe: `system`/`init` is `started` (session id, model), an assistant
   `tool_use` block is `tool`, other assistant messages are `progress`, the `result` line is `usage`
   (`cost` from `total_cost_usd`, so the budget stop and `lane.ended` read USD) and `settled` (final
-  text), or `error` and `usage` when `is_error` is true. Whether `-p` stream-json still needs
+  text), or `usage` and `error` when `is_error` is true or the subtype starts with `error`. In an
+  `emit` list `settled` or `error` may only come last. Whether `-p` stream-json still needs
   `--verbose` is unverified (the descriptor's `[verified].unverified`).
 
 `ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that

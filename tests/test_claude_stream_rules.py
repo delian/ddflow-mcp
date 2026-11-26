@@ -115,11 +115,24 @@ def test_lane_ended_reads_the_usd_cost_so_the_cost_basis_is_usd(tmp_path):
 
 def test_an_is_error_result_is_an_error_with_its_cost_and_never_settled(tmp_path):
     evs = _events(tmp_path, "error-result.jsonl")
-    assert [e.event for e in evs] == ["started", "error", "usage"]
-    err = evs[1]
+    assert [e.event for e in evs] == ["started", "usage", "error"]
+    err = evs[2]
     assert err.fields["message"] == "API Error: 401 authentication failed"
     assert err.fields["status"] == "error_during_execution"
-    assert evs[2].fields["cost"] == 0
+    assert evs[1].fields["cost"] == 0
+
+
+@pytest.mark.parametrize("is_error", [False, None])
+def test_an_error_subtype_is_an_error_whatever_is_error_says(tmp_path, is_error):
+    """The turn-capped result's is_error was never seen: the subtype decides (review finding)."""
+    rules, _ = _rules(tmp_path)
+    raw = {"type": "result", "subtype": "error_max_turns", "session_id": SESSION,
+           "total_cost_usd": 0.5, "usage": {"input_tokens": 1, "output_tokens": 2}}  # fmt: skip
+    if is_error is not None:
+        raw["is_error"] = is_error
+    got = SM.map_line_all(json.dumps(raw), rules)
+    assert [e.event for e in got] == ["usage", "error"]
+    assert got[0].fields["cost"] == 0.5 and got[1].fields["status"] == "error_max_turns"
 
 
 def test_unmapped_lines_are_skipped_never_fatal(tmp_path):
@@ -216,7 +229,38 @@ def test_map_line_keeps_returning_the_first_event():
     assert SM.map_line('{"type":"x"}', _one("usage")) is None
 
 
-@pytest.mark.parametrize("bad", [[], ["usage", "usage"], ["usage", "nonsense"], [1], "nonsense"])
+@pytest.mark.parametrize(
+    "bad",
+    [[], ["usage", "usage"], ["usage", "nonsense"], [1], "nonsense",
+     ["settled", "usage"], ["error", "usage"], ["error", "settled"]],
+)  # fmt: skip
 def test_a_bad_emit_list_is_refused(bad):
     with pytest.raises(EngineError):
         _one(bad)
+
+
+def test_a_turn_end_alone_or_last_in_a_list_is_accepted():
+    assert _one("settled")[0].emits == ("settled",)
+    assert _one(["tool", "usage", "error"])[0].emits == ("tool", "usage", "error")
+
+
+# --- the unverified --verbose fact: a claude that prints no stream line is visible, never ok -------
+
+
+def test_a_lane_whose_claude_prints_no_stream_line_is_unenforced_and_not_ok(tmp_path):
+    """If -p stream-json without --verbose prints nothing on stdout and exits non-zero (the open
+    fact), the lane reports no events, the budget is cap-unenforced and the run is not ok."""
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("")
+    rules, _ = _rules(tmp_path)
+    argv = (sys.executable, str(FAKE_AGENT), str(empty), "--exit", "1",
+            "--stderr", "Error: stream-json output requires --verbose")  # fmt: skip
+    lane = lh.ProcessHeadless()
+    h = lane.start(L.LaunchSpec(name="cl", argv=argv, stream_rules=rules, stop_grace_s=2))
+    assert not isinstance(h, L.Result), h
+    seen = []
+    v = BS.enforce(lane, h, budget_usd=1.0, record=lambda k, d: seen.append(k))
+    assert v.outcome == BS.CAP_UNENFORCED and BS.RECORD_UNENFORCED in seen
+    st = _settle(lane, h)
+    assert st.events == 0 and EN.classify(st) != EN.OK
+    lane.stop(h)

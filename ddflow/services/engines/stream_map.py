@@ -31,6 +31,8 @@ from .safety import (
 
 #: ``progress`` is activity with no other meaning (an assistant message): the idle watchdog sees it.
 EVENTS = ("started", "tool", "usage", "settled", "limit", "error", "progress")
+#: The events that end a turn: in an ``emit`` list, one of them may only come last.
+TERMINAL = ("settled", "error")
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,12 @@ def _check_emit(emit: object, w: str) -> tuple[str, ...]:
         or any(not isinstance(e, str) or e not in EVENTS for e in many)
     ):
         raise EngineError(f"{w}: emit must be one of {list(EVENTS)}, or a list of distinct ones")
+    ends = [i for i, e in enumerate(many) if e in TERMINAL]
+    if ends and ends != [len(many) - 1]:
+        raise EngineError(
+            f"{w}: in an emit list, {' or '.join(TERMINAL)} comes last and only once "
+            "(a reader that stops at the turn's end still sees the line's other events)"
+        )
     return tuple(many)
 
 
