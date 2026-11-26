@@ -272,3 +272,4 @@
 {"agent":"sh-1","data":{"at":1795732678.7910042,"holder":"sh-1"},"id":"e5dff1f0503fe825f3a0b9a50","kind":"lease.renewed","lamport":238673,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T22:38:00.970769Z"}
 {"agent":"sh-1","data":{"at":1795733607.215269,"holder":"sh-1"},"id":"e6eae7b239bbaf85091f82436","kind":"lease.renewed","lamport":238786,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T22:53:28.978265Z"}
 {"agent":"sh-1","data":{"at":1795734512.7451365,"holder":"sh-1"},"id":"efbaa504caea2552c5bc7f5d3","kind":"lease.renewed","lamport":238853,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T23:08:33.031918Z"}
+{"agent":"sh-1","data":{"at":1795735417.6637135,"holder":"sh-1"},"id":"e8e7fd575fe97c3619d68d821","kind":"lease.renewed","lamport":238928,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T23:23:38.004314Z"}
