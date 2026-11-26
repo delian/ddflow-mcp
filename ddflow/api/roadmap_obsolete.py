@@ -7,10 +7,13 @@
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
   at most `[roadmap].max_proposals` bugs are rechecked per pass; the rest are named in a note.
-* ``runner`` rechecks one bug's ids TOGETHER in ONE scratch checkout of the base tip (made
-  once per pass, removed whatever happens) with the project's own unit_tests command. Only a
-  run that passed and counted at least one pass per id is ``passed``; a test the base no longer
-  has, a command that is not pytest, no unit_tests gate, no base or no scratch tree is
+* ``runner`` rechecks one bug's ids TOGETHER, in ONE pytest run per bug (tests that fail only
+  in combination still fail; the cost is one run per bug, bounded by the bug cap), in ONE
+  scratch checkout of the base tip made for the pass, with the project's own unit_tests command
+  plus ``-rA``. Each id gets its OWN verdict from pytest's short test summary: ``passed`` only
+  when a PASSED line names it and no other status does; ``failed`` when a FAILED line names
+  it. A skipped, errored or never-collected id (an empty file, a test the base no longer has),
+  a command that is not pytest, no unit_tests gate, no base or no scratch tree is
   ``unavailable`` with the reason -- never a pass.
 
 Nothing here closes a bug or abandons a task: the operator decides each proposal.
@@ -37,7 +40,6 @@ from ..services import gates as G
 from ..services import testselect as TS
 from ..services.gates import baseline_summary as BSUM
 from ..services.gates.defs import load_gates
-from ..services.gates.testcmd import counts_of
 from ..services.roadmap_review import classes as C
 from ..services.roadmap_review import obsolete as OBS
 from ..services.roadmap_review import proposals as PR
@@ -45,9 +47,8 @@ from ..services.roadmap_review import proposals as PR
 TAG = "baseline-red"
 #: How many deferred bug ids a note names before it only counts the rest.
 SHOWN = 20
-#: Summary counts a passing recheck may carry: anything else (skipped, xfailed, deselected,
-#: error ...) means some named id did not run to a pass.
-_CLEAN = ("passed", "warning")
+#: pytest's short-test-summary statuses (`-rA`); a line is ``<STATUS> <node id>[ - reason]``.
+_STATUSES = ("PASSED", "FAILED", "ERROR", "XFAIL", "XPASS", "SKIPPED")
 Recheck = Callable[[str, str], OBS.Recheck]
 
 
@@ -112,8 +113,8 @@ def _merge_shared(found: list[C.Finding]) -> list[C.Finding]:
 
 def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     """The obsolete-bug proposals of one roadmap review pass, with every note."""
-    rows, notes = candidates(st, snap)
-    rows, known = _open(st, rows)
+    everyone, notes = candidates(st, snap)
+    rows, known = _open(st, everyone)
     if known:
         notes.append(f"obsolete_baseline_red: {known} bug(s) already have an open proposal")
     cap = max(0, int(cfg.roadmap.max_proposals))
@@ -127,20 +128,21 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
         rows = rows[:cap]
     if not rows:
         return OBS.Report(notes=notes)
-    report = _judged(repo, cfg, rows, make_runner or runner)
+    report = _judged(repo, cfg, rows, make_runner or runner, siblings=everyone)
     report.notes[:0] = notes
     return report
 
 
-def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner) -> OBS.Report:
+def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner, siblings=None) -> OBS.Report:
     """The detector over ``rows``, with one proposal per fix task -- and none for a fix task
-    another of its bugs still needs (that bug still fails, or could not be judged)."""
+    another of its bugs still needs: that bug still fails, could not be judged, or was not
+    rechecked this pass (``siblings``: every candidate, before the cap)."""
     wanted = {r["id"]: list(r["regression_tests"]) for r in rows}
     with make_runner(repo, cfg, wanted) as recheck:
         report = OBS.baseline_red(rows, recheck)
     proposed = {OBS.bug_of(f) for f in report.findings}
     held: dict[str, list[str]] = {}
-    for r in rows:
+    for r in siblings if siblings is not None else rows:
         if r["id"] not in proposed:
             held.setdefault(r["target"], []).append(r["id"])
     kept = []
@@ -148,7 +150,7 @@ def _judged(repo: Path, cfg, rows: list[dict[str, Any]], make_runner) -> OBS.Rep
         if f.ids[0] in held:
             report.notes.append(
                 f"{f.ids[0]}: not proposed: its other bug(s) {', '.join(held[f.ids[0]])} "
-                "did not pass on the base"
+                "did not pass on the base this pass"
             )
             continue
         kept.append(f)
@@ -160,54 +162,67 @@ def _unavailable(why: str) -> OBS.Recheck:
     return OBS.Recheck("unavailable", detail=why)
 
 
-def _names(failed: str, test_id: str) -> bool:
-    """Does the failing node id ``failed`` belong to the named ``test_id`` (itself, one of its
-    parameters, or a test in a named file)?"""
-    return failed == test_id or failed.startswith((f"{test_id}[", f"{test_id}::"))
+def _statuses(text: str, test_id: str) -> set[str]:
+    """The short-summary statuses of every node that belongs to ``test_id`` (itself, one of
+    its parameters, or a test in a named file)."""
+    found: set[str] = set()
+    for line in text.splitlines():
+        status, _sep, rest = line.strip().partition(" ")
+        if status not in _STATUSES or not rest.startswith(test_id):
+            continue
+        after = rest[len(test_id) : len(test_id) + 1]
+        if after in ("", " ", "[", ":"):
+            found.add(status)
+    return found
 
 
-def _strs(ev: dict[str, Any], key: str) -> list[str]:
-    return [str(f) for f in ev.get(key) or ()]
-
-
-def _clean_pass(sha: str, where: str, ev: dict[str, Any]) -> OBS.Recheck:
-    """A passing run of one id: passed only with at least one pass and nothing else counted
-    (no skip, deselect, xfail or error: an empty file collects nothing and never passes)."""
-    counts = counts_of(" ".join(_strs(ev, "summary")))
-    other = sorted(k for k in counts if k not in _CLEAN)
-    if not other and counts.get("passed", 0) >= 1:
-        return OBS.Recheck("passed", commit=sha)
-    why = ", ".join(f"{counts[k]} {k}" for k in other) or "no test passed"
-    return _unavailable(f"{where} passed without running it to a pass: {why}")
-
-
-def _verdict(test_id: str, sha: str, outcome: str, ev: dict[str, Any]) -> OBS.Recheck:
-    """The outcome of ``test_id`` run ALONE: failed only when a failure (not an error alone)
-    names it; a run that neither passed cleanly nor failed it is no verdict."""
+def _verdicts(ids: list[str], sha: str, outcome: str, text: str) -> dict[str, OBS.Recheck]:
+    """Each id's own verdict from ONE run of them all; a run that produced no short summary
+    (it could not run, or crashed) leaves every id without a verdict."""
     where = f"the run on {sha[:8]}"
-    failing = _strs(ev, "failed_tests")
-    if outcome == "passed" and not failing:
-        return _clean_pass(sha, where, ev)
-    errored = set(_strs(ev, "errored_tests")) - set(_strs(ev, "failed_also"))
-    if outcome == "failed" and any(_names(f, test_id) for f in failing if f not in errored):
-        return OBS.Recheck("failed", commit=sha)
-    if any(_names(f, test_id) for f in errored):
-        return _unavailable(f"{where}: it errored (setup, import or teardown), not a verdict")
-    return _unavailable(f"{where} ended {outcome or 'without a verdict'} (exit {ev.get('exit')})")
+    if outcome not in ("passed", "failed"):
+        return {i: _unavailable(f"{where} ended {outcome or 'without a verdict'}") for i in ids}
+    out: dict[str, OBS.Recheck] = {}
+    for i in ids:
+        seen = _statuses(text, i)
+        if "FAILED" in seen:
+            out[i] = OBS.Recheck("failed", commit=sha)
+        elif seen == {"PASSED"}:
+            out[i] = OBS.Recheck("passed", commit=sha)
+        else:
+            why = ", ".join(sorted(seen - {"PASSED"})) or "no result line (not collected?)"
+            out[i] = _unavailable(f"{where} gave it no pass: {why}")
+    return out
+
+
+def _default_run(cfg):
+    """`run_command_gate` with the WHOLE output kept, for the short test summary."""
+
+    def run(g, where):
+        kept: list[str] = []
+
+        def keep(text: str) -> str:
+            kept.append(text)
+            return ""
+
+        outcome, ev = G.run_command_gate(g, where, cfg=cfg, keep_output=keep)
+        return outcome, {**ev, "output_text": "".join(kept)}
+
+    return run
 
 
 @contextlib.contextmanager
 def runner(
     repo: Path, cfg, wanted: Mapping[str, list[str]], *, gates=None, run=None
 ) -> Iterator[Recheck]:
-    """A ``recheck(bug_id, test_id)`` over the base tip: each named id runs ALONE (its own
-    verdict, never one read off a shared total) in one scratch checkout made for the pass.
+    """A ``recheck(bug_id, test_id)`` over the base tip: each bug's named ids run ONCE,
+    together, in one scratch checkout made for the pass; each id reads its own verdict.
     ``wanted`` names the bugs and ids the pass may ask about; anything else is not run."""
     gdef = (load_gates(repo, cfg) if gates is None else gates).get("unit_tests")
     base = W.default_branch(repo)
     sha = W.rev(repo, base) if base else ""
-    execute = run or (lambda g, where: G.run_command_gate(g, where, cfg=cfg))
-    done: dict[str, OBS.Recheck] = {}
+    execute = run or _default_run(cfg)
+    done: dict[str, dict[str, OBS.Recheck]] = {}
     with contextlib.ExitStack() as stack:
         tree: list[Path | None] = []
 
@@ -219,25 +234,27 @@ def runner(
                 tree.append(made.path)
             return tree[0]
 
-        def measure(test_id: str) -> OBS.Recheck:
+        def measure(ids: list[str]) -> dict[str, OBS.Recheck]:
+            why = ""
             if gdef is None:
-                return _unavailable("no unit_tests gate to run the test with")
-            if not sha:
-                return _unavailable(f"the base {base or '(none)'} does not resolve")
-            where = checkout()
-            if where is None:
-                return _unavailable("no scratch checkout of the base could be made")
-            cmd = TS.run_command(gdef.command, [test_id], where)
-            if not cmd:
-                return _unavailable("the unit_tests command does not run pytest")
-            outcome, ev = execute(replace(gdef, command=cmd), where)
-            return _verdict(test_id, sha, outcome, ev)
+                why = "no unit_tests gate to run the test with"
+            elif not sha:
+                why = f"the base {base or '(none)'} does not resolve"
+            elif (where := checkout()) is None:
+                why = "no scratch checkout of the base could be made"
+            elif not (cmd := TS.run_command(gdef.command, ids, where)):
+                why = "the unit_tests command does not run pytest"
+            if why:
+                return {i: _unavailable(why) for i in ids}
+            outcome, ev = execute(replace(gdef, command=f"{cmd} -rA"), where)
+            return _verdicts(ids, sha, outcome, str(ev.get("output_text") or ""))
 
         def recheck(bug_id: str, test_id: str) -> OBS.Recheck:
-            if test_id not in (wanted.get(bug_id) or ()):
+            ids = list(wanted.get(bug_id) or ())
+            if test_id not in ids:
                 return _unavailable(f"{test_id} is not a named id of {bug_id}")
-            if test_id not in done:
-                done[test_id] = measure(test_id)
-            return done[test_id]
+            if bug_id not in done:
+                done[bug_id] = measure(ids)
+            return done[bug_id][test_id]
 
         yield recheck

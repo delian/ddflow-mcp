@@ -160,21 +160,27 @@ def test_a_test_the_base_no_longer_has_is_never_a_pass(repo):
 
 
 def test_a_skipped_id_beside_a_parametrised_pass_is_never_a_pass(repo):
-    """'2 passed, 1 skipped' for two named ids: the count alone would read as all passed."""
+    """'2 passed, 1 skipped' for two named ids: the total alone would read as all passed."""
     from ddflow.api import roadmap_obsolete as RO
     from ddflow.config import Config
 
     _project(repo)
     ids = ["tests/test_red.py::test_green", "tests/test_red.py::test_skipped"]
+    text = (
+        "PASSED tests/test_red.py::test_green[a]\n"
+        "PASSED tests/test_red.py::test_green[b]\n"
+        "SKIPPED [1] tests/test_red.py:9: unconditional skip\n"
+        "2 passed, 1 skipped in 0.1s\n"
+    )
 
     def fake_run(_g, _where):
-        return "passed", {"summary": ["2 passed, 1 skipped in 0.1s"], "exit": 0}
+        return "passed", {"summary": ["2 passed, 1 skipped in 0.1s"], "output_text": text}
 
     with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
-        outcomes = [recheck("B", i) for i in ids]
+        green, skipped = (recheck("B", i) for i in ids)
 
-    assert all(o.status == "unavailable" for o in outcomes)
-    assert "skipped" in outcomes[0].detail
+    assert green.status == "passed"
+    assert skipped.status == "unavailable"
 
 
 def test_a_skipped_id_in_a_failing_run_is_never_a_pass(repo):
@@ -185,7 +191,8 @@ def test_a_skipped_id_in_a_failing_run_is_never_a_pass(repo):
     ids = [RED_ID, "tests/test_red.py::test_skipped"]
 
     def fake_run(_g, _where):
-        return "failed", {"summary": ["1 failed, 1 skipped in 0.1s"], "failed_tests": [RED_ID]}
+        text = f"SKIPPED [1] tests/test_red.py:9: skip\nFAILED {RED_ID} - assert False\n"
+        return "failed", {"failed_tests": [RED_ID], "output_text": text}
 
     with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
         red, skipped = (recheck("B", i) for i in ids)
@@ -307,16 +314,16 @@ def test_an_id_that_only_errors_on_the_base_is_no_verdict(repo):
 
     def fake_run(_g, _where):
         return "failed", {
-            "summary": ["1 error in 0.1s"],
             "failed_tests": [GREEN_ID],
             "errored_tests": [GREEN_ID],
+            "output_text": f"ERROR {GREEN_ID} - fixture boom\n1 error in 0.1s\n",
         }
 
     with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as recheck:
         outcome = recheck("B", GREEN_ID)
 
     assert outcome.status == "unavailable"
-    assert "errored" in outcome.detail
+    assert "ERROR" in outcome.detail
 
 
 def test_bugs_sharing_one_fix_task_become_one_proposal_naming_both():
@@ -412,3 +419,83 @@ def test_a_shared_fix_task_is_not_proposed_while_a_sibling_bug_still_fails(repo)
 
     assert report.findings == []
     assert any("fix-shared" in n and "B-red" in n for n in report.notes)
+
+
+def test_ids_that_fail_only_together_still_fail(repo):
+    """One run per bug: tests that interfere are rechecked as the red saw them."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    (repo / "tests" / "test_pair.py").write_text(
+        "STATE = []\n\n\ndef test_a():\n    STATE.append(1)\n\n\n"
+        "def test_b():\n    assert not STATE\n"
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "interfering pair")
+    ids = ["tests/test_pair.py::test_a", "tests/test_pair.py::test_b"]
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider -p no:randomly"
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", cmd)
+    with RO.runner(repo, Config.load(repo), {"B": ids}) as recheck:
+        a, b = (recheck("B", i) for i in ids)
+
+    assert a.status == "passed"
+    assert b.status == "failed"
+
+
+def test_each_bug_costs_one_run_whatever_its_id_count(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    runs: list[str] = []
+
+    def fake_run(g, _where):
+        runs.append(g.command)
+        return "passed", {"output_text": "PASSED x\n"}
+
+    wanted = {"B1": [GREEN_ID, RED_ID, "tests/test_red.py"], "B2": [GREEN_ID]}
+    with RO.runner(repo, Config.load(repo), wanted, run=fake_run) as recheck:
+        for bug, ids in wanted.items():
+            for i in ids:
+                recheck(bug, i)
+
+    assert len(runs) == 2
+    assert all(c.endswith(" -rA") for c in runs)
+
+
+def test_a_capped_out_sibling_holds_back_its_shared_fix_task(repo):
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+    from ddflow.services.roadmap_review import obsolete as OBS
+
+    rows = [
+        {
+            "id": b,
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [GREEN_ID],
+            "target": "fix-shared",
+        }
+        for b in ("B-one", "B-two")
+    ]
+
+    def fake_runner(_repo, _cfg, _wanted, **_kw):
+        import contextlib
+
+        return contextlib.nullcontext(lambda _b, _t: OBS.Recheck("passed", commit="sha"))
+
+    report = RO._judged(repo, Config.load(repo), rows[:1], fake_runner, siblings=rows)
+
+    assert report.findings == []
+    assert any("B-two" in n for n in report.notes)
+
+
+def test_a_balanced_parameter_holding_test_paths_stays_one_id():
+    ids = [
+        "tests/test_sweep.py::test_run[tests/test_a.py::test_x, tests/test_b.py::test_y]",
+        "tests/test_other.py::test_z",
+    ]
+    text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "ci")
+
+    assert BS.ids_of_summary(text) == ids

@@ -20,14 +20,37 @@ def summary_text(base: str, sha: str, ids: list[str], item: str, gate: str) -> s
     return f"{base} ({sha[:8]}){_HEAD}{', '.join(ids)}{_TAIL}{item}'s {gate} gate (baseline-red)"
 
 
-#: Where one id ends and the next begins: ``", "`` followed by a test file path (every pytest
-#: node id starts with one). A ``", "`` inside a parameter (``test_x[a, b::c]``) is not
-#: followed by a path, so that id stays whole, balanced brackets or not.
+#: Where one id ends and the next begins when brackets cannot tell: ``", "`` followed by a test
+#: file path (every pytest node id starts with one).
 _NEXT_ID = re.compile(r", (?=[\w./-]+\.py(?:::|, |$))")
 
 
+def _by_brackets(listed: str) -> list[str] | None:
+    """``listed`` cut at each ``", "`` outside square brackets, or None when its brackets do
+    not balance (a parameter holding a lone ``[``) and the depth cannot be trusted."""
+    pieces: list[str] = []
+    depth = start = 0
+    for i, ch in enumerate(listed):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and listed.startswith(", ", i):
+            pieces.append(listed[start:i])
+            start = i + 2
+    if depth:
+        return None
+    pieces.append(listed[start:])
+    return pieces
+
+
 def _split(listed: str) -> list[str]:
-    return _NEXT_ID.split(listed)
+    """The ids of ``listed``: by bracket depth (a parameter holding ``", path.py::x"`` stays
+    whole), else -- unbalanced brackets -- at each ``", "`` a test path follows."""
+    whole = _by_brackets(listed)
+    return whole if whole is not None else _NEXT_ID.split(listed)
 
 
 def ids_of_summary(summary: str) -> list[str]:
