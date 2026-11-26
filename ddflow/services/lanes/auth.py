@@ -232,20 +232,18 @@ def _check_home(home: Path, real_home: Path) -> None:
 
 
 def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> None:
-    """Write one 0400 copy at ``dst``, refusing anything but a file of the lane's own there."""
-    dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _inside(home, rel)  # nothing became a symlink while the directories were made
-    if not dst.parent.resolve().is_relative_to(home.resolve()):
-        raise AuthError(f"{rel}: its directory resolves outside the lane's home")
-    if dst.is_symlink():
-        dst.unlink()  # the link itself, never what it points at
-    elif dst.is_dir():
-        raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
-    elif dst.exists():
-        if dst.samefile(src):
-            raise AuthError(f"{rel}: the copy's place is the operator's own file")
-        dst.chmod(0o600)  # a stale copy: replaced, never appended to
+    """Write one 0400 copy at ``dst``, refusing anything but a file of the lane's own there.
+    Every filesystem error is an ``AuthError`` naming the copy. A stale entry is UNLINKED, never
+    chmod-ed or opened: unlinking a name changes nothing a symlink or hard link points at."""
     try:
+        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _inside(home, rel)  # nothing became a symlink while the directories were made
+        if not dst.parent.resolve().is_relative_to(home.resolve()):
+            raise AuthError(f"{rel}: its directory resolves outside the lane's home")
+        if dst.is_dir() and not dst.is_symlink():
+            raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
+        if dst.is_symlink() or dst.exists():
+            dst.unlink()
         fsio.atomic_write(dst, data, mode=COPY_MODE)
     except OSError as e:
         raise AuthError(f"{rel}: the copy cannot be written ({e.strerror or e})") from None
@@ -288,10 +286,9 @@ def remove(home: Path, private_dir: Path) -> int:
         except AuthError:
             continue
         if p.is_symlink():
-            p.unlink()
+            p.unlink()  # the link itself, never what it points at
         elif p.is_file():
-            p.chmod(0o600)
-            p.unlink()
+            p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
             gone += 1
     manifest = Path(private_dir) / MANIFEST
     if manifest.is_file():

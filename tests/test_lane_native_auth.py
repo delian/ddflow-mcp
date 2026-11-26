@@ -522,3 +522,35 @@ def test_a_corrupt_manifest_is_refused_not_read_as_empty(tmp_path, real_home):
     (lane / "p" / AU.MANIFEST).write_text("{not json")
     with pytest.raises(AU.AuthError, match="cannot be read"):
         AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+
+
+# --- review round 3: every filesystem error is an AuthError; stale entries unlinked; manifest kept ---
+
+
+def test_a_file_where_a_copy_directory_belongs_is_a_clean_refusal(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (lane / ".claude").write_text("left by the agent")
+    with pytest.raises(AU.AuthError, match="cannot be written"):
+        AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+
+
+def test_a_stale_hard_link_is_unlinked_and_its_target_keeps_its_mode(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    (lane / ".claude").mkdir(parents=True)
+    other = tmp_path / "operator-file"
+    other.write_text("x")
+    other.chmod(0o640)
+    (lane / REL).hardlink_to(other)
+    AU.place(lane, lane / "p", ("~/" + REL,), real_home)
+    assert (other.stat().st_mode & 0o777) == 0o640 and other.read_text() == "x"
+    assert (lane / REL).read_text() == LOGIN
+
+
+def test_cleanup_keeps_the_manifest_when_the_copies_cannot_be_removed(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    private = lane / PR.PRIVATE_DIR
+    AU.place(lane, private, ("~/" + REL,), real_home)
+    (private / AU.MANIFEST).write_text("{corrupt")
+    out = PR.cleanup(lane)
+    assert "not removed" in out and (private / AU.MANIFEST).exists()
