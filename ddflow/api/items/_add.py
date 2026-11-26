@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import ddflow.api._dedupe as DD
 from ddflow.api import items as _items
@@ -271,28 +272,51 @@ def _edge_refusal(bad: str, item: str) -> O.Outcome:
     return O.failed("task.added", bad, id=item)
 
 
-def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions have
+@dataclass
+class TaskDraft:
+    """The user-facing task input, named once for argparse, MCP and the API.
+
+    CSV strings stay strings here because argparse flags and MCP JSON fields use the same
+    notation; ``task_add`` parses them once into the existing ``services.items.TaskDraft``
+    that owns the event payload. ``answer`` remains the one bundled dedupe relation.
+    """
+
+    id: str
+    title: str = ""
+    parent: str = ""
+    needs: str = ""
+    globs: str = ""
+    body: str = ""
+    tags: str = ""
+    priority: int | None = None
+    line: str = ""
+    lines: str = ""
+    port_of: str = ""
+    resources: str = ""
+    kind: str = ""
+    readd: bool = False
+    answer: DD.Answer | None = None
+    allow_unknown_needs: bool = False
+
+
+def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
+    """Normalize the legacy item/keyword call through the one input record."""
+    if isinstance(draft, str):
+        return TaskDraft(draft, **legacy)
+    if legacy:
+        raise TypeError("task_add takes a TaskDraft, not TaskDraft plus keyword fields")
+    return draft
+
+
+def task_add(
     repo: Path,
-    item: str,
+    draft: TaskDraft | str,
     *,
-    title: str = "",
-    parent: str = "",
-    needs: str = "",
-    globs: str = "",
-    body: str = "",
-    tags: str = "",
-    priority: int | None = None,
-    line: str = "",
-    lines: str = "",
-    port_of: str = "",
-    resources: str = "",
-    kind: str = "",
-    readd: bool = False,
-    answer: DD.Answer | None = None,
     agent: str = "",
-    allow_unknown_needs: bool = False,
+    **legacy: Any,
 ) -> O.Outcome:
-    """Add a task. Its parent may be a phase OR another task (making it a sub-task).
+    """Add a task from ``draft`` (legacy keyword callers are normalized to one). Its
+    parent may be a phase OR another task (making it a sub-task).
 
     ``line`` puts it on one release line. ``lines`` (comma-separated) files a fix that
     must reach SEVERAL: the task is written on the line `port_strategy` dictates and a
@@ -314,29 +338,31 @@ def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions
     ``answer`` is one bundled parameter, not three (BACKLOG B179).
     """
 
+    draft = _task_draft(draft, legacy)
+    item = draft.id
     base = IT.TaskDraft(
         item,
-        parent=parent,
-        globs=GS.parse(globs),
-        body=body,
-        tags=csv_list(tags),
-        priority=priority,
-        resources=_csv_none_when_empty(resources),
-        kind=_kind_field(kind),
+        parent=draft.parent,
+        globs=GS.parse(draft.globs),
+        body=draft.body,
+        tags=csv_list(draft.tags),
+        priority=draft.priority,
+        resources=_csv_none_when_empty(draft.resources),
+        kind=_kind_field(draft.kind),
     )
-    bad = IT.problem_of_add(base, title)
+    bad = IT.problem_of_add(base, draft.title)
     if bad:
         return O.failed("task.added", bad, id=item)
     log, cfg, st = _items._load(repo, agent)
-    bad = _edges_problem(st, parent, needs, allow_unknown_needs)
+    bad = _edges_problem(st, draft.parent, draft.needs, draft.allow_unknown_needs)
     if bad:
         return _edge_refusal(bad, item)
-    wanted, bad = _wanted_lines(st, cfg, line, lines, port_of)
+    wanted, bad = _wanted_lines(st, cfg, draft.line, draft.lines, draft.port_of)
     if bad:
         return O.failed("task.added", bad, id=item)
     with log.transaction():
         st = L._fold(log)
-        taken = IT.taken(st, item, readd=readd)
+        taken = IT.taken(st, item, readd=draft.readd)
         if taken:
             return O.refused("task.added", taken, id=item)
         chk = DD.check_add(
@@ -345,14 +371,19 @@ def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions
             cfg,
             st,
             DD.Record(
-                kind="task", event_kind="task.added", rid=item, title=title, body=body, item=parent
+                kind="task",
+                event_kind="task.added",
+                rid=item,
+                title=draft.title,
+                body=draft.body,
+                item=draft.parent,
             ),
-            answer,
+            draft.answer,
         )
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
-            return DD.extend(log, cfg, chk, "task.added", st=st, globs=GS.parse(globs))
+            return DD.extend(log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs))
         plan = None
         adopted: list[str] = []
         if len(set(wanted)) > 1:
@@ -364,23 +395,23 @@ def task_add(  # noqa: PLR0913 -- BACKLOG B179: a TaskDraft record, as decisions
             adopted = CH.adopt_defaults(log, cfg, ["port_strategy"])
             plan = F.plan_ports(cfg, wanted, cfg.flow.port_strategy)
         author_line = plan.author if plan else (wanted[0] if wanted else "")
-        main = replace(base, title=title, needs=csv_list(needs), line=author_line)
-        added = IT.add_task(log, st, cfg, main, dedupe=chk, readd=readd)
+        main = replace(base, title=draft.title, needs=csv_list(draft.needs), line=author_line)
+        added = IT.add_task(log, st, cfg, main, dedupe=chk, readd=draft.readd)
         if not added.ok:
             return (O.refused if added.refused else O.failed)("task.added", added.problem, id=item)
         DD.after_add(log, cfg, item, chk)
-        ports, bad = _add_ports(log, st, cfg, base, plan, title, tags, readd)
+        ports, bad = _add_ports(log, st, cfg, base, plan, draft.title, draft.tags, draft.readd)
         if bad:
             return O.failed("task.added", bad, id=item)
         # Giving a task its first child turns it into an umbrella: its lease is released
         # (`split` does the same), see `IT.release_umbrella`.
         released = IT.release_umbrella(
-            log, st, parent, note=f"became an umbrella when {item} was added"
+            log, st, draft.parent, note=f"became an umbrella when {item} was added"
         )
     return O.ok(
         "task.added",
         id=item,
-        parent=parent,
+        parent=draft.parent,
         released_parent_lease=released,
         line=plan.author if plan else (wanted[0] if wanted else ""),
         ports=ports,

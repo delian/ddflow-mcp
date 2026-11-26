@@ -11,9 +11,10 @@ three-valued evaluation, canonical text). This module is the seam between it and
   Clock port's `now`), so an unavailable fact is an UNAVAILABLE term, and the job's decision is `fire`,
   `skip` or `unavailable` -- a condition that cannot be decided NEVER fires.
 
-Wiring (follow-up, not done here: `api/schedule.py` and `schedule_fields.check_when` belong to the job
-authoring work): `check_when` accepts `{"expr": text}` and calls `compile_when`; `schedule preview` prints
-`Compiled.echo()`; the tick calls `decide` before it claims an occurrence and records `unavailable`.
+Wired (SJ-when-wiring): `services.schedule_fields` injects `check` into `core.schedule_fields.check_when`
+(definition-time refusal); `schedule preview when "..."`, `add`/`edit` echo `Compiled.echo()` and
+`list`/`show` print `canonical_of`; `services.schedule_tick` calls `decide` before it claims an
+occurrence -- `unavailable` is recorded skipped once per key and never fires.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from . import jobfacts as JF
 
 FIRE, SKIP, UNAVAILABLE = "fire", "skip", "unavailable"
 #: The stored form of an expression condition inside a job's `when` table.
-EXPR_KEY = "expr"
+EXPR_KEY = JW.EXPR_KEY
 
 
 def catalog() -> dict[str, JW.FactSig]:
@@ -82,6 +83,28 @@ def check(source: str | Mapping[str, Any]) -> list[str]:
     except JW.WhenError as exc:
         return [str(exc)]
     return []
+
+
+def canonical_of(when: Mapping[str, Any] | None) -> tuple[str, str]:
+    """A stored condition as (canonical text, problem): ("", "") when the job has none; for one that
+    no longer compiles (a fact removed since it was written) the text as stored and the refusal,
+    never a raise."""
+    if not when:
+        return "", ""
+    try:
+        return compile_when(when).canonical, ""
+    except JW.WhenError as exc:
+        return _as_stored(when), str(exc)
+
+
+def _as_stored(when: Any) -> str:
+    """A condition that does not compile, as it was stored: the text of `{expr}`, a bare text, or the
+    table's repr -- whatever its shape, never a raise."""
+    if isinstance(when, Mapping) and isinstance(when.get(EXPR_KEY), str):
+        return when[EXPR_KEY]
+    if isinstance(when, str):
+        return when
+    return repr(dict(when)) if isinstance(when, Mapping) else repr(when)
 
 
 @dataclass(frozen=True)

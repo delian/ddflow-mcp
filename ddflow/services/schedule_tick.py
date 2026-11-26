@@ -17,6 +17,11 @@ decides what to DO with a due occurrence:
   stays done: the crash is shown, not retried.
 * **misfire / coalesce / jitter** -- `core.jobdue`: several missed occurrences are ONE run (the
   newest); a job whose policy is `skip` records `skipped(misfire)` for a late one, once.
+* **decide before claim** -- a job's `when` condition (`services.jobwhen_grammar`) is decided before its
+  occurrence is claimed: `fire` goes on; `skip` (false) records NOTHING and the occurrence stays due, so a
+  later tick fires it once the condition holds (within the job's grace and misfire policy); `unavailable`
+  (a fact it could not read, a stored condition that no longer compiles) records `skipped` once per key
+  and NEVER fires. A job without a condition reads no fact.
 * **overlap** -- `skip`: an occurrence is not started while the job, or a job it conflicts with (a shared
   concurrency group or overlapping scope), has a live claim; recorded `skipped(overlap)`, once.
   `queue_one` leaves the occurrence due for a later tick; `replace` needs a runner that can cancel
@@ -48,34 +53,30 @@ from ..adapters.registry import Registry
 from ..config import Config
 from ..core import clock
 from ..core import jobdue as JD
+from ..core import jobwhen as JW
 from ..core import schedule_fire as SF
 from ..core.model import Schedule, State, fold
 from ..infra.log import EventLog
 from . import jobdue as JDS
+from . import jobfacts as JF
+from . import jobwhen_grammar as JG
+from . import mainwatch as MW
 from . import schedule as SV
 from . import schedule_spec as SP
 from . import ticks as TK
 
 TICK_NAME = "schedule.tick"
 
-#: What a runner or a stage may raise without taking the call that asked down with it: every
-#: ordinary error family, never `KeyboardInterrupt` or `SystemExit` (a dying process must die, and its
-#: claim is then recovered as `interrupted`). Named, not `Exception`: the architecture ratchet counts
-#: blind excepts and this is a list of what we expect.
-NONFATAL = (
-    ArithmeticError,
-    AssertionError,
-    AttributeError,
-    ImportError,
-    LookupError,
-    OSError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-)
+#: What a runner or a stage may raise without taking the call that asked down with it
+#: (`core.schedule_fire.NONFATAL`, a leaf both this module and `jobfacts` import: no import cycle).
+NONFATAL = SF.NONFATAL
 
 #: Fire states a report row carries beside the `core.schedule_fire` outcomes.
 WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
+#: A due occurrence whose condition is false: not claimed, nothing recorded, still due.
+CONDITION_FALSE = "condition-false"
+#: Row states that never land in the log.
+UNWRITTEN = (WOULD_FIRE, NO_RUNNER, BLOCKED, CONDITION_FALSE)
 
 
 @dataclass
@@ -92,6 +93,9 @@ class TickEnv:
     force: bool = False
     #: Monotonic instant after which no new fire starts (None: unbounded).
     deadline: float | None = None
+    #: Builds the facts a job's condition reads: (env, state, job, now) -> `jobfacts.FactCtx`. None:
+    #: `default_fact_ctx` (the Git port, the log's events, main's state, each read only when needed).
+    fact_ctx: Callable[[TickEnv, State, Schedule, float], JF.FactCtx] | None = None
 
 
 @dataclass
@@ -126,7 +130,7 @@ class TickReport:
 
     def wrote(self) -> bool:
         """Did anything land in the log? (A dry run never does.)"""
-        return not self.dry_run and any(r.state not in (WOULD_FIRE, NO_RUNNER) for r in self.rows)
+        return not self.dry_run and any(r.state not in UNWRITTEN for r in self.rows)
 
     def data(self) -> dict[str, Any]:
         return {
@@ -234,13 +238,19 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 def read_state(log: EventLog) -> State | None:
     """The state as read now; None when the log holds what this ddflow cannot read (a newer
     kind, a damaged line): deciding without it could fire an occurrence twice."""
-    events = log.read_all()
+    return _read(log)[0]
+
+
+def _read(log: EventLog) -> tuple[State | None, list[Any]]:
+    """`read_state`, and the events it folded (the jobs stage hands them to the conditions' facts, so
+    a tick reads the log once for both)."""
+    events = list(log.read_all())
     if log.skipped_lines:
-        return None
+        return None, events
     try:
-        return fold(events, strict=True)
+        return fold(events, strict=True), events
     except ValueError:
-        return None
+        return None, events
 
 
 def _trigger_fires_in_hour(st: State, now: float) -> int:
@@ -330,6 +340,8 @@ class _Pass:
     now: float
     claimed: int = 0
     running: set[str] = field(default_factory=set)
+    #: The job-independent sources the conditions read, read at most once in this pass.
+    reads: SharedReads | None = None
 
     def left_s(self) -> float:
         if self.env.deadline is None:
@@ -423,6 +435,58 @@ def fire_now(
     return rep.rows[-1]
 
 
+@dataclass
+class SharedReads:
+    """The sources every job's condition may read that do not depend on the job: the log's events and
+    main's state. Each is read at most once per pass, on first need, however many jobs carry a
+    condition (a per-job VALUE stays in the job's own `FactCtx`)."""
+
+    env: TickEnv
+    st: State
+    _events: list[Any] | None = None
+    _main: Any = None
+    _main_read: bool = False
+
+    def events(self) -> list[Any]:
+        if self._events is None:
+            self._events = list(self.env.log.read_all())
+        return self._events
+
+    def main(self) -> Any:
+        if not self._main_read:
+            self._main, self._main_read = MW.current(self.env.repo, self.env.cfg, self.st), True
+        return self._main
+
+
+def default_fact_ctx(
+    env: TickEnv, st: State, job: Schedule, now: float, shared: SharedReads | None = None
+) -> JF.FactCtx:
+    """The facts of one job's decision. One context per job: a per-job fact (`age_days`, `churn_lines
+    since=last_run`) is cached by the context, so two jobs never share one. The job-independent sources
+    come from ``shared`` (once per pass); every source is lazy. `[scheduler] facts_max_git_calls` bounds
+    the git calls the facts make through the context; main's state is the one `mainwatch` read."""
+    reads = shared or SharedReads(env, st)
+    return JF.FactCtx(
+        repo=env.repo, cfg=env.cfg, st=st, now=now, events=reads.events, main=reads.main, job=job
+    )
+
+
+def _condition(p: _Pass, d: SV.Defined) -> JG.Decision:
+    """The job's `when`, decided now: `fire` when it has none (no fact is read), else `decide`'s answer;
+    a stored condition that no longer compiles is `unavailable`, never a fire."""
+    if not d.job.when:
+        return JG.Decision(JG.FIRE)
+    try:
+        compiled = JG.compile_when(d.job.when)
+    except JW.WhenError as exc:
+        return JG.Decision(JG.UNAVAILABLE, f"the condition does not compile: {exc}")
+    if p.env.fact_ctx is not None:
+        return JG.decide(compiled, p.env.fact_ctx(p.env, p.st, d.job, p.now))
+    if p.reads is None:
+        p.reads = SharedReads(p.env, p.st)
+    return JG.decide(compiled, default_fact_ctx(p.env, p.st, d.job, p.now, p.reads))
+
+
 def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     """Handle one due verdict; False when the pass must stop (budget, caps)."""
     if (stop := p.cap_reason()) and not p.env.dry_run:
@@ -460,13 +524,20 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
             note = "replace needs a runner that can cancel: " if d.job.overlap == "replace" else ""
             _record_skip(p, v, f"{note}overlap: {', '.join(held_by)} is still running")
         return True
+    verdict = _condition(p, d)
+    if verdict.decision == JG.SKIP:
+        p.rep.rows.append(Row(v.job, v.run_key, CONDITION_FALSE, "the condition is false"))
+        return True
+    if verdict.decision != JG.FIRE:
+        _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
+        return True
     _fire(p, d, v, runner)
     return True
 
 
 def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     """Recover dead claims, then claim and run every due occurrence inside the caps."""
-    st = read_state(env.log)
+    st, events = _read(env.log)
     if st is None:
         rep.stopped = (
             "unreadable: the log holds what this ddflow cannot read (upgrade, or `ddflow doctor`)"
@@ -475,7 +546,7 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     defs = SV.definitions(env.repo, env.cfg, st)
     if not has_fireable(defs):
         return
-    p = _Pass(env, rep, st, defs, rep.now)
+    p = _Pass(env, rep, st, defs, rep.now, reads=SharedReads(env, st, _events=events))
     behind = SF.clock_behind_s(st.schedule_fires, rep.now, env.cfg.scheduler.clock_skew_s)
     if behind:
         rep.stopped = f"clock: it reads {behind:.0f}s behind the newest recorded fire; nothing fires until it catches up"

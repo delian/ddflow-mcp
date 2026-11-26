@@ -1683,17 +1683,18 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
   
   options:
-    -h, --help         show this help message and exit
-    --item ITEM        restrict to one item
-    --kind KIND        comma-separated event kinds or families: 'gate', 'lease.acquired',
-                       'decision,bug'
-    --since SINCE      ISO timestamp lower bound
+    -h, --help            show this help message and exit
+    --item ITEM           restrict to one item
+    --kind KIND           comma-separated event kinds or families: 'gate', 'lease.acquired',
+                          'decision,bug'
+    --since SINCE         ISO timestamp lower bound
     --limit LIMIT
-    --agent LOG_AGENT  only this agent's shard
-    --tail TAIL        the last N events, oldest first
+    --by-agent, --agent LOG_AGENT
+                          only this agent's shard
+    --tail TAIL           the last N events, oldest first
   
   '''
 # ---
@@ -3588,12 +3589,13 @@
 # ---
 # name: test_help[ddflow schedule preview]
   '''
-  usage: ddflow schedule preview [-h] [--tz TZ] [--count COUNT] {at,in,every,cron,calendar} text
+  usage: ddflow schedule preview [-h] [--tz TZ] [--count COUNT] {at,in,every,cron,calendar,when} text
   
   positional arguments:
-    {at,in,every,cron,calendar}
-                          at | in | every | cron | calendar
-    text                  the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"
+    {at,in,every,cron,calendar,when}
+                          at | in | every | cron | calendar, or when (a condition over facts)
+    text                  the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"; for when, e.g.
+                          "facts.main_red == false and facts.open_bugs >= 3"
   
   options:
     -h, --help            show this help message and exit
@@ -3720,7 +3722,7 @@
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
       preview             the next fire times of a time spec in its zone and UTC, with the grammar's
-                          warnings; writes nothing
+                          warnings, or (form `when`) a condition as it is understood; writes nothing
       show                one job: definition, source, needs, conflicts, runs
       search              jobs matching every word of the query
       tick                one bounded tick now: claim and run what is due, record skips, evaluate
