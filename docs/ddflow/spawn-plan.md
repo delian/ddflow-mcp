@@ -22,7 +22,10 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   and the plan prints the arguments), `process` (an argv run as a separate process) or `manual` (a
   printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
   `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
-  kill file is absent, a person approved a lane template for the worker and an `--item` is named.
+  kill file is absent, a person approved a lane template for the worker and an `--item` is named;
+  the template names the model and budget, so a run needs no `--model` and an explicit
+  `--budget-usd` keeps the `process` route. Each template is judged by the refusals `--run`
+  itself applies (route, key NAME, endpoint slots, caps); the call carries the caller's `--depth`.
   With a remote server the lane runs on that host, in its own worktree there (the `reason`
   says so). The caller reads `spawn status <lane>` at most once a minute until the lane is no
   longer live (`lanes.run_idle_s` and `lanes.run_wall_s` bound it).
@@ -46,7 +49,8 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
 - `caps`: children, depth and budget in force; `identity`: the `DDFLOW_AGENT` the worker acts as;
   `claim`: for a `process` route the claim the CALLER makes first, for the worker's identity; the
   argv's `cwd` is the worktree that claim creates (the main checkout only without an item or with
-  `--worktree none`). A `{prompt_file}` argv (hermes `--query-file`) reads the brief from a file:
+  `--worktree none`); `agent_action.on_launch_failure` is the release to make when the process
+  never starts. A `{prompt_file}` argv (hermes `--query-file`) reads the brief from a file:
   `agent_action.files` names it, written under `.ddflow/local/spawn/briefs/` by the plan when the server runs
   on the caller's machine, else a path relative to the `cwd` the caller writes first. An argv
   placeholder only a supervised lane renders (`{mcp_config}`, `{session}`) makes the `process`

@@ -352,7 +352,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
     f = inp.facts
     out = []
     if run is not None and "process" in inp.spawn.route_order:
-        out.append(RR.run_route(spec.item, spec.worktree, run))
+        out.append(RR.run_route(spec.item, spec.worktree, run, spec.budget_usd))
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
@@ -495,6 +495,23 @@ def _claim_by(spec: Spec, route: str) -> str:
     )
 
 
+def _on_launch_failure(spec: Spec, p: Plan) -> dict[str, Any] | None:
+    """The caller claimed for the worker before starting it: when the process never starts, this
+    release gives the item back at once instead of leaving it leased until the lease expires."""
+    if not p.claim:
+        return None
+    name = p.identity["agent"]
+    note = "the worker process never started"
+    return {
+        "when": "the argv could not be started (no binary, no cwd, the shell tool failed)",
+        "argv": ["ddflow", "release", spec.item, "--agent", name, "--note", note],
+        "mcp": {
+            "tool": "ddflow_release",
+            "arguments": {"id": spec.item, "as_agent": name, "note": note},
+        },
+    }
+
+
 def _cwd(spec: Spec, inp: Inputs) -> str:
     """Where the worker runs: the item's worktree (the existing one, or the one the claim
     creates), the main checkout only without an item, with worktree=none, or when unknown."""
@@ -509,8 +526,8 @@ def _run_first(spec: Spec, inp: Inputs) -> bool:
     --model is not required (the run ignores it)."""
     if "process" not in inp.spawn.route_order:
         return False
-    run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run)
-    return bool(RR.run_route(spec.item, spec.worktree, run)["usable"])
+    run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run, spec.depth)
+    return bool(RR.run_route(spec.item, spec.worktree, run, spec.budget_usd)["usable"])
 
 
 def plan(spec: Spec, inp: Inputs) -> Plan:
@@ -522,7 +539,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     profile = _checks(spec, inp, p, model)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
-    p.run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run)
+    p.run = RR.run_info(spec.worker, spec.item, inp.remote, inp.run, spec.depth)
     p.considered = _consider(spec, inp, p.run)
     if p.refused:
         return p
@@ -546,6 +563,8 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
     _model_note(spec, inp, p, model)
     if chosen == "run":
         RR.run_body(p)
+        # the template names the model: the harness-default line is about other routes
+        p.unverified = [u for u in p.unverified if "spawn.require_model" not in u["why"]]
         return p
     p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
@@ -622,6 +641,7 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
             "verified by ddflow)"
         ),
         "record": p.record,
+        "on_launch_failure": _on_launch_failure(spec, p),
         "trust": "agent_reported",
     }
     p.instruct = {

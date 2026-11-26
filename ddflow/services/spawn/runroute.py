@@ -54,8 +54,12 @@ def unrendered(argv: tuple[str, ...] | list[str], brief_file: str) -> str:
     return ""
 
 
-def run_route(item: str, worktree: str, run: dict[str, Any]) -> dict[str, Any]:
-    """The supervised `spawn --run` route, usable or why not."""
+def run_route(
+    item: str, worktree: str, run: dict[str, Any], budget_usd: float | None = None
+) -> dict[str, Any]:
+    """The supervised `spawn --run` route, usable or why not. A run's budget is its template's,
+    so an explicit --budget-usd asks for what the run call cannot carry: the process route,
+    which passes the harness's budget flag, answers it instead."""
     why = ""
     if not run["available"]:
         why = run["reason"]
@@ -63,10 +67,14 @@ def run_route(item: str, worktree: str, run: dict[str, Any]) -> dict[str, Any]:
         why = "spawn --run needs --item: a lane works one claimed item"
     elif worktree != "new":
         why = f"spawn --run claims a worktree of its own; worktree={worktree} asks otherwise"
+    elif budget_usd is not None:
+        why = (
+            "a run's budget is its template's; --budget-usd asks for a cap the run call cannot set"
+        )
     return {"route": "run", "usable": not why, "why": why or "supervised lane, approved template"}
 
 
-def run_info(worker: str, item: str, remote: bool, r: RunInfo) -> dict[str, Any]:
+def run_info(worker: str, item: str, remote: bool, r: RunInfo, depth: int = 0) -> dict[str, Any]:
     """The `run` field: whether `ddflow spawn --run` can start ``worker``, and why not."""
     out: dict[str, Any] = {
         "available": False,
@@ -106,21 +114,22 @@ def run_info(worker: str, item: str, remote: bool, r: RunInfo) -> dict[str, Any]
                 "worktree there, not on the caller's machine"
             )
         if item:
-            out["call"] = _run_call(r.approved[0], item)
+            out["call"] = _run_call(r.approved[0], item, depth)
     return out
 
 
-def _run_call(template: str, item: str) -> dict[str, Any]:
+def _run_call(template: str, item: str, depth: int = 0) -> dict[str, Any]:
+    """The exact call in every form; the caller's depth travels with it, so the run judges and
+    registers the same depth the plan judged."""
+    args: dict[str, Any] = {"run": True, "template": template, "item": item}
+    argv = ["ddflow", "spawn", "--run", "--template", template, "--item", item]
+    if depth:
+        args["depth"] = depth
+        argv += ["--depth", str(depth)]
     return {
-        "argv": ["ddflow", "spawn", "--run", "--template", template, "--item", item],
-        "mcp": {
-            "tool": "ddflow_spawn",
-            "arguments": {"run": True, "template": template, "item": item},
-        },
-        "family": {
-            "tool": "ddflow_admin",
-            "arguments": {"action": "spawn", "run": True, "template": template, "item": item},
-        },
+        "argv": argv,
+        "mcp": {"tool": "ddflow_spawn", "arguments": args},
+        "family": {"tool": "ddflow_admin", "arguments": {"action": "spawn", **args}},
     }
 
 
