@@ -1,9 +1,11 @@
 """The service side of the job schema extension (SJ-fields): what the pure core cannot know.
 
-`core/schedule_fields` validates shape and bounds with no I/O. Two answers need the machine: whether
-an IANA zone NAME exists (the host's tz database, read through `zoneinfo`) and which layer a
-definition's source belongs to (`layer_of_source`, pure, re-exported here for the loaders). This
-module supplies them and gives `services.schedule` one call that checks the new fields.
+`core/schedule_fields` validates shape and bounds with no I/O. Three answers need more than the core
+knows: whether an IANA zone NAME exists (the host's tz database, read through `zoneinfo`), whether a
+`when` condition compiles against the registered facts (`jobwhen_grammar.check`: the fact registry is
+a service), and which layer a definition's source belongs to (`layer_of_source`, pure, re-exported
+here for the loaders). This module supplies them and gives `services.schedule` one call that checks
+the new fields.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from zoneinfo import available_timezones
 
 from ..core import schedule_fields as CORE
 from ..core.schedule_fields import DERIVED_FIELDS, layer_of_source
+from . import jobwhen_grammar as JG
 
 __all__ = ["DERIVED_FIELDS", "layer_of_source", "normalize", "zone_ok"]
 
@@ -37,4 +40,11 @@ def normalize(
 ) -> tuple[dict[str, Any], list[str]]:
     """The new fields of ``spec`` checked against this host (see `core.schedule_fields.normalize`).
     The caller (`services.schedule`) has already required a cadence or a trigger."""
-    return CORE.normalize(spec, partial=partial, author=author, zone_ok=zone_ok, cadence_ok=True)
+    return CORE.normalize(
+        spec,
+        partial=partial,
+        author=author,
+        zone_ok=zone_ok,
+        cadence_ok=True,
+        when_check=JG.check,
+    )
