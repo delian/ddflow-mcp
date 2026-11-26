@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import ids as IDS
 from ..core import outcome as O
@@ -178,6 +179,37 @@ def job_detach(
         return O.failed("job.started", str(exc), id="")
     jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
+
+
+#: How long `review --detach` watches the run it launched for an at-once refusal (B48e878f20c): a
+#: guard refuses within a second or two; a review that started is still running when it ends.
+DETACH_WATCH_S = 5.0
+_DETACH_POLL_S = 0.2
+#: Lines of the job log shown with an early refusal (the refusal itself, never the whole log).
+_DETACH_TAIL_LINES = 12
+
+
+def early_exit(pid: int, log: str, watch_s: float = DETACH_WATCH_S) -> int | None:
+    """The exit code of a detached job that ended within ``watch_s`` seconds (its log's exit
+    mark), or None while it still runs. Bounded: at most ``watch_s / poll`` checks."""
+    end = CLOCK.monotonic() + max(0.0, watch_s)
+    while True:
+        code = J.logged_exit(log)
+        if code is not None:
+            return code
+        if not J.alive(pid) or CLOCK.monotonic() >= end:
+            return J.logged_exit(log)
+        CLOCK.sleep(_DETACH_POLL_S)
+
+
+def log_tail(log: str) -> str:
+    """The last lines of a job log without the launcher's exit mark ("" when unreadable)."""
+    try:
+        text = Path(log).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith(J.EXIT_MARK)]
+    return "\n".join(lines[-_DETACH_TAIL_LINES:])
 
 
 def job_add(

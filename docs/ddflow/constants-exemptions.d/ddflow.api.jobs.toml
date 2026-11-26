@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/api/jobs.py:DETACH_WATCH_S" = "how long `review --detach` waits to see whether the run it launched refused at once (B48e878f20c); a UX pause bounded to seconds that only decides whether the refusal is printed by the launcher or left in the job log; a guard refuses within a second or two"
+"ddflow/api/jobs.py:_DETACH_POLL_S" = "the poll interval inside that bounded watch; changes how often the log is read, not what ddflow does"
+"ddflow/api/jobs.py:_DETACH_TAIL_LINES" = "how many job-log lines accompany an early refusal; message shape only, the full log path is always named"

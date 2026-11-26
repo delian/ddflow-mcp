@@ -288,6 +288,13 @@ def _detach(a, c: Ctx) -> int:
         print(out.reason, file=sys.stderr)
         return out.exit
     pid, log = out.data["pid"], out.data["log"]
+    code = AJ.early_exit(pid, log)
+    if code not in (None, OK):
+        # The review refused (or failed) at once: say it here, with its exit code, not only in
+        # a log the caller may never read (B48e878f20c).
+        print(f"{AJ.log_tail(log)}\n(the detached review ended at once, exit {code}; log: {log})",
+              file=sys.stderr)  # fmt: skip
+        return code
     c.out(
         _detach_note(pid, log),
         {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid)},
