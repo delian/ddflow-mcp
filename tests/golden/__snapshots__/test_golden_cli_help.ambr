@@ -3147,7 +3147,8 @@
                          nothing out)
     --include-pinned     send the files pins.toml owns too, for this review
     --force              run a round past [review].max_rounds (a delta with --delta); needs
-                         --reason, recorded in the evidence
+                         --reason, recorded in the evidence; an approved multi-gate force stays
+                         combined, while a force without an approval runs gate by gate
     --reason REASON      why --force
     --approval APPROVAL  an agent: 'request' files an operator approval for lifting the review-round
                          budget (the operator answers in chat), then the approval id

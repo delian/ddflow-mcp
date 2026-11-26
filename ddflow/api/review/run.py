@@ -66,7 +66,13 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .scope import (
+    _budget_on_grants,
+    _cite_grant,
+    _justification,
+    _mark_partial_retry,
+    _scope,
+)
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -128,32 +134,121 @@ _LENSES = {
 }
 
 
+def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:
+    """Diff size and whether this scope is eligible to combine; zero is a real size."""
+    if not (plain and alike):
+        return 0, False
+    under = int(cfg.review.combined_under_lines or 0)
+    if under > 0 or (args["force"] and args["approval"]):
+        return _changed_lines(cfg, st, args), True
+    return 0, False
+
+
+def _any_gate_over_cap(it, gates: list[str], cap: int) -> bool:
+    """Any named gate already spent its capped review rounds."""
+    return it is not None and cap > 0 and any(_rounds_used(it, g) >= cap for g in gates)
+
+
+def _approved_forced_order(
+    cfg, it, args: dict[str, Any], asked: list[str], eligible: bool, unjustified: bool
+) -> list[str] | None:
+    """The gate order for one approved forced combined round, or None for normal routing.
+
+    The deepest gate must spend the approval, even when a shallower gate is in budget:
+    combining under that in-budget gate could license its capped sibling forever. Name
+    breaks equal-round ties, so gate order cannot change the binding.
+    """
+    if unjustified or not eligible or not (args["force"] and args["approval"]):
+        return None
+    cap = cfg.review.max_rounds
+    if not _any_gate_over_cap(it, asked, cap):
+        return None
+    return sorted(asked, key=lambda g: (-_rounds_used(it, g), g))
+
+
 def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     """Several gates in one call: combined when the change is small, else one by one.
 
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record, and a
-    gate out of rounds must be refused on its own -- so those run gate by gate. The change
-    is measured as the changed lines of the diff a full review would send.
+    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
+    approved forced round stays combined even over the line threshold: separating it would
+    spend one single-use approval per gate (Bea2c015b5e). An agent's unapproved forced call
+    is preflighted against every capped sibling before any gate runs; a terminal person's
+    reason-forced call, or one fully covered by standing grants, runs gate by gate so each
+    gate keeps its own forcing evidence. The change is measured as the changed lines of the
+    diff a full review would send.
     """
     repo, item = args["repo"], args["item"]
     log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
-    lines = _changed_lines(cfg, st, args) if plain and alike and under > 0 else 0
+    lines, eligible = _combined_change_lines(cfg, st, args, plain, alike)
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
+    primary_first = _approved_forced_order(
+        cfg, st.items.get(item), args, asked, eligible, unjustified
+    )
+    if primary_first:
+        return _review_combined(primary_first, args, lines, under, log, cfg)
     if (
         0 < lines < under
         and not unjustified
         and not _any_out_of_rounds(cfg, st.items.get(item), asked, args)
     ):
         return _review_combined(asked, args, lines, under, log, cfg)
+    refused = _unapproved_forced_preflight(log, cfg, st, args, asked)
+    if refused is not None:  # a refusal is falsy
+        return refused
     return _review_each(asked, args)
+
+
+def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
+    """Refuse an unapproved mixed-budget attempt before any sibling can run.
+
+    The regular per-gate budget route owns approval requests and standing grants. Asking it
+    here for every capped gate preserves those semantics without letting an earlier in-budget
+    gate launch a reviewer or record a result first (c52b846203c92017).
+    """
+    item, approval = args["item"], args["approval"]
+    it = st.items.get(item)
+    if (
+        not item
+        or not args["force"]
+        or (approval and approval != "request")
+        or cfg.review.on_exceed == "warn"
+        or not _any_gate_over_cap(it, asked, cfg.review.max_rounds)
+    ):
+        return None
+    for gate in sorted(asked, key=lambda g: (-_rounds_used(it, g), g)):
+        used = _rounds_used(it, gate)
+        if used < cfg.review.max_rounds:
+            continue
+        said: list[str] = []
+        why, _forced = _budget_on_grants(
+            log, args["repo"], cfg, st, it, {**args, "gate": gate}, used, said.append
+        )
+        if not why:
+            continue
+        text = "\n".join([*said, why])
+        if args["on_progress"]:
+            for line in [*said, why]:
+                args["on_progress"](line)
+        return O.refused(
+            "review",
+            why,
+            id=item,
+            gate=gate,
+            gates=asked,
+            outcome="",
+            findings=[],
+            how="",
+            text=text,
+        )
+    return None
 
 
 def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
@@ -195,17 +290,18 @@ def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
     return n
 
 
-def _any_out_of_rounds(cfg, it, gates: list[str], args: dict[str, Any]) -> bool:
-    """Would a full round of any of ``gates`` be refused? Then none is combined."""
-    if it is None:
+def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool:
+    """One gate is capped, so an ordinary call must review gate by gate.
+
+    Budget checks never belong in this routing probe: evaluating them as a person could hide
+    an     agent's capped sibling behind an in-budget first gate. The approved forced path has
+    already chosen its deepest gate before this ordinary route is considered. An explicit
+    warn policy permits the round, so it also permits the cheaper combined call.
+    """
+
+    if cfg.review.on_exceed == "warn":
         return False
-    # Operator grants are item.gate scoped; a combined round spans several gates, so none is
-    # consulted here: past the cap the gates are reviewed one by one, and each cites its own.
-    quiet = lambda _line: None  # noqa: E731 -- the gate's own run says it, if it comes to that
-    return any(
-        _budget(cfg, it.id, g, _rounds_used(it, g), args["force"], args["reason"], quiet)[0]
-        for g in gates
-    )
+    return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
@@ -227,10 +323,12 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    say(
-        f"combined review {rid}: {lines} changed line(s), under [review].combined_under_lines "
-        f"= {under}, so one review stands for {names}"
+    why = (
+        f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+        if lines < under
+        else f"{lines} changed line(s) in an explicitly approved forced round"
     )
+    say(f"combined review {rid}: {why}, so one review stands for {names}")
     # A FULL round whatever `delta_default` says: the other gates copy its record, and a
     # delta's record is merged with the first gate's own earlier findings.
     out = _review_gate(

@@ -179,6 +179,7 @@ def apply(diff, cfg, repo, say, evidence, tags=None, exclude="", include_pinned=
     if not diff.strip():
         return diff, evidence, Excluded()
     kept, gone = filter_diff(diff, *patterns(cfg, repo, tags, exclude, include_pinned))
+    evidence = {"excluded_paths": [], **(evidence or {})}
     if gone.files:
         say(gone.line())
         evidence = {**(evidence or {}), **gone.evidence()}
