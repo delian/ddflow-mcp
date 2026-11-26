@@ -16,8 +16,10 @@ is refused, and a guess that slips through does the wrong thing at 3 a.m.
 | on a calendar ("every weekday at 18:30", "every 1st of January at 9") | `calendar` | `weekly mon,tue,wed,thu,fri 18:30` (weekdays are listed, no ranges), `monthly 3rd fri 09:00`, `monthly 1 09:00`, `yearly 01-01 09:00` |
 | a cron line they already have | `cron` | `30 4 * * mon` (five fields; both day fields set means either) |
 
-**Ask when the words do not settle the time of day, the zone or (for `every`) where the cycle starts; never
-pick one silently.** Every example below names all three in the operator's words, as they will after you ask.
+**Ask when the words do not settle what the form needs; never pick one silently:** for `at`, the date (with
+its year) and the time; for `every`, where the cycle starts; for `calendar` and `cron`, the time of day; and
+for all three, the zone. A relative `in` ("in 5 minutes") needs none of these: do not ask, add it. The
+examples below name what applies in the operator's words, as they will after you ask.
 A job's `--tz` is an IANA zone (`Europe/Sofia`, `UTC`), never an offset; without it the machine's zone is used.
 
 ## 2. Preview before saving
@@ -31,7 +33,7 @@ MCP: the schedule action of `ddflow_task`, e.g. `["preview","cron","30 4 * * mon
 
 ## 3. Add it
 
-Plain words (once the operator has settled time, zone and start), and the call you make for each:
+Plain words (once the operator has settled what the form needs), and the call you make for each:
 
 - "in 5 minutes, remind me to check the deploy": `ddflow schedule add check-deploy --in 5m --action '{"kind":"note","text":"check the deploy"}'`
 - "every 3rd week, from Monday 4 January 2027 at 9 UTC, run the dependency audit": `ddflow schedule add dep-audit --every "3w from 2027-01-04 09:00" --tz UTC --action '{"kind":"note","text":"run the dependency audit"}'`
@@ -39,8 +41,9 @@ Plain words (once the operator has settled time, zone and start), and the call y
 - "every Monday at 04:30 UTC, run the lessons pass": `ddflow schedule add lessons-weekly --cron "30 4 * * mon" --tz UTC --action '{"kind":"note","text":"run the lessons pass"}'`
 - "every weekday at 18:30 UTC, triage new bugs": `ddflow schedule add bug-triage --calendar "weekly mon,tue,wed,thu,fri 18:30" --tz UTC --action '{"kind":"note","text":"triage new bugs"}'`
 
-MCP (the same action, `field=value` words): `["add","nightly","cron=30 2 * * *","tz=UTC","action={\"kind\":\"note\",\"text\":\"nightly audit\"}"]`,
-`["add","quarterly","calendar=monthly 3rd fri 09:00","tz=UTC","action={\"kind\":\"note\",\"text\":\"quarterly review\"}"]`.
+MCP (the same action, `field=value` words; put the zone at the END OF THE SPEC, since a separate `tz=` word is
+not saved on add yet, B5380d7a672): `["add","nightly","cron=30 2 * * * UTC","action={\"kind\":\"note\",\"text\":\"nightly audit\"}"]`,
+`["add","quarterly","calendar=monthly 3rd fri 09:00 UTC","action={\"kind\":\"note\",\"text\":\"quarterly review\"}"]`.
 
 Every add echoes the next five fire times: read them back to the operator.
 
