@@ -14,8 +14,8 @@ of the existing `spawn` command (`ddflow_spawn`, `ddflow_admin action=spawn`).
 
 from __future__ import annotations
 
+import math
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,17 +28,15 @@ from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
 
-#: Rows of the lane's events file the result reads: all a read holds. The file is bounded by
-#: spawn.event_log_bytes (the knob) and one read by registry.MAX_EVENTS_READ bytes (its tail).
-EVENT_ROWS = sys.maxsize
-
 
 def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
     """The item's branch, its base and the commits it has ahead of that base (-1: unreadable)."""
     branch = getattr(item, "branch", "") or ""
     try:
         root = Path(W.repo_root(repo))
-        base = cfg.worktree.base_ref or W.default_branch(root)
+        base = getattr(item, "base", "") or cfg.worktree.base_ref or W.default_branch(root)
+        if not W.git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").ok:
+            base = W.default_branch(root)  # a stacked base deleted after it landed
         if not branch:
             return RS.Git("", base, -1)
         r = W.git(root, "rev-list", "--count", f"{base}..{branch}")
@@ -57,36 +55,26 @@ def _dropped(detail: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _readable(path: Path) -> bool:
-    """The events file can be opened (no file: nothing streamed yet, which is fine). Its rows are
-    parsed once, by `registry.read_events`, which reads the newest `MAX_EVENTS_READ` bytes and
-    skips a row it cannot parse."""
-    try:
-        if path.exists():
-            with path.open("rb"):
-                pass
-    except OSError:
-        return False
-    return True
-
-
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
     st_out = SR.status(repo, lane, agent)
     if st_out.exit != O.OK:
         return st_out, None
     data = st_out.data["lane"]
+    # the raw event rows hold the worker's text unfenced: a result carries it only fenced
+    data.pop("events", None)
     log, cfg, st = _load(repo, agent)
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     item = st.items.get(data.get("item", ""))
+    rows, whole = REG.read_events_checked(repo, lane)
     res = RS.build(
         data,
-        REG.read_events(repo, lane, EVENT_ROWS),
+        rows,
         ended,
         _git(repo, cfg, item),
         item.gates if item else {},
         result_chars=cfg.spawn.result_chars,
         dropped=_dropped(data.get("detail", "")),
-        events_readable=_readable(REG.events_path(repo, lane)),
+        events_readable=whole,
     )
     return st_out, res
 
@@ -108,12 +96,15 @@ def wait(repo: Path, lane: str, timeout_s: float | None = None, agent: str = "")
     _log, cfg, _st = _load(repo, agent)
     cap = cfg.spawn.wait_timeout_s
     try:
-        limit = cap if timeout_s is None else max(0.0, min(float(timeout_s), cap))
+        asked = float(cap if timeout_s is None else timeout_s)
     except OverflowError:  # 10**400 from JSON: past the cap one way, below zero the other
-        limit = cap if timeout_s > 0 else 0.0  # type: ignore[operator]
+        asked = float(cap) if timeout_s > 0 else 0.0  # type: ignore[operator]
     except (ValueError, TypeError):
-        why = f"--timeout must be a number of seconds, not {timeout_s!r}"
+        asked = math.nan
+    if not math.isfinite(asked):  # nan, inf, or not a number at all
+        why = f"--timeout must be a finite number of seconds, not {timeout_s!r}"
         return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait {lane}")
+    limit = max(0.0, min(asked, cap))
     poll = max(1, cfg.spawn.wait_poll_s)
     deadline = CLOCK.monotonic() + limit
     while True:
@@ -131,4 +122,6 @@ def wait(repo: Path, lane: str, timeout_s: float | None = None, agent: str = "")
     )
     tail = f"\nstill {res['state']} after {limit:g}s; wait again: {nxt}" if timed_out else ""
     out.data["text"] = RS.text(res) + tail
+    if timed_out:  # exit 2: the lane is not over, nothing to act on yet (the result so far kept)
+        return O.nothing("spawn.wait", f"lane {lane} is still {res['state']}", **out.data)
     return out

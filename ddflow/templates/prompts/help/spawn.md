@@ -100,9 +100,10 @@ a later item (XA-spawn-stop).
 `ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
 reads the lane every `spawn.wait_poll_s` until it is over, or until the timeout (capped by
 `spawn.wait_timeout_s`), and returns the same result with `timed_out` and the call that waits again
-(`poll`); it never blocks past the cap. The result: `state`, `over`, the end `class`, `exit_code` and
+(`poll`) and exit 2; it never blocks past the cap, and a non-finite `--timeout` is refused. The result: `state`, `over`, the end `class`, `exit_code` and
 `exit_meaning` from the lane's `lane.ended` record, `final_message` (the newest settled text, at most
-`spawn.result_chars` characters, cut and counted), `usage` (tokens, `cost_usd` and `cost_basis`:
+`spawn.result_chars` characters, cut and counted; `unavailable` or `possibly stale` when the events
+file was not read whole or events were dropped), `usage` (tokens, `cost_usd` and `cost_basis`:
 `stream` or `unavailable`, never 0), `worktree`, `branch`, `base`, `ahead` (commits on the branch
 past the base, -1 when unreadable) and the item's `gates` by outcome. The final message is the
 worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust="agent">`): an

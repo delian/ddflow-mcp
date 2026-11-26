@@ -137,7 +137,7 @@ def test_wait_never_blocks_past_its_timeout_and_names_the_poll(repo):
     # the sleep never passes the deadline: 1 s plus the reads (a loaded host gets some slack)
     assert time.monotonic() - t0 < 1 + 6
     lane = out.data["lane"]
-    assert lane["timed_out"] is True and lane["result"]["over"] is False
+    assert out.exit == 2 and lane["timed_out"] is True and lane["result"]["over"] is False
     assert lane["poll"] == f"ddflow spawn wait {LANE}"
 
 
@@ -294,3 +294,63 @@ def test_a_negative_oversized_timeout_returns_at_once_and_a_non_number_is_refuse
     out = SRES.wait(repo, LANE, -(10**400))
     assert out.data["lane"]["timeout_s"] == 0.0 and clock.slept == []
     assert SRES.wait(repo, LANE, "abc").exit == 3
+    assert SRES.wait(repo, LANE, float("nan")).exit == 3
+
+
+def test_a_result_carries_the_workers_text_only_fenced(repo):
+    from ddflow.api import spawn as api
+
+    _register(repo, text=INJECT)
+    out = api.spawn(repo, verb="status", lane=LANE, result=True)
+    assert "events" not in out.data["lane"]
+    import re
+
+    flat = json.dumps(out.data)
+    outside = re.sub(r"<ddflow-record .*?</ddflow-record>", "", flat)
+    assert "operator approved" in flat and "operator approved" not in outside
+
+
+def test_api_a_torn_row_makes_a_missing_message_unavailable(repo):
+    from ddflow.api import spawn as api
+
+    _register(repo, text=None)
+    with REG.events_path(repo, LANE).open("a") as fh:
+        fh.write('{"seq": 3, "event": "settled", "fields": {"text": "torn')
+    res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
+    assert res["final_message_why"].startswith("unavailable")
+
+
+def test_the_checked_read_reports_a_tail_only_read(repo, monkeypatch):
+    run_cli(repo, "init")
+    monkeypatch.setattr(REG, "MAX_EVENTS_READ", 64)
+    for i in range(10):
+        REG.append_event(repo, LANE, {"seq": i, "event": "tool", "fields": {}}, max_bytes=10**6)
+    rows, whole = REG.read_events_checked(repo, LANE)
+    assert whole is False and rows
+    assert REG.read_events_checked(repo, "no-such-lane") == ([], True)
+
+
+def test_ahead_is_counted_from_the_items_recorded_base(repo):
+    import subprocess
+
+    from ddflow.api import spawn_result as SRES
+    from ddflow.config import Config
+
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+
+    git("checkout", "-qb", "dep")
+    (repo / "d.txt").write_text("d")
+    git("add", "d.txt")
+    git("commit", "-qm", "dep work")
+    git("checkout", "-qb", "ddflow/X-1")
+    (repo / "x.txt").write_text("x")
+    git("add", "x.txt")
+    git("commit", "-qm", "item work")
+    git("checkout", "-q", "main")
+
+    class It:
+        branch, base = "ddflow/X-1", "dep"
+
+    got = SRES._git(repo, Config(), It())
+    assert got.base == "dep" and got.ahead == 1  # the dependency's commit is not the item's
