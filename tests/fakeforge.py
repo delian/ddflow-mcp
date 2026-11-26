@@ -132,6 +132,34 @@ def merge_on_remote(st: dict, pr: dict, how: str = "--merge") -> str:
     return sha
 
 
+def _approvers(st: dict, prs: list[dict], argv: list[str]) -> dict | None:
+    """Who approved, with each actor's GraphQL type, and who ddflow's gh acts as; None
+    plays a failed call (``approvers_down``)."""
+    if st.get("approvers_down"):
+        return None
+    number = int(next(a for a in argv if a.startswith("number=")).split("=", 1)[1])
+    pr = next(p for p in prs if p["number"] == number)
+    nodes = [
+        {
+            "state": r.get("state"),
+            "commit": r.get("commit"),
+            "author": {
+                "__typename": r.get("author", {}).get("__typename", "User"),
+                "login": r.get("author", {}).get("login", ""),
+            },
+        }
+        for r in pr.get("reviews", [])
+    ]
+    viewer = st.get("viewer", "operator")
+    author = {"__typename": "User", "login": pr.get("author", viewer)}
+    return {
+        "data": {
+            "viewer": {"login": viewer},
+            "repository": {"pullRequest": {"author": author, "latestReviews": {"nodes": nodes}}},
+        }
+    }
+
+
 def main(argv: list[str]) -> int:  # noqa: C901, PLR0911 -- one branch per faked verb
     path = Path(os.environ[STATE_ENV])
     st = _load(path)
@@ -221,32 +249,10 @@ def main(argv: list[str]) -> int:  # noqa: C901, PLR0911 -- one branch per faked
             body = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": nodes}}}}}
             return done(out=json.dumps(body))
         if "latestReviews" in query:
-            # Who approved, with each actor's GraphQL type, and who ddflow's gh acts as.
-            if st.get("approvers_down"):
+            answer = _approvers(st, prs, argv)
+            if answer is None:
                 return done(1, err="API rate limit exceeded")
-            number = int(next(a for a in argv if a.startswith("number=")).split("=", 1)[1])
-            pr = next(p for p in prs if p["number"] == number)
-            nodes = [
-                {
-                    "state": r.get("state"),
-                    "commit": r.get("commit"),
-                    "author": {
-                        "__typename": r.get("author", {}).get("__typename", "User"),
-                        "login": r.get("author", {}).get("login", ""),
-                    },
-                }
-                for r in pr.get("reviews", [])
-            ]
-            author = {"__typename": "User", "login": pr.get("author", st.get("viewer", "operator"))}
-            body = {
-                "data": {
-                    "viewer": {"login": st.get("viewer", "operator")},
-                    "repository": {
-                        "pullRequest": {"author": author, "latestReviews": {"nodes": nodes}}
-                    },
-                }
-            }
-            return done(out=json.dumps(body))
+            return done(out=json.dumps(answer))
         if "resolveReviewThread" in query or "addPullRequestReviewThreadReply" in query:
             tid = next(a for a in argv if a.startswith("thread=")).split("=", 1)[1]
             thread = next((t for p in prs for t in p.get("threads", []) if t["id"] == tid), None)
