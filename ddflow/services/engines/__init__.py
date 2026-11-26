@@ -37,7 +37,7 @@ ENTRY_POINTS = {
     "emit": ("variant_for", "render"),
     "mcp_shape": ("container_path", "entry", "render_json"),
     "render_argv": ("render",),
-    "stream_map": ("parse_rules", "map_line", "map_stream"),
+    "stream_map": ("parse_rules", "map_line", "map_line_all", "map_stream"),
     "limit_detect": ("parse", "detect"),
     "transcript_map": ("parse", "resolve_path", "map_lines"),
     "probe": ("parse", "run"),
