@@ -1,0 +1,67 @@
+# Stream rules for `claude -p --output-format stream-json` (Claude Code headless).
+# Shipped with the package; a project's own `<[lanes].stream_rules_dir>/claude.toml` replaces this file.
+#
+# SOURCE: a RECORDED run (probe 2026-11-26, claude 2.1.330, operator-consented; redacted under
+# tests/fixtures/streams/claude/probes/) plus hand-written lines for what one tiny run cannot show (a tool
+# call, an is_error result). The capture: system/init (session_id, model), system/thinking_tokens,
+# `assistant` lines with ONE content block each (thinking, then text, one message id), rate_limit_event,
+# system/post_turn_summary, then ONE `result` line {subtype, is_error, result, session_id, total_cost_usd,
+# usage {input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}}.
+# -p with stream-json REQUIRES --verbose (the probe: without it, exit 1 and no stdout), so the descriptor's
+# [headless] argv passes it.
+#
+# The result line carries both the turn's end and its USD cost, so its rule emits two events: `usage`
+# (the budget stop and lane.ended read `cost`) and `settled`, or `error` when is_error is true or the
+# subtype starts with "error" (a terminal event comes last in an emit list: the engine refuses otherwise).
+# There is no total token count on the line; the parts are kept as their own fields, `tokens` is not set.
+#
+# Probed too (2026-11-26, AA-claude-tool-capture): a Read tool call (an assistant line whose block 0 is
+# tool_use {id, name}) and a turn-capped run (--max-turns 1: result subtype error_max_turns, is_error true,
+# no result text, exit 1). system/task_summary lines (also AFTER the result) are skipped.
+# Not probed: an assistant line with several blocks (hand-written: [text, tool_use]); an is_error result
+# carrying a message (hand-written error-result.jsonl).
+# NOT MAPPED: user/tool_result lines, system lines other than init, rate_limit_event (only status
+# "allowed" was seen: no `limit` rule is invented), partial-message stream_event lines; skipped.
+# A thinking block is `progress` with no text (the thinking is not kept); a tool_use in block 0 is `tool`; a
+# [text, tool_use] line gives `progress` (its text) then `tool`.
+
+[[rule]]
+emit = "started"
+when = { path = "subtype", equals = "init" }
+fields = { session = "session_id", model = "model" }
+
+# a failed turn: its message, and what it cost
+[[rule]]
+emit = ["usage", "error"]
+when = { path = "is_error", equals = true }
+fields = { message = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+# a result whose subtype names an error (error_max_turns, error_during_execution) is a failure
+# whatever is_error says: is_error on such a line was never seen, so it does not decide
+[[rule]]
+emit = ["usage", "error"]
+when = { path = "subtype", regex = "^error" }
+fields = { message = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+# the turn's end: the final text, and what it cost
+[[rule]]
+emit = ["usage", "settled"]
+when = { path = "type", equals = "result" }
+fields = { text = "result", status = "subtype", session = "session_id", cost = "total_cost_usd", input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cache_read_input_tokens", cache_write = "usage.cache_creation_input_tokens" }
+
+[[rule]]
+emit = "tool"
+when = { path = "message.content.0.type", equals = "tool_use" }
+fields = { name = "message.content.0.name", id = "message.content.0.id" }
+
+# a text block then a tool call on one line (not seen in the capture): the text stays progress, the call a tool
+[[rule]]
+emit = ["progress", "tool"]
+when = { path = "message.content.1.type", equals = "tool_use" }
+fields = { text = "message.content.0.text", name = "message.content.1.name", id = "message.content.1.id" }
+
+# any other assistant message (text, thinking): activity, so the idle watchdog sees the lane work
+[[rule]]
+emit = "progress"
+when = { path = "type", equals = "assistant" }
+fields = { text = "message.content.0.text" }

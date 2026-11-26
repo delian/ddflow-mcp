@@ -13,6 +13,7 @@
   "expect": [
     "claude",
     "-p",
+    "--verbose",
     "--model",
     "m1",
     "--resume",

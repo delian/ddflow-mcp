@@ -1,0 +1,34 @@
+{
+  "_meta": {
+    "recorded": false,
+    "synthetic": true,
+    "redacted": "probes/p02-reply-ok-verbose.jsonl: see source",
+    "date": "2026-11-26",
+    "version": "unversioned",
+    "source": "probes/ is a RECORDED run (2026-11-26, claude 2.1.330, operator-consented: 'Allow one tiny capture run with my Claude login'; an empty scratch directory, -p 'reply ok', --tools '' --strict-mcp-config --permission-mode plan --no-session-persistence --setting-sources project), redacted: paths, socket, memory paths, the installed slash commands/agents/skills/plugins/capabilities lists, the thinking text and signature, rate-limit utilization and reset times, credential_expires_at; session ids kept. The other files are hand-written from the documented shapes for the paths one tiny run cannot show (a tool call, an is_error result). p03/p04 (2026-11-26, AA-claude-tool-capture, operator: 'Allow one tool capture (Recommended)'): one run with --tools Read --allowedTools Read --permission-mode dontAsk reading one scratch file, and the same with --max-turns 1; the scratch path is redacted to /probe/w.",
+    "open_facts": [
+      "an assistant line with more than one content block was never seen (the captures print one block per line); the rules also read a tool_use in block 1",
+      "rate_limit_event status values other than 'allowed' were not seen: the line is not mapped (no `limit` rule invented)",
+      "the exit code of a permission-denied run was not probed"
+    ],
+    "recorded_files": [
+      "probes/p01-reply-ok-no-verbose.json",
+      "probes/p02-reply-ok-verbose.jsonl",
+      "probes/p03-read-tool-verbose.jsonl",
+      "probes/p04-read-tool-max-turns-1.jsonl"
+    ],
+    "synthetic_files": [
+      "ok-tool-turn.jsonl",
+      "error-result.jsonl"
+    ],
+    "provenance": "per file: recorded_files are captures, synthetic_files are hand-written; the booleans describe the set as a whole (not every file is a capture)"
+  },
+  "files": {
+    "probes/p01-reply-ok-no-verbose.json": "RECORDED: without --verbose, exit 1, no stdout, stderr names --verbose",
+    "probes/p02-reply-ok-verbose.jsonl": "RECORDED (redacted): system/init, system/thinking_tokens x2, assistant thinking block, assistant text block, rate_limit_event, system/post_turn_summary, result success with total_cost_usd and usage",
+    "ok-tool-turn.jsonl": "hand-written: init, a text block, an MCP tool call, its result, a final text block, a success result; msg-1 spans two lines (one content block each, its usage cumulative), so the result counts it once: input 120+180, output 31+7",
+    "error-result.jsonl": "hand-written: init, then an is_error result (an auth failure) with zero cost",
+    "probes/p03-read-tool-verbose.jsonl": "RECORDED (redacted): init, assistant tool_use Read (block 0), rate_limit_event, system/task_summary, user tool_result, assistant text, post_turn_summary, result success, a trailing system/task_summary; exit 0",
+    "probes/p04-read-tool-max-turns-1.jsonl": "RECORDED (redacted): init, assistant tool_use Read, rate_limit_event, task_summary, tool_result, result error_max_turns (is_error true, no result text, terminal_reason max_turns), task_summary; exit 1"
+  }
+}
