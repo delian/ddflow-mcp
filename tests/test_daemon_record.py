@@ -45,6 +45,7 @@ def test_shipped_daemon_kind_declares_safe_record_defaults():
     assert fields["native_attach"].default == "unsupported"
     assert fields["subscription"].default == "unsupported"
     assert fields["checkpoint"].default == "unsupported"
+    assert "enabled" not in kind.filters  # generic where values are text, not typed booleans
     assert kind.rules is not None
     assert kind.rules.lifecycle is not None
     assert kind.rules.lifecycle.initial == "stopped"
@@ -232,6 +233,7 @@ def test_typed_projection_refuses_wrong_raw_json_types(change, message):
         ("enabled", "false", "enabled must be a boolean"),
         ("shards", ["one"], "shards must be a tuple of strings"),
         ("schema_version", "1", "schema_version must be 1"),
+        ("started_by", "root", "StartedBy"),
     ],
 )
 def test_direct_projection_refuses_malformed_runtime_types(field, value, message):
@@ -240,6 +242,30 @@ def test_direct_projection_refuses_malformed_runtime_types(field, value, message
 
     with pytest.raises(ValueError, match=message):
         D.DaemonRecord(**fields)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("started_by", "operator", D.StartedBy.OPERATOR),
+        ("scope", "user", D.DaemonScope.USER),
+        ("policy", "listed", D.DaemonPolicy.LISTED),
+        ("state", "starting", D.DaemonState.STARTING),
+        ("native_attach", "unknown", D.Capability.UNKNOWN),
+        ("subscription", "supported", D.Capability.SUPPORTED),
+        ("checkpoint", "unsupported", D.Capability.UNSUPPORTED),
+        ("evidence", "historical", D.Evidence.HISTORICAL),
+    ],
+)
+def test_direct_projection_normalizes_declared_enum_fields(field, value, expected):
+    fields = {"id": "typed", "kind": "watch", "command": "x", "owner": "operator"}
+    fields[field] = value
+
+    record = D.DaemonRecord(**fields)
+
+    assert getattr(record, field) is expected
+    assert record.to_fields()[field] == expected.value
+    assert D.facts_for(record).liveness == "stale_not_live"
 
 
 def test_opaque_dotted_non_bearer_references_remain_valid(repo):

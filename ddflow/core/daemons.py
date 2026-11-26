@@ -160,6 +160,18 @@ def migrate_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     return migrated
 
 
+_ENUM_FIELDS = {
+    "started_by": StartedBy,
+    "scope": DaemonScope,
+    "policy": DaemonPolicy,
+    "state": DaemonState,
+    "native_attach": Capability,
+    "subscription": Capability,
+    "checkpoint": Capability,
+    "evidence": Evidence,
+}
+
+
 @dataclass(frozen=True)
 class DaemonRecord:
     """One typed daemon declaration and its shared record provenance."""
@@ -193,7 +205,11 @@ class DaemonRecord:
     definition_status: str = field(default="active", compare=False)
 
     def __post_init__(self) -> None:
-        """Reject malformed direct projections before callers can rely on them."""
+        """Normalize declared enums and reject malformed direct projections."""
+        for name, enum_type in _ENUM_FIELDS.items():
+            value = getattr(self, name)
+            if not isinstance(value, enum_type):
+                object.__setattr__(self, name, enum_type(value))
         for name in _TEXT_FIELDS:
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"{name} must be a string")
