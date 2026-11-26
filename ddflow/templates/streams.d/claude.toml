@@ -17,7 +17,8 @@
 # (subtype error_max_turns) and its is_error value were never seen: a subtype starting with "error" is
 # an error either way, so the success rule never depends on is_error being present.
 # NOT MAPPED: user/tool_result lines, partial-message stream_event lines, other system subtypes; skipped.
-# Only content block 0 of an assistant line is read: claude prints one block per line in this mode.
+# Content blocks: claude is documented to print one block per assistant line in this mode (unverified, no
+# capture); a tool_use as block 0 or 1 is a `tool` (a text block before a tool call keeps the call visible).
 
 [[rule]]
 emit = "started"
@@ -47,6 +48,11 @@ fields = { text = "result", status = "subtype", session = "session_id", cost = "
 emit = "tool"
 when = { path = "message.content.0.type", equals = "tool_use" }
 fields = { name = "message.content.0.name", id = "message.content.0.id" }
+
+[[rule]]
+emit = "tool"
+when = { path = "message.content.1.type", equals = "tool_use" }
+fields = { name = "message.content.1.name", id = "message.content.1.id" }
 
 # any other assistant message (text, thinking): activity, so the idle watchdog sees the lane work
 [[rule]]

@@ -9,6 +9,7 @@
     "open_facts": [
       "whether --output-format stream-json under -p still needs --verbose (ddflow/harnesses/claude.toml [verified].unverified): the shipped [headless] argv does not pass --verbose; if a probe shows it is needed, the descriptor gains it and these fixtures stay valid (the line shapes do not change)",
       "the result line of a run stopped by a turn cap (subtype error_max_turns) and its is_error value were not probed: no fixture invents it",
+      "that claude prints one content block per assistant line in this mode: the rules read block 0 as text or tool_use and block 1 as tool_use only; a line with more blocks maps its first tool call at most",
       "probe (one model call, a person runs it, with operator consent): claude -p --output-format stream-json --verbose \"say ok\""
     ]
   },
