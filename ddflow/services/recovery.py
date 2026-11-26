@@ -25,6 +25,7 @@ import importlib
 import re
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
@@ -196,7 +197,7 @@ def _lease_fence_problem(log, lease, expected, cfg) -> str:
         )
         if not identity:
             return "claim changed since the recovery scan: the exact lease event differs"
-        if lease.live(L.time.time(), cfg.lease.grace_s):
+        if lease.live(CLOCK.wall(), cfg.lease.grace_s):
             return "claim is live after renewal or takeover; the stale expiry was not applied"
     elif lease is not None:
         return "claim changed since the recovery scan: another owner took the item"
@@ -368,11 +369,9 @@ def _salvage_dirty_diff(repo: Path, item: str, wt) -> Path | None:
     return patch
 
 
-def _abandon_now(repo: Path, agent: str, a) -> dict:
-    """Export the dirty diff, then run the existing guarded abandon operation."""
+def _abandon_with_patch(repo: Path, agent: str, a, patch: Path | None) -> dict:
+    """Settle an already-exported stale-backlog item through the existing guarded abandon."""
     item = a.item
-    wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
-    patch = _salvage_dirty_diff(repo, item, wt)
     LC = importlib.import_module("ddflow.api.lifecycle.complete")
     out = LC.abandon(repo, item, reason="stale-backlog", agent=agent)
     if out.exit != 0:
@@ -383,11 +382,19 @@ def _abandon_now(repo: Path, agent: str, a) -> dict:
     return {"item": item, "applied": True, "note": note}
 
 
+def _abandon_now(repo: Path, agent: str, a) -> dict:
+    """Export the dirty diff, then run the existing guarded abandon operation."""
+    wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
+    patch = _salvage_dirty_diff(repo, a.item, wt)
+    return _abandon_with_patch(repo, agent, a, patch)
+
+
 def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
     """Revalidate the stale measurement, then abandon that same stale-backlog state.
 
-    The append lock spans measurement, salvage and settlement. The second measurement after
-    salvage closes the check/export gap without extending DX-recovery-rescue-ref's scope.
+    The append lock spans measurement, one export and settlement. The final measurement is
+    immediately adjacent to settlement: there is no second export in between to reopen the
+    check/effect gap or silently delete a live peer's newly committed state.
     """
     if "fence" not in a.evidence and a.item not in L._fold(log).items:
         # Preserve the legacy isolated-helper contract for a fake item with no owner/tree
@@ -398,10 +405,10 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")
         wt = W.load_path(repo, wt_text) if wt_text else None
-        _salvage_dirty_diff(repo, a.item, wt)
+        patch = _salvage_dirty_diff(repo, a.item, wt)
         if changed := _fence_problem(repo, log, a, _config(repo, cfg)):
             return {"item": a.item, "applied": False, "note": changed}
-        return _abandon_now(repo, agent, a)
+        return _abandon_with_patch(repo, agent, a, patch)
 
 
 def _requeue(repo, agent, a, MQ) -> dict:

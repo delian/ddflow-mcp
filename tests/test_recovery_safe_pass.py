@@ -143,6 +143,44 @@ def test_stale_backlog_is_not_abandoned_after_the_tree_changes(repo, change):
     assert (wt / "new-work.txt").exists()
 
 
+def test_stale_backlog_exports_once_before_final_fence_and_settlement(repo, monkeypatch):
+    """No second diff may sit between the final measurement and disposal."""
+    log, _wt, action = _stale_backlog_plan(repo)
+    real_export = SR._salvage_dirty_diff
+    calls = []
+
+    def counted(*args):
+        calls.append(args)
+        return real_export(*args)
+
+    monkeypatch.setattr(SR, "_salvage_dirty_diff", counted)
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is True, rows
+    assert len(calls) == 1
+
+
+def test_stale_backlog_head_change_during_export_blocks_settlement(repo, monkeypatch):
+    """The final recheck follows the sole export and sees a newly committed HEAD."""
+    log, wt, action = _stale_backlog_plan(repo)
+    real_export = SR._salvage_dirty_diff
+
+    def commit_during_export(*args):
+        (wt / "new-work.txt").write_text("committed during salvage\n")
+        subprocess.run(["git", "-C", str(wt), "add", "new-work.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "commit", "-qm", "new work"], check=True)
+        return real_export(*args)
+
+    monkeypatch.setattr(SR, "_salvage_dirty_diff", commit_during_export)
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert "tree changed since the recovery scan" in rows[0]["note"]
+    assert "HEAD differs" in rows[0]["note"] or "unmerged_commits differs" in rows[0]["note"]
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert (wt / "new-work.txt").exists()
+
+
 def test_apply_requeues_only_the_named_orphan_entry(repo):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")
