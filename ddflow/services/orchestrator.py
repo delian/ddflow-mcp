@@ -181,23 +181,36 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     """Remaining item resumes from the actual pause/expiry-to-acquire event history.
 
     ``dispatch`` stays read-only: it never claims an item or invents an attempt. A real
-    re-claim after ``item.paused`` or ``lease.expired`` is already the durable attempt
-    record. Only acquisitions inside ``recovery.window_s`` spend this window's budget;
-    a pause marks the item awaitable again, so repeated cycles exhaust it predictably.
+    re-claim after ``item.paused``, ``lease.expired``, or a preceding lease generation's
+    recorded TTL lapsing is already the durable attempt record. Only acquisitions inside
+    ``recovery.window_s`` spend this window's budget; a pause marks the item awaitable
+    again, so repeated cycles exhaust it predictably.
     """
     awaiting: set[str] = set()
+    activity: dict[str, tuple[float, int]] = {}
     used: dict[str, int] = {}
     for ev in events:
         item = ev.subject
+        when = _epoch(ev.ts, default=now)
         if ev.kind in {"item.paused", "lease.expired"}:
             awaiting.add(item)
-        elif ev.kind == "lease.acquired" and item in awaiting:
-            when = _epoch(ev.ts, default=now)
-            if now - cfg.recovery.window_s <= when <= now:
+        elif ev.kind == "lease.released":
+            activity.pop(item, None)
+        elif ev.kind == "lease.renewed" and item in activity:
+            activity[item] = (float(ev.data.get("at", when)), activity[item][1])
+        elif ev.kind == "lease.acquired":
+            acquired_at = float(ev.data.get("at", when))
+            previous = activity.get(item)
+            lapsed = previous is not None and acquired_at - previous[0] > (
+                previous[1] + cfg.lease.grace_s
+            )
+            if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
                 used[item] = used.get(item, 0) + 1
             awaiting.discard(item)
+            activity[item] = (acquired_at, int(ev.data.get("ttl_s", cfg.lease.ttl_s)))
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)
+            activity.pop(item, None)
     cap = max(0, cfg.dispatch.resume_per_lane_h)
     return {item: max(0, cap - count) for item, count in used.items()}
 

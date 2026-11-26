@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 from conftest import append_config, run_cli
@@ -117,6 +118,28 @@ def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
     assert "--agent controller" in cli and f"--repo {repo}" in cli
     code, out, err = run_cli(repo, *shlex.split(cli)[1:])
     assert code == 0, out + err
+
+    events = EventLog(repo).read_all()
+    assert fold(events).items["STALL"].lease.holder == "controller"
+    assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
+
+
+def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
+    """Roborev 5314: wall-clock expiry needs no marker to bind the next recovery attempt."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
+    assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
+    assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
+    assert code == 0, out + err
+    time.sleep(1.5)  # no LEASES.expire: the lease lapses by its TTL alone
+
+    row = dispatch(repo, agent="controller", item="STALL", briefs=False).data["actions"][0]
+    cli = row["next_call"]["cli"]
+    assert row["verb"] == "recover" and "--adopt" in cli
+    code, out, err = run_cli(repo, *shlex.split(cli)[1:])
+    assert code == 0, out + err
+    assert not any(e.kind == "lease.expired" for e in EventLog(repo).read_all())
 
     events = EventLog(repo).read_all()
     assert fold(events).items["STALL"].lease.holder == "controller"
