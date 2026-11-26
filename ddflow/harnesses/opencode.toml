@@ -61,6 +61,8 @@ argv = ["opencode", "run"]
 model_flag = "--model"
 output_flag = "--format"
 output_format = "json"
+dir_flag = "--dir"
+file_flag = "--file"
 autonomy = "auto"
 
 [autonomy]
@@ -79,6 +81,20 @@ src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read
 d = "2026-11-14"
 ver = "1.19.0"
 note = "same run command shape as kilo, its fork; not re-read here"
+
+[facts."headless.dir_flag"]
+s = "unverified"
+src = "ddflow/services/lanes/opencode.py argv_for passed --dir to opencode lanes as a code constant before XA-headless-dir-file-fields; kilo (its fork) lists it in run --help 7.8.32"
+d = "2026-11-26"
+by = "aa-B"
+note = "not read on opencode itself (not installed here; the CLI docs page gives no run flag table); probe: opencode run --help (consented in a throwaway container, D-any-to-any-answers-2026-11-26)"
+
+[facts."headless.file_flag"]
+s = "unverified"
+src = "ddflow/services/lanes/opencode.py argv_for passed --file to opencode lanes as a code constant before XA-headless-dir-file-fields; kilo (its fork) lists -f/--file [array] in run --help 7.8.32"
+d = "2026-11-26"
+by = "aa-B"
+note = "not read on opencode itself; probe: opencode run --help"
 
 [facts."headless.model_flag"]
 s = "documented"

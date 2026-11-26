@@ -18,6 +18,7 @@ sink never delivers one fault twice.
     paused     a job auto-paused after N failed fires, with the last reason (problem)
     breaker    an event trigger whose circuit breaker is open (note)
     os-timer   one-shot jobs wait for a tick and no OS timer is installed: UNAVAILABLE, never ok (note)
+    watch-silent a watch could not be read `[watch].silent_after_reads` times in a row (note)
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from . import jobdue as JDS
 from . import schedule as SV
 from . import schedule_tick as ST
 from . import triggers as TR
+from . import watches as SW
 from .wake import sinks
 
 PROBLEM, NOTE = "problem", "note"
@@ -207,13 +209,42 @@ def _timer_findings(defs: SV.Definitions) -> Iterable[Finding]:
         )
 
 
+def _watch_findings(repo: Path, cfg: Config, st: State) -> Iterable[Finding]:
+    """A watch whose last `silent_after_reads` reads (or more) could not be made. The key names the time
+    its value was last RECORDED (`watch.observed` ok: a baseline, a change, or the recovery that ends a
+    streak; an ordinary unchanged read writes nothing), so one silence is one fault however long it
+    lasts, and a new silence after a recovery is a new one."""
+    n = int(cfg.watch.silent_after_reads)
+    if n <= 0 or not st.watch_state:
+        return
+    defined, _errors = SW.load(repo)
+    for wid, row in sorted(st.watch_state.items()):
+        failures = int(row.get("failures", 0))
+        if failures < n or wid not in defined:
+            continue
+        since = row.get("now") or 0.0
+        recorded = clock.iso_at(float(since)) if since else "never"
+        yield Finding(
+            "watch-silent",
+            wid,
+            NOTE,
+            f"silent for {failures} read(s) in a row (value last recorded {recorded}): "
+            f"{_short(row.get('reason', '') or 'no reason recorded')}",
+            DEFAULT_OWNER,
+            f"ddflow schedule watch check {wid}",
+            f"schedule:watch-silent:{wid}:{since}",
+        )
+
+
 def findings(repo: Path, cfg: Config, st: State, now: float) -> list[Finding]:
     """Every finding about the scheduled jobs at ``now``, in a stable order. Empty, at once, for a
     project with no job that has an action, no fire record and no trigger."""
     defs = SV.definitions(repo, cfg, st)
+    silent = list(_watch_findings(repo, cfg, st))
     if not (ST.has_fireable(defs) or st.schedule_fires or (repo / TR.TRIGGERS_DIR).is_dir()):
-        return []
+        return silent
     out = [
+        *silent,
         *_claim_findings(st, defs, now),
         *_job_findings(cfg, st, defs, now),
         *_clock_findings(cfg, st, now),
