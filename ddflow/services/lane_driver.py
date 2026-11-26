@@ -84,6 +84,7 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
         (headless.mcp_flag, "mcp_config", mcp_config),
         (headless.resume_flag, "session", session),
         (headless.base_url_flag, "base_url", base_url),
+        (headless.dir_flag, "dir", spec.get("cwd") or ""),
     ):
         if val in ("", None):
             continue
@@ -91,6 +92,8 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
         if "{" + ph + "}" in argv:
             continue  # the template already carries it: no flag needed
         if not flag:
+            if ph == "dir":
+                continue  # the worktree is the process cwd anyway; a dir flag only repeats it
             return unavailable(f"the descriptor has no flag for {ph}; it is not guessed")
         argv += [flag, "{" + ph + "}"]
     if headless.autonomy:
@@ -105,6 +108,8 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
             headless.output_flag,
             *([headless.output_format] if headless.output_format else []),
         ]
+    if headless.file_flag and spec.get("prompt") and "{prompt_file}" not in argv:
+        argv += [headless.file_flag, "{prompt_file}"]  # last: kilo/opencode --file takes a list
     return LaunchSpec(
         name=name,
         argv=tuple(argv),

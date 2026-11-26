@@ -211,12 +211,16 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     """The headless command; every value a whole-element placeholder (E4). The run command, the
     model and output flags and the ``--auto`` profile are read from the ``[headless]`` and
     ``[autonomy]`` sections of the binary's descriptor (kilo.toml, opencode.toml; XA-headless-
-    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). ``--dir`` and
-    ``--file`` have no descriptor field, so they stay here (both in ``run --help``)."""
+    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The worktree and
+    task-file flags are ``[headless] dir_flag`` and ``file_flag`` (XA-headless-dir-file-fields)."""
     h = descriptor if descriptor is not None else harnessreg.get(b.name)
     head = h.headless if h is not None else None
     if head is None or head.none or not head.argv:
         raise ValueError(f"{b.name}: the descriptor gives no [headless].argv")
+    if not head.file_flag:  # the task text reaches this lane only as a file
+        raise ValueError(
+            f"{b.name}: the descriptor gives no [headless].file_flag for the task file"
+        )
     auto: tuple[str, ...] = ()
     if head.autonomy:
         profiles = h.autonomy.profiles if h.autonomy is not None and not h.autonomy.none else {}
@@ -225,11 +229,12 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
                 f"{b.name}: [headless].autonomy {head.autonomy!r} is not an [autonomy] profile"
             )
         auto = tuple(profiles[head.autonomy].split())
-    # the task text is a private file (the closed placeholder list has no prompt); `--file` takes
-    # a list, so it comes last and the one-line message first (run --help of both)
+    where = (head.dir_flag, "{dir}") if head.dir_flag else ()
+    # the task text is a private file (the closed placeholder list has no prompt); the file flag
+    # takes a list, so it comes last and the one-line message first (run --help of both)
     return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,
-            head.model_flag, "{model}", "--dir", "{dir}", *auto,
-            "--file", "{prompt_file}")  # fmt: skip
+            head.model_flag, "{model}", *where, *auto,
+            head.file_flag, "{prompt_file}")  # fmt: skip
 
 
 @dataclass(frozen=True)

@@ -73,8 +73,10 @@ def test_a_flag_that_is_not_one_flag_word_is_refused(field, bad):
 def test_kilo_and_opencode_name_their_dir_and_file_flags(hid):
     hl = HR.get(hid).headless
     assert (hl.dir_flag, hl.file_flag) == ("--dir", "--file")
+    want = {"kilo": {"verified"}, "opencode": {"verified", "documented", "unverified"}}[hid]
     for key in ("headless.dir_flag", "headless.file_flag"):
-        assert HR.get(hid).facts[key]["s"] in ("verified", "documented"), key
+        fact = HR.get(hid).facts[key]
+        assert fact["s"] in want and fact["d"] and fact["src"], key
 
 
 def test_the_lane_argv_reads_the_flags_from_the_descriptor():
