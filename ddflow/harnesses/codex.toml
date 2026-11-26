@@ -62,7 +62,7 @@ autonomy = "workspace-write"
 exit_codes = { "0" = "the turn completed", "2" = "usage error: the arguments did not parse (an unknown flag such as --resume)" }
 
 [autonomy]
-profiles = { workspace-write = "--sandbox workspace-write", read-only = "--sandbox read-only", approve-for-me = "--approve-for-me" }
+profiles = { workspace-write = "--sandbox workspace-write", read-only = "--sandbox read-only" }
 
 [facts."headless.argv"]
 s = "verified"
@@ -142,7 +142,7 @@ src = "codex exec --help 0.172.0 (verified flags); https://learn.chatgpt.com/doc
 d = "2026-11-26"
 ver = "0.172.0"
 by = "container probe, aa-B"
-note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). The approval policy of exec (global -a on-request|never) was not read for exec"
+note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). --approve-for-me (automatic approval review, workspace-write) exists in --help but was never launched headless, so it is not offered as a profile until a probe runs it. The approval policy of exec (global -a on-request|never) was not read for exec"
 
 [facts."detect.process_names"]
 s = "verified"

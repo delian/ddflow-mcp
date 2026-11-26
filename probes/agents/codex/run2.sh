@@ -1,5 +1,7 @@
 #!/bin/bash
 P=${P:-.ddflow/local/probes-agents/codex}  # the git-ignored probe workspace
+set -u
+mkdir -p "$P/out" "$P/probe"
 X() { docker exec -e CODEX_HOME=/probe/lanehome -w /probe/repo ddflow-probe-codex "$@"; }
 docker exec -w /probe/repo ddflow-probe-codex sh -c 'git init -q . && git config user.email p@x && git config user.name p && echo hi > a.txt && git add a.txt && git commit -qm init && echo ok' > $P/out/p10-repo.txt 2>&1
 X codex mcp list > $P/out/p11-mcp-list.txt 2>&1; echo "exit $?" >> $P/out/p11-mcp-list.txt

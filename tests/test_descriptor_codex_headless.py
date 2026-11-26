@@ -67,6 +67,7 @@ def test_codex_headless_is_codex_exec_with_jsonl_and_a_sandboxed_default():
     assert hl.mcp_flag == ""  # the door is the lane home's config.toml
     assert CODEX.autonomy.profiles[hl.autonomy] == "--sandbox workspace-write"
     assert "danger" not in " ".join(CODEX.autonomy.profiles.values())  # never offered by default
+    assert set(CODEX.autonomy.profiles) == {"workspace-write", "read-only"}  # only probed flags
     assert hl.exit_codes["0"] and hl.exit_codes["2"]
 
 
@@ -111,16 +112,21 @@ def test_spawn_facts_plan_codex_exec_with_the_brief_and_a_cwd_flag():
     assert any("budget" in u for u in f.unverified)  # no cost cap flag: said, not guessed
 
 
-def test_every_headless_autonomy_detect_and_door_fact_is_dated_with_a_state():
-    keys = [
-        "headless.argv", "headless.model_flag", "headless.output_flag", "headless.resume_flag",
-        "headless.exit_codes", "headless.output_format", "autonomy.profiles",
-        "detect.process_names", "detect.client_names", "headless.autonomy",
-    ]  # fmt: skip
+def test_every_headless_autonomy_and_detect_fact_is_dated_with_a_state():
+    # every value of the three sections has a fact (no hand-kept subset); the [mcp] door takes
+    # no [facts] overlay (Bc41e66c025), so its date and state are pinned in the note test above
+    keys = [k for k in CODEX.facts if k.split(".")[0] in ("headless", "autonomy", "detect")]
+    given = ["headless.argv", "headless.model_flag", "headless.output_flag",
+             "headless.output_format", "headless.resume_flag", "headless.exit_codes",
+             "headless.autonomy", "autonomy.profiles", "detect.process_names",
+             "detect.client_names"]  # fmt: skip
+    assert set(given) <= set(keys)
     for k in keys:
         fact = CODEX.facts[k]
         assert fact["s"] in FACT_STATES, k
         assert fact["d"] == "2026-11-26" and fact["src"], k
+        if fact["s"] == "verified":
+            assert fact.get("ver") == "0.172.0", k
 
 
 def test_a_codex_lane_gets_the_argv_a_private_codex_home_and_the_task_on_stdin(

@@ -92,7 +92,3 @@ unverified = [
 [harness.codex.permissions]
 workspace-write = ["--sandbox", "workspace-write"]
 read-only = ["--sandbox", "read-only"]
-approve-for-me = ["--approve-for-me"]
-
-[harness.codex.permission_notes]
-approve-for-me = "routes approval requests through Codex's automatic review with the workspace-write sandbox"
