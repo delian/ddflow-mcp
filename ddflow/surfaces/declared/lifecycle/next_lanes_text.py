@@ -7,8 +7,9 @@ from __future__ import annotations
 from shlex import quote
 from typing import Any
 
-#: The `next` arguments that select one of the planning views.
-LANE_ARGS = ("related", "independent_of", "lanes")
+#: The `next` arguments that select one of the planning views (``per_lane`` too, so a
+#: `--per-lane` without `--lanes` is refused instead of silently ignored).
+LANE_ARGS = ("related", "independent_of", "lanes", "per_lane")
 
 
 def asked(a: Any) -> bool:

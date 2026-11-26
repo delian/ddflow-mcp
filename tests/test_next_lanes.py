@@ -368,6 +368,16 @@ def test_two_modes_at_once_are_refused(repo):
     assert code == 1, (out, err)
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [("--per-lane", "3"), ("--lanes", "2", "--state", "ready"), ("--related", "A", "--lane", "x")],
+)
+def test_a_flag_the_plan_cannot_honour_is_refused_not_dropped(repo, argv):
+    _queue(repo)
+    code, out, err = run_cli(repo, "next", *argv)
+    assert code == 1, (argv, out, err)
+
+
 def test_lanes_zero_is_refused_not_ignored(repo):
     _queue(repo)
     code, out, err = run_cli(repo, "next", "--lanes", "0")

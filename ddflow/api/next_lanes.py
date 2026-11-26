@@ -52,6 +52,8 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     per_lane`; lists are cut at `[output] max_rows` unless ``full``."""
     given = (bool(related), bool(independent_of), lanes is not None)
     asked = [m for m, v in zip(MODES, given, strict=True) if v]
+    if per_lane and lanes is None:
+        return O.failed("next", "--per-lane needs --lanes")
     if len(asked) != 1:
         return O.failed(
             "next", "ask exactly one of --related, --independent-of, --lanes", asked=asked

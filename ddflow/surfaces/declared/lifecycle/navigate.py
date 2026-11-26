@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from shlex import quote
 
+from ....core import outcome as O
 from ....core.plain import plain
 from ....core.schedule import wave_of
 from ....core.tier import tier_of
@@ -229,6 +230,8 @@ def _next(repo, a, agent):
 
 def _plan_next(repo, a, agent, kind, phase, phase_only, tags):
     """`next --related / --independent-of / --lanes` (NX-next-lanes): read only, bounded."""
+    if clash := [f"--{k.replace('_', '-')}" for k in ("state", "lane") if a.get(k)]:
+        return O.failed("next", f"{' and '.join(clash)} cannot combine with a lane plan view")
     ind = a.get("independent_of") or ""
     targets = [t.strip() for t in (ind.split(",") if isinstance(ind, str) else ind) if t.strip()]
     lanes = a.get("lanes")
