@@ -122,10 +122,11 @@ def test_decide_removes_the_worktree_and_branch_like_merge(proj):
     it = _state(proj).items["X-decide"]
     wt, branch = proj / it.worktree, it.branch  # recorded relative to the repo
     assert wt.exists() and branch
-    code, _out, err = run_cli(
+    code, out, err = run_cli(
         proj, "decide", "X-decide", "--decision-id", "D-x-r2", "--model", "claude"
     )
     assert code == 0, err
+    assert "worktree and branch removed" in out, out  # roborev 5334: said as merge says it
     assert not wt.exists(), f"worktree left behind: {wt}"
     assert branch not in _git(proj, "branch", "--list", branch), f"branch left behind: {branch}"
 
