@@ -35,6 +35,33 @@ def watch_list(repo: Path, *, agent: str = "") -> O.Outcome:
     return O.ok("watch.list", rows=rows, count=len(rows), errors=errors)
 
 
+def _selected(wid: str, watches: dict, errors: list[str]) -> tuple[list, O.Outcome | None]:
+    """The watches a check reads, or the outcome that refuses it: a named file that cannot be loaded is
+    could-not-run (exit 2), an id with no file is a bad input (exit 1), no enabled watch is nothing."""
+    if wid and wid not in watches:
+        broken = [e for e in errors if f"/{wid}.toml" in e]
+        if broken:
+            why = f"watch {wid!r} cannot be loaded: {'; '.join(broken)}"
+            return [], O.nothing("watch.check", why, results=[], errors=errors)
+        known = ", ".join(sorted(watches)) or "none"
+        return [], O.failed("watch.check", f"no watch {wid!r} (known: {known})", errors=errors)
+    todo = [watches[wid]] if wid else [w for _i, w in sorted(watches.items()) if w.enabled]
+    if not todo:
+        return [], O.nothing("watch.check", "no enabled watch to read", results=[], errors=errors)
+    return todo, None
+
+
+def _verdict(done: list, data: dict) -> O.Outcome:
+    """Exit 0 when every read was made; 2 when one could not be (recorded and shown) or none ran."""
+    unread = [r.watch for r in done if r.state == "unavailable"]
+    if not done:
+        return O.nothing("watch.check", f"nothing was read: {data['stopped']}", **data)
+    if unread:
+        why = f"{len(unread)} of {len(done)} watch(es) could not be read: {', '.join(unread)}"
+        return O.nothing("watch.check", why, **data)
+    return O.ok("watch.check", **data)
+
+
 def watch_check(
     repo: Path,
     wid: str = "",
@@ -46,20 +73,9 @@ def watch_check(
     """Read ``wid`` (or every enabled watch) now and record what it saw; a change files its proposal."""
     log, cfg, _st = _load(repo, agent)
     watches, errors = SW.load(repo)
-    broken = [e for e in errors if f"/{wid}.toml" in e] if wid and wid not in watches else []
-    if broken:  # the file is there but cannot be loaded: could not run, not an unknown id
-        return O.nothing(
-            "watch.check",
-            f"watch {wid!r} cannot be loaded: {'; '.join(broken)}",
-            results=[],
-            errors=errors,
-        )
-    if wid and wid not in watches:
-        known = ", ".join(sorted(watches)) or "none"
-        return O.failed("watch.check", f"no watch {wid!r} (known: {known})", errors=errors)
-    todo = [watches[wid]] if wid else [w for _i, w in sorted(watches.items()) if w.enabled]
-    if not todo:
-        return O.nothing("watch.check", "no enabled watch to read", results=[], errors=errors)
+    todo, refusal = _selected(wid, watches, errors)
+    if refusal is not None:
+        return refusal
     at = CLOCK.wall() if now is None else now
     env = ST.TickEnv(repo, cfg, log, ST.AtClock(CLOCK, at), via="check", dry_run=dry_run)
     done, stopped = SW.check_now(env, todo, at)
@@ -70,13 +86,4 @@ def watch_check(
         "dry_run": dry_run,
         "errors": errors,
     }
-    unread = [r.watch for r in done if r.state == "unavailable"]
-    if not done:
-        return O.nothing("watch.check", f"nothing was read: {stopped}", **data)
-    if unread:  # could not run: exit 2, the observation is recorded and shown, never a success
-        return O.nothing(
-            "watch.check",
-            f"{len(unread)} of {len(done)} watch(es) could not be read: {', '.join(unread)}",
-            **data,
-        )
-    return O.ok("watch.check", **data)
+    return _verdict(done, data)
