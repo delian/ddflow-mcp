@@ -86,7 +86,144 @@ def test_superseding_over_mcp_refuses_without_a_replacement(repo):
     run_cli(repo, "decision", "add", "--id", "D1", "--title", "t", "--decision", "d")
     assert api.decision_supersede(repo, "D1", by="").exit == FAIL
     assert api.decision_supersede(repo, "NOPE", by="D2").exit == FAIL
+    run_cli(repo, "decision", "add", "--id", "D2", "--title", "new", "--decision", "b")
     assert api.decision_supersede(repo, "D1", by="D2").exit == OK
+
+
+def test_b31c0ec840e_supersede_refuses_a_nonexistent_replacement(repo):
+    """B31c0ec840e: a replacement must exist and a refusal must not mutate D1."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D1", "--title", "old", "--decision", "a")
+
+    refused = api.decision_supersede(repo, "D1", by="D-missing")
+
+    assert refused.exit == FAIL, refused
+    assert "no such decision 'D-missing'" in refused.reason
+    assert api.decision_show(repo, "D1").data["decision"]["status"] == "accepted"
+
+
+def test_b31c0ec840e_supersede_refuses_to_replace_a_decision_with_itself(repo):
+    """B31c0ec840e: a self-reference also leaves no live replacement."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D1", "--title", "old", "--decision", "a")
+
+    refused = api.decision_supersede(repo, "D1", by="D1")
+
+    assert refused.exit == FAIL, refused
+    assert "cannot replace itself" in refused.reason
+    assert api.decision_show(repo, "D1").data["decision"]["status"] == "accepted"
+
+
+def test_superseding_preserves_chains_and_resuperseding(repo):
+    """Cycle rejection must not forbid valid replacement chains or corrections."""
+
+    run_cli(repo, "init")
+    for did in ("D1", "D2", "D3", "D4"):
+        run_cli(repo, "decision", "add", "--id", did, "--title", did, "--decision", did)
+
+    assert api.decision_supersede(repo, "D1", by="D2").exit == OK
+    assert api.decision_supersede(repo, "D2", by="D3").exit == OK
+    assert api.decision_supersede(repo, "D4", by="D2").exit == OK
+    assert api.decision_supersede(repo, "D1", by="D3").exit == OK
+
+    assert api.decision_show(repo, "D3").data["decision"]["status"] == "accepted"
+
+
+def test_b31c0ec840e_supersede_refuses_a_replacement_cycle(repo):
+    """B31c0ec840e: an existing replacement must not complete a dead-end cycle."""
+
+    run_cli(repo, "init")
+    for did, title in (("D1", "old"), ("D2", "new")):
+        run_cli(repo, "decision", "add", "--id", did, "--title", title, "--decision", title)
+    assert api.decision_supersede(repo, "D1", by="D2").exit == OK
+
+    refused = api.decision_supersede(repo, "D2", by="D1")
+
+    assert refused.exit == FAIL, refused
+    assert "supersession cycle" in refused.reason
+    assert api.decision_show(repo, "D2").data["decision"]["status"] == "accepted"
+
+
+def test_b5e511ff249_decision_add_refuses_to_supersede_itself(repo):
+    """B5e511ff249: a new decision cannot be born superseded by itself."""
+
+    run_cli(repo, "init")
+
+    refused = api.decision_add(
+        repo, api.decisions.Draft(id="D-self", title="self", decision="x", supersedes="D-self")
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "cannot replace itself" in refused.reason
+    assert api.decision_show(repo, "D-self").exit == FAIL
+
+
+def test_b5e511ff249_decision_add_refuses_a_nonexistent_target(repo):
+    """B5e511ff249: forward references can become a cycle on the next add."""
+
+    run_cli(repo, "init")
+
+    refused = api.decision_add(
+        repo, api.decisions.Draft(id="D-new", title="new", decision="x", supersedes="D-missing")
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "no such decision 'D-missing'" in refused.reason
+    assert refused.data["by"] == "D-new"
+    assert api.decision_show(repo, "D-new").exit == FAIL
+
+
+def test_b5e511ff249_decision_add_link_only_extends_still_validates(repo):
+    """B5e511ff249: a link-only --extends answer must not bypass validation."""
+
+    run_cli(repo, "init")
+    run_cli(repo, "decision", "add", "--id", "D-old", "--title", "old", "--decision", "a")
+
+    code, out, err = run_cli(
+        repo,
+        "decision",
+        "add",
+        "--id",
+        "D-new",
+        "--title",
+        "extended",
+        "--decision",
+        "more detail",
+        "--supersedes",
+        "D-missing",
+        "--extends",
+        "D-old",
+    )
+
+    assert code == FAIL, (out, err)
+    assert "no such decision 'D-missing'" in err
+
+
+def test_b5e511ff249_decision_add_refuses_a_supersession_cycle(repo):
+    """B5e511ff249: re-recording an id must not close a replacement cycle."""
+
+    run_cli(repo, "init")
+    assert (
+        api.decision_add(repo, api.decisions.Draft(id="D1", title="one", decision="a")).exit == OK
+    )
+    assert (
+        api.decision_add(
+            repo, api.decisions.Draft(id="D2", title="two", decision="b", supersedes="D1")
+        ).exit
+        == OK
+    )
+
+    refused = api.decision_add(
+        repo,
+        api.decisions.Draft(id="D1", title="one revised", decision="c", supersedes="D2"),
+    )
+
+    assert refused.exit == FAIL, refused
+    assert "supersession cycle" in refused.reason
+    assert refused.data["by"] == "D1"
+    assert api.decision_show(repo, "D2").data["decision"]["status"] == "accepted"
 
 
 def test_a_decision_must_say_what_was_DECIDED(repo):

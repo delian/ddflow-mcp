@@ -1,0 +1,1 @@
+{"ids":["tests/test_remedy_texts.py::test_every_command_printed_advice_names_exists","tests/golden/test_golden_outputs.py::test_output[config --explain]","tests/test_uc_surf_setup_ops_transcript.py::test_the_setup_and_operations_cli_transcript_is_unchanged"],"sha":"b97e5f15a72c49e49378d542e752de3a2409ebac"}

@@ -80,7 +80,7 @@ class Command:
     params: tuple[Param, ...] = ()
     tool: str = ""
     call: Callable[..., Any] | None = None
-    payload: str | tuple[str, ...] = ""
+    payload: str | tuple[str, ...] | Callable[[dict[str, Any]], str | tuple[str, ...]] = ""
     #: True, or a predicate over the call's arguments (``render``: text only with ``show``).
     prose: bool | Callable[..., bool] = False
     #: The MCP tool tier (``core`` | ``standard`` | ``all``) of a tool NOT in the legacy sets of

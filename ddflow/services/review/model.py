@@ -481,6 +481,16 @@ def load_reviewers(root: Path) -> list[Reviewer]:
     return out
 
 
+def named_families(root: Path) -> dict[str, str]:
+    """Configured reviewer name -> resolved family, for caller-side independence checks."""
+    families = {}
+    for reviewer in load_reviewers(root):
+        family = str(reviewer.resolved_family()).strip().lower()
+        if family and family != "unknown":
+            families[reviewer.name] = family
+    return families
+
+
 def reviewers_for(reviewers: list[Reviewer], gate: str) -> list[Reviewer]:
     return [r for r in reviewers if r.enabled and gate in r.gates]
 

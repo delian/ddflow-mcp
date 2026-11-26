@@ -74,15 +74,22 @@ else
     chmod 700 "$root" "$scratch" 2>/dev/null || true
     [ -e "$root/.gitignore" ] || printf '*\n' > "$root/.gitignore"  # an explicit root inside the project is never committed
 fi
-# the checks' own temp data (pytest's basetemp included) goes the same way
-export TMPDIR="$scratch" PYTEST_DEBUG_TEMPROOT="$scratch"
+# the checks' own temp data (pytest's basetemp included) goes the same way, in a folder of THIS run:
+# a push running at the same time keeps its own
+run=$(mktemp -d "$scratch/ddflow-prepush-run.XXXXXX")
+export TMPDIR="$run" PYTEST_DEBUG_TEMPROOT="$run"
 
 tree=""
 cleanup() { [ -n "$tree" ] && git worktree remove --force "$tree" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
+# This run's folder goes when the hook ends, whatever the result: pytest's basetemp alone can hold
+# gigabytes, and the hook's own output (and `ddflow ci record`) is the record of a red run.
+# The shared `prepush` folder itself stays, empty: removing it could race a push that starts now.
+drop_scratch() { [ -n "$run" ] && [ "$run" != / ] && rm -rf -- "$run" || true; }
+finish() { cleanup; drop_scratch; }
+trap finish EXIT
 # An interrupt stops the whole hook -- not just the ref being checked, which a trap that
 # merely returned would do, and then go on to check the next ref.
-trap 'cleanup; exit 130' INT TERM
+trap 'finish; exit 130' INT TERM
 
 status=0
 # git feeds one line per pushed ref on stdin. The loop owns stdin: every command inside
@@ -107,7 +114,7 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
     tree=$(mktemp -d "$scratch/ddflow-prepush.XXXXXX")
     git worktree add --quiet --detach "$tree" "$local_sha" </dev/null
     echo "pre-push: checking $local_ref at ${local_sha:0:12} in a scratch worktree"
-    report=$(mktemp "$scratch/ddflow-prepush-report.XXXXXX")
+    report=$(mktemp "$run/report.XXXXXX")
     result=passed
     set +e
     (cd "$tree" && pre-commit run --hook-stage pre-push "${range[@]}" </dev/null 2>&1) | tee "$report"

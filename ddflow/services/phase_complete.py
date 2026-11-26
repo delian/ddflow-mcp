@@ -29,6 +29,7 @@ from .importer import _is_imported_phase
 
 # The shared resolve-and-settle guard, not a second copy of `phase close`'s (r-reuse-core).
 from .phase_guard import resolve_phase, settled_tasks
+from .phase_release import release_after_phase
 
 KIND = "phase.completed"
 
@@ -98,6 +99,7 @@ def complete_phase(
         tasks=len(tasks),
         done=done,
         abandoned=len(tasks) - done,
+        **release_after_phase(log.root, cfg, log, phase_id),
     )
 
 

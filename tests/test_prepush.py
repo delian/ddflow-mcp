@@ -123,6 +123,29 @@ def test_a_failing_check_refuses_the_push_and_still_cleans_up(origin):
     assert r.returncode == 1, f"{r.stdout}\n{r.stderr}"
     assert "Failed" in r.stdout
     assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+    # B823d22f7ca: a red run keeps no scratch folder either (the hook's own log is the record)
+    assert _left_in_scratch(origin) == []
+
+
+def _left_in_scratch(origin: Path) -> list[str]:
+    area = origin / ".ddflow" / "local" / "tmp" / "prepush"
+    return sorted(p.name for p in area.iterdir()) if area.exists() else []
+
+
+def test_a_push_running_at_the_same_time_keeps_its_own_folder(origin):
+    """B823d22f7ca review: the hook removes its OWN run folder, and the shared `prepush` only when empty."""
+    root = origin / ".ddflow" / "local" / "tmp" / "prepush"
+    other = root / "ddflow-prepush-run.other"
+    other.mkdir(parents=True)
+    (other / "pytest-of-x").write_text("held by another push")
+    _probe_hook(origin)
+    assert (other / "pytest-of-x").exists()
+    assert sorted(p.name for p in root.iterdir()) == ["ddflow-prepush-run.other"]
+
+
+def test_a_green_run_removes_the_scratch_folder_too(origin):
+    _probe_hook(origin)
+    assert _left_in_scratch(origin) == []
 
 
 # -- B e9782f0bfc: the hook's scratch space is ddflow's project temp root, not /tmp ---------------
@@ -174,7 +197,11 @@ def test_the_hook_leaves_nothing_of_its_own_in_the_system_temp_directory(origin)
 def test_the_scratch_worktree_and_temp_dirs_are_under_the_project_temp_root(origin):
     tmpdir, pytest_root, cwd = _probe_hook(origin)[0]
     root = (origin / ".ddflow" / "local" / "tmp" / "prepush").resolve()
-    assert Path(tmpdir).resolve() == root and Path(pytest_root).resolve() == root
+    assert (
+        Path(tmpdir).resolve().parent == root
+        and Path(pytest_root).resolve() == Path(tmpdir).resolve()
+    )
+    assert Path(tmpdir).name.startswith("ddflow-prepush-run.")  # this run's own folder
     assert Path(cwd).resolve().parent == root and Path(cwd).name.startswith("ddflow-prepush.")
     # and its place and name are what ddflow's foreign-launch guard knows as its own scratch tree
     from ddflow.services import install_info as II
@@ -188,8 +215,8 @@ def test_the_scratch_area_never_shows_in_the_checkout_and_is_private(origin):
     (_lines, status) = _probe_hook(origin)
     # the pushing checkout does not see the scratch area (ddflow's own shard writes are not ours)
     assert ".ddflow/local/tmp" not in status and "prepush" not in status
-    area = origin / ".ddflow" / "local" / "tmp" / "prepush"
-    assert area.is_dir() and (area.stat().st_mode & 0o077) == 0
+    tmp = origin / ".ddflow" / "local" / "tmp"
+    assert tmp.is_dir() and (tmp.stat().st_mode & 0o077) == 0
     assert "ddflow-prepush" not in _git(origin, "worktree", "list")
 
 
@@ -199,7 +226,7 @@ def test_an_explicit_tmp_root_in_the_config_is_honoured(origin):
     _git(origin, "add", "-A")
     _git(origin, "commit", "-qm", "config")
     tmpdir = _probe_hook(origin)[0][0]
-    assert Path(tmpdir).resolve() == (origin / "scratch-here" / "prepush").resolve()
+    assert Path(tmpdir).resolve().parent == (origin / "scratch-here" / "prepush").resolve()
 
 
 # the one fixed system path in scripts/ci is the compatibility matrix's NEUTRAL build directory,

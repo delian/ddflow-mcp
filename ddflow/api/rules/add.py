@@ -12,6 +12,7 @@ from .._base import _load
 from .dedup import (
     RuleDedupAnswer,
     _cross_kind,
+    _no_such_record,
     _other_kind_rows,
     _points_elsewhere,
     rule_dedup_check,
@@ -29,7 +30,7 @@ def _answer_other_kind(
     task, onto a closed or claimed record, and ``related``, the rule is filed and the
     result names the record (a rule is a file: it carries no link in the log)."""
 
-    if not DD.kind_of(_load(repo, agent)[2], answer.target):
+    if _no_such_record(repo, agent, answer.target):
         return O.failed(
             "rule.added",
             f"Target {answer.target} not found: no rule or record has that id",

@@ -85,5 +85,6 @@ checks' temp data (`TMPDIR`, pytest's `PYTEST_DEBUG_TEMPROOT`) live in the lane 
 temp root (`<project>/.ddflow/local/tmp/prepush/`, or under `[tmp].root`), never in `/tmp`: the system temp
 directory only when `[tmp].allow_system` is on. The scratch tree is a detached `ddflow-prepush.*` directory
 there, which ddflow's foreign-launch guard knows as its own, and the root is git-ignored, so the pushing
-checkout never shows it. `tests/test_prepush.py` pins this and that no script under `scripts/ci/` (bar the
+checkout never shows it. The hook's own run folder `ddflow-prepush-run.*` (pytest's basetemp included) is removed when the hook ends, whatever the
+result: the hook's own output and `ddflow ci record` are the record of a red run. `tests/test_prepush.py` pins this and that no script under `scripts/ci/` (bar the
 compatibility matrix's deliberately neutral build directory) or `.pre-commit-config.yaml` names `/tmp`.

@@ -1,0 +1,2 @@
+{"agent":"kilo-generic-generic","data":{"format_level":1,"install":"source-tree","version":"0.2.13"},"id":"e03e9a8f554a5b3753d43ee57","kind":"ddflow.seen","lamport":231457,"schema":1,"subject":"ddflow","ts":"2026-11-25T14:12:17.646775Z"}
+{"agent":"kilo-generic-generic","data":{"gate":"unit_tests"},"id":"efdb8c434b2ee11cadfec0616","kind":"gate.started","lamport":231458,"schema":1,"subject":"DX-kilo-orchestrator-generic","ts":"2026-11-25T14:12:18.671576Z"}
