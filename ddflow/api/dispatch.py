@@ -54,14 +54,27 @@ def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
 
 
 def _bounded_action_rows(
-    cfg: Config, monitored: list[ORCH.Act], owner: str, now: float
+    cfg: Config,
+    monitored: list[ORCH.Act],
+    owner: str,
+    now: float,
+    remaining: dict[str, int] | None = None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
     questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
     work = [i for i, a in enumerate(monitored) if a.verb != "question"]
     count = cfg.dispatch.actions_max
-    chosen = questions[: max(1, count)] + (work[:count] if count else work[:1])
-    return [ORCH.action_row(cfg, monitored[i], owner=owner, now=now) for i in sorted(chosen)]
+    chosen = questions + (work[:count] if count else work[:1])
+    return [
+        ORCH.action_row(
+            cfg,
+            monitored[i],
+            owner=owner,
+            now=now,
+            remaining=(remaining or {}).get(monitored[i].item),
+        )
+        for i in sorted(chosen)
+    ]
 
 
 def dispatch(
@@ -129,14 +142,13 @@ def dispatch(
         for s in starts
     ]
     lane_plan = lane_chains(st, cfg, p.ready)
-    monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live)
     if item:
         scope = _scope_ids(st, item, phase_only) if item in {p.id for p in st.phases()} else {item}
     else:
         scope = _scope_ids(st, phase, phase_only)
-    if scope is not None:
-        monitored = [a for a in monitored if a.item in scope]
-    actions = _bounded_action_rows(cfg, monitored, me, now)
+    monitored = ORCH.monitor(cfg, st, agent=me, now=now, live=live, scope=scope)
+    remaining = ORCH.remaining_resume_attempts(events, cfg, now)
+    actions = _bounded_action_rows(cfg, monitored, me, now, remaining)
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,

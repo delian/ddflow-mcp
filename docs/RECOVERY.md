@@ -112,13 +112,18 @@ longer counts as pending, so the item resumes and the ordinary refusal route dec
 new request is required. Independent actions do not stop behind that question.
 
 The reuse of existing knobs is deliberate. `lease.ttl_s` bounds every handoff deadline;
-`dispatch.actions_max` bounds actions returned per pass; `dispatch.resume_per_lane_h` bounds
-resume attempts; `agent.ask_ttl_s` bounds person questions. Set them through the normal config
-file, `ddflow config KEY VALUE [--local]`, matching environment variable, or MCP
-`ddflow_configure` route. With an action or resume budget of zero, a named item becomes
-`operator_unavailable` with an exact manual-resume question instead of starting an invisible
-retry loop. Recovery never touches a live peer claim and never forces a gate to make an item
-look actionable. Dead gate PIDs still follow `recover --all --plan` / `--apply`, which records
+`dispatch.actions_max` bounds autonomous work per pass but never slices away pending person
+questions; `dispatch.resume_per_lane_h` bounds per-item resume attempts within
+`recovery.window_s`; `agent.ask_ttl_s` bounds person questions. Remaining budget is derived
+from actual pause/expiry-to-acquire events in the existing ledger (a plan never writes an
+attempt), so it decreases until `operator_unavailable`, rather than resetting on each poll.
+Set the knobs through the normal config file, `ddflow config KEY VALUE [--local]`, matching
+environment variable, or MCP `ddflow_configure` route. With an action or resume budget of zero,
+a named item becomes `operator_unavailable` with an exact manual operation instead of starting
+an invisible retry loop; nudge falls through to independent work, or renders that manual
+question when none exists. Item/phase scope filters scheduler candidates before the ready cap
+cut. Recovery never touches a live peer claim and never forces a gate to make an item look
+actionable. Dead gate PIDs still follow `recover --all --plan` / `--apply`, which records
 `unavailable` rather than passing them.
 
 **Upgrade:** no new knob, event or stored-state migration is needed. Install the feature-update

@@ -244,14 +244,44 @@ def test_b92_dispatch_item_scope_is_derived_before_the_bounded_action_cap(repo):
     assert [(r["verb"], r["item"]) for r in phase_out.data["actions"]] == [("resume", "PAUSED")]
 
 
-def _request_paused_approval(repo: Path) -> None:
+def test_b92_item_scope_is_ready_before_the_global_cap_cut(repo):
+    """Standards#2: the scoped item must not lose its only slot to an out-of-scope item."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "higher", "--priority", "1")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == 0
+
+    out = dispatch(repo, agent="controller", item="PAUSED", briefs=False)
+
+    assert [(r["verb"], r["item"]) for r in out.data["actions"]] == [("resume", "PAUSED")]
+
+
+def test_b92_resume_budget_decrements_from_real_pause_resume_attempts(repo):
+    """Standards#4: attempts come from the event ledger, not a fresh allowance each poll."""
+    _committed_paused_worktree(repo)
+    for expected in (2, 1):
+        row = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
+        assert row["attempt_budget"] == expected and row["state"] == "actionable"
+        code, out, err = run_cli(repo, "claim", "PAUSED", agent="worker-one")
+        assert code == 0, out + err
+        code, out, err = run_cli(
+            repo, "pause", "PAUSED", "--note", "next attempt", agent="worker-one"
+        )
+        assert code == 0, out + err
+
+    row = dispatch(repo, agent="controller", item="PAUSED", briefs=False).data["actions"][0]
+    assert row["attempt_budget"] == 0 and row["state"] == "operator_unavailable"
+    assert "ddflow claim PAUSED" in row["question"]
+
+
+def _request_paused_approval(repo: Path, item: str = "PAUSED") -> None:
     code, out, err = run_cli(
         repo,
         "approvals",
         "request",
         "gate.skip.failed_review",
         "--item",
-        "PAUSED",
+        item,
         "--target",
         "critic",
         "--reason",
@@ -275,6 +305,12 @@ def test_b92_zero_action_budget_keeps_question_and_named_unavailable(repo):
     assert any(
         r["state"] == "operator_unavailable" and r["item"] == "OTHER" for r in out.data["actions"]
     )
+    assert run_cli(repo, "task", "add", "SECOND", "--title", "more")[0] == 0
+    _request_paused_approval(repo, "SECOND")
+    for cap in (0, 1):
+        assert run_cli(repo, "config", "--set", "dispatch.actions_max", str(cap))[0] == 0
+        rows = dispatch(repo, agent="controller", briefs=False).data["actions"]
+        assert {r["item"] for r in rows if r["verb"] == "question"} == {"PAUSED", "SECOND"}
 
 
 def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):

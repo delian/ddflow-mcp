@@ -123,6 +123,7 @@ def test_b92_route_less_question_does_not_hide_an_executable_recovery():
         "verb": "recover",
         "item": "fix-B",
         "owner": "controller",
+        "state": "actionable",
         "next_call": {"cli": "ddflow recover --item fix-B --plan"},
     }
     text, _ = _decide({**_data(1), "actions": [empty, recover], "starts": [{"item": "fix-C"}]})
@@ -145,6 +146,28 @@ def test_b92_exact_question_surfaces_even_without_a_cli_route():
     assert "question fix-A" in text and "Approve exactly this state?" in text
     for needle in ("ap-77", "d1", "2026-11-26T18:00:00Z"):
         assert needle in text
+
+
+def _unavailable_resume():
+    return {
+        "verb": "resume",
+        "item": "PAUSED",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "question": "Resume PAUSED manually before 2000: ddflow claim PAUSED; no automatic retry.",
+        "next_call": {"cli": "ddflow claim PAUSED"},
+    }
+
+
+def test_b92_unavailable_resume_falls_through_to_independent_work():
+    text, _ = _decide({**_data(1), "actions": [_unavailable_resume()], "starts": [{"item": "fix-C"}]})
+    assert "fix-C" in text and "resume PAUSED" not in text
+
+
+def test_b92_unavailable_resume_degrades_to_manual_question_without_independent_work():
+    text, _ = _decide({**_data(1), "actions": [_unavailable_resume()]})
+    assert "question PAUSED" in text and "no automatic retry" in text
+    assert "resume PAUSED" not in text
 
 
 def test_steer_moves_ride_along_but_never_trigger():

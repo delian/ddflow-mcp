@@ -31,7 +31,7 @@ from ..config import Config
 from ..core.clock import epoch as _epoch
 from ..core.graph import find_cycles
 from ..core.model import Item, State
-from ..core.schedule import PlanCtx, bug_items, interrupted, order_key, plan
+from ..core.schedule import Blocked, PlanCtx, bug_items, interrupted, order_key, plan
 from .ask import engine as ASK
 
 #: The fill tiers, highest-value first (their proxies: recover, bug, unphased, ready).
@@ -170,7 +170,39 @@ def _question_row(cfg: Config, act: Act, controller: str, now: float) -> dict[st
     }
 
 
-def action_row(cfg: Config, act: Act, *, owner: str, now: float) -> dict[str, Any]:
+def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]:
+    """Remaining item resumes from the actual pause/expiry-to-acquire event history.
+
+    ``dispatch`` stays read-only: it never claims an item or invents an attempt. A real
+    re-claim after ``item.paused`` or ``lease.expired`` is already the durable attempt
+    record. Only acquisitions inside ``recovery.window_s`` spend this window's budget;
+    a pause marks the item awaitable again, so repeated cycles exhaust it predictably.
+    """
+    awaiting: set[str] = set()
+    used: dict[str, int] = {}
+    for ev in events:
+        item = ev.subject
+        if ev.kind in {"item.paused", "lease.expired"}:
+            awaiting.add(item)
+        elif ev.kind == "lease.acquired" and item in awaiting:
+            when = _epoch(ev.ts, default=now)
+            if now - cfg.recovery.window_s <= when <= now:
+                used[item] = used.get(item, 0) + 1
+            awaiting.discard(item)
+        elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
+            awaiting.discard(item)
+    cap = max(0, cfg.dispatch.resume_per_lane_h)
+    return {item: max(0, cap - count) for item, count in used.items()}
+
+
+def action_row(
+    cfg: Config,
+    act: Act,
+    *,
+    owner: str,
+    now: float,
+    remaining: int | None = None,
+) -> dict[str, Any]:
     """Turn one monitor action into its bounded, transport-neutral controller instruction.
 
     The caller is the temporary owner: it must either make ``next_call`` itself or hand the
@@ -187,6 +219,8 @@ def action_row(cfg: Config, act: Act, *, owner: str, now: float) -> dict[str, An
         if act.verb in {"recover", "resume"}
         else cfg.dispatch.actions_max
     )
+    if remaining is not None and act.verb in {"recover", "resume"}:
+        attempts = min(attempts, max(0, remaining))
     available = cfg.dispatch.actions_max > 0 and attempts > 0
     calls = {
         "recover": (
@@ -252,13 +286,14 @@ def continuation_row(
     note: str,
     owner: str,
     now: float,
+    remaining: int | None = None,
 ) -> dict[str, Any]:
     """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
     approval = _pending_by_item(state, now).get(item.id)
     act = _queue_action(cfg, item, now, note=note)
     if approval is not None and act.verb != "complete":
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
-    return action_row(cfg, act, owner=owner, now=now)
+    return action_row(cfg, act, owner=owner, now=now, remaining=remaining)
 
 
 def _paused_action(cfg: Config, item: Item, now: float) -> Act:
@@ -309,6 +344,7 @@ def monitor(
     bugs: frozenset[str] | None = None,
     in_cycle: set[str] | None = None,
     cycles=None,
+    scope: set[str] | None = None,
 ) -> list[Act]:
     """The native coordinator's next actions (`Act`), most valuable first.
 
@@ -339,6 +375,8 @@ def monitor(
     recover: list[Item] = []
     complete: list[Item] = []
     for _iid, it in state.items.items():
+        if scope is not None and it.id not in scope:
+            continue
         if it.merged_sha and not it.terminal:
             # A merged item is landed-but-unrecorded, never INTERRUPTED: recover is for
             # salvaging a crash's uncommitted work, and a merged item has none left (its
@@ -371,7 +409,15 @@ def monitor(
         cycles=cycles,
     ):
         acts.append(Act("complete", it.id, f"merged ({it.merged_sha[:12]}) but not completed"))
-    ready = plan(state, cfg, agent=agent, now=now).ready
+
+    def outside_scope(item: Item) -> Blocked | None:
+        return (
+            Blocked(item.id, "scope", "outside this dispatch item/phase")
+            if scope is not None and item.id not in scope
+            else None
+        )
+
+    ready = plan(state, cfg, agent=agent, now=now, hold=outside_scope).ready
     for it in fill_order(
         cfg,
         state,
@@ -384,4 +430,4 @@ def monitor(
         cycles=cycles,
     ):
         acts.append(_queue_action(cfg, it, now))
-    return _with_pending(state, acts, now)
+    return [a for a in _with_pending(state, acts, now) if scope is None or a.item in scope]

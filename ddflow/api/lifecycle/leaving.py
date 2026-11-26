@@ -174,14 +174,18 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "not_committed": saved.why,
         "woke": waiting,
     }
-    current = fold(log.read_all(), strict=False)
+    events = log.read_all()
+    current = fold(events, strict=False)
+    now = CLOCK.wall()
+    remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     result["continuation"] = ORCH.continuation_row(
         cfg,
         current,
         current.items.get(it.id, it),
         note=note,
         owner=log.agent_id,
-        now=CLOCK.wall(),
+        now=now,
+        remaining=remaining.get(it.id),
     )
     return result
 

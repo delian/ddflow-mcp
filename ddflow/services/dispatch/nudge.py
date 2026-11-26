@@ -64,6 +64,8 @@ def _continuation(actions: list[dict], free: int) -> str:
     """The highest-value resume/question a bare launch plan would otherwise drop."""
     for a in actions:
         verb = str(a.get("verb") or "")
+        if verb in {"recover", "resume"} and a.get("state") != "actionable":
+            continue
         if verb != "question" and not (free > 0 and verb in {"recover", "resume"}):
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
@@ -84,13 +86,23 @@ def _continuation(actions: list[dict], free: int) -> str:
     return ""
 
 
+def _manual_question(actions: list[dict]) -> str:
+    for a in actions:
+        if a.get("state") == "operator_unavailable" and a.get("question"):
+            return (
+                f"question {a.get('item', '')} [owner {a.get('owner', '')}; "
+                f"deadline {a.get('deadline_at', '')}; budget 0]: {a['question']}"
+            )
+    return ""
+
+
 def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     continuation = _continuation(data.get("actions") or [], free)
     if continuation:
         return continuation
     ready = [str(r.get("item")) for r in data.get("starts") or [] if r.get("item")]
     if free <= 0 or not ready:
-        return ""
+        return _manual_question(data.get("actions") or [])
     shown = ready[: max(1, min(free, max_items))]
     return _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
 
