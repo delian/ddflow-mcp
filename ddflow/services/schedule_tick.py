@@ -238,13 +238,19 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 def read_state(log: EventLog) -> State | None:
     """The state as read now; None when the log holds what this ddflow cannot read (a newer
     kind, a damaged line): deciding without it could fire an occurrence twice."""
-    events = log.read_all()
+    return _read(log)[0]
+
+
+def _read(log: EventLog) -> tuple[State | None, list[Any]]:
+    """`read_state`, and the events it folded (the jobs stage hands them to the conditions' facts, so
+    a tick reads the log once for both)."""
+    events = list(log.read_all())
     if log.skipped_lines:
-        return None
+        return None, events
     try:
-        return fold(events, strict=True)
+        return fold(events, strict=True), events
     except ValueError:
-        return None
+        return None, events
 
 
 def _trigger_fires_in_hour(st: State, now: float) -> int:
@@ -531,7 +537,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
 
 def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     """Recover dead claims, then claim and run every due occurrence inside the caps."""
-    st = read_state(env.log)
+    st, events = _read(env.log)
     if st is None:
         rep.stopped = (
             "unreadable: the log holds what this ddflow cannot read (upgrade, or `ddflow doctor`)"
@@ -540,7 +546,7 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     defs = SV.definitions(env.repo, env.cfg, st)
     if not has_fireable(defs):
         return
-    p = _Pass(env, rep, st, defs, rep.now)
+    p = _Pass(env, rep, st, defs, rep.now, reads=SharedReads(env, st, _events=events))
     behind = SF.clock_behind_s(st.schedule_fires, rep.now, env.cfg.scheduler.clock_skew_s)
     if behind:
         rep.stopped = f"clock: it reads {behind:.0f}s behind the newest recorded fire; nothing fires until it catches up"

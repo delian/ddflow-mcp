@@ -351,7 +351,39 @@ def test_the_log_and_main_are_read_once_per_tick_however_many_jobs_have_a_condit
     assert sorted(r.job for r in rep.rows if r.state == "ran") == ["a", "b", "c"], [
         r.data() for r in rep.rows
     ]
-    assert calls["main"] == 1 and event_reads["n"] == 1
+    # main once for three jobs; the events come from the stage's own read, never a fresh one
+    assert calls["main"] == 1 and event_reads["n"] == 0
+
+
+def _log_reads_of_one_tick(repo: Path, monkeypatch) -> int:
+    env = env_for(repo, clock_now())
+    real, count = env.log.read_all, {"n": 0}
+
+    def counted(*a, **k):
+        count["n"] += 1
+        return real(*a, **k)
+
+    monkeypatch.setattr(env.log, "read_all", counted)
+    rep = ST.run(env, stages=["jobs"])
+    assert sorted(r.state for r in rep.rows) == ["ran", "ran"], [r.data() for r in rep.rows]
+    return count["n"]
+
+
+def test_an_event_reading_condition_adds_no_read_of_the_log(repo, monkeypatch, runs):
+    plain = repo / "plain"
+    gated = repo / "gated"
+    for root in (plain, gated):
+        root.mkdir()
+        assert run_cli(root, "init")[0] == 0
+    for jid in ("a", "b"):
+        assert (
+            A.schedule_define(
+                plain, jid, {"cadence": {"every_days": 1}, "action": NOTE, "misfire": "run_once"}
+            ).exit
+            == 0
+        )
+        define(gated, {"expr": "facts.idle_for_minutes >= 0 or true"}, jid=jid)
+    assert _log_reads_of_one_tick(gated, monkeypatch) == _log_reads_of_one_tick(plain, monkeypatch)
 
 
 def test_a_manual_run_does_not_consult_the_condition(proj, runs):
