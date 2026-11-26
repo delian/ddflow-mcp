@@ -29,6 +29,7 @@ from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
+from ..lifecycle.leaving import stop as _leave
 from .session import _check_msg, _record_compaction, _session_start
 
 
@@ -345,10 +346,62 @@ def _on_lifecycle(
         events = log.read_all()
         st = fold(events, strict=False)
     if ending:
-        return _HookResult(
-            result=S.close_ended(log, cfg, sid, events, st, str(p.raw.get("reason") or ""))
-        )
+        closed = S.close_ended(log, cfg, sid, events, st, str(p.raw.get("reason") or ""))
+        # The sibling check reads the log AFTER this session's end is appended: of two sessions
+        # of one agent ending at once, the later reader sees the other ended and pauses, so the
+        # work is never left to a lapsing lease by both skipping (roborev 5202).
+        fresh = fold(log.read_all(), strict=False)
+        note = _stop_at_end(repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""))
+        return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
+
+
+def _other_open_session(st: Any, agent: str, sid: str) -> str:
+    """Another session of ``agent`` that has not ended ("" = none). Two sessions sharing one
+    identity (the tree-derived default does) must not pause each other's work, and a quiet one
+    (a long test run, a person reading) is still alive, so ANY open sibling counts: a crashed one
+    that never ended only means the item waits for its lease to lapse, as before this hook."""
+    others = sorted(
+        s.id for s in st.sessions.values() if s.agent == agent and s.id != sid and not s.ended_at
+    )
+    return others[0] if others else ""
+
+
+def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: str) -> str:
+    """The session-END hook leaves the agent's items correct: `stop --auto` pauses what it holds
+    and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: whatever goes wrong
+    becomes the hook's stderr note, because a hook must not fail the harness's exit."""
+    try:
+        if cfg.session.stop_at_end == "off":
+            return ""
+        other = _other_open_session(st, agent, sid)
+        if other:
+            return (
+                f"ddflow hooks: another open session of {agent} ({other}) has not ended: nothing "
+                f"paused at the end of {sid}"
+            )
+        # The session id and reason come from the harness: the reason is reduced to its fixed
+        # word and the note is redacted for the committed log, as `close_ended` does.
+        note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
+        out = _leave(repo, agent=agent, auto=True, note=note)
+        paused = list(out.data.get("paused") or [])
+        left = list(out.data.get("left") or [])
+        # a WIP commit a hook or the tree refused stays in the tree: say so, by item
+        unsaved = [
+            f"{r.get('item')} kept its work uncommitted in its tree ({r.get('not_committed')})"
+            for r in out.data.get("actions") or []
+            if isinstance(r, dict) and r.get("not_committed")
+        ]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        # a hook never fails the harness's exit
+        return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
+    parts = [
+        f"paused {', '.join(paused)}" if paused else "",
+        f"left {', '.join(left)}" if left else "",
+        *unsaved,
+    ]
+    text = "; ".join(x for x in parts if x)
+    return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
 
 
 def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:

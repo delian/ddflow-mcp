@@ -1,0 +1,1 @@
+{"ids":["tests/test_dropin_reader.py::test_the_drop_in_load_cost_stays_inside_its_budget","tests/test_any2any_acceptance.py::test_status_shows_the_workers_events[claude]","tests/test_any2any_acceptance.py::test_usage_over_budget_stops_the_worker[claude]"],"sha":"5dc378f066a0db36a6ab537480590bcd8f660cd0"}
