@@ -6,9 +6,10 @@
   back from the summary the baseline-red filer wrote (`services.baseline_summary`), and
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
-  at most `[roadmap].max_proposals` bugs are rechecked per pass; the rest are named in a note.
+  at most `[roadmap].max_proposals` fix tasks per pass (all bugs sharing one are rechecked
+  together, never split); the rest are named in a note.
 * ``runner`` rechecks one bug's ids TOGETHER, in ONE pytest run per bug (tests that fail only
-  in combination still fail; the cost is one run per bug, bounded by the bug cap), in ONE
+  in combination still fail; the cost is one run per bug, bounded by the fix-task cap), in ONE
   scratch checkout of the base tip made for the pass, with the project's own unit_tests command
   plus ``-rA``. Each id gets its OWN verdict from pytest's short test summary: ``passed`` only
   when a PASSED line names it and no other status does; ``failed`` when a FAILED line names
