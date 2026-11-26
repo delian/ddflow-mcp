@@ -37,6 +37,8 @@ from ddflow.core.schedule import plan
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as LEASES
 from ddflow.services.ask import engine as ASK
+from ddflow.services.dispatch.plan import Start as LaunchStart
+from ddflow.services.dispatch.plan import fill as launch_fill
 from ddflow.services.orchestrator import (
     Act,
     action_row,
@@ -518,6 +520,30 @@ def test_b92_zero_action_budget_keeps_question_and_named_unavailable(repo):
         assert run_cli(repo, "config", "--set", "dispatch.actions_max", str(cap))[0] == 0
         rows = dispatch(repo, agent="controller", briefs=False).data["actions"]
         assert {r["item"] for r in rows if r["verb"] == "question"} == {"PAUSED", "SECOND"}
+
+
+def test_b92_zero_global_budget_withholds_start_even_when_its_fill_row_is_omitted(
+    repo, monkeypatch
+):
+    """Roborev 5350: unavailable work is decided before the single manual row is capped."""
+    _committed_paused_worktree(repo)
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "independent")[0] == 0
+    assert run_cli(repo, "config", "--set", "dispatch.resume_per_lane_h", "0")[0] == 0
+    assert run_cli(repo, "config", "--set", "dispatch.actions_max", "0")[0] == 0
+    real_fill = launch_fill
+
+    def legacy_start(*args, **kwargs):
+        starts, world = real_fill(*args, **kwargs)
+        return [*list(starts), LaunchStart("OTHER", "controller")], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", legacy_start)
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert out.data["actions"][0]["item"] == "PAUSED"
+    assert out.data["actions"][0]["state"] == "operator_unavailable"
+    assert all(row["item"] != "OTHER" for row in out.data["actions"])
+    assert out.data["starts"] == []
 
 
 def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):

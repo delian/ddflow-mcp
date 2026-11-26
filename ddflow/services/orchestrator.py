@@ -214,6 +214,25 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     return {item: max(0, cap - count) for item, count in used.items()}
 
 
+def withheld_action_items(
+    cfg: Config,
+    acts: list[Act],
+    remaining: dict[str, int] | None = None,
+    recovery_blocks: dict[str, str] | None = None,
+) -> set[str]:
+    """Items autonomous starts must withhold, decided before action rows are capped."""
+    return {
+        a.item
+        for a in acts
+        if a.verb in {"recover", "resume", "fill"}
+        and (
+            cfg.dispatch.actions_max <= 0
+            or (a.verb in {"recover", "resume"} and (remaining or {}).get(a.item, 1) <= 0)
+            or bool((recovery_blocks or {}).get(a.item))
+        )
+    }
+
+
 def _recover_call(act: Act, controller: str, recovery_block: str):
     """The one executable recovery route the measured safety verdict permits."""
     if recovery_block:

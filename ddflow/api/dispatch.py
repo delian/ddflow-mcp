@@ -190,6 +190,8 @@ def dispatch(
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
     actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo, recovery_blocks)
+    withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
+    rows = [row for row in rows if row["item"] not in withheld]
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,

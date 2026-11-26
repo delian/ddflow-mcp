@@ -110,7 +110,7 @@ def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
         str(a.get("item"))
         for a in actions
         if a.get("state") == "operator_unavailable"
-        and a.get("verb") in {"recover", "resume", "fill"}
+        and a.get("verb") in {"recover", "resume", "fill", "question"}
         and a.get("item")
     }
     # Legacy launch plans retain only starts not explicitly withheld by an action.
@@ -121,16 +121,27 @@ def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
     ]
 
 
-def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
-    continuation = _continuation(data.get("actions") or [], free)
+def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[dict]) -> str:
+    continuation = _continuation(actions, free)
     if continuation:
         return continuation
-    actions = data.get("actions") or []
     ready = _ready_ids(data, actions)
     if free <= 0 or not ready:
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
     return _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
+
+
+def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
+    actions = data.get("actions") or []
+    first = _continuation(actions, free)
+    if first and not first.startswith("question "):
+        return first
+    # An already-pending decision stays visible without monopolizing this channel:
+    # independent executable work shares its line, but no longer hides behind its fingerprint.
+    work_actions = [a for a in actions if a.get("verb") != "question"] if first else actions
+    work = _work_text(data, free, max_items, work_actions)
+    return f"{first}; {work}" if first and work else first or work
 
 
 def decide(

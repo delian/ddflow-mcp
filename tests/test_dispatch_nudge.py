@@ -182,6 +182,30 @@ def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
         assert needle in text
 
 
+def test_b92_pending_question_shares_the_hint_with_independent_work():
+    question = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "operator",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow approvals ask Qexact"},
+        "approval": {"id": "Qexact", "digest": "abc123", "expires_at": "2026-11-26T18:00:00Z"},
+    }
+    fill = {
+        "verb": "fill",
+        "item": "fix-B",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim fix-B"},
+    }
+
+    text, _ = _decide({**_data(1, ("fix-B",)), "actions": [question, fill]})
+
+    assert "question fix-A" in text and "Qexact/abc123" in text
+    assert "start: fix-B" in text
+
+
 def test_b92_route_less_question_does_not_hide_an_executable_recovery():
     """RD#2: an empty route is not a continuation and must not suppress independent work."""
     empty = {
