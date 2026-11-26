@@ -7,9 +7,11 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
+from ....config import Config
 from ....core import outcome as O
-from ....core.model import DONE, REVIEW, fold
+from ....core.model import DONE, REVIEW, State, fold
 from ....core.stuck import stuck_edges_to
+from ....infra.log import EventLog
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
 from ... import items as _items
@@ -48,6 +50,7 @@ def abandon(
     agent: str = "",
     called_from: Path | None = None,
     shell_cwd: Path | None = None,
+    verified_state: State | None = None,
 ) -> O.Outcome:
     """Stop work without completing, with a recorded reason.
 
@@ -55,8 +58,20 @@ def abandon(
     abandoned one will not. The phase completion check treats only `done` and `abandoned`
     as settled, so an item you decided against stops holding its phase open — which it
     otherwise does forever, since nothing else can ever finish it.
+
+    ``verified_state`` is internal: a caller already in the validated event-log append
+    transaction supplies it to avoid another full-log fold. Supplying it also defers disposal
+    to that caller immediately after the transaction. Normal callers keep the default load,
+    state checks and disposal.
     """
-    log, cfg, st = _load_fresh(repo, agent)
+    if verified_state is not None and (repoint_to or drop_edges):
+        raise ValueError("a prevalidated abandon cannot repoint or drop dependency edges")
+    if verified_state is None:
+        log, cfg, st = _load_fresh(repo, agent)
+    else:
+        log = EventLog(repo, agent)
+        cfg = Config.load(repo)
+        st = verified_state
     it = _require(st, item, "item.abandoned", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
         return it
@@ -101,18 +116,17 @@ def abandon(
     log.append("item.abandoned", item, {"reason": reason, "kind": it.kind})
     SF.settle(log, st, cfg, item)
     if it.lease:
-        L.release(log, item, note=f"abandoned: {reason}")
-    return O.Outcome(
-        kind="item.abandoned",
-        data={
-            "id": item,
-            "reason": reason,
-            "stranded": [i for i, _ in stranded],
-            "drop_edges": [c for _, c in stranded],
-            "repointed": repointed,
-            **_dispose(repo, cfg, log, item, (called_from, shell_cwd)),
-        },
-    )
+        L.release(log, item, note=f"abandoned: {reason}", verified_state=st)
+    data = {
+        "id": item,
+        "reason": reason,
+        "stranded": [i for i, _ in stranded],
+        "drop_edges": [c for _, c in stranded],
+        "repointed": repointed,
+    }
+    if verified_state is None:
+        data.update(_dispose(repo, cfg, log, item, (called_from, shell_cwd)))
+    return O.Outcome(kind="item.abandoned", data=data)
 
 
 def _rename():

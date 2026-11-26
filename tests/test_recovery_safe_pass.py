@@ -22,6 +22,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
 from ddflow.services import recovery as SR
+from ddflow.services.leases import lifecycle as lease_lifecycle
 from ddflow.services.leases import recovery as lease_scan
 from ddflow.services.treefence import tree_snapshot
 
@@ -158,10 +159,20 @@ def test_expiry_fence_reuses_the_decider_supplied_state(repo, monkeypatch):
         return real_problem(repo_, log_, action_, cfg_, st=st)
 
     monkeypatch.setattr(SR, "_fence_problem", supplied)
+    original_fold = L._fold
+    folds = []
+
+    def counted(log_):
+        folds.append(log_)
+        return original_fold(log_)
+
+    monkeypatch.setattr(L, "_fold", counted)
+    monkeypatch.setattr(lease_lifecycle, "_fold", counted)
     rows = SR.apply(repo, log, "recovery-test", [action])
 
     assert rows[0]["applied"] is True, rows
     assert len(snapshots) == 1
+    assert len(folds) == 1, "nested lifecycle code must not fold inside the append lock"
 
 
 def _stale_backlog_plan(repo: Path):

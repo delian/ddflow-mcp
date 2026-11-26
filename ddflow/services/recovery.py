@@ -225,7 +225,12 @@ def _expire(repo: Path, log, a, cfg) -> dict:
     with log.decide_then_append(lambda: L._fold(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        recorded = L.expire(log, a.item, reason="recovery-plan sweep: clean tree")
+        recorded = L.expire(
+            log,
+            a.item,
+            reason="recovery-plan sweep: clean tree",
+            verified_state=snapshot,
+        )
     return {
         "item": a.item,
         "applied": bool(recorded),
@@ -321,17 +326,21 @@ def _salvage_dirty_diff(repo: Path, item: str, wt) -> Path | None:
     return patch
 
 
-def _abandon_with_patch(repo: Path, agent: str, a, patch: Path | None) -> dict:
-    """Settle an already-exported stale-backlog item through the existing guarded abandon."""
-    item = a.item
-    LC = importlib.import_module("ddflow.api.lifecycle.complete")
-    out = LC.abandon(repo, item, reason="stale-backlog", agent=agent)
+def _abandon_result(out, item: str, patch: Path | None) -> dict:
+    """Turn an existing abandon outcome into the recovery result, including its disposal."""
     if out.exit != 0:
         return {"item": item, "applied": False, "note": f"abandon refused: {out.reason}"}
     note = "abandoned (stale-backlog)"
     if patch is not None:
         note += f"; dirty diff exported to {patch}"
     return {"item": item, "applied": True, "note": note}
+
+
+def _abandon_with_patch(repo: Path, agent: str, a, patch: Path | None) -> dict:
+    """Settle an already-exported stale-backlog item through the existing guarded abandon."""
+    LC = importlib.import_module("ddflow.api.lifecycle.complete")
+    out = LC.abandon(repo, a.item, reason="stale-backlog", agent=agent)
+    return _abandon_result(out, a.item, patch)
 
 
 def _abandon_now(repo: Path, agent: str, a) -> dict:
@@ -353,6 +362,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
+    LC = importlib.import_module("ddflow.api.lifecycle.complete")
     with log.decide_then_append(lambda: L._fold(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
@@ -361,7 +371,19 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         patch = _salvage_dirty_diff(repo, a.item, wt)
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        return _abandon_with_patch(repo, agent, a, patch)
+        out = LC.abandon(
+            repo,
+            a.item,
+            reason="stale-backlog",
+            agent=agent,
+            verified_state=snapshot,
+        )
+    # No O(all-events) lifecycle fold is hidden in the outer transaction. Cleanup's own
+    # expected-claim/live-tree/disposal checks protect a peer claimed after the release.
+    if out.exit == 0:
+        disposal = importlib.import_module("ddflow.api.lifecycle.complete.dispose")
+        out.data.update(disposal._dispose(repo, config, log, a.item, (None, None)))
+    return _abandon_result(out, a.item, patch)
 
 
 def _requeue(repo, agent, a, MQ) -> dict:
