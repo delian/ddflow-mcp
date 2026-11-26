@@ -144,6 +144,28 @@ def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) 
     ]
 
 
+def _held_confirmed(
+    it, rows, known: Container[str] | None, is_triageable, defs=None
+) -> dict[str, str]:
+    """gate -> "complete holds N confirmed finding(s) ..." for a review gate of ``rows`` (not
+    skipped: the operator's waiver) whose recorded confirmed findings `complete` still blocks on
+    (B4e861b3f09): `gate status` shows them, since its counts describe the latest round only."""
+    out: dict[str, str] = {}
+    for g, o in rows:
+        gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)  # complete asks review gates only
+        if o in ("skipped", None) or gd is None or not gd.reviewer:
+            continue
+        left = _confirmed_left(it, g, known, is_triageable)
+        if isinstance(left, str):  # complete refuses on these too: never silence
+            out[g] = f"complete holds findings that cannot be read back ({left})"
+        elif left:
+            out[g] = (
+                f"complete holds {len(left)} confirmed finding(s) no later delta round cleared: "
+                + ", ".join(repr(t) for t in left)
+            )
+    return out
+
+
 def failed_review_blockers(
     state: State,
     cfg: Config,
