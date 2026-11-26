@@ -463,7 +463,8 @@ def test_remove_never_deletes_through_a_symlinked_directory(tmp_path, real_home)
     (lane / REL).unlink()
     (lane / ".claude").rmdir()
     (lane / ".claude").symlink_to(real_home / ".claude")
-    AU.remove(lane, lane / "p")
+    with pytest.raises(AU.AuthError, match="symlinked directory"):
+        AU.remove(lane, lane / "p")
     assert (real_home / REL).read_text() == LOGIN
 
 
@@ -593,17 +594,21 @@ def test_a_file_where_the_private_dir_belongs_is_a_clean_refusal(tmp_path, real_
 
 
 def test_a_copy_that_cannot_be_removed_is_an_auth_error_and_cleanup_keeps_the_manifest(
-    tmp_path, real_home
+    tmp_path, real_home, monkeypatch
 ):
     lane = tmp_path / "lane"
     private = lane / PR.PRIVATE_DIR
     AU.place(lane, private, ("~/" + REL,), real_home)
-    (lane / ".claude").chmod(0o500)  # the agent took the directory's write bit
-    try:
-        out = PR.cleanup(lane)
-        assert "not removed" in out and (private / AU.MANIFEST).exists()
-    finally:
-        (lane / ".claude").chmod(0o700)
+    real_unlink = Path.unlink
+
+    def refuse(self, *a, **kw):  # the unlink fails as EACCES would (root-safe, no mode bits)
+        if self.name == ".credentials.json":
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    out = PR.cleanup(lane)
+    assert "not removed" in out and (private / AU.MANIFEST).exists()
 
 
 def test_the_copys_place_being_the_operators_own_file_is_refused(tmp_path, real_home):
@@ -613,3 +618,14 @@ def test_the_copys_place_being_the_operators_own_file_is_refused(tmp_path, real_
     with pytest.raises(AU.AuthError, match="operator's own file"):
         AU.place(lane, lane / "p", ("~/" + REL,), real_home)
     assert (real_home / REL).read_text() == LOGIN
+
+
+def test_a_copy_under_a_symlinked_directory_stays_on_the_record(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    private = lane / PR.PRIVATE_DIR
+    AU.place(lane, private, ("~/" + REL,), real_home)
+    (lane / ".claude").rename(lane / ".claude-moved")
+    (lane / ".claude").symlink_to(lane / ".claude-moved")
+    with pytest.raises(AU.AuthError, match="symlinked directory"):
+        AU.remove(lane, private)
+    assert REL in (private / AU.MANIFEST).read_text()

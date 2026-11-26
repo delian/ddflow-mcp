@@ -288,10 +288,12 @@ def remove(home: Path, private_dir: Path) -> int:
     (the manifest then stays, the record of what is left)."""
     home = Path(home)
     gone = 0
+    skipped: list[str] = []
     for name in _read_manifest(private_dir):
         try:
             p = _inside(home, Path(name))
         except AuthError:
+            skipped.append(name)  # never followed; kept on the record below
             continue
         try:
             if p.is_symlink():
@@ -301,12 +303,19 @@ def remove(home: Path, private_dir: Path) -> int:
                 gone += 1
         except OSError as e:
             raise AuthError(f"{name}: the copy cannot be removed ({e.strerror or e})") from None
+    if skipped:
+        _record(Path(private_dir), skipped)
+        raise AuthError(
+            f"copies under a symlinked directory were not removed: {', '.join(skipped)}"
+        )
     manifest = Path(private_dir) / MANIFEST
     try:
         if manifest.is_file():
             manifest.unlink()
     except OSError as e:
-        raise AuthError(f"{manifest}: cannot be removed ({e.strerror or e})") from None
+        raise AuthError(
+            f"{manifest}: the copies are gone but it cannot be removed ({e.strerror or e})"
+        ) from None
     return gone
 
 
