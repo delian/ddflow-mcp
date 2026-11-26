@@ -116,7 +116,9 @@ def test_findings_all_confirmed_and_fixed_pass_without_the_refutation_flag(repo,
     st = fold(EventLog(repo).read_all(), strict=False)
     assert G.on_refutation(st.items["T1"], "critic") is None
     assert G.refuted_passes(st) == []
-    assert _status_line(repo).endswith("-- findings fixed")
+    # the fix was confirmed but no delta round re-checked it, so complete still holds the
+    # finding and gate status says so (B4e861b3f09)
+    assert "-- findings fixed -- complete holds 1 confirmed finding(s)" in _status_line(repo)
     assert "ON REFUTATION" not in _status_line(repo)
 
 

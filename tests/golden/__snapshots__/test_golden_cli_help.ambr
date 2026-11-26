@@ -1683,17 +1683,18 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
   
   options:
-    -h, --help         show this help message and exit
-    --item ITEM        restrict to one item
-    --kind KIND        comma-separated event kinds or families: 'gate', 'lease.acquired',
-                       'decision,bug'
-    --since SINCE      ISO timestamp lower bound
+    -h, --help            show this help message and exit
+    --item ITEM           restrict to one item
+    --kind KIND           comma-separated event kinds or families: 'gate', 'lease.acquired',
+                          'decision,bug'
+    --since SINCE         ISO timestamp lower bound
     --limit LIMIT
-    --agent LOG_AGENT  only this agent's shard
-    --tail TAIL        the last N events, oldest first
+    --by-agent, --agent LOG_AGENT
+                          only this agent's shard
+    --tail TAIL           the last N events, oldest first
   
   '''
 # ---
@@ -2342,7 +2343,7 @@
 # ---
 # name: test_help[ddflow next]
   '''
-  usage: ddflow next [-h] [--phase PHASE] [--phase-only] [--tag TAG] [--wave WAVE] [--ignore-cap] [--blocked] [--state {interrupted,running,blocked,ready,merged,held,review,blocking_deps}] [--kind {task,phase}] [--lane LANE] [--full] [--cursor CURSOR]
+  usage: ddflow next [-h] [--phase PHASE] [--phase-only] [--tag TAG] [--wave WAVE] [--ignore-cap] [--blocked] [--state {interrupted,running,blocked,ready,merged,held,review,blocking_deps}] [--kind {task,phase}] [--lane LANE] [--related RELATED] [--independent-of INDEPENDENT_OF] [--lanes LANES] [--per-lane PER_LANE] [--full] [--cursor CURSOR]
   
   options:
     -h, --help            show this help message and exit
@@ -2359,6 +2360,14 @@
                           merged, held, review or blocking_deps
     --kind {task,phase}
     --lane LANE           answer this idle lane: its best item and a note for claim
+    --related RELATED     items with a dependency path to/from ITEM or overlapping its globs (what
+                          the same lane does next); read only
+    --independent-of INDEPENDENT_OF
+                          ready items with no dependency path to/from these ids (comma-separated),
+                          no glob overlap with them or a live lease
+    --lanes LANES         partition the ready work into N conflict-free lanes (needs/glob-linked
+                          items share a lane, in dependency order)
+    --per-lane PER_LANE   with --lanes: most items per lane (default [next] per_lane)
     --full                print everything: lift the default output caps ([output] max_rows,
                           max_chars) for this call
     --cursor CURSOR       resume a cut list at this row (the number the previous footer gave)
@@ -3568,7 +3577,7 @@
 # ---
 # name: test_help[ddflow schedule pause]
   '''
-  usage: ddflow schedule pause [-h] [--reason REASON] id
+  usage: ddflow schedule pause [-h] [--reason REASON] [--until UNTIL] id
   
   positional arguments:
     id
@@ -3576,17 +3585,20 @@
   options:
     -h, --help       show this help message and exit
     --reason REASON  why, kept with the change
+    --until UNTIL    an instant (2026-12-01T09:00Z) or a duration (2h, 3d): the job stays enabled,
+                     skips its occurrences until then and resumes by itself
   
   '''
 # ---
 # name: test_help[ddflow schedule preview]
   '''
-  usage: ddflow schedule preview [-h] [--tz TZ] [--count COUNT] {at,in,every,cron,calendar} text
+  usage: ddflow schedule preview [-h] [--tz TZ] [--count COUNT] {at,in,every,cron,calendar,when} text
   
   positional arguments:
-    {at,in,every,cron,calendar}
-                          at | in | every | cron | calendar
-    text                  the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"
+    {at,in,every,cron,calendar,when}
+                          at | in | every | cron | calendar, or when (a condition over facts)
+    text                  the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"; for when, e.g.
+                          "facts.main_red == false and facts.open_bugs >= 3"
   
   options:
     -h, --help            show this help message and exit
@@ -3703,17 +3715,53 @@
   
   '''
 # ---
-# name: test_help[ddflow schedule]
+# name: test_help[ddflow schedule watch check]
   '''
-  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger} ...
+  usage: ddflow schedule watch check [-h] [--dry-run] [id]
   
   positional arguments:
-    {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger}
+    id          the watch (default: every enabled one)
+  
+  options:
+    -h, --help  show this help message and exit
+    --dry-run   say what it would read, write nothing
+  
+  '''
+# ---
+# name: test_help[ddflow schedule watch list]
+  '''
+  usage: ddflow schedule watch list [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule watch]
+  '''
+  usage: ddflow schedule watch [-h] {list,check} ...
+  
+  positional arguments:
+    {list,check}
+      list        every watch: source, last value, failures in a row, next read
+      check       read one watch (or every enabled one) now, whatever its throttle
+  
+  options:
+    -h, --help    show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow schedule]
+  '''
+  usage: ddflow schedule [-h] {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger,watch} ...
+  
+  positional arguments:
+    {list,due,preview,show,search,tick,add,edit,remove,enable,disable,pause,append,run,binding,trigger,watch}
       list                every job, merged from the log, files and [cadence]
       due                 what is due now: jobs (calendar, task and phase counters, needs, missed
                           policy, jitter) and the other periodic passes
       preview             the next fire times of a time spec in its zone and UTC, with the grammar's
-                          warnings; writes nothing
+                          warnings, or (form `when`) a condition as it is understood; writes nothing
       show                one job: definition, source, needs, conflicts, runs
       search              jobs matching every word of the query
       tick                one bounded tick now: claim and run what is due, record skips, evaluate
@@ -3725,12 +3773,15 @@
       remove              remove a job (kept in the log, with the reason)
       enable              switch a job on (a person's act)
       disable             switch a job off
-      pause               disable it with a reason
+      pause               disable it with a reason; with --until, hold it until an instant and
+                          resume by itself
       append              add ONE entry to a list field: triggers, needs, tags, scope_globs
       run                 run ONE job now, due or not (--dry-run: say what would happen)
       binding             bindings (moment -> action), the same verbs as jobs: arrives with SJ-
                           moments
       trigger             event triggers: list, show, evaluate
+      watch               upstream-change watches (.ddflow/watches/): list, check (`ddflow watch`
+                          waits)
   
   options:
     -h, --help            show this help message and exit
@@ -3815,6 +3866,7 @@
     --to TO
     --text TEXT           the message text
     --reason {message,ready,merge_offer,yield}
+                          the wake kind; free text goes in --text
     --item ITEM
   
   '''
@@ -5084,6 +5136,9 @@
     'ddflow schedule trigger evaluate',
     'ddflow schedule trigger list',
     'ddflow schedule trigger show',
+    'ddflow schedule watch',
+    'ddflow schedule watch check',
+    'ddflow schedule watch list',
     'ddflow search',
     'ddflow session',
     'ddflow session adopt-orphans',

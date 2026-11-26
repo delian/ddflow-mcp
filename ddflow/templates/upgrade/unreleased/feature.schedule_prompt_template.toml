@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "prompts.schedule"
+why = "The MCP prompt `schedule` turns plain words into a previewed `ddflow schedule add` with the closed time grammar; an agent's job starts disabled (SJ-schedule-prompt-template)."
+effect = "Nothing to change: one more workflow prompt in prompts/list; `.ddflow/prompts/commands/schedule.md` overrides it."
+impact = "additive"

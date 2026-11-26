@@ -441,9 +441,12 @@ def test_effort_and_max_turns_reach_the_argv_from_the_descriptor_flags(tmp_path,
 # --- the stream rules (a project file until the descriptor carries them) -----------------------
 
 
-def test_no_stream_rules_file_launches_with_no_events_and_says_so(tmp_path, tree):
+def test_an_empty_stream_rules_file_launches_with_no_events_and_says_so(tmp_path, tree):
+    """A project file with no rule replaces the packaged claude rules (AA-claude-stream-rules):
+    the lane launches, reports no events and advertises no usage."""
     repo, _, home = tree
     descriptor(repo)
+    streams(repo, "")
     r = LN.launch(request(tmp_path, tree))
     assert isinstance(r, LN.Launched), r
     assert r.prep.spec.stream_rules == ()

@@ -1,4 +1,4 @@
-"""`ddflow history` as a log viewer: --agent (one shard), --tail, compact line, bounded --json."""
+"""`ddflow history` as a viewer: agent shard filters, --tail, compact lines, bounded JSON."""
 
 from __future__ import annotations
 
@@ -43,6 +43,41 @@ def test_agent_narrows_to_one_shard(repo):
     assert code == 0, err
     evs = json.loads(out)["events"]
     assert evs and {e["agent"] for e in evs} == {"alpha"}
+
+
+def test_by_agent_flag_matches_agent_spelling_without_a_warning(repo):
+    """B29c82c5a8d: both current CLI spellings exercise the same current-path filter."""
+    _two_agents(repo)
+    kept_code, kept_out, _ = run_cli(
+        repo, "--json", "history", "--agent", "alpha", "--limit", "100"
+    )
+    code, out, err = run_cli(repo, "--json", "history", "--by-agent", "alpha", "--limit", "100")
+    assert (kept_code, code) == (0, 0), err
+    assert err == ""
+    assert json.loads(out)["events"] == json.loads(kept_out)["events"]
+
+
+def test_global_identity_and_history_agent_flags_stay_distinct(repo):
+    """Global --agent and history's two current --agent/--by-agent filters do not collide."""
+    _two_agents(repo)
+    code, out, err = run_cli(
+        repo,
+        "--agent",
+        "cli-identity",
+        "--json",
+        "history",
+        "--by-agent",
+        "alpha",
+        "--limit",
+        "100",
+    )
+    assert code == 0, err
+    assert err == ""
+    assert {event["agent"] for event in json.loads(out)["events"]} == {"alpha"}
+
+    local_code, _, local_err = run_cli(repo, "history", "--agent", "alpha", "--tail", "1")
+    assert local_code == 0
+    assert local_err == ""
 
 
 def test_tail_is_last_n_oldest_first(repo):

@@ -1,0 +1,4 @@
+started 1795699315.7863626 argv=['/probe/fake_mcp.py'] agent=probe-lane
+recv {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"codex/auth-change":{}},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"codex-mcp-client","title":"Codex","version":"0.172.0"}}}
+recv {"jsonrpc":"2.0","method":"notifications/initialized"}
+recv {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"progressToken":0}}}

@@ -651,6 +651,12 @@ max_tries = 32
 host_length = 12
 host_label = ""
 
+[next]
+shared_ok_globs = []
+per_lane = 6
+size_weights = {S = 1, M = 2, L = 3}
+unsized_weight = 2
+
 [notify]
 channel = "terminal"
 ask_channel = "harness"
@@ -880,6 +886,7 @@ review_every_days = 7.0
 full_review_every_days = 21.0
 mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
 max_proposals = 50
+max_bugs_per_run = 50
 check_max_bytes = 4000000
 domain_by = "phase"
 domain_tasks = 80
@@ -980,6 +987,7 @@ replay_verify_diffs = true
 progress_after_complete = "on"
 compaction_digest_chars = 2000
 inflight_note = true
+stop_at_end = "auto"
 interrupted_close_max = 20
 previous_session_chars = 600
 agent_rotate_tokens = 250000
@@ -1190,6 +1198,7 @@ max_bytes = 200000
 max_value_chars = 512
 max_per_tick = 10
 min_interval_s = 3600
+silent_after_reads = 3
 
 [waves]
 auto_stamp = true
