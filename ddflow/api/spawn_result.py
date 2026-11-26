@@ -14,7 +14,6 @@ of the existing `spawn` command (`ddflow_spawn`, `ddflow_admin action=spawn`).
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -29,8 +28,8 @@ from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
 
-#: Rows of the lane's events file the result reads: all it holds. The file itself is bounded by
-#: spawn.event_log_bytes (the knob) and a read by registry.MAX_EVENTS_READ bytes.
+#: Rows of the lane's events file the result reads: all a read holds. The file is bounded by
+#: spawn.event_log_bytes (the knob) and one read by registry.MAX_EVENTS_READ bytes (its tail).
 EVENT_ROWS = sys.maxsize
 
 
@@ -59,25 +58,15 @@ def _dropped(detail: str) -> int:
 
 
 def _readable(path: Path) -> bool:
-    """The events file can be read WHOLE: no file (nothing streamed yet) is fine; an unreadable
-    one, one over the registry's read limit or one with a malformed row is not."""
+    """The events file can be opened (no file: nothing streamed yet, which is fine). Its rows are
+    parsed once, by `registry.read_events`, which reads the newest `MAX_EVENTS_READ` bytes and
+    skips a row it cannot parse."""
     try:
-        if not path.exists():
-            return True
-        if path.stat().st_size > REG.MAX_EVENTS_READ:
-            return False
-        lines = path.read_text("utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+        if path.exists():
+            with path.open("rb"):
+                pass
+    except OSError:
         return False
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except ValueError:
-            return False
-        if not isinstance(row, dict) or not isinstance(row.get("fields", {}), dict):
-            return False
     return True
 
 
@@ -120,8 +109,11 @@ def wait(repo: Path, lane: str, timeout_s: float | None = None, agent: str = "")
     cap = cfg.spawn.wait_timeout_s
     try:
         limit = cap if timeout_s is None else max(0.0, min(float(timeout_s), cap))
-    except (OverflowError, ValueError, TypeError):  # 10**400 from JSON, or not a number: the cap
-        limit = cap
+    except OverflowError:  # 10**400 from JSON: past the cap one way, below zero the other
+        limit = cap if timeout_s > 0 else 0.0  # type: ignore[operator]
+    except (ValueError, TypeError):
+        why = f"--timeout must be a number of seconds, not {timeout_s!r}"
+        return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait {lane}")
     poll = max(1, cfg.spawn.wait_poll_s)
     deadline = CLOCK.monotonic() + limit
     while True:

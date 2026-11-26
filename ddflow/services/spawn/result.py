@@ -126,6 +126,8 @@ def build(
     end = dict(ended or {})
     text, why, stale = _message(events, dropped, events_readable)
     kept, cut = _bounded(text, result_chars)
+    if text and not kept:  # the knob omitted it: say so in the machine-readable why too
+        why = f"omitted by spawn.result_chars ({cut} characters)"
     name = str(lane.get("id") or lane.get("lane") or "")
     fenced = (
         PV.fence(
@@ -149,7 +151,9 @@ def build(
         "final_message": fenced,
         "final_message_chars": len(text),
         "final_message_cut": cut,
-        "final_message_why": stale or ("" if text else why),
+        "final_message_why": "; ".join(
+            x for x in (stale, why if (not text or not kept) else "") if x
+        ),
         "final_message_stale": bool(stale),
         "scan": dict(SCAN_UNAVAILABLE) if text else None,
         "usage": {
@@ -186,10 +190,6 @@ def text(res: Mapping[str, Any]) -> str:
         cut += f" [{res['final_message_why']}]" if res["final_message_stale"] else ""
         lines += [f"final message{cut}:", res["final_message"]]
         lines.append(f"  scan: {res['scan']['status']}: {res['scan']['why']}")
-    elif res["final_message_cut"]:
-        lines.append(
-            f"final message: omitted by spawn.result_chars ({res['final_message_cut']} characters)"
-        )
     else:
         lines.append(f"final message: none ({res['final_message_why']})")
     return "\n".join(lines)

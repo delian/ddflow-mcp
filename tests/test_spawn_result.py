@@ -176,7 +176,11 @@ def test_a_dropped_settled_event_is_unavailable_not_no_result():
 
 
 def test_the_text_says_when_the_knob_omitted_the_message():
-    assert "omitted by spawn.result_chars (" in RS.text(_build(chars=0))
+    res = _build(chars=0)
+    assert "omitted by spawn.result_chars (" in RS.text(res)
+    assert res["final_message_why"].startswith("omitted by spawn.result_chars")
+    stale = RS.build(_lane(), _events(), _ended(), RS.Git(), {}, result_chars=0, dropped=3)
+    assert "possibly stale" in stale["final_message_why"] and "possibly stale" in RS.text(stale)
 
 
 def test_the_api_reads_the_dropped_count_from_the_end_detail(repo):
@@ -198,16 +202,6 @@ def test_a_retained_settled_text_is_marked_possibly_stale_when_events_were_dropp
     assert "possibly stale" in RS.text(res)
 
 
-def test_api_a_malformed_events_row_makes_the_message_unavailable(repo):
-    from ddflow.api import spawn as api
-
-    _register(repo, text=None)
-    with REG.events_path(repo, LANE).open("a") as fh:
-        fh.write('{"seq": 3, "event": "settled", "fields": {"text": "torn\n')
-    res = api.spawn(repo, verb="status", lane=LANE, result=True).data["lane"]["result"]
-    assert res["final_message_why"].startswith("unavailable")
-
-
 def test_a_settled_row_with_non_mapping_fields_never_crashes(repo):
     from ddflow.api import spawn as api
 
@@ -215,8 +209,8 @@ def test_a_settled_row_with_non_mapping_fields_never_crashes(repo):
     _register(repo, text=None)
     REG.append_event(repo, LANE, {"seq": 3, "event": "settled", "fields": ["x"]}, max_bytes=10**6)
     out = api.spawn(repo, verb="status", lane=LANE, result=True)
-    assert out.exit == 0 and out.data["lane"]["result"]["final_message_why"].startswith(
-        "unavailable"
+    assert (
+        out.exit == 0 and "without a text field" in out.data["lane"]["result"]["final_message_why"]
     )
 
 
@@ -287,3 +281,16 @@ def test_an_oversized_json_timeout_is_capped_not_a_crash(repo, monkeypatch):
         )
     )
     assert got["lane"]["timeout_s"] == 600 and got["lane"]["timed_out"] is True
+
+
+def test_a_negative_oversized_timeout_returns_at_once_and_a_non_number_is_refused(
+    repo, monkeypatch
+):
+    from ddflow.api import spawn_result as SRES
+
+    _register(repo, state="running", alive=True, text=None)
+    clock = _FakeClock()
+    monkeypatch.setattr(SRES, "CLOCK", clock)
+    out = SRES.wait(repo, LANE, -(10**400))
+    assert out.data["lane"]["timeout_s"] == 0.0 and clock.slept == []
+    assert SRES.wait(repo, LANE, "abc").exit == 3
