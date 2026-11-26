@@ -245,3 +245,4 @@
 {"agent":"sh-1","data":{"at":1795726884.12298,"holder":"sh-1"},"id":"e98fe9c3296eefb6b47325210","kind":"lease.renewed","lamport":238003,"schema":1,"subject":"fix-B209cc4d98a","ts":"2026-11-26T21:01:24.519729Z"}
 {"agent":"sh-1","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e616a3e558e8ab2421e41eb1a","kind":"cadence.ran","lamport":238004,"schema":1,"subject":"recall_recheck:fix-B209cc4d98a","ts":"2026-11-26T21:01:31.040902Z"}
 {"agent":"sh-1","data":{"at":1795726936.2810376,"holder":"sh-1"},"id":"e8be572ed5788cb6e9f4e6b56","kind":"lease.renewed","lamport":238013,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T21:02:16.484774Z"}
+{"agent":"sh-1","data":{"at":1795727087.106017,"holder":"sh-1"},"id":"e948e7f8a76d8a2d3bc3c88dc","kind":"lease.renewed","lamport":238035,"schema":1,"subject":"fix-B209cc4d98a","ts":"2026-11-26T21:04:50.020767Z"}
