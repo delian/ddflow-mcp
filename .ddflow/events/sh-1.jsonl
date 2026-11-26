@@ -20,3 +20,5 @@
 {"agent":"sh-1","data":{"tags":["change","governance","wave:1"]},"id":"eae6b89ecc8bd20d20f807bcb","kind":"task.updated","lamport":233816,"schema":1,"subject":"CHG-report","ts":"2026-11-26T11:30:01.231210Z"}
 {"agent":"sh-1","data":{"tags":["change","governance","wave:2"]},"id":"e1def0997c279fc9df8a313df","kind":"task.updated","lamport":233817,"schema":1,"subject":"CHG-revert-helper","ts":"2026-11-26T11:30:01.380531Z"}
 {"agent":"sh-1","data":{"tags":["change","governance","wave:0"]},"id":"e444c4908eaef9e1a506379c4","kind":"task.updated","lamport":233818,"schema":1,"subject":"CHG-wf-diff","ts":"2026-11-26T11:30:01.530406Z"}
+{"agent":"sh-1","data":{"gate":"rubber_duck"},"id":"e010444df5cc5d58be281be05","kind":"gate.started","lamport":233824,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T11:30:45.052187Z"}
+{"agent":"sh-1","data":{"at":1795692680.1858573,"holder":"sh-1"},"id":"e060bed93569b908818113211","kind":"lease.renewed","lamport":233832,"schema":1,"subject":"SH-bot-approval-guard","ts":"2026-11-26T11:31:20.551540Z"}
