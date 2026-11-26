@@ -251,3 +251,42 @@ def test_up_and_down_together_hide_nothing_below_a_node_on_a_cycle():
     _item(st, "Y", needs=["X"])
     ids = [r.id for r in DT.build(st, {}, DT.Opts(item="R", up=True, down=True)).rows]
     assert "Y" in ids
+
+
+def test_a_cap_held_item_is_held_not_blocked_on_every_item_in_flight():
+    """Btree-cap-waits-for: the scheduler lists every item in flight as the `waiting_on` of an
+    item the parallelism cap holds back (so a waiter registers against any release); the tree
+    must not print that as a dependency, nor count it as blocked in the phase headline."""
+    from ddflow.core.schedule._readiness import Blocked, Plan
+
+    st = State()
+    _item(st, "P", "phase")
+    run = _item(st, "RUN", parent="P", state=RUNNING)
+    _item(st, "NEED", parent="P")
+    _item(st, "HELD", parent="P", title="a task")  # no open need: only the cap (1, taken by RUN) holds it
+    _item(st, "DEP", parent="P", needs=["NEED"])
+    cap = "parallelism cap reached (max_parallel_tasks=1); 1 in flight"
+    plan = Plan(
+        running=[run],
+        blocked=[
+            Blocked("NEED", "state", cap, ["RUN"]),
+            Blocked("HELD", "state", cap, ["RUN"]),
+            Blocked("DEP", "deps", "NEED is open", ["NEED"]),
+        ],
+        capped=["NEED", "HELD"],
+        cap_note="the parallelism cap (max_parallel_tasks=1)",
+    )
+    status = DT.statuses(plan)
+    tree = DT.build(st, status, DT.Opts(phase="P"))
+    lines = {ln.split()[0]: ln for ln in TR.text(tree).splitlines()}
+    assert "waits for RUN" not in lines["HELD"] and "[blocked]" not in lines["HELD"]
+    assert "[held]" in lines["HELD"] and "cap" in lines["HELD"]
+    assert "[blocked]" in lines["DEP"] and "waits for NEED" in lines["DEP"]
+    rows = {r["id"]: r for r in TR.as_json(tree)["rows"]}
+    assert rows["HELD"]["status"] == "held" and rows["HELD"]["waiting_on"] == []
+    assert rows["DEP"]["waiting_on"] == ["NEED"]
+    graph = TR.mermaid(tree)
+    assert "HELD --> RUN" not in graph and "DEP --> NEED" in graph
+    head = TR.text(DT.build(st, status, DT.Opts())).splitlines()[0]
+    assert "blocked 1" in head and "held 2" in head
+    assert DT.build(st, status, DT.Opts(phase="P", states=("held",))).rows[0].id == "NEED"

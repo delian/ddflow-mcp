@@ -17,10 +17,14 @@ ddflow deps --item X --json          # the same, as JSON; --mermaid for a graph
 ```
 
 Each row is `ID  [status] title`, indented by depth. Status is `ready`, `blocked` (with `waits for`
-the open needs), `running` (held by whom), `review`, `done` or `phase`; a bug reads `[bug high]`.
+the open needs), `held` (ready but for the parallelism cap or the reserved slots: it waits for no
+dependency, any release frees it, and a named `ddflow claim` of it is not capped), `running` (held
+by whom), `review`, `done` or `phase`; a bug reads `[bug high]`. The phase headline counts `held`
+apart from `blocked`, and a held row's JSON `waiting_on` is empty (the scheduler's own list of every
+item in flight is for `ddflow wait`, not a dependency).
 A sub-tree shared by two parents is printed once and marked `(see above)`, a cycle is marked
 `(cycle)` once and not followed, a need that is not in the queue is `(missing)`, and the row at the
-depth cut says how many more lie below it. Filters: `--state open|ready|blocked|running|review|done`
+depth cut says how many more lie below it. Filters: `--state open|ready|blocked|held|running|review|done`
 (a comma list), `--tag T`, `--wave N`, `--no-bugs`.
 
 ## Bounds and speed

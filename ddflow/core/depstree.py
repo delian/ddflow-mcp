@@ -29,8 +29,9 @@ OPEN_TOTAL = "(open)"  #: the phase counts' not-done total; never a status label
 
 @dataclass(frozen=True)
 class Status:
-    """What the scheduler's projection says of one item: ``kind`` is ready | blocked | running |
-    review; ``waiting_on`` the ids it waits for; ``detail`` a short reason (who holds it)."""
+    """What the scheduler's projection says of one item: ``kind`` is ready | blocked | held |
+    running | review; ``waiting_on`` the ids it waits for; ``detail`` a short reason (who holds
+    it, or which cap)."""
 
     kind: str
     waiting_on: tuple[str, ...] = ()
@@ -58,7 +59,7 @@ class Row:
     kind: str  #: phase | task | doc | research | job | bug | missing
     title: str
     state: str  #: the record's own state (open, running, done ...)
-    status: str  #: ready | blocked | running | review | done | phase | open | a bug's severity
+    status: str  #: ready | blocked | held | running | review | done | phase | open | a bug's severity
     depth: int
     waiting_on: tuple[str, ...] = ()
     mark: str = ""  #: see above | cycle | missing | "+N" hidden below the depth cut
@@ -87,7 +88,17 @@ def statuses(plan) -> dict[str, Status]:
         out[it.id] = Status("running", (), f"held by {holder}" if holder else "")
     for it in plan.review:
         out[it.id] = Status("review")
+    capped = set(getattr(plan, "capped", ()))
     for b in plan.blocked:
+        if b.item in capped:
+            # Held back by a parallelism cap (or the reserved slots) only: the scheduler names
+            # EVERY item in flight as its `waiting_on` so that a waiter registers against any
+            # release (B40386f7a40). Those are not its dependencies: a dependency view printing
+            # them as "waits for" draws a wrong tree (Btree-cap-waits-for). Its needs are met
+            # (it passed every other filter), so it waits for nothing in the tree.
+            cap = getattr(plan, "cap_note", "") or "the parallelism cap"
+            out[b.item] = Status("held", (), f"held by {cap}; a named claim is not capped")
+            continue
         out[b.item] = Status("blocked", tuple(b.waiting_on), b.detail or b.reason)
     return out
 
@@ -161,7 +172,7 @@ class _Emit:
             r = Row(
                 iid, it.kind, it.title, it.state, label, depth,
                 st.waiting_on if st else (), mark,
-                note or (st.detail if st and label == "running" else ""), parent,
+                note or (st.detail if st and label in ("running", "held") else ""), parent,
             )  # fmt: skip
         self.rows.append(r)
         return r
@@ -220,7 +231,7 @@ def _phases_view(ix: _Index, status: Mapping[str, Status], opts: Opts) -> list[R
         c = counts.get(iid, {})
         bits = [
             f"{'open' if k == OPEN_TOTAL else k} {c[k]}"
-            for k in (OPEN_TOTAL, "ready", "blocked", "running", "review", "done")
+            for k in (OPEN_TOTAL, "ready", "blocked", "held", "running", "review", "done")
             if c.get(k)
         ]
         needs = [
