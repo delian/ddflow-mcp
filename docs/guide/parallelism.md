@@ -355,12 +355,12 @@ sync the forge).
 $ ddflow next --lanes 2 --phase P
 Lanes (up to 6 item(s) each, conflict-free):
   L1 (load 6): ddflow claim A
-    1. A  (ready) a
-    1. A3  (ready) a3  [globs:src/a/**<>src/a/x.py]
-    1. A2  (after) a2  [needs:A]
+    1. [g1] A  (ready) a
+    2. [g1] A3  (ready) a3  [globs:src/a/**<>src/a/x.py]
+    3. [g1] A2  (after) a2  [needs:A]
   L2 (load 4): ddflow claim B
-    1. B  (ready) b
-    2. C  (ready) c
+    1. [g1] B  (ready) b
+    2. [g2] C  (ready) c
 $ ddflow next --related A          # the same lane, in sequence
 $ ddflow next --independent-of A,B # a new parallel lane
 ```
@@ -370,7 +370,8 @@ $ ddflow next --independent-of A,B # a new parallel lane
   without it they are counted under `held_by_cap`, not called blocked. `--lanes` also places the
   open items that wait only on that pool (marked `after`), behind what they need.
 - **Grouping.** Items with a needs edge or a direct glob overlap form one group, which goes to
-  ONE lane in dependency order (`why` names the edge). Groups go, best-ranked first, to the
+  ONE lane in dependency order (`why` names the edge; `[gN]` marks the group, rows are numbered
+  in claim order). Groups go, best-ranked first, to the
   least-loaded lane that can hold the whole group (none can: the lane with the most room). A
   `size:<label>` tag weighs what `[next] size_weights` says (default S/M/L = 1/2/3; no known
   tag: `[next] unsized_weight`, 2). A group longer than any lane's room is cut and its tail
