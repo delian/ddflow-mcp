@@ -184,6 +184,7 @@ def test_a_path_another_agent_restaged_after_the_merge_is_left_for_a_person(tmp_
 
     assert not r.ok and "code.py" in r.err
     assert (repo / "code.py").read_text() == "another agent\n"
+    assert _run(repo, "show", ":code.py") == "another agent", "their staged copy was dropped"
 
 
 def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
@@ -194,3 +195,63 @@ def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
     _run(repo, "commit", "-qm", "main renames code.py")
 
     assert "renamed.py" in (RB._own_paths(repo, "item") or [])
+
+
+def _merge_staged_then_put_back(repo: Path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    G.run(repo, "merge", "--no-ff", "--no-commit", "item")
+    return RB._put_back(repo, "item")
+
+
+def test_a_path_both_sides_edited_is_put_back(tmp_path):
+    """git auto-combines hunks from both sides: that combined blob is the merge's output."""
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _run(repo, "init", "-q", "-b", "main")
+    _run(repo, "config", "user.email", "t@example.com")
+    _run(repo, "config", "user.name", "T")
+    lines = [f"line {n}\n" for n in range(20)]
+    (repo / "doc.md").write_text("".join(lines))
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "init")
+    _run(repo, "checkout", "-q", "-b", "item")
+    (repo / "doc.md").write_text("".join([*lines[:18], "item edit\n", *lines[19:]]))
+    _run(repo, "commit", "-qam", "item")
+    _run(repo, "checkout", "-q", "main")
+    (repo / "doc.md").write_text("".join(["main edit\n", *lines[1:]]))
+    _run(repo, "commit", "-qam", "main")
+    before = (repo / "doc.md").read_text()
+
+    paths, problems = _merge_staged_then_put_back(repo)
+
+    assert problems == [] and paths == ["doc.md"]
+    assert (repo / "doc.md").read_text() == before
+    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_rename_target_holding_the_branchs_edit_is_put_back(tmp_path):
+    repo = _repo(tmp_path)
+    _run(repo, "mv", "code.py", "renamed.py")
+    _run(repo, "commit", "-qm", "main renames code.py")
+
+    paths, problems = _merge_staged_then_put_back(repo)
+
+    assert problems == [] and "renamed.py" in paths
+    assert (repo / "renamed.py").read_text() == "base\n"
+    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_conflict_someone_resolved_meanwhile_is_left_for_a_person(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").write_text("resolved by another agent\n")
+
+    _paths, problems = RB._put_back(repo, "item")
+
+    assert any("code.py" in p for p in problems)
+    assert (repo / "code.py").read_text() == "resolved by another agent\n"
