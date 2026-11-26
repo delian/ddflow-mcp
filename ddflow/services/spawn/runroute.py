@@ -20,7 +20,7 @@ DIR = "{dir}"
 RENDERED = frozenset({BINARY, BRIEF, PROMPT_FILE, DIR})
 #: Any brace token at all: one the plan does not know (`{prompt-file}`, `{promptFile}`) fails
 #: closed, as an unrenderable placeholder, never as a literal word handed to the harness.
-_BRACE = re.compile(r"\{[^{}\s]*\}")
+_BRACE = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # a name; inline JSON (quotes, colons) stays literal
 
 
 @dataclass(frozen=True)
