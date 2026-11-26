@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1023 knobs across 99 sections, every one documented in place and listed, with its default
+1027 knobs across 100 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=492148e36e69 -->
-<details><summary>All 1023 knobs across 99 sections</summary>
+<!-- ddflow:begin README/knobs sha=0ba298ab3ce5 -->
+<details><summary>All 1027 knobs across 100 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -706,6 +706,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `naming.max_tries` | `32` |  |
 | `naming.host_length` | `12` |  |
 | `naming.host_label` | `""` |  |
+| `next.shared_ok_globs` | `[]` |  |
+| `next.per_lane` | `6` |  |
+| `next.size_weights` | `{S = 1, M = 2, L = 3}` |  |
+| `next.unsized_weight` | `2` |  |
 | `notify.channel` | `"terminal"` | `terminal` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.ask_channel` | `"harness"` | `harness` \| `email` \| `n8n` \| `openclaw` \| `slack` \| `teams` \| `webhook` |
 | `notify.endpoints` | `{}` |  |
