@@ -240,21 +240,38 @@ def pause(
     if instant is None:
         return O.failed(kind, why, id=jid)
     author = author_of(agent, via_mcp=via_mcp)
-    held = clock.epoch(cur.paused_until, default=0.0) if cur.paused_until else 0.0
-    by = author
-    if cur.paused_by == "person" and held > at:
-        if author == "agent" and instant < held:
-            return O.refused(
-                kind,
-                f"{jid} is paused by a person until {cur.paused_until}: an agent may extend it, not end or shorten it",
-                id=jid,
-            )
-        by = "person"  # extending a person's pause keeps it theirs
     stamp = clock.iso_at(instant, timespec="seconds")
-    data: dict[str, Any] = {"paused_until": stamp, "paused_by": by}
-    if reason.strip():
-        data["reason"] = reason.strip()
-    log.append("schedule.updated", jid, data)
+    verdict: dict[str, str] = {}
+
+    def decide() -> bool:
+        """Re-made under the append lock from the log as it is NOW, so two agents racing cannot end or
+        shorten a person's pause that the other just extended."""
+        now_st = ST.read_state(log)
+        job = now_st.schedules.get(jid) if now_st is not None else None
+        if job is None or job.removed:
+            verdict["refused"] = f"{jid} is no longer defined in the log"
+            return False
+        verdict.update(refused="", by=author)
+        held = clock.epoch(job.paused_until, default=0.0) if job.paused_until else 0.0
+        if job.paused_by == "person" and held > at:
+            if author == "agent" and instant < held:
+                verdict["refused"] = (
+                    f"{jid} is paused by a person until {job.paused_until}: an agent may extend it, "
+                    "not end or shorten it"
+                )
+                return False
+            verdict["by"] = "person"  # extending a person's pause keeps it theirs
+        return True
+
+    with log.decide_then_append(decide) as ok:
+        if ok:
+            data: dict[str, Any] = {"paused_until": stamp, "paused_by": verdict["by"]}
+            if reason.strip():
+                data["reason"] = reason.strip()
+            log.append("schedule.updated", jid, data)
+    if not ok:
+        return O.refused(kind, verdict.get("refused") or "not paused", id=jid)
+    by = verdict["by"]
     resumed = Schedule(**{**cur.__dict__, "paused_until": ""})
     return O.ok(
         kind,

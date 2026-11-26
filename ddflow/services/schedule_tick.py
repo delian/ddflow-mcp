@@ -222,9 +222,16 @@ def digest_of(job: Schedule) -> str:
 
 def paused_until(job: Schedule, now: float) -> str:
     """The instant a `schedule pause --until` holds ``job`` until, while it is still ahead; else ""."""
+    return pause_covers(job, now)
+
+
+def pause_covers(job: Schedule, at: float) -> str:
+    """The pause instant when an occurrence at ``at`` falls before it, else "". The instant is kept after
+    the pause ends (only `paused_by` is cleared), so an occurrence scheduled INSIDE the pause and judged by
+    the first tick after it is still recorded skipped, never run late."""
     if not job.paused_until:
         return ""
-    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > now else ""
+    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > at else ""
 
 
 def has_fireable(defs: SV.Definitions) -> bool:
@@ -276,17 +283,37 @@ def _trigger_fires_in_hour(st: State, now: float) -> int:
 # -- the writes -----------------------------------------------------------------------------------
 
 
-def _claim(env: TickEnv, job: str, key: str, scheduled: str, now: float, digest: str = "") -> bool:
-    """Claim ``key`` for this session, or say another already did. The decision is re-made under
-    the append lock whenever the log moved, so two callers cannot both win."""
+def _claim(
+    env: TickEnv,
+    job: str,
+    key: str,
+    scheduled: str,
+    now: float,
+    digest: str = "",
+    cover: float | None = None,
+) -> str:
+    """Claim ``key`` for this session: "" when claimed, else why not (another session claimed it, or a
+    pause recorded since the tick read the state covers the occurrence at ``cover``). The decision is
+    re-made under the append lock whenever the log moved, so two callers cannot both win and a pause
+    that landed first is never claimed past."""
+    why = {"text": ""}
 
     def free() -> bool:
         st = read_state(env.log)
-        return st is not None and key not in SF.claimed_keys(st.schedule_fires.get(job, ()))
+        if st is None:
+            why["text"] = "the log holds what this ddflow cannot read"
+            return False
+        if key in SF.claimed_keys(st.schedule_fires.get(job, ())):
+            why["text"] = "another session claimed this occurrence"
+            return False
+        cur = st.schedules.get(job)
+        held = pause_covers(cur, cover) if cur is not None and cover is not None else ""
+        why["text"] = f"paused until {held} (recorded before the claim)" if held else ""
+        return not held
 
     with env.log.decide_then_append(free) as is_free:
         if not is_free:
-            return False
+            return why["text"] or "not claimed"
         env.log.append(
             "schedule.fire.claimed",
             job,
@@ -301,7 +328,7 @@ def _claim(env: TickEnv, job: str, key: str, scheduled: str, now: float, digest:
                 "digest": digest,
             },
         )
-    return True
+    return ""
 
 
 def _finish(
@@ -383,16 +410,14 @@ def _resume(p: _Pass) -> None:
     """A `pause --until` whose instant has passed ends with ONE `schedule.updated` (decided under the
     append lock from the log as it is now, so two sessions write one resume). A dry run writes nothing."""
     for jid, job in sorted(p.st.schedules.items()):
-        if job.removed or not job.paused_until or paused_until(job, p.now):
-            continue
-        if p.env.dry_run:
+        if job.removed or not job.paused_by or paused_until(job, p.now) or p.env.dry_run:
             continue
         stamp = job.paused_until
 
         def still(jid: str = jid, stamp: str = stamp) -> bool:
             st = read_state(p.env.log)
             cur = st.schedules.get(jid) if st is not None else None
-            return cur is not None and cur.paused_until == stamp
+            return cur is not None and cur.paused_until == stamp and bool(cur.paused_by)
 
         with p.env.log.decide_then_append(still) as due:
             if due:
@@ -400,13 +425,12 @@ def _resume(p: _Pass) -> None:
                     "schedule.updated",
                     jid,
                     {
-                        "paused_until": "",
-                        "paused_by": "",
+                        "paused_by": "",  # the instant stays: it still covers the occurrences inside it
                         "resumed": stamp,
                         "reason": f"the pause until {stamp} ended",
                     },
                 )
-        job.paused_until, job.paused_by = "", ""
+        job.paused_by = ""
 
 
 def _overlap(p: _Pass, d: SV.Defined) -> list[str]:
@@ -438,8 +462,16 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
         p.claimed += 1
         return
     scheduled = clock.iso_at(v.scheduled) if v.scheduled is not None else ""
-    if not _claim(env, d.job.id, key, scheduled, p.now, digest_of(d.job)):
-        p.rep.rows.append(Row(d.job.id, key, BLOCKED, "another session claimed this occurrence"))
+    manual = (
+        "@manual-" in key
+    )  # `schedule run` is a person's or agent's explicit act: no pause applies
+    cover = None if manual else (v.scheduled if v.scheduled is not None else p.now)
+    refused = _claim(env, d.job.id, key, scheduled, p.now, digest_of(d.job), cover)
+    if refused.startswith("paused until"):
+        _record_skip(p, v, refused)
+        return
+    if refused:
+        p.rep.rows.append(Row(d.job.id, key, BLOCKED, refused))
         return
     p.claimed += 1
     p.running.add(d.job.id)
@@ -545,7 +577,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
             Row(v.job, v.run_key, NO_RUNNER, f"no runner for the {kind!r} action yet")
         )
         return True
-    if held := paused_until(d.job, p.now):
+    if held := pause_covers(d.job, v.scheduled if v.scheduled is not None else p.now):
         _record_skip(p, v, f"paused until {held}")
         return True
     streak, why = SF.paused(

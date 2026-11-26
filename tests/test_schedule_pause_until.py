@@ -134,8 +134,48 @@ def test_a_paused_job_does_not_fire_before_the_instant_and_fires_after_it(proj, 
     later = t0 + 2 * HOUR + 15 * 60
     tick(proj, later)  # the pause ended: one resume, and the occurrence due now runs
     assert len(resumes(proj)) == 1
-    assert state(proj).schedules["audit"].paused_until == ""
+    job = state(proj).schedules["audit"]
+    assert job.paused_by == "" and not ST.paused_until(job, later)
     assert len(runs) == 1
+
+
+def _ten_minutely(proj: Path) -> None:
+    out = A.schedule_define(
+        proj,
+        "audit",
+        {"triggers": [{"kind": "time", "cron": "*/10 * * * *"}], "tz": "UTC", "action": NOTE},
+    )
+    assert out.exit == 0, out.reason
+
+
+def test_an_occurrence_inside_the_pause_judged_after_it_is_skipped_not_run_late(proj, runs):
+    _ten_minutely(proj)
+    t0 = time.time() + 5
+    assert SA.pause(proj, "audit", until="30m", now=t0).exit == 0
+    until = clock.epoch(state(proj).schedules["audit"].paused_until)
+    # no tick during the pause; the first one comes a minute after it, inside the grace of the
+    # occurrence scheduled before the instant
+    rep = tick(proj, until + 60)
+    assert not runs, [r.data() for r in rep.rows]
+    assert any(r.state == SF.SKIPPED and "paused until" in r.reason for r in rep.rows)
+
+
+def test_a_pause_recorded_after_the_tick_read_the_state_wins_over_its_claim(
+    proj, runs, monkeypatch
+):
+    _ten_minutely(proj)
+    t0 = time.time() + 5
+    real = ST._claim
+
+    def pause_first(*a, **k):
+        assert SA.pause(proj, "audit", until="2h", now=t0).exit == 0
+        return real(*a, **k)
+
+    monkeypatch.setattr(ST, "_claim", pause_first)
+    rep = tick(proj, t0 + 15 * 60)
+    assert not runs
+    assert [r.state for r in rep.rows] == [SF.SKIPPED]
+    assert "recorded before the claim" in rep.rows[0].reason
 
 
 def test_resume_is_one_event_not_a_loop(proj, runs):
@@ -177,6 +217,8 @@ def test_an_agent_may_pause_but_not_end_or_shorten_a_persons_pause(proj):
     assert longer.exit == 0
     job = state(proj).schedules["audit"]
     assert job.paused_by == "person"  # extending a person's pause keeps it theirs
+    between = SA.pause(proj, "audit", until="36h", agent="bot2", via_mcp=True, now=now)
+    assert between.exit == 3  # shorter than the person's (extended) pause as the log holds it NOW
     refused = SA.set_enabled(proj, "audit", True, agent="bot", via_mcp=True)
     assert refused.exit == 3
 
