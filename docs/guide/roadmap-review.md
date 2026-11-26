@@ -69,7 +69,7 @@ base no longer has, a command that does not run pytest, a missing unit_tests gat
 verdict is reported in the run's notes, never read as a pass. A fix task is not proposed while another
 of its open bugs (any bug naming it, tagged or not) still fails or was not rechecked. A bug whose
 proposal is open, accepted or rejected is not rechecked again; each run names a decided one with
-the command that expires it, which re-arms the recheck; at most `[roadmap].max_proposals` bugs are rechecked per run and the rest are named in
+the command that expires it, which re-arms the recheck; at most `[roadmap].max_proposals` fix tasks (all of their bugs) are rechecked per run and the rest are named in
 the notes.
 
 ## Proposals and the approval route

@@ -146,19 +146,32 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     rows, parked = _open(st, everyone)
     notes += parked
     cap = max(0, int(cfg.roadmap.max_proposals))
-    if len(rows) > cap:
-        rest = [r["id"] for r in rows[cap:]]
+    rows, rest = _capped(rows, cap)
+    if rest:
         shown = ", ".join(rest[:SHOWN]) + (f" (+{len(rest) - SHOWN})" if len(rest) > SHOWN else "")
         notes.append(
             f"obsolete_baseline_red: {len(rest)} more baseline-red bug(s) not rechecked "
-            f"this pass ([roadmap].max_proposals = {cap}): {shown}"
+            f"this pass ([roadmap].max_proposals = {cap} fix tasks): {shown}"
         )
-        rows = rows[:cap]
     if not rows:
         return OBS.Report(notes=notes)
     report = _judged(repo, cfg, rows, make_runner or runner, siblings=open_bugs_by_task(st))
     report.notes[:0] = notes
     return report
+
+
+def _capped(rows: list[dict[str, Any]], cap: int) -> tuple[list[dict[str, Any]], list[str]]:
+    """``(rows of the first ``cap`` fix tasks, the ids left for a later pass)``. The bound counts
+    fix tasks -- one proposal each -- so bugs sharing a task are never split across passes (a
+    split group could never be proposed: its other bug is always "not rechecked")."""
+    order: list[str] = []
+    for r in rows:
+        if r["target"] not in order:
+            order.append(r["target"])
+    keep = set(order[:cap])
+    return [r for r in rows if r["target"] in keep], [
+        r["id"] for r in rows if r["target"] not in keep
+    ]
 
 
 def open_bugs_by_task(st) -> list[dict[str, str]]:

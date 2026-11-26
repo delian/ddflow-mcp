@@ -752,3 +752,23 @@ def test_a_parameter_skipped_or_deselected_beside_a_passing_one_is_no_verdict(re
 
         with RO.runner(repo, Config.load(repo), {"B": [GREEN_ID]}, run=fake_run) as rc:
             assert rc("B", GREEN_ID).status == "unavailable"
+
+
+def test_the_cap_never_splits_bugs_that_share_a_fix_task():
+    """The bound counts fix tasks (proposals), so a shared task's bugs are rechecked together."""
+    from ddflow.api import roadmap_obsolete as RO
+
+    rows = [
+        {
+            "id": b,
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [GREEN_ID],
+            "target": t,
+        }
+        for b, t in (("B-a1", "fix-a"), ("B-a2", "fix-a"), ("B-b1", "fix-b"))
+    ]
+    kept, rest = RO._capped(rows, 1)
+
+    assert [r["id"] for r in kept] == ["B-a1", "B-a2"]
+    assert rest == ["B-b1"]
