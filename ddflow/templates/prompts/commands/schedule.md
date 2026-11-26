@@ -13,11 +13,12 @@ is refused, and a guess that slips through does the wrong thing at 3 a.m.
 | once, at a moment ("on 4 January at 9") | `at` | `2027-01-04T09:00 Europe/Sofia` (an instant; a zone is required unless it ends in Z) |
 | once, after a while ("in 5 minutes") | `in` | `5m`, `2h30m`, `1d` |
 | every N units ("every 3rd week", "every 2 hours") | `every` | `3w from 2026-03-02 09:00`, `2h` |
-| on a calendar ("every weekday at 18:30", "every 1st of January") | `calendar` | `weekly mon,thu 18:30`, `monthly 3rd fri 09:00`, `monthly 1 09:00`, `yearly 01-01 09:00` |
+| on a calendar ("every weekday at 18:30", "every 1st of January at 9") | `calendar` | `weekly mon,tue,wed,thu,fri 18:30` (weekdays are listed, no ranges), `monthly 3rd fri 09:00`, `monthly 1 09:00`, `yearly 01-01 09:00` |
 | a cron line they already have | `cron` | `30 4 * * mon` (five fields; both day fields set means either) |
 
-Ask when the words do not settle the zone or the time of day; do not pick one silently. A job's `--tz` is an
-IANA zone (`Europe/Sofia`, `UTC`), never an offset; without it the machine's zone is used.
+**Ask when the words do not settle the time of day, the zone or (for `every`) where the cycle starts; never
+pick one silently.** Every example below names all three in the operator's words, as they will after you ask.
+A job's `--tz` is an IANA zone (`Europe/Sofia`, `UTC`), never an offset; without it the machine's zone is used.
 
 ## 2. Preview before saving
 
@@ -30,13 +31,13 @@ MCP: the schedule action of `ddflow_task`, e.g. `["preview","cron","30 4 * * mon
 
 ## 3. Add it
 
-Plain words, and the call you make for each:
+Plain words (once the operator has settled time, zone and start), and the call you make for each:
 
 - "in 5 minutes, remind me to check the deploy": `ddflow schedule add check-deploy --in 5m --action '{"kind":"note","text":"check the deploy"}'`
-- "every 3rd week, run the dependency audit": `ddflow schedule add dep-audit --every "3w from 2026-03-02 09:00" --tz UTC --action '{"kind":"note","text":"run the dependency audit"}'`
-- "every 1st of January, review the licences": `ddflow schedule add licence-review --calendar "yearly 01-01 09:00" --tz Europe/Sofia --action '{"kind":"note","text":"review the licences"}'`
-- "every Monday at 04:30, run the lessons pass": `ddflow schedule add lessons-weekly --cron "30 4 * * mon" --tz UTC --action '{"kind":"note","text":"run the lessons pass"}'`
-- "on Mondays and Thursdays at 18:30, triage new bugs": `ddflow schedule add bug-triage --calendar "weekly mon,thu 18:30" --tz UTC --action '{"kind":"note","text":"triage new bugs"}'`
+- "every 3rd week, from Monday 4 January 2027 at 9 UTC, run the dependency audit": `ddflow schedule add dep-audit --every "3w from 2027-01-04 09:00" --tz UTC --action '{"kind":"note","text":"run the dependency audit"}'`
+- "every 1st of January at 9, Sofia time, review the licences": `ddflow schedule add licence-review --calendar "yearly 01-01 09:00" --tz Europe/Sofia --action '{"kind":"note","text":"review the licences"}'`
+- "every Monday at 04:30 UTC, run the lessons pass": `ddflow schedule add lessons-weekly --cron "30 4 * * mon" --tz UTC --action '{"kind":"note","text":"run the lessons pass"}'`
+- "every weekday at 18:30 UTC, triage new bugs": `ddflow schedule add bug-triage --calendar "weekly mon,tue,wed,thu,fri 18:30" --tz UTC --action '{"kind":"note","text":"triage new bugs"}'`
 
 MCP (the same action, `field=value` words): `["add","nightly","cron=30 2 * * *","tz=UTC","action={\"kind\":\"note\",\"text\":\"nightly audit\"}"]`,
 `["add","quarterly","calendar=monthly 3rd fri 09:00","tz=UTC","action={\"kind\":\"note\",\"text\":\"quarterly review\"}"]`.
@@ -46,6 +47,11 @@ Every add echoes the next five fire times: read them back to the operator.
 **A job you add as an agent starts DISABLED.** It is a proposal: a person enables it from their own terminal
 with `ddflow schedule enable ID`. You cannot enable it and must not try another route; tell the operator the
 exact command. A job the same as an existing one (same triggers, action and scope) is refused: edit that one.
+
+**A near one-shot cannot wait for that.** "In 5 minutes" added by you will not fire in 5 minutes unless a
+person enables it first; enabled late, a missed one-shot runs once at once. Say so before adding it, and
+offer the operator the exact add line to run themselves (their job starts enabled), or
+the `enable` line to run at once. Never read back "it fires at 09:05" for a job that waits for a person.
 
 ## 4. See, change, pause, remove
 
