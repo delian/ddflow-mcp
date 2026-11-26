@@ -216,6 +216,24 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     return {item: max(0, cap - count) for item, count in used.items()}
 
 
+def _recover_call(act: Act, controller: str, recovery_block: str):
+    """The one executable recovery route the measured safety verdict permits."""
+    if recovery_block:
+        return (
+            f"ddflow claim {act.item} --approval request",
+            "ddflow_claim",
+            {"id": act.item, "approval": "request"},
+        )
+    if not act.holder or act.holder == controller:
+        return f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}
+    return (
+        f"ddflow recover --item {act.item} --adopt --reason "
+        f"{shlex.quote('bounded interrupted-item recovery')}",
+        "ddflow_recover",
+        {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
+    )
+
+
 def action_row(
     cfg: Config,
     act: Act,
@@ -245,24 +263,7 @@ def action_row(
     if remaining is not None and act.verb in {"recover", "resume"}:
         attempts = min(attempts, max(0, remaining))
     available = not recovery_block and cfg.dispatch.actions_max > 0 and attempts > 0
-    recover_call = (
-        (
-            f"ddflow claim {act.item} --approval request",
-            "ddflow_claim",
-            {"id": act.item, "approval": "request"},
-        )
-        if recovery_block
-        else (
-            (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item})
-            if not act.holder or act.holder == controller
-            else (
-                f"ddflow recover --item {act.item} --adopt --reason "
-                f"{shlex.quote('bounded interrupted-item recovery')}",
-                "ddflow_recover",
-                {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
-            )
-        )
-    )
+    recover_call = _recover_call(act, controller, recovery_block)
     calls = {
         "recover": recover_call,
         "complete": (
