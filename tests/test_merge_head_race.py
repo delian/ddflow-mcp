@@ -154,7 +154,7 @@ def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     _run(repo, "commit", "-qam", "main edit")
     assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok  # conflict
 
-    paths, problems = RB._put_back(repo, "item")
+    paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
     assert problems == [] and "code.py" in paths
     assert (repo / "code.py").read_text() == "main\n"
@@ -203,7 +203,7 @@ def _merge_staged_then_put_back(repo: Path):
     from ddflow.infra.worktree import _mergeroll as RB
 
     G.run(repo, "merge", "--no-ff", "--no-commit", "item")
-    return RB._put_back(repo, "item")
+    return RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
 
 def test_a_path_both_sides_edited_is_put_back(tmp_path):
@@ -253,7 +253,7 @@ def test_a_conflict_someone_resolved_meanwhile_is_left_for_a_person(tmp_path):
     assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
     (repo / "code.py").write_text("resolved by another agent\n")
 
-    _paths, problems = RB._put_back(repo, "item")
+    _paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
     assert any("code.py" in p for p in problems)
     assert (repo / "code.py").read_text() == "resolved by another agent\n"
@@ -287,6 +287,8 @@ def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypa
                     assert real(tmp, "commit", "-qam", "winner").ok
                     sha = real(tmp, "rev-parse", "HEAD").out
                     assert real(repo, "update-ref", "refs/heads/main", sha).ok
+                    # and another agent's git command rewrites the shared ORIG_HEAD slot
+                    assert real(repo, "update-ref", "ORIG_HEAD", sha).ok
                 return G.GitResult(128, "", RACE)
         if args[:2] in (("merge", "--abort"), ("reset", "--merge")):
             return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
@@ -312,7 +314,7 @@ def test_a_staged_resolution_by_another_agent_is_left_alone(tmp_path):
     (repo / "code.py").write_text("resolved and staged by another agent\n")
     _run(repo, "add", "code.py")
 
-    _paths, problems = RB._put_back(repo, "item")
+    _paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
     assert any("code.py" in p for p in problems)
     assert _run(repo, "show", ":code.py") == "resolved and staged by another agent"

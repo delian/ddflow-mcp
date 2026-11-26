@@ -7,7 +7,7 @@ and written into the tree, and ``git merge --abort`` / ``git reset --merge`` can
 staged and written in the PRIMARY checkout.
 
 This module puts back ONLY the merge's own paths: those its result tree (recomputed with
-`git merge-tree` from the head it started from, ORIG_HEAD) changes (`_own_paths`; git refuses
+`git merge-tree` from the head the caller read just before the attempt) changes (`_own_paths`; git refuses
 a merge over staged changes, so before the merge each one's index equalled that head). Another agent's staged or dirty file
 outside that set is never read or touched. For each own path that is staged or unmerged:
 
@@ -23,13 +23,14 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .. import git as G
 from .. import worktree as _W
 
-#: The shortest full object id git prints (SHA-1; SHA-256 ids are longer).
-_OID_MIN = 40
+#: A full object id as git prints it (SHA-1 or SHA-256).
+_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
 
@@ -51,19 +52,12 @@ def _blob(tree: Path, spec: str) -> str:
     return r.out if r.ok else ""
 
 
-def _started_from(tree: Path) -> str:
-    """The HEAD the failed merge was computed against: git records it as ORIG_HEAD when a
-    merge starts. After a lost race HEAD is already the WINNER's commit, so comparing against
-    it would judge a merge that never happened. HEAD when ORIG_HEAD is missing."""
-    return _blob(tree, "ORIG_HEAD") or "HEAD"
-
-
 def _merge_result(tree: Path, start: str, source: str) -> str | None:
     """The tree a merge of ``source`` into ``start`` produces (conflicted files hold their
     markers, as the merge wrote them), or None when git cannot compute it (git < 2.38)."""
     r = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, source)
     first = (r.out or "").splitlines()[0].strip() if r.out else ""
-    return first if r.code in (0, 1) and len(first) >= _OID_MIN else None
+    return first if r.code in (0, 1) and _OID.fullmatch(first) else None
 
 
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
@@ -115,11 +109,12 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     return "" if r.ok else f"{path}: {r.err}"
 
 
-def _put_back(tree: Path, source: str) -> tuple[list[str], list[str]]:
-    """``(the merge's paths put back, problems)`` after a merge of ``source`` git could not
-    commit or abort."""
-    start = _started_from(tree)
-    result = _merge_result(tree, start, source)
+def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
+    """``(the merge's paths put back, problems)`` after a merge of ``source``, begun on the
+    commit ``start``, that git could not commit or abort. ``start`` is the head the caller
+    read just before that attempt (after a lost race HEAD is the WINNER's commit, and
+    ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
+    result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None
     staged = G.paths(tree, "diff", "--cached", "--name-only", "--no-renames")
     unmerged = G.unmerged(tree)
