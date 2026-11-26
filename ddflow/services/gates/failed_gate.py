@@ -36,6 +36,7 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
         if (
             isinstance(failed_tests, B.Unavailable)
             or isinstance(failed_more, B.Unavailable)
+            or (failed_tests is not None and not isinstance(failed_tests, (list, tuple, dict)))
             or (failed_more is not None and not isinstance(failed_more, int))
         ):
             parts.append("failed count unavailable")
@@ -51,7 +52,10 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
                 baseline["still_failing"] if "still_failing" in baseline else baseline.get("ids")
             )
             if still_failing is not None:
-                parts.append(f"{len(still_failing)} known red")
+                if isinstance(still_failing, (list, tuple, dict)):
+                    parts.append(f"{len(still_failing)} known red")
+                else:
+                    parts.append("known-red count unavailable")
     return f"skipped under approval {approval}" + (f" ({', '.join(parts)})" if parts else "")
 
 

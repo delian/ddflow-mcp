@@ -98,6 +98,77 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
         assert "0 failed" not in text and "0 known red" not in text, text
 
 
+@pytest.mark.parametrize(
+    ("evidence", "counts", "blobbed"),
+    [
+        (
+            {"failed_tests": 3, "baseline": {"still_failing": ["tests/a.py::test_a"]}},
+            "failed count unavailable, 1 known red",
+            False,
+        ),
+        (
+            {
+                "failed_tests": "tests/a.py::test_a",
+                "baseline": {"still_failing": ["tests/a.py::test_a"]},
+            },
+            "failed count unavailable, 1 known red",
+            True,
+        ),
+        (
+            {"failed_tests": ["tests/a.py::test_a"], "baseline": {"still_failing": 2}},
+            "1 failed, known-red count unavailable",
+            False,
+        ),
+        (
+            {
+                "failed_tests": ["tests/a.py::test_a"],
+                "baseline": {"ids": "tests/a.py::test_a"},
+            },
+            "1 failed, known-red count unavailable",
+            True,
+        ),
+    ],
+    ids=["failed_int", "blobbed_failed_string", "still_failing_int", "blobbed_ids_string"],
+)
+def test_b2fdc79eed6_malformed_count_values_are_unavailable(repo, evidence, counts, blobbed):
+    log_cfg = (
+        LogConfig(
+            evidence_blobs=True,
+            evidence_blob_keys=list(evidence),
+            evidence_blob_min_bytes=1,
+        )
+        if blobbed
+        else None
+    )
+    approval, _ = _approved_skip(repo, {"chunk_findings": ["fixture"]})
+    log = EventLog(repo, "probe", log_cfg=log_cfg)
+    failure = log.append(
+        "gate.failed",
+        "T1",
+        {
+            "gate": "critic",
+            "by": "model",
+            "reason": "malformed failure evidence",
+            "evidence": evidence,
+        },
+    )
+    log.append(
+        "gate.skipped",
+        "T1",
+        {
+            "gate": "critic",
+            "by": "bot",
+            "reason": "known baseline failures",
+            "evidence": {"approval": {"ask": approval}},
+        },
+    )
+    if blobbed:
+        assert all(B.is_stub(failure.data["evidence"][key]) for key in evidence)
+
+    for text in _status_texts(repo):
+        assert f"skipped under approval {approval} ({counts})" in text, text
+
+
 def test_b2fdc79eed6_blobbed_counts_are_read_back(repo):
     log_cfg = LogConfig(
         evidence_blobs=True,
