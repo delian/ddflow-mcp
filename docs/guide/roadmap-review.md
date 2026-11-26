@@ -51,6 +51,30 @@ abandoned duplicate. It is refused, naming the items, when any of them changed s
 half-restored. `ddflow roadmap review list` shows the runs, whether each was rolled back, and the open
 proposals.
 
+### Baseline-red bugs that no longer reproduce
+
+`run` (and `plan`) also recheck every open bug tagged `baseline-red`, the ones a ci or unit_tests gate
+files when its failing tests fail on the base too. The failing test ids are read back from the bug's
+summary, and each bug's ids are run together, once (tests that fail only in combination still fail),
+on the tip of the base branch the bug was filed against (one scratch checkout per base), with the project's unit_tests command and
+`-rA`; each id reads its own result from pytest's short test summary. When every id of a bug passes on that commit, the run files an
+`obsolete_baseline_red` PROPOSAL on the bug's fix task, naming the bug, the tests and the commit (bugs
+that share a fix task are named in one proposal). It never closes the bug or abandons the task: the
+operator does that by hand after reading the evidence, then REJECTS the proposal (it carries no change,
+so `apply` refuses it: "do it by hand, then reject it").
+
+A run that skipped, deselected, xfailed or errored any test (pytest cannot pin those to one id, so
+no id of that bug passes), a file that collects no test, a test the
+base no longer has, a command that does not run pytest, a missing unit_tests gate or a run with no
+verdict is reported in the run's notes, never read as a pass. A fix task is not proposed while another
+of its open bugs (any bug naming it, tagged or not) still fails or was not rechecked. A bug whose
+proposal is open, accepted or rejected is not rechecked again; each run names a decided one with
+the command that expires it, which re-arms the recheck; at most `[roadmap].max_proposals` fix tasks and `[roadmap].max_bugs_per_run` bugs are rechecked per run
+(a fix task's bugs are never split; one larger than the bound runs alone, with a notice; each run starts
+after the fix task the previous run rechecked last, so a group that stays red cannot starve the rest)
+and the rest are named in
+the notes.
+
 ## Proposals and the approval route
 
 Everything else is a proposal: a record of the `proposal` kind (`RRP-<key>`, tags `roadmap-review`, its
@@ -109,6 +133,7 @@ documented under `ddflow config --explain`.
 | `mechanical_classes` | all four | narrows what `run` may apply |
 | `max_mechanical` | `200` | the most findings one run applies |
 | `max_proposals` | `50` | the most proposals one run files per kind |
+| `max_bugs_per_run` | `50` | the most baseline-red bugs one run rechecks on the base (whole fix tasks; 0 = no bound) |
 | `check_max_bytes` | `4000000` | the largest findings file `check` and `collect` read |
 | `domain_by` | `phase` | how the open work is sliced (`phase` or `all`) |
 | `domain_tasks` | `80` | the most tasks one reviewer slice holds |
