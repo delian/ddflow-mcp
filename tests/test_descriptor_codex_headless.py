@@ -83,6 +83,7 @@ def test_codex_mcp_door_is_config_toml_in_a_lane_private_codex_home():
     doc = TOML.DEFAULT.loads(text)
     # the exact table codex 0.172.0 listed as enabled (probes/agents/codex/out/p12-mcp-get.txt)
     assert doc == {"mcp_servers": {"ddflow": entry}}
+    assert "2026-11-26" in m.note and "verified" in m.note  # [mcp] takes no [facts] overlay
 
 
 def test_codex_is_detected_by_its_binary_and_its_mcp_client_name():
@@ -113,8 +114,8 @@ def test_spawn_facts_plan_codex_exec_with_the_brief_and_a_cwd_flag():
 def test_every_headless_autonomy_detect_and_door_fact_is_dated_with_a_state():
     keys = [
         "headless.argv", "headless.model_flag", "headless.output_flag", "headless.resume_flag",
-        "headless.exit_codes", "headless.stdin_prompt", "autonomy.profiles",
-        "detect.process_names", "detect.client_names", "mcp.config_file",
+        "headless.exit_codes", "headless.output_format", "autonomy.profiles",
+        "detect.process_names", "detect.client_names", "headless.autonomy",
     ]  # fmt: skip
     for k in keys:
         fact = CODEX.facts[k]
