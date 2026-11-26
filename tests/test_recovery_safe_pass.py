@@ -394,6 +394,31 @@ def test_stale_backlog_head_change_during_export_blocks_settlement(repo, monkeyp
     assert (wt / "new-work.txt").exists()
 
 
+def _stale_base(wt: Path) -> None:
+    (wt / ".ddflow").mkdir(parents=True, exist_ok=True)
+    (wt / ".ddflow" / "config.toml").write_text('[worktree]\nbase_ref = "--local"\n')
+
+
+def test_combined_repair_and_abandon_preserves_the_abandon_fence(repo):
+    """Repairs follow the abandon/disposal decision, never replace its fenced measurement."""
+    log, wt, _action_from_first_scan = _stale_backlog_plan(repo)
+    _stale_base(wt)
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert any(
+        row.get("evidence", {}).get("effect") == "abandon_stale_backlog"
+        for row in planned.data["found"]
+    )
+    assert any(
+        row.get("evidence", {}).get("effect") == "repair_base_ref" for row in planned.data["found"]
+    )
+
+    actions = [RP.Action(**row) for row in planned.data["found"]]
+    rows = SR.apply(repo, log, "recovery-test", actions)
+    applied = {action.evidence["effect"]: row for action, row in zip(actions, rows, strict=True)}
+    assert applied["abandon_stale_backlog"]["applied"] is True, rows
+    assert fold(log.read_all()).items["T1"].terminal
+
+
 def test_apply_requeues_only_the_named_orphan_entry(repo):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")

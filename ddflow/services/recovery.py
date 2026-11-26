@@ -111,6 +111,9 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     The kill switch is read again under the flock, immediately before acting: the
     operator can pull the brake after the caller's own pre-check, and the pointer check
     is cheap enough to mean it."""
+    # Tree repairs come AFTER lease/commit effects. Their own config writes must not make a
+    # later fenced action look externally changed; all other actions keep their stable order.
+    ordered = sorted(actions, key=lambda a: a.evidence.get("effect") == "repair_base_ref")
     rows = []
     with pass_lock(repo) as lock:
         if not lock:
@@ -120,9 +123,9 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                     "applied": False,
                     "note": "another recovery pass holds the flock; nothing ran here",
                 }
-                for a in actions
+                for a in ordered
             ]
-        for i, a in enumerate(actions):
+        for i, a in enumerate(ordered):
             if kill_switch(repo, cfg):
                 # Re-read per action: the operator can pull the brake mid-pass and the
                 # remaining SAFE_AUTO must stop. The note says which of the two it was.
@@ -131,7 +134,7 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                     if i
                     else "the kill switch is on: nothing ran"
                 )
-                rows += [{"item": x.item, "applied": False, "note": note} for x in actions[i:]]
+                rows += [{"item": x.item, "applied": False, "note": note} for x in ordered[i:]]
                 break
             try:
                 rows.append(_one_safe(repo, log, agent, a, L, MQ, cfg))
