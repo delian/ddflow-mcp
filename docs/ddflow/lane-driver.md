@@ -162,7 +162,9 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   (thinking, text) are `progress`, the `result` line is `usage` (`cost` from `total_cost_usd`, so the
   budget stop and `lane.ended` read USD) and `settled` (final text), or `usage` and `error` when
   `is_error` is true or the subtype starts with `error`. In an `emit` list `settled` or `error` may only
-  come last. The tool-call and error shapes are hand-written from the docs (one tiny run cannot show them).
+  come last. A Read tool call and a turn-capped run (`--max-turns`, accepted though `--help` omits it:
+  `error_max_turns`, exit 1) were recorded too; only a multi-block assistant line and an `is_error` result
+  with a message are hand-written.
 
 `ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that
 execs `tests/fixtures/lane_driver/fake_agent.py`; `tests/test_lane_launch_generic.py` does so for a

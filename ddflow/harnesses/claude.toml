@@ -81,6 +81,8 @@ mcp_flag = "--mcp-config"
 output_flag = "--output-format"
 output_format = "stream-json"
 resume_flag = "--resume"
+max_turns_flag = "--max-turns"
+exit_codes = { "0" = "the turn completed", "1" = "the turn failed or stopped at the turn cap (result subtype error_max_turns), or -p stream-json ran without --verbose" }
 autonomy = "scoped"
 
 [autonomy]
@@ -168,6 +170,15 @@ probe = "claude --help"
 by = "read-only probe, lane-xa-headless-facts"
 note = "choices text (default), json (single result), stream-json (realtime); with -p the stream needs --verbose (probed 2026-11-26 on 2.1.330 with the operator's consent: p01 without it exits 1, p02 with it streams system/init, assistant, rate_limit_event and result lines)"
 
+[facts."headless.max_turns_flag"]
+s = "verified"
+src = "probe: tests/fixtures/streams/claude/probes/p04-read-tool-max-turns-1.jsonl"
+d = "2026-11-26"
+ver = "2.1.330"
+probe = "claude --help"
+by = "aa-C, AA-claude-tool-capture (folded into AA-claude-stream-rules)"
+note = "verified by the recorded run in src (one consented model call: -p --verbose --max-turns 1 --tools Read in an empty scratch folder); the read-only probe is claude --help, which does NOT list --max-turns, so a re-read cannot confirm it; at the cap the result line is subtype error_max_turns, is_error true, terminal_reason max_turns, no result text, exit 1; a completed run exits 0 (p02, p03)"
+
 [facts."headless.resume_flag"]
 s = "verified"
 src = "probe: claude --help"
@@ -199,8 +210,7 @@ sources = ["https://code.claude.com/docs/en/hooks.md", "https://code.claude.com/
 record = "R-hx-claude"
 probe = "claude --version -> 2.1.323; claude --help; claude mcp --help; claude auth --help (read-only, 2026-11-14)"
 unverified = [
-  "[headless] max_turns_flag: --max-turns is NOT in claude --help 2.1.323, so it is left out; probe: claude -p --max-turns 1 \"say ok\" (one model call; a person runs it)",
-  "[headless] exit codes of a -p run (success, max turns, error, permission denied); probe: claude -p --output-format json \"say ok\"; echo $? (one model call)",
+  "[headless] exit code of a permission-denied -p run (success 0 and turn cap 1 were probed 2026-11-26); probe: claude -p --tools Bash --permission-mode dontAsk \"run ls\"; echo $? (one model call)",
   "[autonomy] that --permission-mode dontAsk with --allowedTools mcp__ddflow lets an MCP call run and denies the rest in a -p run; probe: claude -p --permission-mode dontAsk --allowedTools mcp__ddflow \"list the ddflow tools\" (one model call)",
 ]
 

@@ -15,8 +15,11 @@
 # subtype starts with "error" (a terminal event comes last in an emit list: the engine refuses otherwise).
 # There is no total token count on the line; the parts are kept as their own fields, `tokens` is not set.
 #
-# Not probed: a turn-capped result (subtype error_max_turns) and its is_error value -- an "error" subtype
-# is an error either way; a tool call line (its documented shape: a tool_use content block).
+# Probed too (2026-11-26, AA-claude-tool-capture): a Read tool call (an assistant line whose block 0 is
+# tool_use {id, name}) and a turn-capped run (--max-turns 1: result subtype error_max_turns, is_error true,
+# no result text, exit 1). system/task_summary lines (also AFTER the result) are skipped.
+# Not probed: an assistant line with several blocks (hand-written: [text, tool_use]); an is_error result
+# carrying a message (hand-written error-result.jsonl).
 # NOT MAPPED: user/tool_result lines, system lines other than init, rate_limit_event (only status
 # "allowed" was seen: no `limit` rule is invented), partial-message stream_event lines; skipped.
 # A thinking block is `progress` with no text (the thinking is not kept); a tool_use in block 0 is `tool`; a

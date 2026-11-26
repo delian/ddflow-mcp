@@ -161,7 +161,12 @@ def test_the_fixture_notes_separate_the_capture_from_the_hand_written_lines():
     meta = json.loads((FIX / "meta.json").read_text())
     assert meta["_meta"]["recorded"] is True and meta["_meta"]["synthetic"] is False
     rec = meta["_meta"]["recorded_files"]
-    assert rec == ["probes/p01-reply-ok-no-verbose.json", "probes/p02-reply-ok-verbose.jsonl"]
+    assert rec == [
+        "probes/p01-reply-ok-no-verbose.json",
+        "probes/p02-reply-ok-verbose.jsonl",
+        "probes/p03-read-tool-verbose.jsonl",
+        "probes/p04-read-tool-max-turns-1.jsonl",
+    ]
     assert sorted(meta["_meta"]["synthetic_files"]) == ["error-result.jsonl", "ok-tool-turn.jsonl"]
     assert all((FIX / f).is_file() for f in rec + meta["_meta"]["synthetic_files"])
     assert not any("--verbose" in f for f in meta["_meta"]["open_facts"])
@@ -344,3 +349,46 @@ def test_a_text_block_before_a_tool_call_on_one_line_keeps_the_call(tmp_path):
     assert [e.event for e in got] == ["progress", "tool"]
     assert got[0].fields["text"] == "Now editing."
     assert got[1].fields["name"] == "Edit" and got[1].fields["id"] == "toolu-2"
+
+
+# --- the recorded tool runs (AA-claude-tool-capture, consented 2026-11-26) ------------------------
+
+
+def _probe(name: str) -> list[str]:
+    return (PROBES / name).read_text().splitlines()
+
+
+def test_the_recorded_tool_run_maps_tool_then_progress_then_usage_and_settled(tmp_path):
+    rules, _ = _rules(tmp_path)
+    evs = list(SM.map_stream(_probe("p03-read-tool-verbose.jsonl"), rules))
+    assert [e.event for e in evs] == ["started", "tool", "progress", "usage", "settled"]
+    assert evs[1].fields["name"] == "Read" and evs[1].fields["id"].startswith("toolu_")
+    assert evs[3].fields["cost"] > 0 and evs[4].fields["text"] == "scratch"
+
+
+def test_the_recorded_turn_cap_is_usage_then_error_never_settled(tmp_path):
+    rules, _ = _rules(tmp_path)
+    evs = list(SM.map_stream(_probe("p04-read-tool-max-turns-1.jsonl"), rules))
+    assert [e.event for e in evs] == ["started", "tool", "usage", "error"]
+    assert evs[3].fields["status"] == "error_max_turns" and "message" not in evs[3].fields
+    assert evs[2].fields["cost"] > 0
+
+
+def test_a_lane_replaying_the_turn_cap_with_its_exit_code_is_not_ok(tmp_path):
+    rules, _ = _rules(tmp_path)
+    argv = (sys.executable, str(FAKE_AGENT), str(PROBES / "p04-read-tool-max-turns-1.jsonl"),
+            "--exit", "1")  # fmt: skip
+    lane = lh.ProcessHeadless()
+    h = lane.start(L.LaunchSpec(name="cl", argv=argv, stream_rules=rules, stop_grace_s=2))
+    assert not isinstance(h, L.Result), h
+    evs = list(lane.events(h, idle_s=5))
+    st = _settle(lane, h)
+    assert st.exit_code == 1 and EN.classify(st, usage=EN.usage_of(evs)) != EN.OK
+    assert EN.usage_of(evs).cost_usd > 0
+    lane.stop(h)
+
+
+def test_the_tool_captures_are_redacted():
+    for name in ("p03-read-tool-verbose.jsonl", "p04-read-tool-max-turns-1.jsonl"):
+        raw = (PROBES / name).read_text()
+        assert "/home/" not in raw and "/probe/w" in raw, name
