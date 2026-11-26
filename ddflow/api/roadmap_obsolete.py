@@ -33,6 +33,11 @@ from ..services.gates.testcmd import counts_of
 from ..services.roadmap_review import obsolete as OBS
 
 TAG = "baseline-red"
+#: How many deferred bug ids a note names before it only counts the rest.
+SHOWN = 20
+#: Summary counts a passing recheck may carry: anything else (skipped, xfailed, deselected,
+#: error ...) means some named id did not run to a pass.
+_CLEAN = ("passed", "warning")
 Recheck = Callable[[str, str], OBS.Recheck]
 
 
@@ -69,9 +74,11 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     rows, notes = candidates(st, snap)
     cap = max(0, int(cfg.roadmap.max_proposals))
     if len(rows) > cap:
+        rest = [r["id"] for r in rows[cap:]]
+        shown = ", ".join(rest[:SHOWN]) + (f" (+{len(rest) - SHOWN})" if len(rest) > SHOWN else "")
         notes.append(
-            f"obsolete_baseline_red: {len(rows) - cap} more baseline-red bug(s) not rechecked "
-            f"this pass ([roadmap].max_proposals = {cap})"
+            f"obsolete_baseline_red: {len(rest)} more baseline-red bug(s) not rechecked "
+            f"this pass ([roadmap].max_proposals = {cap}): {shown}"
         )
         rows = rows[:cap]
     if not rows:
@@ -91,8 +98,12 @@ def _judge(ids: list[str], sha: str, cmd: str, outcome: str, ev: dict[str, Any])
     """Per-id outcome of one run of ``ids``."""
     failing = {str(f) for f in ev.get("failed_tests") or ()}
     counts = counts_of(" ".join(str(s) for s in ev.get("summary") or ()))
-    if outcome == "passed" and not failing and counts.get("passed", 0) >= len(ids):
-        return {i: OBS.Recheck("passed", commit=sha) for i in ids}
+    if outcome == "passed" and not failing:
+        other = sorted(k for k in counts if k not in _CLEAN)
+        if not other and counts.get("passed", 0) >= len(ids):
+            return {i: OBS.Recheck("passed", commit=sha) for i in ids}
+        why = ", ".join(f"{counts[k]} {k}" for k in other) or "fewer passes than named ids"
+        return _unavailable(ids, f"the run on {sha[:8]} passed but not every id ran: {why}")
 
     def failed(i: str) -> bool:
         return i in failing or any(f.startswith(f"{i}[") for f in failing)

@@ -13,7 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 from ddflow.core.model import fold
@@ -35,6 +34,13 @@ def test_the_baseline_red_summary_gives_back_the_test_ids_it_was_filed_with():
         "main (e2a63532) is red: " + ", ".join(ids) + " fail on it as well as in fix-X's "
         "unit_tests gate (baseline-red)"
     )
+    assert BS.ids_of_summary(text) == ids
+
+
+def test_parametrised_and_file_ids_survive_the_round_trip_whole():
+    ids = ["tests/test_p.py::test_x[a, b::c]", "tests/test_mod.py", "tests/test_q.py::test_y"]
+    text = BS.summary_text("main", "e2a6353240aa", ids, "fix-X", "ci")
+
     assert BS.ids_of_summary(text) == ids
 
 
@@ -130,7 +136,7 @@ def test_the_runner_reports_a_still_failing_red_as_failed(repo):
         red, green = recheck("B-red", RED_ID), recheck("B-red", GREEN_ID)
 
     assert red.status == "failed"
-    assert green.status != "unavailable" or "fail-fast" in green.detail
+    assert green.status == "passed", "the run is not fail-fast: the green id did pass"
 
 
 def test_a_test_the_base_no_longer_has_is_never_a_pass(repo):
@@ -144,6 +150,24 @@ def test_a_test_the_base_no_longer_has_is_never_a_pass(repo):
 
     assert outcome.status == "unavailable"
     assert outcome.detail
+
+
+def test_a_skipped_id_beside_a_parametrised_pass_is_never_a_pass(repo):
+    """'2 passed, 1 skipped' for two named ids: the count alone would read as all passed."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    ids = ["tests/test_red.py::test_green", "tests/test_red.py::test_skipped"]
+
+    def fake_run(_g, _where):
+        return "passed", {"summary": ["2 passed, 1 skipped in 0.1s"], "exit": 0}
+
+    with RO.runner(repo, Config.load(repo), {"B": ids}, run=fake_run) as recheck:
+        outcomes = [recheck("B", i) for i in ids]
+
+    assert all(o.status == "unavailable" for o in outcomes)
+    assert "skipped" in outcomes[0].detail
 
 
 def test_without_a_unit_tests_gate_the_recheck_is_unavailable_not_a_pass(repo):
@@ -228,5 +252,5 @@ def test_the_pass_rechecks_at_most_max_proposals_bugs_and_names_the_rest(repo):
 
     report = RO.findings(repo, Config.load(repo), st, S.snapshot(st), make_runner=fake_runner)
 
-    assert len(asked) == 2
-    assert any("1 more" in n for n in report.notes)
+    assert asked == ["B-cap0", "B-cap1"]
+    assert any("1 more" in n and "B-cap2" in n for n in report.notes)
