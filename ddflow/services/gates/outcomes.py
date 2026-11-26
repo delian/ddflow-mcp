@@ -288,9 +288,33 @@ def _round_notes(it, rows: list[tuple[str, str]]) -> dict[str, str]:
     return {g: line for g, _o in rows if (line := rounds_line(it, g))}
 
 
-def _triage_notes(it, rows: list[tuple[str, str]]) -> dict[str, str]:
-    """gate -> its review's triage line, for the gates whose recorded review has findings."""
-    return {g: triage_line(c) + _pass_mark(it, g) for g, _o in rows if (c := triage_counts(it, g))}
+def _triage_notes(it, rows: list[tuple[str, str]], known=None) -> dict[str, str]:
+    """gate -> its review's triage line, for the gates whose recorded review has findings,
+    with the confirmed findings of EARLIER rounds that still hold `complete` back (B4e861b3f09):
+    the counts describe the latest round only, so without this a gate could read '0 confirmed'
+    while `complete` refuses on a finding no later delta round cleared."""
+    notes = {g: triage_line(c) + _pass_mark(it, g) for g, _o in rows if (c := triage_counts(it, g))}
+    for g, hold in _held_confirmed(it, rows, known).items():
+        notes[g] = f"{notes[g]} -- {hold}" if g in notes else hold
+    return notes
+
+
+def _held_confirmed(it, rows: list[tuple[str, str]], known) -> dict[str, str]:
+    """gate -> "complete holds N confirmed finding(s) ..." for a review gate (not skipped: the
+    operator's waiver) whose recorded confirmed findings `complete` still blocks on."""
+    from .failed_review import _confirmed_left  # lazy: failed_review imports us too
+
+    out: dict[str, str] = {}
+    for g, o in rows:
+        if o in ("skipped", None) or not it.triage.get(g):
+            continue
+        left = _confirmed_left(it, g, known, is_triageable)
+        if left and not isinstance(left, str):
+            out[g] = (
+                f"complete holds {len(left)} confirmed finding(s) with no later delta round: "
+                + ", ".join(repr(t) for t in left)
+            )
+    return out
 
 
 #: The note a FAILED review gate carries once its failure is answered (bug Bf9554e4156).
@@ -412,7 +436,7 @@ def status(
         complete=complete,
         rows=rows,
         silent=[g for g, o in rows if not o and g not in na],
-        triage=_triage_notes(it, rows),
+        triage=_triage_notes(it, rows, {*state.items, *state.bugs}),
         rounds=_round_notes(it, rows),
         not_applicable=na,
         local_command=local_command_notes(it, rows),
