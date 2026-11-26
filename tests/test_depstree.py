@@ -263,7 +263,9 @@ def test_a_cap_held_item_is_held_not_blocked_on_every_item_in_flight():
     _item(st, "P", "phase")
     run = _item(st, "RUN", parent="P", state=RUNNING)
     _item(st, "NEED", parent="P")
-    _item(st, "HELD", parent="P", title="a task")  # no open need: only the cap (1, taken by RUN) holds it
+    _item(
+        st, "HELD", parent="P", title="a task"
+    )  # no open need: only the cap (1, taken by RUN) holds it
     _item(st, "DEP", parent="P", needs=["NEED"])
     cap = "parallelism cap reached (max_parallel_tasks=1); 1 in flight"
     plan = Plan(

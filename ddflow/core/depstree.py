@@ -59,7 +59,9 @@ class Row:
     kind: str  #: phase | task | doc | research | job | bug | missing
     title: str
     state: str  #: the record's own state (open, running, done ...)
-    status: str  #: ready | blocked | held | running | review | done | phase | open | a bug's severity
+    status: (
+        str  #: ready | blocked | held | running | review | done | phase | open | a bug's severity
+    )
     depth: int
     waiting_on: tuple[str, ...] = ()
     mark: str = ""  #: see above | cycle | missing | "+N" hidden below the depth cut
