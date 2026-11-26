@@ -64,3 +64,4 @@
 {"agent":"aa-A","data":{"at":1795704454.6106675,"holder":"aa-A"},"id":"ed6b465f3f5431e89b207c62b","kind":"lease.renewed","lamport":235334,"schema":1,"subject":"AA-spawn-plan-fixes","ts":"2026-11-26T14:47:34.850030Z"}
 {"agent":"aa-A","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e6941279ef3b3186cec7afa13","kind":"cadence.ran","lamport":235335,"schema":1,"subject":"recall_recheck:AA-spawn-plan-fixes","ts":"2026-11-26T14:47:39.846520Z"}
 {"agent":"aa-A","data":{"at":1795706922.298405,"holder":"aa-A"},"id":"ec4f79c2f9e39c7f100df8714","kind":"lease.renewed","lamport":235524,"schema":1,"subject":"AA-spawn-plan-fixes","ts":"2026-11-26T15:28:42.693972Z"}
+{"agent":"aa-A","data":{"at":1795708154.2797575,"holder":"aa-A"},"id":"ef5d76534f599c09075e64a46","kind":"lease.renewed","lamport":235644,"schema":1,"subject":"AA-spawn-plan-fixes","ts":"2026-11-26T15:49:14.686739Z"}
