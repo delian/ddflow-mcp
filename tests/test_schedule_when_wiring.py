@@ -208,7 +208,27 @@ def test_the_stored_text_key_is_defined_once():
     from ddflow.core import jobwhen as JW
     from ddflow.services import jobwhen_grammar as G
 
-    assert CORE.WHEN_EXPR is JW.EXPR_KEY and G.EXPR_KEY is JW.EXPR_KEY
+    assert CORE.WHEN_EXPR == JW.EXPR_KEY == G.EXPR_KEY == "expr"
+    root = Path(__file__).resolve().parents[1] / "ddflow"
+    for rel in ("core/schedule_fields.py", "services/jobwhen_grammar.py"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert '= "expr"' not in text, f"{rel} defines the stored-text key again"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"expr": "facts.nope > 1"},
+        "facts.nope > 1",
+        {"all": [{"fact": "nope", "op": ">", "value": 1}]},
+        5,
+    ],
+)
+def test_canonical_of_a_condition_that_does_not_compile_never_raises(stored):
+    from ddflow.services import jobwhen_grammar as G
+
+    text, problem = G.canonical_of(stored)
+    assert problem and text
 
 
 def test_the_preview_printer_hides_no_part_of_a_reply():

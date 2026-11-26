@@ -32,7 +32,8 @@ append nothing.
 4. **Decide the condition.** A job with a `when` ([job-when.md](job-when.md)) is decided after the runner,
    pause and overlap checks and BEFORE the claim: true goes on; false records nothing and leaves the
    occurrence due (the report row says `condition-false`), so a later tick fires it once the condition
-   holds; a condition that cannot be decided is recorded `skipped(condition unavailable: ...)` once per
+   holds -- still judged by the job's grace and missed policy: an occurrence whose condition stays false
+   past its grace is recorded `skipped` (late) under a `skip` policy, as any late one is; a condition that cannot be decided is recorded `skipped(condition unavailable: ...)` once per
    key and never fires. The log's events and main's state are read at most once per tick.
 5. **Claim, run, finish.** For each due occurrence: `schedule.fire.claimed` (keyed on job + scheduled
    instant) is appended under the log's append lock BEFORE anything runs; a second session finds the

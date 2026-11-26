@@ -94,8 +94,17 @@ def canonical_of(when: Mapping[str, Any] | None) -> tuple[str, str]:
     try:
         return compile_when(when).canonical, ""
     except JW.WhenError as exc:
-        stored = when.get(EXPR_KEY) if isinstance(when, Mapping) else None
-        return (stored if isinstance(stored, str) else str(dict(when))), str(exc)
+        return _as_stored(when), str(exc)
+
+
+def _as_stored(when: Any) -> str:
+    """A condition that does not compile, as it was stored: the text of `{expr}`, a bare text, or the
+    table's repr -- whatever its shape, never a raise."""
+    if isinstance(when, Mapping) and isinstance(when.get(EXPR_KEY), str):
+        return when[EXPR_KEY]
+    if isinstance(when, str):
+        return when
+    return repr(dict(when)) if isinstance(when, Mapping) else repr(when)
 
 
 @dataclass(frozen=True)
