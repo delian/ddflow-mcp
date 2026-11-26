@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
+from ..services import baseline_summary as BSUM
 from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
@@ -203,12 +204,9 @@ def _file(
         item=item,
         agent=agent,
         severity="high",
-        tags="baseline-red",
+        tags=BSUM.TAG,
         globs=_fix_globs(repo, ids),
-        summary=(
-            f"{found['base']} ({sha[:8]}) is red: {', '.join(ids)} fail on it as well as in "
-            f"{item}'s {gate} gate (baseline-red)"
-        ),
+        summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
     )
     if out.exit == 0:
         return str(out.data.get("id", ""))
