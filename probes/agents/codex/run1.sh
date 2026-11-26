@@ -1,5 +1,5 @@
 #!/bin/bash
-P=/home/delian/src/ddflow/.ddflow/local/probes-agents/codex
+P=${P:-.ddflow/local/probes-agents/codex}  # the git-ignored probe workspace
 X() { docker exec ddflow-probe-codex "$@"; }
 X codex --version > $P/out/p00-version.txt 2>&1
 X codex --help > $P/out/p01-help.txt 2>&1
