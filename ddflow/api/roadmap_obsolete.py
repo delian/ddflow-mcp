@@ -6,8 +6,9 @@
   back from the summary the baseline-red filer wrote (`services.baseline_summary`), and
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
-  at most `[roadmap].max_proposals` fix tasks per pass (all bugs sharing one are rechecked
-  together, never split); the rest are named in a note.
+  at most `[roadmap].max_proposals` fix tasks and `[roadmap].max_bugs_per_run` bugs per pass
+  (all bugs sharing a fix task are rechecked together, never split; an oversized task runs
+  alone); the rest are named in a note.
 * ``runner`` rechecks one bug's ids TOGETHER, in ONE pytest run per bug (tests that fail only
   in combination still fail; the cost is one run per bug, bounded by the fix-task cap), in ONE
   scratch checkout of the base tip made for the pass, with the project's own unit_tests command
@@ -148,12 +149,15 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     rows, parked = _open(st, everyone)
     notes += parked
     cap = max(0, int(cfg.roadmap.max_proposals))
-    rows, rest = _capped(rows, cap)
+    max_bugs = max(0, int(cfg.roadmap.max_bugs_per_run))
+    rows, rest, alone = _capped(rows, cap, max_bugs)
+    notes += alone
     if rest:
         shown = ", ".join(rest[:SHOWN]) + (f" (+{len(rest) - SHOWN})" if len(rest) > SHOWN else "")
         notes.append(
             f"obsolete_baseline_red: {len(rest)} more baseline-red bug(s) not rechecked "
-            f"this pass ([roadmap].max_proposals = {cap} fix tasks): {shown}"
+            f"this pass ([roadmap].max_proposals = {cap} fix tasks, max_bugs_per_run = "
+            f"{max_bugs}): {shown}"
         )
     if not rows:
         return OBS.Report(notes=notes)
@@ -162,18 +166,34 @@ def findings(repo: Path, cfg, st, snap, *, make_runner=None) -> OBS.Report:
     return report
 
 
-def _capped(rows: list[dict[str, Any]], cap: int) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(rows of the first ``cap`` fix tasks, the ids left for a later pass)``. The bound counts
-    fix tasks -- one proposal each -- so bugs sharing a task are never split across passes (a
-    split group could never be proposed: its other bug is always "not rechecked")."""
-    order: list[str] = []
+def _capped(
+    rows: list[dict[str, Any]], cap: int, max_bugs: int
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """``(rows to recheck, ids left for a later run, notes)``: whole fix tasks in order, at
+    most ``cap`` of them (one proposal each) and -- ``max_bugs`` > 0 -- no more bugs than
+    ``max_bugs``. Bugs sharing a task are never split (a split group could never be proposed:
+    its other bug is always "not rechecked"); the first whole task is always taken, so one
+    larger than ``max_bugs`` runs alone and a note says so."""
+    groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        if r["target"] not in order:
-            order.append(r["target"])
-    keep = set(order[:cap])
-    return [r for r in rows if r["target"] in keep], [
-        r["id"] for r in rows if r["target"] not in keep
-    ]
+        groups.setdefault(r["target"], []).append(r)
+    kept: list[dict[str, Any]] = []
+    rest: list[str] = []
+    notes: list[str] = []
+    taken = 0
+    for target, group in groups.items():
+        fits = not max_bugs or len(kept) + len(group) <= max_bugs
+        if taken < cap and (fits or not kept):
+            kept += group
+            taken += 1
+            if not fits:
+                notes.append(
+                    f"obsolete_baseline_red: fix task {target} has {len(group)} bugs, more than "
+                    f"[roadmap].max_bugs_per_run = {max_bugs}: it runs alone this pass"
+                )
+            continue
+        rest += [r["id"] for r in group]
+    return kept, rest, notes
 
 
 def open_bugs_by_task(st) -> list[dict[str, str]]:

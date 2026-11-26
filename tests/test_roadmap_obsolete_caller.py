@@ -768,10 +768,53 @@ def test_the_cap_never_splits_bugs_that_share_a_fix_task():
         }
         for b, t in (("B-a1", "fix-a"), ("B-a2", "fix-a"), ("B-b1", "fix-b"))
     ]
-    kept, rest = RO._capped(rows, 1)
+    kept, rest, notes = RO._capped(rows, 1, 50)
 
     assert [r["id"] for r in kept] == ["B-a1", "B-a2"]
     assert rest == ["B-b1"]
+    assert notes == []
+
+
+def _rows(pairs):
+    return [
+        {
+            "id": b,
+            "state": "open",
+            "tags": ["baseline-red"],
+            "regression_tests": [GREEN_ID],
+            "target": t,
+        }
+        for b, t in pairs
+    ]
+
+
+def test_groups_that_together_pass_max_bugs_per_run_go_in_separate_runs():
+    from ddflow.api import roadmap_obsolete as RO
+
+    rows = _rows((("B-a1", "fix-a"), ("B-a2", "fix-a"), ("B-b1", "fix-b"), ("B-b2", "fix-b")))
+    kept, rest, notes = RO._capped(rows, 50, 3)
+
+    assert [r["id"] for r in kept] == ["B-a1", "B-a2"]
+    assert rest == ["B-b1", "B-b2"]
+    assert notes == []
+
+
+def test_an_oversized_group_runs_alone_and_the_run_says_so():
+    from ddflow.api import roadmap_obsolete as RO
+
+    rows = _rows((("B-a1", "fix-a"), ("B-a2", "fix-a"), ("B-a3", "fix-a"), ("B-b1", "fix-b")))
+    kept, rest, notes = RO._capped(rows, 50, 2)
+
+    assert [r["id"] for r in kept] == ["B-a1", "B-a2", "B-a3"]
+    assert rest == ["B-b1"]
+    (note,) = notes
+    assert "fix-a" in note and "3" in note and "max_bugs_per_run" in note
+
+
+def test_max_bugs_per_run_is_a_roadmap_knob_with_a_bounded_default():
+    from ddflow.config import Config
+
+    assert Config().roadmap.max_bugs_per_run == 50
 
 
 def test_the_summary_gives_back_the_base_it_was_filed_against():

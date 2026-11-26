@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "roadmap.max_bugs_per_run"
+new = "50"
+why = "The most open baseline-red bugs one roadmap review run rechecks on the base (bounded: each bug costs one pytest run; a fix task's bugs are never split)."
+impact = "additive"

@@ -69,7 +69,8 @@ base no longer has, a command that does not run pytest, a missing unit_tests gat
 verdict is reported in the run's notes, never read as a pass. A fix task is not proposed while another
 of its open bugs (any bug naming it, tagged or not) still fails or was not rechecked. A bug whose
 proposal is open, accepted or rejected is not rechecked again; each run names a decided one with
-the command that expires it, which re-arms the recheck; at most `[roadmap].max_proposals` fix tasks (all of their bugs) are rechecked per run and the rest are named in
+the command that expires it, which re-arms the recheck; at most `[roadmap].max_proposals` fix tasks and `[roadmap].max_bugs_per_run` bugs are rechecked per run
+(a fix task's bugs are never split; one larger than the bound runs alone, with a notice) and the rest are named in
 the notes.
 
 ## Proposals and the approval route
@@ -130,6 +131,7 @@ documented under `ddflow config --explain`.
 | `mechanical_classes` | all four | narrows what `run` may apply |
 | `max_mechanical` | `200` | the most findings one run applies |
 | `max_proposals` | `50` | the most proposals one run files per kind |
+| `max_bugs_per_run` | `50` | the most baseline-red bugs one run rechecks on the base (whole fix tasks; 0 = no bound) |
 | `check_max_bytes` | `4000000` | the largest findings file `check` and `collect` read |
 | `domain_by` | `phase` | how the open work is sliced (`phase` or `all`) |
 | `domain_tasks` | `80` | the most tasks one reviewer slice holds |
