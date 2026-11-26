@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli
@@ -88,6 +89,8 @@ def test_adopt_writes_the_skill_from_the_rendered_command_and_refreshes_it(repo)
         path = repo / SK.skill_path(hid)
         text = path.read_text("utf-8")
         assert text.startswith(f"---\nname: {SK.SKILL}\ndescription: "), text[:120]
+        meta = yaml.safe_load(text.split("---\n")[1])  # what a skill loader parses
+        assert meta["name"] == SK.SKILL and "ddflow spawn" in meta["description"], meta
         assert "spawn --plan" in text and "{{" not in text
     # idempotent: a second adopt reports the file current and leaves it as it was
     before = (repo / SK.skill_path("claude")).read_text("utf-8")
@@ -132,7 +135,7 @@ def test_the_readme_table_has_a_row_per_descriptor_and_names_the_blocking_calls(
     for h in HR.load():
         assert f"| `{h.id}` |" in block, h.id
     kilo = next(r for r in DT.rows() if r[1] == "kilo")
-    assert kilo[2] == DT.LANE and "blocks the master" in kilo[3] and "spawn --run" in kilo[4]
+    assert kilo[2] == DT.LANE and "blocks the master" in kilo[3] and "ddflow spawn" in kilo[4]
 
 
 @pytest.mark.parametrize("harness", ["claude", "kilo", "opencode", "hermes"])

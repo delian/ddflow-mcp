@@ -44,9 +44,7 @@ def native_call(harness: str) -> tuple[str, bool]:
 def avoid(route: str, tool: str, blocks: bool) -> str:
     """The one thing to avoid when delegating with this agent, "" when nothing stands out."""
     if blocks:
-        return (
-            f"long work in its blocking `{tool}` call: delegate it with `spawn --run` or `process`"
-        )
+        return f"long work in its own blocking `{tool}` call: as master, delegate it through `ddflow spawn`"
     if route == PROCESS:
         return "an unsupervised run has no budget stop: record its result with the plan's `record` call"
     if route == MANUAL:

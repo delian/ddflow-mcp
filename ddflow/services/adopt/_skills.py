@@ -22,9 +22,10 @@ COMMAND = "delegate"
 HEAD = (
     "---\n"
     f"name: {SKILL}\n"
-    "description: Delegate a ddflow item to another coding agent (Claude Code, Kilo, opencode, "
+    # quoted: a plain YAML scalar may not hold ": ", and a skill loader rejects the file
+    'description: "Delegate a ddflow item to another coding agent (Claude Code, Kilo, opencode, '
     "Hermes, Codex, ...) through ddflow spawn: plan it, show the operator, start it, watch it "
-    "without blocking, stop it, report.\n"
+    'without blocking, stop it, report."\n'
     "---\n"
 )
 
