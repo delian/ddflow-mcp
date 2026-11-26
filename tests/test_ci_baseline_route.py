@@ -41,3 +41,10 @@ def test_no_baseline_note_without_failing_tests_or_an_item():
     data = {"failing_ids": "blob"}
     cirun._note_unmeasured_baseline("", data)
     assert "failing_ids_note" not in data
+
+
+def test_no_baseline_note_under_gate_run_ci(monkeypatch):
+    monkeypatch.setenv(cirun.IN_GATE_ENV, "ci")
+    data = {"failing_ids": "blob"}
+    cirun._note_unmeasured_baseline("T1", data)
+    assert "failing_ids_note" not in data

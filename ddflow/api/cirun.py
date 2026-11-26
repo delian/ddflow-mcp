@@ -79,8 +79,8 @@ def held_item(repo: Path, agent: str, where: Path | None) -> str:
 def _note_unmeasured_baseline(item: str, data: dict) -> None:
     """Say, in ``failing_ids_note``, that this run did not measure whether its failing tests
     also fail on the base (Bceb05b8015): only `gate run <id> ci` measures it."""
-    if not item or not data.get("failing_ids"):
-        return
+    if not item or not data.get("failing_ids") or os.environ.get(IN_GATE_ENV) == "ci":
+        return  # `gate run ci` measures the baseline itself
     note = (
         f"baseline not measured: `ddflow gate run {item} ci` checks whether these tests fail "
         "on the base too (a baseline-red ci is recorded partial)"
@@ -310,8 +310,7 @@ def run(
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
-    if os.environ.get(IN_GATE_ENV) != "ci":  # `gate run ci` measures the baseline itself
-        _note_unmeasured_baseline(item, data)
+    _note_unmeasured_baseline(item, data)
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
