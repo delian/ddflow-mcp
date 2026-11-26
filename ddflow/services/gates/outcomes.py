@@ -28,6 +28,7 @@ from .evidence import (
     worktree_entries,
 )
 from .failed_gate import skipped_after_failure
+from .failed_review import held_confirmed_notes, unresolved_review_failure
 from .hand_approve import approve, record  # noqa: F401  (re-exported: `outcomes.approve`/`outcomes.record` stay reachable)
 from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
@@ -289,32 +290,10 @@ def _round_notes(it, rows: list[tuple[str, str]]) -> dict[str, str]:
 
 
 def _triage_notes(it, rows: list[tuple[str, str]], known=None) -> dict[str, str]:
-    """gate -> its review's triage line, for the gates whose recorded review has findings,
-    with the confirmed findings of EARLIER rounds that still hold `complete` back (B4e861b3f09):
-    the counts describe the latest round only, so without this a gate could read '0 confirmed'
-    while `complete` refuses on a finding no later delta round cleared."""
+    """gate -> its review's triage line, plus the confirmed findings `complete` still holds."""
     notes = {g: triage_line(c) + _pass_mark(it, g) for g, _o in rows if (c := triage_counts(it, g))}
-    for g, hold in _held_confirmed(it, rows, known).items():
-        notes[g] = f"{notes[g]} -- {hold}" if g in notes else hold
-    return notes
-
-
-def _held_confirmed(it, rows: list[tuple[str, str]], known) -> dict[str, str]:
-    """gate -> "complete holds N confirmed finding(s) ..." for a review gate (not skipped: the
-    operator's waiver) whose recorded confirmed findings `complete` still blocks on."""
-    from .failed_review import _confirmed_left  # lazy: failed_review imports us too
-
-    out: dict[str, str] = {}
-    for g, o in rows:
-        if o in ("skipped", None) or not it.triage.get(g):
-            continue
-        left = _confirmed_left(it, g, known, is_triageable)
-        if left and not isinstance(left, str):
-            out[g] = (
-                f"complete holds {len(left)} confirmed finding(s) with no later delta round: "
-                + ", ".join(repr(t) for t in left)
-            )
-    return out
+    held = held_confirmed_notes(it, rows, known, is_triageable)
+    return {g: " -- ".join(x for x in (notes.get(g), held.get(g)) if x) for g in {**notes, **held}}
 
 
 #: The note a FAILED review gate carries once its failure is answered (bug Bf9554e4156).
@@ -328,8 +307,6 @@ def _answered_failed_reviews(
     re-review could no longer change (its failure is answered, `unresolved_review_failure`
     has nothing left), else absent. A failed suite gate (`ci`, `unit_tests`) has no numbered
     findings and is never "answered", so it stays a plain failure."""
-    from .failed_review import unresolved_review_failure  # lazy: failed_review imports us too
-
     out: dict[str, str] = {}
     for g in gates:
         if it.gate_outcome(g) != "failed":
